@@ -199,6 +199,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     var threadMessagesHook: (@Sendable () throws -> Void)?
     /// Runs in `messageRow` once the row is read, outside the lock.
     var messageRowHook: (@Sendable () -> Void)?
+    /// Run before `messageRow` reads the store.
+    var beforeMessageRowHook: (@Sendable () -> Void)?
     /// Runs in `threadOutgoing` before it answers, outside the lock.
     var threadOutgoingHook: (@Sendable () -> Void)?
     /// Runs in `replyDraft` with the message once the draft is made, outside the lock.
@@ -3855,6 +3857,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The row naming its mailbox, or `nil` when unknown.
     func messageRow(messageId: UInt64) throws -> MessageRow? {
+        locked { beforeMessageRowHook }?()
         let found: MessageRow? = record("messageRow") {
             mailboxContaining(messageId).flatMap { _ in row(id: messageId, in: confirmedMailbox(of: messageId)) }
         }

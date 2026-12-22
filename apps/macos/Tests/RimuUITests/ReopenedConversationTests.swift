@@ -6,7 +6,8 @@ import XCTest
 /// Which mailbox a conversation counts as opened from, and which row its
 /// commands act on, when it is opened again, its mailbox becomes known
 /// later or a refresh comes late (the follow-up in the review of the
-/// thirty-fourth reply in docs/outgoing-signing-review.md).
+/// thirty-fourth reply, and the review of the thirty-sixth, in
+/// docs/outgoing-signing-review.md).
 @MainActor
 final class ReopenedConversationTests: XCTestCase {
     /// The query every test searches for.
@@ -41,15 +42,17 @@ final class ReopenedConversationTests: XCTestCase {
     /// move to the Inbox waits for the server. Once that is confirmed the
     /// conversation counts as opened from the Inbox: message 2 leaves it
     /// when it is thrown away later, and "Reply to the latest instead"
-    /// asked for before keeps message 1.
+    /// asked for before keeps message 1. The same when it is confirmed
+    /// during a refresh, after the list was read and before the row is.
     func testTheFirstConfirmedMailboxIsKeptWhereverTheHitIsOpen() async throws {
         let choices: [Bool] = [false, true]
-        for (thrown, place, afterSync, fromSpotlight) in [Int64(20), 21].flatMap({ thrown in
+        for (thrown, place, afterSync, fromSpotlight, duringRefresh) in [Int64(20), 21].flatMap({ thrown in
             OpeningPlace.allCases.flatMap { place in
-                choices.flatMap { sync in choices.map { (thrown, place, sync, $0) } }
+                choices.flatMap { sync in choices.flatMap { spotlight in choices.map { (thrown, place, sync, spotlight, $0) } } }
             }
         }) where !fromSpotlight || place == .tab {
-            let name: String = "mailbox \(thrown), \(place), after a sync: \(afterSync), from Spotlight: \(fromSpotlight)"
+            let name: String =
+                "mailbox \(thrown), \(place), after a sync: \(afterSync), from Spotlight: \(fromSpotlight), during a refresh: \(duringRefresh)"
             let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes()
             service.setUnconfirmed([2])
             let reader: ReaderModel
@@ -63,10 +66,16 @@ final class ReopenedConversationTests: XCTestCase {
             await model.openQuickReply(.reply, to: 1)
             let quick: QuickReplyModel = try XCTUnwrap(reader.quickReply, name)
             quick.setUserText("For Anna")
-            service.setUnconfirmed([])
+            if duringRefresh {
+                service.beforeMessageRowHook = { [weak service] in service?.setUnconfirmed([]) }
+            } else {
+                service.setUnconfirmed([])
+            }
             await refresh(model, afterSync: afterSync)
+            service.beforeMessageRowHook = nil
             XCTAssertEqual(reader.openedFrom, 10, name)
-            XCTAssertEqual(model.actionRow?.mailboxId, 10, name)
+            // The list was read before the mailbox was known.
+            XCTAssertEqual(model.actionRow?.mailboxId, duringRefresh && place == .pane ? nil : 10, name)
             let held: HeldCall = HeldCall()
             service.replyDraftHook = { id in
                 if id == 2 {

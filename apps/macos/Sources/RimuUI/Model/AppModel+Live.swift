@@ -220,7 +220,8 @@ extension AppModel {
     /// The row of an open conversation, as the list has it now for the
     /// mailbox tab's reader (it may stand for another message than when the
     /// conversation was opened), else as the reader has it. A row whose
-    /// mailbox was not known takes the one the core knows by now.
+    /// mailbox was not known takes the one the core knows by now for the
+    /// same message; the list can have been read before that was known.
     ///
     /// - Parameters:
     ///   - known: The row the reader knows it by.
@@ -229,18 +230,27 @@ extension AppModel {
     /// - Returns: The row, of the conversation that message belongs to now.
     private func currentRow(of known: MessageRow, in shown: ReaderModel, stored: MessageRow?) -> MessageRow {
         let threadID: Int64 = stored?.threadId ?? known.threadId
-        if shown === reader {
-            if let selected = list.selectedRow, selected.threadId == threadID {
-                return selected
-            }
-            if list.showsConversations, let listed = list.rows.first(where: { $0.threadId == threadID }) {
-                return listed
-            }
-        }
         var row: MessageRow = known
         row.threadId = threadID
-        row.mailboxId = known.mailboxId ?? stored?.mailboxId
+        if shown === reader {
+            row = listedRow(ofThread: threadID) ?? row
+        }
+        if let stored, stored.id == row.id {
+            row.mailboxId = row.mailboxId ?? stored.mailboxId
+        }
         return row
+    }
+
+    /// The row the mailbox tab's list has for a conversation.
+    ///
+    /// - Parameter threadID: The conversation.
+    /// - Returns: The selected row, else a conversation row; `nil` when
+    ///   neither is of that conversation.
+    private func listedRow(ofThread threadID: Int64) -> MessageRow? {
+        if let selected = list.selectedRow, selected.threadId == threadID {
+            return selected
+        }
+        return list.showsConversations ? list.rows.first { $0.threadId == threadID } : nil
     }
 
     // MARK: Onboarding
