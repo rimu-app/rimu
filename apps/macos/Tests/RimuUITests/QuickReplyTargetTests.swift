@@ -314,6 +314,8 @@ final class QuickReplyTargetTests: XCTestCase {
             service.replyDraftDelay = draftFirst ? 0 : 0.3
             let showing: Task<Void, Never> = Task { @MainActor in await model.show(1, markRead: false, child: 2) }
             try await QuickReplyFixtures.waitUntil { held.isWaiting }
+            // Only the reader's own read is held, not the check of the reply.
+            service.threadMessagesHook = nil
             model.start(.reply, in: model.reader)
             if draftFirst {
                 try await QuickReplyFixtures.waitUntil { model.reader.quickReply != nil }

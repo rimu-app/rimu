@@ -327,6 +327,12 @@ public final class ReaderModel {
         return askedID
     }
 
+    /// The message the conversation was opened on when that was read and
+    /// does not have it; `nil` also when it could not be read.
+    var absentID: UInt64? {
+        isPartial ? nil : missingID
+    }
+
     /// The conversation's newest message, once the conversation is read.
     public var newestMessageID: UInt64? {
         isPartial ? nil : state.messages.last?.id

@@ -2669,7 +2669,11 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   once it is moved to Trash or Junk, also while that move waits for the
   server, unless it was opened from there (`Store::thread_messages`). A
   message that left while the draft of a reply to it was read is not
-  answered: no box opens, and one being written stays as it is. A
+  answered: no box opens, and one being written stays as it is. The core
+  is asked for that also while the conversation loads
+  (`AppModel.isStillAnswerable`); only when it cannot say, or when the
+  message was known to be missing as the reply was asked for
+  (`ReaderModel.absentID`), is the message answered all the same. A
   reply then answers the newest message left
   (`ReaderModel.replyTargetID`). A message that arrives expands, and so is
   marked read, only in the conversation on screen while the app is in

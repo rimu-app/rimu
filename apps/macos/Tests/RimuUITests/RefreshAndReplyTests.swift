@@ -5,7 +5,7 @@ import XCTest
 
 /// What Reply and "Reply to the latest instead" answer while the open
 /// conversation is refreshed (the reviews of the twenty-seventh to
-/// thirty-second reply in docs/outgoing-signing-review.md).
+/// thirty-third reply in docs/outgoing-signing-review.md).
 @MainActor
 final class RefreshAndReplyTests: XCTestCase {
     /// A fake whose conversation (thread 100) holds the given read
@@ -713,6 +713,92 @@ final class RefreshAndReplyTests: XCTestCase {
                     XCTAssertEqual(reader.quickReply?.compose.draft.info().to, ["sender2@example.com"], name)
                 }
                 XCTAssertEqual(reader.quickReply?.compose.draft.markdown.contains("For Anna"), isWritten ? true : leaves ? nil : false, name)
+            }
+        }
+    }
+
+    /// Message 2 is selected under the row of message 1, and Reply or Reply
+    /// all is asked for while the conversation loads, with or without a
+    /// reply to message 1 being written. Message 2 is thrown away before
+    /// its draft is read, whether the reader had read it or not and
+    /// whichever of the two is ready first: it is not answered. When it
+    /// stays, or the store cannot say, it is.
+    func testAMessageThatLeavesWhileItsConversationLoadsIsNotAnswered() async throws {
+        let choices: [Bool] = [false, true]
+        for (mode, change) in [QuickReplyMode.reply, .replyAll].flatMap({ mode in
+            ["leaves", "stays", "not read"].map { (mode, $0) }
+        }) {
+            for (isWritten, readerFirst, wasRead, refreshes) in choices.flatMap({ isWritten in
+                choices.flatMap { first in choices.flatMap { read in choices.map { (isWritten, first, read, $0) } } }
+            }) {
+                let name: String =
+                    "\(mode), \(change), written: \(isWritten), reader first: \(readerFirst), was read: \(wasRead), refreshes: \(refreshes)"
+                let (service, model): (FakeMailService, AppModel) = await makeMailboxes()
+                service.putFirst(1, in: 10)
+                await model.selectMailbox(10)
+                await model.show(1, markRead: false)
+                let reader: ReaderModel = model.reader
+                if isWritten {
+                    await model.openQuickReply(.reply, to: 1)
+                    reader.quickReply?.setUserText("For Anna")
+                }
+                let written: QuickReplyModel? = reader.quickReply
+                XCTAssertEqual(written != nil, isWritten, name)
+                let load: HeldCall = HeldCall()
+                if wasRead {
+                    service.threadOutgoingHook = { load.wait() }
+                } else {
+                    service.threadMessagesHook = { load.wait() }
+                }
+                let opening: Task<Void, Never> = Task { @MainActor in await model.show(1, markRead: false, child: 2) }
+                try await QuickReplyFixtures.waitUntil { load.isWaiting }
+                service.threadOutgoingHook = nil
+                service.threadMessagesHook = nil
+                let draft: HeldCall = HeldCall()
+                service.replyDraftHook = { id in
+                    if id == 2 {
+                        draft.wait()
+                    }
+                }
+                let place: QuickReplyPlace? = model.quickReplyPlace()
+                XCTAssertEqual(place?.target, 2, name)
+                let asking: Task<Void, Never> = Task { @MainActor in await model.openQuickReply(mode, in: place) }
+                try await QuickReplyFixtures.waitUntil { draft.isWaiting }
+                if change == "leaves" {
+                    service.putFirst(2, in: 20)
+                } else if change == "not read" {
+                    service.threadMessagesHook = { throw RimuError.Storage(message: "disk I/O error") }
+                }
+                if refreshes {
+                    await model.refreshLive()
+                }
+                if readerFirst {
+                    load.release()
+                    await opening.value
+                    draft.release()
+                    await asking.value
+                } else {
+                    draft.release()
+                    await asking.value
+                    load.release()
+                    await opening.value
+                }
+
+                XCTAssertTrue(!isWritten || reader.quickReply === written, name)
+                if change == "leaves" {
+                    try await QuickReplyFixtures.waitUntil { reader.state.messages.map(\.id) == [1] }
+                    XCTAssertEqual(reader.quickReply?.targetID, isWritten ? 1 : nil, name)
+                    XCTAssertEqual(written?.mode ?? .reply, .reply, name)
+                    XCTAssertEqual(written?.compose.draft.info().to ?? ["sender1@example.com"], ["sender1@example.com"], name)
+                    XCTAssertEqual(written?.compose.draft.markdown.contains("> quoted 1"), isWritten ? true : nil, name)
+                } else {
+                    let quick: QuickReplyModel = try XCTUnwrap(reader.quickReply, name)
+                    XCTAssertEqual(quick.targetID, 2, name)
+                    XCTAssertEqual(quick.mode, mode, name)
+                    XCTAssertEqual(quick.compose.draft.info().to, ["sender2@example.com"], name)
+                    XCTAssertTrue(quick.compose.draft.markdown.contains("> quoted 2"), name)
+                }
+                XCTAssertEqual(written?.compose.draft.markdown.contains("For Anna"), isWritten ? true : nil, name)
             }
         }
     }
