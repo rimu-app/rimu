@@ -138,6 +138,76 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
         }
     }
 
+    /// Message 5 in the mailbox tab is taken away, and message 9 is opened
+    /// there meanwhile or after it: message 9 stays open.
+    func testACommandThatEndsLateLeavesTheRowOpenedAfterIt() async throws {
+        for command in Command.allCases {
+            for commandEndsFirst in [false, true] {
+                let name: String = "\(command), the command ends first: \(commandEndsFirst)"
+                let (service, model): (FakeMailService, AppModel) = await makeInbox()
+                await model.open(5)
+                let held: HeldCall = HeldCall()
+                hold(command, with: held, in: service)
+                let given: Task<Void, Error> = Task { @MainActor in try await self.give(command, in: model) }
+                try await QuickReplyFixtures.waitUntil { held.isWaiting }
+                hold(command, with: nil, in: service)
+                if commandEndsFirst {
+                    held.release()
+                    try await given.value
+                }
+                await model.open(9)
+                held.release()
+                try await given.value
+
+                XCTAssertFalse(model.list.rows.contains { $0.id == 5 }, name)
+                XCTAssertEqual(model.list.selectedID, 9, name)
+                XCTAssertEqual(model.reader.replyTargetID, 9, name)
+                if model.reader.replyTargetID == 9 {
+                    try await assertReplyGoes(to: 9, from: model, service, name)
+                }
+            }
+        }
+    }
+
+    /// The only message of a folder is archived: nothing is open then.
+    func testArchivingTheLastRowEmptiesTheReadingPane() async throws {
+        let (service, model): (FakeMailService, AppModel) = await makeInbox()
+        service.addMailbox(id: 40, accountID: 1, name: "Project", kind: .folder)
+        service.addMessages([6], to: 40, read: true)
+        await model.sidebar.load()
+        await model.selectMailbox(40)
+        await model.open(6)
+        await model.perform(.archive)
+
+        XCTAssertTrue(model.list.rows.isEmpty)
+        XCTAssertNil(model.reader.state.row)
+    }
+
+    /// The archiving of message 5 is taken back, and message 9 is opened
+    /// before that has ended: message 9 stays open, and message 5 is in the
+    /// list again. With nothing opened, message 5 is open again.
+    func testAnUndoThatEndsLateLeavesTheRowOpenedAfterIt() async throws {
+        for opens in [true, false] {
+            let name: String = "opens another: \(opens)"
+            let (service, model): (FakeMailService, AppModel) = await makeInbox()
+            await model.open(5)
+            await model.perform(.archive)
+            let held: HeldCall = HeldCall()
+            service.undoAllHook = { held.wait() }
+            let undone: Task<Void, Never> = Task { @MainActor in await model.perform(.undo) }
+            try await QuickReplyFixtures.waitUntil { held.isWaiting }
+            if opens {
+                await model.open(9)
+            }
+            held.release()
+            await undone.value
+
+            XCTAssertTrue(model.list.rows.contains { $0.id == 5 }, name)
+            XCTAssertEqual(model.list.selectedID, opens ? 9 : 5, name)
+            XCTAssertEqual(model.reader.replyTargetID, opens ? 9 : 5, name)
+        }
+    }
+
     /// Message 2 is picked while message 6 is in front in a tab, `p` is
     /// pressed there or not, and the folder of that tab is deleted. The
     /// pick comes in front only without the key, though the tab it was

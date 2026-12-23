@@ -1061,7 +1061,8 @@ public final class AppModel {
     /// Run a move action (archive, trash) on the selected row, through the
     /// row's own mailbox: the whole conversation in mailbox lists (one undo
     /// for all its messages), the single message in search results. The row
-    /// leaves the list and the next row opens.
+    /// leaves the list and the next row opens, unless another row was
+    /// opened before the action ended.
     ///
     /// The move is logged in Activity with the time the call took.
     ///
@@ -1105,9 +1106,12 @@ public final class AppModel {
                 await refreshAfterChange()
                 return
             }
+            let wasSelected: Bool = list.selectedID == id
             let next: UInt64? = list.remove(id)
             offerUndo(UndoOffer(kind: .move(actions, messageID: id), label: label, accountID: accountID))
-            await show(next, markRead: true, isChoice: false)
+            if wasSelected {
+                await show(next, markRead: true, isChoice: false)
+            }
             await sidebar.load()
         } catch {
             notice = "\(failure) failed: \(ErrorText.describe(error))"
@@ -1279,9 +1283,11 @@ public final class AppModel {
     /// - Parameters:
     ///   - actions: The core's actions.
     ///   - messageID: The row it changed.
-    ///   - reselect: Whether to open the row again (it came back to the list).
+    ///   - reselect: Whether to open the row again (it came back to the
+    ///     list), unless something else was opened meanwhile.
     private func undoAction(_ actions: UndoOffer.Actions, messageID: UInt64, reselect: Bool) async {
         let service: MailService = self.service
+        let choices: Int = reader.choices
         do {
             let undone: Bool = try await Background.run {
                 switch actions {
@@ -1299,7 +1305,7 @@ public final class AppModel {
             guard list.rows.contains(where: { $0.id == messageID }) else {
                 return
             }
-            if reselect {
+            if reselect, choices == reader.choices {
                 await show(messageID, markRead: false, isChoice: false)
             } else if list.selectedID == messageID, let row = list.selectedRow {
                 reader.refresh(row)
