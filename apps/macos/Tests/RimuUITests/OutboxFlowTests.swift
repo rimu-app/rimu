@@ -130,6 +130,22 @@ final class OutboxFlowTests: XCTestCase {
         }
     }
 
+    /// Cancel is asked for twice at once: there is one draft and no
+    /// failure, and Undo queues the message again.
+    func testCancellingTwiceAtOnceIsNoFailure() async throws {
+        let (service, model) = await makeApp()
+        async let first: Void = model.cancelOutgoing(30)
+        async let second: Void = model.cancelOutgoing(30)
+        _ = await (first, second)
+
+        XCTAssertNil(model.notice)
+        XCTAssertEqual(try service.drafts().map(\.subject), ["New"])
+        XCTAssertEqual(model.undo.offer?.label, "Moved to Drafts")
+        await model.undoFromBar()
+        XCTAssertEqual(model.outbox.entries.filter { $0.subject == "New" }.count, 1)
+        XCTAssertEqual(try service.drafts().count, 0)
+    }
+
     /// `#` is given for message 30, which has left the Outbox or is being
     /// sent by the time its task begins: the message selected next stays.
     func testCancelOfAMessageThatLeftSparesTheNextOne() async throws {

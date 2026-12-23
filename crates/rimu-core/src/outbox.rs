@@ -64,7 +64,9 @@ impl Core {
         let Some(item) = self.store().outgoing(id)? else {
             return Ok(None);
         };
-        let raw = self.store().outgoing_raw(id)?;
+        let Some(raw) = self.outgoing_bytes(id)? else {
+            return Ok(None);
+        };
         let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         let (document, quoted) = match display_body(&raw).ok_or(CoreError::NotAMessage)? {
             DisplayBody::Html(html) => {
@@ -96,10 +98,7 @@ impl Core {
     /// Inputs: the outbox id and the content id. Returns `None` when the
     /// entry or the image does not exist.
     pub fn outgoing_inline_image(&self, id: OutboxId, content_id: &str) -> Result<Option<InlinePart>> {
-        if self.store().outgoing(id)?.is_none() {
-            return Ok(None);
-        }
-        Ok(inline_part(&self.store().outgoing_raw(id)?, content_id))
+        Ok(self.outgoing_bytes(id)?.and_then(|raw| inline_part(&raw, content_id)))
     }
 
     /// One regular attachment of a waiting outgoing message, to open or save.
@@ -107,10 +106,7 @@ impl Core {
     /// Inputs: the outbox id and the attachment's position in
     /// [`OutgoingView::attachments`]. Returns `None` when there is none.
     pub fn outgoing_attachment(&self, id: OutboxId, index: usize) -> Result<Option<AttachmentData>> {
-        if self.store().outgoing(id)?.is_none() {
-            return Ok(None);
-        }
-        Ok(attachment_data(&self.store().outgoing_raw(id)?, index))
+        Ok(self.outgoing_bytes(id)?.and_then(|raw| attachment_data(&raw, index)))
     }
 
     /// The choice to add the account's signature that a queued message
@@ -175,6 +171,18 @@ impl Core {
     /// [`CoreError::AlreadySending`] when it is being handed to the SMTP
     /// server. In both of those cases nothing is changed and no draft is left.
     pub fn outgoing_to_draft(&self, id: OutboxId) -> Result<Option<DraftId>> {
+        self.outgoing_to_draft_observed(id, &mut || {})
+    }
+
+    /// [`Core::outgoing_to_draft`], telling the caller when the entry was
+    /// found waiting. For tests, which take or change the entry at that
+    /// moment.
+    ///
+    /// Inputs: the outbox id, and a function called once the state was
+    /// checked, before the message is read. Returns as
+    /// [`Core::outgoing_to_draft`].
+    #[doc(hidden)]
+    pub fn outgoing_to_draft_observed(&self, id: OutboxId, checked: &mut dyn FnMut()) -> Result<Option<DraftId>> {
         let Some(item) = self.store().outgoing(id)? else {
             return Ok(None);
         };
@@ -183,7 +191,13 @@ impl Core {
             OutboxState::Sending => return Err(CoreError::AlreadySending),
             OutboxState::Sent => return Ok(None),
         }
-        let raw = self.store().outgoing_raw(id)?;
+        checked();
+        let raw = match self.store().outgoing_raw(id) {
+            Ok(raw) => raw,
+            // Another Cancel or a send pass was faster: no failure to read it.
+            Err(_) if self.no_longer_waits(id)? => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
         let parsed = parse_message_uncapped(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         let mut attachments = Vec::new();
         let mut regular = 0usize;
@@ -267,9 +281,33 @@ impl Core {
             return Ok(Some(draft));
         }
         // A send pass claimed it (or it went) while the draft was being built.
+        self.no_longer_waits(id)?;
+        Ok(None)
+    }
+
+    /// Whether a message that was waiting a moment ago has been sent or
+    /// cancelled since.
+    ///
+    /// Input: the outbox id. Returns false when it still waits, or
+    /// [`CoreError::AlreadySending`] when it is being sent.
+    fn no_longer_waits(&self, id: OutboxId) -> Result<bool> {
         match self.store().outgoing(id)?.map(|item| item.state) {
             Some(OutboxState::Sending) => Err(CoreError::AlreadySending),
-            Some(OutboxState::Queued | OutboxState::Failed | OutboxState::Sent) | None => Ok(None),
+            Some(OutboxState::Queued | OutboxState::Failed) => Ok(false),
+            Some(OutboxState::Sent) | None => Ok(true),
+        }
+    }
+
+    /// The bytes of a message in the Outbox, to show it or a part of it.
+    ///
+    /// Input: the outbox id. Returns `None` when the entry is gone, also
+    /// when it went while it was read; an error when an entry that is
+    /// there cannot be read.
+    fn outgoing_bytes(&self, id: OutboxId) -> Result<Option<Vec<u8>>> {
+        match self.store().outgoing_raw(id) {
+            Ok(raw) => Ok(Some(raw)),
+            Err(_) if self.store().outgoing(id)?.is_none() => Ok(None),
+            Err(error) => Err(error.into()),
         }
     }
 }

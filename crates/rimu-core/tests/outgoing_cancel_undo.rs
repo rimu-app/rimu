@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use rimu_core::{generate_pgp_key, Core, Draft, OutgoingSigning};
+use rimu_core::{generate_pgp_key, Core, CoreError, Draft, OutgoingSigning};
 use rimu_mime::{build_message, parse_message, OutgoingMessage};
 use rimu_model::Address;
 use rimu_store::{
@@ -527,4 +527,55 @@ fn a_signature_with_mail_line_endings_is_cut_off_by_what_was_kept() {
         let cleared = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
         assert_eq!(both_parts(&core, cleared), bare, "{ending:?}: the message without the signature");
     }
+}
+
+/// Two Cancels of one message overlap: the second takes it after the
+/// first found it waiting. The first then says that it is gone, not that
+/// it failed; there is one draft, and Undo queues the message signed as
+/// it was.
+#[test]
+fn a_cancel_overtaken_by_another_is_no_failure() {
+    let (_dir, core, account, forward) = forward_with_footer("Footer test", "Keep signed");
+    let queued = core.send(&forward, Duration::from_secs(600)).unwrap();
+    let original = both_parts(&core, queued);
+
+    let mut saved = None;
+    let late = core.outgoing_to_draft_observed(queued, &mut || saved = core.outgoing_to_draft(queued).unwrap()).unwrap();
+    assert_eq!(late, None, "the message was gone");
+    let saved = saved.expect("moved to Drafts");
+    let drafts = core.store().drafts().unwrap();
+    assert_eq!(drafts.iter().map(|draft| draft.id).collect::<Vec<_>>(), [saved], "one draft");
+
+    let again = core.send_cancelled_again(saved, Duration::ZERO).unwrap();
+    assert_eq!(only_queued(&core, account), again);
+    assert_eq!(core.store().outgoing_signing(again).unwrap(), Some(OutgoingSigning::Pgp));
+    assert_eq!(both_parts(&core, again), original);
+}
+
+/// A send pass claims the message after Cancel found it waiting, and
+/// replaces its file: Cancel says that it is being sent.
+#[test]
+fn a_cancel_overtaken_by_a_send_says_so() {
+    let (_dir, core, account, forward) = forward_with_footer("Footer test", "Keep signed");
+    let queued = core.send(&forward, Duration::from_secs(600)).unwrap();
+    let late = core.outgoing_to_draft_observed(queued, &mut || {
+        assert!(core.store().claim_outgoing(queued).unwrap());
+        assert!(core.store().replace_outgoing_raw(queued, REQUEST).unwrap());
+    });
+    assert!(matches!(late, Err(CoreError::AlreadySending)), "{late:?}");
+    assert_eq!(only_queued(&core, account), queued);
+    assert!(core.store().drafts().unwrap().is_empty(), "no draft is left");
+}
+
+/// The file of a message that still waits cannot be read: that is a
+/// failure, and the message stays in the Outbox.
+#[test]
+fn a_cancel_that_cannot_read_a_waiting_message_fails() {
+    let (dir, core, account, forward) = forward_with_footer("Footer test", "Keep signed");
+    let queued = core.send(&forward, Duration::from_secs(600)).unwrap();
+    let files = dir.path().join("store").join("messages");
+    let late = core.outgoing_to_draft_observed(queued, &mut || std::fs::remove_dir_all(&files).unwrap());
+    assert!(matches!(late, Err(CoreError::Store(_))), "{late:?}");
+    assert_eq!(only_queued(&core, account), queued);
+    assert!(core.store().drafts().unwrap().is_empty(), "no draft is left");
 }

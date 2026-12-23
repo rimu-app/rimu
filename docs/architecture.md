@@ -189,6 +189,9 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   unused by such a step are deleted after its commit, and a failure there
   is only logged: the step is done, and an error would have the app queue
   the message again. Such a file stays behind (nothing collects it later).
+  An entry that another Cancel or a send pass takes between the look at its
+  state and the reading of its message is gone or being sent, not unreadable:
+  the state is looked at again before a read error is reported.
   Cancel, Edit
   and Retry act only on queued or failed entries. A reply or forward keeps `thread_anchor`, the
   Message-ID of its original, and `preview`, the start of its text; its
