@@ -2982,7 +2982,8 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   not count either, and a result that started the app stays in front of it.
   A command that takes a conversation away closes the tab or window it was
   given in, however late it ends, and no other; not that one either when its
-  conversation was opened again meanwhile (`CommandPlace`).
+  conversation was opened again meanwhile (`CommandPlace`). A message chosen in
+  a tab counts as the later choice also once that tab is gone.
   Drafts are also shown beside a
   draft opened from another mailbox: on Gmail All Mail lists them.
 - Every row names the mailbox to act on, so actions work from unified

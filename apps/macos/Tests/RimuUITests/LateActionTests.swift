@@ -137,4 +137,45 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
             try await assertReplyGoes(to: 2, from: model, service, name)
         }
     }
+
+    /// Message 2 is picked while message 6 is in front in a tab, `p` is
+    /// pressed there or not, and the folder of that tab is deleted. The
+    /// pick comes in front only without the key, though the tab it was
+    /// pressed in is gone.
+    func testAKeyPressCountsAfterItsTabIsGone() async throws {
+        for (presses, pickEndsFirst) in [(true, false), (true, true), (false, false), (false, true)] {
+            let name: String = "presses p: \(presses), the pick ends first: \(pickEndsFirst)"
+            let (service, model): (FakeMailService, AppModel) = await makeInbox()
+            service.addMailbox(id: 40, accountID: 1, name: "Project", kind: .folder)
+            service.addMessages([6, 7], to: 40, read: true)
+            service.setThread([6, 7], threadId: 600)
+            for id in [UInt64(6), 7] {
+                service.updateMessage(id) { $0.date = 1_000 + Int64(id) }
+            }
+            await model.sidebar.load()
+            await pick(9, in: model)
+            await pick(7, in: model)
+            let held: HeldCall = HeldCall()
+            service.messageRowHook = { held.wait() }
+            let picked: Task<Void, Never> = Task { @MainActor in await self.pick(2, in: model) }
+            try await QuickReplyFixtures.waitUntil { held.isWaiting }
+            service.messageRowHook = nil
+            if presses {
+                await model.perform(.previousInThread)
+                XCTAssertEqual(model.activeReader.focusedID, 6, name)
+            }
+            if pickEndsFirst {
+                held.release()
+                await picked.value
+            }
+            service.removeMailbox(id: 40)
+            await model.sidebar.load()
+            held.release()
+            await picked.value
+
+            XCTAssertNil(model.tabs.tab(forThread: 600), name)
+            XCTAssertEqual(model.activeReader.replyTargetID, presses ? 9 : 2, name)
+            try await assertReplyGoes(to: presses ? 9 : 2, from: model, service, name)
+        }
+    }
 }

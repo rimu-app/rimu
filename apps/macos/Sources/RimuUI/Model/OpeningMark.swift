@@ -8,10 +8,10 @@ struct OpeningMark {
     let openings: Int
     /// `TabsModel.choices` then.
     let tabChoices: Int
-    /// `ReaderModel.choices` of each mail tab and message window then.
-    let tabReaders: [UUID: Int]
-    /// The reading pane's `ReaderModel.choices` then.
-    let pane: Int
+    /// The readers of the reading pane and of each mail tab and message
+    /// window then, with their `ReaderModel.choices`. What was chosen in one
+    /// counts also once its tab is gone.
+    let readers: [(reader: ReaderModel, choices: Int)]
 }
 
 /// Telling whether something was chosen after a conversation was asked for.
@@ -23,8 +23,7 @@ extension AppModel {
         openings += 1
         return OpeningMark(
             openings: openings, tabChoices: tabs.choices,
-            tabReaders: Dictionary(uniqueKeysWithValues: conversationTabs.map { ($0.id, $0.reader.choices) }),
-            pane: reader.choices)
+            readers: ([reader] + conversationTabs.map(\.reader)).map { ($0, $0.choices) })
     }
 
     /// Whether nothing was chosen since a conversation was asked for: none
@@ -34,7 +33,7 @@ extension AppModel {
     /// - Parameter mark: The mark made then.
     /// - Returns: `false` when a later choice has to stand.
     func isLatestChoice(_ mark: OpeningMark) -> Bool {
-        mark.openings == openings && mark.tabChoices == tabs.choices && mark.pane == reader.choices
-            && conversationTabs.allSatisfy { (mark.tabReaders[$0.id] ?? $0.reader.choices) == $0.reader.choices }
+        mark.openings == openings && mark.tabChoices == tabs.choices
+            && mark.readers.allSatisfy { $0.choices == $0.reader.choices }
     }
 }
