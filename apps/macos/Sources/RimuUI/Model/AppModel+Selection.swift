@@ -201,9 +201,10 @@ extension AppModel {
         let accountIDs: Set<Int64> = accounts(of: done)
         let label: String = action.label(count: done.count)
         logBulk(action, rows: done, accounts: accountIDs, duration: ContinuousClock.now - started)
-        if action.removesRows, place.tab != nil {
+        if action.removesRows, !isInList(place) {
             // A mail tab's conversation left its mailbox: close the tab and
-            // refresh the mailbox tab, whose list may show it.
+            // refresh the mailbox tab, whose list may show it. So may the
+            // list of another mailbox chosen meanwhile.
             if let tab = place.tabToClose {
                 closeDetached(tab)
             }

@@ -229,7 +229,7 @@ extension AppModel {
     ///   - rows: The conversations the command was for.
     ///   - place: Where the command was given.
     private func leaveList(_ done: [MessageRow], among rows: [MessageRow], in place: CommandPlace) async {
-        if place.tab != nil {
+        guard isInList(place) else {
             if let tab = place.tabToClose {
                 closeDetached(tab)
             }

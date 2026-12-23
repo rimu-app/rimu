@@ -1123,7 +1123,7 @@ public final class AppModel {
         let id: UInt64 = row.id
         let threadID: Int64 = row.threadId
         let wholeThread: Bool = actsOnWholeThread
-        let place: CommandPlace = CommandPlace(tab: detached)
+        let place: CommandPlace = CommandPlace(tab: detached, source: list.source)
         let accountID: Int64? = sidebar.account(owning: mailbox)?.id
         let started: ContinuousClock.Instant = ContinuousClock.now
         do {
@@ -1133,9 +1133,10 @@ public final class AppModel {
                     : .single(try message(service, mailbox, id))
             }
             logMove(kind, conversation: wholeThread, mailboxID: mailbox, duration: ContinuousClock.now - started)
-            if place.tab != nil {
+            guard isInList(place) else {
                 // A mail tab's or message window's conversation is gone from its
-                // mailbox: close it and refresh the mailbox tab, whose list may show it.
+                // mailbox: close it and refresh the mailbox tab, whose list may
+                // show it. So may the list of another mailbox chosen meanwhile.
                 if let tab = place.tabToClose {
                     closeDetached(tab)
                 }

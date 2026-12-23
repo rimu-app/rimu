@@ -318,4 +318,55 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
             }
         }
     }
+
+    /// Message 5 is taken out of the Inbox while it is also in the folder
+    /// Project, or is moved there, and Project is shown and message 5
+    /// opened there before the command ends or after it. It belongs there,
+    /// so it stays in the list and open.
+    func testACommandThatEndsLateLeavesTheRowInAnotherFolder() async throws {
+        for (isMove, inBulk, commandEndsFirst) in [
+            (false, false, false), (false, false, true), (false, true, false), (false, true, true),
+            (true, true, false), (true, true, true),
+        ] {
+            let name: String = "moved there: \(isMove), in bulk: \(inBulk), the command ends first: \(commandEndsFirst)"
+            let (service, model): (FakeMailService, AppModel) = await makeInbox()
+            service.addMailbox(id: 40, accountID: 1, name: "Project", kind: .folder)
+            service.addMessages([6], to: 40, read: true)
+            service.setThread([6], threadId: 600)
+            if !isMove {
+                service.addCopy(of: 5, in: 40)
+            }
+            await model.sidebar.load()
+            await model.selectMailbox(10)
+            await model.open(5)
+            let row: MessageRow = try XCTUnwrap(model.list.selectedRow, name)
+            let held: HeldCall = HeldCall()
+            hold(isMove ? .move : .archive, with: held, in: service)
+            let given: Task<Void, Never> = Task { @MainActor in
+                if isMove {
+                    await model.runBulk(.move(folder: "Project"), on: [row], destination: 40)
+                } else if inBulk {
+                    await model.runBulk(.archive, on: [row])
+                } else {
+                    await model.perform(.archive)
+                }
+            }
+            try await QuickReplyFixtures.waitUntil { held.isWaiting }
+            if commandEndsFirst {
+                held.release()
+                await given.value
+            }
+            await model.selectMailbox(40)
+            await model.open(5)
+            held.release()
+            await given.value
+
+            XCTAssertEqual(Set(model.list.rows.map(\.id)), [5, 6], name)
+            XCTAssertEqual(model.list.selectedID, 5, name)
+            XCTAssertEqual(model.reader.replyTargetID, 5, name)
+            if model.reader.replyTargetID == 5 {
+                try await assertReplyGoes(to: 5, from: model, service, name)
+            }
+        }
+    }
 }

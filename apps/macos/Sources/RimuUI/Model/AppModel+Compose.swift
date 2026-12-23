@@ -34,9 +34,11 @@ extension AppModel {
     /// - Parameters:
     ///   - command: The command.
     ///   - reader: The reader clicked in; `nil` for the active one.
-    public func start(_ command: MailCommand, in reader: ReaderModel? = nil) {
+    /// - Returns: The command's task.
+    @discardableResult
+    public func start(_ command: MailCommand, in reader: ReaderModel? = nil) -> Task<Void, Never> {
         let origin: ReplyOrigin = replyOrigin(in: reader)
-        Task { await perform(command, from: origin) }
+        return Task { await perform(command, from: origin) }
     }
 
     /// Reply to the open message (in the shown tab) in the quick-reply box
