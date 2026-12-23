@@ -2983,12 +2983,14 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   A command acts on what was open or selected when it was given, also when
   another tab comes forward before its task begins (`CommandTarget`, taken in
   `AppModel.start`); one chosen in an open row menu acts on the menu's row in
-  the mailbox tab, whichever tab is in front by then.
-  A command that takes a conversation away closes the tab or window it was
-  given in, however late it ends, and no other; not that one either when it was chosen or its
+  the mailbox tab, whichever tab is in front by then. A command that takes a
+  conversation away closes the tab or window it was given in, however late it
+  ends, and no other; not that one either when it was chosen or its
   conversation opened again meanwhile (`CommandPlace`). It takes its rows out
   of the list it was given in only: when another mailbox is shown by then,
-  that list is read again, since the conversation may be there too. A message chosen in
+  that list is read again, since the conversation may be there too. A message
+  picked in Spotlight or in a notification closes an open command palette,
+  which was about the message in front before. A message chosen in
   a tab counts as the later choice also once that tab is gone. A query counts
   as chosen when it is typed: a conversation opened before the search runs
   stays in front of the results, and a mailbox the app chooses by itself

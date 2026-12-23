@@ -415,6 +415,29 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
         }
     }
 
+    /// The command palette, titled with the subject of message 5, is open
+    /// when message 2 is picked in Spotlight or in a notification: it
+    /// closes, so nothing chosen in it reaches another message.
+    func testThePaletteClosesWhenAnotherMessageComesInFront() async throws {
+        for (opening, isOpen) in [("new tab", false), ("open tab", true), ("notification", false)] {
+            let (_, model): (FakeMailService, AppModel) = await makeInbox()
+            if isOpen {
+                await pick(2, in: model)
+            }
+            await pick(5, in: model)
+            await model.perform(.openCommandPalette)
+            XCTAssertTrue(model.palette.isOpen, opening)
+            if opening == "notification" {
+                await model.handleNotification(.open, target: NotificationTarget(messageID: 2, threadID: 100, mailboxID: 10, accountID: 1))
+            } else {
+                await pick(2, in: model)
+            }
+
+            XCTAssertFalse(model.palette.isOpen, opening)
+            XCTAssertEqual(model.activeReader.replyTargetID, 2, opening)
+        }
+    }
+
     /// The row menu's read and star changes are made to its own row too.
     func testAnOpenRowMenuMarksItsOwnRow() async throws {
         for item in [RowMenuItem.markUnread, .star] {

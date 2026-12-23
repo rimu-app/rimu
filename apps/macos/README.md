@@ -275,6 +275,7 @@ live updates.
 the smart mailboxes, each account's inbox and folders or labels, then Add Account. Typing filters
 by fuzzy match (letters in order; prefixes, word starts and runs rank
 higher). Up/Down move, Return runs, Esc or a click outside closes.
+Opening a message from Spotlight or a notification closes it too.
 Commands that cannot run now are dimmed with the reason. `MailCommand` is
 the single source for titles, icons, shortcuts, menus and palette entries.
 "Insert Template…" is an entry of the palette alone: it lists the templates

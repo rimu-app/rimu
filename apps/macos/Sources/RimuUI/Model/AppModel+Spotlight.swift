@@ -40,6 +40,8 @@ extension AppModel {
             return
         }
         notice = nil
+        // An open palette is about the message that was in front.
+        palette.close()
         if let existing = tabs.tab(forThread: row.threadId) {
             tabs.activate(existing)
             await openAgain(existing, from: row, expanding: messageID)

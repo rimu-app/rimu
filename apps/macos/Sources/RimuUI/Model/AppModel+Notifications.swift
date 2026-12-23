@@ -86,6 +86,8 @@ extension AppModel {
         switch action {
         case .open:
             environment.activateApp()
+            // An open palette is about the message that was in front.
+            palette.close()
             await select(.smart(.allInboxes))
             guard let target else {
                 return
