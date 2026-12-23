@@ -136,10 +136,13 @@ extension AppModel {
     ///   - action: The action.
     ///   - rows: The conversations.
     ///   - destination: The mailbox to move to (Move only).
-    func runBulk(_ action: BulkAction, on rows: [MessageRow], destination: Int64? = nil) async {
+    ///   - given: Where the command was given; `nil` for here and now.
+    func runBulk(
+        _ action: BulkAction, on rows: [MessageRow], destination: Int64? = nil, in given: CommandPlace? = nil
+    ) async {
         let service: MailService = self.service
         let started: ContinuousClock.Instant = ContinuousClock.now
-        let tab: MailTab? = tabs.active
+        let place: CommandPlace = given ?? commandPlace(for: rows)
         var ids: [Int64] = []
         var done: [MessageRow] = []
         var failure: String?
@@ -198,10 +201,12 @@ extension AppModel {
         let accountIDs: Set<Int64> = accounts(of: done)
         let label: String = action.label(count: done.count)
         logBulk(action, rows: done, accounts: accountIDs, duration: ContinuousClock.now - started)
-        if action.removesRows, let tab {
+        if action.removesRows, place.tab != nil {
             // A mail tab's conversation left its mailbox: close the tab and
             // refresh the mailbox tab, whose list may show it.
-            closeDetached(tab)
+            if let tab = place.tabToClose {
+                closeDetached(tab)
+            }
             if !ids.isEmpty {
                 undo.present(
                     UndoOffer(
@@ -367,7 +372,7 @@ extension AppModel {
         let current: Set<Int64> = Set(rows.compactMap(\.mailboxId))
         movePicker = MovePickerModel(
             rows: rows, accountID: accountID, accountName: section.name, accountIndex: index,
-            destinations: MovePicker.destinations(in: section, excluding: current))
+            destinations: MovePicker.destinations(in: section, excluding: current), place: commandPlace(for: rows))
     }
 
     /// Close the Move picker without moving (Esc, a click outside).
@@ -383,7 +388,7 @@ extension AppModel {
             return
         }
         movePicker = nil
-        await runBulk(.move(folder: destination.title), on: picker.rows, destination: destination.mailboxID)
+        await runBulk(.move(folder: destination.title), on: picker.rows, destination: destination.mailboxID, in: picker.place)
     }
 
     // MARK: Label picker
@@ -412,6 +417,7 @@ extension AppModel {
         let section: AccountSection = sidebar.sections[index]
         let service: MailService = self.service
         let threadIDs: [Int64] = rows.map(\.threadId)
+        let place: CommandPlace = commandPlace(for: rows)
         let checked: Set<Int64>
         do {
             checked = try await Background.run { () throws -> Set<Int64> in
@@ -428,7 +434,7 @@ extension AppModel {
         }
         movePicker = MovePickerModel(
             purpose: .label, rows: rows, accountID: accountID, accountName: section.name, accountIndex: index,
-            destinations: MovePicker.labels(in: section), checked: checked)
+            destinations: MovePicker.labels(in: section), checked: checked, place: place)
     }
 
     /// Carry out what the open picker's Enter or click picked: move there,
@@ -447,7 +453,8 @@ extension AppModel {
                 await move(to: destination)
             case .label:
                 movePicker = nil
-                await setLabel(destination, on: picker.rows, remove: picker.checked.contains(destination.mailboxID))
+                await setLabel(
+                    destination, on: picker.rows, remove: picker.checked.contains(destination.mailboxID), in: picker.place)
             }
         case .create(let name):
             movePicker = nil
@@ -457,9 +464,9 @@ extension AppModel {
             let created: MoveDestination = MoveDestination(mailboxID: mailboxID, title: name, icon: .folder)
             switch picker.purpose {
             case .move:
-                await runBulk(.move(folder: name), on: picker.rows, destination: mailboxID)
+                await runBulk(.move(folder: name), on: picker.rows, destination: mailboxID, in: picker.place)
             case .label:
-                await setLabel(created, on: picker.rows, remove: false)
+                await setLabel(created, on: picker.rows, remove: false, in: picker.place)
             }
         }
     }
@@ -470,13 +477,15 @@ extension AppModel {
     ///   - label: The label.
     ///   - rows: The conversations.
     ///   - remove: Whether to take it off.
-    private func setLabel(_ label: MoveDestination, on rows: [MessageRow], remove: Bool) async {
+    ///   - place: Where the picker was opened.
+    private func setLabel(_ label: MoveDestination, on rows: [MessageRow], remove: Bool, in place: CommandPlace) async {
         if remove {
             // Conversations shown in the label's own list leave it.
             let leavesList: Bool = rows.allSatisfy { $0.mailboxId == label.mailboxID }
-            await runBulk(.removeLabel(name: label.title, leavesList: leavesList), on: rows, destination: label.mailboxID)
+            await runBulk(
+                .removeLabel(name: label.title, leavesList: leavesList), on: rows, destination: label.mailboxID, in: place)
         } else {
-            await runBulk(.addLabel(name: label.title), on: rows, destination: label.mailboxID)
+            await runBulk(.addLabel(name: label.title), on: rows, destination: label.mailboxID, in: place)
         }
     }
 

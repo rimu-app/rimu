@@ -44,14 +44,17 @@ enum QuickReplyFixtures {
     ///   - service: The fake.
     ///   - autosaveDelay: The pause after an edit before autosave.
     ///   - isAppActive: Whether the app is in front.
+    ///   - searchDebounce: The pause between typing and searching.
+    ///   - password: The password saved for every account, if any.
     /// - Returns: The model.
     static func makeUnloadedModel(
-        _ service: FakeMailService, autosaveDelay: Duration = .seconds(3600), isAppActive: Bool = false
+        _ service: FakeMailService, autosaveDelay: Duration = .seconds(3600), isAppActive: Bool = false,
+        searchDebounce: Duration = .zero, password: String? = nil
     ) -> AppModel {
         AppModel(
             service: service,
-            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
-            searchDebounce: .zero,
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in password }),
+            searchDebounce: searchDebounce,
             undo: UndoModel(window: .seconds(60)),
             sendSyncDelay: .seconds(3600),
             previewDebounce: .zero,

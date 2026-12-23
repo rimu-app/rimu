@@ -37,6 +37,8 @@ public final class MovePickerModel {
     public private(set) var destinations: [MoveDestination]
     /// The labels every conversation already has (their rows show a check).
     public let checked: Set<Int64>
+    /// Where the picker was opened: what is chosen in it acts on that place.
+    let place: CommandPlace
     /// The typed filter.
     public var query: String = "" {
         didSet {
@@ -58,9 +60,10 @@ public final class MovePickerModel {
     ///   - accountIndex: Its sidebar position.
     ///   - destinations: Where they can go, or the labels they can take.
     ///   - checked: The labels every conversation already has.
-    public init(
+    ///   - place: Where it is opened.
+    init(
         purpose: Purpose = .move, rows: [MessageRow], accountID: Int64, accountName: String, accountIndex: Int,
-        destinations: [MoveDestination], checked: Set<Int64> = []
+        destinations: [MoveDestination], checked: Set<Int64> = [], place: CommandPlace
     ) {
         self.purpose = purpose
         self.rows = rows
@@ -69,6 +72,7 @@ public final class MovePickerModel {
         self.accountIndex = accountIndex
         self.destinations = destinations
         self.checked = checked
+        self.place = place
     }
 
     /// "Move N conversations to…" or "Label N conversations…".

@@ -2980,6 +2980,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   does what comes in front when a conversation goes: its folder was deleted,
   or it was archived, moved or snoozed. The mailbox the app starts with does
   not count either, and a result that started the app stays in front of it.
+  A command that takes a conversation away closes the tab or window it was
+  given in, however late it ends, and no other; not that one either when its
+  conversation was opened again meanwhile (`CommandPlace`).
   Drafts are also shown beside a
   draft opened from another mailbox: on Gmail All Mail lists them.
 - Every row names the mailbox to act on, so actions work from unified

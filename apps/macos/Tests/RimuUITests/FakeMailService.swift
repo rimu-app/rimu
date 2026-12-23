@@ -200,6 +200,14 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// Runs in `savedSearches` before it answers, outside the lock: the
     /// app reads them while it starts, after its mailboxes.
     var savedSearchesHook: (@Sendable () -> Void)?
+    /// Runs in `createMailbox` before the folder is made, outside the lock.
+    var createMailboxHook: (@Sendable () -> Void)?
+    /// Runs in `archiveThread` before the conversation is moved, outside the lock.
+    var archiveThreadHook: (@Sendable () -> Void)?
+    /// Runs in `snoozeThread` before the conversation is snoozed, outside the lock.
+    var snoozeThreadHook: (@Sendable () -> Void)?
+    /// Runs in `undoAll` before anything is taken back, outside the lock.
+    var undoAllHook: (@Sendable () -> Void)?
     /// Runs in `moveThreadTo` once the conversation is moved, outside the lock.
     var moveThreadHook: (@Sendable () -> Void)?
     /// Runs in `messageRow` once the row is read, outside the lock.
@@ -2009,7 +2017,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: One action id per message moved.
     func archiveThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
-        try recordThrowing("archiveThread") {
+        locked { archiveThreadHook }?()
+        return try recordThrowing("archiveThread") {
             if let actionError {
                 throw actionError
             }
@@ -2019,6 +2028,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.snoozeThread(threadId:until:)`.
     func snoozeThread(threadId: Int64, until: Int64) throws {
+        locked { snoozeThreadHook }?()
         record("snoozeThread") {
             snoozes[threadId] = until
             returnedThreads[threadId] = nil
@@ -2421,7 +2431,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The new mailbox's id.
     func createMailbox(accountId: Int64, secret: String, name: String) throws -> Int64 {
-        try recordThrowing("createMailbox") {
+        locked { createMailboxHook }?()
+        return try recordThrowing("createMailbox") {
             if let createMailboxError {
                 throw createMailboxError
             }
@@ -2553,7 +2564,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: Whether every action was undone.
     func undoAll(actionIds: [Int64]) throws -> Bool {
-        record("undoAll") {
+        locked { undoAllHook }?()
+        return record("undoAll") {
             undoAllCalls.append(actionIds)
             var all: Bool = true
             for id in actionIds.reversed() {

@@ -1,0 +1,140 @@
+import RimuCore
+import XCTest
+
+@testable import RimuUI
+
+/// Commands and searches that end after something else was chosen: they
+/// change what they were given for, and leave the later choice in front.
+/// Each is also tried ending first, which has to come to the same.
+@MainActor
+final class LateActionTests: XCTestCase, SpotlightPicking {
+    /// A command that takes a conversation away.
+    private enum Command: CaseIterable {
+        case archive
+        case snooze
+        case move
+        case moveToNewFolder
+    }
+
+    /// The Inbox with messages 5 and 9 in conversations of their own
+    /// (threads 500 and 900) next to 1 and 2 (thread 100).
+    ///
+    /// - Parameter searchDebounce: The pause between typing and searching.
+    /// - Returns: The fake and a model that shows All inboxes.
+    private func makeInbox(searchDebounce: Duration = .zero) async -> (FakeMailService, AppModel) {
+        let service: FakeMailService = QuickReplyFixtures.makeMailboxService()
+        for id in [UInt64(5), 9] {
+            service.addMessages([id], to: 10, read: true)
+            service.setThread([id], threadId: Int64(id) * 100)
+        }
+        let model: AppModel = QuickReplyFixtures.makeUnloadedModel(service, searchDebounce: searchDebounce, password: "test")
+        await model.loadInitialState()
+        return (service, model)
+    }
+
+    /// Have the service call a command makes wait.
+    ///
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - hold: What it waits for; `nil` for nothing any more.
+    ///   - service: The fake.
+    private func hold(_ command: Command, with hold: HeldCall?, in service: FakeMailService) {
+        let hook: (@Sendable () -> Void)? = hold.map { hold in { hold.wait() } }
+        switch command {
+        case .archive:
+            service.archiveThreadHook = hook
+        case .snooze:
+            service.snoozeThreadHook = hook
+        case .move:
+            service.moveThreadHook = hook
+        case .moveToNewFolder:
+            service.createMailboxHook = hook
+        }
+    }
+
+    /// Give a command for the conversation in front.
+    ///
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - model: The model.
+    private func give(_ command: Command, in model: AppModel) async throws {
+        switch command {
+        case .archive:
+            await model.perform(.archive)
+        case .snooze:
+            await model.snoozeTargets(until: Date(timeIntervalSinceNow: 86_400))
+        case .move:
+            await model.perform(.move)
+            await model.move(to: MoveDestination(mailboxID: 30, title: "Archive", icon: .folder))
+        case .moveToNewFolder:
+            await model.perform(.move)
+            await model.choose(.create(name: "New"))
+        }
+    }
+
+    /// Message 5, in a tab or in the mailbox tab, is taken away by a
+    /// command, and message 2, or message 5 itself, is picked in Spotlight
+    /// while that is under way or after it. The pick is in front and is
+    /// answered, and message 5 is open only when it was picked.
+    func testACommandThatEndsLateLeavesThePickInFront() async throws {
+        for (command, inTab) in Command.allCases.flatMap({ [($0, true), ($0, false)] }) {
+            for (picked, commandEndsFirst) in [(UInt64(2), false), (2, true), (5, false), (5, true)]
+            // The fake does not know an archived message any more.
+            where !(command == .archive && picked == 5 && commandEndsFirst) {
+                let name: String = "\(command), in a tab: \(inTab), \(picked) picked, the command ends first: \(commandEndsFirst)"
+                let (service, model): (FakeMailService, AppModel) = await makeInbox()
+                await pick(9, in: model)
+                if inTab {
+                    await pick(5, in: model)
+                } else {
+                    model.tabs.selectMailbox()
+                    await model.open(5)
+                }
+                let held: HeldCall = HeldCall()
+                hold(command, with: held, in: service)
+                let given: Task<Void, Error> = Task { @MainActor in try await self.give(command, in: model) }
+                try await QuickReplyFixtures.waitUntil { held.isWaiting }
+                hold(command, with: nil, in: service)
+                if commandEndsFirst {
+                    held.release()
+                    try await given.value
+                }
+                await pick(picked, in: model)
+                held.release()
+                try await given.value
+
+                XCTAssertNil(model.notice, name)
+                XCTAssertEqual(model.tabs.tabs.map(\.threadID), [900, picked == 5 ? 500 : 100], name)
+                XCTAssertEqual(model.activeReader.replyTargetID, picked, name)
+                if model.activeReader.replyTargetID == picked {
+                    try await assertReplyGoes(to: picked, from: model, service, name)
+                }
+            }
+        }
+    }
+
+    /// The Move picker or the Snooze menu is open for message 5 when
+    /// message 2 is picked; what is chosen there then closes the tab of
+    /// message 5 only.
+    func testAMenuOpenDuringAPickActsOnItsOwnTab() async throws {
+        for (snoozes, inTab) in [(false, true), (true, true), (false, false), (true, false)] {
+            let name: String = "snoozes: \(snoozes), in a tab: \(inTab)"
+            let (service, model): (FakeMailService, AppModel) = await makeInbox()
+            if inTab {
+                await pick(5, in: model)
+            } else {
+                await model.open(5)
+            }
+            await model.perform(snoozes ? .snooze : .move)
+            await pick(2, in: model)
+            if snoozes {
+                await model.chooseSnooze(until: Date(timeIntervalSinceNow: 86_400))
+            } else {
+                await model.move(to: MoveDestination(mailboxID: 30, title: "Archive", icon: .folder))
+            }
+
+            XCTAssertEqual(model.tabs.tabs.map(\.threadID), [100], name)
+            try await assertReplyGoes(to: 2, from: model, service, name)
+        }
+    }
+}

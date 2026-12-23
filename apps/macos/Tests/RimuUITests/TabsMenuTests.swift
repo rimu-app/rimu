@@ -94,7 +94,7 @@ final class TabsMenuTests: XCTestCase {
             case .tabsMenu:
                 model.tabs.openMenu()
             case .movePicker:
-                model.movePicker = MovePickerModel(rows: [], accountID: 1, accountName: "Test", accountIndex: 0, destinations: [])
+                model.movePicker = MovePickerModel(rows: [], accountID: 1, accountName: "Test", accountIndex: 0, destinations: [], place: CommandPlace(tab: nil))
             case .sortMenu:
                 model.sortMenu = SortMenuState(highlighted: .relevance)
             case .rowMenu:

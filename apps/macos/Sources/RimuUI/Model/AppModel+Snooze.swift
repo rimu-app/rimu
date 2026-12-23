@@ -22,6 +22,8 @@ public struct SnoozePickerState: Equatable, Sendable {
     public let now: Date
     /// Whether it opens at "Pick Date and Time…" (snapshots).
     public var opensAtPick: Bool = false
+    /// Where the menu was opened: the time chosen in it acts on that place.
+    var given: CommandPlace?
 }
 
 /// "Snooze" and "Unsnooze": one command (`MailCommand.snooze`) that hides
@@ -71,7 +73,7 @@ extension AppModel {
         }
         switch state.action {
         case .snooze:
-            snoozePicker = SnoozePickerState(rows: rows, place: place, now: environment.now())
+            snoozePicker = SnoozePickerState(rows: rows, place: place, now: environment.now(), given: commandPlace(for: rows))
         case .unsnooze:
             await unsnooze(rows)
         }
@@ -110,7 +112,7 @@ extension AppModel {
             return
         }
         snoozePicker = nil
-        await snooze(picker.rows, until: date)
+        await snooze(picker.rows, until: date, in: picker.given)
     }
 
     /// Hide conversations until a time and offer Undo ("Snoozed until …").
@@ -118,8 +120,10 @@ extension AppModel {
     /// - Parameters:
     ///   - rows: The conversations.
     ///   - date: When they return.
-    func snooze(_ rows: [MessageRow], until date: Date) async {
+    ///   - given: Where the command was given; `nil` for here and now.
+    func snooze(_ rows: [MessageRow], until date: Date, in given: CommandPlace? = nil) async {
         let service: MailService = self.service
+        let place: CommandPlace = given ?? commandPlace(for: rows)
         let until: Int64 = Int64(date.timeIntervalSince1970.rounded(.up))
         var done: [MessageRow] = []
         var failure: String?
@@ -142,7 +146,7 @@ extension AppModel {
             UndoOffer(
                 kind: .snooze(threadIDs: done.map(\.threadId)),
                 label: SnoozeText.snoozed(count: done.count, until: date, now: environment.now())))
-        await leaveList(done, among: rows)
+        await leaveList(done, among: rows, in: place)
         await armDueTimer()
     }
 
@@ -151,6 +155,7 @@ extension AppModel {
     /// - Parameter rows: The conversations.
     func unsnooze(_ rows: [MessageRow]) async {
         let service: MailService = self.service
+        let place: CommandPlace = commandPlace(for: rows)
         var done: [MessageRow] = []
         var records: [SnoozeRecord] = []
         var failure: String?
@@ -175,7 +180,7 @@ extension AppModel {
         if !records.isEmpty {
             undo.present(UndoOffer(kind: .unsnooze(records), label: SnoozeText.unsnoozed(count: done.count)))
         }
-        await leaveList(done, among: rows)
+        await leaveList(done, among: rows, in: place)
         await armDueTimer()
     }
 
@@ -216,15 +221,18 @@ extension AppModel {
     }
 
     /// After conversations were snoozed or unsnoozed: the open one gives
-    /// way to the next in a list that no longer shows it, a mail tab on it
-    /// closes, a selection is cleared, and the list and counts are read again.
+    /// way to the next in a list that no longer shows it, the mail tab the
+    /// command was given in closes, a selection is cleared, and the list and counts are read again.
     ///
     /// - Parameters:
     ///   - done: The conversations changed.
     ///   - rows: The conversations the command was for.
-    private func leaveList(_ done: [MessageRow], among rows: [MessageRow]) async {
-        if let tab = detached, done.contains(where: { $0.threadId == tab.threadID }) {
-            closeDetached(tab)
+    ///   - place: Where the command was given.
+    private func leaveList(_ done: [MessageRow], among rows: [MessageRow], in place: CommandPlace) async {
+        if place.tab != nil {
+            if let tab = place.tabToClose {
+                closeDetached(tab)
+            }
             await refreshAfterChange()
             return
         }
