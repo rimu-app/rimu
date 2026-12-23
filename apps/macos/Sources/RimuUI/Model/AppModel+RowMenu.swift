@@ -325,7 +325,7 @@ extension AppModel {
     private var openRowTarget: CommandTarget {
         CommandTarget(
             row: list.selectedRow, selection: nil, wholeThread: list.showsConversations,
-            place: CommandPlace(tab: nil, source: list.source), inMessageWindow: false)
+            place: CommandPlace(tab: nil, source: list.source), inMessageWindow: false, outgoingID: nil)
     }
 
     /// What Reply, Reply All or Forward in the open menu answers: on the

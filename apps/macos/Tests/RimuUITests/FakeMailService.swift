@@ -1334,6 +1334,20 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
+    /// Change how far a message in the Outbox is.
+    ///
+    /// - Parameters:
+    ///   - id: The outbox id.
+    ///   - status: Its new status.
+    func markOutgoing(_ id: Int64, as status: OutboxStatus) {
+        locked {
+            guard let index = outboxEntries.firstIndex(where: { $0.entry.id == id }) else {
+                return
+            }
+            outboxEntries[index].entry.status = status
+        }
+    }
+
     /// See `MailService.waitingOutbox()`.
     ///
     /// - Returns: Queued, sending and failed messages of all accounts, newest first.

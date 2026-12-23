@@ -13,6 +13,8 @@ struct CommandTarget {
     let place: CommandPlace
     /// Whether a message window had the keyboard.
     let inMessageWindow: Bool
+    /// The message selected in the Outbox, for a command given there.
+    let outgoingID: Int64?
 
     /// Whether the command was given in the Outbox, which has its own
     /// meaning for some: not when a mail tab or a window was in front of it.
@@ -33,6 +35,7 @@ extension AppModel {
     func commandTarget() -> CommandTarget {
         CommandTarget(
             row: actionRow, selection: bulkTargets, wholeThread: actsOnWholeThread,
-            place: CommandPlace(tab: detached, source: list.source), inMessageWindow: messageWindows.focused != nil)
+            place: CommandPlace(tab: detached, source: list.source), inMessageWindow: messageWindows.focused != nil,
+            outgoingID: outbox.selectedID)
     }
 }

@@ -57,9 +57,12 @@ extension AppModel {
     /// Commands in the Outbox list: `j`/`k` move, `#` cancels, the mail
     /// actions and conversation keys do nothing; the rest behave as anywhere.
     ///
-    /// - Parameter command: The command.
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - id: The message that was selected when it was given. One that has
+    ///     left the Outbox since is not replaced by the one selected now.
     /// - Returns: `true` when the Outbox handled it.
-    func performInOutbox(_ command: MailCommand) async -> Bool {
+    func performInOutbox(_ command: MailCommand, on id: Int64?) async -> Bool {
         switch command {
         case .next:
             outbox.move(1)
@@ -68,7 +71,7 @@ extension AppModel {
             outbox.move(-1)
             return true
         case .trash:
-            if let id = outbox.selectedID {
+            if let id {
                 await cancelOutgoing(id)
             }
             return true

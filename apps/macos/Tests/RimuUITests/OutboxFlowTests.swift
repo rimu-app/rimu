@@ -103,6 +103,56 @@ final class OutboxFlowTests: XCTestCase {
         XCTAssertNil(model.tabs.active)
     }
 
+    /// `#` is given for message 30, and message 31 selected, or the Inbox
+    /// shown, before its task begins or after it has ended: message 30 goes
+    /// to Drafts and the others stay queued as they are.
+    func testCancelTakesBackTheMessageItWasGivenFor() async throws {
+        for (showsInbox, endsFirst) in [(false, false), (false, true), (true, false), (true, true)] {
+            let name: String = "the Inbox shown: \(showsInbox), Cancel ends first: \(endsFirst)"
+            let (service, model) = await makeApp()
+            await model.select(.outbox)
+            model.outbox.select(30)
+            let others: [OutboxEntry] = model.outbox.entries.filter { $0.id != 30 }
+            let started: Task<Void, Never> = model.start(.trash)
+            if endsFirst {
+                await started.value
+            }
+            if showsInbox {
+                await model.selectMailbox(10)
+            } else {
+                model.outbox.select(31)
+            }
+            await started.value
+
+            XCTAssertEqual(try service.waitingOutbox(), others, name)
+            XCTAssertEqual(try service.drafts().map(\.subject), ["New"], name)
+            XCTAssertEqual(model.outbox.selectedID, 31, name)
+        }
+    }
+
+    /// `#` is given for message 30, which has left the Outbox or is being
+    /// sent by the time its task begins: the message selected next stays.
+    func testCancelOfAMessageThatLeftSparesTheNextOne() async throws {
+        for isSending in [false, true] {
+            let name: String = "is being sent: \(isSending)"
+            let (service, model) = await makeApp()
+            await model.select(.outbox)
+            model.outbox.select(30)
+            let others: [OutboxEntry] = model.outbox.entries.filter { $0.id != 30 }
+            let started: Task<Void, Never> = model.start(.trash)
+            service.markOutgoing(30, as: isSending ? .sending : .sent)
+            model.outbox.apply(try service.waitingOutbox())
+            if isSending {
+                model.outbox.select(31)
+            }
+            XCTAssertEqual(model.outbox.selectedID, 31, name)
+            await started.value
+
+            XCTAssertEqual(try service.waitingOutbox().filter { $0.id != 30 }, others, name)
+            XCTAssertEqual(try service.drafts().count, 0, name)
+        }
+    }
+
     /// A message being sent counts as sending, cannot be taken back, and stays.
     func testAMessageBeingSentCannotBeTakenBack() async throws {
         let (service, model) = await makeApp()

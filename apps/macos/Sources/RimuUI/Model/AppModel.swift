@@ -695,7 +695,7 @@ public final class AppModel {
             // A message window has the keyboard: the main window's list, search and overlays stay put.
             return
         }
-        if target.isInOutbox, await performInOutbox(command) {
+        if target.isInOutbox, await performInOutbox(command, on: target.outgoingID) {
             return
         }
         if command == .clearSearch, !list.multi.isEmpty {
