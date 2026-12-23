@@ -63,11 +63,14 @@ public final class MailTab: Identifiable {
     ///   - highlight: The words of the search the row was opened from, to
     ///     show highlighted; `nil` for none.
     ///   - opening: Which mailbox the conversation counts as opened from.
+    ///   - isChoice: Whether it counts in `ReaderModel.choices`.
     /// - Returns: The messages expanded, to be marked read.
     @discardableResult
     public func load(
-        _ row: MessageRow, expanding hit: UInt64?, highlight: SearchHighlight? = nil, opening: ReaderOpening = .ofRow
+        _ row: MessageRow, expanding hit: UInt64?, highlight: SearchHighlight? = nil, opening: ReaderOpening = .ofRow,
+        isChoice: Bool = true
     ) async -> [MessageRow] {
-        await reader.show(row, conversation: true, expanding: hit, highlight: highlight, opening: opening)
+        await reader.show(
+            row, conversation: true, expanding: hit, highlight: highlight, opening: opening, isChoice: isChoice)
     }
 }

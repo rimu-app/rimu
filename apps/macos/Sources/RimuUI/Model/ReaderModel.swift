@@ -484,23 +484,25 @@ public final class ReaderModel {
     ///   - highlight: The words of the search the row was opened from, to
     ///     show highlighted; `nil` for none.
     ///   - opening: Which mailbox it counts as opened from (`openedFrom`).
+    ///   - isChoice: Whether it counts in `choices`; `false` for what was
+    ///     asked for before something else was.
     /// - Returns: The messages expanded (to be marked read).
     @discardableResult
     public func show(
         _ row: MessageRow, conversation: Bool, expanding target: UInt64? = nil, highlight: SearchHighlight? = nil,
-        opening: ReaderOpening = .ofRow
+        opening: ReaderOpening = .ofRow, isChoice: Bool = true
     ) async -> [MessageRow] {
         loadingMailbox = row.mailboxId
         switch opening {
         case .ofRow:
             openedFrom = row.mailboxId
             undecidedHit = nil
-            choices += 1
+            choices += isChoice ? 1 : 0
         case .asBefore:
             undecidedHit = nil
         case .asBeforeIfShown:
             undecidedHit = target ?? row.id
-            choices += 1
+            choices += isChoice ? 1 : 0
         }
         if quickReply?.threadID != row.threadId {
             dropQuickReply()
@@ -624,11 +626,14 @@ public final class ReaderModel {
     /// Expand a message (a click on its row) and focus it. It then counts as
     /// expanded by the user: `n`/`p` leaving it keep it expanded.
     ///
-    /// - Parameter id: The message.
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - isChoice: Whether it counts in `choices`; `false` for what was
+    ///     asked for before something else was.
     /// - Returns: The message if it was newly expanded, else nothing.
     @discardableResult
-    public func expand(_ id: UInt64) async -> [MessageRow] {
-        choices += 1
+    public func expand(_ id: UInt64, isChoice: Bool = true) async -> [MessageRow] {
+        choices += isChoice ? 1 : 0
         expandedOnArrival = nil
         if missingID != nil {
             // The user turned to a message that is shown.

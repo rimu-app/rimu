@@ -2975,7 +2975,8 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   the conversation than are shown. An opening that waits for a read leaves
   alone what was opened or chosen after it (`ReaderModel.choices`), and a
   Spotlight result whose message is still looked up does not come in front of
-  a later opening, tab or message (`OpeningMark`). Drafts are also shown beside a
+  a later opening, tab or message (`OpeningMark`). An opening that ends after
+  a later one was asked for does not count as chosen after it. Drafts are also shown beside a
   draft opened from another mailbox: on Gmail All Mail lists them.
 - Every row names the mailbox to act on, so actions work from unified
   mailboxes and from search. Whole-conversation actions return several action

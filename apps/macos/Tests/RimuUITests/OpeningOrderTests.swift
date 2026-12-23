@@ -78,6 +78,48 @@ final class OpeningOrderTests: XCTestCase {
         }
     }
 
+    /// Message 2, which is answered already, is picked again and its
+    /// conversation is read; then message 1 of it, or message 9 of another
+    /// one, is picked and its row is looked up. The later pick is answered,
+    /// whichever read ends first, also when message 2's conversation has
+    /// changed in the store and is loaded again.
+    func testAnEarlierPickThatEndsFirstLeavesTheLaterOneItsPlace() async throws {
+        for later in [UInt64(1), 9] {
+            for changes in [false, true] {
+                for earlierEndsFirst in [true, false] {
+                    let name: String = "\(later) picked later, changed: \(changes), the earlier ends first: \(earlierEndsFirst)"
+                    let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes()
+                    service.addMessages([9], to: 10, read: true)
+                    service.setThread([9], threadId: 900)
+                    await model.refreshLive()
+                    await pick(2, in: model)
+                    if changes {
+                        QuickReplyFixtures.add(3, read: true, to: service)
+                    }
+                    let conversation: HeldCall = HeldCall()
+                    service.threadMessagesHook = { conversation.wait() }
+                    let earlier: Task<Void, Never> = Task { @MainActor in await self.pick(2, in: model) }
+                    try await QuickReplyFixtures.waitUntil { conversation.isWaiting }
+                    service.threadMessagesHook = nil
+                    let row: HeldCall = HeldCall()
+                    service.messageRowHook = { row.wait() }
+                    let last: Task<Void, Never> = Task { @MainActor in await self.pick(later, in: model) }
+                    try await QuickReplyFixtures.waitUntil { row.isWaiting }
+                    service.messageRowHook = nil
+                    for (hold, task) in earlierEndsFirst ? [(conversation, earlier), (row, last)] : [(row, last), (conversation, earlier)] {
+                        hold.release()
+                        await task.value
+                    }
+
+                    let reader: ReaderModel = model.activeReader
+                    XCTAssertEqual(reader.state.messages.filter(\.isExpanded).map(\.id), [later], name)
+                    XCTAssertEqual(reader.replyTargetID, later, name)
+                    try await assertReplyGoes(to: later, from: model, service, name)
+                }
+            }
+        }
+    }
+
     /// Two conversations are open in tabs, message 2 in front is picked in
     /// Spotlight again, and while its row is looked up the other tab, or a
     /// message in the mailbox tab, is chosen: that stays in front as it is
