@@ -1,7 +1,10 @@
 //! "Send Later": a draft queued for a time the user chose, sent then, and
 //! still taken back, cancelled or sent at once like any queued message.
 
-use rimu_core::{Core, CoreError, Draft};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use rimu_core::{Core, CoreError, Draft, OutgoingAttachment};
 use rimu_mime::{no_extract, parse_message};
 use rimu_model::Address;
 use rimu_store::{AccountId, DraftContent, OutboxState};
@@ -120,4 +123,96 @@ fn a_failed_scheduled_message_reads_as_any_failed_one() {
     assert!(!core.send_now(id).unwrap(), "Retry, not Send now");
     assert!(core.store().retry_outgoing(id).unwrap());
     assert_eq!(core.store().outgoing(id).unwrap().unwrap().state, OutboxState::Queued);
+}
+
+/// Reads a queued message, or a part of it, to show it.
+type Show = fn(&Core, rimu_store::OutboxId) -> Result<Option<Vec<u8>>, CoreError>;
+
+/// The reads that show a queued message: its text, an inline image and an
+/// attachment.
+const SHOWN: [(&str, Show); 3] = [
+    ("the view", |core, id| Ok(core.outgoing_view(id)?.map(|view| view.document.into_bytes()))),
+    ("an inline image", |core, id| Ok(core.outgoing_inline_image(id, "c1")?.map(|image| image.data))),
+    ("an attachment", |core, id| Ok(core.outgoing_attachment(id, 0)?.map(|file| file.data))),
+];
+
+/// The one file under a directory.
+fn only_file(dir: &Path) -> PathBuf {
+    let entries: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()).collect();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    if entries[0].is_dir() {
+        only_file(&entries[0])
+    } else {
+        entries[0].clone()
+    }
+}
+
+/// Show a scheduled message while it is dated for sending, which replaces
+/// its file after the read has looked up the old one.
+///
+/// The old file is a named pipe, so the read stops when it opens it, and
+/// what the pipe gives is no message.
+///
+/// Inputs: the read, and whether the new file is lost too. Returns what
+/// it gave before, and what it gives meanwhile.
+fn shown_while_dated(show: Show, new_file_is_lost: bool) -> (Option<Vec<u8>>, Result<Option<Vec<u8>>, CoreError>) {
+    let (dir, core, account) = fixture();
+    let file = |filename: &str, mime: &str, data: &[u8], inline_cid: Option<&str>| OutgoingAttachment {
+        filename: filename.into(),
+        mime: mime.into(),
+        data: data.to_vec(),
+        inline_cid: inline_cid.map(Into::into),
+    };
+    let message = Draft {
+        markdown: "See ![chart](cid:c1).".into(),
+        attachments: vec![
+            file("menu.txt", "text/plain", b"margherita", None),
+            file("c.png", "image/png", &[1, 2, 3], Some("c1")),
+        ],
+        ..draft(account, "Later")
+    };
+    let id = core.send_at(&message, None, 2_000_000_000, 1_000).unwrap();
+    let before = show(&core, id).unwrap();
+    let raw = core.store().outgoing_raw(id).unwrap();
+    assert!(core.send_now(id).unwrap());
+    assert!(core.store().claim_outgoing(id).unwrap());
+
+    let messages = dir.path().join("store").join("messages");
+    let old = only_file(&messages);
+    std::fs::remove_file(&old).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&old).status().unwrap().success());
+    let meanwhile = std::thread::scope(|scope| {
+        let reading = scope.spawn(|| show(&core, id));
+        // Opens once the read has the old file open.
+        let mut pipe = std::fs::OpenOptions::new().write(true).open(&old).unwrap();
+        assert!(core.date_for_sending(id, &raw, 1_900_000_000).unwrap().is_some());
+        assert!(!old.exists(), "the old file is gone");
+        if new_file_is_lost {
+            std::fs::remove_dir_all(&messages).unwrap();
+        }
+        pipe.write_all(b"no message").unwrap();
+        drop(pipe);
+        reading.join().unwrap()
+    });
+    (before, meanwhile)
+}
+
+/// A message is shown while it is dated for sending: the read goes on
+/// with the new file.
+#[test]
+fn a_message_can_be_shown_while_it_is_dated() {
+    for (what, show) in SHOWN {
+        let (before, meanwhile) = shown_while_dated(show, false);
+        assert!(before.is_some(), "{what}");
+        assert_eq!(meanwhile.unwrap(), before, "{what}");
+    }
+}
+
+/// The new file cannot be read either: that is a failure.
+#[test]
+fn a_message_whose_file_is_lost_cannot_be_shown() {
+    for (what, show) in SHOWN {
+        let (_, meanwhile) = shown_while_dated(show, true);
+        assert!(matches!(meanwhile, Err(CoreError::Store(_))), "{what}: {meanwhile:?}");
+    }
 }

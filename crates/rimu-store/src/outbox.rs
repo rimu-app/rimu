@@ -527,14 +527,39 @@ impl Store {
 
     /// Read the raw bytes of an outbox entry.
     ///
-    /// Input: the outbox id. Returns the message, or [`StoreError::NotFound`].
+    /// A message being sent can get another file meanwhile
+    /// ([`Store::replace_outgoing_raw`]), and the old one is deleted: the
+    /// new one is read then.
+    ///
+    /// Input: the outbox id. Returns the message, [`StoreError::NotFound`]
+    /// for an entry that is not there (any more), or why its file cannot
+    /// be read.
     pub fn outgoing_raw(&self, id: OutboxId) -> Result<Vec<u8>> {
-        let hash: Vec<u8> = self.read(|conn| {
+        let mut hash = self.outgoing_hash(id)?;
+        loop {
+            match self.blobs.get(&hash) {
+                Ok(raw) => return Ok(raw),
+                Err(error) => {
+                    let current = self.outgoing_hash(id)?;
+                    if current == hash {
+                        return Err(error);
+                    }
+                    hash = current;
+                }
+            }
+        }
+    }
+
+    /// The content hash of an outbox entry's file.
+    ///
+    /// Input: the outbox id. Returns the hash, or [`StoreError::NotFound`].
+    fn outgoing_hash(&self, id: OutboxId) -> Result<ContentHash> {
+        let stored: Vec<u8> = self.read(|conn| {
             conn.query_row("SELECT content_hash FROM outbox WHERE id = ?1", [id.0], |row| row.get(0))
                 .optional()?
                 .ok_or(StoreError::NotFound("outbox entry"))
         })?;
-        self.blobs.get(&ContentHash::from_slice(&hash)?)
+        ContentHash::from_slice(&stored)
     }
 
     /// Whether a queued message's `Date` header is set again when it is

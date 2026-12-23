@@ -1168,7 +1168,9 @@ delay.
   are given a new `Date` right after the delivery pass claims them
   (`Core::date_for_sending`, `rimu_mime::redate`: only that header
   changes) and stored in place of the old ones
-  (`replace_outgoing_raw`), before SMTP. This covers a send at its time,
+  (`replace_outgoing_raw`), before SMTP. A read that finds the old file
+  gone goes on with the new one (`outgoing_raw`), so the message can be
+  shown meanwhile. This covers a send at its time,
   an early one with Send now, a late one after the app was closed, and a
   retry, which is dated again. The local Sent row and the copy uploaded
   to Sent are made from the stored bytes, so they show the same date. If
