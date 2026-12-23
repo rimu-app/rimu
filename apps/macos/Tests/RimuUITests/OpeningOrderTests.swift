@@ -169,6 +169,113 @@ final class OpeningOrderTests: XCTestCase {
         }
     }
 
+    /// What makes the conversation in front go while a pick is looked up.
+    private enum Leaving: CaseIterable {
+        /// Its folder is deleted elsewhere.
+        case folder
+        /// It is archived.
+        case archived
+        /// It is snoozed.
+        case snoozed
+        /// It is moved with the Move picker.
+        case moved
+        /// Its tab is closed by hand.
+        case closed
+    }
+
+    /// Message 9 is open in a tab, and message 5 of a folder of its own in
+    /// a tab in front or in the mailbox tab. Message 2 is picked, and while
+    /// its row is looked up message 5 goes, which closes its tab or shows
+    /// the next message. The pick comes in front all the same, unless the
+    /// tab was closed by hand; asked for after that, it always does.
+    func testAConversationThatGoesByItselfLeavesThePickInFront() async throws {
+        for (leaving, inTab) in Leaving.allCases.flatMap({ [($0, true), ($0, false)] }) where inTab || leaving != .closed {
+            // The commands act on what is in front, so only the folder can go after the pick.
+            for pickEndsFirst in leaving == .folder ? [false, true] : [false] {
+                let name: String = "\(leaving), in a tab: \(inTab), the pick ends first: \(pickEndsFirst)"
+                let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes()
+                service.addMailbox(id: 40, accountID: 1, name: "Project", kind: .folder)
+                service.addMessages([5, 6], to: 40, read: true)
+                service.setThread([5], threadId: 500)
+                service.setThread([6], threadId: 600)
+                service.addMessages([9], to: 10, read: true)
+                service.setThread([9], threadId: 900)
+                await model.sidebar.load()
+                await pick(9, in: model)
+                await model.selectMailbox(40)
+                if inTab {
+                    await pick(5, in: model)
+                } else {
+                    await model.open(5)
+                }
+                let row: MessageRow = try XCTUnwrap(model.activeReader.state.row, name)
+                let hold: HeldCall = HeldCall()
+                service.messageRowHook = { hold.wait() }
+                let picked: Task<Void, Never> = Task { @MainActor in await self.pick(2, in: model) }
+                try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+                service.messageRowHook = nil
+                if pickEndsFirst {
+                    hold.release()
+                    await picked.value
+                }
+                switch leaving {
+                case .folder:
+                    service.removeMailbox(id: 40)
+                    await model.sidebar.load()
+                case .archived:
+                    await model.perform(.archive)
+                case .snoozed:
+                    await model.snooze([row], until: Date(timeIntervalSinceNow: 86_400))
+                case .moved:
+                    await model.runBulk(.move(folder: "Archive"), on: [row], destination: 30)
+                case .closed:
+                    XCTAssertTrue(model.tabs.closeActive(), name)
+                }
+                hold.release()
+                await picked.value
+
+                let answered: UInt64 = leaving == .closed ? 9 : 2
+                XCTAssertNil(model.tabs.tab(forThread: 500), name)
+                XCTAssertEqual(model.activeReader.replyTargetID, answered, name)
+                if model.activeReader.replyTargetID == answered {
+                    try await assertReplyGoes(to: answered, from: model, service, name)
+                }
+            }
+        }
+    }
+
+    /// Message 5, in a tab or in the mailbox tab, is moved with the Move
+    /// picker, and message 2 is picked before the move has ended: only the
+    /// tab of message 5 closes, and the pick stays in front.
+    func testAMoveThatEndsLateClosesItsOwnTabOnly() async throws {
+        for inTab in [true, false] {
+            let name: String = "in a tab: \(inTab)"
+            let (service, model): (FakeMailService, AppModel) = await QuickReplyFixtures.makeMailboxes()
+            service.addMessages([5], to: 10, read: true)
+            service.setThread([5], threadId: 500)
+            await model.refreshLive()
+            if inTab {
+                await pick(5, in: model)
+            } else {
+                await model.open(5)
+            }
+            let row: MessageRow = try XCTUnwrap(model.activeReader.state.row, name)
+            let hold: HeldCall = HeldCall()
+            service.moveThreadHook = { hold.wait() }
+            let moved: Task<Void, Never> = Task { @MainActor in
+                await model.runBulk(.move(folder: "Archive"), on: [row], destination: 30)
+            }
+            try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+            service.moveThreadHook = nil
+            await pick(2, in: model)
+            hold.release()
+            await moved.value
+
+            XCTAssertEqual(model.tabs.tabs.map(\.threadID), [100], name)
+            XCTAssertEqual(model.activeReader.replyTargetID, 2, name)
+        }
+    }
+
     /// Of two conversations picked in Spotlight one after the other, the
     /// later one is in front, also when the row of the first is read last.
     func testTheLaterPickIsInFront() async throws {

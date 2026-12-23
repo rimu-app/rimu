@@ -233,7 +233,7 @@ extension AppModel {
         }
         if listHidesChanged, done.count == 1, done[0].id == list.selectedID {
             let next: UInt64? = list.remove(done[0].id)
-            await show(next, markRead: true)
+            await show(next, markRead: true, isChoice: false)
             await sidebar.load()
             return
         }

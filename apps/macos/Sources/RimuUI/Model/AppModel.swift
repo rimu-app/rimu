@@ -495,7 +495,8 @@ public final class AppModel {
     ///   - selection: The row (smart mailbox, account inbox or folder).
     ///   - revealsMailboxTab: Whether the mailbox tab is brought to the
     ///     front; `false` changes it behind a conversation tab that is shown
-    ///     (the folder it showed went away).
+    ///     (the folder it showed went away), which counts as nobody's
+    ///     choice.
     public func select(_ selection: SidebarSelection, revealsMailboxTab: Bool = true) async {
         if revealsMailboxTab {
             tabs.selectMailbox()
@@ -504,7 +505,7 @@ public final class AppModel {
         searchText = ""
         selectionBeforeSearch = nil
         sidebar.select(selection)
-        reader.clear()
+        reader.clear(isChoice: revealsMailboxTab)
         await endTabHighlights()
         await list.show(sidebar.source(for: selection))
     }
@@ -936,14 +937,16 @@ public final class AppModel {
     ///   - markRead: Whether to mark the expanded messages read.
     ///   - child: A message of the row's conversation to select (a child row)
     ///     and expand instead of the default choice; `nil` selects the row itself.
-    func show(_ id: UInt64?, markRead: Bool, child: UInt64? = nil) async {
+    ///   - isChoice: Whether somebody chose the row (`ReaderModel.choices`);
+    ///     `false` for the next one after a command took one away.
+    func show(_ id: UInt64?, markRead: Bool, child: UInt64? = nil, isChoice: Bool = true) async {
         if let id, let child {
             list.selectChild(row: id, message: child)
         } else {
             list.select(id)
         }
         guard let id, let row = list.selectedRow else {
-            reader.clear()
+            reader.clear(isChoice: isChoice)
             return
         }
         notice = nil
@@ -953,7 +956,7 @@ public final class AppModel {
         // A search result is one message: open its whole conversation with that message expanded.
         let hit: UInt64? = list.showsConversations ? nil : row.id
         let expanded: [MessageRow] = await reader.show(
-            row, conversation: true, expanding: child ?? hit, highlight: searchHighlight(for: row))
+            row, conversation: true, expanding: child ?? hit, highlight: searchHighlight(for: row), isChoice: isChoice)
         if markRead {
             await markExpandedRead(expanded)
         }
@@ -1098,7 +1101,7 @@ public final class AppModel {
             }
             let next: UInt64? = list.remove(id)
             offerUndo(UndoOffer(kind: .move(actions, messageID: id), label: label, accountID: accountID))
-            await show(next, markRead: true)
+            await show(next, markRead: true, isChoice: false)
             await sidebar.load()
         } catch {
             notice = "\(failure) failed: \(ErrorText.describe(error))"
@@ -1291,7 +1294,7 @@ public final class AppModel {
                 return
             }
             if reselect {
-                await show(messageID, markRead: false)
+                await show(messageID, markRead: false, isChoice: false)
             } else if list.selectedID == messageID, let row = list.selectedRow {
                 reader.refresh(row)
             }
@@ -1330,7 +1333,7 @@ public final class AppModel {
         if let row = list.selectedRow {
             reader.refresh(row)
         } else if reader.state.row != nil {
-            reader.clear()
+            reader.clear(isChoice: false)
         }
         await refreshOpenConversations()
     }

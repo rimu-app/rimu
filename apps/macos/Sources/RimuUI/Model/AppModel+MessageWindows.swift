@@ -22,13 +22,14 @@ extension AppModel {
     }
 
     /// Close a conversation's tab or window (it was archived, trashed, or its account removed).
+    /// What comes in front then was not chosen (`TabsModel.choices`).
     ///
     /// - Parameter tab: The conversation.
     func closeDetached(_ tab: MailTab) {
         if messageWindows.contains(tab) {
             messageWindows.close(tab)
         } else {
-            tabs.close(tab)
+            tabs.close(tab, isChoice: false)
         }
     }
 

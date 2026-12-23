@@ -14,7 +14,7 @@ public final class TabsModel {
     /// The shown mail tab, or `nil` for the mailbox tab.
     public private(set) var active: MailTab?
     /// Counts the times a tab was chosen, also the one shown already, or
-    /// the one shown was closed: what was asked for before does not come in
+    /// the one shown was closed by hand: what was asked for before does not come in
     /// front of it (`OpeningMark`).
     @ObservationIgnored private(set) var choices: Int = 0
     /// Whether the All tabs menu is open.
@@ -61,11 +61,13 @@ public final class TabsModel {
         choose(nil)
     }
 
-    /// Show a tab, and count that.
+    /// Show a tab, and count that when somebody chose it.
     ///
-    /// - Parameter tab: The mail tab; `nil` for the mailbox tab.
-    private func choose(_ tab: MailTab?) {
-        choices += 1
+    /// - Parameters:
+    ///   - tab: The mail tab; `nil` for the mailbox tab.
+    ///   - isChoice: Whether it counts in `choices`.
+    private func choose(_ tab: MailTab?, isChoice: Bool = true) {
+        choices += isChoice ? 1 : 0
         active = tab
     }
 
@@ -111,8 +113,11 @@ public final class TabsModel {
     /// Close a mail tab. When it was shown, the tab to its left is shown (the
     /// mailbox tab for the first one).
     ///
-    /// - Parameter tab: The tab.
-    public func close(_ tab: MailTab) {
+    /// - Parameters:
+    ///   - tab: The tab.
+    ///   - isChoice: Whether it was closed by hand; `false` when its
+    ///     conversation went.
+    public func close(_ tab: MailTab, isChoice: Bool = true) {
         guard let index = tabs.firstIndex(where: { $0 === tab }) else {
             return
         }
@@ -120,7 +125,7 @@ public final class TabsModel {
         // The tab's reader goes with it: its quick reply saves what it holds.
         tab.reader.dropQuickReply()
         if active === tab {
-            choose(index > 0 ? tabs[index - 1] : nil)
+            choose(index > 0 ? tabs[index - 1] : nil, isChoice: isChoice)
         }
         if tabs.isEmpty {
             // No tab bar, so no menu either.

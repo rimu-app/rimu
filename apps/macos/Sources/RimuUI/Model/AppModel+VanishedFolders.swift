@@ -40,7 +40,7 @@ extension AppModel {
             if let row = list.selectedRow {
                 reader.refresh(row)
             } else if reader.state.row != nil {
-                reader.clear()
+                reader.clear(isChoice: false)
             }
         }
     }

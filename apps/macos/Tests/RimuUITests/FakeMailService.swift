@@ -197,6 +197,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     var threadOutgoingDelay: TimeInterval = 0
     /// Runs in `threadMessages` before it answers, outside the lock: it may wait or throw.
     var threadMessagesHook: (@Sendable () throws -> Void)?
+    /// Runs in `moveThreadTo` once the conversation is moved, outside the lock.
+    var moveThreadHook: (@Sendable () -> Void)?
     /// Runs in `messageRow` once the row is read, outside the lock.
     var messageRowHook: (@Sendable () -> Void)?
     /// Run before `messageRow` reads the store.
@@ -2326,7 +2328,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: One action id per message moved.
     func moveThreadTo(mailboxId: Int64, threadId: Int64, destinationId: Int64) throws -> [Int64] {
-        try recordThrowing("moveThreadTo") {
+        defer { locked { moveThreadHook }?() }
+        return try recordThrowing("moveThreadTo") {
             let account: (Int64) -> Int64? = { id in
                 self.mailboxList.first { $0.value.contains { $0.id == id } }?.key
             }

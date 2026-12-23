@@ -139,6 +139,7 @@ extension AppModel {
     func runBulk(_ action: BulkAction, on rows: [MessageRow], destination: Int64? = nil) async {
         let service: MailService = self.service
         let started: ContinuousClock.Instant = ContinuousClock.now
+        let tab: MailTab? = tabs.active
         var ids: [Int64] = []
         var done: [MessageRow] = []
         var failure: String?
@@ -197,10 +198,10 @@ extension AppModel {
         let accountIDs: Set<Int64> = accounts(of: done)
         let label: String = action.label(count: done.count)
         logBulk(action, rows: done, accounts: accountIDs, duration: ContinuousClock.now - started)
-        if action.removesRows, let tab = tabs.active {
+        if action.removesRows, let tab {
             // A mail tab's conversation left its mailbox: close the tab and
             // refresh the mailbox tab, whose list may show it.
-            tabs.close(tab)
+            closeDetached(tab)
             if !ids.isEmpty {
                 undo.present(
                     UndoOffer(
@@ -234,7 +235,7 @@ extension AppModel {
                         accountID: accountIDs.count == 1 ? accountIDs.first : nil))
             }
             if !staysPut {
-                await show(next, markRead: true)
+                await show(next, markRead: true, isChoice: false)
             }
         } else {
             for row in done {

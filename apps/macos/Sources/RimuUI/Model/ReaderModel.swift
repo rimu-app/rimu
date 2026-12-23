@@ -1048,10 +1048,13 @@ public final class ReaderModel {
     }
 
     /// Show nothing.
-    public func clear() {
+    ///
+    /// - Parameter isChoice: Whether somebody left the conversation
+    ///   (`choices`); `false` when it went by itself.
+    public func clear(isChoice: Bool = true) {
         dropQuickReply()
         loads += 1
-        choices += 1
+        choices += isChoice ? 1 : 0
         toExpand = []
         refreshAfterLoad = nil
         isPartial = false
