@@ -180,7 +180,7 @@ extension AppModel {
 
     /// Run the search for the text as typed now, without the debounce (Enter).
     func runSearchNow() async {
-        searchTask?.cancel()
+        cancelTypedQuery()
         await applySearch(searchText)
     }
 

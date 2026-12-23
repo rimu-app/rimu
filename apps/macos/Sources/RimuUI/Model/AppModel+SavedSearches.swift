@@ -84,7 +84,7 @@ extension AppModel {
             return
         }
         savedSearches.cancelEdit()
-        searchTask?.cancel()
+        cancelTypedQuery()
         searchText = saved.query
         searchCaret = saved.query.utf16.count
         searchSelectionLength = 0

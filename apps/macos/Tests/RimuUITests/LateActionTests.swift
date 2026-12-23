@@ -248,4 +248,74 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
             try await assertReplyGoes(to: presses ? 9 : 2, from: model, service, name)
         }
     }
+
+    /// A query typed while the app starts, or while the shown folder is
+    /// deleted, is still searched for, and clearing it shows the mailbox
+    /// that was chosen for the user meanwhile.
+    func testAQueryTypedBeforeTheMailboxChangesIsSearchedFor() async throws {
+        for starts in [true, false] {
+            let name: String = "starts: \(starts)"
+            let service: FakeMailService = QuickReplyFixtures.makeMailboxService()
+            service.addMailbox(id: 40, accountID: 1, name: "Project", kind: .folder)
+            let model: AppModel = QuickReplyFixtures.makeUnloadedModel(service, searchDebounce: .milliseconds(120))
+            if starts {
+                let held: HeldCall = HeldCall()
+                service.savedSearchesHook = { held.wait() }
+                let started: Task<Void, Never> = Task { @MainActor in await model.loadInitialState() }
+                try await QuickReplyFixtures.waitUntil { held.isWaiting }
+                model.updateSearch("tomorrow")
+                held.release()
+                await started.value
+            } else {
+                await model.loadInitialState()
+                await model.selectMailbox(40)
+                model.updateSearch("tomorrow")
+                service.removeMailbox(id: 40)
+                await model.sidebar.load()
+            }
+            XCTAssertEqual(model.searchText, "tomorrow", name)
+            await model.searchTask?.value
+
+            XCTAssertEqual(model.searchText, "tomorrow", name)
+            XCTAssertTrue(model.list.isSearch, name)
+            await model.clearSearch()
+            XCTAssertFalse(model.list.isSearch, name)
+            XCTAssertEqual(model.sidebar.selection, starts ? .smart(.allInboxes) : .mailbox(id: 10), name)
+        }
+    }
+
+    /// A query is typed and message 2 is picked before the search runs: the
+    /// pick stays in front, with the results behind it. A query typed after
+    /// the pick brings the results in front.
+    func testTheLaterOfASearchAndAPickIsInFront() async throws {
+        for (typesFirst, searchRunsFirst) in [(true, false), (true, true), (false, false), (false, true)] {
+            let name: String = "types first: \(typesFirst), the search runs first: \(searchRunsFirst)"
+            let (service, model): (FakeMailService, AppModel) = await makeInbox(searchDebounce: .milliseconds(120))
+            await pick(9, in: model)
+            if typesFirst {
+                model.updateSearch("tomorrow")
+            }
+            let held: HeldCall = HeldCall()
+            service.messageRowHook = { held.wait() }
+            let picked: Task<Void, Never> = Task { @MainActor in await self.pick(2, in: model) }
+            try await QuickReplyFixtures.waitUntil { held.isWaiting }
+            service.messageRowHook = nil
+            if !typesFirst {
+                model.updateSearch("tomorrow")
+            }
+            if searchRunsFirst {
+                await model.searchTask?.value
+            }
+            held.release()
+            await picked.value
+            await model.searchTask?.value
+
+            XCTAssertEqual(model.searchText, "tomorrow", name)
+            XCTAssertTrue(model.list.isSearch, name)
+            XCTAssertEqual(model.tabs.active?.threadID, typesFirst ? 100 : nil, name)
+            if typesFirst, model.tabs.active != nil {
+                try await assertReplyGoes(to: 2, from: model, service, name)
+            }
+        }
+    }
 }

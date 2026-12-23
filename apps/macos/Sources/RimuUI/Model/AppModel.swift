@@ -136,8 +136,9 @@ public final class AppModel {
     @ObservationIgnored public let notifier: NewMailNotifier
     /// The system pieces (dock, notifications, activation).
     @ObservationIgnored let environment: AppEnvironment
-    /// Counts the conversations opened in tabs and windows: a Spotlight
-    /// result whose row is found late does not come in front of a later one.
+    /// Counts the conversations opened in tabs and windows, and the queries
+    /// typed: a Spotlight result whose row is found late does not come in
+    /// front of a later one.
     @ObservationIgnored var openings: Int = 0
 
     /// The search field's text.
@@ -243,6 +244,9 @@ public final class AppModel {
     @ObservationIgnored private let searchDebounce: Duration
     /// The pending debounced search; exposed so tests can await it.
     @ObservationIgnored public private(set) var searchTask: Task<Void, Never>?
+    /// What was chosen last when the query that waits for the debounce was
+    /// typed; `nil` when none waits.
+    @ObservationIgnored private var typedQuery: OpeningMark?
     /// The sidebar row to return to when the search is cleared.
     @ObservationIgnored var selectionBeforeSearch: SidebarSelection?
     /// Wait after a send before the sync that sends it.
@@ -493,7 +497,8 @@ public final class AppModel {
     // MARK: Navigation
 
     /// Show a sidebar row in the mailbox tab: clears the search, loads the
-    /// first window and closes the reader.
+    /// first window and closes the reader. A query just typed is still
+    /// searched for when nobody chose the row.
     ///
     /// - Parameters:
     ///   - selection: The row (smart mailbox, account inbox or folder).
@@ -504,13 +509,19 @@ public final class AppModel {
     public func select(_ selection: SidebarSelection, revealsMailboxTab: Bool = true) async {
         if revealsMailboxTab {
             tabs.selectMailbox()
+            cancelTypedQuery()
         }
-        searchTask?.cancel()
-        searchText = ""
+        if typedQuery == nil {
+            searchText = ""
+        }
         selectionBeforeSearch = nil
         sidebar.select(selection)
         reader.clear(isChoice: revealsMailboxTab)
         await endTabHighlights()
+        guard sidebar.selection == selection else {
+            // Another row was chosen or a search ran meanwhile.
+            return
+        }
         await list.show(sidebar.source(for: selection))
     }
 
@@ -539,7 +550,9 @@ public final class AppModel {
 
     /// Update the search text and run the search after the debounce.
     ///
-    /// Empty text returns to the mailbox shown before the search.
+    /// Empty text returns to the mailbox shown before the search. The typing
+    /// counts as the choice, not the search that runs later: what is opened
+    /// in between stays in front of the results.
     ///
     /// - Parameters:
     ///   - text: The field's new text.
@@ -557,6 +570,8 @@ public final class AppModel {
         }
         refreshSearchHints(textChanged: true, readsCaret: caret == nil)
         searchTask?.cancel()
+        let typed: OpeningMark = markOpening()
+        typedQuery = typed
         let debounce: Duration = searchDebounce
         searchTask = Task { @MainActor [weak self] in
             do {
@@ -564,8 +579,19 @@ public final class AppModel {
             } catch {
                 return
             }
-            await self?.applySearch(text)
+            guard let self else {
+                return
+            }
+            typedQuery = nil
+            await applySearch(text, revealsMailboxTab: isLatestChoice(typed))
         }
+    }
+
+    /// Drop a query that waits for the debounce: another one is searched
+    /// for, or a mailbox was chosen.
+    func cancelTypedQuery() {
+        searchTask?.cancel()
+        typedQuery = nil
     }
 
     /// Leave the search field for the results (Arrow Down in the field): open
@@ -581,7 +607,7 @@ public final class AppModel {
 
     /// Clear the search immediately and return to the mailbox.
     public func clearSearch() async {
-        searchTask?.cancel()
+        cancelTypedQuery()
         searchText = ""
         await applySearch("")
         focusRequest = .list
@@ -589,12 +615,13 @@ public final class AppModel {
 
     /// Show results for a query, or the mailbox again for an empty one.
     ///
-    /// - Parameter text: The query.
-    func applySearch(_ text: String) async {
+    /// - Parameters:
+    ///   - text: The query.
+    ///   - revealsMailboxTab: Whether the mailbox tab is brought to the
+    ///     front; `false` changes it behind what was opened after the query
+    ///     was typed.
+    func applySearch(_ text: String, revealsMailboxTab: Bool = true) async {
         let query: String = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if case .search(let shown, _) = list.source, shown != query {
-            await endTabHighlights()
-        }
         if query.isEmpty {
             // The chosen order lasts until the field is cleared.
             searchSort = .relevance
@@ -605,19 +632,29 @@ public final class AppModel {
             let selection: SidebarSelection? = selectionBeforeSearch ?? sidebar.defaultSelection
             selectionBeforeSearch = nil
             if let selection {
-                await select(selection)
+                await select(selection, revealsMailboxTab: revealsMailboxTab)
             } else {
-                reader.clear()
+                reader.clear(isChoice: revealsMailboxTab)
+                await endTabHighlights()
                 await list.show(.none)
             }
             return
         }
-        tabs.selectMailbox()
+        if revealsMailboxTab {
+            tabs.selectMailbox()
+        }
         if !list.isSearch {
             selectionBeforeSearch = sidebar.selection
         }
         sidebar.select(nil)
-        reader.clear()
+        reader.clear(isChoice: revealsMailboxTab)
+        if case .search(let shown, _) = list.source, shown != query {
+            await endTabHighlights()
+            guard searchText == text, sidebar.selection == nil else {
+                // Another query was typed or a mailbox chosen meanwhile.
+                return
+            }
+        }
         await list.show(.search(query: query, sort: searchSort))
     }
 
