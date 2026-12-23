@@ -33,6 +33,13 @@ final class FakeEncryptionStore: @unchecked Sendable {
 
     /// How many times lists were brought in line.
     var relistCount: Int { lock.withLock { relists } }
+    /// Say how many messages the next changes of the choice or the keys list differently.
+    ///
+    /// - Parameter count: How many.
+    func setRelistChanges(_ count: UInt64) {
+        lock.withLock { relistChanges = count }
+    }
+
     /// How many times the Keychain's certificates were read.
     var keychainReadCount: Int { lock.withLock { keychainReads } }
 
@@ -156,18 +163,18 @@ final class FakeEncryptionStore: @unchecked Sendable {
     /// See `EncryptionService.setSearchEncryptedMail(on:)`.
     ///
     /// - Parameter on: The choice.
-    /// - Returns: Zero.
+    /// - Returns: `relistChanges`.
     func setSearchChoice(_ on: Bool) throws -> UInt64 {
         try lock.withLock {
             if let failure { throw failure }
             searches = on
-            return 0
+            return relistChanges
         }
     }
 
     /// See `EncryptionService.relistEncryptedMail()`.
     ///
-    /// - Returns: Zero.
+    /// - Returns: `relistChanges`.
     func relist() -> UInt64 {
         lock.withLock {
             relists += 1
@@ -251,7 +258,7 @@ extension FakeMailService {
     /// See `EncryptionService.setSearchEncryptedMail(on:)`.
     ///
     /// - Parameter on: The choice.
-    /// - Returns: Zero.
+    /// - Returns: How many messages the test says are listed differently.
     func setSearchEncryptedMail(on: Bool) throws -> UInt64 {
         try encryptionStore.setSearchChoice(on)
     }

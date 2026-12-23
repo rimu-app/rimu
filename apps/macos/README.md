@@ -1032,7 +1032,9 @@ mail"). The core opens it; the app shows what happened
   (`SearchEncryptedMailRow`). Off, an encrypted message is listed as
   "Encrypted message" under its outer subject and search knows nothing of
   what is inside. On, mail Rimu can open is listed and searched by what is
-  inside; this keeps its subject, preview and words on disk unencrypted.
+  inside; this keeps its subject, preview and words on disk unencrypted
+  and shows its preview in Spotlight. Turning it off, or removing the
+  key, takes that out of Spotlight again.
 - Keys (`PgpKeyStore`): the packaged app on its own data keeps each
   account's secret key, unlocked, in the Keychain (generic password,
   service `app.rimu.mail.pgp`, the account's address) and hands it to the

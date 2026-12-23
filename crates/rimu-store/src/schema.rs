@@ -54,6 +54,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0046_cancelled_footer.sql"),
     include_str!("../migrations/0047_outbox_footer.sql"),
     include_str!("../migrations/0048_cancelled_anchor.sql"),
+    include_str!("../migrations/0049_relist_encrypted_in_system_search.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -181,6 +182,38 @@ mod tests {
             rows,
             vec![(String::new(), 0), ("Alert Dear customer".to_string(), 0), ("Tom &amp; Jerry".to_string(), 1)]
         );
+    }
+
+    /// Migration 49 has the system's search drop encrypted messages listed
+    /// before it, which wait again, and leaves other mail listed. Removal
+    /// notes already there stay.
+    #[test]
+    fn encrypted_mail_is_listed_anew_in_the_systems_search() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for script in &MIGRATIONS[..48] {
+            conn.execute_batch(script).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 48).unwrap();
+        conn.execute("INSERT INTO account (id, email) VALUES (1, 'me@example.com')", []).unwrap();
+        conn.execute("INSERT INTO thread (id, account_id) VALUES (1, 1)", []).unwrap();
+        // 4 is noted already, 9 is a deleted message's note.
+        conn.execute("INSERT INTO system_search_removed (message_id) VALUES (4), (9)", []).unwrap();
+        for (id, encrypted, listed) in [(1, 1, 1), (2, 1, 0), (3, 0, 1), (4, 1, 1)] {
+            conn.execute(
+                "INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size, encrypted, system_search)
+                 VALUES (?1, 1, ?2, ?3, 1, 1, ?4, ?5)",
+                rusqlite::params![id, vec![id as u8], format!("{id}@x"), encrypted, listed],
+            )
+            .unwrap();
+        }
+        assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        let numbers = |sql: &str| -> Vec<i64> {
+            let mut stmt = conn.prepare(sql).unwrap();
+            let rows = stmt.query_map([], |row| row.get(0)).unwrap().map(|row| row.unwrap()).collect();
+            rows
+        };
+        assert_eq!(numbers("SELECT system_search FROM message ORDER BY id"), vec![0, 0, 1, 0]);
+        assert_eq!(numbers("SELECT message_id FROM system_search_removed ORDER BY message_id"), vec![1, 4, 9]);
     }
 
     /// Migration 20 fills the sidebar's counters from the copies stored

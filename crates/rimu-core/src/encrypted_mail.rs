@@ -659,7 +659,8 @@ impl Core {
     /// once (see [`Core::relist_encrypted_mail`]): turned on, the
     /// encrypted messages that open are listed and queued for the index
     /// by what is inside; turned off, what was kept of them is replaced
-    /// and removed from the index and the vectors. Returns how many
+    /// and removed from the index, the vectors and the system's search
+    /// (at the app's next pass over it). Returns how many
     /// messages changed.
     pub fn set_search_encrypted_mail(&self, on: bool) -> Result<usize> {
         self.store().set_setting(SEARCH_SETTING, if on { "1" } else { "0" })?;
@@ -674,9 +675,11 @@ impl Core {
     /// looked at again; where its row should say something else (it opens
     /// now and may be searched, or it no longer may), the row is replaced,
     /// the message leaves the keyword index and the vectors, and it waits
-    /// for [`Core::index_pending`]. Indexing is held off meanwhile, so no
-    /// message is indexed in a form that is being replaced. Returns how
-    /// many messages changed.
+    /// for [`Core::index_pending`]. The system's search drops its entry too
+    /// ([`Core::system_search_removed`]) and is given the message again.
+    /// Indexing is held off meanwhile, so no message is indexed in a form
+    /// that is being replaced. A pass that was cut short is finished by the
+    /// next one. Returns how many messages changed.
     pub fn relist_encrypted_mail(&self) -> Result<usize> {
         let _gate = self.index_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut changed = 0;

@@ -100,7 +100,9 @@ impl Core {
     }
 
     /// The next messages the system's index must drop: deleted mail, mail of
-    /// a removed account, and mail now only in Trash, Junk or Drafts.
+    /// a removed account, mail now only in Trash, Junk or Drafts, and
+    /// encrypted mail whose stored content was replaced
+    /// ([`Core::relist_encrypted_mail`]), which waits again afterwards.
     ///
     /// Input: the maximum number of ids. Returns the ids; empty when the
     /// index is up to date. Call [`Core::forget_system_search_removed`] once

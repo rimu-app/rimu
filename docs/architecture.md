@@ -485,7 +485,12 @@ books and hands out work; the app moves messages into the system's index.
   server deletion or a removed account) while it was listed, and a listed
   message that became hidden (moved to Trash or Junk), which is noted and
   unmarked by `withdraw_hidden_from_system_search`. A message restored from
-  Trash waits again on its own.
+  Trash waits again on its own. An encrypted message whose row was rewritten
+  (`relist_message`: "Search encrypted mail" or a key changed) is noted and
+  unmarked too, so the entry with the old preview goes even if the message
+  is trashed or deleted next. While a message has a note it does not wait
+  and is not marked as listed: a batch read before the change and handed
+  over after it is dropped at the next pass, and the message is fed again.
 - The feed across the bridge: `systemSearchBatch(limit)` returns the next
   waiting messages, newest date first, read from their raw files (a message
   whose file cannot be read is returned with the store's subject, sender and
@@ -2394,7 +2399,8 @@ Sending encrypted mail is a later slice; signing what is sent is under
   the meaning vectors hold nothing from inside. On: the row, the index and
   the vectors are made from the readable form. Changing the setting or the
   keys runs `relist_encrypted_mail`, which rewrites the rows, removes the
-  index documents and vectors and queues the messages again; a mutex
+  index documents and vectors, has the system's search drop its entries
+  (see "System search") and queues the messages again; a mutex
   (`index_gate`) keeps it apart from indexing. Tantivy keeps deleted
   documents on disk until their segments merge, so turning the setting
   off stops finding the text at once but does not wipe it from the index

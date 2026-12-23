@@ -3,11 +3,12 @@
 //! and read the messages. The keys are the samples' own and protect
 //! nothing; the user's Keychain is not touched.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rimu_core::{
     generate_pgp_key, import_pgp_key, Core, EncryptionKind, EncryptionStatus, KeyWrap, PgpImportError, RemoteState,
-    SharedSmimeIdentity, SigningStatus, SigningUnchecked, SmimeIdentity, ENCRYPTED_PREVIEW,
+    SharedSmimeIdentity, SigningStatus, SigningUnchecked, SmimeIdentity, SystemSearchDoc, ENCRYPTED_PREVIEW,
 };
 use rimu_model::DocId;
 use rimu_store::{AccountId, Flags, Location, MailboxId, MailboxRole, MessageSummary};
@@ -220,6 +221,199 @@ fn nothing_from_inside_is_stored_unless_search_is_turned_on() {
     assert!(!f.found("4471", later));
     // Reading is as before.
     assert!(f.core.message_details(doc).unwrap().body_text.contains("The offer is 4,200 euros."));
+}
+
+/// The operating system's search (Spotlight), kept in memory, fed the way
+/// the app feeds the real one.
+#[derive(Default)]
+struct SystemIndex {
+    /// The messages it holds.
+    entries: BTreeMap<DocId, SystemSearchDoc>,
+}
+
+impl SystemIndex {
+    /// One pass of the app: drop what must go, then take in what waits.
+    fn update(&mut self, core: &Core) {
+        loop {
+            let ids = core.system_search_removed(10).unwrap();
+            if ids.is_empty() {
+                break;
+            }
+            self.drop_entries(&ids);
+            core.forget_system_search_removed(&ids).unwrap();
+        }
+        loop {
+            let batch = core.system_search_batch(10).unwrap();
+            if batch.is_empty() {
+                break;
+            }
+            self.take_in(core, batch);
+        }
+    }
+
+    /// Take a batch in and tell the core.
+    fn take_in(&mut self, core: &Core, batch: Vec<SystemSearchDoc>) {
+        let ids: Vec<DocId> = batch.iter().map(|doc| doc.doc_id).collect();
+        self.entries.extend(batch.into_iter().map(|doc| (doc.doc_id, doc)));
+        core.mark_system_search_listed(&ids).unwrap();
+    }
+
+    /// Forget messages.
+    fn drop_entries(&mut self, ids: &[DocId]) {
+        for id in ids {
+            self.entries.remove(id);
+        }
+    }
+
+    /// The preview it shows for a message, if it holds the message.
+    fn preview(&self, doc: DocId) -> Option<&str> {
+        self.entries.get(&doc).map(|entry| entry.preview.as_str())
+    }
+}
+
+#[test]
+fn turning_search_off_takes_what_was_inside_out_of_the_systems_search() {
+    let mut f = Fixture::with_keys();
+    let mut system = SystemIndex::default();
+    f.core.set_search_encrypted_mail(true).unwrap();
+    let doc = f.inbox(PGP_UNSIGNED);
+    system.update(&f.core);
+    assert!(system.preview(doc).unwrap().starts_with("The door code is 4471."));
+
+    f.core.set_search_encrypted_mail(false).unwrap();
+    system.update(&f.core);
+    assert_eq!(system.preview(doc), Some(ENCRYPTED_PREVIEW));
+    assert!(!format!("{:?}", system.entries).contains("4471"));
+}
+
+#[test]
+fn the_systems_search_follows_the_search_choice() {
+    let mut f = Fixture::with_keys();
+    let mut system = SystemIndex::default();
+    let doc = f.inbox(PGP_UNSIGNED);
+    system.update(&f.core);
+    assert_eq!(system.preview(doc), Some(ENCRYPTED_PREVIEW));
+
+    f.core.set_search_encrypted_mail(true).unwrap();
+    system.update(&f.core);
+    assert!(system.preview(doc).unwrap().starts_with("The door code is 4471."));
+
+    f.core.set_search_encrypted_mail(false).unwrap();
+    system.update(&f.core);
+    assert_eq!(system.preview(doc), Some(ENCRYPTED_PREVIEW));
+    assert!(!format!("{:?}", system.entries).contains("4471"));
+}
+
+#[test]
+fn the_systems_search_forgets_a_message_when_its_key_is_taken_away() {
+    let mut f = Fixture::with_keys();
+    let mut system = SystemIndex::default();
+    f.core.set_search_encrypted_mail(true).unwrap();
+    let doc = f.inbox(PGP_UNSIGNED);
+    system.update(&f.core);
+    assert!(system.preview(doc).unwrap().starts_with("The door code is 4471."));
+
+    f.core.set_pgp_secret_key(acct(&f.core, READER), None);
+    f.core.relist_encrypted_mail().unwrap();
+    system.update(&f.core);
+    assert_eq!(system.preview(doc), Some(ENCRYPTED_PREVIEW));
+}
+
+/// The key is taken away and handed back: the system's search shows what
+/// is inside only while the key is there, also when both happen between
+/// two passes of the app.
+#[test]
+fn the_systems_search_follows_a_key_taken_away_and_handed_back() {
+    for passes_between in [true, false] {
+        let mut f = Fixture::with_keys();
+        let mut system = SystemIndex::default();
+        f.core.set_search_encrypted_mail(true).unwrap();
+        let doc = f.inbox(PGP_UNSIGNED);
+        system.update(&f.core);
+
+        f.core.set_pgp_secret_key(acct(&f.core, READER), None);
+        assert_eq!(f.core.relist_encrypted_mail().unwrap(), 1);
+        if passes_between {
+            system.update(&f.core);
+            assert_eq!(system.preview(doc), Some(ENCRYPTED_PREVIEW));
+        }
+        assert!(f.core.set_pgp_secret_key(acct(&f.core, READER), Some(READER_KEY)));
+        assert_eq!(f.core.relist_encrypted_mail().unwrap(), 1);
+        system.update(&f.core);
+        assert!(system.preview(doc).unwrap().starts_with("The door code is 4471."), "{passes_between}");
+    }
+}
+
+/// The app quits after the choice was stored and before every message was
+/// listed again, and once more before the system's search was told. The
+/// next launch finishes both.
+#[test]
+fn a_relisting_that_was_cut_short_reaches_the_systems_search_after_a_restart() {
+    let Fixture { _dir: dir, core, inbox, .. } = Fixture::with_keys();
+    let mut system = SystemIndex::default();
+    core.set_search_encrypted_mail(true).unwrap();
+    let docs: Vec<DocId> = [PGP_UNSIGNED, PGP_ENCRYPTED]
+        .iter()
+        .zip(1..)
+        .map(|(raw, uid)| {
+            core.ingest(&Location { mailbox: inbox, uid, flags: Flags::default(), modseq: None }, raw).unwrap().doc_id
+        })
+        .collect();
+    system.update(&core);
+    assert!(system.preview(docs[0]).unwrap().starts_with("The door code is 4471."));
+    // The choice is stored first; nothing is listed again yet.
+    core.store().set_setting("search-encrypted-mail", "0").unwrap();
+    drop(core);
+
+    let core = Core::open(dir.path()).unwrap();
+    assert!(!core.search_encrypted_mail());
+    assert_eq!(core.relist_encrypted_mail().unwrap(), 2);
+    drop(core);
+
+    let core = Core::open(dir.path()).unwrap();
+    assert_eq!(core.relist_encrypted_mail().unwrap(), 0, "the rows are right by now");
+    system.update(&core);
+    for doc in docs {
+        assert_eq!(system.preview(doc), Some(ENCRYPTED_PREVIEW));
+    }
+}
+
+/// The choice is turned off after the app read a batch and before the
+/// system took it in: the batch still says what was inside.
+#[test]
+fn a_batch_read_before_search_was_turned_off_does_not_stay() {
+    let mut f = Fixture::with_keys();
+    let mut system = SystemIndex::default();
+    f.core.set_search_encrypted_mail(true).unwrap();
+    let doc = f.inbox(PGP_UNSIGNED);
+    let batch = f.core.system_search_batch(10).unwrap();
+    f.core.set_search_encrypted_mail(false).unwrap();
+    system.take_in(&f.core, batch);
+    assert!(system.preview(doc).unwrap().starts_with("The door code is 4471."));
+    assert!(f.core.system_search_batch(10).unwrap().is_empty(), "it waits until the old entry is dropped");
+
+    system.update(&f.core);
+    assert_eq!(system.preview(doc), Some(ENCRYPTED_PREVIEW));
+}
+
+/// The message is moved to Trash after the choice was turned off and
+/// before the app's next pass: it is not listed again, and its old entry
+/// must go all the same.
+#[test]
+fn a_message_trashed_right_after_search_was_turned_off_leaves_the_systems_search() {
+    let mut f = Fixture::with_keys();
+    let mut system = SystemIndex::default();
+    f.core.set_search_encrypted_mail(true).unwrap();
+    let doc = f.inbox(PGP_UNSIGNED);
+    system.update(&f.core);
+
+    f.core.set_search_encrypted_mail(false).unwrap();
+    let account = acct(&f.core, READER);
+    let trash = f.core.store().upsert_mailbox(account, "Trash", Some(MailboxRole::Trash)).unwrap();
+    f.core.store().remove_copy(f.inbox, 1).unwrap();
+    f.core.store().link_copy(&Location { mailbox: trash, uid: 1, flags: Flags::default(), modseq: None }, doc).unwrap();
+    system.update(&f.core);
+    assert_eq!(system.preview(doc), None);
 }
 
 #[test]

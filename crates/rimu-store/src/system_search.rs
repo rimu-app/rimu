@@ -47,12 +47,14 @@ impl Store {
     /// newest date first.
     ///
     /// Input: the maximum number of ids. Mail only in Trash or Junk and
-    /// drafts never wait. Returns the ids.
+    /// drafts never wait, and a message with a removal note waits only once
+    /// the system dropped its old entry. Returns the ids.
     pub fn system_search_waiting(&self, limit: usize) -> Result<Vec<DocId>> {
         self.read(|conn| {
             let sql = format!(
                 "SELECT m.id FROM message m
                  WHERE m.system_search = 0 AND NOT {hidden}
+                   AND NOT EXISTS (SELECT 1 FROM system_search_removed r WHERE r.message_id = m.id)
                  ORDER BY m.date DESC LIMIT ?1",
                 hidden = hidden_from_threads("m")
             );
@@ -68,10 +70,16 @@ impl Store {
     ///
     /// Input: their ids. Call after the system accepted them. A message
     /// deleted from the store meanwhile gets a removal note instead, so the
-    /// entry just written is taken out again.
+    /// entry just written is taken out again. One that got a removal note
+    /// meanwhile (its content was replaced, see [`Store::relist_message`])
+    /// is not marked: the entry just written holds the old content, is taken
+    /// out by that note, and the message waits again.
     pub fn mark_system_search_listed(&self, ids: &[DocId]) -> Result<()> {
         self.write(|tx| {
-            let mut mark = tx.prepare_cached("UPDATE message SET system_search = 1 WHERE id = ?1")?;
+            let mut mark = tx.prepare_cached(
+                "UPDATE message SET system_search = 1
+                 WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM system_search_removed WHERE message_id = ?1)",
+            )?;
             let mut note = tx.prepare_cached("INSERT OR IGNORE INTO system_search_removed (message_id) VALUES (?1)")?;
             for id in ids {
                 if mark.execute([*id as i64])? == 0 {

@@ -34,13 +34,17 @@ impl Store {
     }
 
     /// Replace what a message's row says about its content, and queue the
-    /// message for the keyword index again.
+    /// message for the keyword index and the system's search again.
     ///
     /// Inputs: the message and its parsed form as it should be listed now
     /// (for encrypted mail: with or without what is inside). The subject,
     /// the preview, whether it has an HTML body, and its attachments are
-    /// replaced; who it is from, its date and its thread stay. An unknown
-    /// message is ignored. Returns whether the row said something else
+    /// replaced; who it is from, its date and its thread stay. The system's
+    /// search must drop what it holds of the message before it gets the new
+    /// content: a removal note is left (see
+    /// [`Store::system_search_removed`]), which also holds when the message
+    /// is trashed or deleted before it is listed again. An unknown message
+    /// is ignored. Returns whether the row said something else
     /// before; when it did not, nothing is written or queued.
     pub fn relist_message(&self, doc_id: DocId, parsed: &ParsedMessage) -> Result<bool> {
         let id = doc_id as i64;
@@ -79,10 +83,14 @@ impl Store {
                 return Ok(false);
             }
             tx.execute(
-                "UPDATE message SET subject = ?2, preview = ?3, has_attachments = ?4, has_html = ?5, indexed = 0
+                "UPDATE message SET subject = ?2, preview = ?3, has_attachments = ?4, has_html = ?5, indexed = 0,
+                        system_search = 0
                  WHERE id = ?1",
                 params![id, parsed.subject, parsed.preview, has_attachments, parsed.has_html],
             )?;
+            // Noted even when the message is not marked as listed: a batch
+            // with the old content may be on its way to the system.
+            tx.execute("INSERT OR IGNORE INTO system_search_removed (message_id) VALUES (?1)", [id])?;
             tx.execute("DELETE FROM attachment WHERE message_id = ?1", [id])?;
             let mut insert = tx.prepare_cached(
                 "INSERT INTO attachment (message_id, ord, filename, mime, size, content_id, inline)
@@ -196,6 +204,32 @@ mod tests {
         let summary = store.summaries(&[id]).unwrap().remove(0);
         assert_eq!((summary.subject.as_str(), summary.preview.as_str(), summary.has_attachments), ("...", "Encrypted message", false));
         assert!(!store.relist_message(id + 100, &closed).unwrap(), "an unknown message is ignored");
+    }
+
+    #[test]
+    fn a_relisted_message_leaves_the_systems_search_before_it_waits_again() {
+        let (store, _dir, id) = store_with_a_message();
+        store.mark_system_search_listed(&[id]).unwrap();
+        let opened = ParsedMessage {
+            message_id: "a@example.com".into(),
+            subject: "Offer for the studio".into(),
+            preview: "The offer is 4,200 euros.".into(),
+            ..Default::default()
+        };
+        assert!(store.relist_message(id, &opened).unwrap());
+        assert_eq!(store.system_search_removed(10).unwrap(), vec![id]);
+        assert!(store.system_search_waiting(10).unwrap().is_empty(), "the old entry goes first");
+        // A batch read before the change is reported only now: the message
+        // does not count as listed.
+        store.mark_system_search_listed(&[id]).unwrap();
+        store.forget_system_search_removed(&[id]).unwrap();
+        assert_eq!(store.system_search_waiting(10).unwrap(), vec![id]);
+
+        // The same again changes nothing and queues nothing.
+        store.mark_system_search_listed(&[id]).unwrap();
+        assert!(!store.relist_message(id, &opened).unwrap());
+        assert!(store.system_search_removed(10).unwrap().is_empty());
+        assert!(store.system_search_waiting(10).unwrap().is_empty());
     }
 
     #[test]

@@ -389,6 +389,31 @@ final class SpotlightTests: XCTestCase {
         XCTAssertEqual(ids, [1, 4])
     }
 
+    /// "Search encrypted mail" changes what is stored of a message: the
+    /// feed runs right after it, so Spotlight does not wait for the next
+    /// sync to forget what was inside.
+    func testTheSearchChoiceForEncryptedMailDrivesTheFeed() async throws {
+        for on in [true, false] {
+            let index: FakeSystemSearchIndex = FakeSystemSearchIndex()
+            let (service, model, _) = await makeModel(index: index)
+            service.setSystemSearch(ids: [4, 1])
+            await model.refreshLive()
+            await model.spotlight.waitUntilIdle()
+
+            service.encryptionStore.setRelistChanges(1)
+            service.removeFromSystemSearch([4])
+            model.setSearchEncryptedMail(on)
+            for _ in 0..<500 {
+                if await index.ids == [1] {
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let ids: [UInt64] = await index.ids
+            XCTAssertEqual(ids, [1], "\(on)")
+        }
+    }
+
     // MARK: The app delegate
 
     /// A picked result that arrives before the core is open is kept and
