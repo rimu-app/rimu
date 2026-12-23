@@ -438,6 +438,37 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
         }
     }
 
+    /// Archive is chosen in the palette for message 5, and the pick of
+    /// message 2, looked up since before, comes in front before the
+    /// command's task begins or after it has ended. Message 5 is archived.
+    func testAPaletteCommandActsOnWhatWasInFrontWhenItWasChosen() async throws {
+        for (command, commandEndsFirst) in [MailCommand.archive, .trash, .closeTab].flatMap({ [($0, false), ($0, true)] }) {
+            let name: String = "\(command), the command ends first: \(commandEndsFirst)"
+            let (service, model): (FakeMailService, AppModel) = await makeInbox()
+            await pick(2, in: model)
+            await pick(5, in: model)
+            await model.perform(.openCommandPalette)
+            let entry: PaletteEntry = try XCTUnwrap(model.palette.entries.first { $0.action == .command(command) }, name)
+            let started: Task<Void, Never> = model.startPaletteEntry(entry)
+            if commandEndsFirst {
+                await started.value
+                await pick(2, in: model)
+            } else {
+                // What the pick does once its message is found, in one go.
+                model.palette.close()
+                model.tabs.activate(try XCTUnwrap(model.tabs.tab(forThread: 100), name))
+                await started.value
+            }
+
+            XCTAssertEqual(Set(model.list.rows.map(\.id)), command == .closeTab ? [2, 5, 9] : [2, 9], name)
+            XCTAssertEqual(model.tabs.tabs.map(\.threadID), [100], name)
+            XCTAssertEqual(model.activeReader.replyTargetID, 2, name)
+            if model.activeReader.replyTargetID == 2 {
+                try await assertReplyGoes(to: 2, from: model, service, name)
+            }
+        }
+    }
+
     /// Message 5 is open in a tab in front of the Outbox, or of the Inbox:
     /// Reply answers it and Move to Trash takes it away, and the message
     /// selected in the Outbox stays queued as it is.

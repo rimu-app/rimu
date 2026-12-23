@@ -59,7 +59,7 @@ final class ActivityWiringTests: XCTestCase {
         XCTAssertEqual(model.activityWindowRequest, 1)
         model.openPalette()
         if let entry {
-            await model.runPaletteEntry(entry)
+            await model.startPaletteEntry(entry).value
         }
         XCTAssertEqual(model.activityWindowRequest, 2)
         XCTAssertFalse(model.palette.isOpen)

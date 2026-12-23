@@ -2983,7 +2983,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   A command acts on what was open or selected when it was given, also when
   another tab comes forward before its task begins (`CommandTarget`, taken in
   `AppModel.start`); one chosen in an open row menu acts on the menu's row in
-  the mailbox tab, whichever tab is in front by then. The Outbox has its own meaning for some commands
+  the mailbox tab, whichever tab is in front by then. An entry of the command
+  palette takes it, and the text a template goes into, when it is chosen
+  (`startPaletteEntry`). The Outbox has its own meaning for some commands
   (Move to Trash cancels a send), only for those given in it: not in a mail
   tab in front of it. It cancels the message that was selected then, or none
   when that one has left. A command that takes a

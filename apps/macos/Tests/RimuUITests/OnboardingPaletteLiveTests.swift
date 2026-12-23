@@ -388,7 +388,7 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         model.palette.move(by: -10)
         XCTAssertEqual(model.palette.highlighted, 0, "the highlight is clamped")
         let entry: PaletteEntry = try! XCTUnwrap(model.palette.selected)
-        await model.runPaletteEntry(entry)
+        await model.startPaletteEntry(entry).value
 
         XCTAssertFalse(model.palette.isOpen)
         XCTAssertEqual(service.calls.filter { $0 == "archiveThread" }.count, 1)
@@ -403,7 +403,7 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         let (_, _, model) = await makeSyncedApp()
         model.openPalette()
         let trash: PaletteEntry = try! XCTUnwrap(model.palette.entries.first { $0.action == .goTo(.smart(.trash)) })
-        await model.runPaletteEntry(trash)
+        await model.startPaletteEntry(trash).value
         XCTAssertEqual(model.sidebar.selection, .smart(.trash))
     }
 

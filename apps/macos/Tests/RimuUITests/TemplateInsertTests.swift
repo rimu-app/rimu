@@ -482,11 +482,11 @@ final class TemplateInsertTests: XCTestCase {
         let draft: ComposeModel = try await newDraft(in: model)
         let entry: PaletteEntry = try XCTUnwrap(model.paletteEntries().first { $0.title == "Insert Template…" })
 
-        await model.runPaletteEntry(entry)
+        await model.startPaletteEntry(entry).value
 
         XCTAssertTrue(model.palette.isOpen)
         XCTAssertEqual(model.palette.entries.map(\.title), ["Intro call", "meeting follow-up"])
-        await model.runPaletteEntry(try XCTUnwrap(model.palette.entries.last))
+        await model.startPaletteEntry(try XCTUnwrap(model.palette.entries.last)).value
         XCTAssertEqual(draft.pendingInsertion, "Thanks.")
     }
 
@@ -500,11 +500,30 @@ final class TemplateInsertTests: XCTestCase {
         let to: String = try XCTUnwrap(TemplateFilling.firstRecipient(in: quick.compose.draft.to)?.address)
         XCTAssertNil(model.paletteEntries().first { $0.title == "Insert Template…" }?.disabledReason)
 
-        await model.runPaletteEntry(try XCTUnwrap(model.paletteEntries().first { $0.title == "Insert Template…" }))
+        await model.startPaletteEntry(try XCTUnwrap(model.paletteEntries().first { $0.title == "Insert Template…" })).value
         XCTAssertEqual(model.palette.entries.map(\.title), ["Thanks"])
-        await model.runPaletteEntry(AppModel.templateEntries([template])[0])
+        await model.startPaletteEntry(AppModel.templateEntries([template])[0]).value
 
         XCTAssertEqual(quick.compose.pendingInsertion, "Thank you, \(to).")
+    }
+
+    /// A template is chosen in the palette for an open quick reply, and the
+    /// mailbox tab comes in front before its task begins: the template goes
+    /// into that reply all the same.
+    func testATemplateGoesIntoTheReplyItWasChosenFor() async throws {
+        let service: FakeMailService = QuickReplyFixtures.makeService()
+        let template: TemplateInfo = try store(service, "Thanks", text: "Thank you.")
+        let model: AppModel = await QuickReplyFixtures.makeModel(service)
+        await model.perform(.openInNewTab)
+        await model.openQuickReply(.reply)
+        let quick: QuickReplyModel = try XCTUnwrap(model.tabs.active?.reader.quickReply)
+        _ = await quick.compose.loadTemplates()
+
+        let started: Task<Void, Never> = model.startPaletteEntry(AppModel.templateEntries([template])[0])
+        model.tabs.selectMailbox()
+        await started.value
+
+        XCTAssertEqual(quick.compose.pendingInsertion, "Thank you.")
     }
 
     // MARK: The unfilled field

@@ -52,12 +52,30 @@ extension AppModel {
         }
     }
 
+    /// Run an entry from a click or the Return key. What it acts on is taken
+    /// now, as `start` does: a Spotlight pick can come in front before the
+    /// entry's task begins.
+    ///
+    /// - Parameter entry: The entry.
+    /// - Returns: The entry's task.
+    @discardableResult
+    func startPaletteEntry(_ entry: PaletteEntry) -> Task<Void, Never> {
+        let origin: ReplyOrigin = replyOrigin()
+        let target: CommandTarget = commandTarget()
+        let text: ComposeModel? = templateTarget
+        return Task { await runPaletteEntry(entry, from: origin, on: target, into: text) }
+    }
+
     /// Run an entry and close the palette; a disabled entry shows its reason instead.
     ///
     /// - Parameters:
     ///   - entry: The entry.
-    ///   - origin: What a reply answered when it was chosen; `nil` for what is shown now.
-    public func runPaletteEntry(_ entry: PaletteEntry, from origin: ReplyOrigin? = nil) async {
+    ///   - origin: What a reply answers.
+    ///   - target: What every other command acts on.
+    ///   - text: The text a template goes into.
+    private func runPaletteEntry(
+        _ entry: PaletteEntry, from origin: ReplyOrigin, on target: CommandTarget, into text: ComposeModel?
+    ) async {
         if let reason = entry.disabledReason {
             notice = "\(entry.title): \(reason)"
             return
@@ -65,16 +83,16 @@ extension AppModel {
         palette.close()
         switch entry.action {
         case .command(let command):
-            await perform(command, from: origin)
+            await perform(command, from: origin, on: target)
         case .goTo(let selection):
             await select(selection)
         case .listTemplates:
             await listTemplatesInPalette()
         case .insertTemplate(let id):
-            guard let target = templateTarget, let template = target.templates.list.first(where: { $0.id == id }) else {
+            guard let text, let template = text.templates.list.first(where: { $0.id == id }) else {
                 return
             }
-            await target.insertTemplate(template)
+            await text.insertTemplate(template)
         }
     }
 
