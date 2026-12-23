@@ -109,12 +109,30 @@ extension ComposeModel {
     ///
     /// - Parameter template: The template.
     public func insertTemplate(_ template: TemplateInfo) async {
+        await startInserting(template).value
+    }
+
+    /// Begin `insertTemplate`: a Send waits for the template from here on,
+    /// also before the task runs.
+    ///
+    /// - Parameter template: The template.
+    /// - Returns: The insertion's task.
+    func startInserting(_ template: TemplateInfo) -> Task<Void, Never> {
         beginAddition()
         let place: UUID = insertions.reserve()
-        defer {
+        return Task {
+            await finishInserting(template, at: place)
             insertions.giveUp(place)
             endAddition()
         }
+    }
+
+    /// Fill a template's fields and put its text and files into the message.
+    ///
+    /// - Parameters:
+    ///   - template: The template.
+    ///   - place: Its place among the insertions.
+    private func finishInserting(_ template: TemplateInfo, at place: UUID) async {
         let values: TemplateFieldValues = await templateFieldValues()
         guard await handOffEnded() else {
             return

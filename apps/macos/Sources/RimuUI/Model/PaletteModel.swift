@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import RimuCore
 
 /// What a palette entry does.
 public enum PaletteAction: Equatable, Sendable {
@@ -9,8 +10,9 @@ public enum PaletteAction: Equatable, Sendable {
     case goTo(SidebarSelection)
     /// List the templates in the palette ("Insert Template…").
     case listTemplates
-    /// Insert a template into the text being written.
-    case insertTemplate(Int64)
+    /// Insert a template, as the palette shows it, into the text being
+    /// written.
+    case insertTemplate(TemplateInfo)
 }
 
 /// The palette's sections, in order (after the Figma "Command palette").

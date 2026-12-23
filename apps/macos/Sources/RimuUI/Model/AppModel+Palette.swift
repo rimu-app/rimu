@@ -54,7 +54,8 @@ extension AppModel {
 
     /// Run an entry from a click or the Return key. What it acts on is taken
     /// now, as `start` does: a Spotlight pick can come in front before the
-    /// entry's task begins.
+    /// entry's task begins. A text waits for its template from here on, so a
+    /// Send pressed next does too.
     ///
     /// - Parameter entry: The entry.
     /// - Returns: The entry's task.
@@ -63,7 +64,13 @@ extension AppModel {
         let origin: ReplyOrigin = replyOrigin()
         let target: CommandTarget = commandTarget()
         let text: ComposeModel? = templateTarget
-        return Task { await runPaletteEntry(entry, from: origin, on: target, into: text) }
+        var insertion: Task<Void, Never>?
+        if case .insertTemplate(let template) = entry.action, entry.disabledReason == nil {
+            insertion = text?.startInserting(template)
+        }
+        return Task { [insertion] in
+            await runPaletteEntry(entry, from: origin, on: target, for: text, inserting: insertion)
+        }
     }
 
     /// Run an entry and close the palette; a disabled entry shows its reason instead.
@@ -72,9 +79,12 @@ extension AppModel {
     ///   - entry: The entry.
     ///   - origin: What a reply answers.
     ///   - target: What every other command acts on.
-    ///   - text: The text a template goes into.
+    ///   - text: The text a template is wanted for.
+    ///   - insertion: The insertion of the entry's template, under way
+    ///     already; `nil` for any other entry, or when nothing is written.
     private func runPaletteEntry(
-        _ entry: PaletteEntry, from origin: ReplyOrigin, on target: CommandTarget, into text: ComposeModel?
+        _ entry: PaletteEntry, from origin: ReplyOrigin, on target: CommandTarget, for text: ComposeModel?,
+        inserting insertion: Task<Void, Never>?
     ) async {
         if let reason = entry.disabledReason {
             notice = "\(entry.title): \(reason)"
@@ -88,18 +98,8 @@ extension AppModel {
             await select(selection)
         case .listTemplates:
             await listTemplatesInPalette(for: text)
-        case .insertTemplate(let id):
-            guard let text else {
-                return
-            }
-            if !text.templates.list.contains(where: { $0.id == id }) {
-                // The list was read for another text, before this one came in front.
-                await text.loadTemplates()
-            }
-            guard let template = text.templates.list.first(where: { $0.id == id }) else {
-                return
-            }
-            await text.insertTemplate(template)
+        case .insertTemplate:
+            await insertion?.value
         }
     }
 
@@ -146,7 +146,7 @@ extension AppModel {
         templates.map { template in
             PaletteEntry(
                 id: "template.\(template.id)", title: template.name, icon: .book, shortcut: nil, section: .actions,
-                action: .insertTemplate(template.id), disabledReason: nil)
+                action: .insertTemplate(template), disabledReason: nil)
         }
     }
 

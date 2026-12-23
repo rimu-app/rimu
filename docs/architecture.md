@@ -1442,7 +1442,10 @@ global and local: no account, no server.
   cursor as one undoable edit; the same path serves the compose window, Zen
   and the quick reply), sets an empty subject and attaches the files.
   Fields about the other person left because To was empty are filled by
-  `templateDraftChanged` when To gets its first address.
+  `templateDraftChanged` when To gets its first address. A palette entry
+  holds the template as it is shown, not its id: that text and those files
+  go in, whatever the store or the draft's own list has by then. The draft
+  waits for the template from the moment it is chosen (`startInserting`).
 - **The unfilled field.** `AttachmentWarning` holds a `SendWarningFinding`:
   a field in the user's own text (`own_markdown`) or in a new message's
   subject, checked first and not subject to the setting, or the attachment

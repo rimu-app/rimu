@@ -605,6 +605,93 @@ final class TemplateInsertTests: XCTestCase, SpotlightPicking {
         XCTAssertNil(front.pendingInsertion)
     }
 
+    /// The editor makes the insertions a draft waits for.
+    ///
+    /// - Parameter draft: The draft.
+    private func makeInsertions(_ draft: ComposeModel) {
+        while let next = draft.nextInsertion {
+            draft.setMarkdown(draft.draft.markdown + next.text)
+            draft.insertionHandled(next.id)
+        }
+    }
+
+    /// A template is edited, and its file taken out, before or after the
+    /// palette lists it, while another reply comes in front that may have
+    /// read an earlier version: the version in the palette is sent, with
+    /// that version's files. Another template still has the file.
+    func testTheTemplateShownInThePaletteIsTheOneInserted() async throws {
+        for (isCached, isEditedBefore) in [(true, true), (false, true), (true, false), (false, false)] {
+            let name: String = "read by the reply: \(isCached), edited before the list: \(isEditedBefore)"
+            let service: FakeMailService = QuickReplyFixtures.makeService()
+            let file: TemplateFileInfo = try service.storeTemplateFile(
+                filename: "earlier-note.txt", mime: "text/plain", data: Data("earlier".utf8))
+            let old: TemplateInfo = try store(service, "Followup", text: "Old words.", files: [file])
+            try store(service, "Second", text: "Second words.", files: [file])
+            let (model, other, _): (AppModel, ComposeModel, ComposeModel) = try await openTwoReplies(service)
+            if isCached {
+                await other.loadTemplates()
+            }
+            let edit: () throws -> Void = {
+                _ = try service.saveTemplate(id: old.id, name: "New note", subject: "", markdown: "New words.", files: [])
+            }
+            if isEditedBefore {
+                try edit()
+            }
+            await model.startPaletteEntry(try XCTUnwrap(model.paletteEntries().first { $0.action == .listTemplates })).value
+            if !isEditedBefore {
+                try edit()
+            }
+            XCTAssertTrue(model.handleTabKey(.select(2)), name)
+            let title: String = isEditedBefore ? "New note" : "Followup"
+            await model.startPaletteEntry(try XCTUnwrap(model.palette.entries.first { $0.title == title }, name)).value
+            makeInsertions(other)
+            let id: Int64? = await other.send()
+
+            XCTAssertNotNil(id, name)
+            let sent: DraftInfo = try XCTUnwrap(service.sentDrafts.first, name)
+            XCTAssertEqual(sent.markdown.contains("New words."), isEditedBefore, name)
+            XCTAssertEqual(sent.markdown.contains("Old words."), !isEditedBefore, name)
+            XCTAssertEqual(sent.attachments.map(\.data), isEditedBefore ? [] : [Data("earlier".utf8)], name)
+        }
+    }
+
+    /// Send is pressed right after a template was chosen in the palette for
+    /// a reply that has not read the templates: it waits for the text and
+    /// the file, and stops with the reason when the file cannot be read.
+    func testASendWaitsForATemplateChosenInThePalette() async throws {
+        for isLost in [false, true] {
+            let name: String = "the file is lost: \(isLost)"
+            let service: FakeMailService = QuickReplyFixtures.makeService()
+            let file: TemplateFileInfo = try service.storeTemplateFile(
+                filename: "Terms.txt", mime: "text/plain", data: Data("terms".utf8))
+            try store(service, "Terms", text: "See the terms.", files: [file])
+            let (model, other, _): (AppModel, ComposeModel, ComposeModel) = try await openTwoReplies(service)
+            await model.startPaletteEntry(try XCTUnwrap(model.paletteEntries().first { $0.action == .listTemplates })).value
+            XCTAssertTrue(model.handleTabKey(.select(2)), name)
+            let held: HeldCall = HeldCall()
+            service.templateStore.beforeListing { held.wait() }
+            service.templateFileHook = { held.wait() }
+            let inserting: Task<Void, Never> = model.startPaletteEntry(try XCTUnwrap(model.palette.selected, name))
+            XCTAssertTrue(other.isAdding, name)
+            let sending: Task<Int64?, Never> = Task { @MainActor in await other.send() }
+            try await QuickReplyFixtures.waitUntil { held.isWaiting }
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertTrue(service.sentDrafts.isEmpty, name)
+            if isLost {
+                service.templateStore.loseFiles()
+            }
+            held.release()
+            await inserting.value
+            makeInsertions(other)
+            let id: Int64? = await sending.value
+
+            XCTAssertEqual(id == nil, isLost, name)
+            XCTAssertEqual(other.sendError != nil, isLost, name)
+            XCTAssertEqual(service.sentDrafts.map { $0.attachments.map(\.data) }, isLost ? [] : [[Data("terms".utf8)]], name)
+            XCTAssertEqual(service.sentDrafts.map { $0.markdown.contains("See the terms.") }, isLost ? [] : [true], name)
+        }
+    }
+
     // MARK: The unfilled field
 
     /// A field left in the user's own text holds Send back once, with its own line; the second press sends.
