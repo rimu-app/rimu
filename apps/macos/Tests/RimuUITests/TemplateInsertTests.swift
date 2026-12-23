@@ -9,7 +9,7 @@ import XCTest
 /// and files, "Save as Template…", the palette's "Insert Template…" and the
 /// line about a field that was left unfilled.
 @MainActor
-final class TemplateInsertTests: XCTestCase {
+final class TemplateInsertTests: XCTestCase, SpotlightPicking {
     /// What VoiceOver was told during the test.
     private var announced: [String] = []
     /// The announcer before the test.
@@ -524,6 +524,85 @@ final class TemplateInsertTests: XCTestCase {
         await started.value
 
         XCTAssertEqual(quick.compose.pendingInsertion, "Thank you.")
+    }
+
+    /// Quick replies to message 5 and, in the tab in front, to message 1,
+    /// each in a tab of its own.
+    ///
+    /// - Parameter service: The fake.
+    /// - Returns: The model and the two replies' texts.
+    private func openTwoReplies(_ service: FakeMailService) async throws -> (AppModel, other: ComposeModel, front: ComposeModel) {
+        service.addMessages([5], to: 10, read: true)
+        service.setThread([5], threadId: 500)
+        let model: AppModel = await QuickReplyFixtures.makeModel(service)
+        var texts: [ComposeModel] = []
+        for id: UInt64 in [5, 1] {
+            await pick(id, in: model)
+            await model.openQuickReply(.reply)
+            texts.append(try XCTUnwrap(model.activeReader.quickReply?.compose))
+        }
+        return (model, texts[0], texts[1])
+    }
+
+    /// "Insert Template…" is chosen for one reply, and while the templates
+    /// are read the user goes on to another reply, or opens the palette
+    /// again, also when that is closed by then: the list does not come up.
+    /// When the user stays, or goes on after it, it comes up as before.
+    func testALateTemplateListDoesNotComeUpOverALaterChoice() async throws {
+        for (later, isCached) in ["pick", "tab", "palette", "palette closed", "nothing"].flatMap({ [($0, false), ($0, true)] }) {
+            let name: String = "\(later), the other reply has read its templates: \(isCached)"
+            let service: FakeMailService = QuickReplyFixtures.makeService()
+            try store(service, "Thanks", text: "Thank you.")
+            let (model, other, front): (AppModel, ComposeModel, ComposeModel) = try await openTwoReplies(service)
+            if isCached {
+                await other.loadTemplates()
+            }
+            let held: HeldCall = HeldCall()
+            service.templateStore.beforeListing { held.wait() }
+            let entry: PaletteEntry = try XCTUnwrap(model.paletteEntries().first { $0.action == .listTemplates }, name)
+            let started: Task<Void, Never> = model.startPaletteEntry(entry)
+            try await QuickReplyFixtures.waitUntil { held.isWaiting }
+            switch later {
+            case "pick":
+                await pick(5, in: model)
+            case "tab":
+                XCTAssertTrue(model.handleTabKey(.select(2)), name)
+            case "palette":
+                model.openPalette()
+            case "palette closed":
+                model.openPalette()
+                model.palette.close()
+            default:
+                break
+            }
+            let shown: [PaletteEntry] = model.palette.entries
+            held.release()
+            await started.value
+
+            if later == "nothing" {
+                XCTAssertEqual(model.palette.entries.map(\.title), ["Thanks"], name)
+            } else {
+                XCTAssertEqual(model.palette.entries, shown, name)
+                XCTAssertEqual(model.palette.isOpen, later == "palette", name)
+            }
+            XCTAssertNil(model.notice, name)
+            XCTAssertNil(other.pendingInsertion, name)
+            XCTAssertNil(front.pendingInsertion, name)
+        }
+    }
+
+    /// The list of templates is shown, and another reply comes in front
+    /// that has not read the templates yet: the one chosen goes into it.
+    func testATemplateGoesIntoAReplyThatHasNotReadTheTemplates() async throws {
+        let service: FakeMailService = QuickReplyFixtures.makeService()
+        try store(service, "Thanks", text: "Thank you.")
+        let (model, other, front): (AppModel, ComposeModel, ComposeModel) = try await openTwoReplies(service)
+        await model.startPaletteEntry(try XCTUnwrap(model.paletteEntries().first { $0.action == .listTemplates })).value
+        XCTAssertTrue(model.handleTabKey(.select(2)))
+        await model.startPaletteEntry(try XCTUnwrap(model.palette.selected)).value
+
+        XCTAssertEqual(other.pendingInsertion, "Thank you.")
+        XCTAssertNil(front.pendingInsertion)
     }
 
     // MARK: The unfilled field

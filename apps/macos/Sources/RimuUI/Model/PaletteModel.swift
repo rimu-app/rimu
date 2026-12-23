@@ -55,6 +55,9 @@ public final class PaletteModel {
     public private(set) var entries: [PaletteEntry] = []
     /// "Actions for “subject”" when a message is open.
     public private(set) var context: String?
+    /// Counts the times the palette was opened, to tell whether that
+    /// happened while something was read for it.
+    @ObservationIgnored private(set) var openings: Int = 0
 
     /// Create a closed palette.
     public init() {}
@@ -76,6 +79,7 @@ public final class PaletteModel {
     ///   - entries: The entries for the current context.
     ///   - context: The context line, if any.
     public func open(entries: [PaletteEntry], context: String?) {
+        openings += 1
         self.entries = entries
         self.context = context
         query = ""

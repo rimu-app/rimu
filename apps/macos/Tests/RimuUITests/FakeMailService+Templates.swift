@@ -25,6 +25,15 @@ final class FakeTemplateStore: @unchecked Sendable {
     private var failure: RimuError?
     /// The `keep` lists `collect` was called with, in order.
     private var collected: [[String]] = []
+    /// Called before the templates are listed, outside the lock (a list read that is slow).
+    private var listHook: (@Sendable () -> Void)?
+
+    /// Have something called before the templates are listed.
+    ///
+    /// - Parameter hook: What is called; `nil` for nothing any more.
+    func beforeListing(_ hook: (@Sendable () -> Void)?) {
+        lock.withLock { listHook = hook }
+    }
 
     /// Make every storing call fail, or stop failing.
     ///
@@ -55,7 +64,8 @@ final class FakeTemplateStore: @unchecked Sendable {
     ///
     /// - Returns: The templates by name.
     func templates() throws -> [TemplateInfo] {
-        try lock.withLock {
+        lock.withLock { listHook }?()
+        return try lock.withLock {
             if let failure { throw failure }
             return stored.sorted { (Self.key($0.name), $0.id) < (Self.key($1.name), $1.id) }
         }

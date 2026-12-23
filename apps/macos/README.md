@@ -1279,6 +1279,7 @@ everywhere.
 - "Insert Template…" in the command palette lists the templates and inserts
   the chosen one into the open quick reply, else into the compose window
   (Zen included) used last; it is dimmed while nothing is being written.
+  The list does not come up over another reply gone to meanwhile.
 
 Snapshot runs: `RIMU_SNAPSHOT_SETTINGS=templates` with
 `RIMU_SNAPSHOT_TEMPLATES` = `list`, `empty`, `hover:<n>`, `editor`, `new`,

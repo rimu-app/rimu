@@ -87,9 +87,16 @@ extension AppModel {
         case .goTo(let selection):
             await select(selection)
         case .listTemplates:
-            await listTemplatesInPalette()
+            await listTemplatesInPalette(for: text)
         case .insertTemplate(let id):
-            guard let text, let template = text.templates.list.first(where: { $0.id == id }) else {
+            guard let text else {
+                return
+            }
+            if !text.templates.list.contains(where: { $0.id == id }) {
+                // The list was read for another text, before this one came in front.
+                await text.loadTemplates()
+            }
+            guard let template = text.templates.list.first(where: { $0.id == id }) else {
                 return
             }
             await text.insertTemplate(template)
@@ -108,12 +115,22 @@ extension AppModel {
     }
 
     /// "Insert Template…": show the templates by name in the palette;
-    /// choosing one inserts it. With no templates a notice says so.
-    func listTemplatesInPalette() async {
-        guard let target = templateTarget else {
+    /// choosing one inserts it. With no templates a notice says so. Nothing
+    /// comes up when the user went on to another conversation or text, or
+    /// opened the palette again, while the templates were read.
+    ///
+    /// - Parameter text: The text a template is wanted for.
+    private func listTemplatesInPalette(for text: ComposeModel?) async {
+        guard let text else {
             return
         }
-        let list: [TemplateInfo] = await target.loadTemplates()
+        let openings: Int = palette.openings
+        let shown: ReaderModel = activeReader
+        let threadID: Int64? = shown.state.row?.threadId
+        let list: [TemplateInfo] = await text.loadTemplates()
+        guard palette.openings == openings, activeReader === shown, shown.state.row?.threadId == threadID, templateTarget === text else {
+            return
+        }
         guard !list.isEmpty else {
             notice = "\(TemplateText.insert): \(TemplateText.noneYet)"
             return
