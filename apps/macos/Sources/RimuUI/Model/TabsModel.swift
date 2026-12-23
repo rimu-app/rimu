@@ -65,9 +65,10 @@ public final class TabsModel {
     ///
     /// - Parameters:
     ///   - tab: The mail tab; `nil` for the mailbox tab.
-    ///   - isChoice: Whether it counts in `choices`.
+    ///   - isChoice: Whether it counts in `choices`, also the tab's own.
     private func choose(_ tab: MailTab?, isChoice: Bool = true) {
         choices += isChoice ? 1 : 0
+        tab?.choices += isChoice ? 1 : 0
         active = tab
     }
 

@@ -2981,8 +2981,8 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   or it was archived, moved or snoozed. The mailbox the app starts with does
   not count either, and a result that started the app stays in front of it.
   A command that takes a conversation away closes the tab or window it was
-  given in, however late it ends, and no other; not that one either when its
-  conversation was opened again meanwhile (`CommandPlace`). It takes its rows out
+  given in, however late it ends, and no other; not that one either when it was chosen or its
+  conversation opened again meanwhile (`CommandPlace`). It takes its rows out
   of the list it was given in only: when another mailbox is shown by then,
   that list is read again, since the conversation may be there too. A message chosen in
   a tab counts as the later choice also once that tab is gone. A query counts

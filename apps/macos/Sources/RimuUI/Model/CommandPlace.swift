@@ -11,8 +11,8 @@ struct CommandPlace: Equatable {
     let tab: MailTab?
     /// What the mailbox tab's list showed.
     let source: ListSource
-    /// The tab's `MailTab.reopenings` then.
-    private let reopenings: Int
+    /// The tab's `MailTab.choices` then.
+    private let choices: Int
 
     /// Note where a command is given.
     ///
@@ -23,13 +23,19 @@ struct CommandPlace: Equatable {
     init(tab: MailTab?, source: ListSource) {
         self.tab = tab
         self.source = source
-        reopenings = tab?.reopenings ?? 0
+        choices = tab?.choices ?? 0
     }
 
-    /// The tab or window to close once the command has ended: `nil` when its
-    /// conversation was opened again meanwhile, which is a later choice.
+    /// The same place for a command given now, in a menu opened there
+    /// before: what was chosen while the menu was open came before it.
+    @MainActor var now: CommandPlace {
+        CommandPlace(tab: tab, source: source)
+    }
+
+    /// The tab or window to close once the command has ended: `nil` when it was
+    /// chosen or its conversation opened again meanwhile, which is a later choice.
     @MainActor var tabToClose: MailTab? {
-        tab?.reopenings == reopenings ? tab : nil
+        tab?.choices == choices ? tab : nil
     }
 
     /// Whether two commands were given in the same place.
@@ -37,9 +43,9 @@ struct CommandPlace: Equatable {
     /// - Parameters:
     ///   - left: One place.
     ///   - right: The other.
-    /// - Returns: `true` for the same tab, opened again equally often, or the mailbox tab, with the same list.
+    /// - Returns: `true` for the same tab, chosen equally often, or the mailbox tab, with the same list.
     static func == (left: CommandPlace, right: CommandPlace) -> Bool {
-        left.tab === right.tab && left.source == right.source && left.reopenings == right.reopenings
+        left.tab === right.tab && left.source == right.source && left.choices == right.choices
     }
 }
 

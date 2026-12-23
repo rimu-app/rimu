@@ -149,7 +149,7 @@ extension AppModel {
     func openAgain(
         _ tab: MailTab, from row: MessageRow, expanding hit: UInt64?, highlight: SearchHighlight? = nil
     ) async {
-        tab.reopenings += 1
+        tab.choices += 1
         let reader: ReaderModel = tab.reader
         let opening: Int = openings
         var needed: ReaderOpening? = reopening(row, expanding: hit, in: reader)

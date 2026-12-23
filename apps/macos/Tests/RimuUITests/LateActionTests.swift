@@ -138,6 +138,27 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
         }
     }
 
+    /// The Move picker or the Snooze menu is open in the tab of message 5,
+    /// and another tab and then this one are chosen before something is
+    /// chosen there: that came last, so the tab closes.
+    func testAMenuUsedAfterItsTabWasChosenAgainClosesIt() async throws {
+        for snoozes in [false, true] {
+            let (_, model): (FakeMailService, AppModel) = await makeInbox()
+            await pick(2, in: model)
+            await pick(5, in: model)
+            await model.perform(snoozes ? .snooze : .move)
+            XCTAssertTrue(model.handleTabKey(.select(2)))
+            XCTAssertTrue(model.handleTabKey(.select(3)))
+            if snoozes {
+                await model.chooseSnooze(until: Date(timeIntervalSinceNow: 86_400))
+            } else {
+                await model.move(to: MoveDestination(mailboxID: 30, title: "Archive", icon: .folder))
+            }
+
+            XCTAssertEqual(model.tabs.tabs.map(\.threadID), [100], "snoozes: \(snoozes)")
+        }
+    }
+
     /// Message 5 in the mailbox tab is taken away, and message 9 is opened
     /// there meanwhile or after it: message 9 stays open.
     func testACommandThatEndsLateLeavesTheRowOpenedAfterIt() async throws {
@@ -366,6 +387,47 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
             XCTAssertEqual(model.reader.replyTargetID, 5, name)
             if model.reader.replyTargetID == 5 {
                 try await assertReplyGoes(to: 5, from: model, service, name)
+            }
+        }
+    }
+
+    /// While message 5 in tab 3 is taken away, tab 2 is chosen and then tab
+    /// 3 again, by its number, in the menu or in Spotlight: it stays then.
+    /// When the user stays in tab 2, or never leaves tab 3, it closes.
+    func testATabChosenAgainWhileItsCommandRunsStays() async throws {
+        for (command, back) in Command.allCases.flatMap({ command in
+            ["number", "menu", "Spotlight", "stays away", "never leaves"].map { (command, $0) }
+        }) {
+            let name: String = "\(command), \(back)"
+            let (service, model): (FakeMailService, AppModel) = await makeInbox()
+            await pick(2, in: model)
+            await pick(5, in: model)
+            let held: HeldCall = HeldCall()
+            hold(command, with: held, in: service)
+            let given: Task<Void, Error> = Task { @MainActor in try await self.give(command, in: model) }
+            try await QuickReplyFixtures.waitUntil { held.isWaiting }
+            if back != "never leaves" {
+                XCTAssertTrue(model.handleTabKey(.select(2)), name)
+            }
+            switch back {
+            case "number":
+                XCTAssertTrue(model.handleTabKey(.select(3)), name)
+            case "menu":
+                model.tabs.openMenu()
+                model.tabs.chooseMenuRow(2)
+            case "Spotlight":
+                await pick(5, in: model)
+            default:
+                break
+            }
+            held.release()
+            try await given.value
+
+            let stays: Bool = !["stays away", "never leaves"].contains(back)
+            XCTAssertEqual(model.tabs.tabs.map(\.threadID), stays ? [100, 500] : [100], name)
+            XCTAssertEqual(model.activeReader.replyTargetID, stays ? 5 : 2, name)
+            if model.activeReader.replyTargetID == (stays ? 5 : 2) {
+                try await assertReplyGoes(to: stays ? 5 : 2, from: model, service, name)
             }
         }
     }

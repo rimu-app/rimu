@@ -389,7 +389,8 @@ extension AppModel {
             return
         }
         movePicker = nil
-        await runBulk(.move(folder: destination.title), on: picker.rows, destination: destination.mailboxID, in: picker.place)
+        let place: CommandPlace = picker.place.now
+        await runBulk(.move(folder: destination.title), on: picker.rows, destination: destination.mailboxID, in: place)
     }
 
     // MARK: Label picker
@@ -447,6 +448,7 @@ extension AppModel {
         guard let picker = movePicker else {
             return
         }
+        let place: CommandPlace = picker.place.now
         switch choice {
         case .destination(let destination):
             switch picker.purpose {
@@ -455,7 +457,7 @@ extension AppModel {
             case .label:
                 movePicker = nil
                 await setLabel(
-                    destination, on: picker.rows, remove: picker.checked.contains(destination.mailboxID), in: picker.place)
+                    destination, on: picker.rows, remove: picker.checked.contains(destination.mailboxID), in: place)
             }
         case .create(let name):
             movePicker = nil
@@ -465,9 +467,9 @@ extension AppModel {
             let created: MoveDestination = MoveDestination(mailboxID: mailboxID, title: name, icon: .folder)
             switch picker.purpose {
             case .move:
-                await runBulk(.move(folder: name), on: picker.rows, destination: mailboxID, in: picker.place)
+                await runBulk(.move(folder: name), on: picker.rows, destination: mailboxID, in: place)
             case .label:
-                await setLabel(created, on: picker.rows, remove: false, in: picker.place)
+                await setLabel(created, on: picker.rows, remove: false, in: place)
             }
         }
     }

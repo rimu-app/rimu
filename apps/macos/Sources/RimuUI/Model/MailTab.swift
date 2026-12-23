@@ -18,9 +18,9 @@ public final class MailTab: Identifiable {
     private let openedThreadID: Int64
     /// The tab's own reader.
     public let reader: ReaderModel
-    /// Counts the times the conversation was opened again while it was open
-    /// here (`CommandPlace`).
-    @ObservationIgnored var reopenings: Int = 0
+    /// Counts the times somebody chose the tab or opened its conversation
+    /// again: a command given here before that does not close it (`CommandPlace`).
+    @ObservationIgnored var choices: Int = 0
 
     /// Create a tab for a list row; call `load(expanding:)` to fill it.
     ///

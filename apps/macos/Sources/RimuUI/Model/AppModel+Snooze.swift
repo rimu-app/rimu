@@ -112,7 +112,7 @@ extension AppModel {
             return
         }
         snoozePicker = nil
-        await snooze(picker.rows, until: date, in: picker.given)
+        await snooze(picker.rows, until: date, in: picker.given?.now)
     }
 
     /// Hide conversations until a time and offer Undo ("Snoozed until …").
