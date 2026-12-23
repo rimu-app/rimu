@@ -413,8 +413,12 @@ public final class AppModel {
 
     // MARK: Lifecycle
 
-    /// Load the sidebar and the default selection (All inboxes).
+    /// Load the sidebar and the default selection (All inboxes), unless a
+    /// mailbox or a search was chosen meanwhile. A Spotlight result that
+    /// started the app stays in front, or comes there once it is found: the
+    /// default selection is shown behind it and counts as nobody's choice.
     public func loadInitialState() async {
+        let before: SidebarSelection? = sidebar.selection
         await sidebar.load()
         await savedSearches.load()
         await templates.load()
@@ -422,8 +426,8 @@ public final class AppModel {
         await collectTemplateFilesNow()
         await blockedSenders.load()
         await unsubscribe.load()
-        if let selection = sidebar.defaultSelection {
-            await select(selection)
+        if sidebar.selection == before, !list.isSearch, let selection = sidebar.defaultSelection {
+            await select(selection, revealsMailboxTab: false)
         }
         await outbox.refresh()
         await refreshDrafts()
@@ -495,7 +499,7 @@ public final class AppModel {
     ///   - selection: The row (smart mailbox, account inbox or folder).
     ///   - revealsMailboxTab: Whether the mailbox tab is brought to the
     ///     front; `false` changes it behind a conversation tab that is shown
-    ///     (the folder it showed went away), which counts as nobody's
+    ///     (the folder it showed went away, or the app starts), which counts as nobody's
     ///     choice.
     public func select(_ selection: SidebarSelection, revealsMailboxTab: Bool = true) async {
         if revealsMailboxTab {

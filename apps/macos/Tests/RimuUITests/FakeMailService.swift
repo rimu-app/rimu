@@ -197,6 +197,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
     var threadOutgoingDelay: TimeInterval = 0
     /// Runs in `threadMessages` before it answers, outside the lock: it may wait or throw.
     var threadMessagesHook: (@Sendable () throws -> Void)?
+    /// Runs in `savedSearches` before it answers, outside the lock: the
+    /// app reads them while it starts, after its mailboxes.
+    var savedSearchesHook: (@Sendable () -> Void)?
     /// Runs in `moveThreadTo` once the conversation is moved, outside the lock.
     var moveThreadHook: (@Sendable () -> Void)?
     /// Runs in `messageRow` once the row is read, outside the lock.
@@ -3692,6 +3695,11 @@ final class FakeMailService: MailService, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return try body()
+    }
+
+    /// Run `savedSearchesHook`, for the extension that answers `savedSearches`.
+    func runSavedSearchesHook() {
+        locked { savedSearchesHook }?()
     }
 
     /// Add a message that is in no mailbox, as one opened from a file is.

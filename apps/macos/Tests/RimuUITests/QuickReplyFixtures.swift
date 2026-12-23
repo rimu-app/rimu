@@ -30,7 +30,25 @@ enum QuickReplyFixtures {
     static func makeModel(
         _ service: FakeMailService, autosaveDelay: Duration = .seconds(3600), isAppActive: Bool = false
     ) async -> AppModel {
-        let model: AppModel = AppModel(
+        let model: AppModel = makeUnloadedModel(service, autosaveDelay: autosaveDelay, isAppActive: isAppActive)
+        await model.loadInitialState()
+        await model.selectMailbox(10)
+        await model.open(1)
+        return model
+    }
+
+    /// A model over a fake as it is when the app has just started, before
+    /// `loadInitialState`.
+    ///
+    /// - Parameters:
+    ///   - service: The fake.
+    ///   - autosaveDelay: The pause after an edit before autosave.
+    ///   - isAppActive: Whether the app is in front.
+    /// - Returns: The model.
+    static func makeUnloadedModel(
+        _ service: FakeMailService, autosaveDelay: Duration = .seconds(3600), isAppActive: Bool = false
+    ) -> AppModel {
+        AppModel(
             service: service,
             secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
             searchDebounce: .zero,
@@ -43,10 +61,6 @@ enum QuickReplyFixtures {
                 preferences: MemoryPreferences(), dock: NoDockBadge(), notifications: NoNotifications(),
                 isAppActive: { isAppActive }, activateApp: {})
         )
-        await model.loadInitialState()
-        await model.selectMailbox(10)
-        await model.open(1)
-        return model
     }
 
     /// Wait for a condition on the main actor, up to two seconds.

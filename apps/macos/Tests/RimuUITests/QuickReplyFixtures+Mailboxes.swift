@@ -35,6 +35,16 @@ extension QuickReplyFixtures {
     /// - Parameter isAppActive: Whether the app is in front.
     /// - Returns: The fake and the model.
     static func makeMailboxes(isAppActive: Bool = false) async -> (FakeMailService, AppModel) {
+        let service: FakeMailService = makeMailboxService()
+        let model: AppModel = await makeModel(service, isAppActive: isAppActive)
+        await model.selectMailbox(10)
+        return (service, model)
+    }
+
+    /// The fake of `makeMailboxes`, for a test that starts the model itself.
+    ///
+    /// - Returns: The fake.
+    static func makeMailboxService() -> FakeMailService {
         let service: FakeMailService = FakeMailService()
         service.addAccount(id: 1, email: "me@example.com", signature: "Gleb")
         service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
@@ -44,9 +54,7 @@ extension QuickReplyFixtures {
         add(1, read: true, to: service)
         add(2, read: true, to: service)
         service.putFirst(2, in: 10)
-        let model: AppModel = await makeModel(service, isAppActive: isAppActive)
-        await model.selectMailbox(10)
-        return (service, model)
+        return service
     }
 
     /// Open a list row as a click, Shift+O or a double-click does.

@@ -276,6 +276,64 @@ final class OpeningOrderTests: XCTestCase {
         }
     }
 
+    /// Message 2 is picked in Spotlight before the app has read its
+    /// mailboxes, as when the pick starts the app. It is in front once both
+    /// are done, whichever is first, with All inboxes behind it. A mailbox
+    /// chosen after that is shown instead.
+    func testAPickDuringStartupIsInFront() async throws {
+        for pickEndsFirst in [true, false] {
+            for choosesMailbox in [false, true] {
+                let name: String = "the pick ends first: \(pickEndsFirst), a mailbox chosen: \(choosesMailbox)"
+                let service: FakeMailService = QuickReplyFixtures.makeMailboxService()
+                let model: AppModel = QuickReplyFixtures.makeUnloadedModel(service)
+                let hold: HeldCall = HeldCall()
+                service.messageRowHook = { hold.wait() }
+                let picked: Task<Void, Never> = Task { @MainActor in await self.pick(2, in: model) }
+                try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+                service.messageRowHook = nil
+                if pickEndsFirst {
+                    hold.release()
+                    await picked.value
+                }
+                await model.loadInitialState()
+                XCTAssertEqual(model.sidebar.selection, .smart(.allInboxes), name)
+                if choosesMailbox {
+                    await model.selectMailbox(30)
+                }
+                hold.release()
+                await picked.value
+
+                if choosesMailbox {
+                    XCTAssertNil(model.tabs.active, name)
+                    XCTAssertEqual(model.sidebar.selection, .mailbox(id: 30), name)
+                } else {
+                    XCTAssertEqual(model.tabs.active?.threadID, 100, name)
+                    XCTAssertEqual(model.activeReader.replyTargetID, 2, name)
+                    if model.tabs.active != nil {
+                        try await assertReplyGoes(to: 2, from: model, service, name)
+                    }
+                }
+            }
+        }
+    }
+
+    /// A mailbox chosen before the app has finished starting stays, and
+    /// All inboxes is not shown over it.
+    func testAMailboxChosenDuringStartupStays() async throws {
+        let service: FakeMailService = QuickReplyFixtures.makeMailboxService()
+        let model: AppModel = QuickReplyFixtures.makeUnloadedModel(service)
+        let hold: HeldCall = HeldCall()
+        service.savedSearchesHook = { hold.wait() }
+        let started: Task<Void, Never> = Task { @MainActor in await model.loadInitialState() }
+        try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+        await model.selectMailbox(30)
+        hold.release()
+        await started.value
+
+        XCTAssertEqual(model.sidebar.selection, .mailbox(id: 30))
+        XCTAssertNil(model.tabs.active)
+    }
+
     /// Of two conversations picked in Spotlight one after the other, the
     /// later one is in front, also when the row of the first is read last.
     func testTheLaterPickIsInFront() async throws {

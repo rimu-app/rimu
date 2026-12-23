@@ -2978,7 +2978,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   a later opening, tab or message (`OpeningMark`). An opening that ends after
   a later one was asked for does not count as chosen after it, and neither
   does what comes in front when a conversation goes: its folder was deleted,
-  or it was archived, moved or snoozed. Drafts are also shown beside a
+  or it was archived, moved or snoozed. The mailbox the app starts with does
+  not count either, and a result that started the app stays in front of it.
+  Drafts are also shown beside a
   draft opened from another mailbox: on Gmail All Mail lists them.
 - Every row names the mailbox to act on, so actions work from unified
   mailboxes and from search. Whole-conversation actions return several action
