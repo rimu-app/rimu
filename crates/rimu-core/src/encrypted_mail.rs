@@ -27,12 +27,13 @@ use rimu_crypto::{
 };
 use rimu_mime::{encrypted_message, parse_message, with_body_entity, with_decrypted_entity, EncryptedMessage};
 use rimu_model::{DocId, ParsedMessage};
-use rimu_store::{AccountId, StoredPgpKey};
+use rimu_store::AccountId;
 
 use crate::actions::unix_now;
 use crate::error::Result;
 use crate::file_messages::is_file_id;
 use crate::signed_mail::readable;
+use crate::signer_keys::SignerKey;
 use crate::Core;
 
 /// The name the "Search encrypted mail" choice is stored under.
@@ -106,12 +107,12 @@ pub(crate) struct Opening {
     /// wrapped around the content is still on it.
     pub message: Vec<u8>,
     /// For OpenPGP mail signed and encrypted in one go: what the signature
-    /// inside says, with the stored keys it was checked against.
-    pub inner_signature: Option<(PgpOutcome, Vec<StoredPgpKey>)>,
+    /// inside says, with the keys it was checked against.
+    pub inner_signature: Option<(PgpOutcome, Vec<SignerKey>)>,
     /// The Unix second the first signature inside runs out at, if any
     /// of them carries an expiry.
     pub signature_expires: Option<u64>,
-    /// The count of changes to the stored public keys (see
+    /// The count of changes to the keys signatures are checked with (see
     /// [`EncryptionState::keys_changed`]) when the signature inside was
     /// checked.
     pub key_news: u64,
@@ -332,9 +333,10 @@ impl EncryptionState {
         Self { search: AtomicBool::new(search), ..Default::default() }
     }
 
-    /// Note that a stored public key was added or changed: a new key, a
-    /// revocation, a new subkey. Signatures checked before this are
-    /// checked again when their message is next read.
+    /// Note that a key signatures are checked with was added, changed or
+    /// taken away: a new key, a revocation, a new subkey. Signatures
+    /// checked before this are checked again when their message is next
+    /// read.
     pub(crate) fn keys_changed(&self) {
         self.key_news.fetch_add(1, Ordering::SeqCst);
     }
@@ -366,6 +368,9 @@ impl EncryptionState {
     /// are in place.
     fn own_keys_changed(&self) {
         self.listing_changed();
+        // The user's own keys check signatures too: a message being opened
+        // right now with the keys from before is not kept as current.
+        self.keys_changed();
         self.opened.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
     }
 }
@@ -801,11 +806,11 @@ impl Core {
                 };
                 // The public keys a signature inside was checked against,
                 // kept for deciding whose they are.
-                let consulted: Mutex<Vec<StoredPgpKey>> = Mutex::new(Vec::new());
+                let consulted: Mutex<Vec<SignerKey>> = Mutex::new(Vec::new());
                 let signer_keys = |ids: &[String]| -> Vec<PgpKey> {
-                    let stored = self.store().pgp_keys_with_ids(ids).unwrap_or_default();
-                    let keys = stored.iter().filter_map(|stored| PgpKey::from_bytes_unnamed(&stored.key)).collect();
-                    *consulted.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = stored;
+                    let known = self.signer_keys(ids).unwrap_or_default();
+                    let keys = known.iter().map(|known| known.key.clone()).collect();
+                    *consulted.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = known;
                     keys
                 };
                 // Read before the keys are looked up: a key that changes

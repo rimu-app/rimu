@@ -9,7 +9,7 @@ public struct SigningNote: Equatable, Sendable {
     public enum Mark: Equatable, Sendable {
         /// `icon/seal-check` in status/success: the sender signed, the
         /// signature holds, and the signer's identity is vouched for (an
-        /// S/MIME certificate this Mac trusts).
+        /// S/MIME certificate this Mac trusts, or the user's own PGP key).
         case signed
         /// `icon/seal-check` in text/secondary: the signature holds, by a
         /// PGP key Rimu learned from the sender's own mail; nobody else
@@ -63,17 +63,21 @@ public struct SigningNote: Equatable, Sendable {
                 Row(id: 1, label: "Valid until", value: day(validUntil)),
             ]
         case .pgpValid(let signer, let keyId, let keyFrom):
+            text = signer
+            let keyRows: [Row] = [
+                Row(id: 0, label: "PGP key", value: SigningNote.grouped(keyId)),
+                Row(id: 1, label: "Key from", value: SigningNote.origin(keyFrom)),
+            ]
             switch keyFrom {
             case .senderMail:
                 mark = .signedUnverified
                 title = "Valid signature"
+                rows = keyRows + [Row(id: 2, label: "Identity", value: "Not verified")]
+            case .ownKey:
+                mark = .signed
+                title = "Signed"
+                rows = keyRows
             }
-            text = signer
-            rows = [
-                Row(id: 0, label: "PGP key", value: SigningNote.grouped(keyId)),
-                Row(id: 1, label: "Key from", value: SigningNote.origin(keyFrom)),
-                Row(id: 2, label: "Identity", value: SigningNote.identity(keyFrom)),
-            ]
         case .invalid:
             mark = .problem
             title = "Signature not valid"
@@ -151,18 +155,6 @@ public struct SigningNote: Equatable, Sendable {
         return groups.joined(separator: " ")
     }
 
-    /// Whether anything but the key's own source vouches for its owner,
-    /// in words.
-    ///
-    /// - Parameter origin: The key's origin.
-    /// - Returns: The words for the "Identity" row.
-    static func identity(_ origin: PgpKeyOrigin) -> String {
-        switch origin {
-        case .senderMail:
-            return "Not verified"
-        }
-    }
-
     /// Where a key came from, in words.
     ///
     /// - Parameter origin: The key's origin.
@@ -171,6 +163,8 @@ public struct SigningNote: Equatable, Sendable {
         switch origin {
         case .senderMail:
             return "This sender's mail"
+        case .ownKey:
+            return "Your settings"
         }
     }
 }

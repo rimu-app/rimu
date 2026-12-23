@@ -29,7 +29,21 @@ final class SigningNoteTests: XCTestCase {
             .notChecked(reason: .expired),
             .notChecked(reason: .noKeyHistory),
             .notChecked(reason: .keyNotGood),
+            .pgpValid(signer: "anna@petrova.studio", keyId: "41C7D0B39E158F2A", keyFrom: .ownKey),
         ]
+    }
+
+    /// The user's own mail, checked with the key in Settings, is green: the
+    /// key's owner is known, so there is no "Identity" row.
+    func testOwnMailSignedWithTheOwnKeyIsGreen() {
+        let status: SigningStatus = .pgpValid(
+            signer: "anna@petrova.studio", keyId: "41C7D0B39E158F2A", keyFrom: .ownKey)
+        let note: SigningNote = SigningNote(status: status, day: day)
+        XCTAssertEqual(note.mark, .signed)
+        XCTAssertEqual(note.heading, "SIGNED")
+        XCTAssertEqual(note.text, "anna@petrova.studio")
+        XCTAssertEqual(note.rows.map(\.label), ["PGP key", "Key from"])
+        XCTAssertEqual(note.rows.map(\.value), ["41C7 D0B3 9E15 8F2A", "Your settings"])
     }
 
     /// A signature that holds is green, names the signer and lists its certificate or key.

@@ -11,6 +11,7 @@
 //! whose sender the account's provider vouches for (see `sender_trust.rs`):
 //! the header sits outside the signature, so for a forged `From` it would
 //! carry the forger's key and the forgery would check out against itself.
+//! The user's own keys need no learning (see `signer_keys.rs`).
 
 use rimu_crypto::{
     autocrypt_key, pgp_signature_issuers, smime_content, verify_pgp, verify_smime, PgpKey, PgpOutcome, PgpUnchecked, PgpSigner,
@@ -21,13 +22,14 @@ use rimu_mime::{
     SignatureKind, SignedMessage,
 };
 use rimu_model::DocId;
-use rimu_store::{MergedPgpKey, NewPgpKey, PgpKeySource, StoredPgpKey};
+use rimu_store::{MergedPgpKey, NewPgpKey, PgpKeySource};
 
 use crate::actions::unix_now;
 use crate::error::Result;
 use crate::file_messages::is_file_id;
 use crate::read::SenderTrust;
 use crate::sender_trust::from_field_count;
+use crate::signer_keys::{SignerKey, SignerKeyOwner};
 use crate::Core;
 
 /// Where the OpenPGP key that checked a signature came from.
@@ -37,6 +39,8 @@ pub enum PgpKeyOrigin {
     /// mail, and the provider's word that it came from the sender's
     /// domain, vouches for the key.
     SenderMail,
+    /// The user's own key, held for one of their accounts.
+    OwnKey,
 }
 
 /// Why an OpenPGP signature was not relied on, when a missing key is not
@@ -157,26 +161,26 @@ fn single_from(raw: &[u8]) -> Option<String> {
 
 /// The addresses a key that made a signature is taken to belong to.
 ///
-/// Inputs: the stored keys the signature was checked with, and the key
-/// that made it. An address owns the key when the key names it in a user
-/// id and the address itself announced the key (the store keeps who did,
-/// see [`rimu_store::StoredPgpKey::addresses`]): a user id alone is the
-/// key holder's own claim and proves nothing about the address, and an
+/// Inputs: the keys the signature was checked with, and the key that made
+/// it. The user's own key belongs to every address it names. An address
+/// owns a learned key when the key names it in a user id and the address
+/// itself announced the key (the store keeps who did, see
+/// [`rimu_store::StoredPgpKey::addresses`]): a user id alone is the key
+/// holder's own claim and proves nothing about the address, and an
 /// announcement of a key that does not name the announcer is not a claim
-/// the key backs. Returns the owners in the order they announced the key;
-/// empty when there are none.
-fn key_owners(stored: &[StoredPgpKey], signer: &PgpSigner) -> Vec<String> {
-    stored
-        .iter()
-        .filter(|key| key.fingerprint == signer.fingerprint)
-        .flat_map(|key| &key.addresses)
-        .map(|address| match address.source {
-            // Every way of learning a key that exists so far is the
-            // address's own announcement.
-            PgpKeySource::Autocrypt => address.email.clone(),
-        })
-        .filter(|email| signer.emails.contains(email))
-        .collect()
+/// the key backs. Returns the owners, for a learned key in the order they
+/// announced it, with where the key came from; no owners when there are
+/// none.
+fn key_owners(keys: &[SignerKey], signer: &PgpSigner) -> (Vec<String>, PgpKeyOrigin) {
+    let made_it = keys.iter().find(|key| key.key.fingerprint() == signer.fingerprint);
+    match made_it.map(|key| &key.owner) {
+        Some(SignerKeyOwner::User) => (signer.emails.clone(), PgpKeyOrigin::OwnKey),
+        Some(SignerKeyOwner::Announced(addresses)) => {
+            let owners = addresses.iter().filter(|email| signer.emails.contains(email)).cloned().collect();
+            (owners, PgpKeyOrigin::SenderMail)
+        }
+        None => (Vec::new(), PgpKeyOrigin::SenderMail),
+    }
 }
 
 /// Turn an S/MIME check into what the reader is told.
@@ -209,11 +213,11 @@ fn smime_status(outcome: SmimeOutcome, from: &str) -> SigningStatus {
 
 /// What an OpenPGP signature check means for a message from an address.
 ///
-/// Inputs: the outcome of the check, the stored keys it was made with and
+/// Inputs: the outcome of the check, the keys it was made with and
 /// the message's `From` address. A good signature counts for the sender
 /// only when the sender is an owner of the key (see [`key_owners`]).
 /// Returns the status.
-fn pgp_outcome_status(outcome: PgpOutcome, stored: &[StoredPgpKey], from: &str) -> SigningStatus {
+fn pgp_outcome_status(outcome: PgpOutcome, keys: &[SignerKey], from: &str) -> SigningStatus {
     match outcome {
         PgpOutcome::Invalid => SigningStatus::Invalid,
         PgpOutcome::NotChecked(why) => match why {
@@ -226,12 +230,12 @@ fn pgp_outcome_status(outcome: PgpOutcome, stored: &[StoredPgpKey], from: &str) 
             PgpUnchecked::KeyNotGood => SigningStatus::NotChecked { reason: SigningUnchecked::KeyNotGood },
         },
         PgpOutcome::Valid(signer) => {
-            let owners = key_owners(stored, &signer);
+            let (owners, key_from) = key_owners(keys, &signer);
             if owners.iter().any(|owner| owner == from) {
                 SigningStatus::PgpValid {
                     signer: from.to_string(),
                     key_id: signer.key_id,
-                    key_from: PgpKeyOrigin::SenderMail,
+                    key_from,
                 }
             } else {
                 // Name an owner of the key; for a key nobody that it
@@ -282,9 +286,10 @@ impl Core {
     /// only for a message with exactly one `From` address. S/MIME is
     /// checked with the certificate in the message; a certificate that
     /// checks out for the sender of a stored message is remembered. OpenPGP
-    /// is checked with the keys Rimu has learned for the signature's key
-    /// id; the message's own `Autocrypt` key is learned first when the
-    /// message's sender is vouched for (see [`Core::learn_sender_key`]).
+    /// is checked with the user's own keys and the ones Rimu has learned for
+    /// the signature's key id; the message's own `Autocrypt` key is learned
+    /// first when the message's sender is vouched for (see
+    /// [`Core::learn_sender_key`]).
     /// For encrypted mail the signature looked at is the one inside the
     /// encryption, and a message that does not open has none.
     /// Returns the status, or `None` for mail that is not signed, has no
@@ -309,8 +314,8 @@ impl Core {
         let opening = self.opening(doc_id, &raw)?;
         let message = match &opening {
             Some(opening) => {
-                if let Some((outcome, stored)) = &opening.inner_signature {
-                    return Ok(Some(pgp_outcome_status(outcome.clone(), stored, &from)));
+                if let Some((outcome, keys)) = &opening.inner_signature {
+                    return Ok(Some(pgp_outcome_status(outcome.clone(), keys, &from)));
                 }
                 opening.message.as_slice()
             }
@@ -335,7 +340,8 @@ impl Core {
         Ok(Some(smime_status(outcome, &from)))
     }
 
-    /// Check an OpenPGP signature with the keys Rimu knows.
+    /// Check an OpenPGP signature with the keys Rimu knows: the user's own
+    /// and the ones learned from mail (see [`Core::signer_keys`]).
     ///
     /// Inputs: the message, its raw bytes and `From` address, and the
     /// signed bytes and signature taken out of it. Returns the status.
@@ -348,10 +354,9 @@ impl Core {
         signature: &[u8],
     ) -> Result<SigningStatus> {
         self.learn_sender_key(doc_id, raw)?;
-        let issuers = pgp_signature_issuers(signature);
-        let stored = self.store().pgp_keys_with_ids(&issuers)?;
-        let keys: Vec<PgpKey> = stored.iter().filter_map(|stored| PgpKey::from_bytes_unnamed(&stored.key)).collect();
-        Ok(pgp_outcome_status(verify_pgp(content, signature, &keys), &stored, from))
+        let known = self.signer_keys(&pgp_signature_issuers(signature))?;
+        let keys: Vec<PgpKey> = known.iter().map(|known| known.key.clone()).collect();
+        Ok(pgp_outcome_status(verify_pgp(content, signature, &keys), &known, from))
     }
 
     /// Learn the sender's OpenPGP key from a stored message's `Autocrypt`

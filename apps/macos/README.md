@@ -980,7 +980,9 @@ mail"; `SigningMark`, `SigningNote`, `ReaderModel+Signing`). The status
 comes with the message's details (`MessageDetailsInfo.signing`); the app
 checks nothing itself. The mark is a green seal with a check when the
 signature holds, is the sender's and the certificate is one this Mac trusts
-(S/MIME); the same seal in text/secondary when a PGP signature holds by a
+(S/MIME) or the PGP key is the user's own, held in Settings › Accounts (one's
+own signed mail; popover "Signed", "Key from · Your settings"); the same seal
+in text/secondary when a PGP signature holds by a
 key Rimu learned from the sender's own mail, which nobody else vouches for
 (popover "Valid signature", with the row "Identity · Not verified"; the
 card draws this popover and the lock's above its border and the reply bar,
@@ -998,7 +1000,7 @@ last day, or the PGP key id and where the key came from; otherwise one
 sentence. It closes on a second click, Esc or a click away, and never
 shows with another popover of the reader.
 
-For snapshots, `RIMU_SNAPSHOT_SIGNING=smime` (or `pgp`, `invalid`,
+For snapshots, `RIMU_SNAPSHOT_SIGNING=smime` (or `pgp`, `pgp-own`, `invalid`,
 `other-address`, `untrusted`, `expired`, `no-key`, and for a signature
 passed over for a reason of its own `unreadable`, `weak-hash`,
 `future-date`, `expired-signature`, `no-key-history`, `key-not-good`; each

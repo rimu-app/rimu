@@ -25,6 +25,7 @@ mod reply;
 mod rules;
 mod sender_trust;
 mod signed_mail;
+mod signer_keys;
 mod snooze;
 mod stored_html_preview_repair;
 mod stored_sender_repair;

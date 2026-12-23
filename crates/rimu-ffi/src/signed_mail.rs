@@ -8,6 +8,8 @@
 pub enum PgpKeyOrigin {
     /// An `Autocrypt` header of the sender's own mail.
     SenderMail,
+    /// The user's own key, held for one of their accounts.
+    OwnKey,
 }
 
 impl From<rimu_core::PgpKeyOrigin> for PgpKeyOrigin {
@@ -15,6 +17,7 @@ impl From<rimu_core::PgpKeyOrigin> for PgpKeyOrigin {
     fn from(origin: rimu_core::PgpKeyOrigin) -> Self {
         match origin {
             rimu_core::PgpKeyOrigin::SenderMail => Self::SenderMail,
+            rimu_core::PgpKeyOrigin::OwnKey => Self::OwnKey,
         }
     }
 }

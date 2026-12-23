@@ -2165,7 +2165,8 @@ no private key yet.
 - Checking (`rimu-crypto`): pure functions over bytes; no store, no
   network, no private keys.
   - OpenPGP (`verify_pgp`): every signature in the part is tried against
-    the stored keys its issuer key id names. A signature that fits, from a
+    the keys its issuer key id names: the user's own and the stored
+    ones. A signature that fits, from a
     key that was good at the signature's own time (not revoked, in its
     lifetime, allowed to sign; a subkey also needs a valid binding with a
     back signature that was itself made by then and had not run out), is
@@ -2287,7 +2288,14 @@ no private key yet.
   naming is not enough: a user id is the key holder's own claim. The key
   must also have been announced by that address (`key_owners`), so a key
   with user ids for A and B that only A's mail announced signs for A
-  alone until B's own verified mail announces it too. Statuses: `SmimeValid`,
+  alone until B's own verified mail announces it too. The user's own keys
+  (the ones held for their accounts, Settings › Accounts) need no
+  announcement: they sign for every address they name, for as long as the
+  account is there (`signer_keys.rs`, `PgpKeyOrigin::OwnKey`), so mail the
+  user signed is checked in Sent and wherever a copy arrives. When the
+  same key was also learned from mail the two copies are merged for the
+  check, so a revocation that arrived by mail counts; a learned copy too
+  large to read back leaves the key out. Statuses: `SmimeValid`,
   `PgpValid`, `Invalid`, `OtherAddress`, `Untrusted`, `Expired`, `NoKey`
   (no key of the sender made the signature) and `NotChecked` with a
   `SigningUnchecked` reason for everything else that was passed over.

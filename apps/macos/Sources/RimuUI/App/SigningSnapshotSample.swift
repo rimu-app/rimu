@@ -5,7 +5,9 @@ import RimuCore
 /// mail") on the open message, in memory only: nothing is asked of the
 /// core. `RIMU_SNAPSHOT_SIGNING=` takes
 ///
-/// - `smime`, `pgp`: the green mark of a signature that holds;
+/// - `smime`, `pgp-own`: the green mark of a signature that holds;
+/// - `pgp`: the neutral mark of one whose key only the sender's mail vouches
+///   for;
 /// - `invalid`, `other-address`, `untrusted`, `expired`: the red mark;
 /// - `no-key`: the grey mark;
 /// - `unreadable`, `weak-hash`, `future-date`, `expired-signature`,
@@ -37,6 +39,8 @@ enum SigningSnapshotSample {
             status = .smimeValid(signer: sender, issuer: "Sectigo", validUntil: 1_804_075_200)
         case "pgp":
             status = .pgpValid(signer: sender, keyId: "41C7D0B39E158F2A", keyFrom: .senderMail)
+        case "pgp-own":
+            status = .pgpValid(signer: sender, keyId: "41C7D0B39E158F2A", keyFrom: .ownKey)
         case "invalid":
             status = .invalid
         case "other-address":
