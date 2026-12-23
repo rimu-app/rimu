@@ -125,8 +125,11 @@ fn a_failed_scheduled_message_reads_as_any_failed_one() {
     assert_eq!(core.store().outgoing(id).unwrap().unwrap().state, OutboxState::Queued);
 }
 
+/// What a read of a queued message, or of a part of it, gives.
+type Shown = Result<Option<Vec<u8>>, CoreError>;
+
 /// Reads a queued message, or a part of it, to show it.
-type Show = fn(&Core, rimu_store::OutboxId) -> Result<Option<Vec<u8>>, CoreError>;
+type Show = fn(&Core, rimu_store::OutboxId) -> Shown;
 
 /// The reads that show a queued message: its text, an inline image and an
 /// attachment.
@@ -155,7 +158,7 @@ fn only_file(dir: &Path) -> PathBuf {
 ///
 /// Inputs: the read, and whether the new file is lost too. Returns what
 /// it gave before, and what it gives meanwhile.
-fn shown_while_dated(show: Show, new_file_is_lost: bool) -> (Option<Vec<u8>>, Result<Option<Vec<u8>>, CoreError>) {
+fn shown_while_dated(show: Show, new_file_is_lost: bool) -> (Option<Vec<u8>>, Shown) {
     let (dir, core, account) = fixture();
     let file = |filename: &str, mime: &str, data: &[u8], inline_cid: Option<&str>| OutgoingAttachment {
         filename: filename.into(),
