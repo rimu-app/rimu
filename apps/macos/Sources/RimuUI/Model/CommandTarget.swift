@@ -14,6 +14,12 @@ struct CommandTarget {
     /// Whether a message window had the keyboard.
     let inMessageWindow: Bool
 
+    /// Whether the command was given in the Outbox, which has its own
+    /// meaning for some: not when a mail tab or a window was in front of it.
+    var isInOutbox: Bool {
+        !inMessageWindow && place.tab == nil && place.source == .outbox
+    }
+
     /// The rows the command acts on: the selection, else the one row.
     var rows: [MessageRow] {
         selection ?? row.map { [$0] } ?? []

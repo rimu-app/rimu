@@ -438,6 +438,37 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
         }
     }
 
+    /// Message 5 is open in a tab in front of the Outbox, or of the Inbox:
+    /// Reply answers it and Move to Trash takes it away, and the message
+    /// selected in the Outbox stays queued as it is.
+    func testACommandInATabLeavesTheOutboxBehindItAlone() async throws {
+        for (command, overOutbox) in [MailCommand.reply, .trash, .archive].flatMap({ [($0, true), ($0, false)] }) {
+            let name: String = "\(command), the Outbox behind: \(overOutbox)"
+            let (service, model): (FakeMailService, AppModel) = await makeInbox()
+            service.addOutboxEntry(id: 30, accountID: 1, subject: "Waiting", to: [Person(name: "Ben", email: "ben@example.com")])
+            await model.outbox.refresh()
+            let queued: [OutboxEntry] = model.outbox.entries
+            if overOutbox {
+                await model.select(.outbox)
+                model.outbox.select(30)
+            }
+            await pick(5, in: model)
+            await model.start(command).value
+
+            XCTAssertEqual(queued.map(\.id), [30], name)
+            XCTAssertEqual(try service.waitingOutbox(), queued, name)
+            XCTAssertEqual(try service.drafts().count, 0, name)
+            if command == .reply {
+                XCTAssertEqual(model.activeReader.quickReply?.isOpen, true, name)
+                try await assertReplyGoes(to: 5, from: model, service, name)
+            } else {
+                XCTAssertEqual(model.tabs.tabs.map(\.threadID), [], name)
+                await model.selectMailbox(10)
+                XCTAssertEqual(Set(model.list.rows.map(\.id)), [2, 9], name)
+            }
+        }
+    }
+
     /// The row menu's read and star changes are made to its own row too.
     func testAnOpenRowMenuMarksItsOwnRow() async throws {
         for item in [RowMenuItem.markUnread, .star] {

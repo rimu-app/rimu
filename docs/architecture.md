@@ -2983,7 +2983,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   A command acts on what was open or selected when it was given, also when
   another tab comes forward before its task begins (`CommandTarget`, taken in
   `AppModel.start`); one chosen in an open row menu acts on the menu's row in
-  the mailbox tab, whichever tab is in front by then. A command that takes a
+  the mailbox tab, whichever tab is in front by then. The Outbox has its own meaning for some commands
+  (Move to Trash cancels a send), only for those given in it: not in a mail
+  tab in front of it. A command that takes a
   conversation away closes the tab or window it was given in, however late it
   ends, and no other; not that one either when it was chosen or its
   conversation opened again meanwhile (`CommandPlace`). It takes its rows out
