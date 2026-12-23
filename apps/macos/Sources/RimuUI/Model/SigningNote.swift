@@ -96,12 +96,12 @@ public struct SigningNote: Equatable, Sendable {
             rows = []
         case .noKey(let from):
             mark = .unchecked
-            title = "Signature not checked"
-            text = "No key for \(from)."
+            title = "Signed, not verified"
+            text = "This message is signed, but there is no key for \(from) to verify it."
             rows = []
         case .notChecked(let reason):
             mark = .unchecked
-            title = "Signature not checked"
+            title = "Signed, not verified"
             text = SigningNote.why(reason)
             rows = []
         }

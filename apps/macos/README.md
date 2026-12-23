@@ -988,7 +988,8 @@ and inside its own width, `CardPopover.swift`); a grey seal when a PGP signature
 not relied on (no key to check it with, or a reason of its own: it cannot
 be read, uses an outdated hash, is dated ahead, has expired, or the
 sender's key was not valid then or has no record from that time; the
-popover says which, and "No key for …" only for a missing key), and a red
+popover, "Signed, not verified", says which, and "This message is signed,
+but there is no key for … to verify it." only for a missing key), and a red
 warning sign when the signature does
 not fit, was made by another address, or its certificate is not trusted or
 has expired. Unsigned mail has no mark. A click opens a popover that says

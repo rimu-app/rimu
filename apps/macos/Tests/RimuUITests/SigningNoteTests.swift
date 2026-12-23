@@ -69,12 +69,13 @@ final class SigningNoteTests: XCTestCase {
         XCTAssertEqual(SigningNote(status: .untrusted(issuer: ""), day: day).text, "This Mac does not trust the issuer.")
     }
 
-    /// Without a key the mark is grey and the popover says nothing was checked.
-    func testWithoutAKeyNothingWasChecked() {
+    /// Without a key the mark is grey, and the popover says that the message
+    /// is signed and that nothing can verify it.
+    func testWithoutAKeyTheMessageIsSignedAndNotVerified() {
         let note: SigningNote = SigningNote(status: everyStatus[6], day: day)
         XCTAssertEqual(note.mark, .unchecked)
-        XCTAssertEqual(note.heading, "SIGNATURE NOT CHECKED")
-        XCTAssertEqual(note.text, "No key for anna@petrova.studio.")
+        XCTAssertEqual(note.heading, "SIGNED, NOT VERIFIED")
+        XCTAssertEqual(note.text, "This message is signed, but there is no key for anna@petrova.studio to verify it.")
         XCTAssertTrue(note.rows.isEmpty)
     }
 
@@ -92,9 +93,9 @@ final class SigningNoteTests: XCTestCase {
         for (reason, text) in expected {
             let note: SigningNote = SigningNote(status: .notChecked(reason: reason), day: day)
             XCTAssertEqual(note.mark, .unchecked, text)
-            XCTAssertEqual(note.heading, "SIGNATURE NOT CHECKED")
+            XCTAssertEqual(note.heading, "SIGNED, NOT VERIFIED")
             XCTAssertEqual(note.text, text)
-            XCTAssertFalse(note.text.contains("No key"), text)
+            XCTAssertFalse(note.text.contains("no key"), text)
             XCTAssertTrue(note.rows.isEmpty, text)
         }
     }

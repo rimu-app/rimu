@@ -2291,7 +2291,8 @@ no private key yet.
   `PgpValid`, `Invalid`, `OtherAddress`, `Untrusted`, `Expired`, `NoKey`
   (no key of the sender made the signature) and `NotChecked` with a
   `SigningUnchecked` reason for everything else that was passed over.
-  The reader says "No key for …" for the first alone
+  The reader's popover is titled "Signed, not verified" for both, and says
+  that there is no key for the sender for the first alone
   (`SigningNote.why` has a sentence for each reason).
 - Keys (`pgp_key`, `pgp_key_id`, migration 0040; `pgp_key_address`,
   migration 0041, the addresses that announced each key): OpenPGP public
@@ -2323,7 +2324,7 @@ no private key yet.
   copies arriving later do not replace it: a key whose history does not
   fit is not believed in part. There is no key import, key server or WKD lookup
   yet, so mail from a sender whose provider result Rimu cannot read shows
-  "Signature not checked".
+  "Signed, not verified".
 - Certificates (`smime_certificate`): the certificate of a valid S/MIME
   signature by the sender of a stored message is kept, for encrypting to
   them in a later slice. Nothing is added to the Keychain.
