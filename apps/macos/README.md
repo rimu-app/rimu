@@ -1441,7 +1441,7 @@ collapsed message from you in its place.
 | `Sources/Rimu/RimuApp.swift` | The `@main` app: the main window (hidden title bar), one compose window per draft (`WindowGroup(for: UUID.self)`), menu commands |
 | `Sources/RimuUI/App` | Launch (open the core), root view, main window layout, message window (`MessageWindow`, `WindowKeyObserver`), key monitor, window reader, traffic-light placement, menu commands, app delegate, `DevSnapshot` |
 | `Sources/RimuUI/Model` | Themes: `ThemeToken` and `BuiltInThemeData` (generated), `ThemeColor`, `Theme` (+ `ColorSet`, `ThemeResolution`), `BuiltInThemes`, `ThemeFile`, `ThemeLibrary`, `ThemeStyle`, `AppModel+Themes`; `MailService` (the bridge behind a protocol) and `RimuMailService`; `@MainActor @Observable` models: `AppModel` (+ `AppModel+Compose`, `AppModel+Attachments`), `SidebarModel` (+ `AccountExpansionStore`), `MessageListModel`, `ReaderModel` (+ `RemoteContentNote`), `TabsModel` and `MailTab` (+ `AppModel+Tabs`), `MessageWindowCenter` (+ `AppModel+MessageWindows`), `RowClick`, `UndoModel`, `SyncCoordinator`, `OutboxModel`, `ComposeCenter`, `ComposeModel` (+ `ComposeModel+Drafts`, `ComposeModel+Attachments`), `RecipientSuggester`, `OnboardingModel` (+ `OnboardingModel+Google`, `OnboardingModel+Microsoft`), `SecretRotation`, `PaletteModel`, `PushCoordinator`, `SyncProgress`, `NewMailNotifier`, `NotificationSettings`, `BadgeController` (+ `AppModel+Live`, `AppModel+Palette`, `AppModel+Notifications`); `AppEnvironment`, `MailNotifications`, `CoreEventRelay`, `Deadline`, `ComposeDraft`, `InlineImages`, `QuotedInlineImages`, `ForwardedCaption`, `OutgoingBody`, `SenderLogoStore`, `LogoDecoder`, `GeneralSettings`, `SearchModel` (+ `AppModel+SearchByMeaning`), `SpotlightCoordinator` and `SystemSearchIndex` (+ `AppModel+Spotlight`; the Core Spotlight side is `App/SpotlightIndex`), `AvatarInitials`, `AddressList`, `RecipientTokens`, `AttachmentSession`, `AttachmentDragItem`, `RiskyFileTypes`, `SecretStore`, `SystemKeychain`, `DataDirectory`, `SyncStatus`, `MailCommand`, `KeyboardMap`, `KeymapPreset` (+ `KeymapSettings`), `KeyChord`, `Keymap`, `MailboxOrdering` |
-| `Sources/RimuUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, sender avatars (`SenderAvatar`), reading pane, also used by mail tabs (thread header, From row, recipients, attachments, quick reply), undo bar, keycaps, icon buttons, empty states |
+| `Sources/RimuUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, sender avatars (`SenderAvatar`), reading pane, also used by mail tabs (thread header, pinned header, From row, recipients, attachments, quick reply), undo bar, keycaps, icon buttons, empty states |
 | `Sources/RimuUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance, Reading and Notifications panes, settings rows and the form row (`FormRow`) |
 | `Sources/RimuUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box, the "Search by meaning" step |
 | `Sources/RimuUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
@@ -2203,7 +2203,7 @@ clicking an expanded message's header collapses it. Each open conversation
 has one focused message, at first the one the opening rules expanded. `n` and
 `p` move the focus to the next or previous message (nothing at the ends): a
 collapsed message expands on arrival, and its header (the top of its row)
-scrolls to the top of the pane, 12 pt down, unless it is already fully
+scrolls to the top of the pane, 12 pt below the pinned header, unless it is already fully
 visible; while bodies load and change height (until the layout has been
 still for 2 s) it is brought back the same way (`FocusScroll`). It
 collapses again when `n`/`p` leave it, so `p` then `n` restores the view; a
@@ -2217,6 +2217,20 @@ left edge. Only messages that get expanded are marked read; the list row
 reads as read once all of them are. Each expanded message has its own reply
 button; `r`, `a`, `f` and the quick reply under the conversation act on the
 newest expanded message, or on the focused one once `n`/`p` were used.
+
+When the conversation scrolls, a pinned header takes the thread header's
+place at the top of the pane (Figma "50 · Pinned header", option A;
+`PinnedMessageHeader`, `PinnedHeader`): one 52 pt row on bg/surface with the
+24 pt avatar and sender of the message being read, the subject on one line,
+that message's Reply button, a divider and the thread actions (Archive, Move
+to Trash, Spam, Snooze, Star, Mark Unread). It appears when the thread
+header's buttons reach the row's own, so they seem to stop there, and goes
+when the conversation is scrolled back up. The message being read is the last
+expanded one whose top has come as near to the row as `n`/`p` put it (12 pt
+below) or gone under it. The wheel over the row scrolls the conversation
+(`ScrollPassThrough`). The scroll bar starts below
+the row, and the snooze menu hangs from the row's clock. A message opened
+from a file has only Reply there.
 
 Replies and forwards of the conversation still waiting to go out
 (`threadOutgoing`: queued or failed) are its last rows, Figma "Outgoing

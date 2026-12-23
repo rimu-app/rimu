@@ -19,6 +19,8 @@ struct ThreadHeader: View {
     /// translated, or the subject from inside an encrypted message Rimu
     /// opened; shown in place of the row's subject.
     var translatedSubject: String? = nil
+    /// Whether the pinned header shows in its place (`PinnedMessageHeader`).
+    var isPinned: Bool = false
 
     /// Title block and actions, 16 apart, with 16 below.
     var body: some View {
@@ -57,7 +59,7 @@ struct ThreadHeader: View {
             }
             Spacer(minLength: 0)
             if !model.isMessageFile(row) {
-                MessageActionsBar(model: model, row: row)
+                MessageActionsBar(model: model, row: row, placesSnoozeMenu: !isPinned)
             }
         }
         .padding(.bottom, 16)

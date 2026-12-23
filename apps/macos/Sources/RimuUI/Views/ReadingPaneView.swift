@@ -11,7 +11,9 @@ import SwiftUI
 /// "N messages"); then the quick reply. Each expanded
 /// body hugs its measured height and the pane scrolls as one document. Once
 /// `n`/`p` moved the focus, the focused message has a 2 pt accent bar on its
-/// left edge and its header is scrolled into view.
+/// left edge and its header is scrolled into view. Once the thread header's
+/// buttons would scroll away, `PinnedMessageHeader` keeps them, and the Reply
+/// of the message being read, at the top of the pane.
 struct ReadingPaneView: View {
     /// The side padding of the mailbox tab's pane.
     static let mailboxSidePadding: CGFloat = 40
@@ -35,6 +37,10 @@ struct ReadingPaneView: View {
     /// Where the focused header is and whether `n`/`p` still keep it in view
     /// (a plain object, so its frequent updates never redraw the pane).
     @State private var focusTracker: FocusScrollTracker = FocusScrollTracker()
+    /// Whether the thread header's buttons have reached the top, so the pinned header shows.
+    @State private var showsPinnedHeader: Bool = false
+    /// The expanded messages whose top has gone under the pinned header.
+    @State private var passedIDs: [UInt64] = []
 
     /// The state-dependent content on the surface colour, with the link
     /// destination label at its bottom-left (12 from the edges) while a link
@@ -127,6 +133,9 @@ struct ReadingPaneView: View {
                             value: reader.focusedID == message.id
                                 ? FocusHeaderFrame(id: message.id, top: frame.minY, height: frame.height)
                                 : nil)
+                            .preference(
+                                key: PassedMessagesKey.self,
+                                value: message.isExpanded && frame.minY <= PinnedHeader.readingTop ? [message.id] : [])
                     })
                     .overlay(alignment: .leading) {
                         // Figma 141:12637: a 2 pt accent/default bar on the focused message's
@@ -177,12 +186,17 @@ struct ReadingPaneView: View {
     private func pane<Content: View>(_ row: MessageRow, count: Int, @ViewBuilder content: () -> Content) -> some View {
         let rows: Content = content()
         let viewport: String = Self.viewportSpace
+        let translatedSubject: String? = model.translatedSubject(in: reader) ?? reader.subjectInsideEncryption
+        let pinnedTop: CGFloat = PinnedHeader.headerTop
         return ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
                     ThreadHeader(
                         model: model, row: row, messageCount: count,
-                        translatedSubject: model.translatedSubject(in: reader) ?? reader.subjectInsideEncryption)
+                        translatedSubject: translatedSubject, isPinned: showsPinnedHeader)
+                        .onGeometryChange(for: Bool.self, of: { geometry in
+                            geometry.frame(in: .named(viewport)).minY <= pinnedTop
+                        }) { showsPinnedHeader = $0 }
                     VStack(alignment: .leading, spacing: 0) {
                         rows
                     }
@@ -247,12 +261,23 @@ struct ReadingPaneView: View {
                         })
             }
             .scrollIndicators(.automatic)
+            // The scroll bar starts below the pinned header.
+            .contentMargins(.top, showsPinnedHeader ? PinnedHeader.height : 0, for: .scrollIndicators)
             .coordinateSpace(name: Self.viewportSpace)
+            .overlay(alignment: .top) {
+                if showsPinnedHeader {
+                    PinnedMessageHeader(
+                        model: model, reader: reader, row: row,
+                        subject: translatedSubject ?? MessageFormatting.subject(of: row), message: messageBeingRead,
+                        sidePadding: sidePadding)
+                }
+            }
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
                 viewportHeight = height
                 focusTracker.viewportHeight = height
             }
             .onPreferenceChange(AnchorOffsetKey.self) { anchorOffset = $0 }
+            .onPreferenceChange(PassedMessagesKey.self) { passedIDs = $0 }
             .onPreferenceChange(FocusHeaderKey.self) { frame in
                 let arrived: Bool = frame?.id != focusTracker.header?.id
                 focusTracker.header = frame
@@ -290,6 +315,13 @@ struct ReadingPaneView: View {
                 }
             }
         }
+    }
+
+    /// The message the pinned header is about (`PinnedHeader.messageID`).
+    private var messageBeingRead: MessageRow? {
+        let expanded: [ThreadMessage] = reader.visibleMessages.filter(\.isExpanded)
+        let id: UInt64? = PinnedHeader.messageID(expanded: expanded.map(\.id), passed: passedIDs)
+        return expanded.first { $0.id == id }?.message
     }
 
     /// After the current layout pass, scroll to the end of the content so an
@@ -353,7 +385,7 @@ struct ReadingPaneView: View {
             if let header = tracker.header, header.id == id {
                 switch FocusScroll.action(
                     viewportHeight: tracker.viewportHeight, messageTop: header.top, messageHeight: header.height,
-                    headerHeight: Self.headerScrollHeight)
+                    headerHeight: Self.headerScrollHeight, topInset: PinnedHeader.height)
                 {
                 case .none:
                     break

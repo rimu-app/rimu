@@ -63,6 +63,21 @@ final class FocusScrollTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(top(after: action(top: tall, height: 2_000))), tall, accuracy: 0.001)
     }
 
+    /// Under a 52 pt pinned header a message goes below the row, not under
+    /// it, and one partly under the row is not fully visible.
+    func testThePinnedHeaderCoversNoMessage() throws {
+        func action(top: CGFloat, height: CGFloat) -> FocusScroll.Action {
+            FocusScroll.action(
+                viewportHeight: 600, messageTop: top, messageHeight: height, headerHeight: 56, topInset: 52, margin: 12)
+        }
+        XCTAssertEqual(action(top: 52, height: 300), .none)
+        XCTAssertEqual(try XCTUnwrap(top(after: action(top: 20, height: 300))), 64, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(top(after: action(top: 300, height: 2_000))), 64, accuracy: 0.001)
+        // Fits below the row with both margins, or not.
+        XCTAssertEqual(try XCTUnwrap(top(after: action(top: 480, height: 524))), 64, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(top(after: action(top: 480, height: 300))), 288, accuracy: 0.001)
+    }
+
     /// Nothing measured yet: nothing to decide.
     func testUnmeasuredViewportDoesNothing() {
         XCTAssertEqual(action(top: 900, viewport: 0), .none)

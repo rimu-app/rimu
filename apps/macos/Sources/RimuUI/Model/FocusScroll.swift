@@ -29,31 +29,33 @@ public enum FocusScroll {
     ///   - messageHeight: The whole message's height (header and body).
     ///   - headerHeight: The height of the header area that is the scroll
     ///     target (its top is the message's top).
+    ///   - topInset: How much of the visible area's top the pinned header covers.
     ///   - margin: Space to leave at the edge the message is moved to.
     /// - Returns: `.none` when the message lies fully inside the visible
     ///   area, else `.alignTop` with the anchor that puts the message's top
-    ///   at the wanted place: `margin` below the top when it starts above or
+    ///   at the wanted place: `margin` below the top (or the pinned header) when it starts above or
     ///   is too tall to fit, else as low as keeps its bottom `margin` above
     ///   the bottom (anchor 0 when the area is too small for header and margin).
     public static func action(
         viewportHeight: CGFloat, messageTop: CGFloat, messageHeight: CGFloat, headerHeight: CGFloat,
-        margin: CGFloat = FocusScroll.margin
+        topInset: CGFloat = 0, margin: CGFloat = FocusScroll.margin
     ) -> Action {
         guard viewportHeight > 0 else {
             return .none
         }
         let height: CGFloat = max(messageHeight, headerHeight)
-        if messageTop >= 0 && messageTop + height <= viewportHeight {
+        if messageTop >= topInset && messageTop + height <= viewportHeight {
             return .none
         }
-        let fits: Bool = height + 2 * margin <= viewportHeight
-        let startsAbove: Bool = messageTop < margin
+        let highest: CGFloat = topInset + margin
+        let fits: Bool = highest + height + margin <= viewportHeight
+        let startsAbove: Bool = messageTop < highest
         // Where the message's top should be, in the visible area's coordinates.
-        let wantedTop: CGFloat = fits && !startsAbove ? viewportHeight - margin - height : margin
+        let wantedTop: CGFloat = fits && !startsAbove ? viewportHeight - margin - height : highest
         // `scrollTo(_:anchor:)` aligns the point `y` of the target with the point
         // `y` of the viewport: target top = y * (viewport - header).
         let room: CGFloat = viewportHeight - headerHeight
-        guard room > margin else {
+        guard room > highest else {
             return .alignTop(anchorY: 0)
         }
         return .alignTop(anchorY: min(1, max(0, wantedTop / room)))

@@ -13,16 +13,24 @@ struct MessageActionsBar: View {
     let model: AppModel
     /// The open message.
     let row: MessageRow
+    /// Whether the snooze menu hangs under this bar's clock: not under the
+    /// thread header's while the pinned header shows.
+    var placesSnoozeMenu: Bool = true
 
     /// The icon buttons.
     var body: some View {
+        let places: Bool = placesSnoozeMenu
         HStack(spacing: 2) {
             button(.archive, title: "Archive", icon: .archive)
             button(.trash, title: "Move to Trash", icon: .trash)
             button(.spam, title: model.spamTitle, icon: .spam)
             button(.snooze, title: model.snoozeTitle, icon: .clock)
                 .menuOpenerAccessibility(isOpen: model.snoozePicker != nil)
-                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { model.snoozeButtonFrame = $0 }
+                .onGeometryChange(for: CGRect?.self, of: { places ? $0.frame(in: .global) : nil }) { frame in
+                    if let frame {
+                        model.snoozeButtonFrame = frame
+                    }
+                }
             button(
                 .toggleStar,
                 title: row.isStarred ? "Unstar" : "Star",
