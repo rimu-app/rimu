@@ -98,8 +98,14 @@ extension AppModel {
     /// The rows a bulk action acts on: the selection, when it is more than
     /// the cursor row alone; else `nil` (the single-row action applies).
     var bulkTargets: [MessageRow]? {
+        detached == nil ? listSelection : nil
+    }
+
+    /// The selection of the mailbox tab's list, whichever tab is in front,
+    /// when it is more than the cursor row alone; else `nil`.
+    var listSelection: [MessageRow]? {
         let selected: [MessageRow] = list.selectedRows
-        guard !selected.isEmpty, detached == nil else {
+        guard !selected.isEmpty else {
             return nil
         }
         if selected.count == 1 && selected[0].id == list.selectedID {

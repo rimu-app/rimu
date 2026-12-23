@@ -197,6 +197,8 @@ extension AppModel {
         let origin: ReplyOrigin = press.origin
         rowMenu = nil
         let target: RowMenuTarget = menu.target
+        // The menu hangs from the mailbox tab's list, whichever tab is in front.
+        let place: CommandPlace = CommandPlace(tab: nil, source: list.source)
         switch press.item {
         case .reply:
             await answer(origin, with: .reply)
@@ -226,13 +228,13 @@ extension AppModel {
             await act(.trash, command: .trash, on: target)
         case .spam, .notSpam:
             if isOpenRow(target) {
-                await perform(.spam)
+                await perform(.spam, on: openRowTarget)
             } else {
-                await performBulkSpam(on: rows(of: target), in: commandPlace(for: rows(of: target)))
+                await performBulkSpam(on: rows(of: target), in: place)
             }
         case .snooze, .unsnooze:
             // The Snooze menu opens where this menu was.
-            await performSnooze(on: rows(of: target), place: .point(menu.point), in: commandPlace(for: rows(of: target)))
+            await performSnooze(on: rows(of: target), place: .point(menu.point), in: place)
         case .blockSender:
             if let row = rows(of: target).first, let address = blockableSender(of: row) {
                 await setSenderBlocked(address, blocked: true)
@@ -242,9 +244,9 @@ extension AppModel {
                 await setSenderBlocked(address, blocked: false)
             }
         case .move:
-            openMovePicker(for: rows(of: target))
+            openMovePicker(for: rows(of: target), in: place)
         case .label:
-            await openLabelPicker(for: rows(of: target))
+            await openLabelPicker(for: rows(of: target), in: place)
         case .cancelSend:
             switch target {
             case .outgoing(let id):
@@ -312,10 +314,18 @@ extension AppModel {
     private func isOpenRow(_ target: RowMenuTarget) -> Bool {
         switch target {
         case .conversation(let id):
-            return bulkTargets == nil && list.selection == .conversation(id) && reader.state.row?.id == id
+            return listSelection == nil && list.selection == .conversation(id) && reader.state.row?.id == id
         case .child, .selection, .outgoing, .savedSearch, .folder:
             return false
         }
+    }
+
+    /// What an item chosen for the open row acts on (`isOpenRow`): that row
+    /// in the mailbox tab, also when another tab or a window is in front.
+    private var openRowTarget: CommandTarget {
+        CommandTarget(
+            row: list.selectedRow, selection: nil, wholeThread: list.showsConversations,
+            place: CommandPlace(tab: nil, source: list.source), inMessageWindow: false)
     }
 
     /// What Reply, Reply All or Forward in the open menu answers: on the
@@ -375,13 +385,13 @@ extension AppModel {
     ///   - target: The menu's target.
     private func act(_ action: BulkAction, command: MailCommand, on target: RowMenuTarget) async {
         if isOpenRow(target) {
-            await perform(command)
+            await perform(command, on: openRowTarget)
             return
         }
         let rows: [MessageRow] = rows(of: target)
         guard !rows.isEmpty else {
             return
         }
-        await runBulk(action, on: rows)
+        await runBulk(action, on: rows, in: CommandPlace(tab: nil, source: list.source))
     }
 }

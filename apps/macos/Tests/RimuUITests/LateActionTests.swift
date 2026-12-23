@@ -391,6 +391,48 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
         }
     }
 
+    /// The row menu of message 5, open in the mailbox tab, is open when
+    /// message 2, or message 5 itself, is picked in Spotlight. What is
+    /// chosen in the menu then is done to message 5, and the tab of the
+    /// pick stays in front.
+    func testAnOpenRowMenuActsOnItsOwnRow() async throws {
+        for (item, picked) in [RowMenuItem.archive, .trash, .spam, .snooze, .move].flatMap({ [($0, UInt64(2)), ($0, UInt64(5))] }) {
+            let name: String = "\(item), \(picked) picked"
+            let (service, model): (FakeMailService, AppModel) = await makeInbox()
+            await model.open(5)
+            model.openRowMenu(.conversation(5), at: .zero)
+            await pick(picked, in: model)
+            await model.chooseRowMenu(item)
+            await model.chooseSnooze(until: Date(timeIntervalSinceNow: 86_400))
+            await model.move(to: MoveDestination(mailboxID: 30, title: "Archive", icon: .folder))
+
+            XCTAssertEqual(Set(model.list.rows.map(\.id)), [2, 9], name)
+            XCTAssertEqual(model.tabs.active?.threadID, picked == 2 ? 100 : 500, name)
+            XCTAssertEqual(model.activeReader.replyTargetID, picked, name)
+            if picked == 2, model.activeReader.replyTargetID == 2 {
+                try await assertReplyGoes(to: 2, from: model, service, name)
+            }
+        }
+    }
+
+    /// The row menu's read and star changes are made to its own row too.
+    func testAnOpenRowMenuMarksItsOwnRow() async throws {
+        for item in [RowMenuItem.markUnread, .star] {
+            let name: String = "\(item)"
+            let (service, model): (FakeMailService, AppModel) = await makeInbox()
+            await model.open(5)
+            model.openRowMenu(.conversation(5), at: .zero)
+            await pick(2, in: model)
+            await model.chooseRowMenu(item)
+
+            XCTAssertEqual(service.message(5)?.isRead, item != .markUnread, name)
+            XCTAssertEqual(service.message(5)?.isStarred, item == .star, name)
+            XCTAssertEqual(service.message(2)?.isRead, true, name)
+            XCTAssertEqual(service.message(2)?.isStarred, false, name)
+            XCTAssertEqual(model.activeReader.state.row?.id, 2, name)
+        }
+    }
+
     /// Message 2 is open in tab 2, and message 5 in tab 3 in front or in
     /// the mailbox tab. A command is given by a key, and tab 2 chosen
     /// before its task begins or after it has ended: it is done to message
