@@ -4,7 +4,8 @@
 //! nothing; the user's Keychain is not touched.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 
 use rimu_core::{
     generate_pgp_key, import_pgp_key, Core, EncryptionKind, EncryptionStatus, KeyWrap, PgpImportError, RemoteState,
@@ -414,6 +415,101 @@ fn a_message_trashed_right_after_search_was_turned_off_leaves_the_systems_search
     f.core.store().link_copy(&Location { mailbox: trash, uid: 1, flags: Flags::default(), modseq: None }, doc).unwrap();
     system.update(&f.core);
     assert_eq!(system.preview(doc), None);
+}
+
+/// The reader's S/MIME identity, which stops the first time it opens a
+/// message until the test lets it go on.
+struct PausingIdentity {
+    /// The identity.
+    identity: TestIdentity,
+    /// Tells the test that a message is being opened, and waits for it;
+    /// taken by the first opening.
+    pause: Mutex<Option<(Sender<()>, Receiver<()>)>>,
+}
+
+impl SmimeIdentity for PausingIdentity {
+    fn certificate(&self) -> &[u8] {
+        self.identity.certificate()
+    }
+
+    fn unwrap_key(&self, wrap: KeyWrap, wrapped: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+        let pause = self.pause.lock().unwrap().take();
+        if let Some((opening, go_on)) = pause {
+            opening.send(()).unwrap();
+            go_on.recv().unwrap();
+        }
+        self.identity.unwrap_key(wrap, wrapped)
+    }
+}
+
+/// The reader's S/MIME certificate with its key.
+fn reader_identity() -> TestIdentity {
+    TestIdentity { key: RsaPrivateKey::from_pkcs8_der(SMIME_READER_KEY).unwrap() }
+}
+
+/// Store an encrypted message while something changes what may be kept of
+/// it: the change, with its pass over stored mail, begins and ends after
+/// the message was opened for its row and before the row is stored.
+///
+/// Input: the change. Returns the fixture and the message.
+fn stored_during(change: impl FnOnce(&Core)) -> (Fixture, DocId) {
+    let mut f = Fixture::new();
+    f.core.set_search_encrypted_mail(true).unwrap();
+    let (opening, is_opening) = channel();
+    let (let_go, go_on) = channel();
+    let pause = Mutex::new(Some((opening, go_on)));
+    f.core.set_smime_identities(vec![Arc::new(PausingIdentity { identity: reader_identity(), pause })]);
+    let location = Location { mailbox: f.inbox, uid: f.next_uid, flags: Flags::default(), modseq: None };
+    f.next_uid += 1;
+    let core = &f.core;
+    let doc = std::thread::scope(|scope| {
+        let storing = scope.spawn(|| core.ingest(&location, SMIME_ENCRYPTED).unwrap().doc_id);
+        is_opening.recv().unwrap();
+        change(core);
+        let_go.send(()).unwrap();
+        storing.join().unwrap()
+    });
+    (f, doc)
+}
+
+/// Something that changes what may be kept of an encrypted message.
+type Change = fn(&Core);
+
+/// Mail stored at the moment the choice is turned off, or the certificate
+/// is taken away, keeps nothing from inside: not in its row, the keyword
+/// index or the system's search.
+#[test]
+fn mail_stored_while_it_may_no_longer_be_shown_keeps_nothing_from_inside() {
+    let changes: [(&str, Change); 2] = [
+        ("search off", |core| {
+            core.set_search_encrypted_mail(false).unwrap();
+        }),
+        ("no certificate", |core| {
+            core.set_smime_identities(Vec::new());
+            core.relist_encrypted_mail().unwrap();
+        }),
+    ];
+    for (what, change) in changes {
+        let (f, doc) = stored_during(change);
+        let mut system = SystemIndex::default();
+        system.update(&f.core);
+        assert_eq!(f.row(doc).preview, ENCRYPTED_PREVIEW, "{what}");
+        assert!(!f.row(doc).has_attachments, "{what}");
+        assert_eq!(system.preview(doc), Some(ENCRYPTED_PREVIEW), "{what}");
+        assert_eq!(f.core.relist_encrypted_mail().unwrap(), 0, "{what}: nothing is left for the next launch");
+    }
+}
+
+/// Changes that follow each other while a message is stored end with the
+/// last one.
+#[test]
+fn mail_stored_while_the_choice_goes_off_and_on_is_listed_by_what_is_inside() {
+    let (f, doc) = stored_during(|core| {
+        core.set_search_encrypted_mail(false).unwrap();
+        core.set_search_encrypted_mail(true).unwrap();
+    });
+    assert_ne!(f.row(doc).preview, ENCRYPTED_PREVIEW);
+    assert_eq!(f.core.relist_encrypted_mail().unwrap(), 0);
 }
 
 #[test]

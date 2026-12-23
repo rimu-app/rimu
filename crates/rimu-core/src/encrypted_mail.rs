@@ -317,6 +317,10 @@ pub(crate) struct EncryptionState {
     /// How many times the stored public keys of other people changed
     /// since launch.
     key_news: AtomicU64,
+    /// How many times the user's keys or the search choice changed since
+    /// launch: what may be stored of an encrypted message can differ
+    /// after it.
+    listing_changes: AtomicU64,
 }
 
 impl EncryptionState {
@@ -345,8 +349,23 @@ impl EncryptionState {
         self.smime.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Forget what was opened: the keys changed.
-    fn forget_opened(&self) {
+    /// Note that encrypted mail may be listed differently from now on.
+    fn listing_changed(&self) {
+        self.listing_changes.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// How often the keys or the search choice changed. Read it before
+    /// [`Core::listed`] and pass it to [`Core::relist_if_changed`] once the
+    /// message is stored.
+    pub(crate) fn listing_changes(&self) -> u64 {
+        self.listing_changes.load(Ordering::SeqCst)
+    }
+
+    /// The user's keys changed: forget what was opened, and note that
+    /// encrypted mail may be listed differently. Call it once the new keys
+    /// are in place.
+    fn own_keys_changed(&self) {
+        self.listing_changed();
         self.opened.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
     }
 }
@@ -414,7 +433,7 @@ impl Core {
                 None => held.note_account_read(account),
             }
         }
-        self.encryption.forget_opened();
+        self.encryption.own_keys_changed();
         has_key
     }
 
@@ -490,7 +509,7 @@ impl Core {
         // rejected is kept apart, by account, so that it can be repaired.
         let lookup = if all_read { CredentialLookup::Complete } else { CredentialLookup::Failed };
         *self.encryption.pgp() = Held { items, lookup, accounts, rejected };
-        self.encryption.forget_opened();
+        self.encryption.own_keys_changed();
         complete
     }
 
@@ -541,7 +560,7 @@ impl Core {
                 accounts.retain(|owner| *owner != account);
             }
         }
-        self.encryption.forget_opened();
+        self.encryption.own_keys_changed();
     }
 
     /// Tell the core how reading the user's stored OpenPGP keys went.
@@ -600,7 +619,7 @@ impl Core {
     pub fn set_smime_identities_read(&self, identities: Vec<SharedSmimeIdentity>, complete: bool) {
         let lookup = if complete { CredentialLookup::Complete } else { CredentialLookup::Failed };
         *self.encryption.smime() = Held { items: identities, lookup, accounts: None, rejected: Vec::new() };
-        self.encryption.forget_opened();
+        self.encryption.own_keys_changed();
     }
 
     /// Read the user's S/MIME identities from the Keychain: the
@@ -665,6 +684,7 @@ impl Core {
     pub fn set_search_encrypted_mail(&self, on: bool) -> Result<usize> {
         self.store().set_setting(SEARCH_SETTING, if on { "1" } else { "0" })?;
         self.encryption.search.store(on, Ordering::SeqCst);
+        self.encryption.listing_changed();
         self.relist_encrypted_mail()
     }
 
@@ -684,17 +704,48 @@ impl Core {
         let _gate = self.index_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut changed = 0;
         for id in self.store().encrypted_messages()? {
-            let Ok(raw) = self.store().raw_message(id) else {
-                // Purged meanwhile.
-                continue;
-            };
-            let Some(parsed) = self.listed(&raw, &rimu_mime::no_extract) else { continue };
-            if self.store().relist_message(id, &parsed)? {
-                self.forget_indexed(&[id])?;
+            if self.relist_encrypted_message(id)? {
                 changed += 1;
             }
         }
         Ok(changed)
+    }
+
+    /// The step of [`Core::relist_encrypted_mail`] for one message; the
+    /// caller holds `index_gate`.
+    ///
+    /// Input: the message. One that was purged meanwhile is passed over.
+    /// Returns whether its row said something else.
+    fn relist_encrypted_message(&self, id: DocId) -> Result<bool> {
+        let Ok(raw) = self.store().raw_message(id) else { return Ok(false) };
+        let Some(parsed) = self.listed(&raw, &rimu_mime::no_extract) else { return Ok(false) };
+        let changed = self.store().relist_message(id, &parsed)?;
+        if changed {
+            self.forget_indexed(&[id])?;
+        }
+        Ok(changed)
+    }
+
+    /// Look again at an encrypted message that was just stored, when the
+    /// keys or the search choice changed after it was read for its row: the
+    /// pass over stored mail that followed the change did not know the
+    /// message yet.
+    ///
+    /// Inputs: the message, stored and marked as encrypted, and
+    /// [`EncryptionState::listing_changes`] from before it was read. A
+    /// change after the last look has its own pass still ahead, which finds
+    /// the message. Returns an error when the row or an index cannot be
+    /// written.
+    pub(crate) fn relist_if_changed(&self, id: DocId, mut seen: u64) -> Result<()> {
+        loop {
+            let changes = self.encryption.listing_changes();
+            if changes == seen {
+                return Ok(());
+            }
+            seen = changes;
+            let _gate = self.index_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            self.relist_encrypted_message(id)?;
+        }
     }
 
     /// A message as the store and the index may hold it.

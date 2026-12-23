@@ -405,10 +405,12 @@ impl Core {
         // in its S/MIME signature the text inside, and for encrypted mail
         // what the search choice lets the store keep (see `encrypted_mail`).
         // The bytes are stored as sent.
+        let changes = self.encryption.listing_changes();
         let parsed = self.listed(raw, &rimu_mime::no_extract).ok_or(CoreError::NotAMessage)?;
         let ingested = self.store.ingest_as(location, raw, &parsed, arrival)?;
         if encrypted_mail::is_encrypted(raw) {
             self.store.mark_encrypted(ingested.doc_id)?;
+            self.relist_if_changed(ingested.doc_id, changes)?;
         }
         // A key the sender's mail program announces is kept for checking
         // their signatures. Never a reason to lose the message.

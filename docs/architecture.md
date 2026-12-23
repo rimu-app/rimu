@@ -2401,7 +2401,10 @@ Sending encrypted mail is a later slice; signing what is sent is under
   keys runs `relist_encrypted_mail`, which rewrites the rows, removes the
   index documents and vectors, has the system's search drop its entries
   (see "System search") and queues the messages again; a mutex
-  (`index_gate`) keeps it apart from indexing. Tantivy keeps deleted
+  (`index_gate`) keeps it apart from indexing. A message being stored
+  meanwhile is not known to that pass: it is looked at once more after it
+  is stored when the setting or a key changed since it was read
+  (`relist_if_changed`). Tantivy keeps deleted
   documents on disk until their segments merge, so turning the setting
   off stops finding the text at once but does not wipe it from the index
   files at once.
