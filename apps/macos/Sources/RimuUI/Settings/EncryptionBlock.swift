@@ -12,7 +12,7 @@ import SwiftUI
 /// and end of validity of the Keychain's certificate, or "None in Keychain".
 /// 8 under the list (Figma "Settings · Accounts, sign outgoing mail"): the
 /// label "Sign outgoing mail", 6 above a pop-up button with the account's
-/// choice ("Off", "With S/MIME certificate", "With PGP key"), built as the
+/// choice ("Off", "With PGP key", "With S/MIME certificate"), built as the
 /// signature's "In replies and forwards" pop-up is.
 struct EncryptionBlock: View {
     /// The window model.

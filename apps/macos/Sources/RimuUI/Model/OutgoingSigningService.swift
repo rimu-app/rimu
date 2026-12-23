@@ -136,18 +136,19 @@ public enum OutgoingSigningText {
     /// what Zen's footer says.
     public static let signed: String = "Signed"
 
-    /// The menu's choices, top first: off, then the two ways.
-    public static let choices: [OutgoingSigning?] = [nil, .smime, .pgp]
+    /// The menu's choices, top first: off, then the two ways in the order of
+    /// the Encryption list above the pop-up.
+    public static let choices: [OutgoingSigning?] = [nil, .pgp, .smime]
 
     /// A choice's title.
     ///
     /// - Parameter signing: The way; `nil` for off.
-    /// - Returns: "Off", "With S/MIME certificate" or "With PGP key".
+    /// - Returns: "Off", "With PGP key" or "With S/MIME certificate".
     public static func title(of signing: OutgoingSigning?) -> String {
         switch signing {
         case nil: return "Off"
-        case .smime: return "With S/MIME certificate"
         case .pgp: return "With PGP key"
+        case .smime: return "With S/MIME certificate"
         }
     }
 }

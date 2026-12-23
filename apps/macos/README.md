@@ -1064,7 +1064,7 @@ Settings › Accounts, in memory only (`EncryptionSnapshotSample`).
 An account can sign what it sends (Figma "48 · Signing outgoing mail").
 
 - Settings › Accounts, under the Encryption list: the pop-up "Sign
-  outgoing mail" with "Off", "With S/MIME certificate" and "With PGP key"
+  outgoing mail" with "Off", "With PGP key" and "With S/MIME certificate"
   (`EncryptionBlock`, `GeneralMenu.signOutgoing`, menu 212 wide;
   `AppModel.setSignOutgoing`, `EncryptionModel.signing`).
 - A draft that will be signed has a mark after its From address

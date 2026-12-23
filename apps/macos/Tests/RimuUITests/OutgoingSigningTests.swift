@@ -68,7 +68,7 @@ final class OutgoingSigningTests: XCTestCase {
         XCTAssertEqual(OutgoingSigningText.row, "Sign outgoing mail")
         XCTAssertEqual(
             OutgoingSigningText.choices.map(OutgoingSigningText.title),
-            ["Off", "With S/MIME certificate", "With PGP key"])
+            ["Off", "With PGP key", "With S/MIME certificate"])
     }
 
     /// The pop-up starts at Off, lists the three choices with the current
@@ -86,8 +86,8 @@ final class OutgoingSigningTests: XCTestCase {
         XCTAssertEqual(try service.signOutgoing(accountID: 1), .smime)
         XCTAssertNil(try service.signOutgoing(accountID: 2))
         XCTAssertEqual(
-            model.generalMenuRows(menu).map(\.title), ["Off", "With S/MIME certificate", "With PGP key"])
-        XCTAssertEqual(model.generalMenuRows(menu).map(\.isCurrent), [false, true, false])
+            model.generalMenuRows(menu).map(\.title), ["Off", "With PGP key", "With S/MIME certificate"])
+        XCTAssertEqual(model.generalMenuRows(menu).map(\.isCurrent), [false, false, true])
 
         // The stored choice is read again at launch.
         await model.reloadEncryption()
@@ -96,6 +96,28 @@ final class OutgoingSigningTests: XCTestCase {
         await model.setSignOutgoing(for: 1, nil)
         XCTAssertNil(model.encryption.signing[1])
         XCTAssertNil(try service.signOutgoing(accountID: 1))
+    }
+
+    /// Choosing a row of the open menu stores the way that row names.
+    func testChoosingARowStoresTheWayItNames() async throws {
+        let (service, model) = await makeApp()
+        let ways: [String: OutgoingSigning?] = [
+            "Off": nil, "With PGP key": .pgp, "With S/MIME certificate": .smime,
+        ]
+        let menu: GeneralMenu = .signOutgoing(accountID: 1)
+        let titles: [String] = model.generalMenuRows(menu).map(\.title)
+        XCTAssertEqual(Set(titles), Set(ways.keys))
+        // Off last, so that each choice changes what is stored.
+        for index in titles.indices.reversed() {
+            let way: OutgoingSigning? = try XCTUnwrap(ways[titles[index]])
+            model.toggleGeneralMenu(menu)
+            model.chooseGeneralMenuRow(index)
+            for _ in 0..<200 where model.encryption.signing[1] != way {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(model.encryption.signing[1], way, titles[index])
+            XCTAssertEqual(try service.signOutgoing(accountID: 1), way, titles[index])
+        }
     }
 
     /// A choice that cannot be stored changes nothing and says so.
