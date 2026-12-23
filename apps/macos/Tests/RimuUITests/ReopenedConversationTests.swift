@@ -503,7 +503,7 @@ final class ReopenedConversationTests: XCTestCase {
             await model.selectMailbox(10)
             _ = try await QuickReplyFixtures.open(1, in: place, of: model)
             XCTAssertEqual(model.actionRow?.id, 1, name)
-            await model.snoozeTargets(until: Date(timeIntervalSince1970: 4_000_000_000))
+            await model.snoozeTargets(until: Date(timeIntervalSince1970: 4_000_000_000), on: model.commandTarget())
 
             XCTAssertEqual(service.snoozedThreads, [100: 4_000_000_000], name)
             XCTAssertTrue(model.conversationTabs.isEmpty, name)

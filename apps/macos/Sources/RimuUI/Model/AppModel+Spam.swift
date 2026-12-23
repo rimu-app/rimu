@@ -51,13 +51,16 @@ extension AppModel {
         return spamState.enabled ? nil : SpamAction.noSpamFolder
     }
 
-    /// Carry out the Spam command on the open or highlighted conversation:
-    /// the whole conversation in mailbox lists, the one message in search
-    /// results, with "Moved to Spam" or "Moved to Inbox" to undo.
-    func performSpam() async {
-        let state: (action: SpamAction, enabled: Bool) = spamState
+    /// Carry out the Spam command on one conversation: the whole
+    /// conversation in mailbox lists, the one message in search results,
+    /// with "Moved to Spam" or "Moved to Inbox" to undo.
+    ///
+    /// - Parameter target: What the command acts on.
+    func performSpam(on target: CommandTarget) async {
+        let state: (action: SpamAction, enabled: Bool) = SpamAction.resolve(rows: target.rows, in: sidebar.sections)
         guard state.enabled else {
-            if let reason = spamUnavailableReason, actionRow != nil {
+            if let row = target.row {
+                let reason: String = row.mailboxId == nil ? Self.noMailboxForActions : SpamAction.noSpamFolder
                 notice = "\(state.action.title) failed: \(reason)"
             }
             return
@@ -65,13 +68,13 @@ extension AppModel {
         switch state.action {
         case .moveToSpam:
             await move(
-                .spam, label: state.action.doneLabel, failure: state.action.title,
+                .spam, of: target, label: state.action.doneLabel, failure: state.action.title,
                 message: { service, mailbox, message in try service.spam(mailboxId: mailbox, messageId: message) },
                 thread: { service, mailbox, thread in try service.spamThread(mailboxId: mailbox, threadId: thread) }
             )
         case .notSpam:
             await move(
-                .notSpam, label: state.action.doneLabel, failure: state.action.title,
+                .notSpam, of: target, label: state.action.doneLabel, failure: state.action.title,
                 message: { service, mailbox, message in try service.notSpam(mailboxId: mailbox, messageId: message) },
                 thread: { service, mailbox, thread in try service.notSpamThread(mailboxId: mailbox, threadId: thread) }
             )
@@ -83,8 +86,10 @@ extension AppModel {
     /// that mixes the two, or includes an account without a Spam folder,
     /// is left alone.
     ///
-    /// - Parameter rows: The conversations.
-    func performBulkSpam(on rows: [MessageRow]) async {
+    /// - Parameters:
+    ///   - rows: The conversations.
+    ///   - place: Where the command was given.
+    func performBulkSpam(on rows: [MessageRow], in place: CommandPlace) async {
         let state: (action: SpamAction, enabled: Bool) = SpamAction.resolve(rows: rows, in: sidebar.sections)
         guard state.enabled else {
             notice = "\(state.action.title) failed: \(SpamAction.noSpamFolder)"
@@ -92,9 +97,9 @@ extension AppModel {
         }
         switch state.action {
         case .moveToSpam:
-            await runBulk(.spam, on: rows)
+            await runBulk(.spam, on: rows, in: place)
         case .notSpam:
-            await runBulk(.notSpam, on: rows)
+            await runBulk(.notSpam, on: rows, in: place)
         }
     }
 }

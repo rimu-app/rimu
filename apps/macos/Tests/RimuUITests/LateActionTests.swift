@@ -62,7 +62,7 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
         case .archive:
             await model.perform(.archive)
         case .snooze:
-            await model.snoozeTargets(until: Date(timeIntervalSinceNow: 86_400))
+            await model.snoozeTargets(until: Date(timeIntervalSinceNow: 86_400), on: model.commandTarget())
         case .move:
             await model.perform(.move)
             await model.move(to: MoveDestination(mailboxID: 30, title: "Archive", icon: .folder))
@@ -389,6 +389,70 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
                 try await assertReplyGoes(to: 5, from: model, service, name)
             }
         }
+    }
+
+    /// Message 2 is open in tab 2, and message 5 in tab 3 in front or in
+    /// the mailbox tab. A command is given by a key, and tab 2 chosen
+    /// before its task begins or after it has ended: it is done to message
+    /// 5, and message 2 stays as it is and is answered.
+    func testACommandActsOnWhatWasInFrontWhenItWasGiven() async throws {
+        let commands: [MailCommand] = [.archive, .trash, .spam, .snooze, .move, .toggleStar, .markUnread, .toggleRead, .closeTab]
+        for (command, inTab) in commands.flatMap({ [($0, true), ($0, false)] }) where inTab || command != .closeTab {
+            for commandEndsFirst in [false, true] {
+                let name: String = "\(command), in a tab: \(inTab), the command ends first: \(commandEndsFirst)"
+                let (service, model): (FakeMailService, AppModel) = await makeInbox()
+                await pick(2, in: model)
+                if inTab {
+                    await pick(5, in: model)
+                } else {
+                    model.tabs.selectMailbox()
+                    await model.open(5)
+                }
+                let started: Task<Void, Never> = model.start(command)
+                if commandEndsFirst {
+                    await started.value
+                }
+                XCTAssertTrue(model.handleTabKey(.select(2)), name)
+                await started.value
+                await model.chooseSnooze(until: Date(timeIntervalSinceNow: 86_400))
+                await model.move(to: MoveDestination(mailboxID: 30, title: "Archive", icon: .folder))
+
+                switch command {
+                case .toggleStar:
+                    XCTAssertEqual(service.message(5)?.isStarred, true, name)
+                case .markUnread, .toggleRead:
+                    XCTAssertEqual(service.message(5)?.isRead, false, name)
+                case .closeTab:
+                    XCTAssertEqual(model.tabs.tabs.map(\.threadID), [100], name)
+                default:
+                    XCTAssertEqual(Set(model.list.rows.map(\.id)), [2, 9], name)
+                    XCTAssertEqual(model.tabs.tabs.map(\.threadID), [100], name)
+                }
+                XCTAssertEqual(service.message(2)?.isStarred, false, name)
+                XCTAssertEqual(service.message(2)?.isRead, true, name)
+                XCTAssertEqual(model.activeReader.state.row?.id, 2, name)
+                if model.activeReader.state.row?.id == 2 {
+                    try await assertReplyGoes(to: 2, from: model, service, name)
+                }
+            }
+        }
+    }
+
+    /// Two rows are selected and Archive is given; another tab is chosen
+    /// before its task begins. The selected rows are archived.
+    func testABulkCommandActsOnWhatWasSelectedWhenItWasGiven() async throws {
+        let (_, model): (FakeMailService, AppModel) = await makeInbox()
+        await pick(2, in: model)
+        model.tabs.selectMailbox()
+        await model.open(5)
+        await model.toggleSelection(9)
+        XCTAssertEqual(model.bulkTargets?.count, 2)
+        let started: Task<Void, Never> = model.start(.archive)
+        XCTAssertTrue(model.handleTabKey(.select(2)))
+        await started.value
+
+        XCTAssertEqual(model.list.rows.map(\.id), [2])
+        XCTAssertEqual(model.tabs.active?.threadID, 100)
     }
 
     /// While message 5 in tab 3 is taken away, tab 2 is chosen and then tab

@@ -319,29 +319,30 @@ extension AppModel {
     /// - Parameters:
     ///   - command: The command.
     ///   - rows: The selected conversations.
+    ///   - place: Where the command was given.
     /// - Returns: `true` when the command was carried out over the selection.
-    func performBulk(_ command: MailCommand, on rows: [MessageRow]) async -> Bool {
+    func performBulk(_ command: MailCommand, on rows: [MessageRow], in place: CommandPlace) async -> Bool {
         switch command {
         case .archive:
-            await runBulk(.archive, on: rows)
+            await runBulk(.archive, on: rows, in: place)
         case .trash:
-            await runBulk(.trash, on: rows)
+            await runBulk(.trash, on: rows, in: place)
         case .spam:
-            await performBulkSpam(on: rows)
+            await performBulkSpam(on: rows, in: place)
         case .snooze:
-            await performSnooze()
+            await performSnooze(on: rows, place: .window, in: place)
         case .markRead:
-            await runBulk(.markRead, on: rows)
+            await runBulk(.markRead, on: rows, in: place)
         case .markUnread:
-            await runBulk(.markUnread, on: rows)
+            await runBulk(.markUnread, on: rows, in: place)
         case .toggleRead:
-            await runBulk(rows.allSatisfy(\.isRead) ? .markUnread : .markRead, on: rows)
+            await runBulk(rows.allSatisfy(\.isRead) ? .markUnread : .markRead, on: rows, in: place)
         case .toggleStar:
-            await runBulk(rows.allSatisfy(\.isStarred) ? .unstar : .star, on: rows)
+            await runBulk(rows.allSatisfy(\.isStarred) ? .unstar : .star, on: rows, in: place)
         case .move:
-            openMovePicker(for: rows)
+            openMovePicker(for: rows, in: place)
         case .label:
-            await openLabelPicker(for: rows)
+            await openLabelPicker(for: rows, in: place)
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
             .openInNewTab, .openInNewWindow, .closeTab, .openConversation,
@@ -361,8 +362,10 @@ extension AppModel {
     /// Open the Move picker for conversations of one account (`v`, the Move
     /// button); across accounts Move does nothing.
     ///
-    /// - Parameter rows: The conversations.
-    public func openMovePicker(for rows: [MessageRow]) {
+    /// - Parameters:
+    ///   - rows: The conversations.
+    ///   - given: Where the command was given; `nil` for here and now.
+    func openMovePicker(for rows: [MessageRow], in given: CommandPlace? = nil) {
         let accountIDs: Set<Int64> = accounts(of: rows)
         guard !rows.isEmpty, accountIDs.count == 1, let accountID = accountIDs.first,
             let index = sidebar.sections.firstIndex(where: { $0.id == accountID })
@@ -373,7 +376,7 @@ extension AppModel {
         let current: Set<Int64> = Set(rows.compactMap(\.mailboxId))
         movePicker = MovePickerModel(
             rows: rows, accountID: accountID, accountName: section.name, accountIndex: index,
-            destinations: MovePicker.destinations(in: section, excluding: current), place: commandPlace(for: rows))
+            destinations: MovePicker.destinations(in: section, excluding: current), place: given ?? commandPlace(for: rows))
     }
 
     /// Close the Move picker without moving (Esc, a click outside).
@@ -407,8 +410,10 @@ extension AppModel {
     /// the account's labels, with a check on those every conversation
     /// already has. Other accounts and mixed selections do nothing.
     ///
-    /// - Parameter rows: The conversations.
-    public func openLabelPicker(for rows: [MessageRow]) async {
+    /// - Parameters:
+    ///   - rows: The conversations.
+    ///   - given: Where the command was given; `nil` for here and now.
+    func openLabelPicker(for rows: [MessageRow], in given: CommandPlace? = nil) async {
         let accountIDs: Set<Int64> = accounts(of: rows)
         guard !rows.isEmpty, accountIDs.count == 1, let accountID = accountIDs.first,
             let index = sidebar.sections.firstIndex(where: { $0.id == accountID }),
@@ -419,7 +424,7 @@ extension AppModel {
         let section: AccountSection = sidebar.sections[index]
         let service: MailService = self.service
         let threadIDs: [Int64] = rows.map(\.threadId)
-        let place: CommandPlace = commandPlace(for: rows)
+        let place: CommandPlace = given ?? commandPlace(for: rows)
         let checked: Set<Int64>
         do {
             checked = try await Background.run { () throws -> Set<Int64> in

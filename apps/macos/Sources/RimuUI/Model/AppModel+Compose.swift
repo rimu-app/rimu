@@ -26,10 +26,10 @@ extension AppModel {
         openCompose(ComposeDraft.new(from: account), focus: .to)
     }
 
-    /// Run a command from a click or a key. What Reply, Reply all and
-    /// Forward answer is taken now (`ReplyOrigin`), so they answer that
-    /// even when another tab comes forward, or another message is focused
-    /// or selected, before the command's task runs.
+    /// Run a command from a click or a key. What it acts on is taken now
+    /// (`CommandTarget`), and so is what Reply, Reply all and Forward answer
+    /// (`ReplyOrigin`): it is that also when another tab comes forward, or
+    /// another message is focused or selected, before the command's task runs.
     ///
     /// - Parameters:
     ///   - command: The command.
@@ -38,7 +38,8 @@ extension AppModel {
     @discardableResult
     public func start(_ command: MailCommand, in reader: ReaderModel? = nil) -> Task<Void, Never> {
         let origin: ReplyOrigin = replyOrigin(in: reader)
-        return Task { await perform(command, from: origin) }
+        let target: CommandTarget = commandTarget()
+        return Task { await perform(command, from: origin, on: target) }
     }
 
     /// Reply to the open message (in the shown tab) in the quick-reply box

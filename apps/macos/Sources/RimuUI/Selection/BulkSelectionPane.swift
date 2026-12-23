@@ -65,7 +65,7 @@ struct BulkActionsRow: View {
     /// - Returns: The button.
     private func button(_ icon: Icon, _ title: String, _ key: String, _ command: MailCommand) -> some View {
         Button {
-            Task { await model.perform(command) }
+            model.start(command)
         } label: {
             HStack(spacing: 8) {
                 IconView(icon, size: Metrics.scaled(16))

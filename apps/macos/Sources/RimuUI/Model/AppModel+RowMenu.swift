@@ -228,11 +228,11 @@ extension AppModel {
             if isOpenRow(target) {
                 await perform(.spam)
             } else {
-                await performBulkSpam(on: rows(of: target))
+                await performBulkSpam(on: rows(of: target), in: commandPlace(for: rows(of: target)))
             }
         case .snooze, .unsnooze:
             // The Snooze menu opens where this menu was.
-            await performSnooze(on: rows(of: target), place: .point(menu.point))
+            await performSnooze(on: rows(of: target), place: .point(menu.point), in: commandPlace(for: rows(of: target)))
         case .blockSender:
             if let row = rows(of: target).first, let address = blockableSender(of: row) {
                 await setSenderBlocked(address, blocked: true)

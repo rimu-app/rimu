@@ -1,0 +1,32 @@
+import RimuCore
+
+/// What a command acts on, taken when it is given: its task can begin after
+/// another tab came forward or another row was selected.
+struct CommandTarget {
+    /// The open or highlighted conversation, if any.
+    let row: MessageRow?
+    /// The selected rows a command acts on instead (`AppModel.bulkTargets`).
+    let selection: [MessageRow]?
+    /// Whether the row stands for its whole conversation (`AppModel.actsOnWholeThread`).
+    let wholeThread: Bool
+    /// Where the command was given.
+    let place: CommandPlace
+    /// Whether a message window had the keyboard.
+    let inMessageWindow: Bool
+
+    /// The rows the command acts on: the selection, else the one row.
+    var rows: [MessageRow] {
+        selection ?? row.map { [$0] } ?? []
+    }
+}
+
+extension AppModel {
+    /// What a command given now acts on.
+    ///
+    /// - Returns: The target.
+    func commandTarget() -> CommandTarget {
+        CommandTarget(
+            row: actionRow, selection: bulkTargets, wholeThread: actsOnWholeThread,
+            place: CommandPlace(tab: detached, source: list.source), inMessageWindow: messageWindows.focused != nil)
+    }
+}

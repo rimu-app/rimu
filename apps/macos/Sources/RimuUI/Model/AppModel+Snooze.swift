@@ -54,10 +54,11 @@ extension AppModel {
     /// Carry out `MailCommand.snooze`: open the Snooze menu for the
     /// selection or the open conversation (under the reading pane's button
     /// when it is on screen), or bring snoozed conversations back at once.
-    func performSnooze() async {
-        let rows: [MessageRow] = bulkTargets ?? actionRow.map { [$0] } ?? []
-        let place: SnoozePickerState.Place = bulkTargets == nil && detached == nil && snoozeButtonFrame != nil ? .toolbar : .window
-        await performSnooze(on: rows, place: place)
+    ///
+    /// - Parameter target: What the command acts on.
+    func performSnooze(on target: CommandTarget) async {
+        let isOpenRow: Bool = target.selection == nil && target.place.tab == nil
+        await performSnooze(on: target.rows, place: isOpenRow && snoozeButtonFrame != nil ? .toolbar : .window, in: target.place)
     }
 
     /// Snooze or unsnooze some conversations: the menu opens for the first,
@@ -66,36 +67,41 @@ extension AppModel {
     /// - Parameters:
     ///   - rows: The conversations.
     ///   - place: Where the menu shows.
-    func performSnooze(on rows: [MessageRow], place: SnoozePickerState.Place) async {
+    ///   - given: Where the command was given.
+    func performSnooze(on rows: [MessageRow], place: SnoozePickerState.Place, in given: CommandPlace) async {
         let state: (action: SnoozeAction, enabled: Bool) = SnoozeAction.resolve(rows: rows, in: sidebar.sections)
         guard state.enabled else {
             return
         }
         switch state.action {
         case .snooze:
-            snoozePicker = SnoozePickerState(rows: rows, place: place, now: environment.now(), given: commandPlace(for: rows))
+            snoozePicker = SnoozePickerState(rows: rows, place: place, now: environment.now(), given: given)
         case .unsnooze:
-            await unsnooze(rows)
+            await unsnooze(rows, in: given)
         }
     }
 
     /// Snooze the selection or the open conversation until a time chosen
     /// in the menu bar's Snooze submenu.
     ///
-    /// - Parameter date: When they return.
-    public func snoozeTargets(until date: Date) async {
-        let rows: [MessageRow] = bulkTargets ?? actionRow.map { [$0] } ?? []
+    /// - Parameters:
+    ///   - date: When they return.
+    ///   - target: What the command acts on.
+    func snoozeTargets(until date: Date, on target: CommandTarget) async {
+        let rows: [MessageRow] = target.rows
         let state: (action: SnoozeAction, enabled: Bool) = SnoozeAction.resolve(rows: rows, in: sidebar.sections)
         guard state.enabled, state.action == .snooze else {
             return
         }
-        await snooze(rows, until: date)
+        await snooze(rows, until: date, in: target.place)
     }
 
     /// Open "Pick Date and Time…" for the selection or the open
     /// conversation (the menu bar's Snooze submenu).
-    public func pickSnoozeTime() async {
-        await performSnooze()
+    ///
+    /// - Parameter target: What the command acts on.
+    func pickSnoozeTime(on target: CommandTarget) async {
+        await performSnooze(on: target)
         snoozePicker?.opensAtPick = true
     }
 
@@ -152,10 +158,11 @@ extension AppModel {
 
     /// Bring snoozed conversations back to the Inbox at once and offer Undo ("Moved back to Inbox").
     ///
-    /// - Parameter rows: The conversations.
-    func unsnooze(_ rows: [MessageRow]) async {
+    /// - Parameters:
+    ///   - rows: The conversations.
+    ///   - place: Where the command was given.
+    func unsnooze(_ rows: [MessageRow], in place: CommandPlace) async {
         let service: MailService = self.service
-        let place: CommandPlace = commandPlace(for: rows)
         var done: [MessageRow] = []
         var records: [SnoozeRecord] = []
         var failure: String?

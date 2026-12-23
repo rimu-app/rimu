@@ -669,6 +669,17 @@ public final class AppModel {
     ///   - origin: What Reply, Reply all and Forward answer; `nil` for
     ///     what is shown when the command begins to run (see `start`).
     public func perform(_ command: MailCommand, from origin: ReplyOrigin? = nil) async {
+        await perform(command, from: origin, on: commandTarget())
+    }
+
+    /// Carry out a command on what it was given for (`perform(_:from:)`).
+    ///
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - origin: What Reply, Reply all and Forward answer; `nil` for
+    ///     what is shown when the command begins to run.
+    ///   - target: What every other command about a conversation acts on.
+    func perform(_ command: MailCommand, from origin: ReplyOrigin? = nil, on target: CommandTarget) async {
         // Taken before anything below waits.
         let origin: ReplyOrigin = origin ?? replyOrigin()
         if sources.focused != nil, Self.actsOnSourceWindow(command) {
@@ -680,11 +691,11 @@ public final class AppModel {
             notice = reason
             return
         }
-        if messageWindows.focused != nil, !Self.runsInMessageWindow(command) {
+        if target.inMessageWindow, !Self.runsInMessageWindow(command) {
             // A message window has the keyboard: the main window's list, search and overlays stay put.
             return
         }
-        if messageWindows.focused == nil, list.source == .outbox, await performInOutbox(command) {
+        if !target.inMessageWindow, target.place.source == .outbox, await performInOutbox(command) {
             return
         }
         if command == .clearSearch, !list.multi.isEmpty {
@@ -692,10 +703,10 @@ public final class AppModel {
             clearSelection()
             return
         }
-        if let targets = bulkTargets, await performBulk(command, on: targets) {
+        if let selection = target.selection, await performBulk(command, on: selection, in: target.place) {
             return
         }
-        if Self.actsThroughMailbox(command), let row = actionRow, row.mailboxId == nil || !actionMailboxIsListed(row) {
+        if Self.actsThroughMailbox(command), let row = target.row, row.mailboxId == nil || !actionMailboxIsListed(row) {
             notice = Self.noMailboxForActions
             return
         }
@@ -710,45 +721,45 @@ public final class AppModel {
             await step(by: -1)
         case .archive:
             await move(
-                .archive, label: "Archived", failure: MailCommand.archive.title,
+                .archive, of: target, label: "Archived", failure: MailCommand.archive.title,
                 message: { service, mailbox, message in try service.archive(mailboxId: mailbox, messageId: message) },
                 thread: { service, mailbox, thread in try service.archiveThread(mailboxId: mailbox, threadId: thread) }
             )
         case .trash:
             await move(
-                .trash, label: "Moved to Trash", failure: MailCommand.trash.title,
+                .trash, of: target, label: "Moved to Trash", failure: MailCommand.trash.title,
                 message: { service, mailbox, message in try service.trash(mailboxId: mailbox, messageId: message) },
                 thread: { service, mailbox, thread in try service.trashThread(mailboxId: mailbox, threadId: thread) }
             )
         case .spam:
-            await performSpam()
+            await performSpam(on: target)
         case .snooze:
-            await performSnooze()
+            await performSnooze(on: target)
         case .toggleStar:
-            guard let row = actionRow else { return }
+            guard let row = target.row else { return }
             let starred: Bool = !row.isStarred
-            await setFlag(label: starred ? "Starred" : "Unstarred", failure: starred ? "Star" : "Unstar", change: { $0.isStarred = starred }) {
+            await setFlag(of: target, label: starred ? "Starred" : "Unstarred", failure: starred ? "Star" : "Unstar", change: { $0.isStarred = starred }) {
                 service, mailbox, message in
                 try service.setStarred(mailboxId: mailbox, messageId: message, starred: starred)
             }
         case .markUnread:
-            await setRead(false)
+            await setRead(false, of: target)
         case .markRead:
-            await setRead(true)
+            await setRead(true, of: target)
         case .toggleRead:
-            guard let row = actionRow else { return }
-            await setRead(!row.isRead)
+            guard let row = target.row else { return }
+            await setRead(!row.isRead, of: target)
         case .nextInThread:
-            let shown: ReaderModel = activeReader
+            let shown: ReaderModel = target.place.tab?.reader ?? reader
             await markExpandedRead(await shown.focus(by: 1), in: shown)
         case .previousInThread:
-            let shown: ReaderModel = activeReader
+            let shown: ReaderModel = target.place.tab?.reader ?? reader
             await markExpandedRead(await shown.focus(by: -1), in: shown)
         case .lastInThread:
-            let shown: ReaderModel = activeReader
+            let shown: ReaderModel = target.place.tab?.reader ?? reader
             await markExpandedRead(await shown.focus(end: .last), in: shown)
         case .firstInThread:
-            let shown: ReaderModel = activeReader
+            let shown: ReaderModel = target.place.tab?.reader ?? reader
             await markExpandedRead(await shown.focus(end: .first), in: shown)
         case .focusSearch:
             focusRequest = .search
@@ -772,13 +783,15 @@ public final class AppModel {
         case .addAccount:
             beginOnboarding()
         case .openInNewTab:
-            guard tabs.active == nil, let id = list.selectedID else { return }
+            guard target.place.tab == nil, let id = target.row?.id else { return }
             await openInNewTab(id)
         case .openInNewWindow:
-            guard tabs.active == nil, let id = list.selectedID else { return }
+            guard target.place.tab == nil, let id = target.row?.id else { return }
             await openInWindow(id)
         case .closeTab:
-            tabs.closeActive()
+            if let tab = target.place.tab {
+                tabs.close(tab)
+            }
         case .openConversation:
             await openSelectedConversation()
         case .goToInbox:
@@ -796,12 +809,12 @@ public final class AppModel {
         case .selectAll:
             await selectAllConversations()
         case .move:
-            if let row = actionRow {
-                openMovePicker(for: [row])
+            if let row = target.row {
+                openMovePicker(for: [row], in: target.place)
             }
         case .label:
-            if let row = actionRow {
-                await openLabelPicker(for: [row])
+            if let row = target.row {
+                await openLabelPicker(for: [row], in: target.place)
             }
         case .print:
             await printOpen(.message)
@@ -1095,7 +1108,7 @@ public final class AppModel {
         }
     }
 
-    /// Run a move action (archive, trash) on the selected row, through the
+    /// Run a move action (archive, trash) on the command's row, through the
     /// row's own mailbox: the whole conversation in mailbox lists (one undo
     /// for all its messages), the single message in search results. The row
     /// leaves the list and the next row opens, unless another row was
@@ -1105,25 +1118,27 @@ public final class AppModel {
     ///
     /// - Parameters:
     ///   - kind: Archive or trash, for the Activity log.
+    ///   - target: What the command acts on.
     ///   - label: The undo bar label.
     ///   - failure: The action named as a command, for "<failure> failed: …".
     ///   - message: The per-message bridge call (service, mailbox, message) to an action id.
     ///   - thread: The per-thread bridge call (service, mailbox, thread) to action ids.
     func move(
         _ kind: ActivityMove,
+        of target: CommandTarget,
         label: String,
         failure: String,
         message: @escaping @Sendable (MailService, Int64, UInt64) throws -> Int64,
         thread: @escaping @Sendable (MailService, Int64, Int64) throws -> [Int64]
     ) async {
-        guard let row = actionRow, let mailbox = row.mailboxId else {
+        guard let row = target.row, let mailbox = row.mailboxId else {
             return
         }
         let service: MailService = self.service
         let id: UInt64 = row.id
         let threadID: Int64 = row.threadId
-        let wholeThread: Bool = actsOnWholeThread
-        let place: CommandPlace = CommandPlace(tab: detached, source: list.source)
+        let wholeThread: Bool = target.wholeThread
+        let place: CommandPlace = target.place
         let accountID: Int64? = sidebar.account(owning: mailbox)?.id
         let started: ContinuousClock.Instant = ContinuousClock.now
         do {
@@ -1156,27 +1171,29 @@ public final class AppModel {
         }
     }
 
-    /// Star or unstar the selected row's newest message.
+    /// Star or unstar the newest message of the command's row.
     ///
     /// - Parameters:
+    ///   - target: What the command acts on.
     ///   - label: The undo bar label.
     ///   - failure: The action named as a command ("Star"), for "<failure> failed: …".
     ///   - change: The local change to the row.
     ///   - action: The bridge call; returns the action id or `nil` when nothing changed.
     private func setFlag(
+        of target: CommandTarget,
         label: String,
         failure: String,
         change: @escaping (inout MessageRow) -> Void,
         action: @escaping @Sendable (MailService, Int64, UInt64) throws -> Int64?
     ) async {
-        guard let row = actionRow, let mailbox = row.mailboxId else {
+        guard let row = target.row, let mailbox = row.mailboxId else {
             return
         }
         let service: MailService = self.service
         let id: UInt64 = row.id
         do {
             let actionID: Int64? = try await Background.run { try action(service, mailbox, id) }
-            if let tab = detached {
+            if let tab = target.place.tab {
                 var updated: MessageRow = row
                 change(&updated)
                 tab.reader.refresh(updated)
@@ -1197,19 +1214,21 @@ public final class AppModel {
         }
     }
 
-    /// Mark the selected row read or unread: the whole conversation in mailbox
+    /// Mark the command's row read or unread: the whole conversation in mailbox
     /// lists (`setThreadRead`, one undo), the single message in search results.
     ///
-    /// - Parameter read: The wanted state.
-    private func setRead(_ read: Bool) async {
-        guard let row = actionRow, let mailbox = row.mailboxId else {
+    /// - Parameters:
+    ///   - read: The wanted state.
+    ///   - target: What the command acts on.
+    private func setRead(_ read: Bool, of target: CommandTarget) async {
+        guard let row = target.row, let mailbox = row.mailboxId else {
             return
         }
         let service: MailService = self.service
         let id: UInt64 = row.id
         let threadID: Int64 = row.threadId
-        let wholeThread: Bool = actsOnWholeThread
-        let tab: MailTab? = detached
+        let wholeThread: Bool = target.wholeThread
+        let tab: MailTab? = target.place.tab
         let accountID: Int64? = sidebar.account(owning: mailbox)?.id
         let label: String = read ? "Marked read" : "Marked unread"
         let failure: String = read ? MailCommand.markRead.title : MailCommand.markUnread.title
