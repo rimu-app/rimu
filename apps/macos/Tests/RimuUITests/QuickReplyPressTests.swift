@@ -7,8 +7,7 @@ import XCTest
 /// envelope the user saw: a Send keeps its sender and recipients, a click
 /// stays with its conversation when another tab comes forward, nothing
 /// that runs after Esc changes the closed draft, and a restored draft is
-/// the newest one with the user's own files (the reviews of the
-/// twenty-third and twenty-fourth replies in docs/outgoing-signing-review.md).
+/// the newest one with the user's own files.
 @MainActor
 final class QuickReplyPressTests: XCTestCase {
     /// A fake with the fixture's conversation (thread 100, open) and a

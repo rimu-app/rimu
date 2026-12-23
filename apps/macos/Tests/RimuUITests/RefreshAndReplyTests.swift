@@ -4,8 +4,7 @@ import XCTest
 @testable import RimuUI
 
 /// What Reply and "Reply to the latest instead" answer while the open
-/// conversation is refreshed (the reviews of the twenty-seventh to
-/// thirty-third reply in docs/outgoing-signing-review.md).
+/// conversation is refreshed.
 @MainActor
 final class RefreshAndReplyTests: XCTestCase {
     /// A fake whose conversation (thread 100) holds the given read

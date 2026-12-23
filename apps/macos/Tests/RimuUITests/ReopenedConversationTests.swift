@@ -5,9 +5,7 @@ import XCTest
 
 /// Which mailbox a conversation counts as opened from, and which row its
 /// commands act on, when it is opened again, its mailbox becomes known
-/// later or a refresh comes late (the follow-up in the review of the
-/// thirty-fourth reply, and the review of the thirty-sixth, in
-/// docs/outgoing-signing-review.md).
+/// later or a refresh comes late.
 @MainActor
 final class ReopenedConversationTests: XCTestCase {
     /// The query every test searches for.

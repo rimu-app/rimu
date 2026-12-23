@@ -4,8 +4,7 @@ import XCTest
 @testable import RimuUI
 
 /// Edits made while a Send is under way: what is queued was checked, and
-/// no edit is lost (the reviews of the twenty-fifth to twenty-ninth
-/// reply in docs/outgoing-signing-review.md).
+/// no edit is lost.
 @MainActor
 final class SendUnderWayTests: XCTestCase {
     /// A compose window over a fake, with a photo to be reduced whose

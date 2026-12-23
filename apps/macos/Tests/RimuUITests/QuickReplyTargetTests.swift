@@ -5,8 +5,7 @@ import XCTest
 
 /// Which message or saved reply a command answers when the conversation
 /// is still loading, a closed box holds nothing, or a menu's highlight
-/// moves (the reviews of the twenty-fifth and twenty-sixth reply in
-/// docs/outgoing-signing-review.md).
+/// moves.
 @MainActor
 final class QuickReplyTargetTests: XCTestCase {
     /// A fake with the fixture's conversation (thread 100, messages 1...3,

@@ -1,4 +1,4 @@
-//! Signing outgoing mail, sixth review round: an address is matched as a
+//! Signing outgoing mail, mailboxes: an address is matched as a
 //! mailbox wherever a sender is chosen (a draft's From, Reply, Reply All,
 //! Forward, a draft taken over from the server), and what is matched is
 //! the address as the account has it stored; OpenPGP keys belong to
@@ -148,7 +148,7 @@ fn send(core: &Core, draft: &Draft) -> Sent {
     Sent { mail_from: item.mail_from, header_from, queued, signer }
 }
 
-// 1j: a sender asked for in another spelling of its domain.
+// A sender asked for in another spelling of its domain.
 
 #[test]
 fn a_sender_asked_for_in_the_other_spelling_of_its_domain_is_the_stored_alias() {
@@ -192,7 +192,7 @@ fn one_mailbox_is_one_alias_in_either_spelling() {
     assert_eq!(core.store().sender_for(account, None).unwrap().email, ME, "the default fell back");
 }
 
-// 1i: Reply, Reply All, Forward and a draft taken over from the server.
+// Reply, Reply All, Forward and a draft taken over from the server.
 
 /// A message from Anna to an address, with Bob in Cc.
 ///
@@ -311,7 +311,7 @@ fn a_reply_to_all_leaves_out_the_users_own_mailbox_in_either_spelling() {
     assert_eq!(everyone, ["anna@studio.example", "bob@studio.example"]);
 }
 
-// 1k: OpenPGP keys belong to accounts by id.
+// OpenPGP keys belong to accounts by id.
 
 /// Two accounts whose addresses differ only in the case of a letter
 /// outside ASCII; both sign with PGP.
@@ -434,7 +434,7 @@ fn a_key_of_another_account_that_is_here_still_signs_for_an_alias() {
     assert!(matches!(handed_over(&core, id), SignedForSending::Signed(_)));
 }
 
-// Seventh round, 1m: a key signs for the mailbox its user id names.
+// A key signs for the mailbox its user id names.
 
 #[test]
 fn a_key_for_a_mailbox_that_differs_in_case_does_not_sign_for_the_other() {
@@ -495,7 +495,7 @@ fn another_accounts_key_signs_for_an_alias_only_when_it_names_that_very_mailbox(
     assert!(!made_by.is_empty() && made_by.iter().all(|id| uppers.contains(id)), "the key that names the mailbox");
 }
 
-// Seventh round, 1o: a hidden recipient that differs from a named one in case.
+// A hidden recipient that differs from a named one in case.
 
 /// The draft a queued message turns back into, as a draft to send again.
 ///
@@ -554,7 +554,7 @@ fn a_bcc_recipient_that_differs_from_to_only_in_case_survives_editing() {
     check(third);
 }
 
-// Eighth round, 1p: the default sender's name outlives the merge of its
+// The default sender's name outlives the merge of its
 // alias into the account's own address.
 
 #[test]

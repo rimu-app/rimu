@@ -1,4 +1,4 @@
-//! Cancel and Undo of a queued forward, the review at 9e173a2: Undo
+//! Cancel and Undo of a queued forward: Undo
 //! queues the draft as it is saved at that moment and never an older
 //! version of it; a signature that an earlier version of the app put
 //! after the original is cut off whole, or stays where it is when its

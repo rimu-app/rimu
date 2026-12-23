@@ -418,7 +418,7 @@ async fn mail_to_be_signed_goes_signed_or_not_at_all() {
     assert!(copy.contains("multipart/signed") && copy.contains("-----BEGIN PGP SIGNATURE-----"), "{copy}");
 }
 
-/// Review of outgoing signing, finding 1: a run that has not read the
+/// A run that has not read the
 /// user's keys (the command-line tool's `sync`) meets a message the app
 /// queued to be signed. It neither sends it unsigned nor marks it as
 /// missing its key: the message waits for a run that has the keys.

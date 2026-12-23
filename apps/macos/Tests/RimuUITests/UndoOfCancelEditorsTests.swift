@@ -4,7 +4,7 @@ import XCTest
 @testable import RimuUI
 
 /// Undo of Cancel ("Moved to Drafts") while the draft is open in an
-/// editor, after the review at 3a6d300: the edit an editor holds is
+/// editor: the edit an editor holds is
 /// what is queued, whichever kind of editor it is; a save that fails
 /// stops Undo; an editor is done once its draft is queued; and the
 /// account that delivers is the one the message belongs to.
@@ -195,7 +195,7 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         XCTAssertEqual(timers, [.send(outboxID: queued, accountID: 2)])
     }
 
-    // MARK: Review of the fourteenth reply
+    // MARK: Failed saves, and one editor for a draft
 
     /// Close an editor as its view does and let go of it.
     ///
@@ -428,7 +428,7 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         XCTAssertTrue(editor.draft.markdown.contains("Updated reply"))
     }
 
-    // MARK: Review of the fifteenth reply
+    // MARK: Late reads and closing conversations
 
     /// How a draft is opened in the tests below.
     private enum Opening: CaseIterable {
@@ -694,7 +694,7 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         XCTAssertEqual(window.draft.markdown, "Updated reply")
     }
 
-    // MARK: Review of the sixteenth reply
+    // MARK: A Trash that fails
 
     /// Trash in a window whose saved draft cannot be deleted discards
     /// nothing: the window stays with its text and the draft's id, shows
@@ -915,7 +915,7 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         }
     }
 
-    // MARK: Review of the seventeenth reply
+    // MARK: Unchanged and erased replies
 
     /// The reader is left with the unchanged, restored reply that was
     /// queued with nothing typed: its draft stays, and Undo queues it.
@@ -1054,7 +1054,7 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         }
     }
 
-    // MARK: Review of the eighteenth reply
+    // MARK: One operation owns a draft
 
     /// Undo of Cancel owns the draft while it waits for the box to save.
     /// Send pressed in the box meanwhile does nothing, the draft stays
@@ -1295,7 +1295,7 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         }
     }
 
-    // MARK: Review of the nineteenth reply
+    // MARK: Retry of a failed Trash, and when Undo goes
 
     /// Whether the undo bar or its history still offers Undo of Cancel
     /// for a saved draft.
@@ -1515,7 +1515,7 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         }
     }
 
-    // MARK: Review of the twentieth reply
+    // MARK: Late quick replies and drafts that cannot be read
 
     /// A second conversation (thread 200, message 4) beside the fixture's.
     ///
@@ -1705,7 +1705,7 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         XCTAssertNil(model.errorRetry)
     }
 
-    // MARK: Review of the twenty-first reply
+    // MARK: The latest request and the box pressed in
 
     /// Reply on one message is asked for and read slowly; Reply on
     /// another message is asked for meanwhile and applied. The older
@@ -1912,7 +1912,7 @@ final class UndoOfCancelEditorsTests: XCTestCase {
         }
     }
 
-    // MARK: Review of the twenty-second reply
+    // MARK: Changes of recipients, Esc and older lists
 
     /// The one message in the fake's Outbox.
     ///

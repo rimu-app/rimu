@@ -183,7 +183,7 @@ final class OutgoingSigningTests: XCTestCase {
         XCTAssertNil(OutboxPresentation.couldNotSignReason("login failed: could not sign in"))
     }
 
-    // MARK: Review of outgoing signing
+    // MARK: Failed lookups, open drafts and Undo of Cancel
 
     /// An app over a fake and a key store.
     ///
@@ -403,7 +403,7 @@ final class OutgoingSigningTests: XCTestCase {
         XCTAssertEqual(service.outgoingSigningStore.cancelledDraftsSentAgain.count, 2)
     }
 
-    // MARK: Follow-up review at a99a8f0
+    // MARK: Certificates in Settings and unreadable stored keys
 
     /// The Encryption block reads the certificates again every time it
     /// comes on screen, whatever is shown already: a certificate that was
@@ -450,7 +450,7 @@ final class OutgoingSigningTests: XCTestCase {
         XCTAssertNil(model.encryption.keys[2])
     }
 
-    // MARK: Third review round
+    // MARK: A key reread during an import or removal
 
     /// While the keys are read again (Retry), a key is imported for an
     /// account the batch has already read, and removed for another. The
@@ -494,7 +494,7 @@ final class OutgoingSigningTests: XCTestCase {
         XCTAssertNil(keys.key(for: personal))
     }
 
-    // MARK: Fourth review round
+    // MARK: The key store of an added account
 
     /// An account added while the app runs has its key store read at
     /// once: a key kept there from before reaches the core without Retry,
@@ -541,7 +541,7 @@ final class OutgoingSigningTests: XCTestCase {
         XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports.last, false, "the lookup is not complete")
     }
 
-    // MARK: Fifth review round
+    // MARK: A delayed key reread
 
     /// A Retry that starts before an account is added and gets to read
     /// the keys only afterwards works from the accounts there are then:
@@ -587,7 +587,7 @@ final class OutgoingSigningTests: XCTestCase {
         XCTAssertEqual(service.outgoingSigningStore.pgpKeysReadReports.last, true)
     }
 
-    // MARK: Sixth review round
+    // MARK: Accounts that differ only in case
 
     /// Two accounts whose addresses differ only in the case of a letter
     /// outside ASCII are handed over apart, by id: each with its own key,

@@ -5,8 +5,7 @@ import XCTest
 
 /// Which of several openings, reads and refreshes of a conversation that is
 /// open in a tab counts, when they end in another order than they were
-/// asked for or one of them fails (the review of the thirty-ninth reply in
-/// docs/outgoing-signing-review.md).
+/// asked for or one of them fails.
 @MainActor
 final class OpeningOrderTests: XCTestCase {
     /// Pick a message in Spotlight.

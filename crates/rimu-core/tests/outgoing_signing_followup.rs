@@ -1,4 +1,4 @@
-//! Signing outgoing mail, the follow-up review at a99a8f0: a lookup of
+//! Signing outgoing mail, lookups and Undo of Cancel: a lookup of
 //! keys or certificates that was not complete is never taken for "none",
 //! a message signed before migration 0045 keeps its signing through
 //! Cancel and Undo, and a queued message has one sender. The keys are
@@ -759,7 +759,7 @@ fn the_header_the_envelope_and_the_signing_decision_agree_while_the_default_chan
     assert!(!seen.is_empty());
 }
 
-// Fourth round, 1c: an account added after the keys were read.
+// An account added after the keys were read.
 
 #[test]
 fn an_account_added_after_the_keys_were_read_is_not_judged_before_its_store_is_read() {
@@ -812,7 +812,7 @@ fn a_key_set_for_one_account_settles_that_account() {
     assert_eq!(core.signs_from(added, None).unwrap(), Some(OutgoingSigning::Pgp));
 }
 
-// Fourth round, 1d: an internationalized address in a certificate.
+// An internationalized address in a certificate.
 
 /// An identity made of a certificate, for the addresses the certificate
 /// names; it signs with a stand-in.
@@ -881,7 +881,7 @@ fn mail_from_an_internationalized_address_its_certificate_names_is_signed() {
     assert_eq!(core.signs_from(account, Some(ALIAS)).unwrap(), None);
 }
 
-// Fourth round, 1e: an address only the system could read.
+// An address only the system could read.
 
 /// The certificate of `smime-signer-ok.der` with its subject alternative
 /// names made undecodable: read here, it names nobody.
@@ -933,7 +933,7 @@ fn an_address_only_the_system_could_read_selects_its_identity() {
     assert!(is_unavailable(&core.send(&draft(account, Some(ALIAS)), Duration::ZERO), OutgoingSigning::Smime));
 }
 
-// Fifth round, 1d: comparing internationalized mailboxes.
+// Comparing internationalized mailboxes.
 
 /// An identity made of a certificate that signs with its own label, so
 /// a test can tell which identity signed.
@@ -1026,7 +1026,7 @@ fn a_mailbox_is_the_same_in_either_spelling_of_its_domain_and_never_in_another_c
     assert_eq!(core.signs_from(account, Some("Reader@Rimu.Example")).unwrap(), Some(OutgoingSigning::Smime));
 }
 
-// Fifth round, 1f: the key of an account that was removed.
+// The key of an account that was removed.
 
 /// A second account whose address the first also sends from, with a PGP
 /// key of its own; the first account signs with PGP and has no key.
@@ -1090,7 +1090,7 @@ fn a_key_whose_account_is_gone_from_the_store_is_not_offered() {
     assert_eq!(handed_over(&core, waiting), SignedForSending::Failed(rimu_core::SigningFailure::NoKey));
 }
 
-// Fifth round, 1h: repairing a key that was rejected.
+// Repairing a key that was rejected.
 
 #[test]
 fn repairing_a_rejected_key_completes_the_lookup_again() {
@@ -1142,7 +1142,7 @@ fn a_repair_does_not_settle_another_account_that_is_still_unread() {
     }
 }
 
-// The sender shown at Send (the review of the twenty-fourth reply).
+// The sender shown at Send.
 
 /// A message is queued from the sender its editor showed or not at all:
 /// a new default address, a removed alias and signing turned off each

@@ -2241,7 +2241,7 @@ no private key yet.
     makes their own certificate could use them to learn when a message is
     opened. So revocation is not checked.
 - Rows stored before the rule that only the inner `Content-` fields are
-  taken (schema 40, between `379fe44` and `a18aefb`) could carry the
+  taken (schema 40, between `379fe44` and `7fa69b6`) could carry the
   sender and subject found inside the signature. `Core::open` puts them
   right once per store (`rimu-core/src/stored_sender_repair.rs`,
   recorded in the setting `stored-sender-repair`): it reads the start of

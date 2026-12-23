@@ -26,7 +26,7 @@ const ALIAS: &str = "billing@rimu.example";
 
 /// A time the sample certificates are valid at (15 January 2027; the
 /// reader's starts on 18 December 2026, and signing before that is
-/// refused since the review).
+/// refused).
 const NOW: i64 = 1_800_000_000;
 
 /// Certificates that name [`SIGNER`], made by
