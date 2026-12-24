@@ -1670,6 +1670,11 @@ so a choice repaints every window.
 
 ### Sidebar
 
+Whether the sidebar shows, its width (200 to 320, 232 at first) and the
+message list's (280 to 560, 380 at first) are kept in the app's preferences
+(`MainColumns`) and are the same at the next launch. A snapshot run has the
+first ones and changes nothing.
+
 The top group holds the unified smart mailboxes. Under "Accounts" each
 account is a disclosure row (chevron, account icon, name, inbox unread count);
 clicking it only expands or collapses it. Accounts start collapsed and the

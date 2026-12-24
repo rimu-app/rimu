@@ -7,6 +7,8 @@ import RimuCore
 public struct AppEnvironment {
     /// Where notification and dock preferences are kept.
     public let preferences: PreferenceStore
+    /// Where the main window's columns are kept (`preferences`, but memory in a snapshot run).
+    public let columnPreferences: PreferenceStore
     /// The dock tile.
     public let dock: DockBadge
     /// Where notifications go.
@@ -41,6 +43,7 @@ public struct AppEnvironment {
     ///
     /// - Parameters:
     ///   - preferences: Preference store.
+    ///   - columnPreferences: Preference store of the main window's columns (`preferences`, unless given).
     ///   - dock: Dock tile.
     ///   - notifications: Notification poster.
     ///   - isAppActive: Whether the app is frontmost.
@@ -57,6 +60,7 @@ public struct AppEnvironment {
     ///   - openSettings: Shows the Settings window (nothing, unless given).
     public init(
         preferences: PreferenceStore,
+        columnPreferences: PreferenceStore? = nil,
         dock: DockBadge,
         notifications: NotificationPoster,
         isAppActive: @escaping @MainActor () -> Bool,
@@ -83,6 +87,7 @@ public struct AppEnvironment {
         self.folderPanel = folderPanel
         self.revealFiles = revealFiles
         self.preferences = preferences
+        self.columnPreferences = columnPreferences ?? preferences
         self.dock = dock
         self.notifications = notifications
         self.isAppActive = isAppActive
@@ -100,7 +105,7 @@ public struct AppEnvironment {
         )
     }
 
-    /// The app's: `UserDefaults`, the dock tile, system notifications when
+    /// The app's: `UserDefaults` (the columns in memory in a snapshot run), the dock tile, system notifications when
     /// the process has a bundle (else none), `NSApp` activation, Spotlight
     /// for the packaged app on its own data directory, the Mac's power state,
     /// the system's print dialog (a PDF file in a snapshot run that prints), the system's save panel and folder picker, Finder,
@@ -108,6 +113,7 @@ public struct AppEnvironment {
     public static func live() -> AppEnvironment {
         AppEnvironment(
             preferences: UserDefaults.standard,
+            columnPreferences: MainColumns.preferences(UserDefaults.standard),
             dock: AppDockBadge(),
             notifications: NotificationPosterFactory.make(),
             isAppActive: { NSApp.isActive },

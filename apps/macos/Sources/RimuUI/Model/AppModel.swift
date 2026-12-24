@@ -103,6 +103,8 @@ public final class AppModel {
     public let reading: ReadingSettings
     /// The shortcut preset (Gmail, Apple Mail or Outlook keys).
     public let keymap: KeymapSettings
+    /// The main window's columns (sidebar shown, widths).
+    public let columns: MainColumns
     /// Keeps Spotlight in step with the stored mail.
     @ObservationIgnored public let spotlight: SpotlightCoordinator
     /// The senders whose remote content always loads (Settings › Remote content).
@@ -358,6 +360,7 @@ public final class AppModel {
         let simplified: SimplifiedChoices = SimplifiedChoices(simplifiesByDefault: { reading.simplifiesEmails })
         self.simplified = simplified
         self.keymap = KeymapSettings(store: environment.preferences)
+        self.columns = MainColumns(store: environment.columnPreferences)
         self.spotlight = SpotlightCoordinator(service: service, index: environment.systemSearch, settings: general)
         self.remoteSenders = RemoteSendersModel(service: service)
         self.blockedSenders = BlockedSendersModel(service: service)

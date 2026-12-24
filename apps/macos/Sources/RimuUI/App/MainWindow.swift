@@ -7,26 +7,15 @@ import SwiftUI
 /// (380 wide) and the reading pane. With mail tabs open, a tab bar sits
 /// under the toolbar and a mail tab shows the same reading pane, over its own
 /// reader and without the list. Columns resize by dragging their right
-/// edges. The window's title bar is hidden; the traffic lights sit in the
+/// edges and stay as they were left (`MainColumns`). The window's title bar is hidden; the traffic lights sit in the
 /// sidebar's 52 pt title bar row.
 public struct MainWindow: View {
-    /// Sidebar width limits; 232 is the design width.
-    static let sidebarWidths: ClosedRange<CGFloat> = 200...320
-    /// Message list width limits; 380 is the design width.
-    static let listWidths: ClosedRange<CGFloat> = 280...560
-
     /// The window model.
     let model: AppModel
     /// Which pane has the keyboard.
     @FocusState private var focus: PaneFocus?
-    /// Whether the sidebar is shown.
-    @State private var sidebarVisible: Bool = true
     /// Whether the system asks for less motion.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
-    /// The sidebar width.
-    @State private var sidebarWidth: CGFloat = 232
-    /// The message list width.
-    @State private var listWidth: CGFloat = 380
     /// Places the traffic lights on the sidebar's 52 pt title row.
     @State private var trafficLights: TrafficLights = TrafficLights.mainWindow()
     /// Watches whether the window's keys reach the list (the current row's focus ring).
@@ -45,18 +34,20 @@ public struct MainWindow: View {
 
     /// Sidebar, toolbar, list and reading pane, with the undo bar and key handling.
     public var body: some View {
-        HStack(spacing: 0) {
-            if sidebarVisible {
+        @Bindable var columns: MainColumns = model.columns
+        return HStack(spacing: 0) {
+            if columns.showsSidebar {
                 SidebarView(model: model, onCollapse: toggleSidebar)
-                    .frame(width: sidebarWidth)
+                    .frame(width: columns.sidebarWidth)
                     .overlay(alignment: .trailing) {
-                        ResizeHandle(width: $sidebarWidth, range: Self.sidebarWidths)
+                        ResizeHandle(
+                            width: $columns.sidebarWidth, range: MainColumns.sidebarWidths, onEnded: columns.saveWidths)
                             .offset(x: 3)
                     }
                     .transition(Motion.transition(.move(edge: .leading), reduce: reduceMotion))
             }
             VStack(spacing: 0) {
-                MainToolbar(model: model, focus: $focus, sidebarHidden: !sidebarVisible, onShowSidebar: toggleSidebar)
+                MainToolbar(model: model, focus: $focus, sidebarHidden: !columns.showsSidebar, onShowSidebar: toggleSidebar)
                     // Above the list and pane, which the search hint panel overlaps.
                     .zIndex(1)
                 if model.list.isSearch && model.tabs.active == nil {
@@ -151,7 +142,7 @@ public struct MainWindow: View {
         }
         .onChange(of: model.sidebarRevealRequest) { _, _ in
             // A search is being saved: its row is named in the sidebar.
-            if !sidebarVisible {
+            if !columns.showsSidebar {
                 toggleSidebar()
             }
         }
@@ -187,11 +178,12 @@ public struct MainWindow: View {
 
     /// Tab 1, the mailbox: the message list and the reading pane.
     private var mailboxTab: some View {
-        HStack(spacing: 0) {
+        @Bindable var columns: MainColumns = model.columns
+        return HStack(spacing: 0) {
             MessageListView(model: model, focus: $focus)
-                .frame(width: listWidth)
+                .frame(width: columns.listWidth)
                 .overlay(alignment: .trailing) {
-                    ResizeHandle(width: $listWidth, range: Self.listWidths)
+                    ResizeHandle(width: $columns.listWidth, range: MainColumns.listWidths, onEnded: columns.saveWidths)
                         .offset(x: 3)
                 }
             if model.list.source == .outbox {
@@ -209,10 +201,10 @@ public struct MainWindow: View {
         Binding(get: { model.quickLookURL }, set: { model.quickLookURL = $0 })
     }
 
-    /// Show or hide the sidebar.
+    /// Show or hide the sidebar, also for the next launch.
     private func toggleSidebar() {
         withAnimation(Motion.animation(.easeOut(duration: 0.18), reduce: reduceMotion)) {
-            sidebarVisible.toggle()
+            model.columns.showsSidebar.toggle()
         }
     }
 

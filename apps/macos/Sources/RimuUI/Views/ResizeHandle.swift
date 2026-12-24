@@ -7,6 +7,8 @@ struct ResizeHandle: View {
     @Binding var width: CGFloat
     /// The allowed range.
     let range: ClosedRange<CGFloat>
+    /// Called when a drag ended.
+    var onEnded: @MainActor () -> Void = {}
 
     /// The width when the drag started.
     @State private var startWidth: CGFloat?
@@ -30,7 +32,10 @@ struct ResizeHandle: View {
                         startWidth = start
                         width = min(max(start + value.translation.width, range.lowerBound), range.upperBound)
                     }
-                    .onEnded { _ in startWidth = nil }
+                    .onEnded { _ in
+                        startWidth = nil
+                        onEnded()
+                    }
             )
             .accessibilityHidden(true)
     }
