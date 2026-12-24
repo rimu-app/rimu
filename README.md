@@ -29,9 +29,9 @@ in the core during sync and are set up in the app's Settings (see
 | `rimu-bergamot` | The Bergamot translation engine behind a small C interface, built only with the `engine` feature | working |
 | `rimu-calendar` | Meeting invitations: a hand-written iCalendar reader for the invitation card (time zones with `chrono-tz`) and the iTIP `REPLY` that answers one | working |
 | `rimu-crypto` | Signed and encrypted mail: checks OpenPGP signatures (rPGP) and, on macOS, S/MIME signatures (Security framework); reads keys from `Autocrypt` headers; opens mail encrypted to the user's OpenPGP key or, on macOS, to a certificate in the Keychain; signs outgoing mail with either; makes and imports OpenPGP keys | started (reading and signing; no encrypting yet) |
-| `rimu-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves, Gmail labels, mark all as read, deleting for good from Trash and Spam), creating folders (also inside another), renaming and deleting them with their subfolders, SMTP sending from the outbox, sign-in with Google and with Microsoft (OAuth) | started |
+| `rimu-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves, Gmail labels, mark all as read, deleting for good from Trash and Spam), creating folders (also inside another), renaming and deleting them with their subfolders, SMTP sending from the outbox, sign-in with Google and with Microsoft (OAuth), finding an address's servers from what its provider publishes | started |
 | `rimu-logo` | Sender avatars: company logos from BIMI DNS records and favicons, cached in the store | working |
-| `rimu-net` | The one-hop HTTPS GET with destination checks used by `rimu-logo` and `rimu-trackers`, the streamed one that downloads the search model, and the one-click unsubscribe POST | working |
+| `rimu-net` | The HTTPS GET with destination checks used by `rimu-logo`, `rimu-trackers` and the search for mail servers in `rimu-sync`, the streamed one that downloads the search model, and the one-click unsubscribe POST | working |
 | `rimu-trackers` | Daily refresh of the known-tracker list: download, validate, store, swap in | working (no URL yet) |
 | `rimu-core` | Facade: ingest, index, keyword and semantic search, actions, snoozing, sending (also at a chosen time), mail rules, answering invitations | working |
 | `rimu-cli` | Headless `rimu` binary: accounts, sync, search | working |
@@ -84,7 +84,19 @@ cargo build --release -p rimu-cli
 ./target/release/rimu account add you@gmail.com --host imap.gmail.com
 ```
 
-The command asks for the password (for Gmail, an app password) without
+IMAP uses TLS from the first byte, on port 993 unless `--port` says another;
+`--port 143` uses STARTTLS, and `--starttls` asks for it on any other port. A
+server that offers neither is refused: nothing is ever sent without
+encryption.
+
+If you do not know the servers, look them up; this adds nothing and signs in
+nowhere:
+
+```bash
+./target/release/rimu account servers you@example.org
+```
+
+`account add` asks for the password (for Gmail, an app password) without
 echoing it and saves it in the system keychain; Rimu never writes it to its
 own files. An Outlook.com or Microsoft 365 account signs in on Microsoft's
 page in the browser instead (`--microsoft`, with `--host
@@ -213,6 +225,17 @@ then an HTTPS request for the logo it names or for
 or anything about you; your own addresses are never looked up. Turning the
 switch off stops all lookups. Details in
 [architecture](docs/architecture.md#sender-logos).
+
+## Finding mail servers and privacy
+
+`rimu account servers` and the core's `find_servers` look for an address's
+servers in what its provider publishes. A provider Rimu knows needs no
+lookup. For any other domain, DNS questions go to your nameservers, and HTTPS
+requests to the domain itself and to `autoconfig.<domain>`. Only when these
+give no usable servers within 3 seconds is Mozilla's provider database
+(`autoconfig.thunderbird.net`) asked. The requests name the domain, or that
+of its mail server, never the address or the part before the `@`.
+Details in [architecture](docs/architecture.md#finding-the-servers).
 
 ## Search by meaning and privacy
 

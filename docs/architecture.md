@@ -37,7 +37,7 @@ rimu-core       facade: commands, queries, change events, wiring
    |     `-- rimu-bergamot  the Bergamot engine behind a C interface (feature `engine`)
    |-- rimu-logo     sender avatars: BIMI and favicon lookup, cached
    |-- rimu-trackers daily refresh of the known-tracker list
-   |-- rimu-net      one-hop HTTPS GET with destination checks (logos, tracker list, search model) and the one-click unsubscribe POST
+   |-- rimu-net      HTTPS GET with destination checks (logos, tracker list, search model, mail setup) and the one-click unsubscribe POST
 rimu-model      plain shared types, no I/O
 rimu-cli        headless `rimu` binary: add account, sync, search (dev tool)
 ```
@@ -62,6 +62,7 @@ The UI never opens a socket, the database, or a message file. It calls
 | Semantic search | `fastembed` 7 (ONNX Runtime) with multilingual-e5-small, behind the `Embedder` trait | Ported from the earlier search tool. Runs locally, covers English and Russian, 384 dims. The app downloads the model itself, pinned and verified, only after the user turned search by meaning on (see "Search model"). It is the heaviest dependency, so it is isolated in `rimu-embed` and can be compiled out. | candle (slower on CPU today), Apple NLEmbedding (macOS only, vectors would differ per platform) |
 | Vector store | Own int8 append-only log, brute-force scan (ported) | 1M messages is about 390 MB in RAM and scans in tens of milliseconds. Crash-safe, no index to rebuild. | `usearch` / HNSW, `sqlite-vec`: add when measurements ask for it |
 | Ranking | Reciprocal-rank fusion of keyword and semantic lists (ported) | Needs no score calibration. | Learned rankers |
+| Mail server configurations | `quick-xml`, already used for attachment text | The files are small XML from strangers; it expands no entities and reports a document type, which refuses the file. | A DOM parser (`roxmltree`: one more crate) |
 | Attachment text | `zip`, `quick-xml`, `pdf-extract` (ported); own readers for the legacy Office compound files and for iWork (Snappy blocks of protocol buffers) | Small, pure Rust, panic-isolated; what is read of `.doc`, `.xls` and `.ppt` is a few structures, so a few hundred lines of our own with caps we control replace `cfb` and `calamine` (which allocates whole sheet ranges from the file's cell addresses), and the two small decoders iWork needs replace `snap` and `prost`. A zip is read one level deep and never its PDFs; a PDF parse that overruns 30 s cannot be stopped, so at most one parser thread runs and PDFs are refused while an overrun one is still busy; a message whose PDF was refused that way stays waiting for the index and is indexed again once the parser is free. One message hands the extractor at most 20 attachments, 30 MiB, and none after its 200,000 characters of text (see `crates/rimu-extract/README.md`). | Tika, Pandoc |
 | Rust to Swift | `uniffi` 0.33, proc-macro mode | Generates Swift async functions, records, enums, errors and callback interfaces from annotated Rust. Kotlin comes free if Android ever happens. Shipped as an XCFramework inside a local Swift package. | `swift-bridge` (little activity), hand-written C ABI |
 | Markdown | `pulldown-cmark` 0.13 (tables, strikethrough, task lists, footnotes) | Small pull parser; we own the HTML writer so output can carry email-safe inline styles. The plain-text part is the Markdown source itself. | `comrak`: full GFM but several times the size |
@@ -74,7 +75,7 @@ The UI never opens a socket, the database, or a message file. It calls
 | OpenPGP | `pgp` 0.22 (rPGP; MIT OR Apache-2.0), without its optional compression codecs, in `rimu-crypto` | Pure Rust, RFC 9580 and RFC 4880, permissive licence, and it lets Rimu keep its own key store. It checks single signatures and leaves a key's validity (user ids, expiry, revocation, subkey bindings) to the caller: `rimu-crypto/src/pgp_key.rs` holds those rules. See "Signed mail". Decryption uses the same crate (`decrypt_the_ring`), see "Encrypted mail". | Sequoia (LGPL-2.0-or-later, Nettle by default); linking or calling GnuPG (a second program to install, its own key store and agent) |
 | S/MIME | The macOS Security framework (CMS decoding, certificate trust) through `security-framework` 3.7 (MIT OR Apache-2.0); `x509-cert` 0.3 (Apache-2.0 OR MIT) reads a certificate's dates, issuer and key usage. In `rimu-crypto`, macOS only | The system already holds the roots, the user's certificates and (later) their private keys, smart cards included; a signature is trusted exactly when the Mac trusts it. Other systems get no S/MIME until a backend is written for them. Decryption reads the CMS envelope with Rimu's own small BER reader and the RustCrypto ciphers (`aes`, `cbc`, `des`, `aes-gcm`); only the private-key step goes to the Keychain (`SecKey`), so a key on a smart card never leaves it. See "Encrypted mail". | RustCrypto `cms` (pre-release, no chain building or trust store), `smime-tree` (young), OpenSSL (a C library to ship and keep patched) |
 | Sender logos | Own DNS TXT client over UDP (`rimu-logo`), HTTPS via `ureq` 3 (shared with the tracker list in `rimu-net`) | One question type (TXT) and one HTTPS GET per hop; about 250 tested lines of DNS beat a resolver framework, and `ureq` is already used for OAuth. | `hickory-resolver` (large async tree for one TXT query), `reqwest` (large tree, follows redirects itself) |
-| MX lookup | The own DNS client in `rimu-logo` (`UdpResolver::mx`), called from `rimu-sync` on a blocking thread | Recognises Google-hosted and Microsoft-hosted domains during account setup: one MX question per provider to the system's nameservers, 3 s limit, any failure means "no". MX was about 40 lines on top of the TXT client, and no crate is added. | `hickory-resolver` (14 more crates for one question type); a second DNS client in `rimu-sync` (duplicate code) |
+| MX and SRV lookup | The own DNS client in `rimu-logo` (`UdpResolver::mx`, `UdpResolver::srv`), called from `rimu-sync` on a blocking thread | Recognises Google-hosted and Microsoft-hosted domains during account setup (one MX question per provider to the system's nameservers, 3 s limit, any failure means "no") and finds published servers ([Finding the servers](#finding-the-servers)). Each type was about 40 lines on top of the TXT client, and no crate is added. | `hickory-resolver` (14 more crates for a few question types); a second DNS client in `rimu-sync` (duplicate code) |
 | Hashing | `blake3` | Content addresses and document ids. | sha2 |
 | Errors, logs | `thiserror` in libraries, `anyhow` only in the CLI; `tracing` | Typed errors cross the FFI as Swift enums. | |
 
@@ -753,6 +754,24 @@ books and hands out work; the app moves messages into the system's index.
   again at once: one that stalls (a connection that died while the computer
   slept) would otherwise wait out time limits of up to five minutes, which do
   not count time asleep, with nothing listening for the request.
+- Every IMAP connection is encrypted before anything is said on it.
+  `account.imap_security` (`ImapSecurity`) says how: `tls`, from the first
+  byte, or `starttls`, for a server that offers TLS only so. It is stored,
+  not worked out from the port each time, so a server on an unusual port can
+  use either and accounts from before the column keep TLS whatever their
+  port. Where only a port is known (`Store::set_imap_server`, a `ServerInfo`
+  without `imap_security`, as the app's "host · port" fields give) 143 means
+  STARTTLS and every other port TLS. SMTP has no such setting: 465 is TLS,
+  every other port STARTTLS. All connections (rounds, delivery passes, the
+  inbox watch, folder changes, the sign-in check, the CLI) go through
+  `connect_tls`. With STARTTLS (`rimu-sync/src/starttls.rs`, own code) the
+  client reads the greeting and sends `CAPABILITY` and `STARTTLS`, nothing
+  else. A server that does not offer or refuses it, that greets with
+  `PREAUTH` or `BYE`, or that sends anything after its OK in clear (response
+  injection) is dropped with `ConnectProblem::NotSecure`; injected bytes that
+  arrive later fail the TLS handshake. The certificate check and time limits
+  are those of TLS from the first byte, and nothing said in clear is kept:
+  capabilities are asked for again in the session.
 - First sync is newest-first across all folders, so recent mail is searchable
   within seconds. Full bodies are fetched with `BODY.PEEK[]`.
 - Messages are listed by their `Date`. One without a readable date, or
@@ -919,6 +938,60 @@ books and hands out work; the app moves messages into the system's index.
   takes nothing (`upload.rs`); then the server has 10 min to answer over
   SMTP (RFC 5321) and 5 min over IMAP. TLS holds back up to 64 KB at a time,
   so a line slower than about 1 KB/s can still fail.
+
+### Finding the servers
+
+`rimu_sync::find_servers` (`rimu-sync/src/discovery.rs`, bridged as
+`findServers`, `rimu account servers` in the CLI) looks up the servers of a
+new account's address. The first good answer in this order is taken:
+
+1. the providers Rimu knows (`PROVIDERS` in `setup.rs`), without a lookup;
+2. Gmail's or Outlook's servers when the domain's MX records are Google's or
+   Microsoft's;
+3. the domain's own configuration file, at the address the current draft
+   (draft-ietf-mailmaint-autoconfig) requires,
+   `https://autoconfig.<domain>/.well-known/client-autoconfig.xml`, then at
+   the two older ones, `https://autoconfig.<domain>/mail/config-v1.1.xml` and
+   `https://<domain>/.well-known/autoconfig/mail/config-v1.1.xml`;
+4. the domain's SRV records (RFC 6186, RFC 8314): `_imaps._tcp` before
+   `_imap._tcp`, `_submissions._tcp` before `_submission._tcp`;
+5. Mozilla's provider database,
+   `https://autoconfig.thunderbird.net/v1.1/<domain>`, and if the domain is
+   not listed, the same for its best mail exchange: the host name without its
+   first label, then its organisational domain;
+6. the guess, `imap.<domain>` and `smtp.<domain>`.
+
+- What the domain says itself (2 to 4) is looked up at the same time, for at
+  most 3 seconds (`OWN_LIMIT`). An answer is taken once every better one of
+  these sources has answered; when their time is up, the best that came.
+- The database is asked only after that, when none of them gave usable
+  servers or answered in time, with what is left of 5 seconds for everything
+  (`LIMIT`). No failure is an error. A search nobody waits for any more makes
+  no further request.
+- It is a proposal: it fills the form and signs in nowhere. DNS answers are
+  not signed, and a provider's file may name any host, so the result says
+  where it came from (`ServersSource`) and whether a server is neither the
+  domain nor under it (`outside_domain`, true for most hosted mail). The
+  servers must be shown before a password is sent.
+- What leaves the machine: DNS questions about the domain to the system's
+  nameservers, and HTTPS GETs through `rimu-net` (public hosts only, generic
+  user agent, no cookies, at most 3 redirects, each checked like the first,
+  128 KiB) to the domain, its `autoconfig` host and Mozilla. All of them name
+  the domain or its mail exchange's, never the address or its local part: the
+  optional `emailaddress` parameter is not sent, and `%EMAILADDRESS%`,
+  `%EMAILLOCALPART%` and `%EMAILDOMAIN%` in user names are filled in here.
+  Mozilla sees a domain, and that of its mail exchange, only when the
+  domain's own sources gave no usable servers in their 3 seconds. A domain
+  whose own site is down or too slow counts as one that publishes nothing.
+- The files are read with `quick-xml` (`discovery/config_file.rs`), which
+  expands nothing; a document type, an entity XML does not define, and
+  anything too deep, too long or incomplete refuses the file. The first IMAP
+  and SMTP server listed with TLS (`SSL`) or `STARTTLS` and password sign-in
+  (`password-cleartext`, sent through TLS) are taken; plain ones and those
+  with only OAuth or a challenge-response scheme are skipped. Host names must
+  be valid names of at least two labels, not IP addresses.
+- As an SMTP server's port says how it is encrypted, a listed one on 465 with
+  STARTTLS, or with TLS on another port, is skipped too.
 
 ## Folder management
 
@@ -3300,7 +3373,8 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
 
 - One UniFFI object, `Rimu`, wraps the core (`crates/rimu-ffi`). Every
   method blocks, so the app calls them off the main thread; network work runs
-  on a Tokio runtime owned by the object during `sync`.
+  on a Tokio runtime owned by the object during `sync`. The one exception is
+  `find_servers`, an async function that runs on the same runtime.
 - Lists are read by window (offset, count), so the UI can virtualise a
   million-row list. Mailbox lists are conversation lists: one row per thread
   with its newest message and a count. Search results are per message.

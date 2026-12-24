@@ -2,8 +2,8 @@
 
 use rimu_model::{Address, ParsedAttachment, ParsedMessage};
 use rimu_store::{
-    DraftAttachment, DraftContent, Fenced, Flags, Location, MailboxId, MailboxRole, NewOutgoing, Scope, Store,
-    StoreError, Superseded, SyncCursor,
+    DraftAttachment, DraftContent, Fenced, Flags, ImapSecurity, Location, MailboxId, MailboxRole, NewOutgoing, Scope,
+    Store, StoreError, Superseded, SyncCursor,
 };
 
 /// Build a parsed message with the given ids, subject and date.
@@ -93,6 +93,26 @@ fn account_label_is_separate_from_the_display_name() {
     assert_eq!(store.account(id).unwrap().label, "Work", "adding the account again keeps its label");
 
     assert!(matches!(store.set_label(rimu_store::AccountId(999), "x"), Err(StoreError::NotFound("account"))));
+}
+
+#[test]
+fn an_imap_server_keeps_how_it_is_encrypted() {
+    let (_dir, store, _, _) = fixture();
+    let id = store.accounts().unwrap()[0].id;
+    let stored = || {
+        let account = store.account(id).unwrap();
+        (account.imap.unwrap().1, account.imap_security)
+    };
+    store.set_imap_server(id, "imap.example.com", 993).unwrap();
+    assert_eq!(stored(), (993, ImapSecurity::Tls));
+    store.set_imap_server(id, "imap.example.com", 143).unwrap();
+    assert_eq!(stored(), (143, ImapSecurity::StartTls), "the port decides when nothing else does");
+    store.set_secured_imap_server(id, "imap.example.com", 1143, ImapSecurity::StartTls).unwrap();
+    assert_eq!(stored(), (1143, ImapSecurity::StartTls));
+    store.set_secured_imap_server(id, "imap.example.com", 143, ImapSecurity::Tls).unwrap();
+    assert_eq!(stored(), (143, ImapSecurity::Tls));
+    let missing = store.set_secured_imap_server(rimu_store::AccountId(999), "x.example", 993, ImapSecurity::Tls);
+    assert!(matches!(missing, Err(StoreError::NotFound("account"))));
 }
 
 #[test]

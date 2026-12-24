@@ -3,6 +3,7 @@
 use rimu_model::DocId;
 
 use crate::error::{Result, StoreError};
+use crate::imap_security::ImapSecurity;
 
 /// Row id of an account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -175,6 +176,8 @@ pub struct Account {
     /// IMAP server host and port, once configured. The password is never
     /// stored here; it lives in the system keychain.
     pub imap: Option<(String, u16)>,
+    /// How the connection to the IMAP server is encrypted.
+    pub imap_security: ImapSecurity,
     /// SMTP server host and port, once configured.
     pub smtp: Option<(String, u16)>,
     /// Signature in Markdown, offered when composing; empty for none.
@@ -414,6 +417,7 @@ mod tests {
             display_name: String::new(),
             label: String::new(),
             imap: host.map(|host| (host.to_string(), 993)),
+            imap_security: ImapSecurity::Tls,
             smtp: None,
             signature: String::new(),
             signature_options: SignatureOptions::default(),

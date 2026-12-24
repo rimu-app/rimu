@@ -21,8 +21,8 @@ pub mod lookup;
 pub mod providers;
 pub mod service;
 
-pub use dns::{DnsError, TxtResolver, UdpResolver};
-pub use domain::{candidates, logo_domain, normalize_domain, organisational_domain};
+pub use dns::{DnsError, SrvRecord, TxtResolver, UdpResolver};
+pub use domain::{ascii_host, candidates, logo_domain, normalize_domain, organisational_domain};
 pub use http::{HttpError, HttpReply, LogoHttp, UreqHttp, MAX_LOGO_BYTES};
 pub use lookup::{LogoFinder, Outcome};
 pub use providers::is_personal_provider;
