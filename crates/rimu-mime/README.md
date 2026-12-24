@@ -25,6 +25,16 @@ they are read; once the budget is spent nothing more is read. `mail-parser`
 itself stops at 64 levels of nesting and 10,000 parts; parts past that are
 not listed. There is no cap on the raw message size here or at download.
 
+The files inside a `winmail.dat` (TNEF, which Outlook and Exchange can wrap
+attachments and the formatted body in) are parts of the message like any
+other: `src/tnef/` reads the format, `src/unwrapped.rs` puts what it finds in
+the place of the `winmail.dat` before a message's parts are read, and
+`src/entity_writer.rs` writes them. Every function that reads parts
+(`parse_message`, `attachment_data`, `display_body`, `inline_part` and the
+calendar ones) sees the same list, so a position means the same file in all
+of them. Signature and encryption functions read the raw bytes and never the
+rewritten form. See "winmail.dat" in `docs/architecture.md`.
+
 ```rust
 let parsed = rimu_mime::parse_message(raw, &rimu_mime::no_extract);
 ```

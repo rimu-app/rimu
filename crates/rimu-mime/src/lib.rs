@@ -11,6 +11,7 @@ mod charset;
 mod compose;
 mod display;
 mod encrypted;
+mod entity_writer;
 mod header_fields;
 mod header_list;
 mod ids;
@@ -20,6 +21,8 @@ mod redate;
 mod sign;
 mod signed;
 mod text;
+mod tnef;
+mod unwrapped;
 
 pub use auth_results::{authentication_results, parse_authentication_results, AuthResults, MethodResult};
 pub use calendar::{calendar_attachments, invitation_calendar, CalendarAttachment, MAX_CALENDAR_BYTES};

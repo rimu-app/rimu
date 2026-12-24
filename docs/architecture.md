@@ -26,7 +26,7 @@ rimu-ffi        UniFFI bindings (the only crate Swift sees)
 rimu-core       facade: commands, queries, change events, wiring
    |-- rimu-sync     IMAP sync, SMTP send, OAuth, offline action queue
    |-- rimu-store    SQLite metadata + raw message files
-   |-- rimu-mime     parse raw mail, build outgoing mail, threading keys
+   |-- rimu-mime     parse raw mail (winmail.dat included), build outgoing mail, threading keys
    |-- rimu-calendar read meeting invitations (iCalendar), build the iTIP REPLY
    |-- rimu-crypto   check OpenPGP and S/MIME signatures on mail, open encrypted mail, sign outgoing mail
    |-- rimu-search   Tantivy index, query language, hybrid ranking
@@ -317,9 +317,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   sidebar: name, query as typed, the order of the results (stored by name)
   and the sidebar position. One row per query and order (`UNIQUE (query,
   sort)`), names free. Local only; nothing about it reaches a mail server.
-- `garbled_text` (migration 0051): messages whose stored text may have been
-  read in the wrong charset and was not checked yet; only ever gets shorter.
-  See "Charsets".
+- `garbled_text` (migration 0051): messages to read again once, because their
+  stored text may have been read in the wrong charset or (migration 0056)
+  because they are listed with a `winmail.dat`; only ever gets shorter. See
+  "Charsets" and "winmail.dat".
 - `message.indexed` and `message.embedded` mark what the search indexes have
   already taken in, so indexing resumes after a crash. A message whose PDF
   found the parser busy is added to the index but keeps `indexed = 0`; the
@@ -2027,6 +2028,54 @@ control characters when a message is parsed (`honest_name` in `rimu-mime`),
 since with them a name can read as another one. Migration 0053 did the same
 to names stored before. Direction marks and joiners stay: Arabic, Hebrew and
 Persian names are written with them. Message files are never changed.
+
+## winmail.dat
+
+Outlook and Exchange can send a message's attachments, and sometimes its
+formatted body, inside one part: `winmail.dat`, a TNEF stream. Its files are
+shown as the message's own attachments.
+
+- One place does it. Every function of `rimu-mime` that reads a message's
+  parts goes through `with_message` (`rimu-mime/src/unwrapped.rs`), which
+  writes the message again in memory with the files as ordinary MIME parts
+  where the `winmail.dat` was, and reads that. An attachment is asked for by
+  its position (stored rows, `Core::attachment`, the bridge, the app), so
+  lists, opening, saving, forwarding, inline pictures, invitations and the
+  search index need no rule of their own. The same bytes always give the same
+  parts.
+- The raw message is never changed: it is stored, exported and shown as its
+  source as it came, and `signed.rs` and `encrypted.rs` check and open those
+  bytes. In encrypted mail the content is rewritten after it was opened.
+- A part is taken as TNEF by its type (`application/ms-tnef`,
+  `application/vnd.ms-tnef`) or its name `winmail.dat`. One inside an attached
+  message is left alone.
+- Names come from the long file name, else the short one, else the older
+  attributes; Unicode or the stream's code page. They go through
+  `honest_name` ("Names in mail") and are cut to 255 characters. The MIME type
+  is the one given, else `application/octet-stream`.
+- The body inside is used only when the message has none or one blank text
+  part: the HTML, else the HTML kept in the RTF, else the plain text, else the
+  text of the RTF. A picture is inline when that HTML names its content id;
+  otherwise it is a file.
+- A message attached in Outlook's own form becomes an `.eml` file with its
+  subject, date, people, body and files, up to three levels deep. An OLE
+  object is listed with its bytes.
+- When nothing is found, the `winmail.dat` stays as before; that includes one
+  that holds only a body the message has already. When something in it cannot
+  be shown (damage, a limit, an attachment that is only a link), it stays
+  behind the files that were found.
+- Limits (`rimu-mime/src/tnef/`): streams of 64 MiB, 8 per message, 1,000
+  files, 500 recipients per attached message, 8 MiB of unpacked RTF and 8 MiB
+  of compressed RTF in all attached messages together. Lengths are compared
+  with what is there before use; checksums are ignored.
+- Mail stored before: migration 0056 puts messages listed with a
+  `winmail.dat` on the `garbled_text` list, and the pass described under
+  "Charsets" reads them again and corrects rows, attachments, preview and
+  indexes. Until it reaches a message, lists show the old row; the open
+  message shows the files at once.
+- Tests: `rimu-mime/tests/tnef.rs` (streams made by
+  `tests/support/tnef_writer.rs`, cut off and damaged ones included) and
+  `rimu-core/tests/winmail.rs`.
 
 ## Sender logos
 

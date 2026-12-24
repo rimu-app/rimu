@@ -61,6 +61,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0053_plain_names.sql"),
     include_str!("../migrations/0054_action_refused.sql"),
     include_str!("../migrations/0055_invite_version.sql"),
+    include_str!("../migrations/0056_winmail_files.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -190,6 +191,49 @@ mod tests {
                 .unwrap();
             assert_eq!(listed, row.4, "{row:?}");
         }
+    }
+
+    /// Migration 56 lists the messages with a `winmail.dat` to be read
+    /// again, next to those already waiting, and no others.
+    #[test]
+    fn stored_messages_with_a_winmail_file_are_listed() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for script in &MIGRATIONS[..55] {
+            conn.execute_batch(script).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 55).unwrap();
+        conn.execute("INSERT INTO account (id, email) VALUES (1, 'me@example.com')", []).unwrap();
+        conn.execute("INSERT INTO thread (id, account_id) VALUES (1, 1)", []).unwrap();
+        let files = [
+            (1, Some("winmail.dat"), "application/ms-tnef"),
+            (2, Some("WINMAIL.DAT"), "application/octet-stream"),
+            (3, None, "application/vnd.ms-tnef"),
+            (4, Some("data.dat"), "application/octet-stream"),
+            (5, None, "application/pdf"),
+        ];
+        for (id, file, mime) in files {
+            conn.execute(
+                "INSERT INTO message (id, account_id, content_hash, message_id, thread_id, subject, preview, size)
+                 VALUES (?1, 1, ?2, ?3, 1, '', '', 1)",
+                rusqlite::params![id, vec![id as u8], format!("{id}@x")],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO attachment (message_id, ord, filename, mime, size) VALUES (?1, 0, ?2, ?3, 1)",
+                rusqlite::params![id, file, mime],
+            )
+            .unwrap();
+        }
+        conn.execute("INSERT INTO garbled_text (message_id) VALUES (1), (4)", []).unwrap();
+        assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        let listed: Vec<i64> = conn
+            .prepare("SELECT message_id FROM garbled_text ORDER BY message_id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(listed, vec![1, 2, 3, 4]);
     }
 
     /// Migration 42 marks the encrypted messages stored before it by the
