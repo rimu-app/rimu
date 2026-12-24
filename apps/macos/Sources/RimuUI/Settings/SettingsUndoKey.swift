@@ -59,7 +59,7 @@ final class SettingsUndoKeyMonitor {
                 }
                 let commandLike: Bool = !event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                     .isDisjoint(with: [.command, .control, .option])
-                guard KeyboardMap.command(characters: event.characters ?? "", hasCommandLikeModifier: commandLike) == .undo else {
+                guard KeyboardMap.command(characters: event.singleKeyCharacters, hasCommandLikeModifier: commandLike) == .undo else {
                     return false
                 }
                 return undo()

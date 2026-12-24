@@ -3094,6 +3094,16 @@ What VoiceOver and the keyboard get, none of it drawn:
 
 These are the Gmail keys, the default preset.
 
+With a keyboard layout that has no Latin letters (Russian, Greek, Hebrew, …)
+every shortcut works by the key's position: "о" is on the J key, so it is
+`j`, and Shift+3 is `#` where the layout has "№" there. The position is read
+in the Latin layout used last, as macOS does for the menus, else in the U.S.
+one (`ShortcutCharacters`, `KeyLayout`, `USKeyPositions`). Latin layouts such
+as AZERTY and Dvorak keep their own letters. This covers the single keys, the
+`Cmd` and `Ctrl` chords the windows take themselves (`Cmd+W`, `Cmd+A`, the
+presets, `Cmd+P` and `Cmd+.` in compose, `Cmd+O` in the quick reply, `Cmd+F`
+in a source window) and `z` in Settings; typing text is not affected.
+
 ### Shortcut presets
 
 Settings › Shortcuts offers three presets (`KeymapPreset`, kept by

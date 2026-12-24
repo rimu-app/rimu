@@ -1,6 +1,8 @@
 /// Maps plain key presses to commands (the Gmail set).
 ///
-/// `Cmd+Z` and `Cmd+R` are menu shortcuts and are not handled here.
+/// `Cmd+Z` and `Cmd+R` are menu shortcuts and are not handled here. Under a
+/// layout without Latin letters the characters are those of the key's
+/// position (`ShortcutCharacters`).
 public enum KeyboardMap {
     /// The escape character as reported by key events.
     static let escape: String = "\u{1B}"

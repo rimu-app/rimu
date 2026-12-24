@@ -812,8 +812,10 @@ public enum DevSnapshot {
             case "←":
                 presses.append(KeyPress(characters: "\u{F702}", modifiers: [.function, .numericPad], keyCode: 123))
             default:
-                // Deliberate fallback: every other character is typed as itself.
-                presses.append(KeyPress(characters: String(key), modifiers: command ? [.command] : [], keyCode: 0))
+                // Deliberate fallback: every other character is typed as itself. `⌘.` is matched by
+                // its key's position under a layout without Latin letters, so it has its key code.
+                presses.append(
+                    KeyPress(characters: String(key), modifiers: command ? [.command] : [], keyCode: key == "." ? 47 : 0))
             }
             command = false
         }

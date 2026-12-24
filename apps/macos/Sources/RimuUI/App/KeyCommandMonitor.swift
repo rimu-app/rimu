@@ -67,13 +67,15 @@ final class KeyCommandMonitor {
                 }
                 let modifiers: NSEvent.ModifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 let preset: KeymapPreset = self?.preset?() ?? .gmail
-                if let key: TabKey = KeyCommandMonitor.tabKey(characters: event.charactersIgnoringModifiers ?? "", modifiers: modifiers) {
+                // By the key's position under a layout without Latin letters.
+                let chordCharacters: String = event.chordCharacters
+                if let key: TabKey = KeyCommandMonitor.tabKey(characters: chordCharacters, modifiers: modifiers) {
                     return tabKey(key)
                 }
                 if window.firstResponder is NSTextView, self?.quickReplyOwnsTyping?() == true {
                     // Typing in the quick-reply box: only its own keys, never the search's or the list's.
                     guard let key: QuickReplyKey = QuickReplyKey.from(
-                        keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, modifiers: modifiers,
+                        keyCode: event.keyCode, characters: chordCharacters, modifiers: modifiers,
                         preset: preset)
                     else {
                         return false
@@ -107,7 +109,7 @@ final class KeyCommandMonitor {
                 }
                 if self?.listArrows?() == true,
                     let command: MailCommand = KeyCommandMonitor.listArrowCommand(
-                        characters: event.charactersIgnoringModifiers ?? "", modifiers: modifiers,
+                        characters: chordCharacters, modifiers: modifiers,
                         ownsArrows: KeyCommandMonitor.ownsArrows(window.firstResponder))
                 {
                     // Wherever the keyboard is in the window (the list, the reading pane, nowhere), like `j` and `k`.
@@ -115,12 +117,12 @@ final class KeyCommandMonitor {
                     return true
                 }
                 let typing: Bool = window.firstResponder is NSTextView
-                if KeyCommandMonitor.selectsAll(characters: event.charactersIgnoringModifiers ?? "", modifiers: modifiers, isTyping: typing) {
+                if KeyCommandMonitor.selectsAll(characters: chordCharacters, modifiers: modifiers, isTyping: typing) {
                     perform(.selectAll)
                     return true
                 }
                 if let command: MailCommand = Keymap.windowCommand(
-                    characters: event.charactersIgnoringModifiers ?? "", flags: modifiers, isTyping: typing, preset: preset)
+                    characters: chordCharacters, flags: modifiers, isTyping: typing, preset: preset)
                 {
                     // A chord of the preset (and Esc with the Apple Mail and Outlook keys).
                     perform(command)
@@ -144,7 +146,7 @@ final class KeyCommandMonitor {
                 guard let monitor = self else {
                     return false
                 }
-                switch monitor.sequence.resolve(characters: event.characters ?? "", hasCommandLikeModifier: commandLike, now: Date()) {
+                switch monitor.sequence.resolve(characters: event.singleKeyCharacters, hasCommandLikeModifier: commandLike, now: Date()) {
                 case .command(let command):
                     perform(command)
                     return true

@@ -114,7 +114,7 @@ final class ComposeKeyMonitor {
                 guard let window = self?.window, event.window === window,
                     let key = ComposeKey.from(
                         keyCode: event.keyCode,
-                        characters: event.charactersIgnoringModifiers,
+                        characters: event.chordCharacters,
                         modifiers: event.modifierFlags.intersection(.deviceIndependentFlagsMask),
                         preset: self?.preset ?? .gmail
                     )

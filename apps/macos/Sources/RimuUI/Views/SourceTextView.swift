@@ -263,7 +263,7 @@ final class SourceNSTextView: NSTextView {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags: NSEvent.ModifierFlags = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let action: NSTextFinder.Action?
-        switch (event.charactersIgnoringModifiers?.lowercased(), flags) {
+        switch (event.chordCharacters.lowercased(), flags) {
         case ("f", [.command]):
             action = .showFindInterface
         case ("g", [.command]):
