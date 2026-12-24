@@ -325,7 +325,8 @@ public final class AttachmentSession: @unchecked Sendable {
 
     /// A safe single path component for an untrusted file name.
     ///
-    /// Drops NULs and control characters; replaces `/`, `\\` and `:` with `_`;
+    /// Drops NULs, control characters and those that force a direction on the
+    /// text after them (they make "x.exe" read "exe.x"); replaces `/`, `\\` and `:` with `_`;
     /// trims spaces and leading or trailing dots (no hidden files, no `..`);
     /// keeps at most `maxNameBytes` bytes as stored (decomposed UTF-8),
     /// preserving a short extension;
@@ -337,7 +338,7 @@ public final class AttachmentSession: @unchecked Sendable {
         var cleaned: String = String(
             String.UnicodeScalarView(
                 name.unicodeScalars.compactMap { scalar -> Unicode.Scalar? in
-                    if scalar.value < 0x20 || scalar.value == 0x7F {
+                    if scalar.value < 0x20 || scalar.value == 0x7F || Self.forcesDirection(scalar) {
                         return nil
                     }
                     if scalar == "/" || scalar == "\\" || scalar == ":" {
@@ -363,6 +364,15 @@ public final class AttachmentSession: @unchecked Sendable {
         }
         let result: String = stem.trimmingCharacters(in: CharacterSet(charactersIn: ". ")) + suffix
         return result.isEmpty || result == suffix ? "attachment" + suffix : result
+    }
+
+    /// Whether a character forces a direction on the text after it: the
+    /// embeddings, overrides and isolates and what ends them.
+    ///
+    /// - Parameter scalar: The character.
+    /// - Returns: `true` for U+202A to U+202E and U+2066 to U+2069.
+    private static func forcesDirection(_ scalar: Unicode.Scalar) -> Bool {
+        (0x202A...0x202E).contains(scalar.value) || (0x2066...0x2069).contains(scalar.value)
     }
 
     /// A name's length as the file system stores it (decomposed UTF-8).

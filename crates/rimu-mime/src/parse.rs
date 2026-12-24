@@ -7,7 +7,7 @@ use rimu_model::{Address, ParsedAttachment, ParsedMessage};
 
 use crate::charset::{extractor_bytes, part_text};
 use crate::ids::{normalize_message_id, synthetic_message_id};
-use crate::text::{is_html_document, preview_of, truncate_chars};
+use crate::text::{honest_name, is_html_document, preview_of, truncate_chars};
 
 /// Maximum characters of body text kept per message.
 pub const MAX_BODY_CHARS: usize = 100_000;
@@ -185,7 +185,7 @@ fn addresses(list: Option<AddressList<'_>>) -> Vec<Address> {
     let Some(list) = list else { return Vec::new() };
     list.mailboxes()
         .map(|m| Address {
-            name: m.name().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+            name: m.name().and_then(honest_name),
             email: m.address().map(rimu_model::mailbox_as_kept).filter(|s| !s.is_empty()),
         })
         .filter(|a| a.name.is_some() || a.email.is_some())
@@ -221,7 +221,7 @@ fn attachment_of(
         })
         .unwrap_or_else(|| "application/octet-stream".to_string())
         .to_lowercase();
-    let filename = part.attachment_name().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let filename = part.attachment_name().and_then(honest_name);
     let content_id = part.content_id().map(normalize_message_id).filter(|s| !s.is_empty());
     let inline = part.is_inline();
 
@@ -230,7 +230,7 @@ fn attachment_of(
             let subject = nested.subject().unwrap_or_default().to_string();
             let text = budget.nested(&subject, nested.text_bodies());
             Some(ParsedAttachment {
-                filename: filename.or_else(|| Some(format!("{subject}.eml"))),
+                filename: filename.or_else(|| honest_name(&format!("{subject}.eml"))),
                 mime: "message/rfc822".to_string(),
                 size: part.decoded_len() as u64,
                 content_id,
@@ -729,6 +729,22 @@ iVBORw0KGgo=\r\n\
         let total: usize = msg.attachments.iter().filter_map(|a| a.text.as_ref()).map(|t| t.chars().count()).sum();
         assert_eq!(total, MAX_ATTACHMENT_TEXT_CHARS);
         assert!(msg.attachments.last().unwrap().text.is_none());
+    }
+
+    /// A name cannot turn the text after it around to look like another one.
+    #[test]
+    fn names_lose_the_characters_that_reverse_them() {
+        let raw = "From: \"Bank\u{202E}knaB\u{202C}\" <a@x.io>\r\nTo: \u{2066}\u{2069} <b@x.io>\r\n\
+                   Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: application/pdf\r\n\
+                   Content-Disposition: attachment; filename=\"invoice\u{202E}fdp.exe\"\r\n\r\nx\r\n--b\r\n\
+                   Content-Type: message/rfc822\r\n\r\nSubject: a\u{202E}b\r\n\r\nHi\r\n--b--\r\n";
+        let msg = parse_message(raw.as_bytes(), &no_extract).unwrap();
+        assert_eq!(msg.from[0].name.as_deref(), Some("BankknaB"));
+        assert_eq!(msg.to[0].name, None);
+        let names: Vec<_> = msg.attachments.iter().map(|a| a.filename.as_deref()).collect();
+        assert_eq!(names, [Some("invoicefdp.exe"), Some("ab.eml")]);
+        // Marks and joiners belong to the way names are written.
+        assert_eq!(honest_name("علی\u{200C}رضا").as_deref(), Some("علی\u{200C}رضا"));
     }
 
     /// An attached message's text is collected only up to what is left of

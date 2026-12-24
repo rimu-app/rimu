@@ -58,6 +58,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0050_message_header_id_index.sql"),
     include_str!("../migrations/0051_garbled_text.sql"),
     include_str!("../migrations/0052_draft_copies.sql"),
+    include_str!("../migrations/0053_plain_names.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -95,6 +96,46 @@ mod tests {
             .query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'message'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(tables, 1);
+    }
+
+    /// Names stored with characters that reverse the text after them lose
+    /// those, and other names stay.
+    #[test]
+    fn stored_names_lose_the_characters_that_reverse_them() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for script in &MIGRATIONS[..52] {
+            conn.execute_batch(script).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 52).unwrap();
+        conn.execute("INSERT INTO account (id, email) VALUES (1, 'me@example.com')", []).unwrap();
+        conn.execute("INSERT INTO thread (id, account_id) VALUES (1, 1)", []).unwrap();
+        let rows = [
+            ("Bank\u{202E}knaB\u{202C}", Some("BankknaB")),
+            ("\u{2066}\u{2069}", None),
+            ("علی\u{200C}رضا ⁅x⁆", Some("علی\u{200C}رضا ⁅x⁆")),
+        ];
+        for (id, (name, _)) in (1i64..).zip(rows) {
+            conn.execute(
+                "INSERT INTO message (id, account_id, content_hash, message_id, thread_id, from_name, size)
+                 VALUES (?1, 1, ?2, ?3, 1, ?4, 1)",
+                rusqlite::params![id, vec![id as u8], format!("{id}@x"), name],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO attachment (message_id, ord, filename, mime, size) VALUES (?1, 0, ?2, 'text/plain', 1)",
+                rusqlite::params![id, name],
+            )
+            .unwrap();
+        }
+        migrate(&mut conn).unwrap();
+        for (id, (_, expected)) in (1i64..).zip(rows) {
+            for sql in
+                ["SELECT from_name FROM message WHERE id = ?1", "SELECT filename FROM attachment WHERE message_id = ?1"]
+            {
+                let stored: Option<String> = conn.query_row(sql, [id], |row| row.get(0)).unwrap();
+                assert_eq!(stored.as_deref(), expected);
+            }
+        }
     }
 
     /// The migration that adds the table `garbled_text` lists the messages

@@ -1946,6 +1946,15 @@ byte, a link with nothing to remove is returned unchanged, and redirect
 wrappers are never unwrapped. The parameter names are in code, not in the
 downloadable list, so a list update cannot change where links go.
 
+## Names in mail
+
+A sender's and an attachment's name lose the characters that force a
+direction on the text after them (U+202A to U+202E, U+2066 to U+2069) and
+control characters when a message is parsed (`honest_name` in `rimu-mime`),
+since with them a name can read as another one. Migration 0053 did the same
+to names stored before. Direction marks and joiners stay: Arabic, Hebrew and
+Persian names are written with them. Message files are never changed.
+
 ## Sender logos
 
 A sender at a company domain is shown with that company's logo; people get

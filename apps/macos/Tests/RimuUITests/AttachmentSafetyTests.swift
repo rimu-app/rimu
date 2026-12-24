@@ -378,4 +378,10 @@ final class AttachmentSafetyTests: XCTestCase {
         XCTAssertTrue(SystemQuarantine().canHoldAttributes(file))
         XCTAssertEqual(listxattr(file.path, nil, 0, XATTR_NOFOLLOW), before)
     }
+
+    /// Characters that reverse the text after them do not reach the saved name.
+    func testANameCannotBeReversed() {
+        XCTAssertEqual(AttachmentSession.sanitizedName("invoice\u{202E}fdp.exe"), "invoicefdp.exe")
+        XCTAssertEqual(AttachmentSession.sanitizedName("\u{2066}a\u{2069}.txt"), "a.txt")
+    }
 }

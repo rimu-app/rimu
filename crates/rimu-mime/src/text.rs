@@ -38,6 +38,24 @@ fn is_joiner(ch: char) -> bool {
     matches!(ch, '\u{200C}'..='\u{200F}')
 }
 
+/// A person's or file's name without the characters that make it look like
+/// another name.
+///
+/// Input: the decoded name. Control characters and the characters that
+/// force a direction on the text after them (embeddings, overrides and
+/// isolates) are dropped: with them `invoice<RLO>fdp.exe` reads
+/// "invoiceexe.pdf". The marks and joiners that words in Arabic, Hebrew,
+/// Persian and emoji are written with stay. Returns the trimmed name, or
+/// `None` when nothing is left.
+pub(crate) fn honest_name(name: &str) -> Option<String> {
+    let kept: String = name
+        .chars()
+        .filter(|ch| !ch.is_control() && !matches!(ch, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+        .collect();
+    let trimmed = kept.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
 /// How an HTML document starts, in lower case.
 const HTML_OPENINGS: [&str; 2] = ["<!doctype html", "<html"];
 
