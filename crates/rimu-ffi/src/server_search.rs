@@ -13,12 +13,12 @@ pub enum ServersSource {
     MicrosoftHosted,
     /// The configuration the domain itself publishes.
     MailDomain,
+    /// The domain's SRV records.
+    ServiceRecords,
     /// Mozilla's provider database, under the domain.
     ProviderDatabase,
     /// Mozilla's provider database, under the domain of the mail exchange.
     MailExchange,
-    /// The domain's SRV records.
-    ServiceRecords,
     /// Nothing was found: `imap.<domain>` and `smtp.<domain>`, which may not exist.
     Guess,
 }
@@ -31,9 +31,9 @@ impl From<rimu_sync::ServersSource> for ServersSource {
             rimu_sync::ServersSource::GoogleHosted => ServersSource::GoogleHosted,
             rimu_sync::ServersSource::MicrosoftHosted => ServersSource::MicrosoftHosted,
             rimu_sync::ServersSource::MailDomain => ServersSource::MailDomain,
+            rimu_sync::ServersSource::ServiceRecords => ServersSource::ServiceRecords,
             rimu_sync::ServersSource::ProviderDatabase => ServersSource::ProviderDatabase,
             rimu_sync::ServersSource::MailExchange => ServersSource::MailExchange,
-            rimu_sync::ServersSource::ServiceRecords => ServersSource::ServiceRecords,
             rimu_sync::ServersSource::Guess => ServersSource::Guess,
         }
     }
@@ -83,10 +83,10 @@ impl Rimu {
     /// Find the servers for an e-mail address, to fill in the account form.
     ///
     /// Input: the address, also one still being typed. Known providers are
-    /// answered at once. For any other domain the lookups run at the same
-    /// time and take at most five seconds: Google or Microsoft hosting, the
-    /// configuration the domain publishes, Mozilla's provider database, SRV
-    /// records. Returns the best answer, or the guess of
+    /// answered at once. For any other domain the lookups take at most five
+    /// seconds: Google or Microsoft hosting, the configuration the domain
+    /// publishes and its SRV records, and only when these give nothing
+    /// Mozilla's provider database. Returns the best answer, or the guess of
     /// [`crate::guess_servers`] when there is none; it never fails.
     ///
     /// Only the domain is sent, never the address. The call does not block

@@ -88,9 +88,12 @@ impl Drop for WantedGuard {
 
 /// The places a domain itself may publish its configuration at, best first.
 ///
-/// Input: the domain. Returns the URLs.
-pub(crate) fn own_files(domain: &str) -> [String; 2] {
+/// Input: the domain. Returns the URLs: the one the current draft
+/// (draft-ietf-mailmaint-autoconfig-07, 1.1) requires, then the two it calls
+/// deprecated but deployed.
+pub(crate) fn own_files(domain: &str) -> [String; 3] {
     [
+        format!("https://autoconfig.{domain}/.well-known/client-autoconfig.xml"),
         format!("https://autoconfig.{domain}/mail/config-v1.1.xml"),
         format!("https://{domain}/.well-known/autoconfig/mail/config-v1.1.xml"),
     ]

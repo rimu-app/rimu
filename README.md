@@ -231,9 +231,10 @@ switch off stops all lookups. Details in
 `rimu account servers` and the core's `find_servers` look for an address's
 servers in what its provider publishes. A provider Rimu knows needs no
 lookup. For any other domain, DNS questions go to your nameservers, and HTTPS
-requests to the domain itself, to `autoconfig.<domain>` and to Mozilla's
-provider database (`autoconfig.thunderbird.net`). They name the domain, or
-that of its mail server, never the address or the part before the `@`.
+requests to the domain itself and to `autoconfig.<domain>`. Only when these
+give no usable servers within 3 seconds is Mozilla's provider database
+(`autoconfig.thunderbird.net`) asked. The requests name the domain, or that
+of its mail server, never the address or the part before the `@`.
 Details in [architecture](docs/architecture.md#finding-the-servers).
 
 ## Search by meaning and privacy

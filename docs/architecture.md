@@ -891,21 +891,26 @@ new account's address. The first good answer in this order is taken:
 1. the providers Rimu knows (`PROVIDERS` in `setup.rs`), without a lookup;
 2. Gmail's or Outlook's servers when the domain's MX records are Google's or
    Microsoft's;
-3. the domain's own configuration file,
-   `https://autoconfig.<domain>/mail/config-v1.1.xml`, then
+3. the domain's own configuration file, at the address the current draft
+   (draft-ietf-mailmaint-autoconfig) requires,
+   `https://autoconfig.<domain>/.well-known/client-autoconfig.xml`, then at
+   the two older ones, `https://autoconfig.<domain>/mail/config-v1.1.xml` and
    `https://<domain>/.well-known/autoconfig/mail/config-v1.1.xml`;
-4. Mozilla's provider database,
+4. the domain's SRV records (RFC 6186, RFC 8314): `_imaps._tcp` before
+   `_imap._tcp`, `_submissions._tcp` before `_submission._tcp`;
+5. Mozilla's provider database,
    `https://autoconfig.thunderbird.net/v1.1/<domain>`, and if the domain is
    not listed, the same for its best mail exchange: the host name without its
    first label, then its organisational domain;
-5. SRV records (RFC 6186, RFC 8314): `_imaps._tcp` before `_imap._tcp`,
-   `_submissions._tcp` before `_submission._tcp`;
 6. the guess, `imap.<domain>` and `smtp.<domain>`.
 
-- All lookups run at the same time under one limit of 5 seconds. An answer is
-  returned once every better source has answered; when the time is up, the
-  best that came. No failure is an error. A search nobody waits for any more
-  makes no further request.
+- What the domain says itself (2 to 4) is looked up at the same time, for at
+  most 3 seconds (`OWN_LIMIT`). An answer is taken once every better one of
+  these sources has answered; when their time is up, the best that came.
+- The database is asked only after that, when none of them gave usable
+  servers or answered in time, with what is left of 5 seconds for everything
+  (`LIMIT`). No failure is an error. A search nobody waits for any more makes
+  no further request.
 - It is a proposal: it fills the form and signs in nowhere. DNS answers are
   not signed, and a provider's file may name any host, so the result says
   where it came from (`ServersSource`) and whether a server is neither the
@@ -918,8 +923,9 @@ new account's address. The first good answer in this order is taken:
   the domain or its mail exchange's, never the address or its local part: the
   optional `emailaddress` parameter is not sent, and `%EMAILADDRESS%`,
   `%EMAILLOCALPART%` and `%EMAILDOMAIN%` in user names are filled in here.
-  Because the lookups run together, Mozilla sees the domain even when it has
-  a file of its own.
+  Mozilla sees a domain, and that of its mail exchange, only when the
+  domain's own sources gave no usable servers in their 3 seconds. A domain
+  whose own site is down or too slow counts as one that publishes nothing.
 - The files are read with `quick-xml` (`discovery/config_file.rs`), which
   expands nothing; a document type, an entity XML does not define, and
   anything too deep, too long or incomplete refuses the file. The first IMAP
