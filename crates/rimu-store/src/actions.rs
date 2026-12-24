@@ -58,6 +58,9 @@ pub enum ActionKind {
     /// Take a label off the message (Gmail): the copy acted on is the one in
     /// the label's mailbox, and only that copy goes.
     RemoveLabel,
+    /// Delete the copy for good (Trash and Spam only). Always part of a
+    /// batch (see `deletions.rs`) and never reversible once sent.
+    Delete,
 }
 
 /// One queued action.
@@ -380,8 +383,8 @@ impl Store {
                 ActionKind::Move { dest } | ActionKind::AddLabel { label: dest } => {
                     begin_generation(tx, dest, uidvalidity, false)?.then_some(uid)
                 }
-                // Neither copies a message, so neither has a destination UID.
-                ActionKind::SetFlags { .. } | ActionKind::RemoveLabel => None,
+                // None of these copies a message, so none has a destination UID.
+                ActionKind::SetFlags { .. } | ActionKind::RemoveLabel | ActionKind::Delete => None,
             };
             complete(tx, &action, prev_flags, new_uid)?;
             Ok(new_uid)
@@ -413,7 +416,7 @@ impl Store {
                 return Ok(ToSend::NotQueued);
             };
             let target = match action.kind {
-                ActionKind::SetFlags { .. } => ActionTarget {
+                ActionKind::SetFlags { .. } | ActionKind::Delete => ActionTarget {
                     mailbox: action.mailbox,
                     mailbox_name: own_name,
                     uid: action.uid,
@@ -504,6 +507,8 @@ impl Store {
                     None => None,
                 }
             }
+            // The server does not have the message any more.
+            ActionKind::Delete => None,
         };
         if reversed.is_some() {
             self.write(|tx| Ok(tx.execute("DELETE FROM action WHERE id = ?1 AND state = 'done'", [id.0])?))?;
@@ -571,7 +576,7 @@ impl Store {
 /// error if a statement fails.
 fn complete(tx: &Transaction<'_>, action: &Action, prev_flags: u32, new_uid: Option<u32>) -> Result<()> {
     match action.kind {
-        ActionKind::SetFlags { .. } | ActionKind::RemoveLabel => {}
+        ActionKind::SetFlags { .. } | ActionKind::RemoveLabel | ActionKind::Delete => {}
         ActionKind::Move { dest } | ActionKind::AddLabel { label: dest } => {
             tx.execute(
                 "DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2",
@@ -588,7 +593,21 @@ fn complete(tx: &Transaction<'_>, action: &Action, prev_flags: u32, new_uid: Opt
         "UPDATE action SET state = 'done', new_uid = ?2, done_at = unixepoch() WHERE id = ?1",
         params![action.id.0, new_uid],
     )?;
-    tx.execute("DELETE FROM action WHERE state = 'done' AND done_at < unixepoch() - ?1", [DONE_RETENTION_SECS])?;
+    forget_old_done(tx)
+}
+
+/// Drop completed actions older than a day.
+///
+/// Input: the transaction. A deletion whose message has no copy left stays
+/// until the purge takes the message, because it is what hides the message
+/// until then. Returns an error if the statement fails.
+pub(crate) fn forget_old_done(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute(
+        "DELETE FROM action WHERE state = 'done' AND done_at < unixepoch() - ?1
+           AND (kind <> 'delete'
+                OR EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = action.message_id))",
+        [DONE_RETENTION_SECS],
+    )?;
     Ok(())
 }
 
@@ -713,7 +732,7 @@ fn revert(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<()> 
                 params![label.0, -action.id.0],
             )?;
         }
-        ActionKind::RemoveLabel => {
+        ActionKind::RemoveLabel | ActionKind::Delete => {
             insert_copy(tx, action.mailbox, i64::from(action.uid), action.doc_id, prev_flags)?;
         }
     }
@@ -733,6 +752,7 @@ fn action_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Action>> {
         ("move", Some(dest)) => ActionKind::Move { dest: MailboxId(dest) },
         ("add_label", Some(label)) => ActionKind::AddLabel { label: MailboxId(label) },
         ("remove_label", _) => ActionKind::RemoveLabel,
+        ("delete", _) => ActionKind::Delete,
         // Kind names are text in the database, an open domain: anything else is corruption.
         (other, _) => return Ok(Err(StoreError::Corrupt(format!("action kind {other:?}")))),
     };

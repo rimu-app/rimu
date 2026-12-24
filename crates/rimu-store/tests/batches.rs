@@ -98,7 +98,8 @@ fn every_unread_message_of_a_mailbox_is_marked_read_at_once_and_mail_that_comes_
     let due = f.due();
     assert_eq!(due.iter().map(|a| (a.uid, a.batch)).collect::<Vec<_>>(), vec![(1, Some(batch)), (2, Some(batch))]);
     assert!(due.iter().all(|a| a.kind == ActionKind::SetFlags { add: Flags::SEEN, remove: Flags::default() }));
-    let status = BatchStatus { kind: BatchKind::MarkRead, total: 2, waiting: 2, refused: 0, last_error: None };
+    let status =
+        BatchStatus { kind: BatchKind::MarkRead, total: 2, waiting: 2, unsent: 2, refused: 0, last_error: None };
     assert_eq!(f.store.batch_status(batch).unwrap(), Some(status));
 
     let undone = f.store.undo_batch(batch, 1_001).unwrap();

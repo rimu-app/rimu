@@ -24,7 +24,8 @@ files for everything else.
   `purge_orphans`.
 - User actions wait in `action` until the server has them. Actions on many
   messages (`batches.rs`, "mark all as read") are queued, sent and undone as
-  one batch.
+  one batch. So is deleting for good (`deletions.rs`), which takes the exact
+  copies the user confirmed and only from Trash and Spam.
 - Writes go through one connection; reads use pooled read-only connections
   (WAL), so lists stay responsive while sync writes.
 - Migrations are numbered files in `migrations/`, applied by

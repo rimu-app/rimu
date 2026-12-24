@@ -209,6 +209,8 @@ impl Store {
                 "DELETE FROM mailbox_message WHERE mailbox_id IN (SELECT id FROM mailbox WHERE account_id = ?1)",
                 params![account.0],
             )?;
+            // A waiting deletion would keep its message from the next step.
+            tx.execute("DELETE FROM action WHERE account_id = ?1", params![account.0])?;
             // Deleting the messages here (rather than letting the cascade
             // take them) is what reports the ids and the files.
             let messages = delete_orphans(tx, account)?;

@@ -122,6 +122,12 @@ pub struct FakeMailbox {
     /// When set, the connection drops instead of carrying out a flag change
     /// (`UID STORE` of `FLAGS`) here once this many have been answered.
     pub drop_after_stores: Option<usize>,
+    /// When set, `UID EXPUNGE` in this mailbox is answered NO and removes
+    /// nothing.
+    pub refuse_expunge: bool,
+    /// When set, `UID EXPUNGE` in this mailbox is carried out, then the
+    /// connection drops before the answer.
+    pub drop_after_expunge: bool,
 }
 
 /// When the fake server refuses an APPEND.
@@ -517,8 +523,15 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let set = rest[12..].trim().to_string();
             let mut state = mailboxes.lock().unwrap();
             let mailbox = state.get_mut(selected.as_ref().unwrap()).unwrap();
-            mailbox.messages.retain(|uid, m| !(in_set(&set, *uid) && m.flags.contains("\\Deleted")));
-            "OK EXPUNGE done".to_string()
+            if mailbox.refuse_expunge {
+                "NO [NOPERM] messages cannot be expunged".to_string()
+            } else {
+                mailbox.messages.retain(|uid, m| !(in_set(&set, *uid) && m.flags.contains("\\Deleted")));
+                if mailbox.drop_after_expunge {
+                    return;
+                }
+                "OK EXPUNGE done".to_string()
+            }
         } else if upper.starts_with("STATUS ") {
             let name = rest[7..].split('"').nth(1).unwrap_or("").to_string();
             match mailboxes.lock().unwrap().get(&name) {

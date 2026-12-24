@@ -210,6 +210,39 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   (`action_batch.refused`, `last_error`). Undoing a batch takes back what was
   not sent and queues the opposite, as a batch of its own, for the rest, for
   a day. A batch without actions left is forgotten after a day.
+- Deleting for good (`deletions.rs` in the store and in `rimu-sync`; action
+  and batch kind `delete`) works only on copies in a mailbox whose role is
+  Trash or Junk; the store refuses any other (`StoreError::NotDeletable`)
+  and the flush checks the role again. It cannot be undone once sent, so it
+  goes in two steps: `deletion_plan` returns the exact copies (mailbox,
+  UIDVALIDITY, UIDs) with their number and size for the question, and
+  `enqueue_deletion` takes that plan back. Mail that arrived in between is not
+  in it, and a mailbox renumbered in between is passed over. A message with a
+  placeholder copy, and a Gmail message with an unconfirmed move or label, is
+  left out and counted.
+  The copies leave the lists at once. The message, its file, index entries
+  and so on stay until the server has deleted it: `delete_orphans` keeps a
+  message with a pending deletion, and the purge at the end of the next sync
+  pass takes it afterwards when it has no other copy, as for mail deleted
+  elsewhere. Until then `being_deleted` hides it from conversations, search
+  and the system's search.
+  On the server, for each group: `UID SEARCH` tells which of the messages are
+  still there (one that is gone counts as deleted, so a deletion whose answer
+  was lost is simply repeated), the group is claimed, then `UID STORE
+  +FLAGS.SILENT (\Deleted)` and `UID EXPUNGE` name only its UIDs. If the
+  server refuses the expunge the marks are taken off and the messages come
+  back with the reason. Without UIDPLUS a plain EXPUNGE is never sent, because
+  it would also remove what other clients marked: the messages stay marked, as
+  after a move there. They are gone in Rimu, and the server frees them when
+  some client expunges the mailbox.
+  On Gmail a message is one thing with labels, so before deleting, the server
+  is asked about every other mailbox the message was last seen in (`EXAMINE`,
+  `UID SEARCH`): one still there is refused and kept, and one the server
+  cannot answer for waits like any temporary refusal. A label another client
+  adds right between that question and the EXPUNGE cannot be seen. Google's
+  public documentation does not say in so many words that expunging in
+  `[Gmail]/Trash` or `[Gmail]/Spam` deletes for good. Descriptions by others
+  say that it does; the tests here run against a fake server only.
 - `snooze` (migration 0031): the conversations snoozed on this device and
   those back from a snooze; see "Snooze".
 - `outbox`: mail waiting to be sent, with its undo-send delay or a time the
@@ -3299,7 +3332,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
 - Every row names the mailbox to act on, so actions work from unified
   mailboxes and from search. Whole-conversation actions return several action
   ids that are undone together. Actions on a whole mailbox (`batches.rs`)
-  return one batch id, for undo and for progress.
+  return one batch id, for undo and for progress. Deleting for good
+  (`deletions.rs`) first returns a plan with the number and size for the
+  question, and deletes only what that plan names.
 - Message bodies cross the bridge as complete, sanitized HTML documents;
   inline images and attachments are fetched by id on demand. An inline image
   is the part whose `Content-ID` is the referenced id (exactly, else

@@ -6,7 +6,7 @@ use async_imap::Session;
 use rimu_core::Core;
 use rimu_store::{AccountId, Action, ActionKind, Fenced, Flags, MailboxId, PassFence, StoreError, Superseded, ToSend};
 
-use crate::batches::{send_together, works, Work};
+use crate::batches::{works, Flush, Work};
 use crate::commands;
 use crate::connect::ImapStream;
 use crate::error::{Result, SyncError};
@@ -158,7 +158,8 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
             Work::One(action) => action,
             Work::Together(mut actions) => {
                 actions.retain(|action| !waiting.contains(&action.doc_id));
-                send_together(core, fence, &actions, session, &mut selected, now, &mut waiting, &mut report).await?;
+                let mut flush = Flush { core, fence, now, waiting: &mut waiting, report: &mut report };
+                flush.send_together(&actions, session, &mut selected, server).await?;
                 continue;
             }
         };
@@ -238,6 +239,7 @@ pub(crate) fn under_fence<T>(
             | StoreError::Io { .. }
             | StoreError::SchemaTooNew { .. }
             | StoreError::MovePending
+            | StoreError::NotDeletable
             | StoreError::Corrupt(_)),
         ) => Err(e.into()),
     }
@@ -245,13 +247,13 @@ pub(crate) fn under_fence<T>(
 
 /// What the server can do, as far as sending actions cares.
 #[derive(Debug, Clone, Copy)]
-struct Server {
+pub(crate) struct Server {
     /// Has `MOVE` (RFC 6851).
-    can_move: bool,
+    pub(crate) can_move: bool,
     /// Has `UIDPLUS` (RFC 4315): `UID EXPUNGE` and `COPYUID`.
-    has_uidplus: bool,
+    pub(crate) has_uidplus: bool,
     /// Is Gmail (`X-GM-EXT-1`), where mailboxes are labels.
-    is_gmail: bool,
+    pub(crate) is_gmail: bool,
 }
 
 /// Send one action.
@@ -365,6 +367,8 @@ async fn send<S: ImapStream>(
             let label_name = quote(&other_name(&target)?);
             copy_command(session, format!("UID COPY {uid} {label_name}")).await
         }
+        // Always queued in a batch, whose own checks come before the command.
+        ActionKind::Delete => Ok(Sent::Held("a deletion is sent only as part of a batch")),
         ActionKind::RemoveLabel => {
             // Taking the label off removes the message from the label's
             // mailbox and leaves its other labels (and All Mail) alone.

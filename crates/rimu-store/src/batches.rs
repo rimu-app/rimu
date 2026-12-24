@@ -19,11 +19,11 @@
 
 use rusqlite::{params, OptionalExtension, Transaction};
 
-use crate::actions::{ActionId, DONE_RETENTION_SECS, REFUSED_PATIENCE_SECS, REFUSED_PAUSE_SECS};
+use crate::actions::{forget_old_done, ActionId, DONE_RETENTION_SECS, REFUSED_PATIENCE_SECS, REFUSED_PAUSE_SECS};
 use crate::conversations::Scope;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
-use crate::types::{Flags, MailboxId};
+use crate::types::{Flags, MailboxId, MailboxRole};
 
 /// Row id of a batch of queued actions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -36,17 +36,20 @@ pub enum BatchKind {
     MarkRead,
     /// Mark them unread: what undoing a sent [`BatchKind::MarkRead`] queues.
     MarkUnread,
+    /// Delete them for good, from Trash or Spam (see `deletions.rs`).
+    Delete,
 }
 
 impl BatchKind {
     /// Every kind.
-    pub const ALL: [BatchKind; 2] = [BatchKind::MarkRead, BatchKind::MarkUnread];
+    pub const ALL: [BatchKind; 3] = [BatchKind::MarkRead, BatchKind::MarkUnread, BatchKind::Delete];
 
     /// The name stored in the database.
     fn as_str(self) -> &'static str {
         match self {
             BatchKind::MarkRead => "mark_read",
             BatchKind::MarkUnread => "mark_unread",
+            BatchKind::Delete => "delete",
         }
     }
 
@@ -69,7 +72,8 @@ pub struct QueuedBatch {
     /// Messages it changes.
     pub messages: u32,
     /// Messages left out because the server has not confirmed a move or
-    /// label of them yet, so there is no copy of them to act on.
+    /// label of them yet, so there is no copy of them to act on; for a
+    /// deletion, copies that changed since the user was asked.
     pub skipped: u32,
 }
 
@@ -91,6 +95,8 @@ pub struct BatchStatus {
     pub total: u32,
     /// Copies still to be sent (or whose sending was not confirmed).
     pub waiting: u32,
+    /// Of those, the ones not sent yet, which undo takes back.
+    pub unsent: u32,
     /// Copies the server refused; their local change was rolled back.
     pub refused: u32,
     /// Why the last refused ones were, or what holds the waiting ones up.
@@ -105,6 +111,8 @@ pub struct BatchTarget {
     pub mailbox: MailboxId,
     /// Its name as the server lists it.
     pub mailbox_name: String,
+    /// What the mailbox is used for now, if it has a special role.
+    pub role: Option<MailboxRole>,
     /// The UIDVALIDITY their UIDs belong to; `None` when it is not known.
     pub uidvalidity: Option<u32>,
 }
@@ -172,23 +180,39 @@ impl Store {
     /// or are being sent right now, are undone by queueing the opposite as a
     /// batch of its own, for a day after they were sent. Returns how many
     /// copies are back as they were and for how many it was too late; both
-    /// are zero for a batch that is gone or was undone before.
+    /// are zero for a batch that is gone or was undone before. A deletion
+    /// that was sent, or is being sent, stays.
     pub fn undo_batch(&self, batch: BatchId, now: i64) -> Result<BatchUndo> {
         self.write(|tx| {
             let Some(kind) = kind_of(tx, batch)? else { return Ok(BatchUndo::default()) };
             let unsent = ids_where(tx, "batch_id = ?1 AND state = 'pending' AND claimed = 0", batch)?;
             let sent = ids_where(tx, "batch_id = ?1 AND NOT (state = 'pending' AND claimed = 0)", batch)?;
             revert(tx, kind, &unsent)?;
-            let reversed = match kind {
-                BatchKind::MarkRead => reverse_seen(tx, &sent, false, now)?,
-                BatchKind::MarkUnread => reverse_seen(tx, &sent, true, now)?,
+            let (reversed, too_late) = match kind {
+                BatchKind::MarkRead => {
+                    let reversed = reverse_seen(tx, &sent, false, now)?;
+                    (reversed, sent.len() - reversed)
+                }
+                BatchKind::MarkUnread => {
+                    let reversed = reverse_seen(tx, &sent, true, now)?;
+                    (reversed, sent.len() - reversed)
+                }
+                // The actions of deleted messages go with them at the purge,
+                // so what was deleted is counted from the batch.
+                BatchKind::Delete => {
+                    let gone: i64 =
+                        tx.query_row("SELECT total - refused FROM action_batch WHERE id = ?1", [batch.0], |row| {
+                            row.get(0)
+                        })?;
+                    (0, usize::try_from(gone).unwrap_or(0).saturating_sub(unsent.len()))
+                }
             };
             let undone = unsent.len() + reversed;
             tx.execute(
                 "UPDATE action_batch SET total = max(total - ?2, 0) WHERE id = ?1",
                 params![batch.0, undone as i64],
             )?;
-            Ok(BatchUndo { undone: undone as u32, too_late: (sent.len() - reversed) as u32 })
+            Ok(BatchUndo { undone: undone as u32, too_late: too_late as u32 })
         })
     }
 
@@ -198,19 +222,22 @@ impl Store {
     /// (a day after its last action was sent or dropped).
     pub fn batch_status(&self, batch: BatchId) -> Result<Option<BatchStatus>> {
         self.read(|conn| {
-            let row: Option<(String, u32, u32, u32, Option<String>)> = conn
+            type Row = (String, u32, u32, u32, u32, Option<String>);
+            let row: Option<Row> = conn
                 .query_row(
                     "SELECT b.kind, b.total, b.refused,
                             (SELECT count(*) FROM action a WHERE a.batch_id = b.id AND a.state = 'pending'),
+                            (SELECT count(*) FROM action a
+                             WHERE a.batch_id = b.id AND a.state = 'pending' AND a.claimed = 0),
                             coalesce((SELECT a.last_error FROM action a WHERE a.batch_id = b.id AND a.state = 'pending'
                                         AND a.last_error IS NOT NULL ORDER BY a.id LIMIT 1), b.last_error)
                      FROM action_batch b WHERE b.id = ?1",
                     [batch.0],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
                 )
                 .optional()?;
-            let Some((kind, total, refused, waiting, last_error)) = row else { return Ok(None) };
-            Ok(Some(BatchStatus { kind: BatchKind::parse(&kind)?, total, waiting, refused, last_error }))
+            let Some((kind, total, refused, waiting, unsent, last_error)) = row else { return Ok(None) };
+            Ok(Some(BatchStatus { kind: BatchKind::parse(&kind)?, total, waiting, unsent, refused, last_error }))
         })
     }
 
@@ -222,20 +249,17 @@ impl Store {
     /// with them, or the mailbox's when they have none.
     pub fn batch_to_send(&self, ids: &[ActionId]) -> Result<Option<BatchTarget>> {
         self.read(|conn| {
-            Ok(conn
+            let row: Option<(i64, String, Option<u32>, Option<String>)> = conn
                 .prepare_cached(
-                    "SELECT m.id, m.name, coalesce(a.uidvalidity, m.uidvalidity)
+                    "SELECT m.id, m.name, coalesce(a.uidvalidity, m.uidvalidity), m.role
                      FROM action a JOIN mailbox m ON m.id = a.mailbox_id
                      WHERE a.id IN (SELECT value FROM json_each(?1)) AND a.state = 'pending' LIMIT 1",
                 )?
-                .query_row([list(ids)], |row| {
-                    Ok(BatchTarget {
-                        mailbox: MailboxId(row.get(0)?),
-                        mailbox_name: row.get(1)?,
-                        uidvalidity: row.get(2)?,
-                    })
-                })
-                .optional()?)
+                .query_row([list(ids)], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+                .optional()?;
+            let Some((mailbox, mailbox_name, uidvalidity, role)) = row else { return Ok(None) };
+            let role = role.as_deref().map(MailboxRole::parse).transpose()?;
+            Ok(Some(BatchTarget { mailbox: MailboxId(mailbox), mailbox_name, role, uidvalidity }))
         })
     }
 
@@ -262,7 +286,8 @@ impl Store {
     /// Record that the server carried out queued actions of a batch.
     ///
     /// Input: the actions. They are kept as done for a day, for undo, like
-    /// single ones. Returns how many were still queued.
+    /// single ones; a deletion stays until its message is purged. Returns
+    /// how many were still queued.
     pub fn complete_batch(&self, ids: &[ActionId]) -> Result<usize> {
         self.write(|tx| {
             let done = tx.execute(
@@ -270,7 +295,7 @@ impl Store {
                  WHERE id IN (SELECT value FROM json_each(?1)) AND state = 'pending'",
                 [list(ids)],
             )?;
-            tx.execute("DELETE FROM action WHERE state = 'done' AND done_at < unixepoch() - ?1", [DONE_RETENTION_SECS])?;
+            forget_old_done(tx)?;
             Ok(done)
         })
     }
@@ -351,7 +376,7 @@ impl Store {
 
 /// Action ids as the JSON array the statements here take them in, one
 /// parameter however many there are.
-fn list(ids: &[ActionId]) -> String {
+pub(crate) fn list(ids: &[ActionId]) -> String {
     format!("[{}]", ids.iter().map(|id| id.0.to_string()).collect::<Vec<_>>().join(","))
 }
 
@@ -359,7 +384,7 @@ fn list(ids: &[ActionId]) -> String {
 ///
 /// Inputs: the transaction, what the batch does and the current time.
 /// Returns its id; its actions are inserted next, then [`finish_queueing`].
-fn new_batch(tx: &Transaction<'_>, kind: BatchKind, now: i64) -> Result<BatchId> {
+pub(crate) fn new_batch(tx: &Transaction<'_>, kind: BatchKind, now: i64) -> Result<BatchId> {
     tx.execute(
         "DELETE FROM action_batch WHERE created_at < ?1
            AND NOT EXISTS (SELECT 1 FROM action a WHERE a.batch_id = action_batch.id)",
@@ -373,7 +398,7 @@ fn new_batch(tx: &Transaction<'_>, kind: BatchKind, now: i64) -> Result<BatchId>
 ///
 /// Inputs: the transaction, the batch and the number of messages left out.
 /// Returns what the caller is told.
-fn finish_queueing(tx: &Transaction<'_>, batch: BatchId, skipped: u32) -> Result<QueuedBatch> {
+pub(crate) fn finish_queueing(tx: &Transaction<'_>, batch: BatchId, skipped: u32) -> Result<QueuedBatch> {
     let (copies, messages): (u32, u32) = tx.query_row(
         "SELECT count(*), count(DISTINCT message_id) FROM action WHERE batch_id = ?1",
         [batch.0],
@@ -419,6 +444,15 @@ fn revert(tx: &Transaction<'_>, kind: BatchKind, ids: &[ActionId]) -> Result<()>
     match kind {
         BatchKind::MarkRead => show_seen(tx, ids, false)?,
         BatchKind::MarkUnread => show_seen(tx, ids, true)?,
+        BatchKind::Delete => {
+            tx.execute(
+                "INSERT OR IGNORE INTO mailbox_message (mailbox_id, uid, message_id, flags, date)
+                 SELECT a.mailbox_id, a.uid, a.message_id, a.prev_flags, m.date
+                 FROM action a JOIN message m ON m.id = a.message_id
+                 WHERE a.id IN (SELECT value FROM json_each(?1))",
+                [list(ids)],
+            )?;
+        }
     }
     tx.execute("DELETE FROM action WHERE id IN (SELECT value FROM json_each(?1))", [list(ids)])?;
     Ok(())
@@ -484,7 +518,7 @@ fn reverse_seen(tx: &Transaction<'_>, ids: &[ActionId], seen: bool, now: i64) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::MailboxRole;
+    use crate::deletions::DeletionScope;
 
     /// Every kind is stored under a name that reads back as itself.
     #[test]
@@ -495,9 +529,10 @@ mod tests {
         assert!(BatchKind::parse("something newer").is_err());
     }
 
-    /// A mailbox of 30,000 messages, half of them also elsewhere, is marked
-    /// read and undone by statements over the whole set, and its due actions
-    /// are read without looking through all of them for each.
+    /// A mailbox of 30,000 messages, half of them also in Trash, is marked
+    /// read and undone, and the Trash emptied and undone, by statements over
+    /// the whole set, and the due actions are read without looking through
+    /// all of them for each.
     #[test]
     fn a_large_mailbox_is_one_batch() {
         const MESSAGES: i64 = 30_000;
@@ -505,7 +540,8 @@ mod tests {
         let store = Store::open(dir.path()).unwrap();
         let account = store.add_account("me@example.com", "Me").unwrap();
         let inbox = store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
-        let all = store.upsert_mailbox(account, "All", Some(MailboxRole::All)).unwrap();
+        let trash = store.upsert_mailbox(account, "Trash", Some(MailboxRole::Trash)).unwrap();
+        assert!(store.begin_mailbox_generation(trash, 1, false).unwrap());
         store
             .write(|tx| {
                 tx.execute("INSERT INTO thread (id, account_id) VALUES (1, ?1)", [account.0])?;
@@ -522,7 +558,7 @@ mod tests {
                 tx.execute(
                     "INSERT INTO mailbox_message (mailbox_id, uid, message_id)
                      SELECT ?1, id, id FROM message WHERE id % 2 = 0",
-                    [all.0],
+                    [trash.0],
                 )?;
                 Ok(())
             })
@@ -530,11 +566,16 @@ mod tests {
         let started = std::time::Instant::now();
         let queued = store.enqueue_mark_all_read(Scope::Mailbox(inbox), 0, 0).unwrap();
         assert_eq!(i64::from(queued.messages), MESSAGES);
-        assert_eq!((store.mailbox_counts(inbox).unwrap().1, store.mailbox_counts(all).unwrap().1), (0, 0));
+        assert_eq!((store.mailbox_counts(inbox).unwrap().1, store.mailbox_counts(trash).unwrap().1), (0, 0));
         let due = store.due_actions(account, 0).unwrap();
         assert_eq!(due.len() as i64, MESSAGES);
         assert_eq!(i64::from(store.undo_batch(queued.batch.unwrap(), 0).unwrap().undone), MESSAGES);
-        assert_eq!(i64::from(store.mailbox_counts(all).unwrap().1), MESSAGES / 2);
+        assert_eq!(i64::from(store.mailbox_counts(trash).unwrap().1), MESSAGES / 2);
+        let plan = store.deletion_plan(DeletionScope::Mailboxes(&[trash])).unwrap();
+        assert_eq!((i64::from(plan.messages), plan.bytes as i64), (MESSAGES / 2, MESSAGES / 2 * 10));
+        let deletion = store.enqueue_deletion(&plan.parts, 0, 0).unwrap().batch.unwrap();
+        assert_eq!(store.mailbox_counts(trash).unwrap(), (0, 0));
+        assert_eq!(i64::from(store.undo_batch(deletion, 0).unwrap().undone), MESSAGES / 2);
         // A few seconds here; reading the batch again for every message takes minutes.
         assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());
     }

@@ -10,6 +10,7 @@ mod batches;
 mod commands;
 mod connect;
 mod credential;
+mod deletions;
 mod drafts;
 mod error;
 mod hosting;

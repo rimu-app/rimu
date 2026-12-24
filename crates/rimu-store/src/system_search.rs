@@ -97,14 +97,17 @@ impl Store {
     /// messages were noted.
     pub fn withdraw_hidden_from_system_search(&self) -> Result<usize> {
         self.write(|tx| {
-            // Start from the few mailboxes that hide mail, not from every
-            // message: CROSS JOIN keeps SQLite to this order.
+            // Start from the few mailboxes that hide mail (and the messages
+            // being deleted from them), not from every message: CROSS JOIN keeps SQLite to this order.
             let sql = format!(
                 "SELECT DISTINCT m.id
-                 FROM mailbox b
-                 CROSS JOIN mailbox_message mm ON mm.mailbox_id = b.id
-                 CROSS JOIN message m ON m.id = mm.message_id
-                 WHERE b.role IN ('drafts', 'trash', 'junk') AND m.system_search = 1 AND {hidden}",
+                 FROM (SELECT mm.message_id AS id
+                       FROM mailbox b CROSS JOIN mailbox_message mm ON mm.mailbox_id = b.id
+                       WHERE b.role IN ('drafts', 'trash', 'junk')
+                       UNION ALL
+                       SELECT message_id FROM action WHERE kind = 'delete') c
+                 CROSS JOIN message m ON m.id = c.id
+                 WHERE m.system_search = 1 AND {hidden}",
                 hidden = hidden_from_threads("m")
             );
             let ids: Vec<i64> =

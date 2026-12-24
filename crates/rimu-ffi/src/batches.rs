@@ -1,5 +1,6 @@
 //! Actions on many messages at once across the bridge: mark all as read,
-//! with undo as a whole and progress. Each returns a [`BatchInfo`], whose
+//! with undo as a whole and progress (deleting for good is in
+//! `deletions.rs`). Each returns a [`BatchInfo`], whose
 //! id stands for all of it.
 
 use rimu_core::DEFAULT_UNDO_WINDOW;
@@ -17,7 +18,8 @@ pub struct BatchInfo {
     /// How many messages it changes.
     pub messages: u32,
     /// How many were left out because the server has not confirmed an
-    /// earlier move or label of them yet.
+    /// earlier move or label of them yet; for a deletion, copies that
+    /// changed since the user was asked.
     pub skipped: u32,
 }
 
@@ -49,6 +51,8 @@ pub enum BatchAction {
     MarkRead,
     /// Marks them unread (the undo of one that was sent).
     MarkUnread,
+    /// Deletes them for good.
+    DeleteForGood,
 }
 
 impl From<BatchKind> for BatchAction {
@@ -56,6 +60,7 @@ impl From<BatchKind> for BatchAction {
         match kind {
             BatchKind::MarkRead => Self::MarkRead,
             BatchKind::MarkUnread => Self::MarkUnread,
+            BatchKind::Delete => Self::DeleteForGood,
         }
     }
 }
@@ -70,6 +75,9 @@ pub struct BatchProgress {
     pub total: u32,
     /// Copies not confirmed by the server yet.
     pub waiting: u32,
+    /// Of those, the ones not sent yet. A deletion can be undone only for
+    /// these.
+    pub unsent: u32,
     /// Copies the server refused; they are back as they were.
     pub refused: u32,
     /// Why the last refused ones were, or what holds the waiting ones up.
@@ -82,6 +90,7 @@ impl From<BatchStatus> for BatchProgress {
             action: status.kind.into(),
             total: status.total,
             waiting: status.waiting,
+            unsent: status.unsent,
             refused: status.refused,
             error: status.last_error,
         }
@@ -115,8 +124,9 @@ impl Rimu {
     /// Undo an action on many messages as a whole.
     ///
     /// Input: its id. What was not sent yet is taken back; read marks that
-    /// were sent are changed back on the server too, for a day. Returns how
-    /// many copies are back and for how many it was too late.
+    /// were sent are changed back on the server too, for a day, but a
+    /// deletion that was sent stays. Returns how many copies are back and for
+    /// how many it was too late.
     pub fn undo_batch(&self, batch_id: i64) -> Result<BatchUndoResult> {
         Ok(self.core.undo_batch(BatchId(batch_id))?.into())
     }
@@ -155,7 +165,7 @@ mod tests {
         assert_eq!((info.messages, info.skipped), (3, 0));
         let id = info.id.unwrap();
         let progress =
-            BatchProgress { action: BatchAction::MarkRead, total: 3, waiting: 3, refused: 0, error: None };
+            BatchProgress { action: BatchAction::MarkRead, total: 3, waiting: 3, unsent: 3, refused: 0, error: None };
         assert_eq!(rimu.batch_progress(id).unwrap(), Some(progress));
         assert!(rimu.mailboxes(account.0).unwrap().iter().all(|m| m.unread == 0));
         assert_eq!(rimu.undo_batch(id).unwrap(), BatchUndoResult { undone: 3, too_late: 0 });

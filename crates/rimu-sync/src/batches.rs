@@ -11,12 +11,14 @@ use std::collections::HashSet;
 
 use async_imap::Session;
 use rimu_core::Core;
-use rimu_store::{Action, ActionId, ActionKind, Flags, MailboxId, PassFence};
+use rimu_store::{may_delete_for_good, Action, ActionId, ActionKind, Flags, MailboxId, PassFence};
 
 use crate::actions::{
-    blocking, flag_names, open_to_change, refusal, store, under_fence, FlushReport, Sent, NUMBERING_UNKNOWN, RENUMBERED,
+    blocking, flag_names, open_to_change, refusal, store, under_fence, FlushReport, Sent, Server, NUMBERING_UNKNOWN,
+    RENUMBERED,
 };
 use crate::connect::ImapStream;
+use crate::deletions;
 use crate::error::Result;
 use crate::sync::account_removed;
 use crate::timeout::{self, within};
@@ -55,109 +57,171 @@ pub(crate) fn works(actions: Vec<Action>) -> Vec<Work> {
     works
 }
 
-/// Send the actions of one group and record what the server did.
-///
-/// Inputs: the core, the flush's fence on the account, the actions (see
-/// [`Work::Together`]), the session, the mailbox currently selected
-/// read-write with its UIDVALIDITY (updated here), the current time, the
-/// messages with a change that waits (those of a group refused for now are
-/// added) and the flush's report (added to). An error means the connection
-/// is unusable or the account was removed; the actions stay queued then.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn send_together<S: ImapStream>(
-    core: &Core,
-    fence: &PassFence,
-    actions: &[Action],
-    session: &mut Session<S>,
-    selected: &mut Option<(MailboxId, u32)>,
-    now: i64,
-    waiting: &mut HashSet<u64>,
-    report: &mut FlushReport,
-) -> Result<()> {
-    let Some(first) = actions.first() else { return Ok(()) };
-    let ids: Vec<ActionId> = actions.iter().map(|action| action.id).collect();
-    let started = std::time::Instant::now();
-    let sending = send(core, fence, first.kind, &ids, session, selected);
-    let outcome = within("sending queued actions", timeout::TRANSFER, sending).await;
-    let elapsed = started.elapsed();
-    tracing::debug!(batch = ?first.batch, kind = ?first.kind, actions = ids.len(), ?elapsed, "actions sent");
-    let sent = match outcome {
-        Ok(sent) => sent,
-        Err(e) => {
-            // Superseded or not, the error that ended the flush is the one to report.
-            blocking(|| core.store().fenced(fence, || core.store().retry_batch_later(&ids, &e.to_string())))?;
-            return Err(e);
-        }
-    };
-    match sent {
-        // A batch has no moves, so there is no destination UID to record.
-        Sent::Applied(_) => {
-            let done = under_fence(core, fence, || core.store().complete_batch(&ids).map(Some))?;
-            report.applied += done.unwrap_or(0);
-        }
-        Sent::Rejected(reason) => {
-            tracing::warn!(batch = ?first.batch, reason, "server refused actions; rolling them back");
-            let dropped = under_fence(core, fence, || core.store().reject_batch(&ids, &reason).map(Some))?;
-            report.rejected += dropped.unwrap_or(0);
-        }
-        Sent::Postponed(reason) => {
-            let waits = under_fence(core, fence, || core.store().postpone_batch(&ids, &reason, now).map(Some))?;
-            if waits == Some(false) {
-                tracing::warn!(batch = ?first.batch, reason, "server kept refusing actions; rolling them back");
-                let dropped = under_fence(core, fence, || core.store().reject_batch(&ids, &reason).map(Some))?;
-                report.rejected += dropped.unwrap_or(0);
-            } else {
-                waiting.extend(actions.iter().map(|action| action.doc_id));
-                tracing::info!(batch = ?first.batch, reason, "server refused actions for now");
+/// What a flush carries from one group of actions to the next.
+pub(crate) struct Flush<'a> {
+    /// The core.
+    pub(crate) core: &'a Core,
+    /// The flush's fence on the account.
+    pub(crate) fence: &'a PassFence,
+    /// The current time in Unix seconds.
+    pub(crate) now: i64,
+    /// The messages with a change that waits; later changes to them wait too.
+    pub(crate) waiting: &'a mut HashSet<u64>,
+    /// What was applied and rejected so far.
+    pub(crate) report: &'a mut FlushReport,
+}
+
+/// What became of some actions of a group. A group is one outcome, except
+/// for deletions on Gmail, where some may be refused before the rest is sent.
+pub(crate) type Outcome = (Vec<ActionId>, Sent);
+
+impl Flush<'_> {
+    /// Send the actions of one group and record what the server did.
+    ///
+    /// Inputs: the actions (see [`Work::Together`]), the session, the
+    /// mailbox currently selected read-write with its UIDVALIDITY (updated
+    /// here) and what the server can do. An error means the connection is
+    /// unusable or the account was removed; the actions stay queued then.
+    pub(crate) async fn send_together<S: ImapStream>(
+        &mut self,
+        actions: &[Action],
+        session: &mut Session<S>,
+        selected: &mut Option<(MailboxId, u32)>,
+        server: Server,
+    ) -> Result<()> {
+        let Some(first) = actions.first() else { return Ok(()) };
+        let started = std::time::Instant::now();
+        let sending = send(self.core, self.fence, first.kind, actions, session, selected, server);
+        let outcome = within("sending queued actions", timeout::TRANSFER, sending).await;
+        let elapsed = started.elapsed();
+        tracing::debug!(batch = ?first.batch, kind = ?first.kind, actions = actions.len(), ?elapsed, "actions sent");
+        match outcome {
+            Ok(outcomes) => {
+                for (ids, sent) in outcomes {
+                    self.record(actions, &ids, sent)?;
+                }
+                Ok(())
+            }
+            Err(e) => {
+                let (ids, store) = (ids_of(actions), self.core.store());
+                // Superseded or not, the error that ended the flush is the one to report.
+                blocking(|| store.fenced(self.fence, || store.retry_batch_later(&ids, &e.to_string())))?;
+                Err(e)
             }
         }
-        Sent::Held(reason) => tracing::info!(batch = ?first.batch, reason, "actions not sent yet"),
-        Sent::Gone => tracing::debug!(batch = ?first.batch, "actions no longer queued; not sent"),
     }
-    Ok(())
+
+    /// Record what the server did with some actions of a group.
+    ///
+    /// Inputs: the group, the actions the outcome is for and the outcome.
+    /// Returns an error when the account was removed or the store failed.
+    fn record(&mut self, group: &[Action], ids: &[ActionId], sent: Sent) -> Result<()> {
+        let (core, fence, batch) = (self.core, self.fence, group.first().and_then(|action| action.batch));
+        match sent {
+            // A batch has no moves, so there is no destination UID to record.
+            Sent::Applied(_) => {
+                let done = under_fence(core, fence, || core.store().complete_batch(ids).map(Some))?;
+                self.report.applied += done.unwrap_or(0);
+            }
+            Sent::Rejected(reason) => {
+                tracing::warn!(?batch, reason, "server refused actions; rolling them back");
+                let dropped = under_fence(core, fence, || core.store().reject_batch(ids, &reason).map(Some))?;
+                self.report.rejected += dropped.unwrap_or(0);
+            }
+            Sent::Postponed(reason) => {
+                let now = self.now;
+                let waits = under_fence(core, fence, || core.store().postpone_batch(ids, &reason, now).map(Some))?;
+                if waits == Some(false) {
+                    return self.record(group, ids, Sent::Rejected(reason));
+                }
+                tracing::info!(?batch, reason, "server refused actions for now");
+                self.waiting.extend(group.iter().filter(|a| ids.contains(&a.id)).map(|a| a.doc_id));
+            }
+            Sent::Held(reason) => tracing::info!(?batch, reason, "actions not sent yet"),
+            Sent::Gone => tracing::debug!(?batch, "actions no longer queued; not sent"),
+        }
+        Ok(())
+    }
+}
+
+/// The ids of actions, in their order.
+fn ids_of(actions: &[Action]) -> Vec<ActionId> {
+    actions.iter().map(|action| action.id).collect()
 }
 
 /// Send the commands for the actions of one group.
 ///
-/// Inputs: as [`send_together`], with the actions' kind and ids. The same
-/// checks as for a single action come first (`actions::send`): the actions
-/// are still queued, the account is the fence's still, and the UIDVALIDITY
-/// the server reports is the one their UIDs belong to. Then they are claimed
-/// ([`rimu_store::Store::claim_batch`]), and only those still queued at that
-/// moment are named in a command. Returns the outcome for the group.
+/// Inputs: the core, the flush's fence on the account, the actions with the
+/// kind they share, the session, the mailbox currently selected read-write
+/// (updated here) and what the server can do. The same checks as for a
+/// single action come first (`actions::send`): the actions are still queued,
+/// the account is the fence's still, and the UIDVALIDITY the server reports
+/// is the one their UIDs belong to; a deletion has more (`deletions.rs`).
+/// Then they are claimed ([`rimu_store::Store::claim_batch`]), and only
+/// those still queued at that moment are named in a command. Returns the
+/// outcomes.
 async fn send<S: ImapStream>(
     core: &Core,
     fence: &PassFence,
     kind: ActionKind,
-    ids: &[ActionId],
+    actions: &[Action],
     session: &mut Session<S>,
     selected: &mut Option<(MailboxId, u32)>,
-) -> Result<Sent> {
-    let Some(target) = blocking(|| core.store().batch_to_send(ids))? else { return Ok(Sent::Gone) };
+    server: Server,
+) -> Result<Vec<Outcome>> {
+    let mut ids = ids_of(actions);
+    let mut outcomes = Vec::new();
+    let Some(target) = blocking(|| core.store().batch_to_send(&ids))? else { return Ok(vec![(ids, Sent::Gone)]) };
+    if kind == ActionKind::Delete {
+        if !may_delete_for_good(target.role) {
+            return Ok(vec![(ids, Sent::Rejected(rimu_store::StoreError::NotDeletable.to_string()))]);
+        }
+        if server.is_gmail {
+            ids = deletions::sort_out_elsewhere(core, ids, session, selected, &mut outcomes).await?;
+        }
+        if ids.is_empty() {
+            return Ok(outcomes);
+        }
+    }
     let server_validity = match open_to_change(session, selected, target.mailbox, &target.mailbox_name).await? {
         Ok(validity) => validity,
-        Err(refused) => return Ok(refused),
+        Err(refused) => {
+            outcomes.push((ids, refused));
+            return Ok(outcomes);
+        }
     };
     if core.store().fence_broken(fence).is_some() {
         return Err(account_removed());
     }
-    match target.uidvalidity {
-        Some(downloaded_under) if downloaded_under != server_validity => return Ok(Sent::Rejected(RENUMBERED.into())),
-        Some(_) => {}
-        None => return Ok(Sent::Held(NUMBERING_UNKNOWN)),
+    let numbering = match target.uidvalidity {
+        Some(downloaded_under) if downloaded_under != server_validity => Some(Sent::Rejected(RENUMBERED.into())),
+        Some(_) => None,
+        None => Some(Sent::Held(NUMBERING_UNKNOWN)),
+    };
+    if let Some(refused) = numbering {
+        outcomes.push((ids, refused));
+        return Ok(outcomes);
     }
-    let claimed = under_fence(core, fence, || core.store().claim_batch(ids).map(Some))?.unwrap_or_default();
-    let uids: Vec<u32> = claimed.into_iter().map(|(_, uid)| uid).collect();
-    if uids.is_empty() {
-        return Ok(Sent::Gone);
-    }
-    match kind {
-        ActionKind::SetFlags { add, remove } => set_flags(session, &uids, add, remove).await,
+    let claim = || -> Result<Vec<u32>> {
+        let claimed = under_fence(core, fence, || core.store().claim_batch(&ids).map(Some))?.unwrap_or_default();
+        Ok(claimed.into_iter().map(|(_, uid)| uid).collect())
+    };
+    let sent = match kind {
+        ActionKind::SetFlags { add, remove } => match claim()? {
+            uids if uids.is_empty() => Sent::Gone,
+            uids => set_flags(session, &uids, add, remove).await?,
+        },
+        ActionKind::Delete => {
+            let uids: Vec<u32> = actions.iter().filter(|a| ids.contains(&a.id)).map(|a| a.uid).collect();
+            deletions::delete(session, &uids, server.has_uidplus, claim).await?
+        }
         // Queued one at a time, never in a batch.
         ActionKind::Move { .. } | ActionKind::AddLabel { .. } | ActionKind::RemoveLabel => {
-            Ok(Sent::Held("this kind of action is not sent in a batch"))
+            Sent::Held("this kind of action is not sent in a batch")
         }
-    }
+    };
+    outcomes.push((ids, sent));
+    Ok(outcomes)
 }
 
 /// Add and remove flags on messages of the selected mailbox.
@@ -189,7 +253,7 @@ async fn set_flags<S: ImapStream>(
 /// Input: the UIDs, in any order. Returns e.g. `3:5,9`. A range covers only
 /// UIDs that were all given: one the store does not know may be a message
 /// the user never saw, so a gap always ends a range.
-fn uid_ranges(uids: &[u32]) -> String {
+pub(crate) fn uid_ranges(uids: &[u32]) -> String {
     let mut sorted = uids.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
