@@ -2860,6 +2860,16 @@ text as its preview. A reply is anchored to its conversation by
 the app sends passes it).
 Esc or `Cmd+W` closes a compose window, keeping the draft.
 
+While a compose window has the keyboard (`ComposeCenter.hasKeyboard`; a file
+panel in front of it counts as the window) the menus' commands about mail,
+the list, search and tabs are disabled with their key equivalents, so nothing
+happens to the conversation in the main window behind it. New Message,
+Receive Mail, Add Account…, Command Palette and Show Activity stay
+(`AppModel.runsInComposeWindow`, `menuEnables`), and so do Undo and Redo of
+the text; undoing a mail action waits for the main window. The palette opens
+over the main window and keeps all its commands there. A message window acts
+on its own conversation as before.
+
 Formatting (the Figma "Compose, formatting toolbar" frames, light and dark):
 between the fields and the text the compose window has a toolbar of icon
 buttons (`ComposeFormattingBar`: 8 above, 18 at the sides, buttons 2 apart,

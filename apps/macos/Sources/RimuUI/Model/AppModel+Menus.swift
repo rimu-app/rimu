@@ -1,0 +1,56 @@
+import Foundation
+
+/// The menu bar's commands. The menus stay in reach of every window, so
+/// what they run depends on the window in front.
+extension AppModel {
+    /// Whether a command works from the menus while a compose window has the
+    /// keyboard. Those about a conversation, the list or the main window's
+    /// search and tabs do not: they would act on mail nobody looks at.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: `true` for commands that need no mail in front.
+    static func runsInComposeWindow(_ command: MailCommand) -> Bool {
+        switch command {
+        case .compose, .sync, .addAccount, .openCommandPalette, .showActivity:
+            return true
+        case .next, .previous, .archive, .trash, .spam, .snooze, .toggleStar, .markUnread, .markRead, .toggleRead,
+            .focusSearch, .clearSearch, .undo, .reply, .replyAll, .forward, .nextInThread, .previousInThread,
+            .lastInThread, .firstInThread, .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox,
+            .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print,
+            .printConversation, .saveSearch, .saveMessage, .saveAllAttachments, .showHeaders, .showRawMessage,
+            .filterUnread, .filterStarred, .filterAttachments:
+            return false
+        }
+    }
+
+    /// Whether a command's menu item is enabled: it can run, and it does not
+    /// reach past a compose window in front.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: `true` when choosing it does something.
+    public func menuEnables(_ command: MailCommand) -> Bool {
+        !isBehindComposeWindow(command) && canPerform(command)
+    }
+
+    /// Run a command chosen in a menu or by its key equivalent. The check is
+    /// made here too, since the menu bar may still show the state from
+    /// before the compose window came to the front.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: The command's task, or `nil` when it was not run.
+    @discardableResult
+    func startFromMenu(_ command: MailCommand) -> Task<Void, Never>? {
+        guard !isBehindComposeWindow(command) else {
+            return nil
+        }
+        return start(command)
+    }
+
+    /// Whether a compose window has the keyboard and the command is about something behind it.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: `true` when it must not run.
+    private func isBehindComposeWindow(_ command: MailCommand) -> Bool {
+        compose.hasKeyboard && !Self.runsInComposeWindow(command)
+    }
+}

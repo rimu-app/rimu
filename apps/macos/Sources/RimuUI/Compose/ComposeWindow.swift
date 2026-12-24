@@ -95,6 +95,10 @@ struct ComposeWindow: View {
         .onAppear {
             keyMonitor.preset = preset
             keyMonitor.start { key in handle(key) }
+            if windowHandle.window?.isKeyWindow == true {
+                // It got the keyboard before the notification below was listened to.
+                center.windowBecameKey(model.id)
+            }
             if model.initialFocus == .to {
                 focus = .to
             }
@@ -113,14 +117,22 @@ struct ComposeWindow: View {
             trafficLights.detach()
             let model: ComposeModel = self.model
             let center: ComposeCenter = self.center
+            center.windowLostKeyboard(model.id)
             Task { @MainActor in
                 await center.closeWindow(model)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-            // The palette's "Insert Template…" writes into the window used last.
-            if let window = note.object as? NSWindow, window === windowHandle.window {
+            // The palette's "Insert Template…" writes into the window used last, and the
+            // menus' mail commands are off while this window has the keyboard; a panel
+            // (choosing files) belongs to it and changes nothing.
+            guard let window = note.object as? NSWindow else {
+                return
+            }
+            if window === windowHandle.window {
                 center.windowBecameKey(model.id)
+            } else if !(window is NSPanel) {
+                center.windowLostKeyboard(model.id)
             }
         }
         .modifier(AttachmentWarningShake(warning: model.attachmentWarning, handle: windowHandle))

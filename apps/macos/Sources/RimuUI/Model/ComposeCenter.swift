@@ -17,6 +17,8 @@ public final class ComposeCenter {
     /// The compose window that had the keyboard last (the palette's
     /// "Insert Template…" writes into it).
     public private(set) var activeID: UUID?
+    /// The compose window that has the keyboard now, if one has.
+    private var keyboardID: UUID?
 
     /// Every editor the app made, held weakly: compose windows, quick
     /// replies, and editors that closed and are still saving (their
@@ -261,7 +263,26 @@ public final class ComposeCenter {
     public func windowBecameKey(_ id: UUID) {
         if models[id] != nil {
             activeID = id
+            keyboardID = id
         }
+    }
+
+    /// Note that a compose window no longer has the keyboard: another window
+    /// took it, or this one is gone. Only clears it when it is still that
+    /// window's, so the order in which two windows report a change between
+    /// them does not matter.
+    ///
+    /// - Parameter id: The window id.
+    public func windowLostKeyboard(_ id: UUID) {
+        if keyboardID == id {
+            keyboardID = nil
+        }
+    }
+
+    /// Whether a compose window has the keyboard: the menus then leave the
+    /// mail behind it alone (`AppModel.menuEnables`).
+    public var hasKeyboard: Bool {
+        keyboardID != nil
     }
 
     /// The draft of the compose window that had the keyboard last, while it
@@ -287,6 +308,7 @@ public final class ComposeCenter {
         if activeID == id {
             activeID = nil
         }
+        windowLostKeyboard(id)
         pendingOpen.removeAll { $0 == id }
     }
 

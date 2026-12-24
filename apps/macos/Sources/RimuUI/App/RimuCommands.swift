@@ -101,20 +101,21 @@ public struct RimuCommands: Commands {
         return "Undo \(label)"
     }
 
-    /// Run a command on the window model, if the core is open.
+    /// Run a command on the window model, if the core is open (`AppModel.startFromMenu`).
     ///
     /// - Parameter command: The command.
     private func run(_ command: MailCommand) {
         guard let model = launcher.model else {
             return
         }
-        model.start(command)
+        model.startFromMenu(command)
     }
 }
 
 /// One menu item for a command: its menu title, its key equivalent in the
 /// shortcut preset in use if it has one, disabled with the same rule as
-/// everywhere else.
+/// everywhere else, and for commands about mail while a compose window has
+/// the keyboard (`AppModel.menuEnables`).
 struct MailCommandMenuItem: View {
     /// Opens the core; its model receives the command.
     let launcher: AppLauncher
@@ -139,9 +140,9 @@ struct MailCommandMenuItem: View {
             guard let model = launcher.model else {
                 return
             }
-            model.start(command)
+            model.startFromMenu(command)
         }
-        .disabled(!(launcher.model?.canPerform(command) ?? false))
+        .disabled(!(launcher.model?.menuEnables(command) ?? false))
         if let shortcut = command.menuShortcut(in: preset) {
             button.keyboardShortcut(shortcut)
         } else {
@@ -173,7 +174,7 @@ struct SnoozeSubmenu: View {
                 Task { await model.pickSnoozeTime(on: target) }
             }
         }
-        .disabled(!model.canPerform(.snooze))
+        .disabled(!model.menuEnables(.snooze))
     }
 }
 
