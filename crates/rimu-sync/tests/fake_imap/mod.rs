@@ -116,6 +116,18 @@ pub struct FakeMailbox {
     /// (ASCII and Unicode lowercase of the names as sent); a RENAME to a
     /// case variant of the mailbox's own name is allowed.
     pub case_insensitive_names: bool,
+    /// The commands received that change messages here (`UID STORE`,
+    /// `UID EXPUNGE`, `EXPUNGE`), as sent, in order.
+    pub changes: Vec<String>,
+    /// When set, the connection drops instead of carrying out a flag change
+    /// (`UID STORE` of `FLAGS`) here once this many have been answered.
+    pub drop_after_stores: Option<usize>,
+    /// When set, `UID EXPUNGE` in this mailbox is answered NO and removes
+    /// nothing.
+    pub refuse_expunge: bool,
+    /// When set, `UID EXPUNGE` in this mailbox is carried out, then the
+    /// connection drops before the answer.
+    pub drop_after_expunge: bool,
 }
 
 /// When the fake server refuses an APPEND.
@@ -186,6 +198,14 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
         let (tag, rest) = line.split_once(' ').unwrap_or((&line, ""));
         let upper = rest.to_ascii_uppercase();
         let mut out: Vec<u8> = Vec::new();
+        if ["UID STORE ", "UID EXPUNGE ", "EXPUNGE"].iter().any(|command| upper.starts_with(command)) {
+            let mut state = mailboxes.lock().unwrap();
+            let mailbox = state.get_mut(selected.as_deref().unwrap_or("")).expect("a mailbox is selected");
+            mailbox.changes.push(rest.to_string());
+            if upper.starts_with("UID STORE ") && mailbox.drop_after_stores == Some(0) {
+                return;
+            }
+        }
         let status = if upper.starts_with("AUTHENTICATE XOAUTH2") {
             // The client sends the base64 response on the next line; accept the token "good-token".
             write.write_all(b"+ \r\n").await.unwrap();
@@ -394,6 +414,9 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let names = parts.next().unwrap().trim_matches(|c| c == '(' || c == ')');
             let mut state = mailboxes.lock().unwrap();
             let mailbox = state.get_mut(selected.as_ref().unwrap()).unwrap();
+            if let Some(left) = mailbox.drop_after_stores.as_mut() {
+                *left -= 1;
+            }
             // Refused: nothing is touched.
             let refused = mailbox.refuse_store;
             let mut touched = if refused { None } else { Some(0) };
@@ -500,8 +523,15 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let set = rest[12..].trim().to_string();
             let mut state = mailboxes.lock().unwrap();
             let mailbox = state.get_mut(selected.as_ref().unwrap()).unwrap();
-            mailbox.messages.retain(|uid, m| !(in_set(&set, *uid) && m.flags.contains("\\Deleted")));
-            "OK EXPUNGE done".to_string()
+            if mailbox.refuse_expunge {
+                "NO [NOPERM] messages cannot be expunged".to_string()
+            } else {
+                mailbox.messages.retain(|uid, m| !(in_set(&set, *uid) && m.flags.contains("\\Deleted")));
+                if mailbox.drop_after_expunge {
+                    return;
+                }
+                "OK EXPUNGE done".to_string()
+            }
         } else if upper.starts_with("STATUS ") {
             let name = rest[7..].split('"').nth(1).unwrap_or("").to_string();
             match mailboxes.lock().unwrap().get(&name) {

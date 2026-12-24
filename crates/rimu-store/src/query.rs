@@ -5,6 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::blobs::ContentHash;
 use crate::db::Store;
+use crate::deletions::being_deleted;
 use crate::error::{Result, StoreError};
 use crate::snooze::NOT_SNOOZED_INBOX_COPY;
 use crate::types::{AccountId, Flags, MailboxId, MailboxRole, MessageSummary, ThreadId};
@@ -525,8 +526,8 @@ pub(crate) fn count_where_sql(condition: &str) -> String {
 /// it is a draft, or it has copies and all of them are in Trash or Junk. A
 /// draft is a message with a copy in a Drafts mailbox or a copy flagged
 /// `\Draft`, or a draft uploaded from here that is left over after it was
-/// sent or discarded ([`leftover_own_draft`]). Any other message with no
-/// copies at all is not hidden.
+/// sent or discarded ([`leftover_own_draft`]). Of the messages with no
+/// copies at all only those deleted for good are hidden ([`being_deleted`]).
 ///
 /// Input: the alias of the `message` table in the surrounding query.
 /// Returns the condition text.
@@ -535,12 +536,14 @@ pub(crate) fn hidden_from_threads(alias: &str) -> String {
         "(EXISTS (SELECT 1 FROM mailbox_message hm JOIN mailbox hb ON hb.id = hm.mailbox_id
                   WHERE hm.message_id = {alias}.id AND (hb.role = 'drafts' OR hm.flags & {draft} != 0))
           OR {leftover}
+          OR {gone}
           OR (EXISTS (SELECT 1 FROM mailbox_message hm WHERE hm.message_id = {alias}.id)
               AND NOT EXISTS (SELECT 1 FROM mailbox_message hm JOIN mailbox hb ON hb.id = hm.mailbox_id
                               WHERE hm.message_id = {alias}.id
                                 AND (hb.role IS NULL OR hb.role NOT IN ('trash', 'junk')))))",
         draft = Flags::DRAFT.0,
         leftover = leftover_own_draft(alias),
+        gone = being_deleted(alias),
     )
 }
 

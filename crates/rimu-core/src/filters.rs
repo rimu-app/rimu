@@ -10,8 +10,9 @@ use crate::error::Result;
 ///
 /// Inputs: the store and the filters from the parsed query. Unless the query
 /// names a mailbox or asks for all of them, messages in Trash and Junk are
-/// excluded. Returns `None` when every message is allowed, otherwise the set
-/// of allowed message ids.
+/// excluded. Messages being deleted for good are never allowed. Returns
+/// `None` when every message is allowed, otherwise the set of allowed
+/// message ids.
 pub(crate) fn allow_list(store: &Store, filters: &[StateFilter]) -> Result<Option<DocSet>> {
     let mut allow: Option<DocSet> = None;
     let mut names_mailbox = false;
@@ -46,6 +47,10 @@ pub(crate) fn allow_list(store: &Store, filters: &[StateFilter]) -> Result<Optio
         if !docs.is_empty() {
             apply(store, &mut allow, &docs, true)?;
         }
+    }
+    let deleted = store.docs_being_deleted()?;
+    if !deleted.is_empty() {
+        apply(store, &mut allow, &deleted, true)?;
     }
     Ok(allow)
 }

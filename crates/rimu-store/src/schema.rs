@@ -62,6 +62,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0054_action_refused.sql"),
     include_str!("../migrations/0055_invite_version.sql"),
     include_str!("../migrations/0056_winmail_files.sql"),
+    include_str!("../migrations/0060_action_batches.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -548,6 +549,39 @@ mod tests {
         assert_eq!(store.account_delimiter(crate::AccountId(1)).unwrap(), None);
     }
 
+    /// Actions queued or done before migration 60 belong to no batch and are
+    /// sent, undone and reversed one by one as before.
+    #[test]
+    fn older_actions_belong_to_no_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let mut conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+            for script in &MIGRATIONS[..55] {
+                conn.execute_batch(script).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 55).unwrap();
+            conn.execute_batch(
+                "INSERT INTO account (id, email, display_name) VALUES (1, 'me@example.com', 'Me');
+                 INSERT INTO mailbox (id, account_id, name, role) VALUES (1, 1, 'INBOX', 'inbox');
+                 INSERT INTO thread (id, account_id) VALUES (1, 1);
+                 INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size) VALUES
+                     (1, 1, x'01', 'a@x', 1, 1), (2, 1, x'02', 'b@x', 1, 1);
+                 INSERT INTO mailbox_message (mailbox_id, uid, message_id, flags) VALUES (1, 1, 1, 1), (1, 2, 2, 1);
+                 INSERT INTO action (id, account_id, kind, mailbox_id, uid, message_id, prev_flags, add_flags,
+                                     not_before, state) VALUES
+                     (1, 1, 'set_flags', 1, 1, 1, 0, 1, 0, 'pending'), (2, 1, 'set_flags', 1, 2, 2, 0, 1, 0, 'done');",
+            )
+            .unwrap();
+            assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        }
+        let store = crate::Store::open(dir.path()).unwrap();
+        let due = store.due_actions(crate::AccountId(1), 0).unwrap();
+        assert_eq!(due.iter().map(|a| (a.id.0, a.batch)).collect::<Vec<_>>(), [(1, None)]);
+        assert!(store.undo_action(crate::ActionId(1)).unwrap());
+        assert!(store.reverse_action(crate::ActionId(2), 0).unwrap().is_some());
+        assert_eq!(store.mailbox_counts(crate::MailboxId(1)).unwrap(), (2, 2));
+    }
+
     /// Migration 35 keeps every mailbox row, copy, counter, queued action,
     /// rule target, trigger and index as it was, and starts the id floor at
     /// the highest stored id: the next mailbox gets an id above it even after
@@ -607,7 +641,14 @@ mod tests {
             assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
             assert_eq!(snapshot(&conn), before, "every row as it was");
             let mut after = schema(&conn);
-            let added = ["mailbox_id_issued", "account_id_issued", "message_by_header_id", "draft_copy_by_draft"];
+            let added = [
+                "mailbox_id_issued",
+                "account_id_issued",
+                "message_by_header_id",
+                "draft_copy_by_draft",
+                "action_by_batch",
+                "action_by_message",
+            ];
             after.retain(|(name, _)| !added.contains(&name.as_str()));
             assert_eq!(after, triggers_before, "every trigger and index as it was");
             let floor: i64 = conn.query_row("SELECT id FROM mailbox_id_floor", [], |row| row.get(0)).unwrap();

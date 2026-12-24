@@ -133,6 +133,7 @@ pub(crate) fn still_there<T>(queued: rimu_store::Result<T>) -> Result<Option<T>>
             e @ (StoreError::Sqlite(_)
             | StoreError::Io { .. }
             | StoreError::SchemaTooNew { .. }
+            | StoreError::NotDeletable
             | StoreError::Corrupt(_)),
         ) => Err(e.into()),
     }

@@ -31,6 +31,9 @@ pub enum StoreError {
     /// so it has no server-side identity to act on.
     #[error("the message is still being moved; try again once the move has synced")]
     MovePending,
+    /// Deleting for good was asked for a mailbox that is not Trash or Spam.
+    #[error("only mail in Trash or Spam can be deleted for good")]
+    NotDeletable,
     /// A stored value could not be interpreted.
     #[error("corrupt value in database: {0}")]
     Corrupt(String),

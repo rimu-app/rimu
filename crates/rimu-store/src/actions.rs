@@ -24,6 +24,7 @@ use rimu_model::DocId;
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 use crate::accounts::begin_generation;
+use crate::batches::{BatchId, RENUMBERED};
 use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::query::copy_elsewhere_in;
@@ -57,6 +58,9 @@ pub enum ActionKind {
     /// Take a label off the message (Gmail): the copy acted on is the one in
     /// the label's mailbox, and only that copy goes.
     RemoveLabel,
+    /// Delete the copy for good (Trash and Spam only). Always part of a
+    /// batch (see `deletions.rs`) and never reversible once sent.
+    Delete,
 }
 
 /// One queued action.
@@ -81,22 +85,26 @@ pub struct Action {
     /// an action queued before that migration, or while the mailbox had none
     /// stored (copies left by an earlier version's unfinished first download).
     pub uidvalidity: Option<u32>,
+    /// The batch it belongs to when it was queued with many others, which
+    /// are sent and undone together (see `batches.rs`); `None` for an action
+    /// on one message.
+    pub batch: Option<BatchId>,
 }
 
 /// How long a completed action stays reversible, in seconds.
-const DONE_RETENTION_SECS: i64 = 86_400;
+pub(crate) const DONE_RETENTION_SECS: i64 = 86_400;
 
 /// The shortest and longest pause before an action the server refused for a
 /// passing reason is sent again, in seconds.
-const REFUSED_PAUSE_SECS: std::ops::RangeInclusive<i64> = 60..=3_600;
+pub(crate) const REFUSED_PAUSE_SECS: std::ops::RangeInclusive<i64> = 60..=3_600;
 
 /// How long such an action is tried before it counts as refused, in seconds.
-const REFUSED_PATIENCE_SECS: i64 = 86_400;
+pub(crate) const REFUSED_PATIENCE_SECS: i64 = 86_400;
 
 /// Columns selected for an [`Action`], in the order [`action_from_row`] reads them.
 const ACTION_COLUMNS: &str =
     "id, account_id, mailbox_id, uid, message_id, kind, add_flags, remove_flags, dest_mailbox_id, \
-     attempts, uidvalidity";
+     attempts, uidvalidity, batch_id";
 
 /// Where a queued action is sent, as [`Store::action_to_send`] read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -289,14 +297,15 @@ impl Store {
     ///
     /// Input: the action id. The local rows go back to what they were before
     /// the action. Returns true when it was undone, false when the action is
-    /// no longer queued (already sent, rejected or undone).
+    /// no longer queued (already sent, rejected or undone), or belongs to a
+    /// batch, which is undone as a whole ([`Store::undo_batch`]).
     pub fn undo_action(&self, id: ActionId) -> Result<bool> {
         self.write(|tx| match load_action(tx, id)? {
-            Some((action, prev_flags)) => {
+            Some((action, prev_flags)) if action.batch.is_none() => {
                 revert(tx, &action, prev_flags)?;
                 Ok(true)
             }
-            None => Ok(false),
+            Some(_) | None => Ok(false),
         })
     }
 
@@ -374,8 +383,8 @@ impl Store {
                 ActionKind::Move { dest } | ActionKind::AddLabel { label: dest } => {
                     begin_generation(tx, dest, uidvalidity, false)?.then_some(uid)
                 }
-                // Neither copies a message, so neither has a destination UID.
-                ActionKind::SetFlags { .. } | ActionKind::RemoveLabel => None,
+                // None of these copies a message, so none has a destination UID.
+                ActionKind::SetFlags { .. } | ActionKind::RemoveLabel | ActionKind::Delete => None,
             };
             complete(tx, &action, prev_flags, new_uid)?;
             Ok(new_uid)
@@ -407,7 +416,7 @@ impl Store {
                 return Ok(ToSend::NotQueued);
             };
             let target = match action.kind {
-                ActionKind::SetFlags { .. } => ActionTarget {
+                ActionKind::SetFlags { .. } | ActionKind::Delete => ActionTarget {
                     mailbox: action.mailbox,
                     mailbox_name: own_name,
                     uid: action.uid,
@@ -449,7 +458,9 @@ impl Store {
     /// destination has not been synced since).
     pub fn reverse_action(&self, id: ActionId, now: i64) -> Result<Option<ActionId>> {
         let done: Option<Action> = self.read(|conn| {
-            let sql = format!("SELECT {ACTION_COLUMNS} FROM action WHERE id = ?1 AND state = 'done'");
+            let sql = format!(
+                "SELECT {ACTION_COLUMNS} FROM action WHERE id = ?1 AND state = 'done' AND batch_id IS NULL"
+            );
             match conn.query_row(&sql, [id.0], action_from_row).optional()? {
                 Some(action) => Ok(Some(action?)),
                 None => Ok(None),
@@ -496,6 +507,8 @@ impl Store {
                     None => None,
                 }
             }
+            // The server does not have the message any more.
+            ActionKind::Delete => None,
         };
         if reversed.is_some() {
             self.write(|tx| Ok(tx.execute("DELETE FROM action WHERE id = ?1 AND state = 'done'", [id.0])?))?;
@@ -563,7 +576,7 @@ impl Store {
 /// error if a statement fails.
 fn complete(tx: &Transaction<'_>, action: &Action, prev_flags: u32, new_uid: Option<u32>) -> Result<()> {
     match action.kind {
-        ActionKind::SetFlags { .. } | ActionKind::RemoveLabel => {}
+        ActionKind::SetFlags { .. } | ActionKind::RemoveLabel | ActionKind::Delete => {}
         ActionKind::Move { dest } | ActionKind::AddLabel { label: dest } => {
             tx.execute(
                 "DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2",
@@ -580,7 +593,21 @@ fn complete(tx: &Transaction<'_>, action: &Action, prev_flags: u32, new_uid: Opt
         "UPDATE action SET state = 'done', new_uid = ?2, done_at = unixepoch() WHERE id = ?1",
         params![action.id.0, new_uid],
     )?;
-    tx.execute("DELETE FROM action WHERE state = 'done' AND done_at < unixepoch() - ?1", [DONE_RETENTION_SECS])?;
+    forget_old_done(tx)
+}
+
+/// Drop completed actions older than a day.
+///
+/// Input: the transaction. A deletion whose message has no copy left stays
+/// until the purge takes the message, because it is what hides the message
+/// until then. Returns an error if the statement fails.
+pub(crate) fn forget_old_done(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute(
+        "DELETE FROM action WHERE state = 'done' AND done_at < unixepoch() - ?1
+           AND (kind <> 'delete'
+                OR EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = action.message_id))",
+        [DONE_RETENTION_SECS],
+    )?;
     Ok(())
 }
 
@@ -641,7 +668,7 @@ fn insert_copy(tx: &Transaction<'_>, mailbox: MailboxId, uid: i64, doc_id: DocId
 /// is not queued.
 fn load_action(tx: &Transaction<'_>, id: ActionId) -> Result<Option<(Action, u32)>> {
     let sql = format!("SELECT {ACTION_COLUMNS}, prev_flags FROM action WHERE id = ?1 AND state = 'pending'");
-    let row = tx.query_row(&sql, [id.0], |row| Ok((action_from_row(row)?, row.get::<_, u32>(11)?))).optional()?;
+    let row = tx.query_row(&sql, [id.0], |row| Ok((action_from_row(row)?, row.get::<_, u32>(12)?))).optional()?;
     match row {
         Some((action, prev_flags)) => Ok(Some((action?, prev_flags))),
         None => Ok(None),
@@ -654,8 +681,8 @@ fn load_action(tx: &Transaction<'_>, id: ActionId) -> Result<Option<(Action, u32
 /// the mailbox (a new UIDVALIDITY): the stored UIDs of these actions now
 /// name other messages, so they must never be sent. Each is reverted as a
 /// refused action is ([`revert`]); the copies this puts back in the mailbox
-/// carry old UIDs and are for the caller to remove. Returns the number of
-/// actions dropped.
+/// carry old UIDs and are for the caller to remove. A batch they belong to
+/// counts them as refused. Returns the number of actions dropped.
 pub(crate) fn drop_pending_actions_in(tx: &Transaction<'_>, mailbox: MailboxId) -> Result<usize> {
     let ids: Vec<i64> = {
         let mut stmt =
@@ -663,6 +690,12 @@ pub(crate) fn drop_pending_actions_in(tx: &Transaction<'_>, mailbox: MailboxId) 
         let rows = stmt.query_map([mailbox.0], |row| row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         rows
     };
+    tx.execute(
+        "UPDATE action_batch SET last_error = ?2, refused = refused + (
+             SELECT count(*) FROM action WHERE batch_id = action_batch.id AND mailbox_id = ?1 AND state = 'pending')
+         WHERE id IN (SELECT batch_id FROM action WHERE mailbox_id = ?1 AND state = 'pending')",
+        params![mailbox.0, RENUMBERED],
+    )?;
     for id in &ids {
         if let Some((action, prev_flags)) = load_action(tx, ActionId(*id))? {
             revert(tx, &action, prev_flags)?;
@@ -699,7 +732,7 @@ fn revert(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<()> 
                 params![label.0, -action.id.0],
             )?;
         }
-        ActionKind::RemoveLabel => {
+        ActionKind::RemoveLabel | ActionKind::Delete => {
             insert_copy(tx, action.mailbox, i64::from(action.uid), action.doc_id, prev_flags)?;
         }
     }
@@ -719,6 +752,7 @@ fn action_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Action>> {
         ("move", Some(dest)) => ActionKind::Move { dest: MailboxId(dest) },
         ("add_label", Some(label)) => ActionKind::AddLabel { label: MailboxId(label) },
         ("remove_label", _) => ActionKind::RemoveLabel,
+        ("delete", _) => ActionKind::Delete,
         // Kind names are text in the database, an open domain: anything else is corruption.
         (other, _) => return Ok(Err(StoreError::Corrupt(format!("action kind {other:?}")))),
     };
@@ -731,5 +765,6 @@ fn action_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Action>> {
         kind,
         attempts: row.get(9)?,
         uidvalidity: row.get(10)?,
+        batch: row.get::<_, Option<i64>>(11)?.map(BatchId),
     }))
 }

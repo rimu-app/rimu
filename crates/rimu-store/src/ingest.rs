@@ -364,6 +364,8 @@ impl Store {
 
 /// Delete an account's messages that have no copy left, in a transaction.
 ///
+/// A message whose last copy waits to be deleted for good stays until the
+/// server has deleted it, since undo or a refusal brings it back.
 /// Inputs: the transaction and the account. Leaves removal notes for
 /// messages in the system's search index and deletes the account's threads
 /// left without messages. A message row and its first copy are always
@@ -375,6 +377,8 @@ pub(crate) fn delete_orphans(tx: &Transaction<'_>, account: AccountId) -> Result
         "DELETE FROM message
          WHERE account_id = ?1
            AND NOT EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = message.id)
+           AND NOT EXISTS (SELECT 1 FROM action a
+                           WHERE a.message_id = message.id AND a.kind = 'delete' AND a.state = 'pending')
          RETURNING id, content_hash, system_search",
     )?;
     let deleted: Vec<(i64, Vec<u8>, bool)> = stmt

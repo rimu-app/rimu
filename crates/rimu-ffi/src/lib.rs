@@ -6,6 +6,8 @@
 
 mod account_work;
 mod attachment_mention;
+mod batches;
+mod deletions;
 mod encrypted_mail;
 mod error;
 mod folders;
@@ -48,6 +50,8 @@ use rimu_sync::{
 };
 use tokio::sync::Notify;
 
+pub use batches::{BatchAction, BatchInfo, BatchProgress, BatchUndoResult};
+pub use deletions::{DeletionPlanInfo, DeletionPartInfo, ListedConversation, ListedMessage};
 pub use error::{MailboxNameProblem, RimuError};
 pub use folders::{MailboxDeleteSummary, RenamedMailbox};
 pub use invite::{InviteAnswer, InviteCard, InviteReply, InviteState, InviteTime, StoredInviteAnswer};

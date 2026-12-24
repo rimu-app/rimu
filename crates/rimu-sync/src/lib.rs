@@ -6,9 +6,11 @@
 //! server-side actions and SMTP follow. See `docs/architecture.md`.
 
 mod actions;
+mod batches;
 mod commands;
 mod connect;
 mod credential;
+mod deletions;
 mod drafts;
 mod error;
 mod hosting;

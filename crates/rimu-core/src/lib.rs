@@ -7,6 +7,7 @@
 
 mod actions;
 mod attachment_mention;
+mod batches;
 mod blocked_senders;
 mod compose;
 mod draft_versions;

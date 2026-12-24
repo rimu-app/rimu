@@ -132,7 +132,7 @@ impl From<StoreError> for RimuError {
         let message = e.to_string();
         match e {
             StoreError::NotFound(_) => RimuError::NotFound { message },
-            StoreError::MovePending => RimuError::Invalid { message },
+            StoreError::MovePending | StoreError::NotDeletable => RimuError::Invalid { message },
             StoreError::Sqlite(_)
             | StoreError::Io { .. }
             | StoreError::SchemaTooNew { .. }
