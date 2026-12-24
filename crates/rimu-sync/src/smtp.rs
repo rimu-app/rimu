@@ -124,6 +124,10 @@ pub async fn connect_smtp_with(
             detail,
         };
         match e {
+            // A 4xx reply is trouble of the server's own, not its verdict on the credential.
+            mail_send::Error::AuthenticationFailed(reply) if (400..500).contains(&reply.code) => {
+                SyncError::Smtp(reply.to_string())
+            }
             mail_send::Error::AuthenticationFailed(reply) => SyncError::Login(reply.to_string()),
             mail_send::Error::Io(io) => SyncError::Io(io).while_connecting(&server.host, server.port),
             mail_send::Error::Tls(tls) => failed(ConnectProblem::from_tls(&tls), tls.to_string()),

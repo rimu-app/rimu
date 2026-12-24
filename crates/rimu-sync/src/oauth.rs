@@ -484,8 +484,8 @@ struct TokenError {
 ///
 /// Inputs: the endpoint URL and the form fields. Returns the parsed reply;
 /// `invalid_grant` and similar provider errors are [`SyncError::Login`]
-/// (the stored refresh token is no longer valid), transport failures are
-/// network errors. Secrets from the form never appear in errors.
+/// (the stored refresh token is no longer valid), transport failures and
+/// trouble of the provider's own ([`provider_is_down`]) are network errors. Secrets from the form never appear in errors.
 fn token_request(url: &str, form: &[(&str, String)]) -> Result<TokenReply> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(TOKEN_TIMEOUT))
@@ -509,9 +509,31 @@ fn token_request(url: &str, form: &[(&str, String)]) -> Result<TokenReply> {
             .map_err(|_| SyncError::Protocol("the token endpoint sent an unexpected reply".into()));
     }
     match serde_json::from_str::<TokenError>(&text) {
-        Ok(error) => Err(SyncError::Login(format!("{} {}", error.error, error.error_description).trim().to_string())),
+        Ok(error) => {
+            let text = format!("{} {}", error.error, error.error_description).trim().to_string();
+            if provider_is_down(status, &error.error) {
+                Err(SyncError::Io(std::io::Error::other(format!("token endpoint is unavailable: {text}"))))
+            } else {
+                Err(SyncError::Login(text))
+            }
+        }
+        Err(_) if provider_is_down(status, "") => Err(SyncError::Io(std::io::Error::other(format!(
+            "token endpoint is unavailable: status {status}"
+        )))),
         Err(_) => Err(SyncError::Protocol(format!("the token endpoint answered with status {status}"))),
     }
+}
+
+/// Whether a refused token request says that the provider cannot answer now,
+/// not that the sign-in is no longer good.
+///
+/// Inputs: the HTTP status and the `error` code of the reply, empty when it
+/// has none. A server error and "too many requests" count, and so do the
+/// codes for them (RFC 6749, and Google's own), whatever the status.
+fn provider_is_down(status: u16, error: &str) -> bool {
+    status >= 500
+        || status == 429
+        || matches!(error, "temporarily_unavailable" | "server_error" | "internal_failure" | "rate_limit_exceeded")
 }
 
 /// Access tokens for one account, refreshed from its refresh token as needed.

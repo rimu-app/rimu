@@ -15,6 +15,7 @@ use tokio_rustls::TlsConnector;
 
 use crate::credential::{xoauth2_response, Credential};
 use crate::error::{ConnectProblem, Result, SyncError};
+use crate::refusals::is_temporary;
 use crate::timeout::{self, within};
 
 /// Address of an IMAP server that speaks implicit TLS.
@@ -175,14 +176,14 @@ impl async_imap::Authenticator for XOAuth2 {
 
 /// Classify a login the server answered with NO or BAD.
 ///
-/// Input: the IMAP error. Outlook answers "User is authenticated but not
-/// connected." when it accepted the credential and could not open the
-/// mailbox just then; that is returned as an IMAP error, to be tried again
-/// later. Every other refusal is [`SyncError::Login`], the server's verdict
+/// Input: the IMAP error. A refusal for trouble of the server's own
+/// ([`is_temporary`]: busy, too many connections, or Outlook's "User is
+/// authenticated but not connected.") is returned as an IMAP error, to be
+/// tried again later. Every other refusal is [`SyncError::Login`], the server's verdict
 /// on the credential.
 fn refused_login(e: async_imap::error::Error) -> SyncError {
     let text = e.to_string();
-    if text.to_ascii_lowercase().contains("authenticated but not connected") {
+    if is_temporary(&text) {
         SyncError::Imap(e)
     } else {
         SyncError::Login(text)
@@ -229,7 +230,9 @@ mod login_tests {
     use async_imap::error::Error as ImapError;
 
     #[test]
-    fn a_mailbox_outlook_could_not_open_is_not_a_refused_credential() {
+    fn trouble_of_the_server_is_not_a_refused_credential() {
+        let down = ImapError::No("code: None, info: Some(\"[UNAVAILABLE] Temporary authentication failure.\")".into());
+        assert!(matches!(refused_login(down), SyncError::Imap(_)));
         let busy = ImapError::No("User is authenticated but not connected.".into());
         assert!(matches!(refused_login(busy), SyncError::Imap(_)));
         let wrong = ImapError::No("AUTHENTICATE failed.".into());

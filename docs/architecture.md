@@ -173,6 +173,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   rolled back as refused, and a connection that closes before the answer
   leaves the action queued. A refused `CAPABILITY` sends actions without
   MOVE, UIDPLUS or Gmail labels.
+  The same words tell a refused sign-in from a server that cannot sign
+  anyone in just now (also a 4xx reply from SMTP, and a 5xx or 429 from the
+  token endpoint): only the first is `SyncError::Login`, which stops live
+  updates and asks for the sign-in again.
   On Gmail two more kinds work on labels: `add_label` keeps the copy acted on
   and puts a placeholder in the label's mailbox; `remove_label` acts on the
   copy in the label's mailbox and drops only that copy. Each is undone by the

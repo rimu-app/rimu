@@ -142,6 +142,23 @@ async fn a_refused_consent_or_a_rejected_code_is_a_login_error() {
     assert!(!format!("{rejected:?}").contains("client-secret"));
 }
 
+/// A provider that cannot answer now does not end the sign-in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_provider_that_is_down_is_not_a_login_error() {
+    for (status, reply) in [
+        (503, r#"{"error":"backend_error"}"#),
+        (500, "<html>oops</html>"),
+        (429, r#"{"error":"rate_limited"}"#),
+        (400, r#"{"error":"temporarily_unavailable","error_description":"AADSTS90033"}"#),
+    ] {
+        let (token_url, _, _) = token_endpoint(status, reply).await;
+        let provider = endpoints("https://example.test/auth", token_url, "mail");
+        let credentials = OAuthCredentials::new(provider, client(), "refresh".to_string());
+        let result = tokio::task::block_in_place(|| credentials.credential());
+        assert!(matches!(&result, Err(SyncError::Io(_))), "{status}: {:?}", result.err());
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn access_tokens_are_cached_and_refreshed_from_the_refresh_token() {
     let (token_url, bodies, hits) = token_endpoint(200, r#"{"access_token":"fresh-token","expires_in":3600}"#).await;
