@@ -150,6 +150,27 @@ final class PrintTests: XCTestCase {
         XCTAssertFalse(closed.contains("https:"))
     }
 
+    /// A mail whose images are blocked keeps the page closed even when the core has nothing to offer for it;
+    /// one that surely loads nothing does not, wherever it stands.
+    func testOnlyAMailThatLoadsNothingStandsBesideLoadedImages() throws {
+        func printed(_ id: UInt64, remote: RemoteLoading, selfContained: Bool) -> PrintedMessage {
+            let body: RenderedBody = RenderedBody(
+                document: Self.coreDocument("<p>\(id)</p>", remote: remote != .blocked), hasRemoteContent: false,
+                remoteImages: 0, trackers: 0, trackerNames: [], blockedTrackers: [], remote: remote,
+                sender: "anna@fjordworks.example", senderTrust: .verified, needsLightPaper: false, isHtml: true,
+                isSelfContained: selfContained)
+            return AppModel.printedMessage(row: FakeMailService.row(id: id, read: true), body: body, details: nil)
+        }
+        func page(_ messages: [PrintedMessage]) throws -> String {
+            try XCTUnwrap(PrintDocument.job(subject: "s", messages: messages, scope: .conversation)).html
+        }
+        let loaded: PrintedMessage = printed(2, remote: .loadedOnce, selfContained: false)
+        let blocked: String = try page([printed(1, remote: .blocked, selfContained: false), loaded])
+        XCTAssertFalse(blocked.contains("https:"))
+        let harmless: String = try page([printed(1, remote: .blocked, selfContained: true), loaded])
+        XCTAssertTrue(harmless.contains("img-src data: rimu-cid: https: http:\""))
+    }
+
     /// No messages, or a body that is not the core's, gives no job.
     func testNoJobWithoutAPrintableBody() {
         XCTAssertNil(PrintDocument.job(subject: "s", messages: [], scope: .message))

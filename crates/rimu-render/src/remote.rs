@@ -32,6 +32,16 @@ pub(crate) fn css_is_remote(css: &str) -> bool {
     false
 }
 
+/// Returns true when a CSS fragment surely loads nothing, whatever the
+/// Content-Security-Policy allows.
+///
+/// Unlike [`css_is_remote`] this errs towards "may load": a backslash can
+/// spell `url(` or an address in a way the other check does not see, and
+/// `//` starts an address without naming a scheme.
+pub(crate) fn css_is_inert(css: &str) -> bool {
+    !css.contains('\\') && !css.contains("//") && !css_is_remote(css)
+}
+
 /// Returns true when a `srcset` value lists any non-embedded candidate.
 ///
 /// Inputs: the raw attribute value. Any candidate that is not a `data:` or
@@ -76,6 +86,14 @@ mod tests {
         assert!(css_is_remote("@import 'a.css';"));
         assert!(!css_is_remote("background:url(data:image/png;base64,AAA)"));
         assert!(!css_is_remote("color:red"));
+    }
+
+    #[test]
+    fn inert_css() {
+        assert!(css_is_inert("color:red;background:url(data:image/png;base64,AAA)"));
+        for css in ["background:\\75 rl(x)", "background:image-set(\"//x/y.png\" 1x)", "@import 'a.css'"] {
+            assert!(!css_is_inert(css), "{css}");
+        }
     }
 
     #[test]

@@ -2113,7 +2113,8 @@ for the print).
 Remote images print only where they are loaded on screen (loaded once, or
 the sender is always allowed); blocked images print as their placeholders
 and trackers stay blocked. A conversation's page has one content policy, so
-its remote images load only when no printed message is blocked.
+its remote images load only when every other printed message has them loaded
+too or surely loads nothing (`RenderedBody.isSelfContained`).
 
 The system's print dialog opens as a sheet on the window in use, with paper
 size, orientation and scaling; **Save as PDF** is its PDF menu, and the

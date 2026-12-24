@@ -8,7 +8,7 @@ use ammonia::Builder;
 
 use crate::aria::{filter_aria, ARIA_ATTRS};
 use crate::document::{csp_for, wrap_document, BodyText};
-use crate::images::strip_trackers;
+use crate::images::{strip_trackers, styles_are_inert};
 use crate::matches::{mark_body, MatchFinder};
 use crate::quotes::{fold_html, Quotes};
 use crate::remote::{srcset_is_remote, style_blocks_remote};
@@ -69,6 +69,11 @@ pub struct RenderedHtml {
     /// stops (remote `src`/`srcset`/`background`/`poster`, remote CSS). Reported
     /// whatever policy was used; plain links and tracking pixels do not count.
     pub has_remote_content: bool,
+    /// True when the document surely loads nothing from the network,
+    /// whatever its policy allows. False for some mail without remote
+    /// content too: whenever its CSS could hide an address (see the known
+    /// limits in `remote.rs`).
+    pub is_self_contained: bool,
     /// Remote images that load under [`RemoteContent::Allow`].
     pub remote_images: u32,
     /// Trackers removed from the document whatever the policy: references
@@ -168,6 +173,7 @@ pub fn render_html_translated(
     // Remote CSS is looked for while the sender's styles are still there, so
     // a simplified mail reports the same remote content as the mail as sent.
     let style_remote = style_blocks_remote(&body);
+    let inert_styles = styles_are_inert(&body);
     let body = match policy.layout {
         Layout::AsSent => body,
         Layout::Simplified => simplify(&body),
@@ -205,6 +211,7 @@ pub fn render_html_translated(
     RenderedHtml {
         document: wrap_document(&body, csp_for(policy.remote_content), body_text),
         has_remote_content,
+        is_self_contained: !has_remote_content && inert_styles,
         remote_images: found.images,
         trackers: found.trackers,
         tracker_names,

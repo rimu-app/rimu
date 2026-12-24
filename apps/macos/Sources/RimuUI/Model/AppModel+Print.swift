@@ -123,8 +123,8 @@ extension AppModel {
         let remoteLoaded: Bool
         switch body.remote {
         case .blocked:
-            // Nothing remote to load is as good as loaded: it holds no other message back.
-            remoteLoaded = !body.hasRemoteContent
+            // A mail that surely loads nothing is as good as loaded: it holds no other message back.
+            remoteLoaded = body.isSelfContained
         case .loadedOnce, .alwaysForSender:
             remoteLoaded = true
         }

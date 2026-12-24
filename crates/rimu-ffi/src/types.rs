@@ -577,6 +577,12 @@ pub struct RenderedBody {
     /// tables and pictures without the layout and styles.
     #[uniffi(default = false)]
     pub simplified: bool,
+    /// True when the document surely loads nothing from the network, even
+    /// on a page whose policy allows it. False also when the core cannot
+    /// tell, and where `has_remote_content` is false only because nothing
+    /// may be offered.
+    #[uniffi(default = false)]
+    pub is_self_contained: bool,
 }
 
 /// How much of the sender's design a rendered message keeps.
@@ -677,6 +683,7 @@ impl From<rimu_core::RenderedMessage> for RenderedBody {
             },
             is_html: rendered.is_html,
             simplified: rendered.simplified,
+            is_self_contained: rendered.is_self_contained,
         }
     }
 }

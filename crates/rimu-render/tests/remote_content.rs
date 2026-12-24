@@ -39,6 +39,25 @@ fn no_false_positives() {
 }
 
 #[test]
+fn only_mail_that_surely_loads_nothing_is_self_contained() {
+    for html in [
+        "<p style=\"color:red\">x</p><a href=\"https://example.com/\">link</a>",
+        "<img src=\"cid:logo@mail\"><style>p{color:red}</style>",
+    ] {
+        assert!(block(html).is_self_contained, "{html}");
+    }
+    for html in [
+        "<img src=\"https://t.example/p.gif\">",
+        // Not reported as remote, and still able to load.
+        "<p style=\"background:\\75 rl(ht\\74 p://t.example/b.png)\">x</p>",
+        "<style>p{background:\\75 rl(ht\\74 p://t.example/b.png)}</style><p>x</p>",
+        "<p style='background:image-set(\"//t.example/b.png\" 1x)'>x</p>",
+    ] {
+        assert!(!block(html).is_self_contained, "{html}");
+    }
+}
+
+#[test]
 fn cid_sources_are_rewritten() {
     let doc = block("<img src=\"cid:logo@mail.example\" alt=\"l\">").document;
     assert!(doc.contains("src=\"rimu-cid:logo%40mail.example\""), "{doc}");

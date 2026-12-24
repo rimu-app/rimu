@@ -13,7 +13,7 @@
 //! each is counted once; known ones are also named by vendor.
 
 use crate::document::escape_html;
-use crate::remote::css_is_remote;
+use crate::remote::{css_is_inert, css_is_remote};
 use crate::sanitize::BlockedTracker;
 use crate::sanitize::RemoteContent;
 use crate::trackers::css::neutralize_css;
@@ -116,6 +116,31 @@ pub(crate) fn strip_trackers(body: &str, policy: RemoteContent, list: &TrackerLi
     }
     out.push_str(&body[cursor..]);
     (out, found)
+}
+
+/// Whether a body's styles surely load nothing.
+///
+/// Input: the body after [`strip_trackers`]. Returns false when a `style`
+/// attribute or a `<style>` element holds CSS that is not
+/// [`css_is_inert`].
+pub(crate) fn styles_are_inert(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    let mut cursor = 0;
+    while let Some(offset) = lower[cursor..].find('<') {
+        let start = cursor + offset;
+        let open_end = tag_end(body, start);
+        if attributes_of(&body[start..open_end]).iter().any(|a| a.name == "style" && !css_is_inert(&a.value)) {
+            return false;
+        }
+        cursor = open_end;
+        if lower[start..].starts_with("<style") {
+            cursor = lower[open_end..].find("</style").map_or(body.len(), |i| open_end + i);
+            if !css_is_inert(&body[open_end..cursor]) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// A start tag with its known-tracker references removed.

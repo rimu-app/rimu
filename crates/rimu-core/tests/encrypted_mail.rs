@@ -658,6 +658,7 @@ fn decrypted_mail_loads_remote_content_only_when_asked_and_only_with_an_integrit
         let rendered = f.core.render_message(doc, asked).unwrap();
         assert_eq!(rendered.remote, RemoteState::Blocked);
         assert!(!rendered.has_remote_content, "nothing is offered");
+        assert!(!rendered.is_self_contained, "but there is something that must not load");
         assert!(rendered.document.contains("The plan is in the picture."));
         assert!(!rendered.document.contains("https://petrova.example/plan.png"));
     }

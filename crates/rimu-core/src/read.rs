@@ -37,6 +37,11 @@ pub struct RenderedMessage {
     /// True when the message refers to remote content that the blocking
     /// policy stops, so the UI can offer to load it. Trackers do not count.
     pub has_remote_content: bool,
+    /// True when the document surely loads nothing from the network, even
+    /// under a policy that allows it. Never withheld, unlike
+    /// `has_remote_content`, which is also false where nothing may be
+    /// offered.
+    pub is_self_contained: bool,
     /// Remote images that load once remote content is allowed.
     pub remote_images: u32,
     /// Trackers removed from the document in every state: references that
@@ -458,6 +463,7 @@ impl Core {
                 let rendered = render_html_translated(&html, &policy, matches, translate);
                 Ok(RenderedMessage {
                     document: rendered.document,
+                    is_self_contained: rendered.is_self_contained,
                     // Nothing to offer where nothing may load.
                     has_remote_content: match limit {
                         RemoteLimit::None | RemoteLimit::OnRequest => rendered.has_remote_content,
@@ -492,6 +498,7 @@ impl Core {
                     None => render_plain_text_marked(&text, matches, quotes),
                 },
                 has_remote_content: false,
+                is_self_contained: true,
                 remote_images: 0,
                 trackers: 0,
                 tracker_names: Vec::new(),

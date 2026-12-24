@@ -25,7 +25,8 @@ public struct PrintedMessage: Equatable, Sendable {
     public var attachments: [AttachmentInfo]
     /// The core's rendered document for the body (never with search highlights).
     public var document: String
-    /// Whether the document was rendered with remote images allowed.
+    /// Whether the document may stand on a page that allows remote images:
+    /// it was rendered with them, or surely loads nothing.
     public var remoteLoaded: Bool
 
     /// Create a message.
@@ -38,7 +39,7 @@ public struct PrintedMessage: Equatable, Sendable {
     ///   - date: The date as Unix seconds, if any.
     ///   - attachments: The attachments.
     ///   - document: The core's rendered document.
-    ///   - remoteLoaded: Whether remote images were allowed in that rendering.
+    ///   - remoteLoaded: Whether the document may stand on a page that allows remote images.
     public init(
         id: UInt64, from: [Person], to: [Person], cc: [Person], date: Int64?, attachments: [AttachmentInfo],
         document: String, remoteLoaded: Bool
@@ -288,8 +289,9 @@ public enum PrintDocument {
             body += "<div>\(shadow(style: chromeStyle, content: chrome))</div>\n"
             body += "<div>\(shadow(style: parts.baseStyle + bodyHostStyle, content: mail))</div>\n"
         }
-        let allAllowed: Bool = messages.allSatisfy(\.remoteLoaded)
-        let csp: String = allAllowed ? first.parts.csp : blockCSP
+        // The mails that load nothing carry the blocking policy themselves; one that loads images opens the page.
+        let opening: String? = split.map(\.parts.csp).first { $0 != blockCSP }
+        let csp: String = messages.allSatisfy(\.remoteLoaded) ? opening ?? blockCSP : blockCSP
         return page(csp: csp, baseStyle: first.parts.baseStyle, bodyClass: nil, body: body)
     }
 
