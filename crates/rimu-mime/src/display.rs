@@ -4,6 +4,7 @@ use mail_parser::PartKind;
 
 use crate::charset::part_text;
 use crate::ids::normalize_message_id;
+use crate::text::honest_name;
 use crate::unwrapped::with_message;
 
 /// The body of a message as it should be displayed.
@@ -40,15 +41,16 @@ pub struct AttachmentData {
 ///
 /// Inputs: the raw message and the attachment's position among the
 /// non-inline attachments, counted as [`crate::parse_message`] lists them.
-/// Returns the file, or `None` when there is no such attachment.
+/// Returns the file, named as it is listed (without control characters and
+/// marks that turn the text around), or `None` when there is no such
+/// attachment.
 pub fn attachment_data(raw: &[u8], index: usize) -> Option<AttachmentData> {
     with_message(raw, |msg| {
         let part = msg.attachments().filter(is_regular_attachment).nth(index)?;
         Some(AttachmentData {
             filename: part
                 .attachment_name()
-                .map(|n| n.trim().to_string())
-                .filter(|n| !n.is_empty())
+                .and_then(honest_name)
                 .unwrap_or_else(|| "attachment".into()),
             mime: mime_of(&part),
             data: part.decoded().into_owned(),
@@ -191,6 +193,18 @@ mod tests {
             }],
             ..Default::default()
         })
+    }
+
+    /// A file is saved under the name that was listed, not under one that
+    /// hides its ending.
+    #[test]
+    fn a_file_is_saved_under_the_name_it_is_listed_with() {
+        let raw = "Content-Type: application/octet-stream\r\n\
+            Content-Disposition: attachment; filename*=utf-8''invoice%E2%80%AEfdp.exe\r\n\r\nx";
+        let listed = crate::parse_message(raw.as_bytes(), &crate::no_extract).unwrap();
+        let file = attachment_data(raw.as_bytes(), 0).unwrap();
+        assert_eq!(file.filename, "invoicefdp.exe");
+        assert_eq!(listed.attachments[0].filename.as_deref(), Some("invoicefdp.exe"));
     }
 
     #[test]
