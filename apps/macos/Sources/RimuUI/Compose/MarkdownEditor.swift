@@ -616,13 +616,15 @@ struct MarkdownEditor: NSViewRepresentable {
             }
         }
 
-        /// A PNG or TIFF image on the pasteboard, as a PNG file.
+        /// A PNG or TIFF image on the pasteboard, as a PNG file without the
+        /// place it was taken.
         ///
         /// - Parameter board: The pasteboard.
         /// - Returns: The image, or `nil` when there is none.
         static func image(from board: NSPasteboard) -> IncomingFile? {
             if let png = board.data(forType: .png) {
-                return IncomingFile(filename: InlineImages.pastedFilename, mime: "image/png", data: png)
+                return IncomingFile(
+                    filename: InlineImages.pastedFilename, mime: "image/png", data: PhotoLocation.removed(from: png))
             }
             if let tiff = board.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff),
                 let png = rep.representation(using: .png, properties: [:])

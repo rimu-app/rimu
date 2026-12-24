@@ -2765,6 +2765,13 @@ changed, and the plain-text part keeps the source.
 `RIMU_SNAPSHOT_COMPOSE_IMAGE=1` (or `small`, `fit`, `menu`, `text-menu`) opens a
 compose window with a sample image in a snapshot run (use a copy of the data).
 
+Photos go into a draft without the place they were taken: `PhotoLocation`
+takes the GPS position out of a file's EXIF and XMP when it is added or
+pasted, in place, so the picture and the other details (date, camera,
+orientation) stay as they are, and the file on disk is not touched. It
+covers JPEG, HEIC, AVIF, PNG, WebP, TIFF and raw files built on TIFF. Places
+written as text (IPTC city names) and the position in videos stay.
+
 An image can be sent as a smaller copy (Figma section 47, "Reduce image
 file size"). For an image shown in the text, the image size menu (224 wide)
 ends with a hairline and the line "Reduce file size", with the smaller
@@ -2789,7 +2796,8 @@ become a PNG. When the type changes, the sent file's extension and MIME
 type follow ("IMG_1.heic" is sent as "IMG_1.jpg"). The copy is turned the
 way the image is shown, keeps the colour profile and the camera's details
 (EXIF, TIFF, IPTC), and leaves out where the photo was taken (GPS). An
-image left at Original is sent byte for byte. Animated GIFs, files with
+image left at Original is sent byte for byte, but without the place (see
+below). Animated GIFs, files with
 several pictures, SVG and anything the Mac cannot read are not offered the
 option. Copies are made off the main thread, once per image and limit
 (`ComposeModel.imageReductions`), and the sizes shown are those of the

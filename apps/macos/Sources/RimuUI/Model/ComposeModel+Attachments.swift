@@ -23,7 +23,9 @@ public struct IncomingFile: Sendable {
         self.data = data
     }
 
-    /// Read a file from disk (blocking; call off the main thread).
+    /// Read a file from disk (blocking; call off the main thread). A photo
+    /// is read without the place it was taken (`PhotoLocation`); the file on
+    /// disk is not changed.
     ///
     /// - Parameter url: The file.
     /// - Returns: The file with a MIME type from its extension.
@@ -34,7 +36,7 @@ public struct IncomingFile: Sendable {
         return IncomingFile(
             filename: url.lastPathComponent,
             mime: type?.preferredMIMEType ?? "application/octet-stream",
-            data: data
+            data: type?.conforms(to: .image) == true ? PhotoLocation.removed(from: data) : data
         )
     }
 }
