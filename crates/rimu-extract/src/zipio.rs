@@ -1,4 +1,5 @@
-//! Bounded ZIP access shared by the OOXML and ODF extractors.
+//! Bounded ZIP access shared by the extractors of zip-based formats and of
+//! zip archives.
 //!
 //! Every entry read is capped, and a document reading several entries shares
 //! one budget across them, so a decompression bomb cannot exhaust memory.
@@ -55,6 +56,19 @@ impl Budget {
     }
 }
 
+/// An entry's size as the archive states it.
+pub(crate) trait DeclaredSize {
+    /// Returns the uncompressed size, which may be a lie.
+    fn declared_size(&self) -> u64;
+}
+
+impl<R: Read + ?Sized> DeclaredSize for zip::read::ZipFile<'_, R> {
+    /// Returns the size in the entry's header.
+    fn declared_size(&self) -> u64 {
+        self.size()
+    }
+}
+
 /// Read one entry fully, refusing entries whose decompressed size exceeds `cap`.
 ///
 /// Inputs: the archive, the entry name and the maximum number of decompressed
@@ -77,10 +91,28 @@ pub(crate) fn read_entry_within(archive: &mut Archive<'_>, name: &str, budget: &
     if budget.is_spent() {
         return None;
     }
+    read_open(archive.by_name(name).ok()?, budget)
+}
+
+/// Read the entry at a position fully, as [`read_entry_within`] does.
+///
+/// Inputs: the archive, the entry's number and the remaining budget. Returns
+/// the content, or `None` as there, also for an encrypted entry.
+pub(crate) fn read_index_within(archive: &mut Archive<'_>, index: usize, budget: &mut Budget) -> Option<Vec<u8>> {
+    if budget.is_spent() {
+        return None;
+    }
+    read_open(archive.by_index(index).ok()?, budget)
+}
+
+/// Read an opened entry, charging the budget.
+///
+/// Inputs: the entry and the budget, which is not spent. Returns as
+/// [`read_entry_within`].
+fn read_open(entry: impl Read + Sized + DeclaredSize, budget: &mut Budget) -> Option<Vec<u8>> {
     let cap = budget.bytes;
-    let entry = archive.by_name(name).ok()?;
     budget.entries -= 1;
-    if entry.size() > cap as u64 {
+    if entry.declared_size() > cap as u64 {
         // Too large for what is left: the document has used its budget.
         budget.bytes = 0;
         return None;

@@ -4,6 +4,7 @@
 //! third-party parsing is wrapped so that corrupt input yields `None` instead
 //! of a panic. See the crate README for the supported formats.
 
+mod archive;
 mod cfb;
 mod doc;
 mod html;
@@ -76,6 +77,8 @@ enum Format {
     Rtf,
     Calendar,
     PlainText,
+    /// A zip archive that is no document: its names and what is inside.
+    Zip,
 }
 
 impl Format {
@@ -92,7 +95,14 @@ impl Format {
         if ["image/", "audio/", "video/"].iter().any(|p| mime.starts_with(p)) {
             return None;
         }
-        Self::from_mime(&mime).or_else(|| filename.and_then(Self::from_extension))
+        let by_name = || filename.and_then(Self::from_extension);
+        if matches!(mime.as_str(), "application/zip" | "application/x-zip" | "application/x-zip-compressed"
+            | "multipart/x-zip")
+        {
+            // Documents are zips too and are often sent as such: the name decides first.
+            return by_name().or(Some(Self::Zip));
+        }
+        Self::from_mime(&mime).or_else(by_name)
     }
 
     /// Map a normalized MIME type to a format.
@@ -142,6 +152,7 @@ impl Format {
             "odt" | "ods" | "odp" | "ott" | "ots" | "otp" => Self::Odf,
             "doc" | "dot" | "xls" | "xlt" | "ppt" | "pps" | "pot" => Self::LegacyOffice,
             "pages" | "numbers" | "key" => Self::IWork,
+            "zip" => Self::Zip,
             "html" | "htm" | "xhtml" => Self::Html,
             "ics" | "ical" | "ifb" => Self::Calendar,
             "rtf" => Self::Rtf,
@@ -166,6 +177,7 @@ impl Format {
             Self::LegacyOffice if data.starts_with(&cfb::MAGIC) => found(legacy::extract(data, limits)),
             Self::LegacyOffice => Self::extract_mislabelled(data, filename, limits),
             Self::IWork => found(iwork::extract(data, limits)),
+            Self::Zip => found(archive::extract(data, limits)),
             Self::Html => Extraction::Text(html::extract_html(data)),
             Self::Rtf => Extraction::Text(rtf::extract_rtf(data)),
             Self::Calendar => Extraction::Text(text::extract_ics(data)),

@@ -26,6 +26,7 @@ again once `pdf_parser_busy()` is false).
 | HTML | hand-written converter (drops script/style/head, decodes entities) |
 | DOC, XLS, PPT (Office 97-2003) | hand-written compound-file reader (`cfb.rs`); DOC through the piece table, XLS shared and cell strings and sheet names (BIFF5/8), PPT text records of slides and notes |
 | Pages, Numbers, Keynote | text storages and table strings of `Index/*.iwa` (Snappy-packed protocol buffers, `snappy.rs` and `iwa.rs`); `index.xml`/`index.apxl` of iWork '09 |
+| ZIP | the names of the files inside, then the text of those in a format above except PDF, one level deep (`archive.rs`) |
 | RTF | control-word stripper (`\'hh` in code page 1251, 932, 936, 949, 950 or 1252, `\uN`) |
 | iCalendar (.ics) | SUMMARY, DESCRIPTION, LOCATION, COMMENT, attendee names |
 | txt, csv, tsv, md, json | decoded text |
@@ -34,9 +35,10 @@ Text charset: UTF-8/UTF-16 (BOM), else windows-1251 if mostly Cyrillic, else win
 HTML that is not UTF-8 is read in the charset its `<meta>` tag names, if any
 (`decode_by_meta_charset`). `rimu-mime` converts text parts that declare a charset before
 they get here.
-MIME decides first; unknown or generic MIME types (`application/octet-stream`,
-`application/zip`) fall back to the file extension. Images, audio, video,
-and archives are unsupported.
+MIME decides first; unknown or generic MIME types (`application/octet-stream`) fall back to the file
+extension. For `application/zip` the extension decides first (a `.docx` sent that way is a document), and
+anything else is read as an archive. Images, audio, video and other archives (`.gz`, `.tar`, `.7z`, `.rar`)
+are unsupported.
 
 A file called `.doc`, `.xls` or `.ppt` that is not a compound file is read as RTF if it is one, else by its
 name's extension (a `.csv` sent as `application/vnd.ms-excel`).
@@ -63,6 +65,14 @@ iWork misses: encrypted documents, numbers and dates in tables, sheet and table 
 documents still in the old directory form zipped by hand (`x.pages/…` inside a zip) and gzipped `index.xml.gz`.
 `QuickLook/Preview.pdf` is not read: it adds little and would take the one PDF parser. Object types are Apple's
 undocumented ones, so a future format change can lose text without an error.
+
+Zip archives: at most 1000 entries are looked at, names take at most a tenth of the output (255 characters
+each), at most 100 files are read and 20 of those may be documents (decompression of each capped at 32 MiB);
+files read share four times the input limit, and one over the input limit is only named. Folders, `__MACOSX/`
+and `.DS_Store` are left out. Encrypted files and archives inside are named only. Names that are not UTF-8 are
+read as code page 866 if that gives Cyrillic, else code page 437. PDFs inside an archive are named but never
+parsed: one archive can hold hundreds, each could hold the one PDF parser for 30 s, and the single
+[`Extraction`] of the attachment cannot say both "here is text" and "a PDF overran" or "try again".
 
 ## Tests
 

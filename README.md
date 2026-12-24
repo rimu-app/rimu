@@ -21,7 +21,7 @@ in the core during sync and are set up in the app's Settings (see
 | `rimu-model` | Shared plain types (`IndexDoc`, `ParsedMessage`, `DocSet`) | working |
 | `rimu-mime` | Raw mail to `ParsedMessage` (`mail-parser`) | working |
 | `rimu-store` | SQLite metadata, raw message files, threading, the folder hierarchy, mail rules, snoozes, answers to invitations | working |
-| `rimu-extract` | Attachment text: PDF, OOXML, ODF, legacy Office, iWork, RTF, HTML | working |
+| `rimu-extract` | Attachment text: PDF, OOXML, ODF, legacy Office, iWork, zip, RTF, HTML | working |
 | `rimu-embed` | Embedding model, its pinned download, and vector store | working |
 | `rimu-search` | Tantivy index, query language, hybrid ranking | working |
 | `rimu-render` | HTML sanitizer, content policy, Markdown to HTML | working |

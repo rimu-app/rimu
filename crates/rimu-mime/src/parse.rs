@@ -595,7 +595,7 @@ iVBORw0KGgo=\r\n\
         assert_eq!(msg.attachments.len(), 5, "names are kept");
     }
 
-    /// Attachments without an extractor (images, archives) neither use up
+    /// Attachments without an extractor (images, audio) neither use up
     /// the count nor stop a later document from being read.
     #[test]
     fn unsupported_attachments_do_not_use_the_count() {
@@ -643,7 +643,7 @@ iVBORw0KGgo=\r\n\
         let mut budget = ExtractionBudget { files: 10, bytes: 100, chars: 1 };
         assert!(budget.extract(&extract, 3, || unreachable!("not decoded"), "image/jpeg", Some("a.jpg")).is_none());
         assert!(budget
-            .extract(&extract, 3, || unreachable!("not decoded"), "application/zip", Some("a.zip"))
+            .extract(&extract, 3, || unreachable!("not decoded"), "application/x-gzip", Some("a.gz"))
             .is_none());
         assert!(budget.extract(&extract, 3, || Cow::Owned(vec![1; 3]), "text/plain", None).is_some());
         assert!(
@@ -653,7 +653,7 @@ iVBORw0KGgo=\r\n\
         assert_eq!(counting.calls(), 1);
     }
 
-    /// Images and archives are not handed to the extractor, yet keep their
+    /// Images are not handed to the extractor, yet keep their
     /// name and their decoded size.
     #[test]
     fn unsupported_attachments_keep_name_and_size_without_the_extractor() {

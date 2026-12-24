@@ -76,7 +76,6 @@ fn unsupported_media_types() {
         ("image/png", "a.png"),
         ("audio/mpeg", "a.mp3"),
         ("video/mp4", "a.mp4"),
-        ("application/zip", "a.zip"),
         ("application/x-gzip", "a.gz"),
     ] {
         assert!(!is_supported(m, Some(f)), "{m}");
