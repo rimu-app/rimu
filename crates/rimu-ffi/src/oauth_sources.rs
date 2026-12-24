@@ -97,6 +97,27 @@ mod tests {
     use rimu_sync::{CredentialSource, OAuthClient, OAuthProvider};
     use std::io::{Read, Write};
 
+    /// Read one HTTP request to the end of its body.
+    ///
+    /// Input: the connection. Closing a socket with bytes still unread resets
+    /// it, and the client would lose the answer, so nothing may be left.
+    fn read_request(socket: &mut std::net::TcpStream) {
+        let (mut request, mut buffer) = (Vec::new(), [0u8; 4096]);
+        loop {
+            let text = String::from_utf8_lossy(&request).to_ascii_lowercase();
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let length = head.lines().find_map(|line| line.strip_prefix("content-length:")?.trim().parse().ok());
+                if body.len() >= length.unwrap_or(0) {
+                    return;
+                }
+            }
+            match socket.read(&mut buffer) {
+                Ok(count) if count > 0 => request.extend_from_slice(&buffer[..count]),
+                Ok(_) | Err(_) => return,
+            }
+        }
+    }
+
     /// A token endpoint on a local port that answers every request with a
     /// new access token and the refresh token `next`.
     fn token_endpoint(next: &'static str) -> String {
@@ -104,8 +125,7 @@ mod tests {
         let url = format!("http://127.0.0.1:{}/token", listener.local_addr().unwrap().port());
         std::thread::spawn(move || {
             for mut socket in listener.incoming().flatten() {
-                let mut buffer = [0u8; 4096];
-                let _ = socket.read(&mut buffer);
+                read_request(&mut socket);
                 let body = format!(r#"{{"access_token":"access","expires_in":3600,"refresh_token":"{next}"}}"#);
                 let _ = write!(
                     socket,
