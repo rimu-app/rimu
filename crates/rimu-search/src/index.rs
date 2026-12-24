@@ -10,11 +10,13 @@ use anyhow::{Context, Result};
 use rimu_model::{DocId, IndexDoc};
 use tantivy::collector::Count;
 use tantivy::directory::MmapDirectory;
+use tantivy::index::SegmentComponent;
 use tantivy::query::TermQuery;
 use tantivy::schema::IndexRecordOption;
 use tantivy::store::{Compressor, ZstdCompressor};
 use tantivy::{Index, IndexReader, IndexSettings, IndexWriter, ReloadPolicy, Searcher, Term};
 
+use crate::damage;
 use crate::schema::{self, Fields};
 
 /// Memory budget of the index writer. Tantivy flushes a segment when the
@@ -32,7 +34,7 @@ pub struct SearchIndex {
     writer: Mutex<IndexWriter>,
     /// Reader, reloaded on every commit.
     reader: IndexReader,
-    /// The index was created empty by [`SearchIndex::open`].
+    /// The index held no message when [`SearchIndex::open`] opened it.
     fresh: bool,
 }
 
@@ -40,41 +42,79 @@ impl SearchIndex {
     /// Open the index in `dir`, creating the directory and index if missing.
     ///
     /// If the stored schema differs from the current one (after an upgrade),
-    /// the directory is wiped and recreated; [`SearchIndex::is_fresh`] then
-    /// reports that the caller must re-add every message. Acquires the
-    /// writer lock, so only one process can open a directory at a time.
-    /// Returns the opened index.
+    /// or the index is damaged (a file is missing, cut short or garbage), the
+    /// directory is emptied and the index created anew;
+    /// [`SearchIndex::is_fresh`] then reports that the caller must re-add
+    /// every message. Acquires the writer lock, so only one process can open
+    /// a directory at a time. Returns the opened index. A lock held by
+    /// another process, missing permission, a full disk and the like are
+    /// errors and leave the index as it is.
     pub fn open(dir: &Path) -> Result<Self> {
         std::fs::create_dir_all(dir)?;
-        let (schema, fields) = schema::build_schema();
-        let existing = Index::open_in_dir(dir).ok();
-        let (index, fresh) = match existing {
-            Some(idx) if idx.schema() == schema => (idx, false),
-            other => {
-                if other.is_some() {
-                    tracing::warn!(dir = %dir.display(), "search index schema changed, rebuilding");
-                    std::fs::remove_dir_all(dir)?;
-                    std::fs::create_dir_all(dir)?;
-                }
-                let settings = IndexSettings {
-                    docstore_compression: Compressor::Zstd(ZstdCompressor::default()),
-                    ..IndexSettings::default()
-                };
-                let idx = Index::builder()
-                    .schema(schema)
-                    .settings(settings)
-                    .open_or_create(MmapDirectory::open(dir).context("opening index directory")?)?;
-                (idx, true)
+        match Self::open_existing(dir) {
+            Ok(Some(index)) => return Ok(index),
+            Ok(None) => {}
+            Err(error) if damage::is_damage(&error) => {
+                tracing::warn!(dir = %dir.display(), %error, "the search index is damaged, rebuilding");
             }
+            Err(error) => return Err(error).context("opening the search index"),
+        }
+        damage::clear(dir).context("emptying the search index")?;
+        Self::create(dir).context("creating the search index")
+    }
+
+    /// Open the index that is in `dir`.
+    ///
+    /// Returns `None` when there is none, or one with another schema, and
+    /// Tantivy's error when it cannot be opened.
+    fn open_existing(dir: &Path) -> tantivy::Result<Option<Self>> {
+        let directory = MmapDirectory::open(dir)?;
+        if !Index::exists(&directory)? {
+            return Ok(None);
+        }
+        let index = Index::open(directory)?;
+        let (schema, fields) = schema::build_schema();
+        if index.schema() != schema {
+            tracing::warn!(dir = %dir.display(), "search index schema changed, rebuilding");
+            return Ok(None);
+        }
+        Self::with_index(index, fields).map(Some)
+    }
+
+    /// Create an empty index in `dir`, which holds none.
+    ///
+    /// Returns the opened index or Tantivy's error.
+    fn create(dir: &Path) -> tantivy::Result<Self> {
+        let (schema, fields) = schema::build_schema();
+        let settings = IndexSettings {
+            docstore_compression: Compressor::Zstd(ZstdCompressor::default()),
+            ..IndexSettings::default()
         };
+        let index = Index::builder().schema(schema).settings(settings).open_or_create(MmapDirectory::open(dir)?)?;
+        Self::with_index(index, fields)
+    }
+
+    /// Open the writer and the reader of an index.
+    ///
+    /// Inputs: the index and its field handles. The writer comes first: with
+    /// its lock no other process changes the files the reader opens. Returns
+    /// the index ready for use, or Tantivy's error, among them that of a
+    /// missing file with word positions, which Tantivy itself reads as an
+    /// index without any (phrases would then match nothing).
+    fn with_index(index: Index, fields: Fields) -> tantivy::Result<Self> {
         schema::register_analyzer(&index);
-        let writer = index.writer(WRITER_HEAP_BYTES).context("acquiring the index writer lock")?;
-        let reader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
+        let writer = index.writer(WRITER_HEAP_BYTES)?;
+        for segment in index.searchable_segments()? {
+            segment.open_read(SegmentComponent::Positions)?;
+        }
+        let reader: IndexReader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
+        let fresh = reader.searcher().num_docs() == 0;
         Ok(Self { fields, writer: Mutex::new(writer), reader, fresh })
     }
 
-    /// Whether [`SearchIndex::open`] created the index empty (new directory
-    /// or schema upgrade).
+    /// Whether the index held no message when [`SearchIndex::open`] opened
+    /// it: a new directory, a schema upgrade, a damaged index, or one of
+    /// these whose messages were not queued again before the program ended.
     ///
     /// Returns true when the caller should queue every message for indexing.
     pub fn is_fresh(&self) -> bool {

@@ -228,8 +228,8 @@ impl Core {
     /// given with `--data`), never a parent of it. It and its `store`
     /// directory are created for their owner only and, on Unix, made so
     /// when found open to other users ([`make_private`]). If the keyword
-    /// index is new or was rebuilt for a schema change, every message is
-    /// queued for indexing again. The tracker list in use is the stored
+    /// index is empty (new, or rebuilt because its schema changed or its
+    /// files were damaged), every message is queued for indexing again. The tracker list in use is the stored
     /// download when it is newer than the bundled one. Once per store,
     /// rows of signed mail that name a sender from inside the signature
     /// are put right (see `stored_sender_repair`), and so are list previews

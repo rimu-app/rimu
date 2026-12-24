@@ -397,6 +397,16 @@ a mistake in the triggers; it is not part of a sync.
 - A Tantivy document is written once per message and never rewritten. It holds
   only immutable content: subject, body, addresses, attachment names and text,
   date, account, has-attachment, and the message row id as a fast field.
+- The index can always be built again from the store. When it opens with
+  another schema than this build's, or damaged (a missing, cut or garbage
+  file, or one in a format this Tantivy cannot read; `damage.rs`),
+  `SearchIndex::open` empties its directory and creates it anew. Whenever an
+  opened index holds no message, `Core::open` queues every message for it
+  again, so a start that ended between the two is made good by the next.
+  The directory is emptied only under Tantivy's writer lock, and never for
+  an error that is not damage (the lock held by another process, no
+  permission, a full disk): that one is returned. Damage inside a file whose
+  end is intact is not looked for, since that means reading the whole index.
 - Mutable state (folder, labels, read, starred) is not in the index.
   `in:`, `is:unread` and similar filters are resolved by the store into a
   bitset of message ids, kept in memory per mailbox and updated on change

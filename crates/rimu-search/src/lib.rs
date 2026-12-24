@@ -14,6 +14,7 @@
 
 pub mod build;
 pub mod correct;
+mod damage;
 pub mod expand;
 pub mod index;
 pub mod query;
