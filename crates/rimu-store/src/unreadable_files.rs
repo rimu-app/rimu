@@ -269,6 +269,7 @@ fn is_damage(error: &StoreError) -> bool {
         | StoreError::SchemaTooNew { .. }
         | StoreError::NotFound(_)
         | StoreError::MovePending
+        | StoreError::Damaged(_)
         | StoreError::Corrupt(_) => false,
     }
 }

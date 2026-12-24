@@ -31,6 +31,11 @@ pub enum StoreError {
     /// so it has no server-side identity to act on.
     #[error("the message is still being moved; try again once the move has synced")]
     MovePending,
+    /// The database's content is damaged, found by Rimu's own checks. SQLite
+    /// reports damage as [`StoreError::Sqlite`]; [`StoreError::problem`]
+    /// tells either.
+    #[error("the database is damaged: {0}")]
+    Damaged(String),
     /// A stored value could not be interpreted.
     #[error("corrupt value in database: {0}")]
     Corrupt(String),
@@ -40,6 +45,15 @@ pub enum StoreError {
 pub type Result<T> = std::result::Result<T, StoreError>;
 
 impl StoreError {
+    /// The data is being used by another process.
+    ///
+    /// Input: what is in use, in words. Returns the error SQLite gives for a
+    /// locked database, which [`StoreError::problem`] knows.
+    pub fn in_use(what: &str) -> Self {
+        let busy = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY);
+        StoreError::Sqlite(rusqlite::Error::SqliteFailure(busy, Some(what.to_string())))
+    }
+
     /// Wrap an I/O error with the path it happened on.
     ///
     /// Inputs: the path and the error. Returns the [`StoreError::Io`] value.

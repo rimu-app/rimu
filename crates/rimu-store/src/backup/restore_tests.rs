@@ -1,0 +1,369 @@
+//! Tests of putting backups into stores.
+
+use std::path::{Path, PathBuf};
+
+use super::super::fixture::{comparable, full_store, raw, receive, thread_of, NOW};
+use super::super::format::{self, Header};
+use super::*;
+use crate::{MailboxRole, OutboxState, Store, StoreProblem, MAY_HAVE_BEEN_DELIVERED};
+
+/// Export a store to a file in a directory. Returns the file.
+fn export(store: &Store, dir: &Path) -> PathBuf {
+    let path = dir.join("export.rimubackup");
+    store.export_backup(&path, NOW).unwrap();
+    path
+}
+
+/// A backup file with the given data and no files. Returns it as read.
+fn made_up(dir: &Path, data: &LocalData) -> Backup {
+    let path = dir.join("made-up.rimubackup");
+    let mut out = Vec::new();
+    let json = serde_json::to_vec(data).unwrap();
+    format::write(&mut out, &Header::default(), &json, &[], &|_| None).unwrap();
+    std::fs::write(&path, out).unwrap();
+    Backup::read(&path).unwrap()
+}
+
+/// The number of rows a query finds.
+fn number(store: &Store, sql: &str) -> i64 {
+    store.read(|conn| Ok(conn.query_row(sql, [], |row| row.get(0))?)).unwrap()
+}
+
+#[test]
+fn everything_comes_back_in_an_empty_store() {
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let source = full_store(old.path());
+    let backup = Backup::read(&export(&source, old.path())).unwrap();
+    let summary = backup.summary().unwrap();
+    assert_eq!(summary.accounts, ["me@example.com", "me@work.example"]);
+    assert_eq!((summary.created_at, summary.files, summary.missing_files), (NOW, 3, 0));
+
+    let store = Store::open(new.path()).unwrap();
+    let report = store.restore_backup(&backup, Origin::Own, NOW).unwrap();
+    assert_eq!(report.added, summary.counts);
+    let one = Counts { accounts: 2, ..Counts::default() };
+    let all_ones = Counts {
+        signatures: 1,
+        aliases: 1,
+        rules: 1,
+        templates: 1,
+        snoozes: 1,
+        saved_searches: 1,
+        blocked_senders: 1,
+        trusted_senders: 1,
+        unsubscribe_requests: 1,
+        invite_answers: 1,
+        drafts: 1,
+        outbox: 1,
+        pgp_keys: 1,
+        settings: 1,
+        ..one
+    };
+    assert_eq!(report.added, all_ones, "the fixture has one of everything");
+    assert_eq!((report.unusable, report.missing_files, report.snoozes_waiting), (0, 0, 1));
+    assert_eq!(comparable(&store), comparable(&source));
+    let ids = |store: &Store| store.accounts().unwrap().iter().map(|account| account.id).collect::<Vec<_>>();
+    assert_eq!(ids(&store), ids(&source), "the app's settings name accounts by id");
+
+    // Again: nothing is new.
+    let again = store.restore_backup(&backup, Origin::Own, NOW).unwrap();
+    assert_eq!(again.added, Counts::default());
+    assert_eq!(again.already_there, Counts { settings: 0, ..all_ones }, "settings go into a new store only");
+    assert_eq!(comparable(&store), comparable(&source));
+}
+
+/// The mail comes back under other row ids; snoozes, drafts and rules find
+/// their messages and folders again.
+#[test]
+fn restored_data_is_tied_to_mail_as_it_arrives() {
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let backup = Backup::read(&export(&full_store(old.path()), old.path())).unwrap();
+    let store = Store::open(new.path()).unwrap();
+    store.raise_mail_ids(backup.header.ids).unwrap();
+    store.restore_backup(&backup, Origin::Own, NOW).unwrap();
+    let me = store.accounts().unwrap()[0].id;
+    // As sync lists them.
+    let bills = store.upsert_listed_mailbox(me, "Work/Bills", None, Some('/')).unwrap();
+    let inbox = store.upsert_listed_mailbox(me, "INBOX", Some(MailboxRole::Inbox), Some('/')).unwrap();
+    assert_eq!(store.rules(None).unwrap()[0].actions[0].mailbox(), Some(bills));
+    let two = receive(&store, inbox, 7, "two");
+    let one = receive(&store, inbox, 8, "one");
+    assert!(two > ID_MARGIN.message as u64, "message ids the app remembers are not given out again");
+    assert_eq!(store.snooze_state(thread_of(&store, one)).unwrap(), (Some(NOW + 86_400), None));
+    assert_eq!(store.snooze_state(thread_of(&store, two)).unwrap(), (None, None));
+    let draft = store.drafts().unwrap()[0].id;
+    assert_eq!(store.draft(draft).unwrap().in_reply_to, Some(two));
+    assert_eq!(store.draft(draft).unwrap().attachments[0].data, b"the plan");
+}
+
+/// Whatever state it was in, nothing in the outbox goes out by itself.
+#[test]
+fn the_outbox_is_held() {
+    for state in [OutboxState::Queued, OutboxState::Sending, OutboxState::Sent, OutboxState::Failed] {
+        for origin in [Origin::Own, Origin::ChosenFile] {
+            let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let source = full_store(old.path());
+            source.write(|tx| Ok(tx.execute("UPDATE outbox SET state = ?1", [state.as_str()])?)).unwrap();
+            let backup = Backup::read(&export(&source, old.path())).unwrap();
+            let store = Store::open(new.path()).unwrap();
+            store.restore_backup(&backup, origin, NOW).unwrap();
+            let me = store.accounts().unwrap()[0].id;
+            let far = NOW + 1_000_000_000;
+            assert!(store.due_outgoing(me, far).unwrap().is_empty());
+            assert!(store.outgoing_awaiting_copy(me).unwrap().is_empty());
+            assert_eq!(store.next_outgoing_due(far).unwrap(), None);
+            assert_eq!(store.recover_interrupted_outgoing(me).unwrap(), 0);
+            let held = &store.outbox(me).unwrap()[0];
+            assert_eq!(held.state, OutboxState::Failed);
+            assert!(held.last_error.as_deref().unwrap().starts_with(MAY_HAVE_BEEN_DELIVERED));
+            assert_eq!(store.outgoing_raw(held.id).unwrap(), raw("outgoing"));
+        }
+    }
+}
+
+/// What the store has wins: its names, signature, servers, answers and
+/// texts stay, and the file only adds.
+#[test]
+fn a_chosen_file_adds_and_does_not_replace() {
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let backup = Backup::read(&export(&full_store(old.path()), old.path())).unwrap();
+    let store = Store::open(new.path()).unwrap();
+    let me = store.add_account("Me@Example.com", "Newer Me").unwrap();
+    store.set_signature(me, "Newer").unwrap();
+    store.set_imap_server(me, "newer.example.com", 993).unwrap();
+    store.upsert_listed_mailbox(me, "INBOX", Some(MailboxRole::Inbox), Some('/')).unwrap();
+    store.save_template(None, "offer", "", "A newer text", &[]).unwrap();
+    let key = crate::InviteKey { account: me, uid: "event@example.org", recurrence_id: "" };
+    let answer = crate::StoredInviteAnswer { sequence: 2, answer: crate::InviteAnswer::Declined, answered_at: NOW };
+    store.set_invite_answer(&key, &answer).unwrap();
+
+    let report = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+    let account = store.account(me).unwrap();
+    assert_eq!((account.display_name.as_str(), account.signature.as_str()), ("Newer Me", "Newer"));
+    assert_eq!(account.label, "Private", "an empty name is filled");
+    assert_eq!(account.imap.as_ref().map(|(host, _)| host.as_str()), Some("newer.example.com"));
+    assert_eq!(account.smtp, None, "no server comes from a file");
+    assert_eq!(store.invite_answer(&key).unwrap(), Some(answer));
+    let names: Vec<String> = store.templates().unwrap().into_iter().map(|template| template.name).collect();
+    assert_eq!(names, ["offer", "Offer (2)"]);
+    assert_eq!(store.setting("search-encrypted-mail").unwrap(), None, "a store in use keeps its settings");
+    assert_eq!(report.rules_without_folder, 1, "this account has no such folder");
+    assert_eq!(store.rules(None).unwrap()[0].actions[0].mailbox(), None);
+
+    // The account it added names its servers for the user, but has none.
+    let [added] = report.accounts_to_sign_in.as_slice() else { panic!("{report:?}") };
+    assert_eq!(added.email, "me@work.example");
+    assert_eq!(store.account(added.id).unwrap().imap, None);
+
+    let again = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+    assert_eq!(again.added, Counts::default(), "{again:?}");
+    assert!(again.accounts_to_sign_in.is_empty());
+}
+
+/// A file cannot name a server for a password to go to, whoever made it.
+#[test]
+fn servers_in_a_chosen_file_are_only_reported() {
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let backup = Backup::read(&export(&full_store(old.path()), old.path())).unwrap();
+    let store = Store::open(new.path()).unwrap();
+    let report = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+    assert_eq!(report.accounts_to_sign_in[0].imap, Some(("imap.example.com".into(), 993)));
+    for account in store.accounts().unwrap() {
+        assert_eq!((account.imap, account.smtp), (None, None));
+    }
+}
+
+/// A rule that shares only its name is added switched off; one that differs
+/// in nothing but the switch is the same rule.
+#[test]
+fn rules_do_not_run_twice() {
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let source = full_store(old.path());
+    let backup = Backup::read(&export(&source, old.path())).unwrap();
+    let store = Store::open(new.path()).unwrap();
+    store.restore_backup(&backup, Origin::Own, NOW).unwrap();
+    let rule = store.rules(None).unwrap().remove(0);
+    store.set_rule_enabled(rule.id, false).unwrap();
+    let report = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+    assert_eq!((report.added.rules, report.already_there.rules), (0, 1));
+    assert!(!store.rules(None).unwrap()[0].enabled, "switched off since, and stays off");
+
+    let theirs = source.rules(None).unwrap().remove(0);
+    let mut changed = RuleDraftOf(&theirs).draft();
+    changed.conditions[0].text = "receipt".into();
+    source.update_rule(theirs.id, &changed).unwrap();
+    let backup = Backup::read(&export(&source, old.path())).unwrap();
+    let report = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+    assert_eq!((report.added.rules, report.rules_switched_off), (1, 1));
+    assert!(store.rules(None).unwrap().iter().all(|rule| !rule.enabled));
+}
+
+/// Turns a stored rule into what `update_rule` takes.
+struct RuleDraftOf<'a>(&'a crate::Rule);
+
+impl RuleDraftOf<'_> {
+    /// The rule as a draft.
+    fn draft(&self) -> crate::RuleDraft {
+        crate::RuleDraft {
+            account: self.0.account,
+            name: self.0.name.clone(),
+            enabled: self.0.enabled,
+            mode: self.0.mode,
+            conditions: self.0.conditions.clone(),
+            actions: self.0.actions.clone(),
+        }
+    }
+}
+
+/// Snoozes that are over in a chosen file do not bring old mail back.
+#[test]
+fn snoozes_that_are_over_are_left_out_of_an_import() {
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let backup = Backup::read(&export(&full_store(old.path()), old.path())).unwrap();
+    let store = Store::open(new.path()).unwrap();
+    let report = store.restore_backup(&backup, Origin::ChosenFile, NOW + 90_000).unwrap();
+    assert_eq!((report.added.snoozes, report.already_there.snoozes), (0, 1));
+    assert_eq!(number(&store, "SELECT count(*) FROM waiting_snooze"), 0);
+}
+
+/// A draft from a chosen file never takes the place of the server's version
+/// or of one that was deleted, and one that was sent does not come back.
+#[test]
+fn an_imported_draft_is_a_draft_of_its_own() {
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let backup = Backup::read(&export(&full_store(old.path()), old.path())).unwrap();
+    let id = backup.data().accounts[0].drafts[0].message_id.clone().unwrap();
+    let store = Store::open(new.path()).unwrap();
+    let me = store.add_account("me@example.com", "Me").unwrap();
+    store
+        .write(|tx| {
+            Ok(tx.execute("INSERT INTO draft_tombstone (account_id, message_id) VALUES (?1, ?2)", params![me.0, id])?)
+        })
+        .unwrap();
+    assert_eq!(store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap().added.drafts, 1);
+    let upload = store.drafts_to_upload(me).unwrap();
+    assert_eq!(upload.len(), 1);
+    assert_eq!(number(&store, "SELECT count(*) FROM draft d JOIN draft_tombstone t ON t.message_id = d.message_id"), 0);
+
+    // An id that is not one of Rimu's drafts would let a file overwrite any message.
+    let mut data = backup.data().clone();
+    data.accounts[0].drafts[0].message_id = Some("somebodys-mail@x.example".into());
+    data.accounts[0].drafts[0].markdown = "Other text".into();
+    let foreign = made_up(old.path(), &data);
+    store.restore_backup(&foreign, Origin::ChosenFile, NOW).unwrap();
+    assert_eq!(number(&store, "SELECT count(*) FROM draft WHERE message_id LIKE 'somebodys%'"), 0);
+    assert_eq!(number(&store, "SELECT count(*) FROM draft WHERE markdown = 'Other text'"), 1);
+}
+
+/// Files with names that climb out of their directory, unknown words and
+/// absurd values cost the item they are in, not the store.
+#[test]
+fn a_hostile_file_does_no_harm() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("store")).unwrap();
+    let file = |filename: &str| TemplateFileData {
+        filename: filename.into(),
+        mime: "text/plain\r\nX: y".into(),
+        file: "../../../../etc/passwd".into(),
+    };
+    let rule = |kind: &str| RuleData {
+        name: "r".into(),
+        enabled: true,
+        match_mode: "all".into(),
+        conditions: vec![RuleConditionData { field: "subject".into(), test: "contains".into(), text: "x".into() }],
+        actions: vec![RuleActionData { kind: kind.into(), mailbox: None }],
+    };
+    let data = LocalData {
+        accounts: vec![AccountData {
+            id: i64::MAX,
+            email: "me@example.com".into(),
+            display_name: "Me\r\nBcc: x@y".into(),
+            imap: Some(ServerData { host: "a b/../c".into(), port: 0 }),
+            rules: vec![rule("run_program"), rule("mark_read")],
+            outbox: vec![OutboxData {
+                file: "zz".into(),
+                rcpt_to: vec!["a@b.example".into()],
+                ..OutboxData::default()
+            }],
+            ..AccountData::default()
+        }],
+        templates: vec![TemplateData {
+            name: "T".into(),
+            files: vec![file("../../evil.sh")],
+            ..TemplateData::default()
+        }],
+        settings: vec![SettingData { name: "charset-repair".into(), value: "x".into() }],
+        ..LocalData::default()
+    };
+    let backup = made_up(dir.path(), &data);
+    let report = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+    assert!(report.unusable > 0);
+    assert!(report.added.rules <= 1);
+    assert_eq!(report.added.outbox, 0);
+    assert_eq!(report.added.settings, 0);
+    let account = store.accounts().unwrap().remove(0);
+    assert!(account.id.0 < 1_000, "ids of a file are not taken over");
+    assert!(!account.display_name.contains(['\r', '\n']));
+    for template in store.templates().unwrap() {
+        assert!(template.files.is_empty());
+    }
+    let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(names.len(), 2, "nothing was written beside the store: {names:?}");
+}
+
+/// A disk that fills up in the middle leaves the store as it was.
+#[test]
+fn a_full_disk_leaves_the_store_as_it_was() {
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let source = full_store(old.path());
+    source.set_signature(source.accounts().unwrap()[0].id, &"long ".repeat(20_000)).unwrap();
+    let backup = Backup::read(&export(&source, old.path())).unwrap();
+    let store = Store::open(new.path()).unwrap();
+    let pages = number(&store, "PRAGMA page_count");
+    let limit = |pages: i64| {
+        store.write(|tx| Ok(tx.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |_| Ok(()))?)).unwrap();
+    };
+    limit(pages + 2);
+    let error = store.restore_backup(&backup, Origin::Own, NOW).unwrap_err();
+    let BackupError::Store(error) = error else { panic!("{error:?}") };
+    assert_eq!(error.problem(), Some(StoreProblem::DiskFull));
+    assert_eq!(comparable(&store), LocalData::default());
+    assert!(store.blobs.stored_hashes().unwrap().is_empty(), "the files are gone again");
+    limit(1_000_000);
+    store.restore_backup(&backup, Origin::Own, NOW).unwrap();
+    assert_eq!(comparable(&store), comparable(&source));
+}
+
+/// A backup of the first format version, written once and never again.
+const VERSION_1: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/backup-v1.rimubackup");
+
+/// Files of the first format version can be read for good. If this fails
+/// after a change of the types in `data.rs`, that change needs a new format
+/// version and a step in `format::STEPS`; the file itself never changes.
+#[test]
+fn a_backup_of_the_first_format_version_is_still_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let backup = Backup::read(Path::new(VERSION_1)).unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let report = store.restore_backup(&backup, Origin::Own, NOW).unwrap();
+    assert_eq!(report.added, backup.summary().unwrap().counts);
+    assert_eq!((report.unusable, report.missing_files), (0, 0));
+    let fresh = tempfile::tempdir().unwrap();
+    let mut expected = comparable(&full_store(fresh.path()));
+    let mut found = comparable(&store);
+    // Rimu gives each draft an id of its own.
+    for data in [&mut expected, &mut found] {
+        assert!(data.accounts[0].drafts[0].message_id.take().is_some());
+    }
+    assert_eq!(found, expected);
+}
+
+/// Writes the file above. Not to be run again.
+#[test]
+#[ignore = "wrote the frozen file once"]
+fn write_the_backup_of_the_first_format_version() {
+    let path = Path::new(VERSION_1);
+    assert!(!path.exists(), "the file is frozen");
+    let dir = tempfile::tempdir().unwrap();
+    full_store(dir.path()).export_backup(path, NOW).unwrap();
+}

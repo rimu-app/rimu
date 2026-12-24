@@ -548,7 +548,7 @@ async fn watch(core: &Core, data_dir: &Path, email: Option<&str>) -> anyhow::Res
 
     let stop = tokio::sync::Notify::new();
     let on_sync = |report: &SyncReport| {
-        if report.downloaded + report.flag_changes + report.removed_copies == 0 {
+        if report.downloaded + report.kept + report.flag_changes + report.removed_copies == 0 {
             return;
         }
         match index_all(core) {

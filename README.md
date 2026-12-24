@@ -185,6 +185,13 @@ Keychain service (`app.kitte.mail`, `app.shide.mail`) is copied to
 `app.rimu.mail` when it is first read. Details: `apps/macos/README.md`,
 "Coming from Kitte or Shide".
 
+What exists only on this Mac (accounts without their passwords, rules,
+templates, drafts, snoozes and the like) is backed up to `backups/` in the
+data directory about once a day when it changed. The core can replace a
+damaged database from these; the damaged files are kept in `damaged/`. The
+app has no screen for this yet. See "Backup and recovery" in
+[docs/architecture.md](docs/architecture.md).
+
 ## Building the app
 
 ```bash

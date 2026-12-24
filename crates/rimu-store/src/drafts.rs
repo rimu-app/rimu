@@ -259,7 +259,8 @@ impl Store {
             if changed == 0 {
                 return Err(StoreError::NotFound("draft"));
             }
-            Ok(())
+            // As in `write_draft`: a restored draft keeps what it forwards.
+            crate::waiting::tie_draft(tx, draft.0)
         })
     }
 
@@ -734,6 +735,9 @@ pub(crate) fn write_draft(
             &hash.0[..]
         ])?;
     }
+    // The window may have been opened before the message a restored draft
+    // answers was downloaded again.
+    crate::waiting::tie_draft(tx, draft.0)?;
     Ok((draft, replaced))
 }
 

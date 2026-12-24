@@ -19,7 +19,7 @@ pub enum PgpKeySource {
 
 impl PgpKeySource {
     /// The word the source is stored as.
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             PgpKeySource::Autocrypt => "autocrypt",
             PgpKeySource::File => "file",
@@ -143,6 +143,19 @@ impl Store {
                 params![key.fingerprint, email, key.source.as_str(), now],
             )? > 0;
             Ok(changed || named)
+        })
+    }
+
+    /// Whether an OpenPGP key is stored for an address.
+    ///
+    /// Inputs: the key's fingerprint, upper-case hex, and the address.
+    pub fn has_pgp_key_for(&self, fingerprint: &str, email: &str) -> Result<bool> {
+        self.read(|conn| {
+            Ok(conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM pgp_key_address WHERE fingerprint = ?1 AND email = ?2)",
+                params![fingerprint, email.trim().to_lowercase()],
+                |row| row.get(0),
+            )?)
         })
     }
 

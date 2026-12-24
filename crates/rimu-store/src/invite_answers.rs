@@ -38,7 +38,7 @@ impl InviteAnswer {
     ///
     /// Input: the stored number. Returns the answer, or
     /// [`StoreError::Corrupt`] for a number no answer is stored as.
-    fn from_code(code: i64) -> Result<InviteAnswer> {
+    pub(crate) fn from_code(code: i64) -> Result<InviteAnswer> {
         match code {
             0 => Ok(InviteAnswer::Accepted),
             1 => Ok(InviteAnswer::Maybe),

@@ -129,7 +129,7 @@ fn valid_key(key: &str) -> bool {
 ///
 /// Inputs: the template-files directory and a key. Returns the path, or
 /// `None` when the key is not plain hex.
-fn file_path(dir: &Path, key: &str) -> Option<PathBuf> {
+pub(crate) fn file_path(dir: &Path, key: &str) -> Option<PathBuf> {
     valid_key(key).then(|| dir.join(key))
 }
 
@@ -181,7 +181,7 @@ fn checked_files(dir: &Path, files: &[TemplateFile]) -> std::result::Result<Vec<
 ///
 /// Input: a name. Returns the name without surrounding whitespace, in
 /// Unicode lower case.
-fn name_key(name: &str) -> String {
+pub(crate) fn name_key(name: &str) -> String {
     name.trim().to_lowercase()
 }
 

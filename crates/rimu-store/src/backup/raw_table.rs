@@ -1,0 +1,158 @@
+//! Reading whole tables row by row, from a database that may be of an
+//! older schema or damaged.
+//!
+//! No joins and no indexes: each table is read on its own, in the order of
+//! its key, and put together by the caller. A column an older schema does
+//! not have reads as absent. Where a page cannot be read, the table is read
+//! from its other end as well, so one bad page costs the rows on it and not
+//! the table.
+
+use std::collections::{HashMap, HashSet};
+
+use rusqlite::types::{Value, ValueRef};
+use rusqlite::Connection;
+
+/// A table to read: its name, the columns wanted and the key it is stored by.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Table {
+    /// The table.
+    pub name: &'static str,
+    /// The columns to read.
+    pub columns: &'static [&'static str],
+    /// The columns of its primary key, which are among `columns`.
+    pub key: &'static [&'static str],
+}
+
+/// One row: its values by column. A column the table does not have is absent.
+#[derive(Debug, Clone, Default)]
+pub(super) struct RawRow(HashMap<&'static str, Value>);
+
+/// The rows of a table that could be read.
+#[derive(Debug, Default)]
+pub(super) struct RawTable {
+    /// The rows, in the order of the key.
+    pub rows: Vec<RawRow>,
+    /// Whether these are all of them.
+    pub complete: bool,
+}
+
+impl RawRow {
+    /// A text column; `None` when it is NULL, absent or no text.
+    pub fn text(&self, column: &str) -> Option<String> {
+        match self.0.get(column) {
+            Some(Value::Text(text)) => Some(text.clone()),
+            Some(Value::Null | Value::Integer(_) | Value::Real(_) | Value::Blob(_)) | None => None,
+        }
+    }
+
+    /// A text column that is never NULL; empty when it is absent.
+    pub fn text_or_empty(&self, column: &str) -> String {
+        self.text(column).unwrap_or_default()
+    }
+
+    /// An integer column; `None` when it is NULL, absent or no integer.
+    pub fn int(&self, column: &str) -> Option<i64> {
+        match self.0.get(column) {
+            Some(Value::Integer(number)) => Some(*number),
+            Some(Value::Null | Value::Real(_) | Value::Text(_) | Value::Blob(_)) | None => None,
+        }
+    }
+
+    /// A yes/no column. Inputs: the column and what it means when absent.
+    pub fn flag(&self, column: &str, absent: bool) -> bool {
+        self.int(column).map_or(absent, |number| number != 0)
+    }
+
+    /// A column of bytes; `None` when it is NULL, absent or no bytes.
+    pub fn bytes(&self, column: &str) -> Option<&[u8]> {
+        match self.0.get(column) {
+            Some(Value::Blob(bytes)) => Some(bytes),
+            Some(Value::Null | Value::Integer(_) | Value::Real(_) | Value::Text(_)) | None => None,
+        }
+    }
+
+    /// The values of the key, to know a row again.
+    fn key(&self, table: &Table) -> Vec<String> {
+        table.key.iter().map(|column| format!("{:?}", self.0.get(column))).collect()
+    }
+}
+
+/// Read a table.
+///
+/// Inputs: the connection and the table. A table the database does not have
+/// (an older schema) is empty and complete. Returns what could be read.
+pub(super) fn read(conn: &Connection, table: &Table) -> RawTable {
+    let unreadable = || RawTable { rows: Vec::new(), complete: false };
+    let Ok(present) = columns_of(conn, table.name) else { return unreadable() };
+    if present.is_empty() {
+        return RawTable { rows: Vec::new(), complete: true };
+    }
+    let columns: Vec<&'static str> = table.columns.iter().copied().filter(|c| present.contains(*c)).collect();
+    let mut forward = Vec::new();
+    if scan(conn, table, &columns, false, &HashSet::new(), &mut forward).is_ok() {
+        return RawTable { rows: forward, complete: true };
+    }
+    let seen: HashSet<Vec<String>> = forward.iter().map(|row| row.key(table)).collect();
+    let mut backward = Vec::new();
+    // Its error is the one above: the table is incomplete either way.
+    let _ = scan(conn, table, &columns, true, &seen, &mut backward);
+    backward.reverse();
+    forward.append(&mut backward);
+    RawTable { rows: forward, complete: false }
+}
+
+/// The names of a table's columns. Returns none for a table that is not there.
+fn columns_of(conn: &Connection, table: &str) -> rusqlite::Result<HashSet<String>> {
+    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info(?1)")?;
+    let rows = stmt.query_map([table], |row| row.get(0))?;
+    rows.collect()
+}
+
+/// Read rows from one end of a table until its other end, a row of `stop`
+/// or the first error.
+///
+/// Inputs: the connection, the table, the columns it has, whether to start
+/// at the end, the keys to stop at and where the rows go. Returns the error
+/// that ended it, if one did; the rows read before it are kept.
+fn scan(
+    conn: &Connection,
+    table: &Table,
+    columns: &[&'static str],
+    backward: bool,
+    stop: &HashSet<Vec<String>>,
+    rows: &mut Vec<RawRow>,
+) -> rusqlite::Result<()> {
+    let direction = if backward { " DESC" } else { "" };
+    let order: Vec<String> = table.key.iter().map(|column| format!("\"{column}\"{direction}")).collect();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT \"{}\" FROM \"{}\" NOT INDEXED ORDER BY {}",
+        columns.join("\", \""),
+        table.name,
+        order.join(", ")
+    ))?;
+    let mut found = stmt.query([])?;
+    while let Some(row) = found.next()? {
+        let mut values = HashMap::with_capacity(columns.len());
+        for (at, column) in columns.iter().enumerate() {
+            values.insert(*column, owned(row.get_ref(at)?));
+        }
+        let row = RawRow(values);
+        if stop.contains(&row.key(table)) {
+            break;
+        }
+        rows.push(row);
+    }
+    Ok(())
+}
+
+/// Copy a value out of a row. Text that is not UTF-8 (a damaged page) has
+/// its bad bytes replaced.
+fn owned(value: ValueRef<'_>) -> Value {
+    match value {
+        ValueRef::Null => Value::Null,
+        ValueRef::Integer(number) => Value::Integer(number),
+        ValueRef::Real(number) => Value::Real(number),
+        ValueRef::Text(text) => Value::Text(String::from_utf8_lossy(text).into_owned()),
+        ValueRef::Blob(bytes) => Value::Blob(bytes.to_vec()),
+    }
+}

@@ -34,6 +34,7 @@ mod words;
 
 pub use build::{HighlightScope, HighlightTerms};
 pub use correct::Correction;
+pub use damage::{index_in_use, is_in_use};
 pub use index::SearchIndex;
 pub use query::{parse_query, parse_query_at, rewrite_mailbox_terms, DayClock, Flag, ParsedQuery, StateFilter};
 pub use search::{Hit, MatchKind, SearchMode, SearchOptions, SearchResults, Semantic, SortOrder};

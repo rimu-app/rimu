@@ -7,6 +7,7 @@
 
 mod actions;
 mod attachment_mention;
+mod backup;
 mod blocked_senders;
 mod compose;
 mod draft_versions;
@@ -53,6 +54,7 @@ pub use rimu_search::{DayClock, EmbedStep, SortOrder};
 use rimu_store::{AddressSuggestion, Arrival, Ingested, Location, MessageFile, MessageSummary, Store};
 
 pub use actions::DEFAULT_UNDO_WINDOW;
+pub use backup::{recover, ImportReport};
 pub use attachment_mention::{attachment_mention, own_markdown};
 pub use compose::{Draft, ExpectedSender};
 pub use encrypted_mail::{
@@ -69,6 +71,10 @@ pub use mailbox_admin::{CreatePlan, DeletePlan, FolderRefusal, MailboxNameProble
 pub use outbox::OutgoingView;
 pub use outgoing_signing::{SignedForSending, SigningFailure, COULD_NOT_SIGN};
 pub use rimu_store::OutgoingSigning;
+pub use rimu_store::{
+    backup_summary, AccountToSignIn, AutomaticBackup, BackupError, BackupFile, BackupKind, BackupSummary, Counts,
+    RecoveryReport, RestoreReport, StoreProblem,
+};
 pub use quoted::{QuotedDocument, QuotedKind};
 pub use read::{DarkModeBody, MessageDetails, MessageText, RemoteState, RenderedMessage, SenderTrust};
 pub use recipient_name::{recipient_name, RecipientName};
@@ -241,12 +247,15 @@ impl Core {
     /// rows of signed mail that name a sender from inside the signature
     /// are put right (see `stored_sender_repair`), and so are list previews
     /// that show HTML tags (see `stored_html_preview_repair`); the versions
-    /// of stored invitations are noted (see `invite_versions`). Returns the
-    /// core or the first error from the store or the index.
+    /// of stored invitations are noted (see `invite_versions`). Before the
+    /// database is updated to a new schema, what exists only in it is backed
+    /// up into `backups`. Returns the core or the first error from the store
+    /// or the index; [`CoreError::problem`] tells a damaged database, for
+    /// which there is [`recover`], from other trouble.
     pub fn open(dir: &Path) -> Result<Self> {
         rimu_store::create_private_dir(dir)?;
         make_private(dir);
-        let store = Store::open(&dir.join(STORE_DIR))?;
+        let store = Store::open_with_backups(&dir.join(STORE_DIR), &dir.join(backup::BACKUPS_DIR))?;
         make_private(&dir.join(STORE_DIR));
         let index = SearchIndex::open(&dir.join(INDEX_DIR)).map_err(CoreError::Search)?;
         if index.is_fresh() {

@@ -314,7 +314,10 @@ fn read_failure(error: &StoreError) -> ReadFailure {
     match error {
         StoreError::NotFound(_) => ReadFailure::Gone,
         StoreError::Io { .. } | StoreError::Corrupt(_) => ReadFailure::Unreadable,
-        StoreError::Sqlite(_) | StoreError::SchemaTooNew { .. } | StoreError::MovePending => ReadFailure::Store,
+        StoreError::Sqlite(_)
+        | StoreError::SchemaTooNew { .. }
+        | StoreError::Damaged(_)
+        | StoreError::MovePending => ReadFailure::Store,
     }
 }
 

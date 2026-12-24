@@ -8,10 +8,12 @@ mod accounts;
 mod actions;
 mod addresses;
 mod arrival_dates;
+mod backup;
 mod blobs;
 mod blocked_senders;
 mod conversations;
 mod counts;
+mod damage;
 mod db;
 mod draft_copies;
 mod drafts;
@@ -24,12 +26,14 @@ mod html_previews;
 mod ingest;
 mod invite_answers;
 mod invite_versions;
+mod kept_files;
 mod mailbox_admin;
 mod mailbox_name;
 mod outbox;
 mod outgoing_signing;
 mod outgoing_threads;
 mod private_dir;
+mod private_file;
 mod query;
 #[cfg(test)]
 mod query_plans;
@@ -50,12 +54,19 @@ mod tracker_list;
 mod types;
 mod unreadable_files;
 mod unsubscribe_requests;
+mod waiting;
 
 pub use actions::{Action, ActionId, ActionKind, ActionTarget, ToSend};
 pub use addresses::AddressSuggestion;
+pub use backup::{
+    automatic_backups, backup_summary, recover, AccountToSignIn, AutomaticBackup, Backup, BackupError, BackupFile,
+    BackupKind, BackupSummary, Counts, DraftData, LocalData, Origin, OutboxData, PgpKeyData, RecoveryPlaces,
+    RecoveryReport, RestoreReport, BACKUP_EXTENSION,
+};
 pub use blobs::{CompressionPass, ContentHash};
 pub use blocked_senders::BlockedSender;
 pub use conversations::{Conversation, ConversationFilter, Scope};
+pub use damage::StoreProblem;
 pub use db::Store;
 pub use draft_copies::{CopyPlace, DraftCopy, DraftCopyId, SettledDrafts, UnchangedDraft};
 pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftSummary, DraftUpload, DraftVersion};

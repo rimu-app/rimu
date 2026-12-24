@@ -246,6 +246,28 @@ impl BlobStore {
     }
 }
 
+impl BlobStore {
+    /// The hashes of every message file, from the files' names.
+    ///
+    /// Walks all directories; for a database made anew, which does not know
+    /// them. Returns each hash once, or the first error of listing.
+    pub(crate) fn stored_hashes(&self) -> Result<Vec<ContentHash>> {
+        let mut found = std::collections::HashSet::new();
+        for first in subdirectories(&self.root)? {
+            for second in subdirectories(&first)? {
+                for entry in fs::read_dir(&second).map_err(|e| StoreError::io(&second, e))? {
+                    let path = entry.map_err(|e| StoreError::io(&second, e))?.path();
+                    // A compressed file has `.zst` after the name of a plain one.
+                    let is_compressed = path.extension().is_some_and(|e| e == "zst");
+                    let plain = if is_compressed { path.with_extension("") } else { path };
+                    found.extend(plain_file_hash(&plain));
+                }
+            }
+        }
+        Ok(found.into_iter().collect())
+    }
+}
+
 /// Compress `raw` and write it to `path` through a temporary file.
 ///
 /// Inputs: the final path, the content hash (names the temporary file) and

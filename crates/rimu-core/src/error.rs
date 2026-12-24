@@ -1,6 +1,6 @@
 //! The core's error type.
 
-use rimu_store::StoreError;
+use rimu_store::{StoreError, StoreProblem};
 
 /// Anything that can go wrong in a core operation.
 #[derive(Debug, thiserror::Error)]
@@ -56,6 +56,36 @@ pub enum CoreError {
     /// sent to the server (or the server refused it for this reason).
     #[error(transparent)]
     Folder(#[from] crate::mailbox_admin::FolderRefusal),
+}
+
+impl CoreError {
+    /// What kind of trouble with the stored data or the disk an error is.
+    ///
+    /// Returns the problem, or `None` for an error that is about one request
+    /// or of no known kind. A search index another process has open means
+    /// that the whole data directory is in use. A damaged index never shows
+    /// up here: it is made again from the store.
+    pub fn problem(&self) -> Option<StoreProblem> {
+        match self {
+            CoreError::Store(error) => error.problem(),
+            CoreError::Search(error) if rimu_search::is_in_use(error) => Some(StoreProblem::InUse),
+            CoreError::Search(error) => {
+                error.chain().find_map(|cause| cause.downcast_ref::<std::io::Error>().and_then(StoreProblem::of_io))
+            }
+            CoreError::NoSuchRole(_)
+            | CoreError::DifferentAccounts
+            | CoreError::NoRecipients
+            | CoreError::NotAMessage
+            | CoreError::AlreadySending
+            | CoreError::NoUnsubscribe
+            | CoreError::Unsubscribe(_)
+            | CoreError::NotInInbox
+            | CoreError::InviteNotAnswerable
+            | CoreError::SigningUnavailable(_)
+            | CoreError::SenderChanged
+            | CoreError::Folder(_) => None,
+        }
+    }
 }
 
 /// The text of [`CoreError::SigningUnavailable`].

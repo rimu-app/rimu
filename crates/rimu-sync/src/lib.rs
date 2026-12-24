@@ -12,6 +12,7 @@ mod credential;
 mod drafts;
 mod error;
 mod hosting;
+mod kept_files;
 mod mailboxes;
 mod oauth;
 mod push;
