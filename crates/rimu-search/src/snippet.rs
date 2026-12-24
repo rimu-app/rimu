@@ -9,8 +9,9 @@ use std::ops::Range;
 use tantivy::tokenizer::{SimpleTokenizer, TokenStream, Tokenizer};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::build::{fuzzy_distance, stem};
+use crate::build::stem;
 use crate::schema::tokens;
+use crate::typos::typo_distance;
 
 /// A piece of snippet text; the UI renders highlighted pieces emphasised.
 ///
@@ -66,7 +67,7 @@ impl Highlighter {
                 if s.chars().count() >= 4 && s != token {
                     prefixes.push(s);
                 }
-                HlTerm { distance: fuzzy_distance(chars) as usize, token, prefixes }
+                HlTerm { distance: typo_distance(&token) as usize, token, prefixes }
             })
             .collect();
         Self { terms, exact: HashMap::new(), phrases: Vec::new() }

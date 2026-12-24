@@ -52,7 +52,7 @@ restriction.
 
 | Syntax | Meaning | Runs in |
 |--------|---------|---------|
-| `invoice anna` | All words, any field. 4+ chars tolerate one typo, 8+ two. Last word also matches as a prefix. English stemming; other words match as written, by prefix and with typos. | Tantivy |
+| `invoice anna` | All words, any field. 4+ chars tolerate one typo, 8+ two; words with a digit, e-mail addresses and domains none. Last word also matches as a prefix. English stemming; other words match as written, by prefix and with typos. | Tantivy |
 | `"exact phrase"`, `a OR b`, `-word`, `-from:x` | Phrase, alternatives, exclusion. | Tantivy |
 | `from:`, `to:` (To+Cc), `cc:`, `subject:`, `body:`, `attachment:`, `filename:` | Field-restricted text. | Tantivy |
 | `has:attachment`, `after:`, `before:`, `date:` (`YYYY[-MM[-DD]]`) | Immutable filters. | Tantivy |

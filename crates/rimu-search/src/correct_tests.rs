@@ -40,7 +40,7 @@ fn the_used_word_is_among_the_expansions_and_ties_break_deterministically() {
     // `tablex`: one edit from tablet(2 docs), tablat(1), tabled(1) -> highest df wins.
     let used = expander.correction(&fields, "tablex", false).unwrap();
     assert_eq!(used, "tablet");
-    assert!(expander.expand(&fields, "tablex", false).iter().any(|e| e.term == used));
+    assert!(expander.expand(&fields, "tablex", false, true).iter().any(|e| e.term == used));
     // Equal df: the smallest word wins (`tablat` < `tabled`).
     let used = expander.correction(&fields, "tablaz", false);
     assert_eq!(used.as_deref(), Some("tablat"));

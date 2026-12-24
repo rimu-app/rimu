@@ -13,7 +13,8 @@ use tantivy::schema::Field;
 use tantivy::termdict::TermDictionary;
 use tantivy::{Searcher, Term};
 
-use crate::build::{fuzzy_distance, stem};
+use crate::build::stem;
+use crate::typos::typo_distance;
 
 /// Weight of the word itself.
 pub const W_EXACT: f32 = 1.0;
@@ -133,9 +134,9 @@ impl<'a> Expander<'a> {
     /// variant in use: not (stem != token && stem has >= 3 chars && stem has
     /// df > 0), (3) when it is the word being typed (`is_prefix`) with >= 2
     /// chars, no indexed term starts with it (a completion is not a
-    /// correction), and (4) the token is long enough for typo tolerance
-    /// (`fuzzy_distance(chars) > 0`, i.e. 4+ chars). Then among the indexed
-    /// terms within `fuzzy_distance` edits (the same automaton [`Expander::expand`]
+    /// correction), and (4) the token has typo tolerance
+    /// (`typo_distance(token) > 0`, i.e. 4+ chars and no digit). Then among the indexed
+    /// terms within `typo_distance` edits (the same automaton [`Expander::expand`]
     /// uses), the one with the fewest Damerau-Levenshtein edits is used, then
     /// one of the same length as the typed word (swapped or mistyped letters
     /// are likelier than a dropped or extra one: `tset` is `test`, not
@@ -158,7 +159,7 @@ impl<'a> Expander<'a> {
         if is_prefix && chars >= 2 && !self.prefix_terms(fields, token).is_empty() {
             return None;
         }
-        let distance = fuzzy_distance(chars);
+        let distance = typo_distance(token);
         if distance == 0 {
             return None;
         }
@@ -178,12 +179,12 @@ impl<'a> Expander<'a> {
     /// The exact token is always included. Same-stem variants are added only
     /// when the token or its stem occurs in the index (so a typo's odd stem
     /// does not drag in unrelated words). With `is_prefix`, completions are
-    /// added, most frequent first. Typo corrections are added for tokens of
-    /// four or more characters. At most [`MAX_EXPANSIONS`] extra terms are
+    /// added, most frequent first. With `typos`, typo corrections are added for
+    /// tokens of four or more characters without a digit. At most [`MAX_EXPANSIONS`] extra terms are
     /// kept, preferring higher weight, then higher document frequency.
     ///
     /// Returns the exact token first, then the extra expansions.
-    pub fn expand(&self, fields: &[Field], token: &str, is_prefix: bool) -> Vec<Expansion> {
+    pub fn expand(&self, fields: &[Field], token: &str, is_prefix: bool, typos: bool) -> Vec<Expansion> {
         let mut best: HashMap<String, (f32, u64)> = HashMap::new();
         let mut offer = |term: String, weight: f32, df: u64| {
             let e = best.entry(term).or_insert((0.0, df));
@@ -210,7 +211,7 @@ impl<'a> Expander<'a> {
                 offer(term, W_PREFIX, df);
             }
         }
-        let distance = fuzzy_distance(chars);
+        let distance = if typos { typo_distance(token) } else { 0 };
         if distance > 0 {
             let mut corrections: Vec<(String, f32, u64)> = Vec::new();
             for (term, df) in self.fuzzy_terms(fields, token, distance) {

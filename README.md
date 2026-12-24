@@ -158,7 +158,8 @@ meaning, and of messages that are about equally good the newer comes first. A
 typed word that matches nothing is searched as its closest indexed word
 (fewest edits, then a word of the same length, then the most common, then alphabetical); the search reports
 each such (typed, used) pair. A quoted word (`"invoce"`) is searched
-literally, never corrected.
+literally, never corrected. A word with a digit in it, an e-mail address or a
+domain is never corrected either.
 
 A search also reports the words it actually looked for (each typed word
 with its stems, completions and typo corrections), per place they are

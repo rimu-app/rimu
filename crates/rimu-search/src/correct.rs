@@ -6,6 +6,7 @@ use crate::build::{fuzzy_fields, BuildOptions};
 use crate::expand::Expander;
 use crate::query::{Clause, ParsedQuery, TextField, TextTerm};
 use crate::schema::{tokens, Fields};
+use crate::typos::names_an_address;
 
 /// A typed word that matched nothing, and the indexed word searched instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,11 +19,11 @@ pub struct Correction {
 
 /// The correction of one term, if it is eligible and has one.
 ///
-/// Eligible: plain word (no operator), not quoted, analysing to exactly one
-/// token. `is_last_clause` marks a word of the last required clause (it may be
+/// Eligible: plain word (no operator), not quoted, not an address or domain,
+/// analysing to exactly one token. `is_last_clause` marks a word of the last required clause (it may be
 /// the word being typed). Returns the correction or `None`.
 fn correct_term(f: &Fields, term: &TextTerm, is_last_clause: bool, expander: &Expander<'_>) -> Option<Correction> {
-    if term.field != TextField::Any || term.phrase {
+    if term.field != TextField::Any || term.phrase || names_an_address(&term.text) {
         return None;
     }
     let mut toks = tokens(&term.text);

@@ -504,7 +504,10 @@ a mistake in the triggers; it is not part of a sync.
 - Corrections (`rimu-search/src/correct.rs`, `Expander::correction`): a
   plain, unquoted one-token word is corrected when its exact term has no
   postings, no same-stem variant is indexed, it is not the prefix of an
-  indexed term while being typed, and it has 4+ characters. "Used" is the
+  indexed term while being typed, and it has 4+ characters and no digit.
+  Numbers (any word with a digit) and e-mail addresses and domains
+  (`rimu-search/src/typos.rs`) are never searched with typos, whether they
+  match or not: one digit off is another order. "Used" is the
   indexed term within the typo distance with the fewest Damerau-Levenshtein
   edits, then the same length as the typed word (`tset` is `test`, not
   `set`), then the highest document frequency, then the lexicographically

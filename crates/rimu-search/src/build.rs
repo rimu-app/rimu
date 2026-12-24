@@ -22,6 +22,7 @@ use crate::expand::Expander;
 use crate::query::{Clause, Filters, ParsedQuery, TextField, TextTerm};
 use crate::schema::{tokens, Fields};
 use crate::snippet::Highlighter;
+use crate::typos::names_an_address;
 
 /// Fields and boosts for exact matches of a [`TextField`].
 ///
@@ -66,7 +67,8 @@ pub(crate) fn fuzzy_fields(f: &Fields, field: TextField) -> Vec<Field> {
 
 /// Allowed edit distance for a token of `chars` characters.
 ///
-/// Returns 0 up to three characters, 1 up to seven, 2 beyond.
+/// Returns 0 up to three characters, 1 up to seven, 2 beyond. Words with
+/// digits get none ([`crate::typos::typo_distance`]).
 pub fn fuzzy_distance(chars: usize) -> u8 {
     match chars {
         0..=3 => 0,
@@ -223,7 +225,7 @@ impl HighlightTerms {
 /// Build the query for one token (a single analyzed word).
 ///
 /// `token` is expanded with `expander` against `field`'s dictionaries
-/// (completions only when `is_prefix`); every expansion is recorded in `hl`
+/// (completions only when `is_prefix`, typo corrections only when `typos`); every expansion is recorded in `hl`
 /// under the next query-word index. Returns a [`DisjunctionMaxQuery`] over
 /// all (field, expansion) term queries, boosted by field and weight.
 fn token_query(
@@ -231,12 +233,13 @@ fn token_query(
     field: TextField,
     token: &str,
     is_prefix: bool,
+    typos: bool,
     expander: &Expander<'_>,
     hl: &mut HighlightTerms,
 ) -> Box<dyn Query> {
     let word_idx = hl.next_word();
     let mut alternatives: Vec<Box<dyn Query>> = Vec::new();
-    for exp in expander.expand(&fuzzy_fields(f, field), token, is_prefix) {
+    for exp in expander.expand(&fuzzy_fields(f, field), token, is_prefix, typos) {
         for (fld, boost) in exact_fields(f, field) {
             let tq = TermQuery::new(Term::from_field_text(fld, &exp.term), IndexRecordOption::WithFreqs);
             alternatives.push(Box::new(BoostQuery::new(Box::new(tq), boost * exp.weight)));
@@ -307,11 +310,12 @@ fn term_query(
             return Some(exact_words(f, term.field, &toks));
         }
     };
+    let typos = !names_an_address(&term.text);
     let n = toks.len();
     let must: Vec<(Occur, Box<dyn Query>)> = toks
         .iter()
         .enumerate()
-        .map(|(i, t)| (Occur::Must, token_query(f, term.field, t, is_last && i + 1 == n, expander, hl)))
+        .map(|(i, t)| (Occur::Must, token_query(f, term.field, t, is_last && i + 1 == n, typos, expander, hl)))
         .collect();
     Some(Box::new(BooleanQuery::new(must)))
 }

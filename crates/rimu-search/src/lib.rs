@@ -11,6 +11,7 @@
 //! - [`semantic`]: background embedding of indexed messages.
 //! - [`search`]: retrieval, allow-list filtering, fusion and hits.
 //! - [`snippet`]: highlighted excerpts.
+//! - [`typos`]: which words are searched with typo tolerance.
 
 pub mod build;
 pub mod correct;
@@ -22,6 +23,7 @@ pub mod schema;
 pub mod search;
 pub mod semantic;
 pub mod snippet;
+pub mod typos;
 
 pub use build::{HighlightScope, HighlightTerms};
 pub use correct::Correction;
