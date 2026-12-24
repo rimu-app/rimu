@@ -230,7 +230,8 @@ extension AppModel {
     /// account (a round, a delivery pass, a send, live updates) and what its
     /// running work reports is dropped (no failure, Activity entry or
     /// notification); the core's removal stops that work and waits for it
-    /// before deleting, then the app waits for its own side of it, and lets
+    /// before deleting, then the app moves drafts open in windows to another
+    /// account (`settleDrafts`), waits for its own side of the work, and lets
     /// go of what it keeps for the account (its secret, "New mail from",
     /// the Activity filter, sync state, undo offers, notification settings,
     /// sidebar expansion, tabs, the rule editor). Account ids are never
@@ -258,6 +259,7 @@ extension AppModel {
             push.endRemoval(accountID)
             throw error
         }
+        await settleDrafts(ofRemoved: accountID, mailboxes: mailboxes)
         await round?.value
         await pass?.value
         _ = try? await Background.run { try secrets.remove(for: email) }

@@ -644,7 +644,9 @@ The label column and the box grow with the text size.
   the core (`removeAccount`, which stops the account's running sync,
   delivery and live connection and waits for them first, so removing may
   take a moment; the server is untouched), its Keychain item and
-  preferences, and closes its mail tabs. If that fails, "Couldn't remove
+  preferences, and closes its mail tabs. A draft of the account open in a
+  compose window becomes a draft of the first account left, or closes when
+  none is; its other drafts and quick replies go with it. If that fails, "Couldn't remove
   <Account>" with Retry shows on top and the account works as before. Asked
   again meanwhile, Remove waits for the removal under way; quitting waits
   for it within the quit's time limit.
