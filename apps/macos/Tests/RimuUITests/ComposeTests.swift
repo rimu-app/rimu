@@ -392,4 +392,28 @@ final class ComposeTests: XCTestCase {
         await model.open(3)
         XCTAssertEqual(model.reader.details?.subject, "Subject 3", "details follow the open message")
     }
+
+    /// A new message whose first save fails is nowhere but in its window:
+    /// closing that opens it again, and once saving works it closes.
+    func testClosingANewMessageThatCannotBeSavedOpensItAgain() async throws {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
+        await model.perform(.compose)
+        let draft: ComposeModel = try onlyDraft(model)
+        _ = model.compose.takePendingOpen()
+        draft.setMarkdown("Words")
+        service.failSave(with: RimuError.Storage(message: "disk full"))
+
+        await model.compose.closeWindow(draft)
+
+        XCTAssertEqual(model.compose.takePendingOpen(), [draft.id])
+        XCTAssertTrue(try onlyDraft(model) === draft)
+        XCTAssertNotNil(draft.saveError)
+        XCTAssertEqual(draft.draft.markdown, "Words")
+
+        service.failSave(with: nil)
+        await model.compose.closeWindow(draft)
+        XCTAssertTrue(model.compose.models.isEmpty)
+        XCTAssertEqual(try service.drafts().count, 1)
+    }
 }

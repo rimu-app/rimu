@@ -2708,7 +2708,8 @@ an untouched new message is never saved. The title bar shows "Saved 09:51" at it
 text/tertiary, 18 from the edge; Figma "Title bar" 570:72161), also in Zen; a note about attachments takes its
 place there (`ComposeTitleBar.statusText`). A send or save error shows in the bottom bar, right aligned 8 before
 Preview, Zen and Send (Caption, status/danger, one line; Figma 583:76340; `ComposeBottomBar.errorText`), so it
-and "Saved 09:51" can both show; Zen has no bottom bar, so there the error shows in the title bar. Closing never asks; the trash
+and "Saved 09:51" can both show; Zen has no bottom bar, so there the error shows in the title bar. Closing never asks; a new message
+that cannot be saved opens its window again with the error. The trash
 icon in the bottom bar discards the draft and closes the window, and the main
 window offers "Draft discarded" with Undo (`z`), which reopens it. Saved
 drafts are listed first under Drafts in the sidebar, marked "Local"; clicking

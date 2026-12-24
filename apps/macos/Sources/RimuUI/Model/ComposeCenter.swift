@@ -287,7 +287,9 @@ public final class ComposeCenter {
     /// draft stays registered so its undo can reopen the window, and so
     /// does a saved draft whose last save failed: the window holds text
     /// the saved draft does not, which opening the draft again brings
-    /// back and Undo of Cancel saves before it queues anything.
+    /// back and Undo of Cancel saves before it queues anything. A draft
+    /// that was never saved is nowhere else, so its window opens again,
+    /// with the error in its bottom bar.
     ///
     /// - Parameter id: The window id.
     public func windowClosed(_ id: UUID) {
@@ -296,8 +298,12 @@ public final class ComposeCenter {
         }
         switch model.phase {
         case .editing:
-            if model.saveError != nil, model.savedDraftID != nil {
-                keepUnsaved(model)
+            if model.saveError != nil {
+                if model.savedDraftID != nil {
+                    keepUnsaved(model)
+                } else {
+                    requestWindow(id)
+                }
                 return
             }
             remove(id)
