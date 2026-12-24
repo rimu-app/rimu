@@ -27,6 +27,8 @@ mod outgoing_signing;
 mod outgoing_threads;
 mod private_dir;
 mod query;
+#[cfg(test)]
+mod query_plans;
 mod remote_senders;
 mod rule_queue;
 mod rules;

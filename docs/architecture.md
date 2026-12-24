@@ -122,7 +122,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   on the Mac), so accounts saved before the column look as they did.
 - `message`: one row per unique message (content hash, Message-ID, thread,
   date, from, subject, preview, size, has-attachment). Row ids are dense
-  integers and are the document ids used by both search indexes.
+  integers and are the document ids used by both search indexes. Every
+  downloaded message is looked up by its Message-ID (is it the server's copy
+  of mail filed here after sending?), through an index of its own (migration
+  0050). `query_plans.rs` tests that such statements, and the first list the
+  app shows, find their rows through an index.
 - `mailbox_message`: one row per copy on the server (mailbox, UID, flags,
   MODSEQ). This is what makes "shown once" work for Gmail labels.
 - `thread` and `thread_ref` (Message-ID to thread), `attachment` (name, type,

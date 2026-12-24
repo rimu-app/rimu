@@ -21,6 +21,16 @@ use rimu_model::DocId;
 /// as failed rather than sent again by itself; the user decides.
 pub const MAY_HAVE_BEEN_DELIVERED: &str = "May have been delivered; check Sent before retrying.";
 
+/// Whether a stored file is still used, by its content hash (the parameter).
+///
+/// Messages are looked up account by account: their index starts with the
+/// account, and without one the whole table would be read for every file.
+/// The outbox and the attachments of drafts are a few rows.
+pub(crate) const BLOB_IN_USE: &str = "SELECT EXISTS (SELECT 1 FROM account a CROSS JOIN message m
+                                                          ON m.account_id = a.id AND m.content_hash = ?1)
+         OR EXISTS (SELECT 1 FROM outbox WHERE content_hash = ?1)
+         OR EXISTS (SELECT 1 FROM draft_attachment WHERE content_hash = ?1)";
+
 /// Row id of an outbox entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OutboxId(pub i64);
@@ -711,13 +721,7 @@ impl Store {
     /// Returns an error if the check or the delete fails.
     pub(crate) fn remove_blob_if_unused(&self, hash: &ContentHash) -> Result<()> {
         self.write(|tx| {
-            let used: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM message WHERE content_hash = ?1)
-                     OR EXISTS (SELECT 1 FROM outbox WHERE content_hash = ?1)
-                     OR EXISTS (SELECT 1 FROM draft_attachment WHERE content_hash = ?1)",
-                [&hash.0[..]],
-                |row| row.get(0),
-            )?;
+            let used: bool = tx.query_row(BLOB_IN_USE, [&hash.0[..]], |row| row.get(0))?;
             if !used {
                 self.blobs.remove(hash)?;
             }

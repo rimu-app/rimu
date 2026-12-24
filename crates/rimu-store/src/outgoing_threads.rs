@@ -27,6 +27,17 @@ pub(crate) const LOCAL_SENT_UID_BASE: i64 = 1 << 40;
 pub(crate) const OUTBOX_THREAD: &str =
     "(SELECT tr.thread_id FROM thread_ref tr WHERE tr.account_id = o.account_id AND tr.ref = o.thread_anchor)";
 
+/// The statement [`adopt_local_sent`] finds a filed message with.
+///
+/// Parameters: the account, the Message-ID and the highest placeholder UID.
+/// It runs for every downloaded message, so it must use the index on the
+/// Message-ID (migration 0050; checked in `query_plans.rs`).
+pub(crate) const FILED_BY_HEADER_ID: &str = "SELECT m.id, m.thread_id, m.content_hash FROM message m
+     WHERE m.account_id = ?1 AND m.message_id = ?2
+       AND EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = m.id AND mm.uid <= ?3)
+       AND NOT EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = m.id AND mm.uid > ?3)
+     LIMIT 1";
+
 impl Store {
     /// The messages of a conversation still waiting to go out (queued, being
     /// sent or failed), oldest first.
@@ -118,15 +129,9 @@ pub(crate) fn adopt_local_sent(
         return Ok(None);
     }
     let found: Option<(i64, i64, Vec<u8>)> = tx
-        .query_row(
-            "SELECT m.id, m.thread_id, m.content_hash FROM message m
-             WHERE m.account_id = ?1 AND m.message_id = ?2
-               AND EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = m.id AND mm.uid <= ?3)
-               AND NOT EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = m.id AND mm.uid > ?3)
-             LIMIT 1",
-            params![account.0, message_id, -LOCAL_SENT_UID_BASE],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
+        .query_row(FILED_BY_HEADER_ID, params![account.0, message_id, -LOCAL_SENT_UID_BASE], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
         .optional()?;
     let Some((id, thread, old_hash)) = found else {
         return Ok(None);
