@@ -131,11 +131,19 @@ public final class OnboardingModel {
     public internal(set) var phase: Phase = .editing
     /// The account whose sign-in is being fixed, if this is a fix rather than an addition.
     public let fixingAccountID: Int64?
+    /// What the app calls the account being fixed; empty when adding an account.
+    public private(set) var accountName: String = ""
     /// How the account being fixed signs in today; `nil` when adding an account.
     public let fixingAuth: AuthMethod?
     /// Whether the form is switching an account that signs in with Google to
     /// an app password (`OnboardingModel+Switch.swift`).
     public internal(set) var switchingToAppPassword: Bool = false
+    /// Whether the form edits the servers of an account
+    /// (`OnboardingModel+EditServers.swift`).
+    public let editsServers: Bool
+    /// Whether an empty password field keeps the saved password: servers are
+    /// being edited and the account has one.
+    public internal(set) var keepsSavedPassword: Bool = false
     /// Whether this build can sign in with Google; `nil` until known.
     public private(set) var googleAvailable: Bool?
     /// Whether the typed address's domain gets its mail through Google (its
@@ -160,6 +168,11 @@ public final class OnboardingModel {
     @ObservationIgnored public private(set) var checkDuration: Duration?
     /// The pending server guess; exposed so tests can await it.
     @ObservationIgnored public private(set) var guessTask: Task<Void, Never>?
+    /// Whether the form was filled with the servers the account has, which
+    /// nothing found out about its address replaces.
+    @ObservationIgnored private(set) var hasStoredServers: Bool = false
+    /// The pending look for a saved password; exposed so tests can await it.
+    @ObservationIgnored public internal(set) var savedPasswordTask: Task<Void, Never>?
     /// The pending availability check; exposed so tests can await it.
     @ObservationIgnored public private(set) var availabilityTask: Task<Void, Never>?
     /// The pending check of who hosts the address's mail; exposed so tests can await it.
@@ -192,6 +205,7 @@ public final class OnboardingModel {
         self.opener = opener
         self.fixingAccountID = nil
         self.fixingAuth = nil
+        self.editsServers = false
         self.step = .welcome
         checkGoogleAvailability()
     }
@@ -199,19 +213,28 @@ public final class OnboardingModel {
     /// Start fixing an account's sign-in, with its address fixed: the Google
     /// step for a Google account, the Microsoft step for one that signs in
     /// with Microsoft, the password form otherwise (in the Gmail layout once
-    /// the account's IMAP server turns out to be Google's).
+    /// the account's IMAP server turns out to be Google's). The form starts
+    /// with the servers the account has. Also opens the form to edit those
+    /// servers (`OnboardingModel+EditServers.swift`).
     ///
     /// - Parameters:
     ///   - account: The account.
+    ///   - editsServers: Whether its servers are being edited rather than its
+    ///     sign-in fixed (accounts that sign in with a password only).
     ///   - service: The mail core.
     ///   - secrets: Where the secret is stored.
     ///   - opener: Opens the Google sign-in page in the browser.
-    public init(fixing account: AccountInfo, service: MailService, secrets: SecretStore, opener: UrlOpener) {
+    public init(
+        fixing account: AccountInfo, editsServers: Bool = false, service: MailService, secrets: SecretStore,
+        opener: UrlOpener
+    ) {
         self.service = service
         self.secrets = secrets
         self.opener = opener
         self.fixingAccountID = account.id
         self.fixingAuth = account.auth
+        self.editsServers = editsServers
+        self.accountName = AccountText.name(of: account)
         self.name = account.displayName
         self.email = account.email
         let login: String = account.username.isEmpty ? account.email : account.username
@@ -227,7 +250,11 @@ public final class OnboardingModel {
         case .password:
             self.step = .form
         }
-        updateHosting(after: .zero)
+        if editsServers {
+            checkSavedPassword()
+        } else {
+            updateHosting(after: .zero)
+        }
         updateGuess()
         checkGoogleAvailability()
     }
@@ -314,6 +341,9 @@ public final class OnboardingModel {
         if switchingToAppPassword {
             return Self.switchSubtitle
         }
+        if editsServers {
+            return accountName == email ? email : "\(accountName) · \(email)"
+        }
         let domain: String = email.split(separator: "@").last.map(String.init) ?? ""
         switch provider {
         case .gmail:
@@ -345,6 +375,9 @@ public final class OnboardingModel {
         if switchingToAppPassword {
             return Self.switchTitle
         }
+        if editsServers {
+            return Self.editServersTitle
+        }
         if fixingAccountID != nil {
             return "Sign in again"
         }
@@ -363,7 +396,7 @@ public final class OnboardingModel {
         if !AddressList.isValid(FormText.used(email)) {
             return "Enter your e-mail address."
         }
-        if FormText.used(password).isEmpty {
+        if FormText.used(password).isEmpty && !keepsSavedPassword {
             return usesGmailGuide ? "Enter the app password." : "Enter the password."
         }
         if usesGmailGuide {
@@ -410,8 +443,18 @@ public final class OnboardingModel {
             guard let typed = servers else {
                 return nil
             }
-            let secret: String = password
+            let typedPassword: String = password
             password = ""
+            guard editsServers else {
+                return await finish(secret: typedPassword, auth: .password, servers: typed)
+            }
+            // Busy from here on, so a second Save cannot start while the Keychain is read.
+            phase = .checking
+            guard let secret = await passwordForServers(typed: typedPassword) else {
+                keepsSavedPassword = false
+                phase = .editing
+                return nil
+            }
             return await finish(secret: secret, auth: .password, servers: typed)
         }
         let secret: String = password
@@ -474,9 +517,13 @@ public final class OnboardingModel {
             phase = .failed(OnboardingError.classify(error, auth: auth, appPasswordShape: appPasswordShape))
             return nil
         }
+        guard !isFinished else {
+            // Cancelled meanwhile (`cancelEditingServers`).
+            return nil
+        }
         phase = .adding
-        // A switch replaces a working secret: remember it, to put it back if the account cannot be updated.
-        let switching: Bool = switchingToAppPassword
+        // A switch or an edit replaces a working secret: remember it, to put it back if the account cannot be updated.
+        let switching: Bool = switchingToAppPassword || editsServers
         let replaced: String?
         do {
             // The Keychain key stays the address, so secrets saved before keep working.
@@ -538,8 +585,8 @@ public final class OnboardingModel {
         )
     }
 
-    /// Guess the servers for the address off the main thread, unless the user
-    /// edited them. Not on the Google sign-in step: Google accounts always use
+    /// Fill in the servers off the main thread, unless the user edited them:
+    /// the ones the account being fixed has, else a guess for the address. Not on the Google sign-in step: Google accounts always use
     /// Gmail's servers (`googleServers`), whatever their domain; nor on the
     /// Microsoft step, which uses Outlook's (`microsoftServers`). A guess is
     /// dropped when the domain's mail turned out to be Google's or
@@ -561,7 +608,19 @@ public final class OnboardingModel {
             return
         }
         let service: MailService = self.service
+        let fixing: Int64? = fixingAccountID
         guessTask = Task { @MainActor [weak self] in
+            let stored: ServerInfo? = await Background.value {
+                fixing.flatMap { try? service.accountServers(accountId: $0) }.flatMap { $0.imapHost.isEmpty ? nil : $0 }
+            }
+            if let stored {
+                guard let self, !self.serversEdited else {
+                    return
+                }
+                self.hasStoredServers = true
+                self.fill(stored)
+                return
+            }
             guard let guess = try? await Background.run({ service.guessServers(email: address) }),
                 !Task.isCancelled, let self, !self.serversEdited, !self.googleHosted, !self.microsoftHosted
             else {

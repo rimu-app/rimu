@@ -41,14 +41,21 @@ extension OnboardingModel {
         }
     }
 
-    /// The form's primary button: "Switch" on the switch form, "Connect" otherwise.
+    /// The form's primary button: "Switch" on the switch form, "Save" while
+    /// servers are being edited, "Connect" otherwise.
     public var connectTitle: String {
-        switchingToAppPassword ? "Switch" : "Connect"
+        if editsServers {
+            return "Save"
+        }
+        return switchingToAppPassword ? "Switch" : "Connect"
     }
 
     /// What the enabled primary button does, for its help text.
     public var connectHelp: String {
-        switchingToAppPassword ? "Check the app password and switch to it" : "Check the login and add the account"
+        if editsServers {
+            return "Check the servers and save them"
+        }
+        return switchingToAppPassword ? "Check the app password and switch to it" : "Check the login and add the account"
     }
 
     /// "Use an app password instead": show the Gmail app-password form for

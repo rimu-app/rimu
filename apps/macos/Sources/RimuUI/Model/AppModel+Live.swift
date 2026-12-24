@@ -280,12 +280,26 @@ extension AppModel {
         beginSignInFix(account: account)
     }
 
+    /// Open the account form on an account's servers ("Edit servers…").
+    ///
+    /// - Parameter accountID: The account; nothing opens for one that signs
+    ///   in on a web page or whose servers are Gmail's.
+    public func beginEditingServers(of accountID: Int64) {
+        guard let account = sidebar.accounts.first(where: { $0.id == accountID }), OnboardingModel.canEditServers(of: account) else {
+            return
+        }
+        beginSignInFix(account: account, editsServers: true)
+    }
+
     /// Open onboarding to sign a given account in again (development
     /// snapshots pass a sample account that is not in the sidebar).
     ///
-    /// - Parameter account: The account.
-    func beginSignInFix(account: AccountInfo) {
-        let model: OnboardingModel = OnboardingModel(fixing: account, service: service, secrets: secrets, opener: environment.urlOpener)
+    /// - Parameters:
+    ///   - account: The account.
+    ///   - editsServers: Whether its servers are to be edited rather than its sign-in fixed.
+    func beginSignInFix(account: AccountInfo, editsServers: Bool = false) {
+        let model: OnboardingModel = OnboardingModel(
+            fixing: account, editsServers: editsServers, service: service, secrets: secrets, opener: environment.urlOpener)
         model.onAdded = { [weak self] id in await self?.accountAdded(id, fixed: true) }
         onboarding = model
         wantsOnboardingWindow = true

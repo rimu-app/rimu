@@ -105,7 +105,8 @@ import WebKit
 /// (sign-in with Microsoft offered), `microsoft-sign-in` on the Microsoft
 /// step ("Sign in with Outlook"), `microsoft-waiting` and
 /// `microsoft-refused` on its browser wait and its failure, `microsoft-fix`
-/// on "Sign in again" for a sample account that signs in with Microsoft, and
+/// on "Sign in again" for a sample account that signs in with Microsoft,
+/// `edit-servers` on "Edit servers" for a sample password account, and
 /// `welcome` on the welcome screen (see `OnboardingSnapshotSample`).
 /// `RIMU_SNAPSHOT_FROM_MENU=1` opens a compose window with the Figma
 /// sample accounts and addresses (in memory) and its From menu open.

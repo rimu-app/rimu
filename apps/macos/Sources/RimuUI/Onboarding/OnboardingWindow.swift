@@ -211,6 +211,10 @@ struct AccountFormView: View {
                 if model.fixingAccountID == nil {
                     RimuButton(title: "Back", kind: .ghost) { model.back() }
                         .disabled(model.isBusy)
+                } else if model.editsServers {
+                    RimuButton(title: "Cancel", kind: .ghost) { model.cancelEditingServers() }
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(!model.canCancelEditing)
                 } else if model.switchingToAppPassword {
                     // Where Back sits when adding: the way back to the Google step.
                     RimuButton(title: OnboardingModel.useGoogleSignInTitle, kind: .ghost) { model.useGoogleSignInInstead() }
@@ -249,18 +253,23 @@ struct AccountFormView: View {
                 TextField("", text: $model.name, prompt: Text("Your name"))
                     .focused($focused, equals: .name)
             }
-            OnboardingField(label: model.usesGmailGuide ? "Gmail address" : "Email") {
-                TextField(
-                    "", text: Binding(get: { model.email }, set: { model.setEmail($0) }),
-                    prompt: Text(model.usesGmailGuide ? "you@gmail.com" : "you@example.org")
-                )
-                .focused($focused, equals: .email)
-                .disabled(model.fixingAccountID != nil)
+            if model.editsServers {
+                ReadOnlyField(label: "Email", value: model.email)
+            } else {
+                OnboardingField(label: model.usesGmailGuide ? "Gmail address" : "Email") {
+                    TextField(
+                        "", text: Binding(get: { model.email }, set: { model.setEmail($0) }),
+                        prompt: Text(model.usesGmailGuide ? "you@gmail.com" : "you@example.org")
+                    )
+                    .focused($focused, equals: .email)
+                    .disabled(model.fixingAccountID != nil)
+                }
             }
             OnboardingField(label: model.passwordLabel) {
                 SecureField("", text: $model.password)
                     .lineLimit(1)
                     .focused($focused, equals: .password)
+                    .overlay(alignment: .leading) { savedPassword }
             }
             // Microsoft takes no password here: the field is dimmed (35 %) and takes no input.
             .opacity(model.usesMicrosoftSignIn ? 0.35 : 1)
@@ -269,12 +278,24 @@ struct AccountFormView: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// Dots in the text's colour while an empty field keeps the saved
+    /// password: it looks filled in, and typing replaces it. (A prompt
+    /// would be grey: a secure field ignores its colour.)
+    @ViewBuilder private var savedPassword: some View {
+        if model.keepsSavedPassword && model.password.isEmpty {
+            Text(OnboardingModel.savedPasswordDots)
+                .foregroundStyle(Palette.textPrimary)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
     /// IMAP and SMTP servers and the user name.
     private var serversColumn: some View {
         VStack(alignment: .leading, spacing: 12) {
             OnboardingColumnHeader(title: "Servers")
             OnboardingField(label: "IMAP server") {
-                serverRow(host: $model.imapHost, port: $model.imapPort, security: "TLS")
+                serverRow(host: $model.imapHost, port: $model.imapPort, security: "TLS", focus: .imapHost)
             }
             OnboardingField(label: "SMTP server") {
                 serverRow(host: $model.smtpHost, port: $model.smtpPort, security: model.smtpPort == "465" ? "TLS" : "STARTTLS")
@@ -295,10 +316,14 @@ struct AccountFormView: View {
     ///   - host: The host.
     ///   - port: The port.
     ///   - security: The security shown after the port.
+    ///   - focus: What the host field is called for the cursor, if anything.
     /// - Returns: The row.
-    private func serverRow(host: Binding<String>, port: Binding<String>, security: String) -> some View {
+    private func serverRow(
+        host: Binding<String>, port: Binding<String>, security: String, focus: OnboardingFocus? = nil
+    ) -> some View {
         HStack(spacing: 4) {
             TextField("", text: host, prompt: Text("imap.example.org"))
+                .modifier(OptionalFocus(focused: $focused, field: focus))
             Text("·").foregroundStyle(Palette.textTertiary)
             TextField("", text: port)
                 .frame(width: Metrics.scaled(40))
@@ -444,6 +469,56 @@ struct OnboardingField<Content: View>: View {
     }
 }
 
+/// A field that cannot be changed (Figma "Email" in "Settings · Accounts" and
+/// "Edit servers"): the label over the value as plain text, 6 apart, the
+/// value 30 high, without a box.
+struct ReadOnlyField: View {
+    /// The label.
+    let label: String
+    /// The value; it can be selected and copied.
+    let value: String
+
+    /// Label over value.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(Typography.callout)
+                .foregroundStyle(Palette.textSecondary)
+                .frame(height: Metrics.scaled(16))
+            Text(value)
+                .font(Typography.body)
+                .foregroundStyle(Palette.textPrimary)
+                .lineLimit(1)
+                .textSelection(.enabled)
+                .padding(.trailing, 10)
+                .frame(height: Metrics.scaled(30))
+                .accessibilityLabel(label)
+                .accessibilityValue(value)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Lets a text field take the cursor by name, when it has one.
+private struct OptionalFocus: ViewModifier {
+    /// The field with the cursor.
+    let focused: FocusState<OnboardingFocus?>.Binding
+    /// This field's name, if any.
+    let field: OnboardingFocus?
+
+    /// The field, focusable by name.
+    ///
+    /// - Parameter content: The text field.
+    /// - Returns: The field.
+    func body(content: Content) -> some View {
+        if let field {
+            content.focused(focused, equals: field)
+        } else {
+            content
+        }
+    }
+}
+
 /// The checks box under the form (radius 8, bg/window, padding 10/12):
 /// what is being checked, what passed, or why it failed.
 struct OnboardingChecks: View {
@@ -486,11 +561,14 @@ struct OnboardingChecks: View {
                 line(.refresh, "Checking the sign-in…", Palette.textTertiary)
             case .adding:
                 line(.check, "Signed in", Palette.textSecondary)
-                line(.refresh, "Adding the account…", Palette.textTertiary)
+                if !model.editsServers {
+                    line(.refresh, "Adding the account…", Palette.textTertiary)
+                }
             case .added:
-                line(.check, "Account added. Downloading your mail.", Palette.textSecondary)
+                line(
+                    .check, model.editsServers ? "Signed in" : "Account added. Downloading your mail.", Palette.textSecondary)
             case .failed(let error):
-                line(.alert, error.text, Palette.danger)
+                line(.alert, model.failureText(error), Palette.danger)
             }
         }
         .padding(.vertical, 10)

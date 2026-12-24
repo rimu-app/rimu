@@ -40,6 +40,8 @@ enum OnboardingSnapshotSample {
         case googleFix = "google-fix"
         /// The form that switches that account to an app password.
         case switchAppPassword = "switch-app-password"
+        /// "Edit servers…" of a password account, with the frame's values.
+        case editServers = "edit-servers"
         /// The "Search by meaning" step shown after an account was added.
         case searchByMeaning = "search-by-meaning"
     }
@@ -53,6 +55,11 @@ enum OnboardingSnapshotSample {
     private static let microsoftAccount: AccountInfo = AccountInfo(
         id: -2, email: "gleb@outlook.com", username: "gleb@outlook.com", displayName: name, signature: "", canSync: true,
         auth: .microsoft, usesLabels: false, addresses: [])
+
+    /// A sample account that signs in with a password; it exists in memory only.
+    private static let passwordAccount: AccountInfo = AccountInfo(
+        id: -3, email: "gleb@fastmail.example", username: "gleb@fastmail.example", displayName: name, label: "Personal",
+        signature: "", canSync: true, auth: .password, usesLabels: false, addresses: [])
 
     /// The sample name of the frames.
     private static let name: String = "Gleb Vodovozov"
@@ -71,6 +78,8 @@ enum OnboardingSnapshotSample {
             model.beginSignInFix(account: googleAccount)
         case .microsoftFix:
             model.beginSignInFix(account: microsoftAccount)
+        case .editServers:
+            model.beginSignInFix(account: passwordAccount, editsServers: true)
         }
         guard let onboarding: OnboardingModel = model.onboarding else {
             return
@@ -116,7 +125,15 @@ enum OnboardingSnapshotSample {
         case .switchAppPassword:
             onboarding.useAppPasswordInstead()
             // Sixteen letters that are no one's app password, so Switch is enabled as in the frame.
-            onboarding.password = "abcdefghijklmnop"        case .searchByMeaning:
+            onboarding.password = "abcdefghijklmnop"
+        case .editServers:
+            // The servers and the saved password of an account that has them.
+            onboarding.fill(
+                ServerInfo(imapHost: "imap.fastmail.example", imapPort: 993, smtpHost: "smtp.fastmail.example", smtpPort: 465))
+            onboarding.keepsSavedPassword = true
+            onboarding.savedPasswordTask?.cancel()
+            onboarding.guessTask?.cancel()
+        case .searchByMeaning:
             // The step alone: no account is added and no answer is stored.
             onboarding.onSearchByMeaningChoice = nil
             onboarding.step = .meaning

@@ -446,6 +446,11 @@ final class GmailAppPasswordTests: XCTestCase {
             case .switchAppPassword:
                 XCTAssertTrue(onboarding.switchingToAppPassword)
                 XCTAssertTrue(onboarding.usesGmailGuide)
+            case .editServers:
+                await settle(onboarding)
+                XCTAssertTrue(onboarding.editsServers)
+                XCTAssertEqual(onboarding.imapHost, "imap.fastmail.example")
+                XCTAssertTrue(onboarding.keepsSavedPassword)
             case .other:
                 XCTAssertFalse(onboarding.usesGmailGuide)
                 XCTAssertFalse(onboarding.showsGoogleNotice)

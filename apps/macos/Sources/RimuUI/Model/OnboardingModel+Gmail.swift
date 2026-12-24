@@ -132,12 +132,12 @@ extension OnboardingModel {
                 self.provider = .gmail
             case .google(let servers):
                 self.googleHosted = true
-                if !self.serversEdited {
+                if !self.serversEdited && !self.hasStoredServers {
                     self.fill(servers)
                 }
             case .microsoft(let servers):
                 self.microsoftHosted = true
-                if !self.serversEdited {
+                if !self.serversEdited && !self.hasStoredServers {
                     self.fill(servers)
                 }
             case .elsewhere:

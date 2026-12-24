@@ -145,6 +145,8 @@ password (`OnboardingModel.initialFocus`).
 keyed by the address. Fields are one line: pasted line breaks and tabs are
 removed as they are set, a pasted password loses whitespace at both ends,
 ports keep digits only, and every value is trimmed when it is used.
+"Sign in again" and "Edit servers…" start with the servers the account has
+(`accountServers`), not with a guess.
 "Sign in with Gmail" is an app-password form (Figma "Onboarding · Gmail app
 password"): name, Gmail address and app password on the left, and on the
 right, in place of the servers, a guide: three steps, "Open App passwords"
@@ -635,8 +637,13 @@ The label column and the box grow with the text size.
   failed change keeps the old choice and shows "Couldn't save the signature"
   with Retry. `RIMU_SNAPSHOT_GENERAL_MENU=signature` opens the pop-up and
   `RIMU_SNAPSHOT_SETTINGS_SCROLL=bottom` scrolls the pane to these rows in a
-  snapshot run. The address is read-only. "Sign in
-  again" opens the sign-in fix. "Remove account…" asks "Remove <Account>?" over the window
+  snapshot run. The address is read-only, as plain text. "Sign in
+  again" opens the sign-in fix. "Edit servers…" (Figma "Edit servers";
+  accounts with a password that are not Gmail) opens the same form on the
+  account's servers and user name (`OnboardingModel+EditServers`): an empty
+  password field keeps the saved password, shown as dots, and Save checks
+  the login on the new servers before anything changes.
+  `RIMU_SNAPSHOT_ONBOARDING=edit-servers` photographs it. "Remove account…" asks "Remove <Account>?" over the window
   (Esc or Cancel keep it; Return does nothing); Remove first lets nothing
   new start for the account (a sync round, a delivery pass, a send, live
   updates) and drops what its running work still reports (no failure,

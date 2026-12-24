@@ -151,7 +151,8 @@ struct AccountRow: View {
 /// The selected account's details, 12 apart (Figma 16:1629, 147:14892): the
 /// name as a header, the Label field (300 wide, alone in its row), the Icon picker, Name and Email, the Addresses
 /// block, the signature and its options
-/// (`SignatureOptionRows`), the Encryption block (`EncryptionBlock`), then Sign in again and Remove account…. Notifications per account live in the Notifications pane.
+/// (`SignatureOptionRows`), the Encryption block (`EncryptionBlock`), then Sign in again,
+/// Edit servers… (password accounts that are not Gmail) and Remove account…. Notifications per account live in the Notifications pane.
 struct AccountDetails: View {
     /// The window model.
     let model: AppModel
@@ -194,11 +195,7 @@ struct AccountDetails: View {
                         .focused($nameFocused)
                         .onSubmit { Task { await editor.commitName() } }
                 }
-                SettingsField(label: "Email") {
-                    Text(editor.email)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                ReadOnlyField(label: "Email", value: editor.email)
             }
             if let account = model.sidebar.accounts.first(where: { $0.id == editor.accountID }) {
                 AddressesBlock(model: model, account: account)
@@ -221,6 +218,13 @@ struct AccountDetails: View {
             HStack(spacing: 8) {
                 RimuButton(title: "Sign in again", kind: .secondary) {
                     model.beginSignInFix(for: editor.accountID)
+                }
+                if let account = model.sidebar.accounts.first(where: { $0.id == editor.accountID }),
+                    OnboardingModel.canEditServers(of: account)
+                {
+                    RimuButton(title: "Edit servers…", kind: .secondary) {
+                        model.beginEditingServers(of: account.id)
+                    }
                 }
                 RimuButton(title: "Remove account…", kind: .ghost, isDestructive: true, action: removeAccountHook)
             }
