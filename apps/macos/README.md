@@ -964,7 +964,8 @@ before and the card's buttons. A reply that cannot be queued changes
 nothing and shows "Reply failed: …".
 
 "Add to Calendar" writes the invitation to `<title>.ics` in a new
-temporary folder and opens it with the Mac's app for calendar files.
+temporary folder and opens it with the Mac's app for calendar files. The
+folder is removed at the next launch.
 
 For snapshots, `RIMU_SNAPSHOT_INVITE=request` (or `repeating`, `allday`,
 `answered`, `change-menu`, `updated`, `cancelled`, `readonly`,
@@ -2509,7 +2510,9 @@ are not folded.
 Attachments: clicking a chip shows it in Quick Look; the context menu offers
 Open and Save As…. Files are written to a private per-session directory under
 the temporary folder (sanitised names, one random subfolder each, owner-only,
-no execute bit, quarantined) that is removed on quit. Types that can run code
+no execute bit, quarantined) that is removed on quit, or at the next launch
+after a crash (`TemporaryFolders`: a folder names the process that made it,
+so another running copy keeps its files). Types that can run code
 (apps, scripts, `.command`, `.terminal`, installers, disk images, shortcuts and
 workflows, Windows executables, web pages) are only offered Save As; see
 `RiskyFileTypes`. The type is judged from the name without control and

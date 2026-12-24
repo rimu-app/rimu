@@ -106,7 +106,9 @@ extension AppModel {
         }
     }
 
-    /// Write calendar bytes to a new file in a fresh temporary folder.
+    /// Write calendar bytes to a new file in a fresh temporary folder. It
+    /// stays when the app quits, since the calendar may not have read it
+    /// yet, and goes at the next launch.
     ///
     /// - Parameters:
     ///   - data: The iCalendar bytes.
@@ -114,8 +116,7 @@ extension AppModel {
     /// - Returns: The file's URL.
     /// - Throws: A file system error.
     nonisolated static func writeInviteFile(_ data: Data, named name: String) throws -> URL {
-        let folder: URL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rimu-invite-\(UUID().uuidString)", isDirectory: true)
+        let folder: URL = TemporaryFolders.new(.invite, in: FileManager.default.temporaryDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file: URL = folder.appendingPathComponent(name, isDirectory: false)
         try data.write(to: file, options: .withoutOverwriting)

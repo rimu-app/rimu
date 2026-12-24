@@ -108,7 +108,8 @@ public enum QuarantineError: Error, LocalizedError, Equatable {
 }
 
 /// Writes attachments to a private per-session temporary directory for Quick
-/// Look and Open, and removes that directory on quit.
+/// Look and Open, and removes that directory on quit (after a crash, at the
+/// next launch: `TemporaryFolders`).
 ///
 /// Every file lands in its own random subdirectory with a sanitised name, so a
 /// hostile name (`../../x`, an absolute path, slashes, NULs) can never leave
@@ -137,7 +138,7 @@ public final class AttachmentSession: @unchecked Sendable {
     ///   - base: Where the session directory is created.
     ///   - quarantine: Marks written files; defaults to the system's.
     public init(base: URL, quarantine: any FileQuarantine = SystemQuarantine()) {
-        directory = base.appendingPathComponent("rimu-attachments-\(UUID().uuidString)", isDirectory: true)
+        directory = TemporaryFolders.new(.attachments, in: base)
         self.quarantine = quarantine
     }
 

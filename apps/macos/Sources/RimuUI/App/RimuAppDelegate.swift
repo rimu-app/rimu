@@ -68,6 +68,10 @@ public final class RimuAppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
         MessageWebViewPool.shared.start()
         Task { @MainActor in DevSnapshot.runIfRequested() }
+        // A snapshot run leaves the folders of the app in daily use alone.
+        if ProcessInfo.processInfo.environment["RIMU_SNAPSHOT_DIR"] == nil {
+            Task.detached(priority: .utility) { TemporaryFolders.removeLeftBehind() }
+        }
     }
 
     /// A result picked in Spotlight: open its conversation (once the core is open).
