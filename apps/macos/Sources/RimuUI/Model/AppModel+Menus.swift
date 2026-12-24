@@ -23,13 +23,14 @@ extension AppModel {
         }
     }
 
-    /// Whether a command's menu item is enabled: it can run, and it does not
-    /// reach past a compose window in front.
+    /// Whether a command's menu item is enabled: it can run, does not reach
+    /// past a compose window in front, and has one account to pick a mailbox
+    /// or label of.
     ///
     /// - Parameter command: The command.
     /// - Returns: `true` when choosing it does something.
     public func menuEnables(_ command: MailCommand) -> Bool {
-        !isBehindComposeWindow(command) && canPerform(command)
+        !isBehindComposeWindow(command) && !needsOneAccount(command) && canPerform(command)
     }
 
     /// Run a command chosen in a menu or by its key equivalent. The check is
@@ -44,6 +45,18 @@ extension AppModel {
             return nil
         }
         return start(command)
+    }
+
+    /// Whether a command opens a picker of one account's mailboxes or labels
+    /// while conversations of several accounts are selected; it does nothing then.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: `true` when the selection is in its way.
+    private func needsOneAccount(_ command: MailCommand) -> Bool {
+        guard command == .move || command == .label, let rows = bulkTargets else {
+            return false
+        }
+        return accounts(of: rows).count > 1
     }
 
     /// Whether a compose window has the keyboard and the command is about something behind it.

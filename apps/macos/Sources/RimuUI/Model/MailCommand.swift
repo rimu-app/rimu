@@ -19,6 +19,10 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     /// Hide the conversation until a chosen time ("Snooze"), or bring a
     /// snoozed one back at once ("Unsnooze" in Snoozed).
     case snooze
+    /// Move the selected conversations to another mailbox (`v`).
+    case move
+    /// Add or remove a Gmail label on the selected conversations (`l`).
+    case label
     /// Star or unstar the open message (`s`).
     case toggleStar
     /// Mark the open message unread (`Shift+U`).
@@ -71,10 +75,6 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case extendSelectionUp
     /// Select every conversation of the list (`Cmd+A`).
     case selectAll
-    /// Move the selected conversations to another mailbox (`v`).
-    case move
-    /// Add or remove a Gmail label on the selected conversations (`l`).
-    case label
     /// Print one message: the one a reply would answer (`Cmd+P`).
     case print
     /// Print every message of the open conversation (`Option+Cmd+P`).

@@ -111,7 +111,8 @@ extension MailCommand {
     /// Where the command is listed.
     public var group: CommandGroupKind {
         switch self {
-        case .archive, .trash, .spam, .snooze, .toggleStar, .markUnread, .markRead, .reply, .replyAll, .forward, .undo:
+        case .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .markUnread, .markRead, .reply, .replyAll, .forward,
+            .undo:
             return .message
         case .next, .previous, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .focusSearch,
             .clearSearch, .saveSearch,
@@ -123,7 +124,7 @@ extension MailCommand {
         case .openCommandPalette, .addAccount, .showActivity:
             return .app
         // The read toggle has a key only with the Apple Mail keys; menus and the palette keep Mark as Read / Unread.
-        case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .toggleRead:
+        case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .toggleRead:
             return .selection
         }
     }

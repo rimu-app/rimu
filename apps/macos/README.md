@@ -2033,6 +2033,9 @@ Return to move, Esc to close. Across two accounts Move is shown at 40% and
 `v` does nothing. The bridge call is `moveThreadTo`. Both the picker's
 field and the command palette's take the keyboard through AppKit
 (`TextFieldFocuser`), because an open message's web view keeps it otherwise.
+Both pickers also open from the Message menu ("Move" and "Label", after
+Snooze) and from the palette. The menu items are disabled where the keys do
+nothing: across two accounts, and Label outside Gmail.
 
 `l` opens the Label picker on Gmail accounts (Figma "17 · Labels"): the same
 card with a tag icon, "Label N conversations…", the account's labels only,
