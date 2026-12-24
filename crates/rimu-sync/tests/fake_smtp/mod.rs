@@ -18,6 +18,8 @@ use tokio::sync::Notify;
 /// One message the server accepted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delivered {
+    /// The name the client gave itself in EHLO.
+    pub helo: String,
     /// Envelope sender.
     pub mail_from: String,
     /// Envelope recipients.
@@ -75,10 +77,11 @@ async fn serve(socket: TcpStream, bag: Mailbag, gate: Arc<Gate>) {
     let (read, mut write) = socket.into_split();
     let mut lines = BufReader::new(read).lines();
     write.write_all(b"220 fake ESMTP ready\r\n").await.unwrap();
-    let (mut mail_from, mut rcpt_to) = (String::new(), Vec::new());
+    let (mut helo, mut mail_from, mut rcpt_to) = (String::new(), String::new(), Vec::new());
     while let Ok(Some(line)) = lines.next_line().await {
         let upper = line.to_ascii_uppercase();
         let reply: String = if upper.starts_with("EHLO") {
+            helo = line[4..].trim().to_string();
             "250-fake\r\n250 AUTH PLAIN LOGIN\r\n".into()
         } else if upper.starts_with("AUTH") {
             "235 2.7.0 authenticated\r\n".into()
@@ -109,7 +112,12 @@ async fn serve(socket: TcpStream, bag: Mailbag, gate: Arc<Gate>) {
                 data.push_str(&body_line);
                 data.push_str("\r\n");
             }
-            bag.lock().unwrap().push(Delivered { mail_from: mail_from.clone(), rcpt_to: rcpt_to.clone(), data });
+            bag.lock().unwrap().push(Delivered {
+                helo: helo.clone(),
+                mail_from: mail_from.clone(),
+                rcpt_to: rcpt_to.clone(),
+                data,
+            });
             if rcpt_to.iter().any(|rcpt| rcpt.ends_with("@drop.example")) {
                 break;
             }

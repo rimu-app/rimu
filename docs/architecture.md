@@ -711,7 +711,9 @@ books and hands out work; the app moves messages into the system's index.
   (`send(draft, savedDraftId, undoSeconds)` across the bridge; the app's
   "Undo send" setting, 0 for none) or at a time the user chose
   (`send_scheduled`, see "Scheduled send"), then SMTP (always
-  encrypted: implicit TLS on 465, mandatory STARTTLS otherwise), then an
+  encrypted: implicit TLS on 465, mandatory STARTTLS otherwise; EHLO gives
+  `[127.0.0.1]`, not the computer's name, which would reach every recipient
+  in the Received header), then an
   append to Sent unless the server does that itself (Gmail, and Microsoft's
   `smtp-mail.outlook.com` and `smtp.office365.com`). The append, at
   the next sync pass, goes to the mailbox that pass's LIST gives the Sent

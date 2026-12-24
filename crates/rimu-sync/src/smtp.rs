@@ -16,6 +16,10 @@ use crate::timeout;
 
 /// Port on which SMTP submission speaks TLS from the first byte.
 const IMPLICIT_TLS_PORT: u16 = 465;
+/// The name given in EHLO: an address literal, the same on every computer.
+/// Servers copy it into the message's Received header, where mail-send's
+/// default, the computer's host name, would tell every recipient the name.
+const EHLO_NAME: &str = "[127.0.0.1]";
 
 /// Address of an SMTP submission server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,39 +97,48 @@ pub async fn connect_smtp_with(
     username: &str,
     credential: &Credential,
 ) -> Result<SmtpClient<TlsStream<TcpStream>>> {
+    submission(server, username, credential)?.connect().await.map_err(|e| {
+        let failed = |problem: ConnectProblem, detail: String| SyncError::Connect {
+            host: server.host.clone(),
+            port: server.port,
+            problem,
+            detail,
+        };
+        match e {
+            mail_send::Error::AuthenticationFailed(reply) => SyncError::Login(reply.to_string()),
+            mail_send::Error::Io(io) => SyncError::Io(io).while_connecting(&server.host, server.port),
+            mail_send::Error::Tls(tls) => failed(ConnectProblem::from_tls(&tls), tls.to_string()),
+            mail_send::Error::Timeout => failed(ConnectProblem::NoAnswer, "timed out".to_string()),
+            mail_send::Error::InvalidTLSName => failed(ConnectProblem::NoSuchHost, "invalid server name".to_string()),
+            mail_send::Error::MissingStartTls => {
+                failed(ConnectProblem::NotSecure, "STARTTLS is not offered".to_string())
+            }
+            // Deliberate fallback: the rest are replies the server sent
+            // or that could not be read, kept with their text.
+            other => SyncError::Smtp(other.to_string()),
+        }
+    })
+}
+
+/// Set up the connection to a submission server.
+///
+/// Inputs: the server, the user name and the credential, as
+/// [`connect_smtp_with`]. Returns the builder, ready to connect, or an error
+/// when TLS cannot be set up.
+fn submission<'a>(
+    server: &'a SmtpServer,
+    username: &'a str,
+    credential: &'a Credential,
+) -> Result<SmtpClientBuilder<&'a str>> {
     let credentials = match credential {
         Credential::Password(password) => Credentials::Plain { username, secret: password.as_str() },
         Credential::OAuthToken(token) => Credentials::XOauth2 { username, secret: token.as_str() },
     };
-    SmtpClientBuilder::new_with_tls_connector(server.host.as_str(), server.port, tls_connector()?)
+    Ok(SmtpClientBuilder::new_with_tls_connector(server.host.as_str(), server.port, tls_connector()?)
         .implicit_tls(server.port == IMPLICIT_TLS_PORT)
+        .helo_host(EHLO_NAME)
         .credentials(credentials)
-        .timeout(timeout::COMMAND)
-        .connect()
-        .await
-        .map_err(|e| {
-            let failed = |problem: ConnectProblem, detail: String| SyncError::Connect {
-                host: server.host.clone(),
-                port: server.port,
-                problem,
-                detail,
-            };
-            match e {
-                mail_send::Error::AuthenticationFailed(reply) => SyncError::Login(reply.to_string()),
-                mail_send::Error::Io(io) => SyncError::Io(io).while_connecting(&server.host, server.port),
-                mail_send::Error::Tls(tls) => failed(ConnectProblem::from_tls(&tls), tls.to_string()),
-                mail_send::Error::Timeout => failed(ConnectProblem::NoAnswer, "timed out".to_string()),
-                mail_send::Error::InvalidTLSName => {
-                    failed(ConnectProblem::NoSuchHost, "invalid server name".to_string())
-                }
-                mail_send::Error::MissingStartTls => {
-                    failed(ConnectProblem::NotSecure, "STARTTLS is not offered".to_string())
-                }
-                // Deliberate fallback: the rest are replies the server sent
-                // or that could not be read, kept with their text.
-                other => SyncError::Smtp(other.to_string()),
-            }
-        })
+        .timeout(timeout::COMMAND))
 }
 
 /// Send every due message of an account's outbox.
@@ -351,9 +364,58 @@ fn blocking<T>(f: impl FnOnce() -> T) -> T {
     tokio::task::block_in_place(f)
 }
 
+/// The scripted SMTP server of the integration tests, for the tests below.
+#[cfg(test)]
+#[path = "../tests/fake_smtp/mod.rs"]
+mod fake_smtp;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every recipient can read the EHLO name in the Received headers, so
+    /// neither it nor the message names this computer.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sent_message_does_not_name_this_computer() {
+        let bag = fake_smtp::Mailbag::default();
+        let addr = fake_smtp::start(bag.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path()).unwrap();
+        let account = core.store().add_account("me@example.com", "Me").unwrap();
+        let to = rimu_model::Address { name: None, email: Some("anna@example.com".to_string()) };
+        let note = rimu_core::OutgoingAttachment {
+            filename: "note.txt".to_string(),
+            mime: "text/plain".to_string(),
+            data: b"attached".to_vec(),
+            inline_cid: None,
+        };
+        let draft = rimu_core::Draft {
+            account,
+            from: None,
+            to: vec![to],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "Hi".to_string(),
+            markdown: "Hello.".to_string(),
+            in_reply_to: None,
+            forward_of: None,
+            quoted: None,
+            attachments: vec![note],
+            adds_signature: None,
+        };
+        core.send(&draft, std::time::Duration::ZERO).unwrap();
+
+        let server = SmtpServer { host: "127.0.0.1".to_string(), port: addr.port() };
+        let password = Credential::Password("test-password".to_string());
+        let mut client = submission(&server, "me@example.com", &password).unwrap().connect_plain().await.unwrap();
+        assert_eq!(send_due(&core, account, &mut client, false, i64::MAX).await.unwrap().sent, 1);
+
+        let sent = bag.lock().unwrap()[0].clone();
+        assert_eq!(sent.helo, "[127.0.0.1]");
+        let name = std::process::Command::new("hostname").output().unwrap().stdout;
+        let name = String::from_utf8(name).unwrap().trim().to_ascii_lowercase();
+        assert!(!name.is_empty() && !sent.data.to_ascii_lowercase().contains(&name), "{}", sent.data);
+    }
 
     #[test]
     fn gmail_keeps_its_own_sent_copy() {
