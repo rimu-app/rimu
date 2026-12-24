@@ -27,6 +27,7 @@ mod imap_security;
 mod ingest;
 mod invite_answers;
 mod invite_versions;
+mod labels;
 mod mailbox_admin;
 mod mailbox_name;
 mod outbox;
@@ -44,6 +45,7 @@ mod schema;
 mod sender_logos;
 mod sender_repair;
 mod senders;
+mod sent_marks;
 mod signing_keys;
 mod snooze;
 mod system_search;
@@ -70,6 +72,7 @@ pub use hosts::{host_is_or_under, is_gmail_host};
 pub use imap_security::ImapSecurity;
 pub use invite_answers::{InviteAnswer, InviteKey, StoredInviteAnswer};
 pub use invite_versions::InviteVersion;
+pub use labels::label_spelling;
 pub use mailbox_admin::{
     delimiter_for, is_below, subtree_of, AppliedListing, ListedMailbox, MailboxAdminEpoch, MailboxAdminGuard,
     MailboxDeleteSummary, MailboxRenamed, FALLBACK_DELIMITER,
@@ -87,6 +90,7 @@ pub use saved_searches::{SavedSearch, SavedSearchId, SavedSearchSort};
 pub use templates::{SaveTemplate, Template, TemplateFile, TemplateId, TEMPLATE_FILES_LIMIT};
 pub use sender_logos::{CachedLogo, LogoSource};
 pub use senders::SenderAddress;
+pub use sent_marks::{OriginalMark, SentMark};
 pub use signing_keys::{MergedPgpKey, NewPgpKey, PgpKeyAddress, PgpKeySource, StoredPgpKey};
 pub use tracker_list::{CachedTrackerList, TrackerListCheck};
 pub use types::{

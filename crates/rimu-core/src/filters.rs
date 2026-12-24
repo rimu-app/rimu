@@ -1,58 +1,141 @@
-//! Turning search state filters (`in:`, `is:`) into an allow-list.
+//! Turning search state filters (`in:`, `label:`, `is:`) into the sets of
+//! messages they let through.
+
+use std::cell::OnceCell;
+use std::sync::Arc;
 
 use rimu_model::DocSet;
-use rimu_search::{Flag, StateFilter};
-use rimu_store::{Flags, MailboxId, MailboxRole, Store};
+use rimu_search::{Flag, GroupSets, ParsedQuery, StateFilter};
+use rimu_store::{Flags, MailboxId, MailboxRole, SentMark, Store};
 
 use crate::error::Result;
 
+/// What the store lets through of a query.
+pub(crate) struct Scope {
+    /// The messages allowed by what holds for the whole query; `None` when
+    /// that is every message.
+    pub allow: Option<DocSet>,
+    /// The sets of the filters inside groups.
+    pub groups: GroupSets,
+}
+
 /// Resolve the state filters of a query against the store.
 ///
-/// Inputs: the store and the filters from the parsed query. Unless the query
-/// names a mailbox or asks for all of them, messages in Trash and Junk are
-/// excluded. Messages being deleted for good are never allowed. Returns
-/// `None` when every message is allowed, otherwise the set of allowed
-/// message ids.
-pub(crate) fn allow_list(store: &Store, filters: &[StateFilter]) -> Result<Option<DocSet>> {
+/// Inputs: the store and the parsed query. Messages in Trash and Junk are
+/// excluded unless the query names a mailbox or asks for all of them; when
+/// only a filter inside a group does, they are excluded where that filter is
+/// not what lets a message through ([`GroupSets::hidden`]). Messages being
+/// deleted for good are never allowed. Returns the sets.
+pub(crate) fn resolve(store: &Store, query: &ParsedQuery) -> Result<Scope> {
+    let sets = Sets { store, all: OnceCell::new() };
     let mut allow: Option<DocSet> = None;
-    let mut names_mailbox = false;
-    let mut all_mailboxes = false;
+    for filter in &query.state_filters {
+        if let Some((docs, exclude)) = sets.of(filter)? {
+            sets.narrow(&mut allow, &docs, exclude)?;
+        }
+    }
+    let mut groups = GroupSets::default();
+    for filter in query.group_states() {
+        if groups.states.contains_key(filter) {
+            continue;
+        }
+        if let Some((docs, exclude)) = sets.of(filter)? {
+            let mut allowed = None;
+            sets.narrow(&mut allowed, &docs, exclude)?;
+            groups.states.insert(filter.clone(), Arc::new(allowed.unwrap_or_default()));
+        }
+    }
 
-    for filter in filters {
-        match filter {
+    let shows_all = |filter: &StateFilter| filter.names_mailbox() || *filter == StateFilter::AllMailboxes;
+    if !query.state_filters.iter().any(shows_all) {
+        let mut hidden = store.mailboxes_with_role(MailboxRole::Trash)?;
+        hidden.extend(store.mailboxes_with_role(MailboxRole::Junk)?);
+        let docs = docs_in(store, &hidden)?;
+        if docs.is_empty() {
+            // Nothing to hide.
+        } else if query.group_states().into_iter().any(shows_all) {
+            groups.hidden = Some(Arc::new(docs));
+        } else {
+            sets.narrow(&mut allow, &docs, true)?;
+        }
+    }
+    let deleted = store.docs_being_deleted()?;
+    if !deleted.is_empty() {
+        sets.narrow(&mut allow, &deleted, true)?;
+    }
+    Ok(Scope { allow, groups })
+}
+
+/// Reads the sets of one query from the store.
+struct Sets<'a> {
+    /// The store.
+    store: &'a Store,
+    /// Every message, once it was needed.
+    all: OnceCell<DocSet>,
+}
+
+impl Sets<'_> {
+    /// The messages a filter is about.
+    ///
+    /// Input: the filter. Returns them, and whether the filter excludes them
+    /// instead of asking for them; `None` for one that lets everything
+    /// through.
+    fn of(&self, filter: &StateFilter) -> Result<Option<(DocSet, bool)>> {
+        let store = self.store;
+        Ok(Some(match filter {
             StateFilter::InMailbox { mailbox, negated } => {
                 let mut docs = docs_in(store, &store.mailboxes_matching(mailbox)?)?;
                 if MailboxRole::named(mailbox) == Some(MailboxRole::Archive) {
                     docs.union_with(&archived_in_all_mail(store)?);
                 }
-                names_mailbox |= !negated;
-                apply(store, &mut allow, &docs, *negated)?;
+                (docs, *negated)
             }
-            StateFilter::Is { flag, negated } => {
-                let (docs, inverted) = match flag {
-                    Flag::Read => (store.flagged_docs(Flags::SEEN)?, false),
-                    Flag::Unread => (store.flagged_docs(Flags::SEEN)?, true),
-                    Flag::Starred => (store.flagged_docs(Flags::FLAGGED)?, false),
-                };
-                apply(store, &mut allow, &docs, negated ^ inverted)?;
-            }
-            StateFilter::AllMailboxes => all_mailboxes = true,
-        }
+            StateFilter::Label { label, negated } => (docs_in(store, &store.mailboxes_labelled(label)?)?, *negated),
+            StateFilter::Is { flag, negated } => match flag {
+                Flag::Read => (store.flagged_docs(Flags::SEEN)?, *negated),
+                Flag::Unread => (store.flagged_docs(Flags::SEEN)?, !negated),
+                Flag::Starred => (store.flagged_docs(Flags::FLAGGED)?, *negated),
+                Flag::Answered => (store.marked_docs(SentMark::Answered)?, *negated),
+                Flag::Forwarded => (store.marked_docs(SentMark::Forwarded)?, *negated),
+                Flag::Snoozed => (store.snoozed_docs()?, *negated),
+            },
+            StateFilter::AllMailboxes => return Ok(None),
+        }))
     }
 
-    if !names_mailbox && !all_mailboxes {
-        let mut hidden = store.mailboxes_with_role(MailboxRole::Trash)?;
-        hidden.extend(store.mailboxes_with_role(MailboxRole::Junk)?);
-        let docs = docs_in(store, &hidden)?;
-        if !docs.is_empty() {
-            apply(store, &mut allow, &docs, true)?;
+    /// Narrow `allow` by one filter.
+    ///
+    /// Inputs: the running allow-list (`None` means "everything"), the
+    /// filter's messages and whether the filter excludes them. Returns
+    /// nothing; `allow` is updated in place.
+    fn narrow(&self, allow: &mut Option<DocSet>, docs: &DocSet, exclude: bool) -> Result<()> {
+        let mut current = match allow.take() {
+            Some(set) => set,
+            None if exclude => self.all()?.clone(),
+            None => {
+                *allow = Some(docs.clone());
+                return Ok(());
+            }
+        };
+        if exclude {
+            current.subtract(docs);
+        } else {
+            current.intersect_with(docs);
+        }
+        *allow = Some(current);
+        Ok(())
+    }
+
+    /// Every message that has a copy, read from the store once.
+    fn all(&self) -> Result<&DocSet> {
+        match self.all.get() {
+            Some(all) => Ok(all),
+            None => {
+                let all = self.store.all_docs()?;
+                Ok(self.all.get_or_init(|| all))
+            }
         }
     }
-    let deleted = store.docs_being_deleted()?;
-    if !deleted.is_empty() {
-        apply(store, &mut allow, &deleted, true)?;
-    }
-    Ok(allow)
 }
 
 /// The archived messages of the accounts that have no archive folder but
@@ -86,28 +169,4 @@ fn docs_in(store: &Store, mailboxes: &[MailboxId]) -> Result<DocSet> {
         docs.union_with(&store.mailbox_docs(*mailbox)?);
     }
     Ok(docs)
-}
-
-/// Narrow `allow` by one filter.
-///
-/// Inputs: the store, the running allow-list (`None` means "everything"), the
-/// filter's document set and whether the filter excludes that set. Returns
-/// nothing; `allow` is updated in place.
-fn apply(store: &Store, allow: &mut Option<DocSet>, docs: &DocSet, exclude: bool) -> Result<()> {
-    let current = match allow.take() {
-        Some(set) => set,
-        None if exclude => store.all_docs()?,
-        None => {
-            *allow = Some(docs.clone());
-            return Ok(());
-        }
-    };
-    let mut current = current;
-    if exclude {
-        current.subtract(docs);
-    } else {
-        current.intersect_with(docs);
-    }
-    *allow = Some(current);
-    Ok(())
 }

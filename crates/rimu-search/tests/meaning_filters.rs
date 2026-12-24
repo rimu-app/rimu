@@ -47,6 +47,8 @@ fn msg(id: DocId, from: &str, to: &str, subject: &str, body: &str) -> IndexDoc {
         from: addr(from),
         to: addr(to),
         cc: Vec::new(),
+        bcc: Vec::new(),
+        size: 0,
         body: body.into(),
         attachments: Vec::new(),
     }

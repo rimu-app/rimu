@@ -20,6 +20,7 @@ use crate::commands::{self, refusal, Fetched};
 use crate::connect::ImapStream;
 use crate::drafts::{settle_drafts, sync_drafts_to};
 use crate::error::{Result, SyncError};
+use crate::forwarded::is_forwarded_keyword;
 use crate::roles::{classify, roles_by_name, Listing};
 use crate::timeout::{self, within};
 
@@ -1167,8 +1168,9 @@ fn is_unchanged(stored: &SyncCursor, server: &SyncCursor, server_count: u32, loc
 
 /// Convert the flags of a FETCH response to the store's bit set.
 ///
-/// Input: the FETCH response. Returns the system flags Rimu tracks; keywords
-/// and `\Recent` are ignored.
+/// Input: the FETCH response. Returns the system flags Rimu tracks and the
+/// forwarded keyword ([`is_forwarded_keyword`]); other keywords and
+/// `\Recent` are ignored.
 fn flags_of(fetch: &Fetched) -> Flags {
     let mut flags = Flags::default();
     for flag in fetch.flags() {
@@ -1178,6 +1180,7 @@ fn flags_of(fetch: &Fetched) -> Flags {
             Flag::Flagged => flags.with(Flags::FLAGGED),
             Flag::Deleted => flags.with(Flags::DELETED),
             Flag::Draft => flags.with(Flags::DRAFT),
+            Flag::Custom(keyword) if is_forwarded_keyword(keyword) => flags.with(Flags::FORWARDED),
             Flag::Recent | Flag::MayCreate | Flag::Custom(_) => flags,
         };
     }

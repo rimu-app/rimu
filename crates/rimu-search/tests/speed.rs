@@ -4,10 +4,11 @@
 //! cargo test --release -p rimu-search --test speed -- --ignored --nocapture
 //! ```
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rimu_model::{Address, IndexDoc};
-use rimu_search::{parse_query, SearchIndex, SearchMode, SearchOptions, SortOrder};
+use rimu_model::{Address, DocSet, IndexDoc};
+use rimu_search::{parse_query, GroupSets, SearchIndex, SearchMode, SearchOptions, SortOrder};
 
 /// Messages in the index.
 const MESSAGES: u64 = 300_000;
@@ -84,6 +85,8 @@ fn searches_in_a_large_mailbox() {
                 }],
                 to: Vec::new(),
                 cc: Vec::new(),
+                bcc: Vec::new(),
+                size: id * 7_919 % 10_000,
                 body: body(&mut state),
                 attachments: Vec::new(),
             })
@@ -100,5 +103,29 @@ fn searches_in_a_large_mailbox() {
     for query in ["i", "in", "inv", "invo", "invota", "co", "10", "100", "1000", "10000", "from:in", "invota order"] {
         let (took, total) = time(&index, query, SortOrder::Relevance, 0);
         println!("{query:>14}: {took:>10.1?}, {total} found");
+    }
+
+    // Every other message, for the filters the store answers.
+    let half: Arc<DocSet> = Arc::new((1..=MESSAGES).step_by(2).collect());
+    for query in [
+        "smaller:5k",
+        "larger:5k order",
+        "(from:in OR smaller:5k)",
+        "(from:in OR is:starred)",
+        "order -(is:read is:starred)",
+        "(in:work OR from:in) (is:read OR (order larger:5k))",
+    ] {
+        let parsed = parse_query(query);
+        let states = parsed.group_states().into_iter().map(|state| (state.clone(), Arc::clone(&half))).collect();
+        let hidden = query.contains("in:work").then(|| Arc::clone(&half));
+        let sets = GroupSets { states, hidden };
+        let opts = SearchOptions { mode: SearchMode::Lexical, limit: 100, ..SearchOptions::default() };
+        let run = || {
+            let started = Instant::now();
+            let total = index.search_grouped(&parsed, None, &sets, None, &opts).unwrap().total;
+            (started.elapsed(), total)
+        };
+        let (took, total) = (0..5).map(|_| run()).min().unwrap();
+        println!("{query:>52}: {took:>10.1?}, {total} found");
     }
 }

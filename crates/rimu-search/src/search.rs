@@ -20,6 +20,7 @@ use crate::build::{
 };
 use crate::correct::{corrections, Correction};
 use crate::expand::Expander;
+use crate::group_query::{GroupReader, GroupSets, Reading};
 use crate::index::SearchIndex;
 use crate::query::ParsedQuery;
 use crate::schema::{DATE_FIELD, DOC_ID_FIELD};
@@ -281,7 +282,8 @@ impl SearchIndex {
     /// Run a search.
     ///
     /// `query` comes from [`crate::parse_query`]; its state filters are not
-    /// evaluated here. `allow`, when given, is the set of messages the caller
+    /// evaluated here (and one inside a group is an error; see
+    /// [`SearchIndex::search_grouped`]). `allow`, when given, is the set of messages the caller
     /// resolved from those filters: hits outside it are dropped from both the
     /// keyword and the semantic results. `semantic` enables embedding
     /// retrieval (hybrid and semantic modes). A query without text returns
@@ -297,6 +299,23 @@ impl SearchIndex {
         self.search_inner(query, allow, semantic, opts, LEXICAL_RELEVANCE_K)
     }
 
+    /// Run a search whose groups may hold state filters.
+    ///
+    /// Inputs: as for [`SearchIndex::search_with`], with `allow` for what
+    /// holds for the whole query, and `groups` with the messages each filter
+    /// of [`ParsedQuery::group_states`] lets through. Returns the page
+    /// selected by `opts`, or an error when a filter has no set.
+    pub fn search_grouped(
+        &self,
+        query: &ParsedQuery,
+        allow: Option<&DocSet>,
+        groups: &GroupSets,
+        semantic: Option<Semantic<'_>>,
+        opts: &SearchOptions,
+    ) -> Result<SearchResults> {
+        self.search_deep(query, allow, groups, semantic, opts, LEXICAL_RELEVANCE_K)
+    }
+
     /// [`SearchIndex::search_with`] with the keyword depth of a relevance
     /// search as a parameter (`relevance_k`, at least the page end), so tests
     /// can shrink it. Returns the page selected by `opts`.
@@ -308,6 +327,21 @@ impl SearchIndex {
         opts: &SearchOptions,
         relevance_k: usize,
     ) -> Result<SearchResults> {
+        self.search_deep(query, allow, &GroupSets::default(), semantic, opts, relevance_k)
+    }
+
+    /// The search behind every other one. Inputs as for
+    /// [`SearchIndex::search_grouped`] and [`SearchIndex::search_inner`].
+    /// Returns the page selected by `opts`.
+    fn search_deep(
+        &self,
+        query: &ParsedQuery,
+        allow: Option<&DocSet>,
+        groups: &GroupSets,
+        semantic: Option<Semantic<'_>>,
+        opts: &SearchOptions,
+        relevance_k: usize,
+    ) -> Result<SearchResults> {
         let started = Instant::now();
         let searcher = self.searcher();
         let pq = query;
@@ -315,11 +349,8 @@ impl SearchIndex {
         let allow = allow.as_ref();
         let want = (opts.offset + opts.limit).max(1);
         let build_opts = BuildOptions { prefix_last: true };
-        let accounts = if pq.filters.accounts.is_empty() && pq.filters.not_accounts.is_empty() {
-            Vec::new()
-        } else {
-            indexed_accounts(&searcher, self.fields.account)?
-        };
+        let accounts =
+            if pq.names_accounts() { indexed_accounts(&searcher, self.fields.account)? } else { Vec::new() };
 
         // Lexical retrieval. The query is also built in semantic mode, for
         // its highlight terms.
@@ -327,7 +358,14 @@ impl SearchIndex {
         let mut lexical_total = 0usize;
         let mut lexical_ran = false;
         let expander = Expander::new(&searcher);
-        let built = build_lexical(&self.fields, pq, &accounts, build_opts, &expander);
+        let groups = GroupReader {
+            fields: &self.fields,
+            accounts: &accounts,
+            sets: groups,
+            expander: &expander,
+            opts: build_opts,
+        };
+        let built = build_lexical(pq, &groups)?;
         let highlight = built.as_ref().map(|(_, terms)| terms.clone()).unwrap_or_default();
         let highlighters = match &built {
             Some((_, terms)) => SnippetHighlighters {
@@ -370,6 +408,7 @@ impl SearchIndex {
         if let (Some(sem), true, true) = (semantic, opts.mode != SearchMode::Lexical, pq.has_text()) {
             let mut filter = filter_clauses(&self.fields, &pq.filters, &accounts);
             filter.extend(restriction_clauses(&self.fields, pq, build_opts, &expander));
+            filter.extend(groups.clauses(pq, Reading::Meaning, &mut HighlightTerms::new())?);
             semantic_hits = self.semantic_candidates(&searcher, sem, pq, filter, allow)?;
             if opts.sort == SortOrder::Relevance {
                 prefer_recent_among_near_ties(&mut semantic_hits, NearTie::Meaning);
@@ -531,9 +570,9 @@ impl SearchIndex {
     /// the allow-list.
     ///
     /// `filter` holds the clauses every result must satisfy (dates,
-    /// attachments, accounts, field operators and quoted phrases). The
-    /// vector scan is restricted to the allowed messages when their number is
-    /// at most `ALLOW_LIST_MAX`; otherwise the top candidates are
+    /// attachments, sizes, accounts, field operators, quoted phrases and
+    /// groups). The vector scan is restricted to the allowed messages when
+    /// their number is at most `ALLOW_LIST_MAX`; otherwise the top candidates are
     /// post-filtered. Returns them in decreasing similarity.
     fn semantic_candidates(
         &self,

@@ -128,6 +128,9 @@ pub struct FakeMailbox {
     /// When set, `UID EXPUNGE` in this mailbox is carried out, then the
     /// connection drops before the answer.
     pub drop_after_expunge: bool,
+    /// When set, SELECT of this mailbox names these PERMANENTFLAGS, as IMAP
+    /// text, and a flag change with any other keyword is answered NO.
+    pub permanent_flags: Option<&'static str>,
 }
 
 /// When the fake server refuses an APPEND.
@@ -417,8 +420,12 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             if let Some(left) = mailbox.drop_after_stores.as_mut() {
                 *left -= 1;
             }
+            let unknown_keyword = mailbox.permanent_flags.is_some_and(|kept| {
+                !kept.contains("\\*")
+                    && names.split_whitespace().any(|n| !n.starts_with('\\') && !kept.split_whitespace().any(|k| k == n))
+            });
             // Refused: nothing is touched.
-            let refused = mailbox.refuse_store;
+            let refused = mailbox.refuse_store || unknown_keyword;
             let mut touched = if refused { None } else { Some(0) };
             for (uid, message) in mailbox.messages.iter_mut().filter(|_| !refused) {
                 if !in_set(&set, *uid) {
@@ -494,6 +501,9 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                     out.extend(format!("* {} EXISTS\r\n", mailbox.messages.len()).as_bytes());
                     out.extend(format!("* OK [UIDVALIDITY {}] ok\r\n", mailbox.uidvalidity).as_bytes());
                     out.extend(format!("* OK [UIDNEXT {next}] ok\r\n").as_bytes());
+                    if let Some(kept) = mailbox.permanent_flags.filter(|_| upper.starts_with("SELECT ")) {
+                        out.extend(format!("* OK [PERMANENTFLAGS ({kept})] ok\r\n").as_bytes());
+                    }
                     if let Some(modseq) = mailbox.highestmodseq {
                         out.extend(format!("* OK [HIGHESTMODSEQ {modseq}] ok\r\n").as_bytes());
                     }

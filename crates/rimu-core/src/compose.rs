@@ -8,7 +8,7 @@ use rimu_mime::{
 };
 use rimu_model::{Address, DocId, QuotedOriginal};
 use rimu_render::markdown_to_email;
-use rimu_store::{AccountId, DraftId, MailKind, NewOutgoing, OutboxId, SignaturePlacement};
+use rimu_store::{AccountId, DraftId, MailKind, NewOutgoing, OriginalMark, OutboxId, SentMark, SignaturePlacement};
 
 use crate::actions::unix_now;
 use crate::error::{CoreError, Result};
@@ -125,7 +125,8 @@ impl Core {
     /// by the next sync after the delay. A reply or forward is anchored to
     /// the conversation of its original (the original's Message-ID), so the
     /// conversation shows it while it waits; the start of its text is kept
-    /// for that row. Returns the outbox id for [`Core::cancel_send`], or
+    /// for that row. Once it was sent, the original is marked as answered or
+    /// forwarded (`Store::mark_original`). Returns the outbox id for [`Core::cancel_send`], or
     /// [`CoreError::NoRecipients`].
     pub fn send(&self, draft: &Draft, undo_window: Duration) -> Result<OutboxId> {
         self.send_replacing(draft, undo_window, None)
@@ -460,6 +461,13 @@ impl Core {
         }
         .or_else(|| conversation.map(str::to_owned));
         let preview = parse_message(&raw, &no_extract).map(|parsed| parsed.preview).unwrap_or_default();
+        let marks = match (draft.in_reply_to, draft.forward_of) {
+            // An answer to an invitation is no reply the user wrote; the invitation shows it itself.
+            _ if message.calendar.is_some() => None,
+            (Some(original), _) => Some(OriginalMark { original: Some(original), mark: SentMark::Answered }),
+            (None, Some(original)) => Some(OriginalMark { original: Some(original), mark: SentMark::Forwarded }),
+            (None, None) => None,
+        };
         let outgoing = NewOutgoing {
             account: draft.account,
             raw: &raw,
@@ -470,6 +478,7 @@ impl Core {
             preview: &preview,
             sign,
             footer: Some(&footer),
+            marks,
         };
         let queued = match (when, saved) {
             (SendTime::AfterUndo(undo_window), Some((saved, Some(read_at)))) => self

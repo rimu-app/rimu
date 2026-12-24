@@ -3,13 +3,17 @@
 //! The parser is pure: it turns a string into a [`ParsedQuery`] AST. Turning
 //! the AST into Tantivy queries happens in [`crate::build`].
 //!
-//! Operators on mutable state (`in:`, `folder:`, `is:`) are not executed by
-//! the index. They are returned in [`ParsedQuery::state_filters`] for the
-//! store to resolve into a [`rimu_model::DocSet`] allow-list.
+//! Operators on mutable state (`in:`, `folder:`, `label:`, `is:`) are not
+//! executed by the index. They are returned in
+//! [`ParsedQuery::state_filters`] for the store to resolve into a
+//! [`rimu_model::DocSet`] allow-list, and those inside a group that keeps its
+//! parentheses in [`ParsedQuery::group_states`], a set each.
 
-use crate::dates::parse_date_value;
 pub use crate::dates::DayClock;
-use crate::lexer::tokenize;
+use crate::dates::{parse_age, parse_date_value};
+use crate::lexer::{chains, read_items, tokenize, Item, Token};
+use crate::sizes::parse_size;
+use crate::tree::{alternatives, Node};
 
 /// Which text field(s) a term targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -26,6 +30,8 @@ pub enum TextField {
     To,
     /// `Cc` only.
     Cc,
+    /// `Bcc` only, which plain words and `to:` do not search.
+    Bcc,
     /// Attachment names and extracted attachment text.
     Attachment,
     /// Attachment names only.
@@ -45,6 +51,7 @@ impl TextField {
             "from" | "f" => Self::From,
             "to" | "t" => Self::To,
             "cc" => Self::Cc,
+            "bcc" => Self::Bcc,
             "attachment" | "att" => Self::Attachment,
             "filename" | "file" => Self::Filename,
             _ => return None,
@@ -87,6 +94,10 @@ pub struct Filters {
     pub accounts: Vec<String>,
     /// Account substrings (lower-case) to exclude.
     pub not_accounts: Vec<String>,
+    /// Smallest size of the raw message, in bytes.
+    pub min_size: Option<u64>,
+    /// The raw message must be smaller than this, in bytes.
+    pub below_size: Option<u64>,
 }
 
 impl Filters {
@@ -100,10 +111,33 @@ impl Filters {
             || self.has_attachment.is_some()
             || !self.accounts.is_empty()
             || !self.not_accounts.is_empty()
+            || self.min_size.is_some()
+            || self.below_size.is_some()
+    }
+
+    /// Whether an account is named, to be in or not.
+    pub(crate) fn names_accounts(&self) -> bool {
+        !self.accounts.is_empty() || !self.not_accounts.is_empty()
+    }
+
+    /// Add the restrictions written after these.
+    ///
+    /// Input: the later ones. A bound or `has:` replaces the one there was;
+    /// periods to leave out and accounts are added.
+    pub(crate) fn add(&mut self, later: Filters) {
+        let Filters { after, before, not_within, has_attachment, accounts, not_accounts, min_size, below_size } = later;
+        self.after = after.or(self.after);
+        self.before = before.or(self.before);
+        self.not_within.extend(not_within);
+        self.has_attachment = has_attachment.or(self.has_attachment);
+        self.accounts.extend(accounts);
+        self.not_accounts.extend(not_accounts);
+        self.min_size = min_size.or(self.min_size);
+        self.below_size = below_size.or(self.below_size);
     }
 }
 
-/// A message flag that the store tracks and the `is:` operator tests.
+/// A state of a message that the store tracks and the `is:` operator tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Flag {
     /// `is:unread`: not marked seen.
@@ -112,11 +146,18 @@ pub enum Flag {
     Read,
     /// `is:starred` (alias `is:flagged`): starred or flagged.
     Starred,
+    /// `is:answered` (alias `is:replied`): a reply was sent.
+    Answered,
+    /// `is:forwarded`: a forward was sent.
+    Forwarded,
+    /// `is:snoozed` (also `in:snoozed`): in the Snoozed list.
+    Snoozed,
 }
 
 impl Flag {
     /// Every flag, for exhaustive tests and UI listings.
-    pub const ALL: [Flag; 3] = [Flag::Unread, Flag::Read, Flag::Starred];
+    pub const ALL: [Flag; 6] =
+        [Flag::Unread, Flag::Read, Flag::Starred, Flag::Answered, Flag::Forwarded, Flag::Snoozed];
 
     /// Map a lower-case `is:` value to a flag.
     ///
@@ -128,6 +169,9 @@ impl Flag {
             "unread" => Some(Self::Unread),
             "read" => Some(Self::Read),
             "starred" | "flagged" => Some(Self::Starred),
+            "answered" | "replied" => Some(Self::Answered),
+            "forwarded" => Some(Self::Forwarded),
+            "snoozed" => Some(Self::Snoozed),
             _ => None,
         }
     }
@@ -140,12 +184,15 @@ impl Flag {
             Flag::Unread => "unread",
             Flag::Read => "read",
             Flag::Starred => "starred",
+            Flag::Answered => "answered",
+            Flag::Forwarded => "forwarded",
+            Flag::Snoozed => "snoozed",
         }
     }
 }
 
 /// A filter on mutable state, resolved by the store rather than the index.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum StateFilter {
     /// `in:NAME` or `folder:NAME`: the message is (or with `negated`, is not)
     /// in a matching mailbox. `mailbox` is the value as typed; the store
@@ -154,6 +201,15 @@ pub enum StateFilter {
         /// Mailbox name or name fragment, as typed.
         mailbox: String,
         /// `-in:NAME`: exclude messages in that mailbox.
+        negated: bool,
+    },
+    /// `label:NAME`: the message has (or with `negated`, lacks) the label, or
+    /// is in the folder, with that whole name. The value is as typed; the
+    /// store knows the ways a name can be written.
+    Label {
+        /// The label's name, as typed.
+        label: String,
+        /// `-label:NAME`: exclude messages with that label.
         negated: bool,
     },
     /// `is:FLAG`: the message has (or with `negated`, lacks) the flag.
@@ -168,6 +224,19 @@ pub enum StateFilter {
     AllMailboxes,
 }
 
+impl StateFilter {
+    /// Whether it asks for the mail of a mailbox, which is then searched
+    /// even if it is Trash or Junk.
+    ///
+    /// Returns true for `in:` and `label:` that are not negated.
+    pub fn names_mailbox(&self) -> bool {
+        match self {
+            StateFilter::InMailbox { negated, .. } | StateFilter::Label { negated, .. } => !negated,
+            StateFilter::Is { .. } | StateFilter::AllMailboxes => false,
+        }
+    }
+}
+
 /// A parsed query.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ParsedQuery {
@@ -179,6 +248,11 @@ pub struct ParsedQuery {
     pub filters: Filters,
     /// Mutable-state filters, for the store to turn into an allow-list.
     pub state_filters: Vec<StateFilter>,
+    /// Groups that only parentheses can express, such as alternatives with a
+    /// filter among them. All of these must hold too.
+    pub groups: Vec<Node>,
+    /// The last word to be found is in the last of `groups`, not in `must`.
+    pub ends_in_group: bool,
 }
 
 impl ParsedQuery {
@@ -186,15 +260,15 @@ impl ParsedQuery {
     ///
     /// Returns false for filter-only or empty queries.
     pub fn has_text(&self) -> bool {
-        !self.must.is_empty()
+        !self.must.is_empty() || self.groups.iter().any(Node::has_text)
     }
 
     /// Whether the query has anything Tantivy must evaluate: positive text,
-    /// exclusions or immutable filters.
+    /// exclusions, immutable filters or groups.
     ///
     /// Returns false for empty and state-filter-only queries.
     pub fn has_index_constraints(&self) -> bool {
-        self.has_text() || !self.must_not.is_empty() || self.filters.is_restrictive()
+        self.has_text() || !self.must_not.is_empty() || self.filters.is_restrictive() || !self.groups.is_empty()
     }
 
     /// The positive text of the query, for semantic embedding and highlighting.
@@ -206,7 +280,8 @@ impl ParsedQuery {
 
     /// All positive terms, flattening `OR` groups.
     ///
-    /// Returns references in query order.
+    /// Returns references in query order, those in [`ParsedQuery::groups`]
+    /// after the others.
     pub fn positive_terms(&self) -> Vec<&TextTerm> {
         let mut out = Vec::new();
         for clause in &self.must {
@@ -215,7 +290,80 @@ impl ParsedQuery {
                 Clause::Or(ts) => out.extend(ts.iter()),
             }
         }
+        out.extend(self.groups.iter().flat_map(|group| group.positive_terms(false)).map(|(term, _)| term));
         out
+    }
+
+    /// The state filters inside the groups, which hold for a part of the
+    /// query only.
+    ///
+    /// Returns them in query order; one written twice is there twice.
+    pub fn group_states(&self) -> Vec<&StateFilter> {
+        let leaves = self.groups.iter().flat_map(Node::leaves);
+        leaves
+            .filter_map(|node| match node {
+                Node::State(state) => Some(state),
+                Node::All(_) | Node::Any(_) | Node::Text { .. } | Node::Filter(_) => None,
+            })
+            .collect()
+    }
+
+    /// Whether an `account:` is written anywhere in the query.
+    pub(crate) fn names_accounts(&self) -> bool {
+        let names = |node: &Node| match node {
+            Node::Filter(filters) => filters.names_accounts(),
+            Node::All(_) | Node::Any(_) | Node::Text { .. } | Node::State(_) => false,
+        };
+        self.filters.names_accounts() || self.groups.iter().flat_map(Node::leaves).any(names)
+    }
+
+    /// Add a part that must hold too, to the lists where it fits one.
+    ///
+    /// Input: the part's tree. What a query without groups can express goes
+    /// where such a query has it, so both are searched the same way.
+    fn require(&mut self, node: Node) {
+        match node {
+            Node::All(parts) => parts.into_iter().for_each(|part| self.require(part)),
+            Node::Any(parts) => {
+                let word = |part: &Node| match part {
+                    Node::Text { term, excluded: false } => Some(term.clone()),
+                    Node::Text { excluded: true, .. }
+                    | Node::All(_)
+                    | Node::Any(_)
+                    | Node::Filter(_)
+                    | Node::State(_) => None,
+                };
+                if let Some(words) = parts.iter().map(word).collect() {
+                    self.must.push(Clause::Or(words));
+                    self.ends_in_group = false;
+                } else {
+                    let group = Node::Any(parts);
+                    self.ends_in_group |= group.has_text();
+                    self.groups.push(group);
+                }
+            }
+            Node::Text { term, excluded: false } => {
+                self.must.push(Clause::Term(term));
+                self.ends_in_group = false;
+            }
+            Node::Text { term, excluded: true } => self.must_not.push(term),
+            Node::Filter(filters) => self.filters.add(filters),
+            Node::State(state) => self.state_filters.push(state),
+        }
+    }
+}
+
+/// Whether an `in:` value stands for something else than a mailbox's name:
+/// every mailbox, or the snoozed mail.
+///
+/// Inputs: the value as typed and whether it is excluded (`-in:all` is a
+/// folder named so).
+fn is_place_word(value: &str, negated: bool) -> bool {
+    match value.to_lowercase().as_str() {
+        "all" | "anywhere" | "*" => !negated,
+        "snoozed" => true,
+        // Any other text names a mailbox.
+        _ => false,
     }
 }
 
@@ -226,29 +374,48 @@ impl ParsedQuery {
 /// The query is read with the same tokenizer as [`parse_query`], so a name
 /// in quotes (`in:"Old Projects"`) is one term and a word that merely
 /// contains the name is not touched; `in:all` (and its synonyms) is left,
-/// as it names every mailbox. A replacement is written in quotes when the
-/// term was quoted or the new name has a space in it; one with a double
+/// as it names every mailbox, and so is `in:snoozed`. A replacement is
+/// written in quotes when the term was quoted or the new name has a space or
+/// a parenthesis in it; one with a double
 /// quote cannot be written in a query, and its term is kept. Everything
 /// else in the query stays as typed. Returns the new query, or `None` when
 /// no term changed.
 pub fn rewrite_mailbox_terms(input: &str, rename: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let names_folder = |token: &Token| match token.prefix.as_deref() {
+        Some("in") => !is_place_word(&token.value, token.negated),
+        Some("folder") => true,
+        Some(_) | None => false,
+    };
+    rewrite_values(input, &names_folder, rename)
+}
+
+/// Rewrite the label named by every `label:` term of a query.
+///
+/// Inputs and result as for [`rewrite_mailbox_terms`]; the function is given
+/// the label as it is written in the query (`old-projects`).
+pub fn rewrite_label_terms(input: &str, rename: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    rewrite_values(input, &|token| token.prefix.as_deref() == Some("label"), rename)
+}
+
+/// Rewrite the values of some terms of a query.
+///
+/// Inputs: the query, which terms, and the function that gives a value's
+/// replacement. Returns as [`rewrite_mailbox_terms`].
+fn rewrite_values(
+    input: &str,
+    applies: &dyn Fn(&Token) -> bool,
+    rename: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
     let mut chars: Vec<char> = input.chars().collect();
     let mut changed = false;
     // From the end, so earlier spans stay where they are.
-    for token in tokenize(input).into_iter().rev() {
-        let names_folder = match token.prefix.as_deref() {
-            Some("in") => token.negated || !matches!(token.value.to_lowercase().as_str(), "all" | "anywhere" | "*"),
-            Some("folder") => true,
-            Some(_) | None => false,
-        };
-        if !names_folder {
-            continue;
-        }
+    for token in tokenize(input).into_iter().rev().filter(applies) {
         let Some(new) = rename(&token.value) else { continue };
         if new.contains('"') || new.is_empty() {
             continue;
         }
-        let written = if token.quoted || new.chars().any(char::is_whitespace) { format!("\"{new}\"") } else { new };
+        let needs_quotes = new.chars().any(|c| c.is_whitespace() || matches!(c, '(' | ')'));
+        let written = if token.quoted || needs_quotes { format!("\"{new}\"") } else { new };
         let (start, end) = token.span;
         chars.splice(start..end, written.chars());
         changed = true;
@@ -271,129 +438,154 @@ pub fn parse_query(input: &str) -> ParsedQuery {
 /// `yesterday` and `7d` mean.
 pub fn parse_query_at(input: &str, clock: DayClock) -> ParsedQuery {
     let mut q = ParsedQuery::default();
-    let tokens = tokenize(input);
     let mut pending_or = false;
-    for tok in tokens {
-        if tok.is_or() {
-            pending_or = !q.must.is_empty();
-            continue;
-        }
-        let term = match tok.prefix.as_deref() {
-            None => Some(TextTerm { field: TextField::Any, text: tok.value.clone(), phrase: tok.quoted }),
-            Some(p) => match TextField::from_prefix(p) {
-                Some(field) => Some(TextTerm { field, text: tok.value.clone(), phrase: tok.quoted }),
-                None => {
-                    if apply_filter(&mut q.filters, &mut q.state_filters, p, &tok.value, tok.negated, clock) {
-                        None
-                    } else {
-                        // Unknown operator, e.g. a URL `https://x`: plain text.
-                        Some(TextTerm { field: TextField::Any, text: format!("{p}:{}", tok.value), phrase: tok.quoted })
-                    }
-                }
-            },
-        };
-        let Some(term) = term else {
-            pending_or = false;
-            continue;
-        };
-        if term.text.trim().is_empty() {
-            continue;
-        }
-        if tok.negated {
-            q.must_not.push(term);
+    for chain in chains(read_items(input)) {
+        if chain.iter().any(Item::is_real_group) {
+            if let Some(node) = alternatives(chain, false, clock) {
+                q.require(node);
+            }
             pending_or = false;
             continue;
         }
-        if pending_or {
-            pending_or = false;
-            let last = q.must.pop().expect("pending_or implies a previous clause");
-            let mut alts = match last {
-                Clause::Term(t) => vec![t],
-                Clause::Or(ts) => ts,
+        for (i, item) in chain.into_iter().enumerate() {
+            if i > 0 {
+                pending_or = !q.must.is_empty();
+            }
+            let tokens = match item.exclusions() {
+                Some(tokens) => tokens,
+                None => match item {
+                    Item::Token(token) => vec![token],
+                    // Looked for above.
+                    Item::Group { .. } => unreachable!("a real group is read as a tree"),
+                },
             };
-            alts.push(term);
-            q.must.push(Clause::Or(alts));
-        } else {
-            q.must.push(Clause::Term(term));
+            for token in tokens {
+                require_token(&mut q, &token, &mut pending_or, clock);
+            }
         }
     }
     q
 }
 
-/// Apply a non-text operator to `filters` or `state`.
+/// Add a term outside groups to a query.
+///
+/// Inputs: the query so far, the term, whether an `OR` before it waits for
+/// an alternative (it does not afterwards, unless the term is empty) and the
+/// clock. An `OR` joins words only: before a filter or an exclusion it is
+/// dropped, and both hold.
+fn require_token(q: &mut ParsedQuery, token: &Token, pending_or: &mut bool, clock: DayClock) {
+    let Some(term) = read_term(token, clock) else { return };
+    let joins = std::mem::take(pending_or);
+    match term {
+        Term::Filter(filters) => q.filters.add(filters),
+        Term::State(state) => q.state_filters.push(state),
+        Term::Text(term) if token.negated => q.must_not.push(term),
+        Term::Text(term) => {
+            q.ends_in_group = false;
+            let last = if joins { q.must.pop() } else { None };
+            q.must.push(match last {
+                None => Clause::Term(term),
+                Some(Clause::Term(first)) => Clause::Or(vec![first, term]),
+                Some(Clause::Or(mut alts)) => {
+                    alts.push(term);
+                    Clause::Or(alts)
+                }
+            });
+        }
+    }
+}
+
+/// What a single term of a query is.
+pub(crate) enum Term {
+    /// Words to look for, or to leave out.
+    Text(TextTerm),
+    /// A restriction on what never changes, turned around if excluded.
+    Filter(Filters),
+    /// A restriction on what can change, with its own `negated`.
+    State(StateFilter),
+}
+
+/// Read a term.
+///
+/// Inputs: its token and the clock for relative dates. An unknown operator
+/// (a URL such as `https://x`) or a value the operator does not know makes
+/// it text. Returns `None` for an empty text.
+pub(crate) fn read_term(token: &Token, clock: DayClock) -> Option<Term> {
+    let text = |field: TextField, text: String| {
+        let term = TextTerm { field, text, phrase: token.quoted };
+        (!term.text.trim().is_empty()).then_some(Term::Text(term))
+    };
+    let Some(prefix) = token.prefix.as_deref() else { return text(TextField::Any, token.value.clone()) };
+    if let Some(field) = TextField::from_prefix(prefix) {
+        return text(field, token.value.clone());
+    }
+    read_filter(prefix, &token.value, token.negated, clock)
+        .or_else(|| text(TextField::Any, format!("{prefix}:{}", token.value)))
+}
+
+/// Read a non-text operator.
 ///
 /// `prefix` is the lower-cased operator, `value` its argument and `negated`
-/// whether it was preceded by `-` or `NOT`. Returns false if `prefix` is not a known
+/// whether it was preceded by `-` or `NOT`. Returns `None` if `prefix` is not a known
 /// filter operator or its value is invalid (it is then treated as text). The
 /// operator is arbitrary user text, so the final arm is a deliberate fallback
 /// for an open domain.
-fn apply_filter(
-    filters: &mut Filters,
-    state: &mut Vec<StateFilter>,
-    prefix: &str,
-    value: &str,
-    negated: bool,
-    clock: DayClock,
-) -> bool {
+fn read_filter(prefix: &str, value: &str, negated: bool, clock: DayClock) -> Option<Term> {
     let lower = value.to_lowercase();
-    match prefix {
+    let none = Filters::default();
+    // A period or a size has two ends; what lies beyond one is before the other.
+    let from = |start: i64| Filters { after: Some(start), ..Filters::default() };
+    let until = |start: i64| Filters { before: Some(start), ..Filters::default() };
+    let at_least = |bytes: u64| Filters { min_size: Some(bytes), ..Filters::default() };
+    let below = |bytes: u64| Filters { below_size: Some(bytes), ..Filters::default() };
+    let filters = match prefix {
         "has" if matches!(lower.as_str(), "attachment" | "attachments" | "att") => {
-            filters.has_attachment = Some(!negated);
-            true
+            Filters { has_attachment: Some(!negated), ..none }
         }
-        "after" | "since" => match parse_date_value(value, clock) {
-            Some((start, _)) => {
-                let bound = if negated { &mut filters.before } else { &mut filters.after };
-                *bound = Some(start);
-                true
-            }
-            None => false,
-        },
-        "before" | "until" => match parse_date_value(value, clock) {
-            Some((start, _)) => {
-                let bound = if negated { &mut filters.after } else { &mut filters.before };
-                *bound = Some(start);
-                true
-            }
-            None => false,
-        },
-        "date" | "on" => match parse_date_value(value, clock) {
-            Some(day) if negated => {
-                filters.not_within.push(day);
-                true
-            }
-            Some((start, end)) => {
-                filters.after = Some(start);
-                filters.before = Some(end);
-                true
-            }
-            None => false,
-        },
-        "in" if !negated && matches!(lower.as_str(), "all" | "anywhere" | "*") => {
-            state.push(StateFilter::AllMailboxes);
-            true
+        "after" | "since" | "newer" => {
+            let (start, _) = parse_date_value(value, clock)?;
+            if negated { until(start) } else { from(start) }
         }
-        "folder" | "in" => {
-            state.push(StateFilter::InMailbox { mailbox: value.to_string(), negated });
-            true
+        "before" | "until" | "older" => {
+            let (start, _) = parse_date_value(value, clock)?;
+            if negated { from(start) } else { until(start) }
         }
-        "is" => match Flag::from_value(&lower) {
-            Some(flag) => {
-                state.push(StateFilter::Is { flag, negated });
-                true
-            }
-            None => false,
-        },
-        "account" => {
+        "newer_than" => {
+            let start = parse_age(value, clock)?;
+            if negated { until(start) } else { from(start) }
+        }
+        "older_than" => {
+            let start = parse_age(value, clock)?;
+            if negated { from(start) } else { until(start) }
+        }
+        "date" | "on" => {
+            let (start, end) = parse_date_value(value, clock)?;
             if negated {
-                filters.not_accounts.push(lower);
+                Filters { not_within: vec![(start, end)], ..none }
             } else {
-                filters.accounts.push(lower);
+                Filters { after: Some(start), before: Some(end), ..none }
             }
-            true
         }
-        _ => false,
-    }
+        "larger" | "size" => {
+            let above = parse_size(value)?.checked_add(1)?;
+            if negated { below(above) } else { at_least(above) }
+        }
+        "smaller" => {
+            let bytes = parse_size(value)?;
+            if negated { at_least(bytes) } else { below(bytes) }
+        }
+        "account" if negated => Filters { not_accounts: vec![lower], ..none },
+        "account" => Filters { accounts: vec![lower], ..none },
+        "in" if lower == "snoozed" => return Some(Term::State(StateFilter::Is { flag: Flag::Snoozed, negated })),
+        "in" if is_place_word(value, negated) => return Some(Term::State(StateFilter::AllMailboxes)),
+        "folder" | "in" => {
+            return Some(Term::State(StateFilter::InMailbox { mailbox: value.to_string(), negated }));
+        }
+        "label" => return Some(Term::State(StateFilter::Label { label: value.to_string(), negated })),
+        "is" => return Some(Term::State(StateFilter::Is { flag: Flag::from_value(&lower)?, negated })),
+        _ => return None,
+    };
+    Some(Term::Filter(filters))
 }
 
 #[cfg(test)]
@@ -670,8 +862,7 @@ mod tests {
         assert_eq!(parse_query("NOT (anna lee)").must_not[0].text, "anna lee");
     }
 
-    /// Parentheses that make no group the parser can express are read as
-    /// before: word by word.
+    /// Parentheses that make no group are read as before: word by word.
     #[test]
     fn other_parentheses_are_punctuation() {
         let texts = |query: &str| -> Vec<String> {
@@ -679,17 +870,114 @@ mod tests {
             let excluded = q.must_not.iter().map(|t| format!("-{}", t.text));
             q.positive_terms().into_iter().map(|t| t.text.clone()).chain(excluded).collect()
         };
-        assert_eq!(texts("(anna OR bob) plan"), ["(anna", "bob)", "plan"]);
         assert_eq!(texts("from:(anna bob"), ["(anna", "bob"]);
+        assert_eq!(texts("(anna OR bob"), ["(anna", "bob"]);
         assert_eq!(texts("from:()"), ["()"]);
+        assert_eq!(texts("()"), ["()"]);
         assert_eq!(texts("from:(anna),"), ["(anna),"]);
-        assert_eq!(texts("from:(a OR (b c))"), ["(a", "(b", "c))"]);
+        assert_eq!(texts("call(anna) f(a b)"), ["call(anna)", "f(a", "b)"]);
         assert_eq!(texts("from:(to:a OR b)"), ["(to:a", "b)"]);
         assert_eq!(texts("from:(a OR)"), ["(a", "OR)"]);
-        assert_eq!(texts("NOT (in:spam x)"), ["NOT", "(in:spam", "x)"]);
-        assert_eq!(texts("NOT (a b OR c)"), ["NOT", "(a", "b", "c)"]);
-        assert_eq!(texts("x OR from:(a \"b\")"), ["x", "(a", "b", ")"]);
+        assert_eq!(texts("(a OR)"), ["(a", "OR)"]);
+        assert_eq!(texts("NOT (a"), ["NOT", "(a"]);
         assert_eq!(parse_query("in:(old)").state_filters.len(), 1, "a folder named so");
+    }
+
+    /// Parentheses around plain words join them, wherever they stand.
+    #[test]
+    fn groups_of_words_are_the_longer_spelling() {
+        same("(anna OR bob) plan", "anna OR bob plan");
+        same("plan (anna OR bob)", "plan anna OR bob");
+        same("(anna bob) plan", "anna bob plan");
+        same("(anna) (\"annual report\" -draft)", "anna \"annual report\" -draft");
+        same("((anna OR bob) (plan))", "anna OR bob plan");
+        same("(anna OR (bob OR carol))", "anna OR bob OR carol");
+        same("-(-anna)", "anna");
+        same("-(anna OR (bob OR carol))", "-anna -bob -carol");
+        same("from:((anna OR bob) carol)", "from:anna OR from:bob from:carol");
+        let q = parse_query("from:(a OR (b c))");
+        let from = |text: &str| TextTerm { field: TextField::From, text: text.into(), phrase: false };
+        assert_eq!(q.must, vec![Clause::Or(vec![from("a"), from("b c")])]);
+    }
+
+    /// Filters in parentheses that must all hold are filters like any other.
+    #[test]
+    fn groups_of_required_filters_are_the_longer_spelling() {
+        same("(in:inbox is:unread) report", "in:inbox is:unread report");
+        same("(from:anna has:attachment after:2024)", "from:anna has:attachment after:2024");
+        same("NOT (is:read)", "-is:read");
+        same("-(is:read OR in:work OR from:tom)", "-is:read -in:work -from:tom");
+        same("-(-is:read)", "is:read");
+        same("(is:unread (in:work (from:anna)))", "is:unread in:work from:anna");
+    }
+
+    /// Without parentheses an `OR` joins words only, as it always did.
+    #[test]
+    fn an_or_beside_a_filter_is_dropped_outside_parentheses() {
+        same("from:anna OR is:starred", "from:anna is:starred");
+        same("in:work OR in:home", "in:work in:home");
+        same("x OR -(a OR b)", "x -a -b");
+        assert!(parse_query("from:anna OR is:starred").groups.is_empty());
+        assert_eq!(parse_query("(from:anna OR is:starred)").groups.len(), 1);
+        assert_eq!(parse_query("is:starred OR (from:anna is:unread)").groups.len(), 1);
+    }
+
+    /// Ages and sizes have two ends, and an exclusion is the other one.
+    #[test]
+    fn ages_and_sizes() {
+        same("older:2024", "before:2024");
+        same("newer:2024-03", "after:2024-03");
+        same("newer_than:7d", "after:7d");
+        same("older_than:7d", "before:7d");
+        same("-older_than:2w", "newer_than:14d");
+        same("NOT newer_than:1y", "older_than:12m");
+        same("size:5m", "larger:5mb");
+        same("size:5m", "larger:5000k");
+        let sizes = |query: &str| {
+            let filters = parse_query(query).filters;
+            assert!(filters.is_restrictive(), "{query}");
+            (filters.min_size, filters.below_size)
+        };
+        assert_eq!(sizes("larger:200k"), (Some(200_001), None));
+        assert_eq!(sizes("-larger:200k"), (None, Some(200_001)));
+        assert_eq!(sizes("smaller:200k"), (None, Some(200_000)));
+        assert_eq!(sizes("-smaller:200k"), (Some(200_000), None));
+        assert_eq!(sizes("larger:1m smaller:2m"), (Some(1_000_001), Some(2_000_000)));
+        for text in ["larger:big", "smaller:5x", "size:XL", "older_than:3", "newer_than:soon", "older:soon"] {
+            assert_eq!(parse_query(text).must, vec![any(text)]);
+        }
+    }
+
+    /// Labels, the new states and `bcc:`.
+    #[test]
+    fn labels_states_and_bcc() {
+        let label = |label: &str, negated| StateFilter::Label { label: label.into(), negated };
+        assert_eq!(
+            parse_query("label:Old-Work -label:\"a b\"").state_filters,
+            [label("Old-Work", false), label("a b", true)]
+        );
+        same("is:replied", "is:answered");
+        same("in:snoozed", "is:snoozed");
+        same("-in:Snoozed", "-is:snoozed");
+        let folder = StateFilter::InMailbox { mailbox: "snoozed".into(), negated: false };
+        assert_eq!(parse_query("folder:snoozed").state_filters, [folder]);
+        let q = parse_query("bcc:anna -bcc:(bob OR carol)");
+        assert_eq!((q.positive_terms()[0].field, q.must_not[1].field), (TextField::Bcc, TextField::Bcc));
+    }
+
+    /// Names are rewritten inside groups too, labels by their own operator.
+    #[test]
+    fn names_inside_groups_are_rewritten() {
+        let rename = |name: &str| (name == "Work").then(|| "Jobs (old)".to_string());
+        assert_eq!(
+            rewrite_mailbox_terms("(from:a OR (in:Work -folder:Work)) label:Work", &rename).as_deref(),
+            Some("(from:a OR (in:\"Jobs (old)\" -folder:\"Jobs (old)\")) label:Work")
+        );
+        assert_eq!(
+            rewrite_label_terms("in:Work -(label:Work x)", &rename).as_deref(),
+            Some("in:Work -(label:\"Jobs (old)\" x)")
+        );
+        assert_eq!(rewrite_mailbox_terms("in:snoozed", &|_| Some("x".into())), None);
     }
 
     /// A dangling `OR` and a lone dash do not break parsing.

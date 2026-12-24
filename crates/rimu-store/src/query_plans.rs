@@ -7,11 +7,11 @@
 
 use rusqlite::{Connection, ToSql};
 
-use crate::conversations::{size_sql, window_sql, ConversationFilter, Listing, Scope};
+use crate::conversations::{marks_sql, size_sql, window_sql, ConversationFilter, Listing, Scope};
 use crate::db::Store;
 use crate::outbox::BLOB_IN_USE;
 use crate::outgoing_threads::FILED_BY_HEADER_ID;
-use crate::query::{count_where_sql, in_mailboxes_with, list_where_sql};
+use crate::query::{count_where_sql, in_mailboxes_with, list_where_sql, MARKED_DOCS};
 use crate::snooze::inbox_copy_in;
 use crate::types::MailboxRole;
 
@@ -75,6 +75,20 @@ fn a_files_use_is_checked_without_reading_every_message() {
         .unwrap();
 }
 
+/// The marks kept with messages are found without reading every message.
+#[test]
+fn marked_messages_are_found_through_their_index() {
+    let (_dir, store) = store();
+    store
+        .read(|conn| {
+            let steps = plan(conn, MARKED_DOCS, &[&4i64]);
+            let marks: Vec<&String> = steps.iter().filter(|step| step.contains(" message ")).collect();
+            assert!(!marks.is_empty() && marks.iter().all(|s| s.contains("message_sent_marks")), "{steps:#?}");
+            Ok(())
+        })
+        .unwrap();
+}
+
 /// "All inboxes", the other lists of a role, Snoozed and the conversations
 /// back from a snooze look their copies up by mailbox id instead of reading
 /// every copy in the store, and the size of a listed conversation is counted
@@ -107,6 +121,9 @@ fn lists_of_a_role_read_only_the_mailboxes_with_it() {
                 let size = plan(conn, &size_sql(listing), &[&1i64]);
                 assert!(!scans(&size, "t") && !scans(&size, "mm"), "{name} {size:#?}");
                 assert!(!size.iter().any(|s| s.contains("(mailbox_id=?")), "found by message: {name} {size:#?}");
+                let marks = plan(conn, &marks_sql(listing), &[&1i64]);
+                assert!(!scans(&marks, "m") && !scans(&marks, "mm") && !scans(&marks, "fc"), "{name} {marks:#?}");
+                assert!(!marks.iter().any(|s| s.contains("(mailbox_id=?")), "found by message: {name} {marks:#?}");
             }
             let condition = in_mailboxes_with(&archive);
             by_mailbox("messages", &plan(conn, &list_where_sql(&condition), &[&100i64, &0i64]));

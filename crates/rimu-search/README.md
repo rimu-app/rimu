@@ -9,9 +9,11 @@ Differences from `ts-index`:
 - One Tantivy document per message (`IndexDoc`), keyed by its `DocId` and never
   rewritten. Re-adding a `doc_id` replaces the document. No folders, offsets,
   Message-IDs or query-time de-duplication; no mbox scanning.
-- Mutable state is not in the index. `in:`/`folder:` and `is:` are parsed into
-  `ParsedQuery::state_filters`; the store resolves them into a `DocSet`
-  allow-list that `search` applies to both keyword and semantic hits.
+- Mutable state is not in the index. `in:`/`folder:`, `label:` and `is:` are
+  parsed into `ParsedQuery::state_filters`; the store resolves them into a
+  `DocSet` allow-list that `search` applies to both keyword and semantic
+  hits. Those inside a group that keeps its parentheses are in
+  `ParsedQuery::group_states()` and need a set each (`search_grouped`).
 
 ## API
 
@@ -36,6 +38,11 @@ let pieces = res.highlight.highlighter(HighlightScope::Subject).mark("Invoices f
 // Mode (Hybrid / Lexical / Semantic) and sort (Relevance / Date):
 index.search_with(&q, allow.as_ref(), None, &SearchOptions::default())?;
 
+// Groups with state filters in them: a set for each, and what to hide where none names a mailbox.
+let q = parse_query("budget (is:starred OR from:anna)");
+let groups = GroupSets { states /* HashMap<StateFilter, Arc<DocSet>> */, hidden: None };
+index.search_grouped(&q, allow.as_ref(), &groups, None, &SearchOptions::default())?;
+
 // Background embedding, newest first, interruptible (holds the store for the whole pass):
 rimu_search::embed_missing(&index, &embedder, &mut vectors, &progress, &cancel, deadline)?;
 // Or a few messages at a time beside searches: the store (a Mutex) is locked only briefly,
@@ -55,12 +62,16 @@ restriction.
 | `invoice anna` | All words, any field. 4+ chars tolerate one typo, 8+ two; words with a digit, e-mail addresses and domains none. Last word also matches as a prefix (2+ chars), whatever the number of completions. English stemming; other words match as written, by prefix and with typos. Chinese, Japanese, Korean, Thai, Lao, Khmer and Burmese words match inside longer text, as written; Russian ё is е. | Tantivy |
 | `"exact phrase"`, `a OR b`, `-word`, `-from:x` | Phrase, alternatives, exclusion. `NOT x` is `-x`. | Tantivy |
 | `from:(a OR b)`, `subject:(a b)`, `-from:(a OR b)`, `NOT (a OR b)` | The text operator, or the exclusion, for every word inside: either one, or both. | Tantivy |
-| `from:`, `to:` (To+Cc), `cc:`, `subject:`, `body:`, `attachment:`, `filename:` | Field-restricted text. | Tantivy |
-| `has:attachment`, `after:`, `before:`, `date:` (dates below) | Immutable filters. | Tantivy |
+| `(from:anna OR is:starred) -(is:read label:work)` | Groups of words, filters and other groups; see below. | both |
+| `from:`, `to:` (To+Cc), `cc:`, `bcc:`, `subject:`, `body:`, `attachment:`, `filename:` | Field-restricted text. Only `bcc:` finds hidden recipients. | Tantivy |
+| `has:attachment`, `after:` (`since:`, `newer:`), `before:` (`until:`, `older:`), `date:` (dates below) | Immutable filters. | Tantivy |
+| `newer_than:2d`, `older_than:3m` | Days, weeks, months, years (`d`, `w`, `m`, `y`) back from today; `newer_than:7d` is `after:7d`. | Tantivy |
+| `larger:5m` (`size:5m`), `smaller:200k` | Size of the whole message: more than, less than. Bytes, `k`/`kb` (1,000) or `m`/`mb` (1,000,000). | Tantivy |
 | `account:gmail` | Account contains this text (case-insensitive). | Tantivy |
 | `in:NAME`, `folder:NAME`, `-in:spam` | `StateFilter::InMailbox { mailbox, negated }` (value as typed; the store matches a folder's role or part of its name). | store |
 | `in:all`, `in:anywhere`, `in:*` | `StateFilter::AllMailboxes` (include Trash/Spam). | store |
-| `is:unread`, `is:read`, `is:starred` (`is:flagged`), `-is:…` | `StateFilter::Is { flag, negated }`. | store |
+| `label:NAME` | `StateFilter::Label { label, negated }`: a Gmail label or a folder with that name (not a piece of it), in any case, with `-` for a space and `/` for nesting; the last part of a nested name is enough. | store |
+| `is:unread`, `is:read`, `is:starred` (`is:flagged`), `is:answered` (`is:replied`), `is:forwarded`, `is:snoozed` (`in:snoozed`), `-is:…` | `StateFilter::Is { flag, negated }`. | store |
 
 Every operator, exclusion and quoted phrase also restricts the hits found by
 meaning; only plain words may be matched by meaning alone.
@@ -71,10 +82,18 @@ Dates are `YYYY`, `YYYY-MM`, `YYYY-MM-DD` (`/` and `.` work too), `today`,
 first number is above 12 can only start with the day (`20/11/2023`); one that
 could be read both ways has the month first, so `3/4/2023` is March 4.
 
-`NOT` counts only in upper case and before a term. A group works after a text
-operator or an exclusion; it cannot hold another group or a filter such as
-`in:`, and a group mixing `OR` with required words cannot be excluded or stand
-beside another `OR`. Such parentheses are read as punctuation, word by word.
+`NOT` counts only in upper case and before a term. A group in parentheses can
+hold words, filters and other groups (20 deep), be excluded and stand beside
+an `OR`; what stands side by side must all hold, and `a OR b c` is
+`(a OR b) c`, inside groups as outside. An excluded group excludes what
+matches all of it. After a text operator a group holds only words and groups
+of words. Parentheses that are not closed at the end of a word, are empty,
+start or end with `OR`, or hold another operator after a text operator, are
+read as punctuation, word by word.
+
+Outside parentheses `OR` joins words only: beside a filter or an exclusion it
+is dropped, and both hold (`from:anna OR is:starred` finds starred mail from
+Anna; `(from:anna OR is:starred)` finds either).
 
 Unknown operators and invalid values are searched as text. Hiding Trash and
 Junk by default belongs to the store, not to the index.

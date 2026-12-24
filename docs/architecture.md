@@ -495,7 +495,10 @@ a mistake in the triggers; it is not part of a sync.
 
 - A Tantivy document is written once per message and never rewritten. It holds
   only immutable content: subject, body, addresses, attachment names and text,
-  date, account, has-attachment, and the message row id as a fast field.
+  date, account, has-attachment, size, and the message row id as a fast
+  field. Hidden recipients have a field of their own that only `bcc:`
+  searches; adding it and the size changed the schema, so an index from
+  before is built again once.
 - The index can always be built again from the store. When it opens with
   another schema than this build's, or damaged (a missing, cut or garbage
   file, or one in a format this Tantivy cannot read; `damage.rs`),
@@ -527,8 +530,9 @@ a mistake in the triggers; it is not part of a sync.
   has no word positions (people, attachment names) all pairs must occur.
   Index, query and highlighting cut text with the same code. A line break
   inside a word separates it.
-- Mutable state (folder, labels, read, starred) is not in the index.
-  `in:`, `is:unread` and similar filters are resolved by the store into a
+- Mutable state (folder, labels, read, starred, answered, forwarded,
+  snoozed) is not in the index.
+  `in:`, `label:`, `is:unread` and similar filters are resolved by the store into a
   bitset of message ids, kept in memory per mailbox and updated on change
   events. The Tantivy collector and the vector scan both take that bitset as
   an allow-list. Moving or flagging a million messages never re-indexes.
@@ -537,6 +541,29 @@ a mistake in the triggers; it is not part of a sync.
   with that role whatever the server calls it, and any folder with the text
   in its name matches too. In an account without an archive folder,
   `in:archive` is All Mail without the inbox (`filters.rs` in `rimu-core`).
+  `label:` takes a whole name in Gmail's spelling (`rimu-store/src/labels.rs`).
+  Renaming a folder rewrites both in saved searches, inside groups too.
+- Groups (`rimu-search/src/tree.rs`): a query is a list of things that must
+  all hold, and each goes to the list for its kind, as fast as before:
+  words, exclusions, filters, and state filters that make the one
+  allow-list. A group that says the same without its parentheses is written
+  out there. What only parentheses can say (alternatives with a filter or
+  a group among them, the exclusion of several things together) becomes a
+  tree of "all of" and "any of"; "not" is carried down to the terms, so
+  `-(is:read label:work)` is "unread, or without the label".
+  A state filter in a tree cannot be part of the allow-list. The store
+  resolves each to a set of its own (`GroupSets`), and a query over the
+  message id (`allowed.rs`) puts the set where the filter stands
+  (`group_query.rs`). Filters in a tree give no score.
+  In 300,000 messages a group with one or two sets takes 10 to 20 ms
+  (`rimu-search/tests/speed.rs`).
+  For messages found by meaning the same tree is read with every plain word
+  as true: `(budget is:starred) OR from:anna` keeps the starred ones and
+  Anna's, whatever their words.
+  Trash and Junk: a mailbox named outside a tree shows them, as ever. One
+  named in an alternative shows them for that alternative only
+  (`GroupSets::hidden`): `(in:trash OR from:anna)` is all of Trash, and
+  Anna's mail elsewhere.
 - Indexing runs as mail downloads: sync writes the raw file and rows, then
   queues the message. Keyword indexing is immediate, embedding runs
   newest-first at low priority: `Core::embed_step` embeds a few messages
@@ -565,8 +592,8 @@ a mistake in the triggers; it is not part of a sync.
 - Query language, expansion weights, RRF and snippets follow the earlier
   search tool the code was ported from. The language is described in the
   README of `rimu-search`; `lexer.rs` turns `NOT` and groups
-  (`from:(a OR b)`) into the tokens of the longer spelling, so the parser
-  and the rewriting of folder names see one form. A date such as 3/4/2023
+  (`from:(a OR b)`) into the tokens of the longer spelling where there is
+  one, so the parser and the rewriting of folder names see one form. A date such as 3/4/2023
   that could start with the day or the month starts with the month.
 - Ranking by relevance has two strict groups: keyword hits (anything the
   keyword query matches, including typo expansions, also when found by
@@ -590,7 +617,7 @@ a mistake in the triggers; it is not part of a sync.
   matches: in 300,000 matching messages about 5 ms for the first and 100 ms
   for the last (`rimu-search/tests/speed.rs`, an ignored test). What
   narrows a search holds for the hits found by meaning too: the state,
-  date, attachment and account filters, exclusions, words behind a text
+  date, attachment, size and account filters, exclusions, groups, words behind a text
   operator (`from:`, `to:`, `subject:` and the others) and quoted phrases
   (`restriction_clauses`). Only plain words are replaced by meaning, so
   `from:anna OR budget`, with one plain alternative, narrows nothing. The
@@ -1650,6 +1677,58 @@ version quotes in its Markdown and is sent as it is.
   content. Both say whether the original needs the
   light paper card in dark appearance.
 - The drafts list preview is the Markdown followed by the start of `text`.
+
+## Answered and forwarded marks
+
+A message is marked once a reply to it, or a forward of it, made here was
+really sent; the marks of other mail programs are read as well. The code is
+`rimu-store/src/sent_marks.rs`, `rimu-sync/src/forwarded.rs` and one call in
+`rimu-sync/src/smtp.rs`.
+
+- **When.** The outbox entry names its original and the mark
+  (`outbox.original_id`, `original_mark`, migration 0057; set by
+  `Core::queue_message_with` from the draft's `in_reply_to` or `forward_of`).
+  `send_due` sets the mark after the server accepted the message and the
+  outbox entry was settled. A failure to store it is logged and nothing
+  else, so marking cannot hold up a send, fail it or repeat it. An undone,
+  refused or put off send marks nothing, and neither does one parked as
+  "may have been delivered". An answer to an invitation is no reply and
+  marks nothing.
+- **Which messages.** The original by its id, in whichever account it is
+  (a reply can go out from another one), or by its Message-ID when it was
+  deleted and downloaded again. Every message of that account with the same
+  Message-ID is marked: one's own copy and the mailing list's agree.
+- **Where it is kept.** `message.sent_marks` is what this app sent. Nothing
+  the server says takes it away: not a refusal, a server without the
+  keyword, a new numbering or a sync that reports the message without it.
+  The copies' flags are what the server knows, changed through the action
+  queue like a star (one change for each server copy; on Gmail one for all)
+  and refreshed by each sync, so a mark set *or taken back* in another
+  program follows. A message is marked when either says so for any copy
+  (`with_marks`), so all lists agree.
+- **A message being moved** (answered, then archived before the reply went
+  out) has no copy the server could be told about. The mark waits in
+  `message.marks_waiting`, and each pass queues it once the copy is known
+  (`Store::queue_waiting_marks`).
+- **Server.** Answered is the system flag `\Answered`. Forwarded is the
+  keyword `$Forwarded` (RFC 5788); it is read in any letter case and also as
+  `Forwarded`. It is written only where the PERMANENTFLAGS of the SELECT
+  name it or allow new keywords (`\*`), or are not given; elsewhere the mark
+  stays local without the server being asked. Gmail is treated by what it
+  answers, like any other server. The keyword was not read before
+  migration 0057, which clears the stored MODSEQ of every mailbox: the next
+  sync reads all flags once.
+- **Conversation rows** show the marks of the newest message *received* in
+  the list's mailboxes (`marks_sql`). The mark answers "did I deal with
+  this?", so a new message in an answered conversation shows none until it
+  is answered too, as Outlook does. One's own mail is passed over, or a
+  reply next to its original in All Mail would hide the mark; in Sent,
+  where nothing was received, the row shows whether the sent message itself
+  was answered or forwarded.
+- **Bridge.** `MessageRow.is_answered` and `is_forwarded`, in every list,
+  conversation, thread and search row.
+- **Search.** `is:answered` and `is:forwarded` find the same messages
+  (`Store::marked_docs`).
 
 ## Missing attachment warning
 

@@ -345,6 +345,16 @@ pub struct MessageRow {
     /// elsewhere.
     #[uniffi(default = None)]
     pub returned_at: Option<i64>,
+    /// Whether the message was answered, from here or in another mail
+    /// program. In conversation lists it speaks of the newest message
+    /// received among those the row stands for, so it goes when a new one
+    /// arrives; in Sent, where nothing was received, of the newest one.
+    #[uniffi(default = false)]
+    pub is_answered: bool,
+    /// Whether the message was forwarded; otherwise as `is_answered`. Both
+    /// can hold.
+    #[uniffi(default = false)]
+    pub is_forwarded: bool,
 }
 
 /// A piece of a search excerpt.
@@ -376,6 +386,8 @@ impl From<MessageSummary> for MessageRow {
             meaning_only: false,
             snoozed_until: None,
             returned_at: None,
+            is_answered: m.flags.contains(Flags::ANSWERED),
+            is_forwarded: m.flags.contains(Flags::FORWARDED),
         }
     }
 }

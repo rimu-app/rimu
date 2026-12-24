@@ -10,6 +10,7 @@ use crate::batches::{works, Flush, Work};
 use crate::commands;
 use crate::connect::ImapStream;
 use crate::error::{Result, SyncError};
+use crate::forwarded::{keeps_forwarded, FORWARDED_KEYWORD};
 use crate::refusals::is_temporary;
 use crate::sync::account_removed;
 use crate::timeout::{self, within};
@@ -134,7 +135,10 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
     let lock = flush_lock(account);
     let _flushing = lock.lock().await;
     let mut report = FlushReport::default();
-    let actions = blocking(|| core.store().due_actions(account, now))?;
+    let actions = blocking(|| {
+        core.store().queue_waiting_marks(account, now)?;
+        core.store().due_actions(account, now)
+    })?;
     if actions.is_empty() {
         return Ok(report);
     }
@@ -149,7 +153,7 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
         has_uidplus: capabilities.contains("UIDPLUS"),
         is_gmail: capabilities.contains("X-GM-EXT-1"),
     };
-    let mut selected: Option<(MailboxId, u32)> = None;
+    let mut selected: Option<Opened> = None;
     // Messages with a change that waits: later changes to them wait too.
     let mut waiting = std::collections::HashSet::new();
 
@@ -260,7 +264,7 @@ pub(crate) struct Server {
 ///
 /// Inputs: the core, the flush's fence on the account, the action as the
 /// flush read it, the session, the mailbox currently selected read-write
-/// with the UIDVALIDITY the server reported for it (updated here), and what
+/// with what the server reported for it (updated here), and what
 /// the server can do. The action is read again first, with everything the
 /// command needs, in one snapshot ([`rimu_store::Store::action_to_send`]):
 /// one no longer queued is not sent. Before any command for the action, the
@@ -294,7 +298,7 @@ async fn send<S: ImapStream>(
     fence: &PassFence,
     action: &Action,
     session: &mut Session<S>,
-    selected: &mut Option<(MailboxId, u32)>,
+    selected: &mut Option<Opened>,
     server: Server,
 ) -> Result<Sent> {
     if action.kind == ActionKind::RemoveLabel && !server.is_gmail {
@@ -312,8 +316,8 @@ async fn send<S: ImapStream>(
         }
     };
     let (mailbox, uid) = (target.mailbox, target.uid);
-    let server_validity = match open_to_change(session, selected, mailbox, &target.mailbox_name).await? {
-        Ok(validity) => validity,
+    let opened = match open_to_change(session, selected, mailbox, &target.mailbox_name).await? {
+        Ok(opened) => opened,
         Err(refused) => return Ok(refused),
     };
     if let Some(reason) = core.store().fence_broken(fence) {
@@ -321,7 +325,7 @@ async fn send<S: ImapStream>(
         return Err(account_removed());
     }
     match target.uidvalidity {
-        Some(downloaded_under) if downloaded_under != server_validity => {
+        Some(downloaded_under) if downloaded_under != opened.uidvalidity => {
             return Ok(Sent::Rejected(RENUMBERED.into()));
         }
         Some(_) => {}
@@ -330,6 +334,9 @@ async fn send<S: ImapStream>(
     match action.kind {
         ActionKind::SetFlags { add, remove } => {
             for (sign, flags) in [('+', add), ('-', remove)] {
+                // A server without the keyword is not asked for it: the mark
+                // is kept here (`Store::mark_original`).
+                let flags = if opened.keeps_forwarded { flags } else { flags.without(Flags::FORWARDED) };
                 if flags == Flags::default() {
                     continue;
                 }
@@ -383,29 +390,43 @@ async fn send<S: ImapStream>(
     }
 }
 
+/// The mailbox a flush has open read-write.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Opened {
+    /// The mailbox.
+    pub(crate) mailbox: MailboxId,
+    /// The UIDVALIDITY the server reported for it.
+    pub(crate) uidvalidity: u32,
+    /// Whether it keeps the forwarded keyword ([`keeps_forwarded`]).
+    pub(crate) keeps_forwarded: bool,
+}
+
 /// Open a mailbox read-write, unless it is the one open already.
 ///
-/// Inputs: the session, the mailbox currently selected read-write with the
-/// UIDVALIDITY the server reported for it (updated here), and the mailbox
-/// with its name. Returns the UIDVALIDITY, or the outcome for the actions
-/// waiting for it when the server refused; an answer without a UIDVALIDITY
-/// and a broken connection are errors.
+/// Inputs: the session, the mailbox currently selected read-write (updated
+/// here), and the mailbox with its name. Returns the open mailbox, or the
+/// outcome for the actions waiting for it when the server refused; an answer
+/// without a UIDVALIDITY and a broken connection are errors.
 pub(crate) async fn open_to_change<S: ImapStream>(
     session: &mut Session<S>,
-    selected: &mut Option<(MailboxId, u32)>,
+    selected: &mut Option<Opened>,
     mailbox: MailboxId,
     name: &str,
-) -> Result<std::result::Result<u32, Sent>> {
-    if let Some((_, validity)) = selected.filter(|(open, _)| *open == mailbox) {
-        return Ok(Ok(validity));
+) -> Result<std::result::Result<Opened, Sent>> {
+    if let Some(opened) = selected.filter(|opened| opened.mailbox == mailbox) {
+        return Ok(Ok(opened));
     }
     *selected = None;
-    let validity = match session.select(name).await {
-        Ok(opened) => opened.uid_validity.ok_or_else(|| {
-            // Every server gives it; a connection that closed during
-            // SELECT reads as an answer without it.
-            SyncError::Protocol(format!("no UIDVALIDITY for the mailbox {name}"))
-        })?,
+    let opened = match session.select(name).await {
+        Ok(answer) => Opened {
+            mailbox,
+            uidvalidity: answer.uid_validity.ok_or_else(|| {
+                // Every server gives it; a connection that closed during
+                // SELECT reads as an answer without it.
+                SyncError::Protocol(format!("no UIDVALIDITY for the mailbox {name}"))
+            })?,
+            keeps_forwarded: keeps_forwarded(&answer.permanent_flags),
+        },
         Err(async_imap::error::Error::No(reason) | async_imap::error::Error::Bad(reason)) => {
             return Ok(Err(Sent::refused(reason)))
         }
@@ -413,8 +434,8 @@ pub(crate) async fn open_to_change<S: ImapStream>(
         // non-exhaustive) leaves the connection unusable, as in `refusal`.
         Err(e) => return Err(e.into()),
     };
-    *selected = Some((mailbox, validity));
-    Ok(Ok(validity))
+    *selected = Some(opened);
+    Ok(Ok(opened))
 }
 
 /// The name of an action's other mailbox (destination or label).
@@ -531,6 +552,7 @@ pub(crate) fn flag_names(flags: Flags) -> String {
         (Flags::ANSWERED, "\\Answered"),
         (Flags::DRAFT, "\\Draft"),
         (Flags::DELETED, "\\Deleted"),
+        (Flags::FORWARDED, FORWARDED_KEYWORD),
     ]
     .into_iter()
     .filter(|(flag, _)| flags.contains(*flag))

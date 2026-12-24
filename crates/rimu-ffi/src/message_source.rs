@@ -77,6 +77,8 @@ impl Rimu {
             meaning_only: false,
             snoozed_until: None,
             returned_at: None,
+            is_answered: false,
+            is_forwarded: false,
         })
     }
 

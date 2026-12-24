@@ -14,7 +14,7 @@ use rimu_core::Core;
 use rimu_store::{may_delete_for_good, Action, ActionId, ActionKind, Flags, MailboxId, PassFence};
 
 use crate::actions::{
-    blocking, flag_names, open_to_change, refusal, store, under_fence, FlushReport, Sent, Server, NUMBERING_UNKNOWN,
+    blocking, flag_names, open_to_change, refusal, store, under_fence, FlushReport, Opened, Sent, Server, NUMBERING_UNKNOWN,
     RENUMBERED,
 };
 use crate::connect::ImapStream;
@@ -86,7 +86,7 @@ impl Flush<'_> {
         &mut self,
         actions: &[Action],
         session: &mut Session<S>,
-        selected: &mut Option<(MailboxId, u32)>,
+        selected: &mut Option<Opened>,
         server: Server,
     ) -> Result<()> {
         let Some(first) = actions.first() else { return Ok(()) };
@@ -166,7 +166,7 @@ async fn send<S: ImapStream>(
     kind: ActionKind,
     actions: &[Action],
     session: &mut Session<S>,
-    selected: &mut Option<(MailboxId, u32)>,
+    selected: &mut Option<Opened>,
     server: Server,
 ) -> Result<Vec<Outcome>> {
     let mut ids = ids_of(actions);
@@ -184,7 +184,7 @@ async fn send<S: ImapStream>(
         }
     }
     let server_validity = match open_to_change(session, selected, target.mailbox, &target.mailbox_name).await? {
-        Ok(validity) => validity,
+        Ok(opened) => opened.uidvalidity,
         Err(refused) => {
             outcomes.push((ids, refused));
             return Ok(outcomes);

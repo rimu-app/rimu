@@ -7,6 +7,7 @@ use crate::draft_copies::shown_as_local_draft;
 use crate::error::Result;
 use crate::outgoing_threads::OUTBOX_THREAD;
 use crate::query::{hidden_from_threads, in_mailboxes_with, leftover_own_draft, summary_from_row, SUMMARY_COLUMNS};
+use crate::sent_marks::with_marks;
 use crate::snooze::{snoozed_inbox_copy, NOT_SNOOZED_INBOX_COPY};
 use crate::types::{Flags, MailboxId, MailboxRole, MessageSummary, ThreadId};
 
@@ -32,7 +33,8 @@ pub enum Scope<'a> {
 pub struct Conversation {
     /// The newest message of the thread inside the scope; its `flags` are
     /// combined for the thread: seen only if every message in scope is seen,
-    /// flagged if any is.
+    /// flagged if any is, and answered or forwarded if the newest message
+    /// received is (see [`marks_sql`]).
     pub newest: MessageSummary,
     /// Mailbox of that newest message's copy, to act on.
     pub mailbox: MailboxId,
@@ -271,6 +273,39 @@ pub(crate) fn size_sql(listing: &Listing) -> String {
     )
 }
 
+/// The statement that reads the answered and forwarded marks a listed
+/// conversation shows: those of the newest message in the scope the user
+/// received.
+///
+/// The mark answers "did I deal with this?", so a new message in an
+/// answered conversation shows none until it is answered too. The user's own
+/// mail is passed over, or a reply listed next to its original (Gmail's All
+/// Mail) would hide the mark it caused: that is a message with a copy in a
+/// Sent mailbox and none in an Inbox. A scope with nothing received (Sent)
+/// shows the marks of its newest message.
+///
+/// Input: the listing. The statement's parameter is the thread. Returns the
+/// SQL, built from fixed text and numbers only.
+pub(crate) fn marks_sql(listing: &Listing) -> String {
+    let condition = &listing.condition;
+    format!(
+        "SELECT {marks} FROM message m
+         WHERE m.thread_id = ?1
+           AND EXISTS (SELECT 1 FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
+                       WHERE mm.message_id = m.id AND ({condition}) AND NOT {local_draft})
+           AND NOT {leftover}
+         ORDER BY (EXISTS (SELECT 1 FROM mailbox_message sm JOIN mailbox sb ON sb.id = sm.mailbox_id
+                           WHERE sm.message_id = m.id AND sb.role = 'sent')
+                   AND NOT EXISTS (SELECT 1 FROM mailbox_message im JOIN mailbox ib ON ib.id = im.mailbox_id
+                                   WHERE im.message_id = m.id AND ib.role = 'inbox')),
+                  coalesce(m.date, 0) DESC, m.id DESC
+         LIMIT 1",
+        marks = with_marks("0"),
+        local_draft = shown_as_local_draft("m", "b"),
+        leftover = leftover_own_draft("m"),
+    )
+}
+
 impl Store {
     /// The messages of a thread that have a server-confirmed copy in a mailbox.
     ///
@@ -389,6 +424,7 @@ impl Store {
             // The size of a conversation as it opens from this list: counted
             // only for the rows returned, not for every thread of the scope.
             let mut size = conn.prepare_cached(&size_sql(listing))?;
+            let mut marks = conn.prepare_cached(&marks_sql(listing))?;
             let mut stmt = conn.prepare_cached(&window_sql(listing, filter, keep))?;
             // The text of the newest delivered mail of a thread; looked up only
             // for the rows returned, and only when that mail is the newest.
@@ -421,6 +457,9 @@ impl Store {
             for (mut conversation, waiting, delivered_at) in found {
                 let stored: u32 = size.query_row([conversation.newest.thread.0], |row| row.get(0))?;
                 conversation.count += stored;
+                let marked: Option<u32> =
+                    marks.query_row([conversation.newest.thread.0], |row| row.get(0)).optional()?;
+                conversation.newest.flags = conversation.newest.flags.with(Flags(marked.unwrap_or(0)));
                 // The user's own newer mail in the thread takes over the row's
                 // time and text: delivered mail first, then mail still waiting
                 // (which wins a tie).

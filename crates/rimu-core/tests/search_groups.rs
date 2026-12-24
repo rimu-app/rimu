@@ -1,0 +1,370 @@
+//! Searches with groups that mix words and filters, and the operators the
+//! store answers, from the typed query to the messages found.
+
+use std::collections::BTreeSet;
+
+use rimu_core::Core;
+use rimu_embed::Embedder;
+use rimu_model::DocId;
+use rimu_store::{AccountId, Flags, Location, MailboxId, MailboxRole, SavedSearchSort};
+
+/// An embedder that finds every text equally close to every other, so each
+/// message is found by meaning unless a filter keeps it out.
+struct AllAlike;
+
+impl Embedder for AllAlike {
+    /// Returns the vector size, 1.
+    fn dim(&self) -> usize {
+        1
+    }
+
+    /// Returns the same vector for every passage.
+    fn embed_passages(&self, texts: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
+        Ok(texts.iter().map(|_| vec![1.0]).collect())
+    }
+
+    /// Returns the vector every passage has.
+    fn embed_query(&self, _query: &str) -> anyhow::Result<Vec<f32>> {
+        Ok(vec![1.0])
+    }
+
+    /// Returns a fixed name.
+    fn model_id(&self) -> &str {
+        "all-alike"
+    }
+}
+
+/// The next number of a fixed pseudo-random sequence (SplitMix64) below
+/// `limit`; `state` moves on.
+fn next(state: &mut u64, limit: u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    (z ^ (z >> 31)) % limit
+}
+
+/// Words of the bodies: too short for typos, none the start of another.
+const WORDS: [&str; 3] = ["sun", "map", "ink"];
+
+/// What a test message is.
+#[derive(Debug, Clone, Copy)]
+struct Traits {
+    /// Which of [`WORDS`] are in it.
+    words: [bool; 3],
+    from_anna: bool,
+    read: bool,
+    starred: bool,
+    large: bool,
+    in_work: bool,
+    in_trash: bool,
+}
+
+/// A store with an account, its mailboxes and messages.
+struct Fixture {
+    _dir: tempfile::TempDir,
+    core: Core,
+    account: AccountId,
+    inbox: MailboxId,
+    work: MailboxId,
+    trash: MailboxId,
+}
+
+impl Fixture {
+    /// Open a core with an embedder and an account without mail.
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open_with_embedder(dir.path(), Box::new(AllAlike)).unwrap();
+        let store = core.store();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let inbox = store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        let work = store.upsert_listed_mailbox(account, "Old Work/Plans", None, Some('/')).unwrap();
+        let trash = store.upsert_mailbox(account, "Trash", Some(MailboxRole::Trash)).unwrap();
+        Self { _dir: dir, core, account, inbox, work, trash }
+    }
+
+    /// Store a message whose UID is `uid` in each of the mailboxes.
+    fn put(&self, mailboxes: &[MailboxId], uid: u32, flags: Flags, head: &str, body: &str) -> DocId {
+        let raw = format!("Message-ID: <{uid}@x>\r\nTo: me@example.com\r\n{head}\r\n\r\n{body}\r\n");
+        let store = |&mailbox: &MailboxId| {
+            let location = Location { mailbox, uid, flags, modseq: None };
+            self.core.ingest(&location, raw.as_bytes()).unwrap().doc_id
+        };
+        mailboxes.iter().map(store).max().unwrap()
+    }
+
+    /// Index and embed what was stored.
+    fn index(&self) {
+        while self.core.index_pending(50).unwrap() > 0 {}
+        self.core.embed_pending(None).unwrap();
+    }
+
+    /// The messages a query finds, by words only or by meaning too.
+    fn found(&self, query: &str, by_meaning: bool) -> BTreeSet<DocId> {
+        self.core.set_semantic_active(by_meaning);
+        let page = self.core.search(query, 1_000, 0).unwrap();
+        assert_eq!(page.total, page.rows.len(), "{query}");
+        page.rows.into_iter().map(|row| row.summary.doc_id).collect()
+    }
+}
+
+/// What a term asks of a message.
+type Test = fn(&Traits) -> bool;
+
+/// A query as a tree, to be written down and to be answered without Rimu.
+enum Expr {
+    /// The term as typed, what it asks of a message, and whether it names a
+    /// mailbox.
+    Leaf(&'static str, Test, bool),
+    Not(Box<Expr>),
+    And(Vec<Expr>),
+    Or(Vec<Expr>),
+}
+
+/// The terms queries are made of.
+const LEAVES: [(&str, Test, bool); 12] = [
+    ("sun", |t| t.words[0], false),
+    ("map", |t| t.words[1], false),
+    ("\"ink\"", |t| t.words[2], false),
+    ("body:sun", |t| t.words[0], false),
+    ("from:anna", |t| t.from_anna, false),
+    ("is:read", |t| t.read, false),
+    ("is:unread", |t| !t.read, false),
+    ("is:starred", |t| t.starred, false),
+    ("larger:2k", |t| t.large, false),
+    ("in:plans", |t| t.in_work, true),
+    ("label:old-work/plans", |t| t.in_work, true),
+    ("in:trash", |t| t.in_trash, true),
+];
+
+impl Expr {
+    /// A random query of at most `depth` levels.
+    fn random(state: &mut u64, depth: u32) -> Self {
+        let kind = if depth == 0 { 0 } else { next(state, 6) };
+        let mut parts = |n: u64| (0..n + 2).map(|_| Expr::random(state, depth - 1)).collect();
+        match kind {
+            0 | 1 => {
+                let (text, test, names) = LEAVES[next(state, LEAVES.len() as u64) as usize];
+                Expr::Leaf(text, test, names)
+            }
+            2 => Expr::Not(Box::new(Expr::random(state, depth - 1))),
+            3 => Expr::And(parts(1)),
+            4 => Expr::And(parts(0)),
+            _ => Expr::Or(parts(0)),
+        }
+    }
+
+    /// The query as typed, with parentheses around everything joined.
+    fn text(&self) -> String {
+        let join = |parts: &[Expr], by: &str| {
+            format!("({})", parts.iter().map(Expr::text).collect::<Vec<_>>().join(by))
+        };
+        match self {
+            Expr::Leaf(text, _, _) => text.to_string(),
+            Expr::Not(inner) => match **inner {
+                Expr::Not(_) => format!("-({})", inner.text()),
+                Expr::Leaf(..) => format!("NOT {}", inner.text()),
+                Expr::And(_) | Expr::Or(_) => format!("-{}", inner.text()),
+            },
+            Expr::And(parts) => join(parts, " "),
+            Expr::Or(parts) => join(parts, " OR "),
+        }
+    }
+
+    /// Answer the query for one message.
+    ///
+    /// Inputs: the message, whether the opposite is asked, and whether plain
+    /// words count as found by meaning. Returns whether it matches, and
+    /// whether it does by an alternative that names a mailbox.
+    fn matches(&self, t: &Traits, negated: bool, by_meaning: bool) -> (bool, bool) {
+        match self {
+            Expr::Leaf(text, _, _) if by_meaning && !negated && matches!(*text, "sun" | "map") => (true, false),
+            Expr::Leaf(_, test, names) => {
+                let holds = test(t) != negated;
+                (holds, holds && *names && !negated)
+            }
+            Expr::Not(inner) => inner.matches(t, !negated, by_meaning),
+            Expr::And(parts) | Expr::Or(parts) => {
+                let each: Vec<(bool, bool)> = parts.iter().map(|part| part.matches(t, negated, by_meaning)).collect();
+                let together = matches!(self, Expr::And(_)) != negated;
+                let holds = if together { each.iter().all(|m| m.0) } else { each.iter().any(|m| m.0) };
+                (holds, holds && each.iter().any(|m| m.1))
+            }
+        }
+    }
+
+    /// Whether a word must occur somewhere in it, given whether the opposite
+    /// is asked.
+    fn has_text(&self, negated: bool) -> bool {
+        match self {
+            Expr::Leaf(text, _, _) => !negated && matches!(*text, "sun" | "map" | "\"ink\"" | "body:sun" | "from:anna"),
+            Expr::Not(inner) => inner.has_text(!negated),
+            Expr::And(parts) | Expr::Or(parts) => parts.iter().any(|part| part.has_text(negated)),
+        }
+    }
+}
+
+/// Hundreds of random queries find exactly the messages they describe, by
+/// words and by meaning, with Trash hidden where no alternative asks for a
+/// mailbox.
+#[test]
+fn random_groups_mean_what_they_say() {
+    let f = Fixture::new();
+    let mut state = 7;
+    let mut mail: Vec<(DocId, Traits)> = Vec::new();
+    for uid in 1..=120 {
+        let mut coin = || next(&mut state, 2) == 0;
+        let t = Traits {
+            words: [coin(), coin(), coin()],
+            from_anna: coin(),
+            read: coin(),
+            starred: coin(),
+            large: coin(),
+            in_work: coin(),
+            in_trash: coin() && coin(),
+        };
+        let mut mailboxes = vec![];
+        mailboxes.extend(t.in_work.then_some(f.work));
+        mailboxes.extend(t.in_trash.then_some(f.trash));
+        if mailboxes.is_empty() {
+            mailboxes.push(f.inbox);
+        }
+        let mut flags = Flags::default();
+        flags = if t.read { flags.with(Flags::SEEN) } else { flags };
+        flags = if t.starred { flags.with(Flags::FLAGGED) } else { flags };
+        let words: Vec<&str> = WORDS.iter().zip(t.words).filter(|(_, there)| *there).map(|(word, _)| *word).collect();
+        let padding = if t.large { "X-Padding: ".to_string() + &"x ".repeat(1_500) } else { "X-Padding: none".into() };
+        let from = if t.from_anna { "anna@x.org" } else { "tom@x.org" };
+        let head = format!("From: {from}\r\n{padding}\r\nSubject: note {uid}");
+        mail.push((f.put(&mailboxes, uid, flags, &head, &words.join(" and ")), t));
+    }
+    f.index();
+
+    let mut found_some = 0;
+    for _ in 0..400 {
+        let query = Expr::random(&mut state, 3);
+        // Parentheses around it all, as `OR` outside them joins words only.
+        let text = format!("({})", query.text());
+        for by_meaning in [false, true] {
+            let meaning_counts = by_meaning && query.has_text(false);
+            let expected: BTreeSet<DocId> = mail
+                .iter()
+                .filter(|(_, t)| {
+                    let (holds, by_mailbox) = query.matches(t, false, meaning_counts);
+                    holds && (by_mailbox || !t.in_trash)
+                })
+                .map(|(doc, _)| *doc)
+                .collect();
+            assert_eq!(f.found(&text, by_meaning), expected, "{text}, by meaning: {by_meaning}");
+            found_some += usize::from(!expected.is_empty() && expected.len() < mail.len());
+        }
+    }
+    assert!(found_some > 400, "the queries tell messages apart: {found_some}");
+}
+
+/// An alternative that names Trash shows Trash for itself only.
+#[test]
+fn trash_is_shown_by_the_alternative_that_asks_for_it() {
+    let f = Fixture::new();
+    let anna = f.put(&[f.inbox], 1, Flags::default(), "From: anna@x.org", "one");
+    let annas_trash = f.put(&[f.trash], 2, Flags::default(), "From: anna@x.org", "two");
+    let toms_trash = f.put(&[f.trash], 3, Flags::SEEN, "From: tom@x.org", "three");
+    f.index();
+    for by_meaning in [false, true] {
+        let cases: [(&str, &[DocId]); 6] = [
+            ("from:anna", &[anna]),
+            ("(from:anna OR is:read)", &[anna]),
+            ("(from:anna OR (in:trash is:read))", &[anna, toms_trash]),
+            ("(in:trash OR from:anna)", &[anna, annas_trash, toms_trash]),
+            ("in:all (from:anna OR is:read)", &[anna, annas_trash, toms_trash]),
+            ("(from:anna OR (in:all from:tom))", &[anna, toms_trash]),
+        ];
+        for (query, expected) in cases {
+            assert_eq!(f.found(query, by_meaning), expected.iter().copied().collect(), "{query} {by_meaning}");
+        }
+    }
+}
+
+/// `label:` takes a whole name, `in:` a piece of one.
+#[test]
+fn labels_are_found_by_their_name() {
+    let f = Fixture::new();
+    let plans = f.put(&[f.work], 1, Flags::default(), "From: anna@x.org", "one");
+    let inbox = f.put(&[f.inbox], 2, Flags::default(), "From: anna@x.org", "two");
+    f.index();
+    let cases: [(&str, &[DocId]); 9] = [
+        ("label:old-work/plans", &[plans]),
+        ("label:\"Old Work/Plans\"", &[plans]),
+        ("label:old-work-plans", &[plans]),
+        ("label:Plans", &[plans]),
+        ("in:plan", &[plans]),
+        ("label:plan", &[]),
+        ("label:inbox", &[inbox]),
+        ("-label:plans", &[inbox]),
+        ("(label:plans OR label:inbox)", &[plans, inbox]),
+    ];
+    for (query, expected) in cases {
+        assert_eq!(f.found(query, false), expected.iter().copied().collect(), "{query}");
+    }
+}
+
+/// Sizes, hidden recipients, and the states of a message.
+#[test]
+fn sizes_recipients_and_states() {
+    let f = Fixture::new();
+    let large = f.put(&[f.inbox], 1, Flags::default(), "From: a@x.org", &"many words here. ".repeat(500));
+    let hidden = f.put(&[f.inbox], 2, Flags::ANSWERED, "From: a@x.org\r\nBcc: Zoe <zoe@y.org>", "two");
+    let snoozed = f.put(&[f.inbox], 3, Flags::FORWARDED, "From: a@x.org", "three");
+    f.index();
+    let thread = f.core.store().summaries(&[snoozed]).unwrap()[0].thread;
+    assert!(f.core.store().snooze_thread(thread, i64::MAX).unwrap());
+    let cases: [(&str, &[DocId]); 14] = [
+        ("larger:5k", &[large]),
+        ("size:5k", &[large]),
+        ("smaller:5k", &[hidden, snoozed]),
+        ("-larger:5k", &[hidden, snoozed]),
+        ("bcc:zoe", &[hidden]),
+        ("zoe", &[]),
+        ("to:zoe", &[]),
+        ("-bcc:zoe", &[large, snoozed]),
+        ("is:answered", &[hidden]),
+        ("is:replied", &[hidden]),
+        ("is:forwarded", &[snoozed]),
+        ("in:snoozed", &[snoozed]),
+        ("-is:snoozed", &[large, hidden]),
+        ("(is:snoozed OR (is:answered bcc:zoe))", &[hidden, snoozed]),
+    ];
+    for (query, expected) in cases {
+        assert_eq!(f.found(query, false), expected.iter().copied().collect(), "{query}");
+    }
+}
+
+/// Words in a group are corrected and highlighted like any other.
+#[test]
+fn words_in_groups_are_corrected_and_highlighted() {
+    let f = Fixture::new();
+    f.put(&[f.inbox], 1, Flags::SEEN, "From: a@x.org\r\nSubject: Invoice", "The invoice for June.");
+    f.index();
+    let page = f.core.search("(invoise OR is:starred) june", 10, 0).unwrap();
+    assert_eq!(page.rows.len(), 1);
+    let corrected: Vec<(&str, &str)> = page.corrections.iter().map(|c| (c.typed.as_str(), c.used.as_str())).collect();
+    assert_eq!(corrected, [("invoise", "invoice")]);
+    let marked: Vec<&str> = page.rows[0].snippet.iter().filter(|part| part.hl).map(|part| part.text.as_str()).collect();
+    assert_eq!(marked, ["invoice", "June"]);
+    let page = f.core.search("(-invoice OR is:read)", 10, 0).unwrap();
+    assert!(!page.rows[0].snippet.iter().any(|part| part.hl), "an excluded word is not marked");
+}
+
+/// Saved searches follow a renamed folder in `in:` and `label:`, also
+/// inside groups.
+#[test]
+fn saved_searches_follow_a_renamed_folder() {
+    let f = Fixture::new();
+    let store = f.core.store();
+    let query = "(in:\"Old Work/Plans\" OR label:old-work/plans) sun";
+    store.save_search("Plans", query, SavedSearchSort::Relevance).unwrap();
+    let plan = f.core.plan_rename(f.account, f.work, "Ideas").unwrap();
+    assert_eq!(f.core.record_rename(&plan).unwrap().saved_searches, 1);
+    let renamed = "(in:\"Old Work/Ideas\" OR label:\"Old Work/Ideas\") sun";
+    assert_eq!(store.saved_searches().unwrap()[0].query, renamed);
+}

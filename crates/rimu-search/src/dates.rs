@@ -1,4 +1,5 @@
-//! Reading the dates of `after:`, `before:` and `date:`.
+//! Reading the dates of `after:`, `before:` and `date:`, and the ages of
+//! `older_than:` and `newer_than:`.
 
 /// What "today" means for relative dates (`after:today`, `before:7d`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +47,50 @@ pub fn parse_date_value(value: &str, clock: DayClock) -> Option<(i64, i64)> {
         }
         None => parse_date_range(value),
     }
+}
+
+/// Parse an age: a whole number of days (`d`), weeks (`w`), months (`m`) or
+/// years (`y`).
+///
+/// Inputs: the value as typed, in any case, and the clock. Returns when the
+/// user's day that long ago started, in Unix seconds: `2d` is the same day
+/// as in `after:2d`. A month or a year ago is the same day of the month
+/// then, or that month's last day when it is shorter. `None` when the value
+/// is no such age or over 100 years.
+pub fn parse_age(value: &str, clock: DayClock) -> Option<i64> {
+    let lower = value.trim().to_lowercase();
+    let unit = lower.chars().next_back()?;
+    let digits = &lower[..lower.len() - unit.len_utf8()];
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let count: i64 = digits.parse().ok()?;
+    let days_ago = |days: i64| (days <= 36_500).then(|| clock.start_of_today() - days * 86_400);
+    match unit {
+        'd' => days_ago(count),
+        'w' => days_ago(count.checked_mul(7)?),
+        'm' => months_before_today(count, clock),
+        'y' => months_before_today(count.checked_mul(12)?, clock),
+        // The value is arbitrary user text; anything else is no unit.
+        _ => None,
+    }
+}
+
+/// The start of the user's day a number of months ago.
+///
+/// Inputs: the months and the clock. Returns Unix seconds, or `None` for
+/// more than 100 years.
+fn months_before_today(months: i64, clock: DayClock) -> Option<i64> {
+    if months > 1_200 {
+        return None;
+    }
+    let offset = i64::from(clock.utc_offset);
+    let (y, m, d) = unix_to_ymd(clock.start_of_today() + offset);
+    let month = y * 12 + (m - 1) - months;
+    let (y, m) = (month.div_euclid(12), month.rem_euclid(12) + 1);
+    let next = if m == 12 { ymd_to_unix(y + 1, 1, 1) } else { ymd_to_unix(y, m + 1, 1) };
+    let days = (next - ymd_to_unix(y, m, 1)) / 86_400;
+    Some(ymd_to_unix(y, m, d.min(days)) - offset)
 }
 
 /// Parse an absolute date: `YYYY`, `YYYY-MM` or `YYYY-MM-DD` (also with `/`
@@ -117,9 +162,63 @@ fn ymd_to_unix(y: i64, m: i64, d: i64) -> i64 {
     (era * 146_097 + doe - 719_468) * 86_400
 }
 
+/// The date of a moment in UTC, the other way round (Howard Hinnant's
+/// civil-from-days).
+///
+/// Input: Unix seconds. Returns the year, the month and the day of the
+/// month.
+fn unix_to_ymd(unix: i64) -> (i64, i64, i64) {
+    let days = unix.div_euclid(86_400) + 719_468;
+    let era = days.div_euclid(146_097);
+    let doe = days.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Days and dates are turned into each other without loss, over leap
+    /// years and centuries.
+    #[test]
+    fn dates_and_days_agree() {
+        for day in (-40_000..60_000).step_by(13) {
+            let (y, m, d) = unix_to_ymd(day * 86_400 + 5);
+            assert!((1..=12).contains(&m) && (1..=31).contains(&d));
+            assert_eq!(ymd_to_unix(y, m, d), day * 86_400);
+        }
+        assert_eq!(unix_to_ymd(1_709_164_800), (2024, 2, 29));
+    }
+
+    /// An age counts back from the user's day, months by the calendar.
+    #[test]
+    fn ages_count_back_from_today() {
+        // 2026-05-31 01:00 in Singapore, still 30 May in UTC.
+        let clock = DayClock { now: ymd_to_unix(2026, 5, 30) + 17 * 3_600, utc_offset: 8 * 3_600 };
+        let local = |y, m, d| Some(ymd_to_unix(y, m, d) - 8 * 3_600);
+        for (age, expected) in [
+            ("0d", local(2026, 5, 31)),
+            ("2d", local(2026, 5, 29)),
+            ("2D", local(2026, 5, 29)),
+            ("2w", local(2026, 5, 17)),
+            ("1m", local(2026, 4, 30)),
+            ("3m", local(2026, 2, 28)),
+            ("5m", local(2025, 12, 31)),
+            ("27m", local(2024, 2, 29)),
+            ("1y", local(2025, 5, 31)),
+            ("100y", local(1926, 5, 31)),
+        ] {
+            assert_eq!(parse_age(age, clock), expected, "{age}");
+        }
+        assert_eq!(parse_age("7d", clock), parse_date_value("7d", clock).map(|(start, _)| start));
+        for age in ["", "d", "2", "-2d", "+2d", "2 d", "1.5y", "2h", "101y", "40000d", "99999999999999999999y", "3м"] {
+            assert_eq!(parse_age(age, clock), None, "{age}");
+        }
+    }
 
     /// A date with the year last is read by its separator, and a slash date
     /// with a first number above 12 as day before month.

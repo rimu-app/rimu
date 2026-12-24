@@ -82,6 +82,10 @@ pub struct IndexDoc {
     pub to: Vec<Address>,
     /// `Cc` addresses.
     pub cc: Vec<Address>,
+    /// `Bcc` addresses, which drafts and the sender's own copy can have.
+    pub bcc: Vec<Address>,
+    /// Size of the raw message in bytes.
+    pub size: u64,
     /// Plain-text body (HTML parts converted to text).
     pub body: String,
     /// Attachments, possibly with extracted text.

@@ -10,9 +10,14 @@ files for everything else.
 
 - A message is one row and one file, however many mailboxes or labels hold it.
   Each server-side copy is a `mailbox_message` row (mailbox, UID, flags).
+- A reply or forward sent from here marks the original (`sent_marks.rs`):
+  the message row keeps the mark, whatever the server reports, and the change
+  is queued for the server like any other flag. Rows add it to the flags of
+  the copies.
 - Message row ids are dense and never reused. They are the `DocId`s of the
-  search indexes, and `mailbox_docs` / `flagged_docs` return them as `DocSet`
-  allow-lists for `in:` and `is:` filters.
+  search indexes, and `mailbox_docs` / `flagged_docs` / `marked_docs` /
+  `snoozed_docs` return them as `DocSet` allow-lists for `in:`, `label:` and
+  `is:` filters.
 - Threads are built at ingest from `Message-ID`, `References` and
   `In-Reply-To`; threads merge when a late message links them.
 - `remove_copy` only forgets a copy. `purge_orphans(account)` deletes that

@@ -7,7 +7,8 @@ use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::deletions::being_deleted;
 use crate::error::{Result, StoreError};
-use crate::snooze::NOT_SNOOZED_INBOX_COPY;
+use crate::sent_marks::{with_marks, SentMark};
+use crate::snooze::{snoozed_inbox_copy, NOT_SNOOZED_INBOX_COPY};
 use crate::types::{AccountId, Flags, MailboxId, MailboxRole, MessageSummary, ThreadId};
 
 /// A server copy of a message in another mailbox, as [`copy_elsewhere_in`] finds it.
@@ -39,10 +40,19 @@ pub(crate) fn copy_elsewhere_in(conn: &Connection, doc_id: DocId, not_in: Mailbo
         .optional()?)
 }
 
+/// The messages with a mark (`?1`, as a flag), on a copy or kept with the
+/// message itself.
+pub(crate) const MARKED_DOCS: &str = "SELECT message_id FROM mailbox_message WHERE flags & ?1 = ?1
+     UNION ALL SELECT id FROM message WHERE sent_marks != 0 AND sent_marks & ?1 = ?1";
+
 /// Message columns selected for a [`MessageSummary`]; the flags column is
 /// appended by each query.
 pub(crate) const SUMMARY_COLUMNS: &str =
     "m.id, m.thread_id, m.date, m.subject, m.from_name, m.from_email, m.preview, m.has_attachments";
+
+/// SQL for the flags of any one copy of the message `m`.
+const ANY_COPY_FLAGS: &str =
+    "coalesce((SELECT mm.flags FROM mailbox_message mm WHERE mm.message_id = m.id LIMIT 1), 0)";
 
 impl Store {
     /// Read the raw bytes of a message.
@@ -75,15 +85,16 @@ impl Store {
     ///
     /// Inputs: the mailbox, the number of rows to skip and the number to
     /// return. Returns the summaries with the flags of the copy in that
-    /// mailbox.
+    /// mailbox, and the marks of the message as a whole ([`with_marks`]).
     pub fn list_mailbox(&self, mailbox: MailboxId, offset: usize, limit: usize) -> Result<Vec<MessageSummary>> {
         self.read(|conn| {
             let sql = format!(
-                "SELECT {SUMMARY_COLUMNS}, mm.flags
+                "SELECT {SUMMARY_COLUMNS}, {flags}
                  FROM mailbox_message mm JOIN message m ON m.id = mm.message_id
                  WHERE mm.mailbox_id = ?1
                  ORDER BY mm.date DESC, mm.uid DESC
-                 LIMIT ?2 OFFSET ?3"
+                 LIMIT ?2 OFFSET ?3",
+                flags = with_marks("mm.flags"),
             );
             let mut stmt = conn.prepare_cached(&sql)?;
             let rows = stmt
@@ -110,7 +121,7 @@ impl Store {
     /// the drafts beside that one shown. Without a mailbox (a search hit
     /// whose move waits for the server) the ones the opened message is in
     /// count as that. Returns one summary per unique message, with the flags
-    /// of any one of its copies.
+    /// of any one of its copies and the marks of the message as a whole.
     pub fn thread_messages(
         &self,
         thread: ThreadId,
@@ -119,8 +130,7 @@ impl Store {
     ) -> Result<Vec<MessageSummary>> {
         self.read(|conn| {
             let sql = format!(
-                "SELECT {SUMMARY_COLUMNS},
-                        coalesce((SELECT mm.flags FROM mailbox_message mm WHERE mm.message_id = m.id LIMIT 1), 0)
+                "SELECT {SUMMARY_COLUMNS}, {flags}
                  FROM message m
                  WHERE m.thread_id = ?1
                    AND (NOT ({hidden})
@@ -132,6 +142,7 @@ impl Store {
                                               AND EXISTS (SELECT 1 FROM mailbox_message o
                                                           WHERE o.mailbox_id = a.mailbox_id AND o.message_id = ?2)))))
                  ORDER BY m.date, m.id",
+                flags = with_marks(ANY_COPY_FLAGS),
                 hidden = hidden_from_threads("m"),
             );
             let mut stmt = conn.prepare_cached(&sql)?;
@@ -145,13 +156,14 @@ impl Store {
     /// Summaries for specific messages, in the order given.
     ///
     /// Input: message ids, typically search hits. Unknown ids are skipped.
-    /// Returns the summaries with the flags of any one copy.
+    /// Returns the summaries with the flags of any one copy and the marks of
+    /// the message as a whole.
     pub fn summaries(&self, ids: &[DocId]) -> Result<Vec<MessageSummary>> {
         self.read(|conn| {
             let sql = format!(
-                "SELECT {SUMMARY_COLUMNS},
-                        coalesce((SELECT mm.flags FROM mailbox_message mm WHERE mm.message_id = m.id LIMIT 1), 0)
-                 FROM message m WHERE m.id = ?1"
+                "SELECT {SUMMARY_COLUMNS}, {flags}
+                 FROM message m WHERE m.id = ?1",
+                flags = with_marks(ANY_COPY_FLAGS),
             );
             let mut stmt = conn.prepare_cached(&sql)?;
             let mut out = Vec::with_capacity(ids.len());
@@ -319,14 +331,15 @@ impl Store {
     ) -> Result<Vec<(MessageSummary, MailboxId)>> {
         self.read(|conn| {
             let sql = format!(
-                "SELECT {SUMMARY_COLUMNS}, mm.flags, mm.mailbox_id
+                "SELECT {SUMMARY_COLUMNS}, {flags}, mm.mailbox_id
                  FROM mailbox_message mm
                  JOIN mailbox b ON b.id = mm.mailbox_id
                  JOIN message m ON m.id = mm.message_id
                  WHERE b.account_id = ?1 AND b.role = 'inbox' AND m.id > ?2 AND m.quiet = 0
                  GROUP BY m.id
                  ORDER BY m.id DESC
-                 LIMIT ?3"
+                 LIMIT ?3",
+                flags = with_marks("mm.flags"),
             );
             let mut stmt = conn.prepare_cached(&sql)?;
             let rows = stmt
@@ -369,6 +382,24 @@ impl Store {
     /// caller, for `is:unread`.
     pub fn flagged_docs(&self, flags: Flags) -> Result<DocSet> {
         self.doc_set("SELECT message_id FROM mailbox_message WHERE flags & ?1 = ?1", flags.0 as i64)
+    }
+
+    /// The set of messages that were answered, or forwarded.
+    ///
+    /// Input: the mark. A message has it when one of its copies says so or
+    /// when it was sent from here ([`crate::sent_marks`]), as in the lists.
+    /// Used as a search allow-list for `is:answered` and `is:forwarded`.
+    pub fn marked_docs(&self, mark: SentMark) -> Result<DocSet> {
+        self.doc_set(MARKED_DOCS, mark.flag().0 as i64)
+    }
+
+    /// The set of messages the Snoozed list shows: those of snoozed
+    /// conversations that are in an Inbox.
+    ///
+    /// Used as a search allow-list for `is:snoozed`.
+    pub fn snoozed_docs(&self) -> Result<DocSet> {
+        let sql = format!("SELECT mm.message_id FROM mailbox_message mm WHERE ?1 AND {}", snoozed_inbox_copy());
+        self.doc_set(&sql, 1)
     }
 
     /// The set of all messages that have at least one copy.
@@ -498,14 +529,15 @@ pub(crate) fn in_mailboxes_with(roles: &[MailboxRole]) -> String {
 /// are the limit and the offset. Returns the SQL.
 pub(crate) fn list_where_sql(condition: &str) -> String {
     format!(
-        "SELECT {SUMMARY_COLUMNS}, mm.flags, mm.mailbox_id, max(mm.uid)
+        "SELECT {SUMMARY_COLUMNS}, {flags}, mm.mailbox_id, max(mm.uid)
          FROM mailbox_message mm
          JOIN mailbox b ON b.id = mm.mailbox_id
          JOIN message m ON m.id = mm.message_id
          WHERE {condition}
          GROUP BY m.id
          ORDER BY m.date DESC, m.id DESC
-         LIMIT ?1 OFFSET ?2"
+         LIMIT ?1 OFFSET ?2",
+        flags = with_marks("mm.flags"),
     )
 }
 

@@ -19,6 +19,7 @@ use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::Term;
 
 use crate::expand::{Expander, W_PREFIX};
+use crate::group_query::{GroupReader, Reading};
 use crate::prefix::PrefixQuery;
 use crate::query::{Clause, Filters, ParsedQuery, TextField, TextTerm};
 use crate::schema::Fields;
@@ -45,6 +46,7 @@ fn exact_fields(f: &Fields, field: TextField) -> Vec<(Field, f32)> {
         TextField::From => vec![(f.from, 1.0)],
         TextField::To => vec![(f.to, 1.0), (f.cc, 1.0)],
         TextField::Cc => vec![(f.cc, 1.0)],
+        TextField::Bcc => vec![(f.bcc, 1.0)],
         TextField::Attachment => vec![(f.att_names, 1.5), (f.att_text, 1.0)],
         TextField::Filename => vec![(f.att_names, 1.0)],
     }
@@ -62,6 +64,7 @@ pub(crate) fn fuzzy_fields(f: &Fields, field: TextField) -> Vec<Field> {
         | TextField::From
         | TextField::To
         | TextField::Cc
+        | TextField::Bcc
         | TextField::Attachment
         | TextField::Filename => exact_fields(f, field).into_iter().map(|(fld, _)| fld).collect(),
     }
@@ -139,7 +142,7 @@ fn shows_in(field: TextField, scope: HighlightScope) -> bool {
         TextField::From => scope == HighlightScope::Sender,
         TextField::Attachment => matches!(scope, HighlightScope::Attachment | HighlightScope::AttachmentName),
         TextField::Filename => scope == HighlightScope::AttachmentName,
-        TextField::To | TextField::Cc => false,
+        TextField::To | TextField::Cc | TextField::Bcc => false,
     }
 }
 
@@ -328,7 +331,7 @@ fn phrase_query(f: &Fields, field: TextField, terms: &[(usize, String)]) -> Box<
 /// without spaces is never expanded: it matches inside any longer text, so
 /// completions are found anyway. Highlight terms are recorded in `hl`.
 /// Returns `None` if the term has no indexable words.
-fn term_query(
+pub(crate) fn term_query(
     f: &Fields,
     term: &TextTerm,
     is_last: bool,
@@ -395,7 +398,7 @@ fn exact_word(f: &Fields, field: TextField, word: &str) -> Box<dyn Query> {
     Box::new(BooleanQuery::new(should))
 }
 
-/// Build the filter-only part (dates, attachments, accounts).
+/// Build the filter-only part (dates, attachments, sizes, accounts).
 ///
 /// `accounts` are the distinct account values present in the index; the
 /// `account:` substrings are resolved against them (case-insensitively) into
@@ -415,6 +418,11 @@ pub fn filter_clauses(f: &Fields, filters: &Filters, accounts: &[String]) -> Vec
     if let Some(has) = filters.has_attachment {
         let tq = TermQuery::new(Term::from_field_u64(f.has_att, 1), IndexRecordOption::Basic);
         out.push((if has { Occur::Must } else { Occur::MustNot }, Box::new(tq)));
+    }
+    if filters.min_size.is_some() || filters.below_size.is_some() {
+        let lo = filters.min_size.map_or(Bound::Unbounded, |v| Bound::Included(Term::from_field_u64(f.size, v)));
+        let hi = filters.below_size.map_or(Bound::Unbounded, |v| Bound::Excluded(Term::from_field_u64(f.size, v)));
+        out.push((Occur::Must, Box::new(RangeQuery::new(lo, hi))));
     }
     let keyset = |needles: &[String]| -> Box<dyn Query> {
         let terms: Vec<Term> = accounts
@@ -480,7 +488,7 @@ fn clause_query(
 /// about: a word looked for in one field (`from:anna`) or a quoted phrase.
 ///
 /// Returns false for a plain word, which a message may match by meaning.
-fn is_restriction(term: &TextTerm) -> bool {
+pub(crate) fn is_restriction(term: &TextTerm) -> bool {
     term.phrase
         || match term.field {
             TextField::Any => false,
@@ -489,6 +497,7 @@ fn is_restriction(term: &TextTerm) -> bool {
             | TextField::From
             | TextField::To
             | TextField::Cc
+            | TextField::Bcc
             | TextField::Attachment
             | TextField::Filename => true,
         }
@@ -500,8 +509,9 @@ fn is_restriction(term: &TextTerm) -> bool {
 ///
 /// Alternatives joined with `OR` count only when each of them is such a
 /// restriction: `from:anna OR budget` is also met by a message about the
-/// budget. `opts` and `expander` are those of [`build_lexical`]. Returns one
-/// clause per restriction with indexable words.
+/// budget. The groups are not among them ([`crate::group_query`]). `opts` and
+/// `expander` are those of [`build_lexical`]. Returns one clause per
+/// restriction with indexable words.
 pub fn restriction_clauses(
     f: &Fields,
     q: &ParsedQuery,
@@ -509,7 +519,6 @@ pub fn restriction_clauses(
     expander: &Expander<'_>,
 ) -> Vec<(Occur, Box<dyn Query>)> {
     let mut ignored = HighlightTerms::new();
-    let n = q.must.len();
     q.must
         .iter()
         .enumerate()
@@ -517,39 +526,50 @@ pub fn restriction_clauses(
             Clause::Term(t) => is_restriction(t),
             Clause::Or(ts) => ts.iter().all(is_restriction),
         })
-        .filter_map(|(i, clause)| clause_query(f, clause, opts.prefix_last && i + 1 == n, expander, &mut ignored))
+        .filter_map(|(i, clause)| clause_query(f, clause, is_last_clause(q, opts, i), expander, &mut ignored))
         .map(|sub| (Occur::Must, sub))
         .collect()
+}
+
+/// Whether a required clause holds the last word to be found, the one that
+/// may still be being typed.
+///
+/// Inputs: the query, the options and the clause's index in `q.must`.
+/// Returns false for every clause when that word is in a group.
+pub(crate) fn is_last_clause(q: &ParsedQuery, opts: BuildOptions, i: usize) -> bool {
+    opts.prefix_last && !q.ends_in_group && i + 1 == q.must.len()
 }
 
 /// Build the full lexical query (text + filters) and the expanded terms to
 /// highlight.
 ///
-/// `accounts` are the indexed account values (see [`filter_clauses`]) and
-/// `expander` expands words against the current searcher. Returns `None` when the query has text but none of it is indexable (for
-/// example only punctuation), meaning "no lexical results".
-pub fn build_lexical(
-    f: &Fields,
+/// `groups` reads the query's groups and holds what the rest needs too: the
+/// indexed account values (see [`filter_clauses`]), the options and the
+/// expander for the current searcher. Returns `None` when the query has text
+/// but none of it is indexable (for example only punctuation), meaning "no
+/// lexical results", and an error when a group cannot be read.
+pub(crate) fn build_lexical(
     q: &ParsedQuery,
-    accounts: &[String],
-    opts: BuildOptions,
-    expander: &Expander<'_>,
-) -> Option<(Box<dyn Query>, HighlightTerms)> {
+    groups: &GroupReader<'_>,
+) -> anyhow::Result<Option<(Box<dyn Query>, HighlightTerms)>> {
+    let f = groups.fields;
     let mut hl = HighlightTerms::new();
     let mut clauses = Vec::new();
-    let n = q.must.len();
     for (i, clause) in q.must.iter().enumerate() {
-        let is_last = opts.prefix_last && i + 1 == n;
-        if let Some(sub) = clause_query(f, clause, is_last, expander, &mut hl) {
+        if let Some(sub) = clause_query(f, clause, is_last_clause(q, groups.opts, i), groups.expander, &mut hl) {
             clauses.push((Occur::Must, sub));
         }
     }
-    if q.has_text() && clauses.is_empty() {
-        return None;
+    let has_words = !clauses.is_empty();
+    clauses.extend(groups.clauses(q, Reading::Words, &mut hl)?);
+    // Words that are all in groups may leave alternatives without any.
+    let has_groups = q.must.is_empty() && !clauses.is_empty();
+    if q.has_text() && !has_words && !has_groups {
+        return Ok(None);
     }
     clauses.extend(exclusion_clauses(f, q));
-    clauses.extend(filter_clauses(f, &q.filters, accounts));
-    Some((combine(clauses), hl))
+    clauses.extend(filter_clauses(f, &q.filters, groups.accounts));
+    Ok(Some((combine(clauses), hl)))
 }
 
 /// `MustNot` clauses for the query's exclusions (exact words only).

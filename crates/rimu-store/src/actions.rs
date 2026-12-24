@@ -139,13 +139,22 @@ pub enum ToSend {
 }
 
 /// The stored facts about a copy that an action needs.
-struct CopyRow {
+pub(crate) struct CopyRow {
     /// Owning account.
     account: i64,
     /// UID of the copy.
     uid: i64,
     /// Flags before the action.
     flags: u32,
+}
+
+impl CopyRow {
+    /// Read a copy from a row of its account, UID and flags.
+    ///
+    /// Input: the row. Returns the copy.
+    pub(crate) fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self { account: row.get(0)?, uid: row.get(1)?, flags: row.get(2)? })
+    }
 }
 
 impl Store {
@@ -170,22 +179,7 @@ impl Store {
     ) -> Result<Option<ActionId>> {
         self.write(|tx| {
             let copy = find_copy(tx, mailbox, doc_id)?;
-            let new_flags = Flags(copy.flags).with(add).without(remove);
-            if new_flags.0 == copy.flags {
-                return Ok(None);
-            }
-            tx.execute(
-                "UPDATE mailbox_message SET flags = ?3 WHERE mailbox_id = ?1 AND uid = ?2",
-                params![mailbox.0, copy.uid, new_flags.0],
-            )?;
-            change_gmail_copies(tx, doc_id, add, remove)?;
-            tx.execute(
-                "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags,
-                                     add_flags, remove_flags, not_before, uidvalidity)
-                 VALUES (?1, 'set_flags', ?2, ?3, ?4, ?5, ?6, ?7, ?8, (SELECT uidvalidity FROM mailbox WHERE id = ?2))",
-                params![copy.account, mailbox.0, copy.uid, doc_id as i64, copy.flags, add.0, remove.0, now + delay],
-            )?;
-            Ok(Some(ActionId(tx.last_insert_rowid())))
+            queue_set_flags(tx, &copy, mailbox, doc_id, add, remove, now + delay)
         })
     }
 
@@ -622,7 +616,7 @@ fn find_copy(tx: &Transaction<'_>, mailbox: MailboxId, doc_id: DocId) -> Result<
             "SELECT b.account_id, mm.uid, mm.flags FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
              WHERE mm.mailbox_id = ?1 AND mm.message_id = ?2 ORDER BY mm.uid DESC LIMIT 1",
             params![mailbox.0, doc_id as i64],
-            |row| Ok(CopyRow { account: row.get(0)?, uid: row.get(1)?, flags: row.get(2)? }),
+            CopyRow::from_row,
         )
         .optional()?
         .ok_or(StoreError::NotFound("message in that mailbox"))?;
@@ -630,6 +624,40 @@ fn find_copy(tx: &Transaction<'_>, mailbox: MailboxId, doc_id: DocId) -> Result<
         return Err(StoreError::MovePending);
     }
     Ok(copy)
+}
+
+/// Change the flags of a server copy and queue the change, in a transaction.
+///
+/// Inputs: the transaction, the copy, its mailbox and message, the flags to
+/// add and to remove and the time before which the change is not sent, Unix
+/// seconds. On Gmail the message's other copies change with it. Returns the
+/// action id, or `None`, with nothing changed, when the copy's flags have
+/// the wanted values already.
+pub(crate) fn queue_set_flags(
+    tx: &Transaction<'_>,
+    copy: &CopyRow,
+    mailbox: MailboxId,
+    doc_id: DocId,
+    add: Flags,
+    remove: Flags,
+    not_before: i64,
+) -> Result<Option<ActionId>> {
+    let new_flags = Flags(copy.flags).with(add).without(remove);
+    if new_flags.0 == copy.flags {
+        return Ok(None);
+    }
+    tx.execute(
+        "UPDATE mailbox_message SET flags = ?3 WHERE mailbox_id = ?1 AND uid = ?2",
+        params![mailbox.0, copy.uid, new_flags.0],
+    )?;
+    change_gmail_copies(tx, doc_id, add, remove)?;
+    tx.execute(
+        "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags,
+                             add_flags, remove_flags, not_before, uidvalidity)
+         VALUES (?1, 'set_flags', ?2, ?3, ?4, ?5, ?6, ?7, ?8, (SELECT uidvalidity FROM mailbox WHERE id = ?2))",
+        params![copy.account, mailbox.0, copy.uid, doc_id as i64, copy.flags, add.0, remove.0, not_before],
+    )?;
+    Ok(Some(ActionId(tx.last_insert_rowid())))
 }
 
 /// Change the flags of every copy of a Gmail message.

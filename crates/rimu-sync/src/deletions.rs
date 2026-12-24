@@ -25,7 +25,7 @@ use async_imap::Session;
 use rimu_core::Core;
 use rimu_store::{ActionId, MailboxId, OtherCopy};
 
-use crate::actions::{blocking, refusal, store, Sent};
+use crate::actions::{blocking, refusal, store, Opened, Sent};
 use crate::batches::{uid_ranges, Outcome};
 use crate::commands::uid_search;
 use crate::connect::ImapStream;
@@ -51,7 +51,7 @@ pub(crate) async fn sort_out_elsewhere<S: ImapStream>(
     core: &Core,
     ids: Vec<ActionId>,
     session: &mut Session<S>,
-    selected: &mut Option<(MailboxId, u32)>,
+    selected: &mut Option<Opened>,
     outcomes: &mut Vec<Outcome>,
 ) -> Result<Vec<ActionId>> {
     let mut by_mailbox: BTreeMap<MailboxId, Vec<OtherCopy>> = BTreeMap::new();

@@ -12,6 +12,7 @@ use crate::db::Store;
 use crate::drafts::{delete_draft_rows, set_forward_target, set_reply_target, write_draft, DraftContent, DraftId};
 use crate::error::{Result, StoreError};
 use crate::outgoing_signing::OutgoingSigning;
+use crate::sent_marks::{OriginalMark, SentMark};
 use crate::types::AccountId;
 use rimu_model::DocId;
 
@@ -108,6 +109,12 @@ pub struct OutboxItem {
     /// due with [`Store::send_outgoing_now`] or retried, so a message that
     /// failed or is due reads as any other.
     pub scheduled: bool,
+    /// The Message-ID of the message it replies to or forwards, as in
+    /// [`NewOutgoing::thread_anchor`].
+    pub thread_anchor: Option<String>,
+    /// The message to mark once this one was sent, and how
+    /// ([`Store::mark_original`]); `None` for mail that marks nothing.
+    pub marks: Option<OriginalMark>,
 }
 
 /// What a saved draft was read at: its revision and its forward link.
@@ -139,11 +146,14 @@ pub struct NewOutgoing<'a> {
     /// `None` when that is not known (a message built by an earlier
     /// version); see [`Store::outgoing_footer`].
     pub footer: Option<&'a str>,
+    /// The message to mark as answered or forwarded once this one was
+    /// sent; `None` for mail that marks nothing.
+    pub marks: Option<OriginalMark>,
 }
 
 /// Columns selected for an [`OutboxItem`], in the order [`item_from_row`] reads them.
 const ITEM_COLUMNS: &str = "id, account_id, mail_from, rcpt_to, subject, state, attempts, last_error, queued_at, \
-     not_before, last_attempt, preview, scheduled";
+     not_before, last_attempt, preview, scheduled, thread_anchor, original_id, original_mark";
 
 impl Store {
     /// Queue a message for sending.
@@ -236,7 +246,8 @@ impl Store {
         not_before: i64,
         scheduled: bool,
     ) -> Result<Option<OutboxId>> {
-        let NewOutgoing { account, raw, mail_from, rcpt_to, subject, thread_anchor, preview, sign, footer } = *message;
+        let NewOutgoing { account, raw, mail_from, rcpt_to, subject, thread_anchor, preview, sign, footer, marks } =
+            *message;
         if rcpt_to.is_empty() {
             return Err(StoreError::NotFound("recipient"));
         }
@@ -257,8 +268,11 @@ impl Store {
             self.blobs.put_hashed(&hash, raw)?;
             tx.execute(
                 "INSERT INTO outbox (account_id, content_hash, mail_from, rcpt_to, subject, not_before, queued_at,
-                                     thread_anchor, preview, scheduled, date_on_send, sign, footer)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11, ?12)",
+                                     thread_anchor, preview, scheduled, date_on_send, sign, footer,
+                                     original_id, original_mark)
+                 -- An original that is not stored (a message file opened from disk) has no row to name.
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11, ?12,
+                         (SELECT id FROM message WHERE id = ?13), ?14)",
                 params![
                     account.0,
                     &hash.0[..],
@@ -271,7 +285,9 @@ impl Store {
                     preview,
                     scheduled,
                     sign.map(OutgoingSigning::as_str),
-                    footer
+                    footer,
+                    marks.and_then(|marks| marks.original).map(|id| id as i64),
+                    marks.map(|marks| marks.mark.as_str())
                 ],
             )?;
             let id = OutboxId(tx.last_insert_rowid());
@@ -788,10 +804,18 @@ fn take_waiting(tx: &Transaction<'_>, id: OutboxId) -> Result<Option<Vec<u8>>> {
 
 /// Build an [`OutboxItem`] from a row selected with [`ITEM_COLUMNS`].
 ///
-/// Input: the row. Returns the entry; the inner error reports an unknown state.
+/// Input: the row. Returns the entry; the inner error reports an unknown
+/// state or mark.
 fn item_from_row(row: &Row<'_>) -> rusqlite::Result<Result<OutboxItem>> {
     let state = match OutboxState::parse(&row.get::<_, String>(5)?) {
         Ok(state) => state,
+        Err(e) => return Ok(Err(e)),
+    };
+    let marks = match row.get::<_, Option<String>>(15)?.map(|name| SentMark::parse(&name)).transpose() {
+        Ok(None) => None,
+        Ok(Some(mark)) => {
+            Some(OriginalMark { original: row.get::<_, Option<i64>>(14)?.map(|id| id as DocId), mark })
+        }
         Err(e) => return Ok(Err(e)),
     };
     Ok(Ok(OutboxItem {
@@ -808,6 +832,8 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<Result<OutboxItem>> {
         last_attempt: row.get(10)?,
         preview: row.get(11)?,
         scheduled: row.get(12)?,
+        thread_anchor: row.get(13)?,
+        marks,
     }))
 }
 
@@ -856,6 +882,7 @@ mod tests {
             preview: "",
             sign: None,
             footer: None,
+            marks: None,
         };
         assert!(store.enqueue_outgoing_replacing(&message, Some(draft), 0, 0).is_err());
         assert!(store.outbox(account).unwrap().is_empty(), "nothing is queued");

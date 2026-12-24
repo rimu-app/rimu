@@ -315,6 +315,7 @@ fn answering_queues_one_reply_to_the_organizer() {
     assert_eq!(queued[0].mail_from, "gleb@example.org");
     assert_eq!(queued[0].rcpt_to, ["maya.lindqvist@example.com"]);
     assert_eq!(queued[0].subject, "Accepted: Q1 planning");
+    assert_eq!(queued[0].marks, None, "answering an invitation is no reply to it");
 
     let raw = fx.core.store().outgoing_raw(reply.outbox_id).unwrap();
     let text = String::from_utf8_lossy(&raw).into_owned();

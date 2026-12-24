@@ -59,6 +59,7 @@ impl Fixture {
             preview: "Yes, Friday works.",
             sign: None,
             footer: None,
+            marks: None,
         };
         self.store.enqueue_outgoing(&outgoing, now, 5).unwrap()
     }

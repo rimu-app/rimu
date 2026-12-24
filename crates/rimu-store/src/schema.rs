@@ -62,6 +62,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0054_action_refused.sql"),
     include_str!("../migrations/0055_invite_version.sql"),
     include_str!("../migrations/0056_winmail_files.sql"),
+    include_str!("../migrations/0057_sent_marks.sql"),
+    include_str!("../migrations/0058_search_marks.sql"),
     include_str!("../migrations/0059_imap_security.sql"),
     include_str!("../migrations/0060_action_batches.sql"),
 ];
@@ -647,6 +649,8 @@ mod tests {
                 "account_id_issued",
                 "message_by_header_id",
                 "draft_copy_by_draft",
+                "message_marks_waiting",
+                "message_sent_marks",
                 "action_by_batch",
                 "action_by_message",
             ];
@@ -911,4 +915,32 @@ mod tests {
             assert_eq!(account.imap_security, crate::ImapSecurity::Tls, "{}", account.email);
         }
     }
-}
+
+    /// Mail queued before the marks upgrades to mail that marks nothing, and
+    /// every mailbox has its flags read once more, for the forwarded keyword.
+    #[test]
+    fn mail_queued_before_the_marks_marks_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("ADD COLUMN sent_marks")).unwrap();
+        {
+            let mut conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+            for script in &MIGRATIONS[..version] {
+                conn.execute_batch(script).unwrap();
+            }
+            conn.pragma_update(None, "user_version", version as u32).unwrap();
+            conn.execute_batch(
+                "INSERT INTO account (id, email, display_name) VALUES (1, 'me@example.com', 'Me');
+                 INSERT INTO mailbox (id, account_id, name, uidvalidity, uidnext, highestmodseq)
+                     VALUES (1, 1, 'INBOX', 1, 9, 500);
+                 INSERT INTO outbox (id, account_id, content_hash, mail_from, rcpt_to, not_before, thread_anchor)
+                     VALUES (1, 1, zeroblob(32), 'me@example.com', 'anna@example.com', 0, 'a@x');",
+            )
+            .unwrap();
+            assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        }
+        let store = crate::Store::open(dir.path()).unwrap();
+        let queued = store.outgoing(crate::OutboxId(1)).unwrap().unwrap();
+        assert_eq!((queued.thread_anchor.as_deref(), queued.marks), (Some("a@x"), None));
+        let inbox = store.mailbox(crate::MailboxId(1)).unwrap();
+        assert_eq!((inbox.uidvalidity, inbox.uidnext, inbox.highestmodseq), (Some(1), Some(9), None));
+    }}

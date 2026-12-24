@@ -14,6 +14,7 @@ mod deletions;
 mod discovery;
 mod drafts;
 mod error;
+mod forwarded;
 mod hosting;
 mod mailboxes;
 mod oauth;

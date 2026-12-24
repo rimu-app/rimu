@@ -34,6 +34,8 @@ fn filled(dir: &std::path::Path) -> SearchIndex {
                 from: vec![Address { name: None, email: Some("a@example.com".into()) }],
                 to: Vec::new(),
                 cc: Vec::new(),
+                bcc: Vec::new(),
+                size: 0,
                 body: String::new(),
                 attachments: Vec::new(),
             })
