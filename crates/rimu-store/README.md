@@ -22,6 +22,9 @@ files for everything else.
   mailboxes the server no longer has with their copies (not one with queued
   work or a placeholder copy in it); their messages also wait for
   `purge_orphans`.
+- User actions wait in `action` until the server has them. Actions on many
+  messages (`batches.rs`, "mark all as read") are queued, sent and undone as
+  one batch.
 - Writes go through one connection; reads use pooled read-only connections
   (WAL), so lists stay responsive while sync writes.
 - Migrations are numbered files in `migrations/`, applied by

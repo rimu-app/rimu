@@ -187,6 +187,29 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   and puts a placeholder in the label's mailbox; `remove_label` acts on the
   copy in the label's mailbox and drops only that copy. Each is undone by the
   other once sent.
+- `action_batch` (migration 0060): actions on many messages at once ("mark
+  all as read"). The batch is what the app shows and undoes; its actions are
+  ordinary `action` rows with `batch_id`, one per copy, written with the
+  local change in one transaction by a few statements over the whole set
+  (`batches.rs`). So only messages in the list at that moment are covered,
+  and everything above (UIDVALIDITY, copies sync leaves alone, dropping at a
+  renumbering, later changes waiting) holds for them. Mark all as read uses
+  the same condition as the list (`Scope::listing`), so an Inbox leaves
+  snoozed conversations out; a Gmail message is sent once and changes under
+  every label. A copy still waiting for its UID after a move is left out and
+  counted (`QueuedBatch::skipped`).
+  The flush (`rimu-sync`, `batches.rs`) sends neighbouring actions of a batch
+  on one mailbox together, up to 500 UIDs in a command, and records the
+  answer for each group before the next, so a broken connection resumes with
+  the rest. The UID set has a range only where every UID in it was given.
+  Right before its commands a group is claimed (`action.claimed`): an action
+  undone up to then is not sent, and a claimed one is not taken back but
+  reversed, because the server may have it already. The claim ends when the
+  server refuses for now, not when the connection breaks. A refusal rolls
+  back the group and is kept on the batch with its reason
+  (`action_batch.refused`, `last_error`). Undoing a batch takes back what was
+  not sent and queues the opposite, as a batch of its own, for the rest, for
+  a day. A batch without actions left is forgotten after a day.
 - `snooze` (migration 0031): the conversations snoozed on this device and
   those back from a snooze; see "Snooze".
 - `outbox`: mail waiting to be sent, with its undo-send delay or a time the
@@ -3275,7 +3298,8 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   draft opened from another mailbox: on Gmail All Mail lists them.
 - Every row names the mailbox to act on, so actions work from unified
   mailboxes and from search. Whole-conversation actions return several action
-  ids that are undone together.
+  ids that are undone together. Actions on a whole mailbox (`batches.rs`)
+  return one batch id, for undo and for progress.
 - Message bodies cross the bridge as complete, sanitized HTML documents;
   inline images and attachments are fetched by id on demand. An inline image
   is the part whose `Content-ID` is the referenced id (exactly, else

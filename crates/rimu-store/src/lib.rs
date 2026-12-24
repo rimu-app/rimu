@@ -8,6 +8,7 @@ mod accounts;
 mod actions;
 mod addresses;
 mod arrival_dates;
+mod batches;
 mod blobs;
 mod blocked_senders;
 mod conversations;
@@ -53,6 +54,7 @@ mod unsubscribe_requests;
 
 pub use actions::{Action, ActionId, ActionKind, ActionTarget, ToSend};
 pub use addresses::AddressSuggestion;
+pub use batches::{BatchId, BatchKind, BatchStatus, BatchTarget, BatchUndo, QueuedBatch};
 pub use blobs::{CompressionPass, ContentHash};
 pub use blocked_senders::BlockedSender;
 pub use conversations::{Conversation, ConversationFilter, Scope};

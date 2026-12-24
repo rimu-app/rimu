@@ -6,6 +6,7 @@ use async_imap::Session;
 use rimu_core::Core;
 use rimu_store::{AccountId, Action, ActionKind, Fenced, Flags, MailboxId, PassFence, StoreError, Superseded, ToSend};
 
+use crate::batches::{send_together, works, Work};
 use crate::commands;
 use crate::connect::ImapStream;
 use crate::error::{Result, SyncError};
@@ -22,8 +23,8 @@ pub struct FlushReport {
     pub rejected: usize,
 }
 
-/// Outcome of sending one action.
-enum Sent {
+/// Outcome of sending one action, or several together.
+pub(crate) enum Sent {
     /// Accepted; for a move or an added label, the destination copy if the
     /// server reported it (`COPYUID`).
     Applied(Option<CopiedUid>),
@@ -46,7 +47,7 @@ impl Sent {
     ///
     /// Input: the server's reason. Nothing may have been changed by the
     /// action's earlier commands, since it may be sent again from the start.
-    fn refused(reason: String) -> Sent {
+    pub(crate) fn refused(reason: String) -> Sent {
         if is_temporary(&reason) {
             Sent::Postponed(reason)
         } else {
@@ -57,7 +58,7 @@ impl Sent {
 
 /// The destination of a copy or move as `COPYUID` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CopiedUid {
+pub(crate) struct CopiedUid {
     /// The destination mailbox's UIDVALIDITY the UID belongs to.
     uidvalidity: u32,
     /// The copy's UID there.
@@ -65,11 +66,11 @@ struct CopiedUid {
 }
 
 /// Why an action on a renumbered mailbox is refused without being sent.
-const RENUMBERED: &str = "the mailbox was renumbered on the server";
+pub(crate) const RENUMBERED: &str = "the mailbox was renumbered on the server";
 
 /// Why an action is held: its copy was stored by an earlier version of the
 /// app during a first download that did not finish, without the UIDVALIDITY.
-const NUMBERING_UNKNOWN: &str = "the mailbox's numbering is not known yet; it is checked by the next sync";
+pub(crate) const NUMBERING_UNKNOWN: &str = "the mailbox's numbering is not known yet; it is checked by the next sync";
 
 /// One lock per account for applying actions, so two passes that overlap
 /// never apply the same queued action twice.
@@ -98,6 +99,8 @@ fn flush_lock(account: AccountId) -> std::sync::Arc<tokio::sync::Mutex<()>> {
 /// see [`send`]) leaves the action queued and ends the flush with that
 /// error; a server that refuses `CAPABILITY` is sent actions without the
 /// extensions (MOVE, UIDPLUS, Gmail labels).
+/// Actions of a batch ("mark all as read") on one mailbox are sent together,
+/// some hundreds of UIDs in a command (see `batches.rs`).
 /// The due actions are read after the account's flush lock is taken, and
 /// the account is the one with this id when the flush starts (see
 /// [`flush_fenced`]). Returns how many actions were applied and rejected.
@@ -150,7 +153,15 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
     // Messages with a change that waits: later changes to them wait too.
     let mut waiting = std::collections::HashSet::new();
 
-    for action in actions {
+    for work in works(actions) {
+        let action = match work {
+            Work::One(action) => action,
+            Work::Together(mut actions) => {
+                actions.retain(|action| !waiting.contains(&action.doc_id));
+                send_together(core, fence, &actions, session, &mut selected, now, &mut waiting, &mut report).await?;
+                continue;
+            }
+        };
         if waiting.contains(&action.doc_id) {
             continue;
         }
@@ -213,7 +224,7 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
 /// result (`None` also for an action no longer queued), or
 /// [`StoreError::NotFound`] for the account when it was removed since the
 /// fence was taken.
-fn under_fence<T>(
+pub(crate) fn under_fence<T>(
     core: &Core,
     fence: &PassFence,
     write: impl FnOnce() -> rimu_store::Result<Option<T>>,
@@ -299,26 +310,9 @@ async fn send<S: ImapStream>(
         }
     };
     let (mailbox, uid) = (target.mailbox, target.uid);
-    let server_validity = match *selected {
-        Some((open, validity)) if open == mailbox => validity,
-        Some(_) | None => {
-            *selected = None;
-            let validity = match session.select(&target.mailbox_name).await {
-                Ok(opened) => opened.uid_validity.ok_or_else(|| {
-                    // Every server gives it; a connection that closed during
-                    // SELECT reads as an answer without it.
-                    SyncError::Protocol(format!("no UIDVALIDITY for the mailbox {}", target.mailbox_name))
-                })?,
-                Err(async_imap::error::Error::No(reason) | async_imap::error::Error::Bad(reason)) => {
-                    return Ok(Sent::refused(reason))
-                }
-                // Everything else (network, protocol; the enum is
-                // non-exhaustive) leaves the connection unusable, as in `refusal`.
-                Err(e) => return Err(e.into()),
-            };
-            *selected = Some((mailbox, validity));
-            validity
-        }
+    let server_validity = match open_to_change(session, selected, mailbox, &target.mailbox_name).await? {
+        Ok(validity) => validity,
+        Err(refused) => return Ok(refused),
     };
     if let Some(reason) = core.store().fence_broken(fence) {
         tracing::info!(action = action.id.0, ?reason, "the account was removed; not sending its actions");
@@ -385,6 +379,40 @@ async fn send<S: ImapStream>(
     }
 }
 
+/// Open a mailbox read-write, unless it is the one open already.
+///
+/// Inputs: the session, the mailbox currently selected read-write with the
+/// UIDVALIDITY the server reported for it (updated here), and the mailbox
+/// with its name. Returns the UIDVALIDITY, or the outcome for the actions
+/// waiting for it when the server refused; an answer without a UIDVALIDITY
+/// and a broken connection are errors.
+pub(crate) async fn open_to_change<S: ImapStream>(
+    session: &mut Session<S>,
+    selected: &mut Option<(MailboxId, u32)>,
+    mailbox: MailboxId,
+    name: &str,
+) -> Result<std::result::Result<u32, Sent>> {
+    if let Some((_, validity)) = selected.filter(|(open, _)| *open == mailbox) {
+        return Ok(Ok(validity));
+    }
+    *selected = None;
+    let validity = match session.select(name).await {
+        Ok(opened) => opened.uid_validity.ok_or_else(|| {
+            // Every server gives it; a connection that closed during
+            // SELECT reads as an answer without it.
+            SyncError::Protocol(format!("no UIDVALIDITY for the mailbox {name}"))
+        })?,
+        Err(async_imap::error::Error::No(reason) | async_imap::error::Error::Bad(reason)) => {
+            return Ok(Err(Sent::refused(reason)))
+        }
+        // Everything else (network, protocol; the enum is
+        // non-exhaustive) leaves the connection unusable, as in `refusal`.
+        Err(e) => return Err(e.into()),
+    };
+    *selected = Some((mailbox, validity));
+    Ok(Ok(validity))
+}
+
 /// The name of an action's other mailbox (destination or label).
 ///
 /// Input: where the action is sent. Returns the name, or
@@ -409,13 +437,17 @@ fn gmail_label(mailbox: &str) -> String {
 
 /// Run `UID STORE` and read its answer to the tagged line.
 ///
-/// Inputs: the session, the UID and the STORE query (a `.SILENT` one, or
-/// Gmail's `-X-GM-LABELS`; the untagged FETCH responses are not read).
+/// Inputs: the session, the UID or UID set and the STORE query (a `.SILENT`
+/// one, or Gmail's `-X-GM-LABELS`; the untagged FETCH responses are not read).
 /// Returns `Ok` only once the server answered OK; a NO or BAD answer is
 /// `Error::No` or `Bad`, and a connection that closes first is
 /// `ConnectionLost` (async-imap's own `uid_store` takes both for success).
-async fn store<S: ImapStream>(session: &mut Session<S>, uid: u32, query: &str) -> async_imap::error::Result<()> {
-    session.run_command_and_check_ok(format!("UID STORE {uid} {query}")).await
+pub(crate) async fn store<S: ImapStream>(
+    session: &mut Session<S>,
+    uids: impl std::fmt::Display,
+    query: &str,
+) -> async_imap::error::Result<()> {
+    session.run_command_and_check_ok(format!("UID STORE {uids} {query}")).await
 }
 
 /// Split an IMAP result into "refused by the server" and real failures.
@@ -423,7 +455,7 @@ async fn store<S: ImapStream>(session: &mut Session<S>, uid: u32, query: &str) -
 /// Input: the result of a command. Returns `Ok(None)` on success,
 /// `Ok(Some(reason))` when the server answered `NO` or `BAD`, and an error
 /// for anything else (network, protocol).
-fn refusal(result: async_imap::error::Result<()>) -> Result<Option<String>> {
+pub(crate) fn refusal(result: async_imap::error::Result<()>) -> Result<Option<String>> {
     match result {
         Ok(()) => Ok(None),
         Err(async_imap::error::Error::No(reason) | async_imap::error::Error::Bad(reason)) => Ok(Some(reason)),
@@ -488,7 +520,7 @@ fn copied_uid(code: Option<&ResponseCode<'_>>) -> Option<CopiedUid> {
 /// IMAP names of the flags in a set, space separated.
 ///
 /// Input: the flags. Returns e.g. `\Seen \Flagged`.
-fn flag_names(flags: Flags) -> String {
+pub(crate) fn flag_names(flags: Flags) -> String {
     [
         (Flags::SEEN, "\\Seen"),
         (Flags::FLAGGED, "\\Flagged"),
@@ -511,7 +543,7 @@ fn quote(name: &str) -> String {
 }
 
 /// Run a blocking store call from async code (see `sync::blocking`).
-fn blocking<T>(f: impl FnOnce() -> T) -> T {
+pub(crate) fn blocking<T>(f: impl FnOnce() -> T) -> T {
     tokio::task::block_in_place(f)
 }
 
