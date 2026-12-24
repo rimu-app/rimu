@@ -170,4 +170,20 @@ final class QuickReplyRecipientsTests: XCTestCase {
         XCTAssertEqual(arranged.size, CGSize(width: 500, height: 26 + 6 + 22))
         XCTAssertEqual(QuickReplyAddressInput.width(for: ""), 120)
     }
+
+    /// Pasting several addresses makes a chip of each; the last stays typed.
+    func testPastingSeveralAddressesKeepsThemAll() async throws {
+        let (_, quick) = try await openReply(QuickReplyFixtures.makeService())
+        let compose: ComposeModel = quick.compose
+        compose.typeAddress("Anna <anna@example.org>, nope; carl@example.com\ndora@example.com", in: .to)
+        XCTAssertEqual(
+            compose.chips(in: .to).map(\.label), ["sender1@example.com", "anna@example.org", "nope", "carl@example.com"])
+        XCTAssertEqual(compose.chips(in: .to).map(\.isValid), [true, true, false, true])
+        XCTAssertEqual(compose.typing(in: .to), "dora@example.com")
+
+        compose.setTyping("", in: .to)
+        compose.typeAddress("erin@example.com, frank@example.com,", in: .to)
+        XCTAssertEqual(compose.chips(in: .to).suffix(2).map(\.label), ["erin@example.com", "frank@example.com"])
+        XCTAssertEqual(compose.typing(in: .to), "")
+    }
 }

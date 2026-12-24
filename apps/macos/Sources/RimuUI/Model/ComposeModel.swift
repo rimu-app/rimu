@@ -601,6 +601,9 @@ public final class ComposeModel: Identifiable {
     /// Type into a field's address input: a comma or semicolon finishes the
     /// entry as `commitTyping` does (a selected suggestion or a valid
     /// address becomes a chip); after an invalid entry the separator is dropped.
+    /// Pasted text with several addresses makes a chip of each, one that is
+    /// not valid included (marked as such); what follows the last separator
+    /// stays typed.
     ///
     /// - Parameters:
     ///   - text: The input's new text.
@@ -610,9 +613,29 @@ public final class ComposeModel: Identifiable {
             setTyping(text, in: field)
             return
         }
+        let rest: String = String(text[separator.upperBound...])
+        let entries: [String] = RecipientTokens.committed(text)
+        if !rest.trimmingCharacters(in: RecipientTokens.separators.union(.whitespaces)).isEmpty,
+            (entries + [RecipientTokens.trailing(text)]).contains(where: { AddressList.address(in: $0) != nil })
+        {
+            store(addresses(field, committing: entries), in: field)
+            sendError = nil
+            setTyping(RecipientTokens.trailing(text), in: field)
+            return
+        }
         let before: String = String(text[..<separator.lowerBound])
         store(RecipientTokens.replacingTrailing(in: addresses(field), with: before), in: field)
         commitTyping(in: field)
+    }
+
+    /// A field's text with entries in place of the token being typed.
+    ///
+    /// - Parameters:
+    ///   - field: Which field.
+    ///   - entries: The finished entries to add.
+    /// - Returns: The new field text, with nothing being typed.
+    private func addresses(_ field: AddressField, committing entries: [String]) -> String {
+        entries.reduce(addresses(field)) { text, entry in RecipientTokens.accepting(entry, in: text) }
     }
 
     /// Remove the last chip of a field (Backspace in its empty input).

@@ -2341,7 +2341,7 @@ stays as it is); then To and Cc chips
 wrap onto further lines. "+" turns into an address input with the people
 suggestions under it (up to six, the first selected); Return, Tab or a comma
 make the selected suggestion or a valid typed address a chip (an invalid
-address stays typed); Tab then closes the input and moves the keyboard to the
+address stays typed), and pasting several addresses makes a chip of each; Tab then closes the input and moves the keyboard to the
 text, where Return is a new line. Backspace in the empty input removes the last chip,
 A click away closes the input (keeping a valid typed address); Esc closes the
 suggestions when they show, otherwise the whole quick reply. Without
