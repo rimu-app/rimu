@@ -21,9 +21,10 @@ use tantivy::Term;
 use crate::expand::{Expander, W_PREFIX};
 use crate::prefix::PrefixQuery;
 use crate::query::{Clause, Filters, ParsedQuery, TextField, TextTerm};
-use crate::schema::{tokens, Fields};
+use crate::schema::Fields;
 use crate::snippet::{Highlighter, PREFIX_MARK};
 use crate::typos::names_an_address;
+use crate::words::{chunks, Chunk};
 
 /// Fields and boosts for exact matches of a [`TextField`].
 ///
@@ -149,7 +150,8 @@ fn shows_in(field: TextField, scope: HighlightScope) -> bool {
 pub struct HighlightTerms {
     /// Number of query words recorded so far (the next word's index).
     words: usize,
-    /// Per targeted field: analyzed term → index of the query word it came from.
+    /// Per targeted field: analyzed term → index of the query word it came
+    /// from. A word of a script without spaces is one term here, whole.
     by_field: HashMap<TextField, HashMap<String, usize>>,
     /// Words being typed all of whose completions were searched, without
     /// listing each: targeted field, analyzed start, index of the query word.
@@ -289,21 +291,24 @@ const UNLISTED_COMPLETION: f32 = 0.1;
 /// Share of non-best matches added to a word's score.
 const WORD_TIE_BREAKER: f32 = 0.1;
 
-/// Build the query for a phrase: positional match on the fields that store
-/// positions (subject, body, attachment text), exact terms elsewhere.
+/// Build the query for terms that stand together: a quoted phrase, or a
+/// word of a script without spaces. They match by position on the fields
+/// that store positions (subject, body, attachment text); on the others all
+/// of them must occur.
 ///
-/// `toks` are the analyzed words of the phrase. Returns a boolean `Should`
-/// query over the targeted fields.
-fn phrase_query(f: &Fields, field: TextField, toks: &[String]) -> Box<dyn Query> {
+/// `terms` are the analyzed terms with their positions in the phrase, at
+/// least one. Returns a boolean `Should` query over the targeted fields.
+fn phrase_query(f: &Fields, field: TextField, terms: &[(usize, String)]) -> Box<dyn Query> {
     let mut should: Vec<(Occur, Box<dyn Query>)> = Vec::new();
     for (fld, boost) in exact_fields(f, field) {
         let positional = fld == f.subject || fld == f.body || fld == f.att_text;
-        let q: Box<dyn Query> = if positional {
-            Box::new(PhraseQuery::new(toks.iter().map(|t| Term::from_field_text(fld, t)).collect()))
+        let q: Box<dyn Query> = if positional && terms.len() > 1 {
+            let terms = terms.iter().map(|(at, t)| (*at, Term::from_field_text(fld, t))).collect();
+            Box::new(PhraseQuery::new_with_offset(terms))
         } else {
-            let all: Vec<(Occur, Box<dyn Query>)> = toks
+            let all: Vec<(Occur, Box<dyn Query>)> = terms
                 .iter()
-                .map(|t| {
+                .map(|(_, t)| {
                     let tq: Box<dyn Query> =
                         Box::new(TermQuery::new(Term::from_field_text(fld, t), IndexRecordOption::WithFreqs));
                     (Occur::Must, tq)
@@ -319,8 +324,10 @@ fn phrase_query(f: &Fields, field: TextField, toks: &[String]) -> Box<dyn Query>
 /// Build the query for one text term.
 ///
 /// `is_last` marks the last query word (prefix-matched); without an
-/// `expander`, words match exactly (used for exclusions). Highlight terms are
-/// recorded in `hl`. Returns `None` if the term has no indexable tokens.
+/// `expander`, words match exactly (used for exclusions). A word of a script
+/// without spaces is never expanded: it matches inside any longer text, so
+/// completions are found anyway. Highlight terms are recorded in `hl`.
+/// Returns `None` if the term has no indexable words.
 fn term_query(
     f: &Fields,
     term: &TextTerm,
@@ -328,61 +335,64 @@ fn term_query(
     expander: Option<&Expander<'_>>,
     hl: &mut HighlightTerms,
 ) -> Option<Box<dyn Query>> {
-    let toks = tokens(&term.text);
-    if toks.is_empty() {
+    let chunks = chunks(&term.text);
+    if chunks.is_empty() {
         return None;
     }
-    if term.phrase && toks.len() > 1 {
-        record_exact(hl, term.field, &toks);
-        hl.phrases.push((term.field, toks.clone()));
-        return Some(phrase_query(f, term.field, &toks));
-    }
-    let expander = match expander {
-        Some(e) if !term.phrase => e,
-        _ => {
-            record_exact(hl, term.field, &toks);
-            return Some(exact_words(f, term.field, &toks));
+    if term.phrase && chunks.len() > 1 {
+        for chunk in &chunks {
+            record_exact(hl, term.field, chunk);
         }
-    };
+        hl.phrases.push((term.field, chunks.iter().map(|chunk| chunk.text().to_string()).collect()));
+        let terms: Vec<(usize, String)> = chunks.iter().flat_map(Chunk::terms).collect();
+        return Some(phrase_query(f, term.field, &terms));
+    }
+    let expander = expander.filter(|_| !term.phrase);
     let typos = !names_an_address(&term.text);
-    let n = toks.len();
-    let must: Vec<(Occur, Box<dyn Query>)> = toks
+    let n = chunks.len();
+    let must: Vec<(Occur, Box<dyn Query>)> = chunks
         .iter()
         .enumerate()
-        .map(|(i, t)| (Occur::Must, token_query(f, term.field, t, is_last && i + 1 == n, typos, expander, hl)))
+        .map(|(i, chunk)| {
+            let query = match (chunk, expander) {
+                (Chunk::Word { term: word, .. }, Some(expander)) => {
+                    token_query(f, term.field, word, is_last && i + 1 == n, typos, expander, hl)
+                }
+                (Chunk::Word { term: word, .. }, None) => {
+                    record_exact(hl, term.field, chunk);
+                    exact_word(f, term.field, word)
+                }
+                (Chunk::Run { terms, .. }, _) => {
+                    record_exact(hl, term.field, chunk);
+                    phrase_query(f, term.field, terms)
+                }
+            };
+            (Occur::Must, query)
+        })
         .collect();
     Some(Box::new(BooleanQuery::new(must)))
 }
 
-/// Record words searched exactly as typed in `field` (a phrase, a quoted
-/// word), one query word per token.
-fn record_exact(hl: &mut HighlightTerms, field: TextField, toks: &[String]) {
-    for t in toks {
-        let word = hl.next_word();
-        hl.record(field, t.clone(), word);
-    }
+/// Record a chunk searched exactly as typed in `field` (part of a phrase, a
+/// quoted word, a word of a script without spaces) as one query word.
+fn record_exact(hl: &mut HighlightTerms, field: TextField, chunk: &Chunk) {
+    let word = hl.next_word();
+    hl.record(field, chunk.text().to_string(), word);
 }
 
-/// All `toks` must occur exactly in one of the field's fields.
+/// `word` must occur exactly in one of the field's fields.
 ///
-/// Returns a boolean query with one `Must` clause per token.
-fn exact_words(f: &Fields, field: TextField, toks: &[String]) -> Box<dyn Query> {
-    let must: Vec<(Occur, Box<dyn Query>)> = toks
-        .iter()
-        .map(|t| {
-            let should: Vec<(Occur, Box<dyn Query>)> = exact_fields(f, field)
-                .into_iter()
-                .map(|(fld, _)| {
-                    let tq: Box<dyn Query> =
-                        Box::new(TermQuery::new(Term::from_field_text(fld, t), IndexRecordOption::WithFreqs));
-                    (Occur::Should, tq)
-                })
-                .collect();
-            let q: Box<dyn Query> = Box::new(BooleanQuery::new(should));
-            (Occur::Must, q)
+/// Returns a boolean query with one `Should` clause per field.
+fn exact_word(f: &Fields, field: TextField, word: &str) -> Box<dyn Query> {
+    let should: Vec<(Occur, Box<dyn Query>)> = exact_fields(f, field)
+        .into_iter()
+        .map(|(fld, _)| {
+            let tq: Box<dyn Query> =
+                Box::new(TermQuery::new(Term::from_field_text(fld, word), IndexRecordOption::WithFreqs));
+            (Occur::Should, tq)
         })
         .collect();
-    Box::new(BooleanQuery::new(must))
+    Box::new(BooleanQuery::new(should))
 }
 
 /// Build the filter-only part (dates, attachments, accounts).

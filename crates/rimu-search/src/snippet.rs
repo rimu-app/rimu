@@ -6,12 +6,10 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use tantivy::tokenizer::{SimpleTokenizer, TokenStream, Tokenizer};
-use unicode_segmentation::UnicodeSegmentation;
-
 use crate::build::stem;
-use crate::schema::tokens;
+use crate::schema::folded;
 use crate::typos::typo_distance;
+use crate::words::{chunks, units, Chunk};
 
 /// A piece of snippet text; the UI renders highlighted pieces emphasised.
 ///
@@ -48,8 +46,41 @@ pub struct Highlighter {
     terms: Vec<HlTerm>,
     /// Concrete expanded terms (from the lexical query) → query word index.
     exact: HashMap<String, usize>,
-    /// Phrases (analyzed words) whose consecutive occurrence is one match.
+    /// Words of scripts without spaces, cut into the units text is cut into,
+    /// and the index of the query word: one match wherever they stand together.
+    runs: Vec<(Vec<String>, usize)>,
+    /// Phrases (analyzed words, cut into units) whose consecutive occurrence
+    /// is one match.
     phrases: Vec<Vec<String>>,
+}
+
+/// Cut an analyzed word into the units a text is cut into: the characters of
+/// one written without spaces, any other as it is.
+///
+/// Returns one entry for a word with edges.
+fn word_units(word: &str) -> Vec<String> {
+    if units(word).any(|unit| unit.unspaced) {
+        units(word).map(|unit| word[unit.range].to_string()).collect()
+    } else {
+        vec![word.to_string()]
+    }
+}
+
+/// One unit of a text being highlighted.
+struct TextUnit {
+    /// Where it is, in bytes.
+    range: Range<usize>,
+    /// Its analyzed form; empty when the index drops it.
+    folded: String,
+    /// The query word it matches on its own.
+    word: Option<usize>,
+}
+
+/// Whether the units of `text` from `at` on are `wanted`, one for one.
+///
+/// Returns false when the text ends before.
+fn stands_at(text: &[TextUnit], at: usize, wanted: &[String]) -> bool {
+    text.get(at..at + wanted.len()).is_some_and(|here| here.iter().map(|unit| &unit.folded).eq(wanted))
 }
 
 impl Highlighter {
@@ -58,33 +89,40 @@ impl Highlighter {
     ///
     /// Returns a highlighter over the analyzed words of `free_text`.
     pub fn new(free_text: &str, prefix_last: bool) -> Self {
-        let toks = tokens(free_text);
-        let n = toks.len();
-        let terms = toks
-            .into_iter()
-            .enumerate()
-            .map(|(i, token)| {
-                let mut prefixes = Vec::new();
-                let chars = token.chars().count();
-                if prefix_last && i + 1 == n && chars >= 2 {
-                    prefixes.push(token.clone());
+        let chunks = chunks(free_text);
+        let n = chunks.len();
+        let mut out = Self::default();
+        for (i, chunk) in chunks.into_iter().enumerate() {
+            let token = match chunk {
+                Chunk::Word { term, .. } => term,
+                Chunk::Run { text, .. } => {
+                    out.runs.push((word_units(&text), i));
+                    continue;
                 }
-                let s = stem(&token);
-                if s.chars().count() >= 4 && s != token {
-                    prefixes.push(s);
-                }
-                HlTerm { word: i, distance: typo_distance(&token) as usize, token, prefixes }
-            })
-            .collect();
-        Self { terms, exact: HashMap::new(), phrases: Vec::new() }
+            };
+            let mut prefixes = Vec::new();
+            if prefix_last && i + 1 == n && token.chars().count() >= 2 {
+                prefixes.push(token.clone());
+            }
+            let s = stem(&token);
+            if s.chars().count() >= 4 && s != token {
+                prefixes.push(s);
+            }
+            out.terms.push(HlTerm { word: i, distance: typo_distance(&token) as usize, token, prefixes });
+        }
+        out
     }
 
     /// Highlight exactly the given analyzed terms (the expansions the lexical
     /// query searched for), each mapped to the query word it came from.
     ///
-    /// Returns a highlighter that matches only those exact terms.
+    /// Returns a highlighter that matches only those exact terms; one of a
+    /// script without spaces also inside a longer text.
     pub fn from_terms(terms: HashMap<String, usize>) -> Self {
-        Self { terms: Vec::new(), exact: terms, phrases: Vec::new() }
+        let (runs, exact): (HashMap<String, usize>, HashMap<String, usize>) =
+            terms.into_iter().partition(|(term, _)| units(term).any(|unit| unit.unspaced));
+        let runs = runs.into_iter().map(|(term, word)| (word_units(&term), word)).collect();
+        Self { exact, runs, ..Self::default() }
     }
 
     /// Also match every word that starts with one of `prefixes` (analyzed
@@ -107,7 +145,9 @@ impl Highlighter {
     ///
     /// Returns the highlighter with the phrases added.
     pub fn with_phrases(mut self, phrases: Vec<Vec<String>>) -> Self {
-        self.phrases.extend(phrases.into_iter().filter(|p| p.len() > 1));
+        self.phrases.extend(
+            phrases.into_iter().filter(|p| p.len() > 1).map(|p| p.iter().flat_map(|word| word_units(word)).collect()),
+        );
         self
     }
 
@@ -140,20 +180,18 @@ impl Highlighter {
     ///
     /// Returns true when no query word or term was given.
     pub fn is_empty(&self) -> bool {
-        self.terms.is_empty() && self.exact.is_empty()
+        self.terms.is_empty() && self.exact.is_empty() && self.runs.is_empty()
     }
 
-    /// Match the text word `word` against the query.
+    /// Match one analyzed word of a text against the query words with edges.
     ///
     /// Returns the index of the matched query word, or `None`.
-    pub fn matches(&self, word: &str) -> Option<usize> {
-        let folded = tokens(word);
-        let w = folded.first()?;
+    fn matches(&self, w: &str) -> Option<usize> {
         if let Some(&idx) = self.exact.get(w) {
             return Some(idx);
         }
         let hit = self.terms.iter().find(|t| {
-            w == &t.token
+            w == t.token
                 || t.prefixes.iter().any(|p| w.starts_with(p.as_str()))
                 || (t.distance > 0
                     && w.chars().count().abs_diff(t.token.chars().count()) <= t.distance
@@ -162,55 +200,82 @@ impl Highlighter {
         hit.map(|t| t.word)
     }
 
+    /// Cut `text` the way the index cuts it (so `anna.lee@example.com` is
+    /// four words, as searched) and match every piece.
+    ///
+    /// Returns the pieces in order.
+    fn text_units(&self, text: &str) -> Vec<TextUnit> {
+        units(text)
+            .map(|unit| {
+                let written = &text[unit.range.clone()];
+                // A character of a script without spaces is its own term, and
+                // only matches as part of a run.
+                let (folded, word) = if unit.unspaced {
+                    (written.to_string(), None)
+                } else {
+                    let folded = folded(written).unwrap_or_default();
+                    let word = if folded.is_empty() { None } else { self.matches(&folded) };
+                    (folded, word)
+                };
+                TextUnit { range: unit.range, folded, word }
+            })
+            .collect()
+    }
+
+    /// Find the matches in `text`: words, words of scripts without spaces
+    /// wherever they stand, and with `phrases` whole phrases as one match.
+    /// Matches that overlap become one.
+    ///
+    /// Returns the byte range of each with the index of its query word, in
+    /// order.
+    fn hits(&self, text: &str, phrases: bool) -> Vec<(Range<usize>, usize)> {
+        if self.is_empty() {
+            return Vec::new();
+        }
+        let found = self.text_units(text);
+        // Per unit: the last unit of the longest match that starts there, and its query word.
+        let mut spans: Vec<Option<(usize, usize)>> =
+            found.iter().enumerate().map(|(i, unit)| unit.word.map(|word| (i, word))).collect();
+        let mut span = |wanted: &[String], word: Option<usize>| {
+            for (i, slot) in spans.iter_mut().enumerate() {
+                if stands_at(&found, i, wanted) {
+                    let (last, first_word) = slot.unwrap_or((i, word.unwrap_or(0)));
+                    *slot = Some((last.max(i + wanted.len() - 1), first_word));
+                }
+            }
+        };
+        for (run, word) in &self.runs {
+            span(run, Some(*word));
+        }
+        for phrase in self.phrases.iter().filter(|_| phrases) {
+            span(phrase, None);
+        }
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < found.len() {
+            let Some((mut last, word)) = spans[i] else {
+                i += 1;
+                continue;
+            };
+            // Only matches longer than one unit can reach into another.
+            let mut k = i + 1;
+            while k <= last {
+                last = last.max(spans[k].map_or(k, |(end, _)| end));
+                k += 1;
+            }
+            out.push((found[i].range.start..found[last].range.end, word));
+            i = last + 1;
+        }
+        out
+    }
+
     /// Find the matched words of `text`, cut into words the way the index
     /// cuts them (so `anna.lee@example.com` is four words, as searched).
     ///
     /// Returns the byte ranges of the matches, in order, never overlapping,
     /// each on character boundaries. Empty when nothing matches.
     pub fn ranges(&self, text: &str) -> Vec<Range<usize>> {
-        if self.is_empty() {
-            return Vec::new();
-        }
-        let mut analyzer = SimpleTokenizer::default();
-        let mut stream = analyzer.token_stream(text);
-        // Every word: its range, its analyzed form, whether it matches.
-        let mut words: Vec<(Range<usize>, String, bool)> = Vec::new();
-        while stream.advance() {
-            let token = stream.token();
-            let range = token.offset_from..token.offset_to;
-            let Some(word) = text.get(range.clone()) else { continue };
-            let folded = tokens(word).into_iter().next().unwrap_or_default();
-            words.push((range, folded, self.matches(word).is_some()));
-        }
-        // A phrase occurrence joins its words into one range.
-        let mut joined_to: Vec<Option<usize>> = vec![None; words.len()];
-        for phrase in &self.phrases {
-            let n = phrase.len();
-            let mut i = 0;
-            while i + n <= words.len() {
-                if words[i..i + n].iter().map(|w| &w.1).eq(phrase.iter()) {
-                    let end = joined_to[i].unwrap_or(i).max(i + n - 1);
-                    joined_to[i] = Some(end);
-                    i += n;
-                } else {
-                    i += 1;
-                }
-            }
-        }
-        let mut out: Vec<Range<usize>> = Vec::new();
-        let mut i = 0;
-        while i < words.len() {
-            if let Some(last) = joined_to[i] {
-                out.push(words[i].0.start..words[last].0.end);
-                i = last + 1;
-            } else {
-                if words[i].2 {
-                    out.push(words[i].0.clone());
-                }
-                i += 1;
-            }
-        }
-        out
+        self.hits(text, true).into_iter().map(|(range, _)| range).collect()
     }
 
     /// Cut the whole of `text` into matched and unmatched pieces, verbatim
@@ -241,10 +306,8 @@ impl Highlighter {
     /// Build an excerpt of about `width` characters around the densest cluster
     /// of matches in `text`. Returns `None` if nothing in `text` matches.
     pub fn snippet(&self, text: &str, width: usize) -> Option<Vec<Fragment>> {
-        let words: Vec<(usize, &str)> =
-            text.split_word_bound_indices().filter(|(_, w)| w.chars().any(char::is_alphanumeric)).collect();
         let hits: Vec<(usize, usize, usize)> =
-            words.iter().filter_map(|&(start, w)| self.matches(w).map(|ti| (start, start + w.len(), ti))).collect();
+            self.hits(text, false).into_iter().map(|(range, word)| (range.start, range.end, word)).collect();
         if hits.is_empty() {
             return None;
         }

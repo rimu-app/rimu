@@ -8,15 +8,20 @@ use rimu_model::{Address, IndexAttachment, IndexDoc};
 use tantivy::schema::{
     Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, FAST, INDEXED, STORED, STRING,
 };
-use tantivy::tokenizer::{AsciiFoldingFilter, LowerCaser, RemoveLongFilter, SimpleTokenizer, TextAnalyzer};
+use tantivy::tokenizer::{AsciiFoldingFilter, LowerCaser, RemoveLongFilter, TextAnalyzer};
 use tantivy::{Index, TantivyDocument};
+
+use crate::words::WordTokenizer;
 
 /// Name of the analyzer used by every text field.
 ///
-/// The name is the app's first one (it has been renamed twice since) and must stay: it is written into the
-/// schema of every index on disk, and an index whose stored schema differs
-/// from the current one is wiped and rebuilt (see `SearchIndex::open`).
-pub const ANALYZER: &str = "shide";
+/// It is the version of the way text is cut into terms: the name is written
+/// into the schema of every index on disk, and an index whose stored schema
+/// differs from the current one is wiped and rebuilt (see
+/// `SearchIndex::open`). Raise the number whenever [`analyzer`] gives other
+/// terms for the same text, and only then. The first version was called
+/// `shide`.
+pub const ANALYZER: &str = "words-2";
 
 /// Name of the `doc_id` field (also used by fast-field collectors).
 pub const DOC_ID_FIELD: &str = "doc_id";
@@ -103,12 +108,13 @@ pub fn build_schema() -> (Schema, Fields) {
     (b.build(), fields)
 }
 
-/// Build the analyzer: split on non-alphanumerics, drop tokens over 40 bytes,
-/// lower-case, fold Latin diacritics.
+/// Build the analyzer: cut into words, and scripts written without spaces
+/// into characters and pairs (see [`crate::words`]); drop tokens over 40
+/// bytes, lower-case, fold Latin diacritics and ё.
 ///
 /// Returns a fresh [`TextAnalyzer`].
 pub fn analyzer() -> TextAnalyzer {
-    TextAnalyzer::builder(SimpleTokenizer::default())
+    TextAnalyzer::builder(WordTokenizer::default())
         .filter(RemoveLongFilter::limit(40))
         .filter(LowerCaser)
         .filter(AsciiFoldingFilter)
@@ -118,6 +124,16 @@ pub fn analyzer() -> TextAnalyzer {
 /// Register the analyzer on `index` under [`ANALYZER`].
 pub fn register_analyzer(index: &Index) {
     index.tokenizers().register(ANALYZER, analyzer());
+}
+
+/// The index term for one word, or for one or two characters of a script
+/// written without spaces.
+///
+/// Input: text without a gap, as [`crate::words`] cuts it. Returns the folded
+/// term (the longest, where the index has several), or `None` when the index
+/// drops the word.
+pub(crate) fn folded(word: &str) -> Option<String> {
+    tokens(word).into_iter().max_by_key(String::len)
 }
 
 /// Tokenize `text` with the index analyzer.
@@ -205,12 +221,11 @@ pub fn to_tantivy(f: &Fields, doc: &IndexDoc) -> TantivyDocument {
 mod tests {
     use super::*;
 
-    /// The analyzer's name is stored in every index. Renaming it would make
-    /// every existing index look outdated and be rebuilt from nothing, as
-    /// the rename from Shide to Kitte briefly did.
+    /// The analyzer's name is stored with every text field of an index: it
+    /// changes, and every index is rebuilt, exactly when it is raised here.
     #[test]
-    fn the_stored_analyzer_name_is_unchanged() {
-        assert_eq!(ANALYZER, "shide");
+    fn every_text_field_stores_the_analyzer_s_version() {
+        assert_eq!(ANALYZER, "words-2");
         let (schema, _) = build_schema();
         let names: Vec<String> = schema
             .fields()
@@ -218,12 +233,13 @@ mod tests {
                 tantivy::schema::FieldType::Str(options) => {
                     options.get_indexing_options().map(|indexing| indexing.tokenizer().to_string())
                 }
+                // `FieldType` is Tantivy's; only text fields have an analyzer.
                 _ => None,
             })
             .filter(|name| name != "raw")
             .collect();
         assert!(!names.is_empty());
-        assert!(names.iter().all(|name| name == "shide"), "{names:?}");
+        assert!(names.iter().all(|name| name == ANALYZER), "{names:?}");
     }
 
     /// The analyzer lower-cases, folds diacritics and splits on punctuation.

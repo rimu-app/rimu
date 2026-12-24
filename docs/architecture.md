@@ -92,14 +92,13 @@ The app was called Shide until 2026-12-03 and Kitte until 2026-12-04.
 `rimu_core::legacy` renames a default data directory still under a former
 name (the newer one when both exist) before anything opens it (the app and
 the CLI both go through it), and the store renames `kitte.db` or `shide.db`
-to `rimu.db` with its write-ahead log. Two stored spellings keep the first
-name on purpose and for good: the search analyzer's name (`shide`, part of
-every index's stored schema; a different name would make each index rebuild
-from nothing) and synthetic message ids (`shide-<hash>@synthetic`, generated
-unchanged so stored mail keeps its ids). Two more are read in every former
-spelling and written in the new one: draft `Message-ID`s (`kitte-draft-`,
-`shide-draft-`) and the quoted-original markers (`<!--kitte-quoted-->`,
-`<!--shide-quoted-->` and their `-original-` counterparts). A later rename
+to `rimu.db` with its write-ahead log. One stored spelling keeps the first
+name on purpose and for good: synthetic message ids
+(`shide-<hash>@synthetic`, generated unchanged so stored mail keeps its
+ids). Two more are read in every former spelling and written in the new one:
+draft `Message-ID`s (`kitte-draft-`, `shide-draft-`) and the quoted-original
+markers (`<!--kitte-quoted-->`, `<!--shide-quoted-->` and their `-original-`
+counterparts). A later rename
 adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
 `quoted.rs`, the CLI's `secrets.rs`, and on the Mac to
 `LegacyMigration.formerNames`, `ThemeFile.legacyVersionKeys` and
@@ -449,6 +448,21 @@ a mistake in the triggers; it is not part of a sync.
   an error that is not damage (the lock held by another process, no
   permission, a full disk): that one is returned. Damage inside a file whose
   end is intact is not looked for, since that means reading the whole index.
+- The name of the text analyzer (`ANALYZER` in `rimu-search/src/schema.rs`,
+  now `words-2`) is the version of the way text is cut into terms. It is
+  part of the stored schema, so raising it makes every existing index be
+  built again as above, during the next syncs. Raise it whenever the
+  analyzer gives other terms for the same text.
+- Words (`rimu-search/src/words.rs`): text is cut at everything that is
+  neither a letter nor a digit, lower-cased, Latin diacritics folded and ё
+  written as е. Chinese, Japanese, Korean, Thai, Lao, Khmer and Burmese have
+  no spaces around every word, so their characters are indexed one by one
+  and in overlapping pairs, and a word of the query is a phrase of its pairs
+  (請求書 is 請求, 求書), a single character itself. Such a word is found
+  inside any longer text and takes no typos or completions. Where a field
+  has no word positions (people, attachment names) all pairs must occur.
+  Index, query and highlighting cut text with the same code. A line break
+  inside a word separates it.
 - Mutable state (folder, labels, read, starred) is not in the index.
   `in:`, `is:unread` and similar filters are resolved by the store into a
   bitset of message ids, kept in memory per mailbox and updated on change
@@ -549,7 +563,7 @@ a mistake in the triggers; it is not part of a sync.
   words in attachment names; recipients nowhere). `Highlighter` matches
   text against those exact terms, cutting words as the index analyzer does,
   so a match is always a whole word as written ("invoice" lights up
-  "Invoices"). A search returns the lists per place (`SearchHighlight`);
+  "Invoices"), or the searched word inside a text without spaces. A search returns the lists per place (`SearchHighlight`);
   `mark_text` cuts app-drawn text (subject, sender, preview, file name) into
   matched and unmatched pieces, and `Core::render_message_marked` wraps the
   matches of a body in `<mark class="rimu-match">` (`rimu-render`'s

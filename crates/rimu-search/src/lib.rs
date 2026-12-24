@@ -14,6 +14,7 @@
 //! - [`search`]: retrieval, allow-list filtering, fusion and hits.
 //! - [`snippet`]: highlighted excerpts.
 //! - [`typos`]: which words are searched with typo tolerance.
+//! - `words`: how text is cut into words, in every script.
 
 pub mod build;
 pub mod correct;
@@ -29,6 +30,7 @@ pub mod search;
 pub mod semantic;
 pub mod snippet;
 pub mod typos;
+mod words;
 
 pub use build::{HighlightScope, HighlightTerms};
 pub use correct::Correction;

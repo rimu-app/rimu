@@ -1383,6 +1383,36 @@ Content-Type: text/html; charset=utf-8\r\n\r\n\
     assert!(by_sender.highlight.body.is_empty() && by_sender.highlight.subject.is_empty());
 }
 
+/// Russian ё and words of scripts without spaces are found and marked in
+/// subjects and bodies as the index reads them.
+#[test]
+fn search_reads_yo_as_ye_and_finds_words_inside_a_sentence() {
+    let (_dir, core, inbox, ..) = fixture();
+    let mail = |id: &str, subject: &str, body: &str| {
+        format!(
+            "Message-ID: <{id}>\r\nFrom: a@example.com\r\nSubject: {subject}\r\n\
+             Content-Type: text/html; charset=utf-8\r\n\r\n<p>{body}</p>\r\n"
+        )
+    };
+    let russian = mail("yo@x", "Ещё раз", "Отчёт готов, <b>ещё</b> вопрос.");
+    let japanese = mail("jp@x", "ご請求書の件", "先月の請求書を送付いたします。");
+    let russian = core.ingest(&at(inbox, 60, Flags::default()), russian.as_bytes()).unwrap();
+    let japanese = core.ingest(&at(inbox, 61, Flags::default()), japanese.as_bytes()).unwrap();
+    while core.index_pending(10).unwrap() > 0 {}
+
+    for (query, mail, marked, subject) in [
+        ("еще", russian, "<b><mark class=\"rimu-match\">ещё</mark></b>", "Ещё"),
+        ("請求書", japanese, "先月の<mark class=\"rimu-match\">請求書</mark>を", "請求書"),
+    ] {
+        let page = core.search(query, 10, 0).unwrap();
+        assert_eq!(page.rows.iter().map(|row| row.summary.doc_id).collect::<Vec<_>>(), [mail.doc_id], "{query}");
+        let body = core.render_message_marked(mail.doc_id, false, &page.highlight.body).unwrap().document;
+        assert!(body.contains(marked), "{body}");
+        let pieces = rimu_core::mark_text(&page.rows[0].summary.subject, &page.highlight.subject);
+        assert_eq!(pieces.iter().filter(|f| f.hl).map(|f| f.text.as_str()).collect::<Vec<_>>(), [subject]);
+    }
+}
+
 /// An HTML message with the given subject whose body answers above an
 /// Outlook-style quoted message.
 fn chain_mail(id: &str, subject: &str) -> Vec<u8> {
