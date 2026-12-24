@@ -48,7 +48,7 @@ struct AppearancePane: View {
             // Figma: the four rows are 4 apart.
             SettingsRows {
                 SettingsRow(
-                    title: "Show snippets in the list", caption: "Two lines of preview under each subject",
+                    title: "Show snippets in the list", caption: "One line of preview under each subject",
                     isOn: $appearance.showsSnippets)
                 SettingsRow(title: "Group by day", caption: "Today, Yesterday, then dates", isOn: $appearance.groupsByDay)
                 SettingsRow(
