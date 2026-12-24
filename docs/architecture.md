@@ -232,14 +232,14 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   its window or box closes (`isEmptiedAnswer`); a new message is kept.
   Saved drafts are mirrored to the server's Drafts mailbox at each sync
   (`rimu-sync/src/drafts.rs`): a changed draft (`dirty`) is appended under
-  its stable Message-ID and older copies are removed; a sent, discarded or
-  deleted draft leaves a `draft_tombstone` and its copy is removed. A
+  its stable Message-ID and its older copies are removed; a sent, discarded
+  or deleted draft leaves a `draft_tombstone` and its copies are removed. A
   delivery pass removes those copies too (`remove_deleted_drafts`, no
   uploads), in the IMAP session of its actions or one opened for it, so a
   sent draft leaves the server when its message goes; a failure there is
   logged and the next round does it. When the server expunged the copies
   (UIDPLUS), the copies stored here from that mailbox are forgotten at once
-  (`forget_draft_copies`). The
+  (`draft_copies_deleted`). The
   Drafts mailbox is the one the pass's LIST gives that role, never a stored
   one the listing lacks. Each step's refusal by the server (SELECT, APPEND
   before or after the message went, the search for copies, STORE, UID
@@ -260,6 +260,34 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   attachment file deleted by a newer save before it is read skips the draft
   for this pass (it is marked for upload again anyway), and the editor
   reads the newer version instead.
+- `draft_copy` (migration 0052, `draft_copies.rs`): the server copies that
+  are a local draft's own, by hash and, while they exist, by mailbox,
+  UIDVALIDITY and UID: the copy it was opened from and every upload (the
+  hash is stored before the APPEND, the UID after it, from `APPENDUID` or a
+  search). Other mail clients save their version of a draft under the same
+  Message-ID, so that id alone says nothing: only own copies are hidden from
+  lists behind the local draft (never one in Sent or the Inbox,
+  `shown_as_local_draft`), replaced by an upload and removed with the draft.
+  What another client did to a draft:
+  - changed here and there: the upload finds a version that is not the
+    draft's own, gives the local draft a new Message-ID (`separate_draft`)
+    and leaves that version alone; both are listed;
+  - changed only there: the local draft is dropped and the newer version is
+    listed, and opened, in its place;
+  - sent there (its Message-ID is in Sent): the sent message shows; the
+    local draft is dropped, or kept under a new Message-ID when it was
+    saved or uploaded after the message's date;
+  - deleted there, or saved under a new Message-ID: the local draft is
+    dropped unless it was changed here, in which case it is uploaded again.
+  Drafts are dropped only when unchanged since their upload, right after the
+  Drafts mailbox was synced (`settle_drafts`, `SyncReport::drafts_settled`),
+  and for a missing copy only once the server confirms that it is gone. A
+  dropped draft may be open in a window: its id stays in `draft_dropped`,
+  and saving under it creates the draft again with a Message-ID of its own.
+  Sending or discarding it ends that. A draft from before migration 0052 has
+  no copies known: the next sync compares the server's version with it
+  (`recognise_draft_copies`), takes one that says the same for its own, and
+  otherwise keeps both.
 - `address`: people seen in mail, with how often the user wrote to them and
   heard from them and when last. Recipient suggestions rank by those counts
   (sent weighs four times received), halved every 180 days of silence.

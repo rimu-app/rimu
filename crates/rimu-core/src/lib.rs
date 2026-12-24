@@ -9,6 +9,7 @@ mod actions;
 mod attachment_mention;
 mod blocked_senders;
 mod compose;
+mod draft_versions;
 mod encrypted_mail;
 mod error;
 mod file_messages;

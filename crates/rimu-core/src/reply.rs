@@ -1,9 +1,7 @@
 //! Starting a reply or a forward: who it goes to, its subject and the
 //! original, carried along whole, apart from the text the user writes.
 
-use rimu_mime::{
-    attachment_data, display_body, inline_part, no_extract, parse_message, parse_message_uncapped, OutgoingAttachment,
-};
+use rimu_mime::{attachment_data, display_body, inline_part, no_extract, parse_message, OutgoingAttachment};
 use rimu_model::{Address, DocId};
 
 use crate::compose::Draft;
@@ -73,7 +71,8 @@ impl Core {
     /// text as the Markdown body, its regular attachments, and the message
     /// it answers when that one is stored. The local draft takes the server
     /// copy's place: lists show it instead, and saving it replaces the copy
-    /// on the server. Returns the draft's id, or `None` when the message is
+    /// on the server. A version another client wrote of a draft that is also
+    /// here becomes a draft of its own. Returns the draft's id, or `None` when the message is
     /// not in a Drafts mailbox (a message opened from a file never is).
     pub fn edit_draft_message(&self, doc_id: DocId) -> Result<Option<rimu_store::DraftId>> {
         if crate::file_messages::is_file_id(doc_id) {
@@ -89,36 +88,9 @@ impl Core {
         }
         let account = self.store().message_account(doc_id)?;
         let raw = self.store().raw_message(doc_id)?;
-        let parsed = parse_message_uncapped(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
-        let emails = |list: &[Address]| list.iter().filter_map(|address| address.email.clone()).collect::<Vec<_>>();
-        let regular = parsed.attachments.iter().filter(|attachment| !attachment.inline).count();
-        let attachments = (0..regular)
-            .filter_map(|index| attachment_data(&raw, index))
-            .map(|file| rimu_store::DraftAttachment {
-                filename: file.filename,
-                mime: file.mime,
-                inline_cid: None,
-                reduce_file_size: false,
-                data: file.data,
-            })
-            .collect();
-        let mine = self.own_addresses(account)?;
-        let from = addressed_to(&mine, parsed.from.iter());
-        let content = rimu_store::DraftContent {
-            account,
-            from,
-            to: emails(&parsed.to),
-            cc: emails(&parsed.cc),
-            bcc: emails(&parsed.bcc),
-            subject: parsed.subject.clone(),
-            markdown: parsed.body_text.replace("\r\n", "\n"),
-            in_reply_to: None,
-            quoted: None,
-            attachments,
-            adds_signature: None,
-        };
-        let answers = parsed.in_reply_to.first().or(parsed.references.last()).map(String::as_str);
-        Ok(Some(self.store().adopt_draft(doc_id, &content, answers, crate::actions::unix_now())?))
+        let draft = self.message_as_draft(account, &raw)?;
+        let (content, answers) = (draft.content, draft.answers);
+        Ok(Some(self.store().adopt_draft(doc_id, &content, answers.as_deref(), crate::actions::unix_now())?))
     }
 
     /// Every address an account can send from, as it is stored.

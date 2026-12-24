@@ -1,9 +1,9 @@
 //! A tiny scripted IMAP server for tests.
 //!
 //! It understands exactly the commands the sync engine sends: LOGIN, LIST,
-//! EXAMINE, SELECT, CAPABILITY, UID SEARCH ALL, UID FETCH, UID STORE,
+//! EXAMINE, SELECT, CAPABILITY, UID SEARCH (see [`matches_search`]), UID FETCH, UID STORE,
 //! CREATE, RENAME, DELETE, UID MOVE, UID COPY (FETCH items: UID, FLAGS, RFC822.SIZE, ENVELOPE
-//! with only its Message-ID, X-GM-MSGID, BODY.PEEK[]), Gmail's UID STORE -X-GM-LABELS, UID SEARCH HEADER, UID EXPUNGE, STATUS, APPEND, IDLE, NOOP and LOGOUT. Mailbox contents live in a
+//! with only its Message-ID, X-GM-MSGID, BODY.PEEK[]), Gmail's UID STORE -X-GM-LABELS, UID EXPUNGE, STATUS, APPEND, IDLE, NOOP and LOGOUT. Mailbox contents live in a
 //! shared [`Mailboxes`] map that tests change between sync passes; switches
 //! on a mailbox make the server refuse a command or drop the connection, and
 //! pauses hold an answer back while a test acts.
@@ -35,6 +35,9 @@ pub struct FakeMailbox {
     pub uidvalidity: u32,
     /// HIGHESTMODSEQ value, for servers with CONDSTORE; tests bump it by hand.
     pub highestmodseq: Option<u64>,
+    /// Lowest UID an appended message gets; APPEND moves it on, so that the
+    /// UID of a deleted message is not given again.
+    pub next_uid: u32,
     /// Messages by UID.
     pub messages: BTreeMap<u32, FakeMessage>,
     /// When set, the connection drops once this many body downloads have
@@ -71,6 +74,12 @@ pub struct FakeMailbox {
     pub drop_during_body_fetch: bool,
     /// When set, SELECT of this mailbox is answered NO.
     pub refuse_select: bool,
+    /// When set on any mailbox, the server has no UIDPLUS: it does not name
+    /// the capability, refuses `UID EXPUNGE` and gives no `APPENDUID`.
+    pub no_uidplus: bool,
+    /// When set, APPEND into this mailbox stores the message with a header
+    /// of the server's own in front, as Exchange does.
+    pub rewrites_appended: bool,
     /// When set, EXAMINE of this mailbox is given this tagged answer, such
     /// as `NO [NOPERM] no access`, and no mailbox is selected.
     pub refuse_examine: Option<&'static str>,
@@ -132,6 +141,34 @@ pub async fn start(mailboxes: Mailboxes, password: &'static str) -> SocketAddr {
         }
     });
     addr
+}
+
+/// Whether a message matches the criteria of a `UID SEARCH`.
+///
+/// Inputs: the criteria (`ALL`, `UNDELETED`, `UID <set>` and
+/// `HEADER Message-ID "<id>"`, all of which must hold), the message's UID
+/// and the message. Returns true when it matches; panics on any other
+/// criterion.
+fn matches_search(criteria: &str, uid: u32, message: &FakeMessage) -> bool {
+    let mut words = criteria.split_whitespace();
+    while let Some(word) = words.next() {
+        let holds = match word.to_ascii_uppercase().as_str() {
+            "ALL" => true,
+            "UNDELETED" => !message.flags.contains("\\Deleted"),
+            "UID" => in_set(words.next().unwrap(), uid),
+            "HEADER" => {
+                assert!(words.next().unwrap().eq_ignore_ascii_case("Message-ID"));
+                let wanted = words.next().unwrap().trim_matches('"').to_ascii_lowercase();
+                let raw = String::from_utf8_lossy(&message.raw).to_ascii_lowercase();
+                raw.contains(&format!("message-id: {wanted}"))
+            }
+            other => panic!("the fake server does not search by {other}"),
+        };
+        if !holds {
+            return false;
+        }
+    }
+    true
 }
 
 /// Serve one connection until LOGOUT or disconnect.
@@ -217,9 +254,18 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             match state.get_mut(&name) {
                 Some(_) if refusal == Some(AppendRefusal::AfterBody) => "NO [OVERQUOTA] mailbox is full".to_string(),
                 Some(mailbox) => {
-                    let uid = mailbox.messages.keys().next_back().map_or(1, |last| last + 1);
+                    let uid = mailbox.messages.keys().next_back().map_or(1, |last| last + 1).max(mailbox.next_uid);
+                    mailbox.next_uid = uid + 1;
+                    if mailbox.rewrites_appended {
+                        raw.splice(0..0, *b"X-Server: 1\r\n");
+                    }
+                    let uidvalidity = mailbox.uidvalidity;
                     mailbox.messages.insert(uid, FakeMessage { flags, raw, gmail_id: None });
-                    "OK APPEND done".to_string()
+                    if state.values().any(|m| m.no_uidplus) {
+                        "OK APPEND done".to_string()
+                    } else {
+                        format!("OK [APPENDUID {uidvalidity} {uid}] APPEND done")
+                    }
                 }
                 None => "NO [TRYCREATE] no such mailbox".to_string(),
             }
@@ -227,7 +273,8 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let gmail =
                 mailboxes.lock().unwrap().values().any(|m| m.messages.values().any(|msg| msg.gmail_id.is_some()));
             let extra = if gmail { " X-GM-EXT-1" } else { "" };
-            out.extend(format!("* CAPABILITY IMAP4rev1 IDLE MOVE UIDPLUS{extra}\r\n").as_bytes());
+            let uidplus = if mailboxes.lock().unwrap().values().any(|m| m.no_uidplus) { "" } else { " UIDPLUS" };
+            out.extend(format!("* CAPABILITY IMAP4rev1 IDLE MOVE{uidplus}{extra}\r\n").as_bytes());
             "OK CAPABILITY done".to_string()
         } else if upper.starts_with("UID STORE ") && upper.contains(" -X-GM-LABELS ") {
             // UID STORE <uid> -X-GM-LABELS ("Label"): Gmail only; the message
@@ -428,20 +475,19 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             && mailboxes.lock().unwrap().get(selected.as_deref().unwrap_or("")).is_some_and(|m| m.refuse_search)
         {
             "NO [UNAVAILABLE] search failed".to_string()
-        } else if upper.starts_with("UID SEARCH HEADER MESSAGE-ID ") {
-            let wanted = rest[29..].trim().trim_matches('"').to_ascii_lowercase();
+        } else if upper.starts_with("UID SEARCH ") {
             let state = mailboxes.lock().unwrap();
             let uids: Vec<String> = state[selected.as_ref().unwrap()]
                 .messages
                 .iter()
-                .filter(|(_, m)| {
-                    String::from_utf8_lossy(&m.raw).to_ascii_lowercase().contains(&format!("message-id: {wanted}"))
-                })
+                .filter(|(uid, message)| matches_search(&rest[11..], **uid, message))
                 .map(|(uid, _)| uid.to_string())
                 .collect();
             out.extend(format!("* SEARCH {}\r\n", uids.join(" ")).trim_end().as_bytes());
             out.extend(b"\r\n");
             "OK SEARCH done".to_string()
+        } else if upper.starts_with("UID EXPUNGE ") && mailboxes.lock().unwrap().values().any(|m| m.no_uidplus) {
+            "BAD unknown command".to_string()
         } else if upper.starts_with("UID EXPUNGE ") {
             let set = rest[12..].trim().to_string();
             let mut state = mailboxes.lock().unwrap();
@@ -458,12 +504,6 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 }
                 None => "NO no such mailbox".to_string(),
             }
-        } else if upper == "UID SEARCH ALL" {
-            let state = mailboxes.lock().unwrap();
-            let uids: Vec<String> = state[selected.as_ref().unwrap()].messages.keys().map(u32::to_string).collect();
-            out.extend(format!("* SEARCH {}\r\n", uids.join(" ")).trim_end().as_bytes());
-            out.extend(b"\r\n");
-            "OK SEARCH done".to_string()
         } else if upper.starts_with("UID FETCH ") {
             let (set, items) = rest[10..].split_once(' ').unwrap();
             let (status, cut_short, pause) = {

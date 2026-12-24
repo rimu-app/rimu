@@ -3,6 +3,7 @@
 use rusqlite::{params, OptionalExtension};
 
 use crate::db::Store;
+use crate::draft_copies::shown_as_local_draft;
 use crate::error::Result;
 use crate::outgoing_threads::OUTBOX_THREAD;
 use crate::query::{hidden_from_threads, in_mailboxes_with, leftover_own_draft, summary_from_row, SUMMARY_COLUMNS};
@@ -206,8 +207,7 @@ pub(crate) fn window_sql(listing: &Listing, filter: ConversationFilter, keep: &[
              JOIN message m ON m.id = mm.message_id
              WHERE ({condition})
                -- The server copies of drafts edited here are shown as local drafts instead.
-               AND m.message_id NOT IN (SELECT message_id FROM draft WHERE message_id IS NOT NULL)
-               AND m.message_id NOT IN (SELECT message_id FROM draft_tombstone)
+               AND NOT {local_draft}
                -- Nor is the All Mail copy a sent draft leaves behind for a while.
                AND NOT {leftover}),
          agg AS (
@@ -249,6 +249,7 @@ pub(crate) fn window_sql(listing: &Listing, filter: ConversationFilter, keep: &[
          LIMIT ?1 OFFSET ?2",
         seen = Flags::SEEN.0,
         flagged = Flags::FLAGGED.0,
+        local_draft = shown_as_local_draft("m", "b"),
         leftover = leftover_own_draft("m"),
     )
 }

@@ -57,6 +57,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0049_relist_encrypted_in_system_search.sql"),
     include_str!("../migrations/0050_message_header_id_index.sql"),
     include_str!("../migrations/0051_garbled_text.sql"),
+    include_str!("../migrations/0052_draft_copies.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -519,7 +520,7 @@ mod tests {
             assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
             assert_eq!(snapshot(&conn), before, "every row as it was");
             let mut after = schema(&conn);
-            let added = ["mailbox_id_issued", "account_id_issued", "message_by_header_id"];
+            let added = ["mailbox_id_issued", "account_id_issued", "message_by_header_id", "draft_copy_by_draft"];
             after.retain(|(name, _)| !added.contains(&name.as_str()));
             assert_eq!(after, triggers_before, "every trigger and index as it was");
             let floor: i64 = conn.query_row("SELECT id FROM mailbox_id_floor", [], |row| row.get(0)).unwrap();

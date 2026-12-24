@@ -273,11 +273,13 @@ struct PushSignals {
 ///
 /// Inputs: the account, the sync's report and what its rules did (see
 /// [`rules::rule_runs_for`]). Returns [`CoreEvent::MailChanged`] when mail
-/// was stored, linked, changed or removed, or when a rule changed a message
+/// was stored, linked, changed or removed, when another client's work on a
+/// draft changed the local drafts, or when a rule changed a message
 /// (lists must be read again either way), then [`CoreEvent::RulesRan`] when
 /// a rule matched; nothing for a sync that found and did nothing.
 fn synced_events(account_id: i64, report: &rimu_sync::SyncReport, rules: Vec<RuleRun>) -> Vec<CoreEvent> {
-    let changed = report.downloaded + report.linked + report.flag_changes + report.removed_copies;
+    let changed =
+        report.downloaded + report.linked + report.flag_changes + report.removed_copies + report.drafts_settled;
     let mut events = Vec::new();
     if changed > 0 || report.rules.applied() > 0 {
         events.push(CoreEvent::MailChanged { account_id, new_messages: report.new_messages as u32 });

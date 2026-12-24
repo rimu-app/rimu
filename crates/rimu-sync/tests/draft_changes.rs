@@ -1,0 +1,540 @@
+//! Drafts that change here and in another mail client, against the scripted
+//! fake IMAP server.
+
+mod fake_imap;
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use fake_imap::{FakeMailbox, FakeMessage, Mailboxes};
+use rimu_core::Core;
+use rimu_store::{AccountId, DraftContent, DraftId, Scope};
+use rimu_sync::{login, sync_account, SyncReport};
+use tokio::net::TcpStream;
+
+/// Password the fake server accepts.
+const PASSWORD: &str = "test-password";
+
+/// A server with the mailboxes a draft can turn up in, a core, and one
+/// account synced between them.
+struct Setup {
+    /// The server's mailboxes.
+    state: Mailboxes,
+    /// Its address.
+    addr: SocketAddr,
+    /// The core's data directory, kept while the test runs.
+    _dir: tempfile::TempDir,
+    /// The core.
+    core: Core,
+    /// The account.
+    account: AccountId,
+}
+
+impl Setup {
+    /// Start the server and sync the empty account once.
+    ///
+    /// Returns the setup.
+    async fn new() -> Self {
+        let mailbox =
+            |attributes: &str| FakeMailbox { attributes: attributes.into(), uidvalidity: 1, ..Default::default() };
+        let state: Mailboxes = Arc::new(Mutex::new(BTreeMap::from([
+            ("INBOX".to_string(), mailbox("")),
+            ("Sent".to_string(), mailbox("\\Sent")),
+            ("Drafts".to_string(), mailbox("\\Drafts")),
+            ("Trash".to_string(), mailbox("\\Trash")),
+        ])));
+        let addr = fake_imap::start(state.clone(), PASSWORD).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path()).unwrap();
+        let account = core.store().add_account("me@example.com", "Me").unwrap();
+        let setup = Setup { state, addr, _dir: dir, core, account };
+        setup.sync().await;
+        setup
+    }
+
+    /// Run one sync pass. Returns its report.
+    async fn sync(&self) -> SyncReport {
+        let stream = TcpStream::connect(self.addr).await.unwrap();
+        let mut session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+        let report = sync_account(&self.core, self.account, &mut session).await.unwrap();
+        session.logout().await.unwrap();
+        report
+    }
+
+    /// Change a mailbox on the server.
+    fn change(&self, mailbox: &str, change: impl FnOnce(&mut FakeMailbox)) {
+        change(self.state.lock().unwrap().get_mut(mailbox).unwrap());
+    }
+
+    /// Another client files a message.
+    ///
+    /// Inputs: the mailbox, the message's id, its text and its date (a day
+    /// of November 2026). Returns its UID.
+    fn file(&self, mailbox: &str, id: &str, text: &str, date: &str) -> u32 {
+        let flags = if mailbox == "Drafts" { "\\Draft \\Seen" } else { "\\Seen" };
+        let raw = format!(
+            "Message-ID: <{id}>\r\nFrom: me@example.com\r\nTo: anna@example.com\r\nSubject: Plan\r\n\
+             Date: {date} +0000\r\n\r\n{text}\r\n"
+        );
+        let mut uid = 0;
+        self.change(mailbox, |mailbox| {
+            uid = mailbox.messages.keys().next_back().map_or(1, |last| last + 1).max(mailbox.next_uid);
+            mailbox.next_uid = uid + 1;
+            mailbox.messages.insert(uid, FakeMessage { flags: flags.into(), raw: raw.into_bytes(), gmail_id: None });
+        });
+        uid
+    }
+
+    /// Another client saves a draft, a minute after the last one there; as
+    /// [`Setup::file`] into Drafts.
+    fn other_client_saves(&self, id: &str, text: &str) -> u32 {
+        let minute = self.state.lock().unwrap()["Drafts"].next_uid % 60;
+        self.file("Drafts", id, text, &format!("Mon, 16 Nov 2026 10:{minute:02}:00"))
+    }
+
+    /// Another client deletes every message now in Drafts.
+    fn other_client_clears_drafts(&self) {
+        self.change("Drafts", |drafts| drafts.messages.clear());
+    }
+
+    /// Which of the given texts the messages of a server mailbox hold, one
+    /// entry per message, sorted.
+    fn on_server(&self, mailbox: &str, texts: &[&str]) -> Vec<String> {
+        let state = self.state.lock().unwrap();
+        let mut held: Vec<String> = state[mailbox]
+            .messages
+            .values()
+            .map(|message| {
+                let raw = String::from_utf8_lossy(&message.raw).into_owned();
+                texts.iter().find(|text| raw.contains(**text)).map_or(raw.clone(), |text| text.to_string())
+            })
+            .collect();
+        held.sort();
+        held
+    }
+
+    /// The previews of the conversations a mailbox lists, sorted.
+    fn listed(&self, mailbox: &str) -> Vec<String> {
+        let mailbox = self.mailbox(mailbox);
+        let mut previews: Vec<String> = self
+            .core
+            .store()
+            .list_conversations(Scope::Mailbox(mailbox), 0, 50)
+            .unwrap()
+            .into_iter()
+            .map(|conversation| conversation.newest.preview.trim().to_string())
+            .collect();
+        previews.sort();
+        previews
+    }
+
+    /// The stored id of a mailbox.
+    fn mailbox(&self, name: &str) -> rimu_store::MailboxId {
+        self.core.store().mailboxes(self.account).unwrap().into_iter().find(|m| m.name == name).unwrap().id
+    }
+
+    /// Open the draft listed first in the Drafts mailbox, as the app does.
+    ///
+    /// Returns the local draft it became.
+    fn open_listed(&self) -> DraftId {
+        let listed = self.core.store().list_conversations(Scope::Mailbox(self.mailbox("Drafts")), 0, 1).unwrap();
+        self.core.edit_draft_message(listed[0].newest.doc_id).unwrap().unwrap()
+    }
+
+    /// Save a draft, as an editor does. Inputs as [`Core::save_draft`].
+    fn save(&self, id: Option<DraftId>, text: &str) -> DraftId {
+        self.core.save_draft(id, &self.content(text), now()).unwrap()
+    }
+
+    /// The content of a draft with a text.
+    fn content(&self, text: &str) -> DraftContent {
+        DraftContent {
+            account: self.account,
+            from: None,
+            to: vec!["anna@example.com".into()],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "Plan".into(),
+            markdown: text.into(),
+            in_reply_to: None,
+            quoted: None,
+            attachments: Vec::new(),
+            adds_signature: None,
+        }
+    }
+
+    /// The texts of the local drafts, sorted.
+    fn local(&self) -> Vec<String> {
+        let mut texts: Vec<String> =
+            self.core.store().drafts().unwrap().into_iter().map(|draft| draft.preview.trim().to_string()).collect();
+        texts.sort();
+        texts
+    }
+
+    /// The Message-ID the newest message of the server's Drafts has.
+    fn newest_id(&self) -> String {
+        let state = self.state.lock().unwrap();
+        let raw = String::from_utf8_lossy(&state["Drafts"].messages.values().next_back().unwrap().raw).into_owned();
+        let line = raw.lines().find(|line| line.to_ascii_lowercase().starts_with("message-id:")).unwrap().to_string();
+        line.split_once('<').unwrap().1.trim_end_matches('>').to_string()
+    }
+
+    /// A time as the date of a message, without its zone.
+    ///
+    /// Input: the time in Unix seconds. Returns it in UTC.
+    fn date_of(time: i64) -> String {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        let part = |format: &str| -> String {
+            conn.query_row("SELECT strftime(?1, ?2, 'unixepoch')", (format, time), |row| row.get(0)).unwrap()
+        };
+        let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        let month = months[part("%m").parse::<usize>().unwrap() - 1];
+        format!("{} {month} {}", part("%d"), part("%Y %H:%M:%S"))
+    }
+
+    /// Forget which server copies are the drafts', as in a database from
+    /// before the store kept them.
+    fn forget_copies(&self) {
+        let conn = rusqlite::Connection::open(self._dir.path().join("store").join("rimu.db")).unwrap();
+        conn.execute("DELETE FROM draft_copy", []).unwrap();
+    }
+}
+
+/// The current time in Unix seconds.
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+}
+
+/// A date after every save the tests make.
+const LATER: &str = "Fri, 01 Jan 2100 10:00:00";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newer_version_from_another_client_replaces_an_unchanged_draft() {
+    for old_copy_stays in [false, true] {
+        let setup = Setup::new().await;
+        setup.other_client_saves("d@phone", "first text");
+        setup.sync().await;
+        setup.open_listed();
+        assert_eq!((setup.local(), setup.listed("Drafts")), (vec!["first text".to_string()], vec![]));
+
+        if !old_copy_stays {
+            setup.other_client_clears_drafts();
+        }
+        setup.other_client_saves("d@phone", "second text");
+        setup.sync().await;
+        assert!(setup.local().is_empty(), "{:?}", setup.local());
+        assert!(setup.listed("Drafts").contains(&"second text".to_string()), "{:?}", setup.listed("Drafts"));
+        assert!(setup.on_server("Drafts", &["second text"]).contains(&"second text".to_string()));
+        if !old_copy_stays {
+            let opened = setup.open_listed();
+            assert_eq!(setup.core.draft(opened).unwrap().markdown.trim(), "second text");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_written_here_and_changed_elsewhere_shows_the_newer_version() {
+    let setup = Setup::new().await;
+    setup.save(None, "written here");
+    setup.sync().await;
+    let id = setup.newest_id();
+    setup.other_client_clears_drafts();
+    setup.other_client_saves(&id, "changed on the phone");
+    setup.sync().await;
+    assert!(setup.local().is_empty());
+    assert_eq!(setup.listed("Drafts"), ["changed on the phone"]);
+    let opened = setup.open_listed();
+    setup.save(Some(opened), "changed here again");
+    setup.sync().await;
+    assert_eq!(setup.on_server("Drafts", &["changed here again"]), ["changed here again"], "one copy, the newest");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_changed_on_both_sides_is_kept_twice() {
+    for old_copy_stays in [false, true] {
+        let setup = Setup::new().await;
+        setup.other_client_saves("d@phone", "first text");
+        setup.sync().await;
+        let draft = setup.open_listed();
+        setup.save(Some(draft), "changed here");
+        if !old_copy_stays {
+            setup.other_client_clears_drafts();
+        }
+        setup.other_client_saves("d@phone", "changed on the phone");
+
+        for _ in 0..3 {
+            setup.sync().await;
+            let texts = ["changed here", "changed on the phone", "first text"];
+            assert_eq!(setup.on_server("Drafts", &texts), ["changed here", "changed on the phone"]);
+            assert_eq!(setup.local(), ["changed here"]);
+            assert_eq!(setup.listed("Drafts"), ["changed on the phone"]);
+        }
+        // The other version opens as a draft of its own, and both go on.
+        let other = setup.open_listed();
+        assert_ne!(other, draft);
+        setup.save(Some(other), "phone text, changed here");
+        setup.save(Some(draft), "changed here twice");
+        setup.sync().await;
+        let texts = ["phone text, changed here", "changed here twice"];
+        assert_eq!(setup.on_server("Drafts", &texts), ["changed here twice", "phone text, changed here"]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_sent_from_another_client_shows_in_sent() {
+    let setup = Setup::new().await;
+    setup.save(None, "written here");
+    setup.sync().await;
+    let id = setup.newest_id();
+    setup.other_client_clears_drafts();
+    setup.file("Sent", &id, "sent from the phone", LATER);
+    setup.sync().await;
+    assert_eq!(setup.listed("Sent"), ["sent from the phone"]);
+    assert!(setup.local().is_empty());
+    assert!(setup.on_server("Drafts", &[]).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_sent_elsewhere_and_changed_here_stays_beside_the_sent_mail() {
+    let setup = Setup::new().await;
+    let draft = setup.save(None, "written here");
+    setup.sync().await;
+    let id = setup.newest_id();
+    setup.file("Sent", &id, "sent from the phone", "Mon, 16 Nov 2026 10:00:00");
+    setup.save(Some(draft), "changed here");
+    for _ in 0..3 {
+        setup.sync().await;
+        assert_eq!(setup.listed("Sent"), ["sent from the phone"]);
+        assert_eq!(setup.local(), ["changed here"]);
+    }
+    assert_eq!(setup.on_server("Drafts", &["changed here", "written here"]), ["changed here"]);
+    assert_ne!(setup.newest_id(), id, "it is another message now");
+}
+
+/// The change was made before the message was sent, but the client that
+/// sent it never saw the change.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_uploaded_after_the_draft_was_sent_elsewhere_is_kept() {
+    let setup = Setup::new().await;
+    let draft = setup.save(None, "written here");
+    setup.sync().await;
+    let id = setup.newest_id();
+    setup.core.save_draft(Some(draft), &setup.content("changed here"), now() - 7200).unwrap();
+    setup.other_client_clears_drafts();
+    setup.file("Sent", &id, "sent from the phone", &Setup::date_of(now() - 3600));
+    for _ in 0..3 {
+        setup.sync().await;
+        assert_eq!(
+            (setup.local(), setup.listed("Sent")),
+            (vec!["changed here".into()], vec!["sent from the phone".into()])
+        );
+    }
+    assert_eq!(setup.on_server("Drafts", &["changed here"]), ["changed here"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_deleted_elsewhere_goes_here_unless_it_was_changed() {
+    let setup = Setup::new().await;
+    setup.save(None, "written here");
+    setup.sync().await;
+    setup.other_client_clears_drafts();
+    setup.sync().await;
+    assert!(setup.local().is_empty() && setup.listed("Drafts").is_empty());
+
+    let draft = setup.save(None, "another one");
+    setup.sync().await;
+    setup.other_client_clears_drafts();
+    setup.save(Some(draft), "changed here");
+    for _ in 0..2 {
+        setup.sync().await;
+        assert_eq!(setup.local(), ["changed here"]);
+        assert_eq!(setup.on_server("Drafts", &["changed here"]), ["changed here"]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_renames_every_version_leaves_only_the_new_one() {
+    for changed_here in [false, true] {
+        let setup = Setup::new().await;
+        setup.other_client_saves("one@phone", "first text");
+        setup.sync().await;
+        let draft = setup.open_listed();
+        if changed_here {
+            setup.save(Some(draft), "changed here");
+        }
+        setup.other_client_clears_drafts();
+        setup.other_client_saves("two@phone", "second text");
+        setup.sync().await;
+        setup.sync().await;
+        assert_eq!(setup.listed("Drafts"), ["second text"]);
+        assert_eq!(setup.local(), if changed_here { vec!["changed here"] } else { vec![] });
+    }
+}
+
+/// With and without UIDPLUS, and on a server that stores a changed message.
+#[tokio::test(flavor = "multi_thread")]
+async fn versions_uploaded_from_here_are_never_taken_for_foreign() {
+    for (no_uidplus, rewrites) in [(false, false), (false, true), (true, false), (true, true)] {
+        let habits = format!("no UIDPLUS: {no_uidplus}, rewrites: {rewrites}");
+        let setup = Setup::new().await;
+        setup.change("Drafts", |drafts| (drafts.no_uidplus, drafts.rewrites_appended) = (no_uidplus, rewrites));
+        let draft = setup.save(None, "version 0");
+        for version in 1..4 {
+            setup.sync().await;
+            assert_eq!(setup.sync().await.drafts_uploaded, 0, "{habits}");
+            assert_eq!(setup.local(), [format!("version {}", version - 1)], "{habits}");
+            assert!(setup.listed("Drafts").is_empty(), "{habits}: {:?}", setup.listed("Drafts"));
+            setup.save(Some(draft), &format!("version {version}"));
+        }
+        setup.sync().await;
+        setup.change("Drafts", |drafts| drafts.messages.retain(|_, m| !m.flags.contains("\\Deleted")));
+        assert_eq!(setup.on_server("Drafts", &["version 3"]), ["version 3"], "{habits}");
+
+        setup.core.store().delete_draft(draft).unwrap();
+        assert_eq!(setup.sync().await.drafts_removed, 1, "{habits}");
+        setup.change("Drafts", |drafts| drafts.messages.retain(|_, m| !m.flags.contains("\\Deleted")));
+        assert!(setup.on_server("Drafts", &[]).is_empty(), "{habits}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_uploaded_draft_whose_copy_could_not_be_downloaded_stays() {
+    let setup = Setup::new().await;
+    setup.save(None, "written here");
+    setup.change("Drafts", |drafts| drafts.refuse_body_fetch = true);
+    setup.sync().await;
+    setup.sync().await;
+    assert_eq!(setup.local(), ["written here"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renumbered_drafts_mailbox_keeps_the_local_draft() {
+    let setup = Setup::new().await;
+    let draft = setup.save(None, "written here");
+    setup.sync().await;
+    setup.change("Drafts", |drafts| {
+        let copy = drafts.messages.pop_first().unwrap().1;
+        drafts.messages.insert(40, copy);
+        (drafts.uidvalidity, drafts.next_uid) = (2, 41);
+    });
+    for _ in 0..2 {
+        setup.sync().await;
+        assert_eq!((setup.local(), setup.listed("Drafts")), (vec!["written here".to_string()], vec![]));
+    }
+    setup.save(Some(draft), "changed here");
+    setup.sync().await;
+    assert_eq!(setup.on_server("Drafts", &["changed here", "written here"]), ["changed here"]);
+}
+
+/// A window can hold a draft that a sync replaces: what is typed in it
+/// after that is saved, beside the newer version.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_draft_open_in_a_window_can_still_be_saved() {
+    let setup = Setup::new().await;
+    setup.other_client_saves("d@phone", "first text");
+    setup.sync().await;
+    let open = setup.open_listed();
+    setup.other_client_clears_drafts();
+    setup.other_client_saves("d@phone", "second text");
+    setup.sync().await;
+    assert!(setup.local().is_empty());
+
+    assert_eq!(setup.save(Some(open), "typed in the window"), open, "under the id the window knows");
+    setup.sync().await;
+    let texts = ["second text", "typed in the window"];
+    assert_eq!(setup.on_server("Drafts", &texts), texts);
+    assert_eq!((setup.local(), setup.listed("Drafts")), (vec![texts[1].to_string()], vec![texts[0].to_string()]));
+
+    // Once it is discarded (or sent) a late save does not bring it back.
+    setup.core.store().delete_draft(open).unwrap();
+    assert!(setup.core.save_draft(Some(open), &setup.content("late"), now()).is_err());
+    setup.sync().await;
+    assert_eq!(setup.on_server("Drafts", &texts), ["second text"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn discarding_a_replaced_draft_ends_it() {
+    let setup = Setup::new().await;
+    let open = setup.save(None, "written here");
+    setup.sync().await;
+    setup.other_client_clears_drafts();
+    setup.sync().await;
+    assert!(setup.local().is_empty());
+    setup.core.store().delete_draft(open).unwrap();
+    assert!(setup.core.save_draft(Some(open), &setup.content("late"), now()).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn discarding_a_draft_leaves_a_version_it_was_not_based_on() {
+    let setup = Setup::new().await;
+    setup.other_client_saves("d@phone", "first text");
+    setup.sync().await;
+    let draft = setup.open_listed();
+    setup.other_client_saves("d@phone", "second text");
+    setup.core.store().delete_draft(draft).unwrap();
+    setup.sync().await;
+    assert_eq!(setup.on_server("Drafts", &["first text", "second text"]), ["second text"]);
+    assert_eq!(setup.listed("Drafts"), ["second text"]);
+}
+
+/// Drafts from before the store knew their server copies: a copy that says
+/// what the draft says is taken for its own, any other is kept beside it.
+#[tokio::test(flavor = "multi_thread")]
+async fn older_drafts_recognise_their_copy_by_its_text() {
+    let setup = Setup::new().await;
+    setup.save(None, "written **here**\n\n- one\n- two");
+    setup.sync().await;
+    setup.forget_copies();
+    setup.sync().await;
+    assert_eq!((setup.local().len(), setup.listed("Drafts").len()), (1, 0));
+    assert_eq!(setup.on_server("Drafts", &[]).len(), 1);
+
+    let setup = Setup::new().await;
+    setup.save(None, "written here");
+    setup.sync().await;
+    let id = setup.newest_id();
+    setup.other_client_clears_drafts();
+    setup.other_client_saves(&id, "changed on the phone");
+    setup.forget_copies();
+    for _ in 0..3 {
+        setup.sync().await;
+    }
+    assert_eq!(
+        (setup.local(), setup.listed("Drafts")),
+        (vec!["written here".into()], vec!["changed on the phone".into()])
+    );
+    let texts = ["changed on the phone", "written here"];
+    assert_eq!(setup.on_server("Drafts", &texts), texts);
+}
+
+/// Gmail keeps every version in All Mail (and old ones in Trash): those
+/// uploaded from here stay hidden there.
+#[tokio::test(flavor = "multi_thread")]
+async fn older_versions_kept_in_all_mail_stay_hidden() {
+    let setup = Setup::new().await;
+    setup
+        .state
+        .lock()
+        .unwrap()
+        .insert("All Mail".into(), FakeMailbox { attributes: "\\All".into(), uidvalidity: 1, ..Default::default() });
+    let copy_to_all_mail = || {
+        let copies: Vec<FakeMessage> = setup.state.lock().unwrap()["Drafts"].messages.values().cloned().collect();
+        setup.change("All Mail", |all| {
+            for copy in copies {
+                let uid = all.messages.len() as u32 + 1;
+                all.messages.insert(uid, FakeMessage { flags: "\\Seen".into(), ..copy });
+            }
+        });
+    };
+    let draft = setup.save(None, "version 1");
+    setup.sync().await;
+    copy_to_all_mail();
+    setup.save(Some(draft), "version 2");
+    setup.sync().await;
+    copy_to_all_mail();
+    setup.sync().await;
+    assert_eq!(setup.state.lock().unwrap()["All Mail"].messages.len(), 2);
+    assert!(setup.listed("All Mail").is_empty(), "{:?}", setup.listed("All Mail"));
+    assert_eq!(setup.local(), ["version 2"]);
+}

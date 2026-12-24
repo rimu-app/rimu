@@ -5,6 +5,7 @@ use rusqlite::{params, OptionalExtension, Transaction};
 
 use crate::blobs::ContentHash;
 use crate::db::Store;
+use crate::draft_copies::adopt_copy;
 use crate::error::{Result, StoreError};
 use crate::types::AccountId;
 
@@ -113,7 +114,11 @@ impl Store {
     /// account had for it (a move back), so it is uploaded afresh under the
     /// same Message-ID and only the account it is on keeps a copy. Files
     /// left unused go after the commit (the new ones too when the save
-    /// fails); a failure to delete one is logged, not returned. Returns
+    /// fails); a failure to delete one is logged, not returned. A draft a
+    /// sync dropped because another client replaced, sent or deleted it
+    /// ([`Store::drop_unchanged_draft`]) comes back under its id with a
+    /// Message-ID of its own, so what a window held is never lost and the
+    /// other client's version stays too. Returns
     /// the draft's id, or [`StoreError::NotFound`] when the given id does
     /// not exist (for example because it was sent).
     pub fn save_draft(&self, id: Option<DraftId>, content: &DraftContent, now: i64) -> Result<DraftId> {
@@ -144,14 +149,22 @@ impl Store {
 
     /// The local draft that a stored message is the server copy of, if any.
     ///
-    /// Input: the message. Returns the draft whose versions are uploaded
-    /// under that message's `Message-ID`.
+    /// Input: the message. Returns the draft the message is an own copy of
+    /// ([`crate::DraftCopy`]); for one from before the store kept them, the
+    /// draft whose versions are uploaded under the message's `Message-ID`.
     pub fn draft_of_message(&self, message: DocId) -> Result<Option<DraftId>> {
         self.read(|conn| {
             Ok(conn
                 .query_row(
-                    "SELECT d.id FROM draft d JOIN message m ON m.message_id = d.message_id
-                     WHERE m.id = ?1 AND d.account_id = m.account_id ORDER BY d.id LIMIT 1",
+                    "SELECT d.id FROM draft d JOIN message m ON m.account_id = d.account_id
+                     WHERE m.id = ?1
+                       AND (EXISTS (SELECT 1 FROM draft_copy c
+                                    WHERE c.account_id = d.account_id AND c.message_id = d.message_id
+                                      AND c.content_hash = m.content_hash)
+                            OR (d.message_id = m.message_id
+                                AND NOT EXISTS (SELECT 1 FROM draft_copy c
+                                                WHERE c.account_id = d.account_id AND c.message_id = d.message_id)))
+                     ORDER BY d.id LIMIT 1",
                     [message as i64],
                     |row| row.get(0),
                 )
@@ -167,8 +180,10 @@ impl Store {
     /// of the message it answers (if any) and the current time. The local
     /// draft takes over the message's own `Message-ID` and starts as "already
     /// uploaded", so the server copy is hidden behind it in lists and is
-    /// replaced when the draft is next saved. If the message already has a
-    /// local draft, that one is returned unchanged. Returns the draft's id,
+    /// replaced when the draft is next saved. When another local draft has
+    /// that `Message-ID` (the message is another version of it), the new one
+    /// keeps an id of its own and replaces this message only. If the message
+    /// already has a local draft, that one is returned unchanged. Returns the draft's id,
     /// or [`StoreError::NotFound`] when the message does not exist.
     pub fn adopt_draft(
         &self,
@@ -198,11 +213,17 @@ impl Store {
                     .optional()?,
                 None => None,
             };
-            tx.execute(
-                "UPDATE draft SET message_id = ?2, dirty = 0, in_reply_to = coalesce(?3, in_reply_to) WHERE id = ?1",
+            let message_id: String = tx.query_row(
+                "UPDATE draft
+                 SET message_id = CASE WHEN EXISTS (SELECT 1 FROM draft o
+                                                    WHERE o.account_id = draft.account_id AND o.message_id = ?2)
+                                       THEN message_id ELSE ?2 END,
+                     dirty = 0, in_reply_to = coalesce(?3, in_reply_to)
+                 WHERE id = ?1 RETURNING message_id",
                 params![draft.0, message_id, in_reply_to],
+                |row| row.get(0),
             )?;
-            Ok(())
+            adopt_copy(tx, &message_id, message)
         })?;
         Ok(draft)
     }
@@ -570,29 +591,20 @@ impl Store {
         })
     }
 
-    /// Forget the stored copies of a draft in a mailbox, once the server
-    /// expunged them there after the draft was sent or discarded.
+    /// Forget a tombstone, and which server copies were the draft's, once
+    /// they are gone from the server.
     ///
-    /// Inputs: the account, the name of its Drafts mailbox the copies were
-    /// expunged from and the draft's `Message-ID`. Only the copies go, as in
-    /// [`Store::remove_copy`]; the message is purged with the other orphans
-    /// at the end of a sync pass. Returns how many copies were forgotten.
-    pub fn forget_draft_copies(&self, account: AccountId, mailbox: &str, message_id: &str) -> Result<usize> {
-        self.write(|tx| {
-            Ok(tx.execute(
-                "DELETE FROM mailbox_message
-                 WHERE mailbox_id IN (SELECT id FROM mailbox WHERE account_id = ?1 AND name = ?2)
-                   AND message_id IN (SELECT id FROM message WHERE account_id = ?1 AND message_id = ?3)",
-                params![account.0, mailbox, message_id],
-            )?)
-        })
-    }
-
-    /// Forget a tombstone once the server copy is gone.
+    /// Inputs: the account and the draft's `Message-ID`. The copies stay
+    /// known while a draft has that id (one moved away and back).
     pub fn clear_draft_tombstone(&self, account: AccountId, message_id: &str) -> Result<()> {
         self.write(|tx| {
             tx.execute(
                 "DELETE FROM draft_tombstone WHERE account_id = ?1 AND message_id = ?2",
+                params![account.0, message_id],
+            )?;
+            tx.execute(
+                "DELETE FROM draft_copy WHERE account_id = ?1 AND message_id = ?2
+                 AND NOT EXISTS (SELECT 1 FROM draft WHERE account_id = ?1 AND message_id = ?2)",
                 params![account.0, message_id],
             )?;
             Ok(())
@@ -607,7 +619,8 @@ impl Store {
 /// stored, in order) and the current time in Unix seconds. Returns the
 /// draft's id and the hashes of the attachments it replaced (to remove after
 /// the commit when unused), or [`StoreError::NotFound`] when the given id
-/// does not exist.
+/// does not exist. An id a sync dropped is created again (see
+/// [`Store::save_draft`]).
 pub(crate) fn write_draft(
     tx: &Transaction<'_>,
     id: Option<DraftId>,
@@ -615,17 +628,13 @@ pub(crate) fn write_draft(
     hashes: &[ContentHash],
     now: i64,
 ) -> Result<(DraftId, Vec<ContentHash>)> {
-    let fields = params![
-        content.account.0,
-        content.to.join("\n"),
-        content.cc.join("\n"),
-        content.bcc.join("\n"),
-        content.subject,
-        content.markdown,
-        content.in_reply_to.map(|d| d as i64),
-        now
-    ];
-    let (draft, replaced) = match id {
+    let dropped_at: Option<i64> = match id {
+        Some(id) => tx
+            .query_row("DELETE FROM draft_dropped WHERE draft_id = ?1 RETURNING revision", [id.0], |row| row.get(0))
+            .optional()?,
+        None => None,
+    };
+    let (draft, replaced) = match id.filter(|_| dropped_at.is_none()) {
         Some(id) => {
             let replaced = attachment_hashes(tx, id)?;
             // Moved to another account: the old account's copy goes, as for a discarded draft.
@@ -676,17 +685,26 @@ pub(crate) fn write_draft(
         }
         None => {
             tx.execute(
-                "INSERT INTO draft (account_id, to_list, cc_list, bcc_list, subject, markdown, in_reply_to, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                fields,
+                "INSERT INTO draft (account_id, to_list, cc_list, bcc_list, subject, markdown, in_reply_to, updated_at,
+                                    id, revision)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    content.account.0,
+                    content.to.join("\n"),
+                    content.cc.join("\n"),
+                    content.bcc.join("\n"),
+                    content.subject,
+                    content.markdown,
+                    content.in_reply_to.map(|d| d as i64),
+                    now,
+                    // Only a dropped draft has an id here.
+                    id.map(|id| id.0),
+                    dropped_at.map_or(0, |revision| revision + 1)
+                ],
             )?;
             let draft = DraftId(tx.last_insert_rowid());
             // A stable Message-ID, so later versions replace this one on the server.
-            let email: String =
-                tx.query_row("SELECT email FROM account WHERE id = ?1", [content.account.0], |row| row.get(0))?;
-            let domain = email.rsplit_once('@').map_or("localhost", |(_, domain)| domain);
-            let seed = format!("{}:{}:{}:{}", content.account.0, draft.0, now, std::process::id());
-            let message_id = format!("{MESSAGE_ID_PREFIX}{}@{domain}", &blake3::hash(seed.as_bytes()).to_hex()[..24]);
+            let message_id = new_draft_message_id(tx, draft, content.account)?;
             tx.execute("UPDATE draft SET message_id = ?2 WHERE id = ?1", params![draft.0, message_id])?;
             (draft, Vec::new())
         }
@@ -717,6 +735,18 @@ pub(crate) fn write_draft(
         ])?;
     }
     Ok((draft, replaced))
+}
+
+/// Make a `Message-ID` for a draft that no message has.
+///
+/// Inputs: the transaction, the draft and its account, whose domain it gets.
+/// Returns the id without angle brackets.
+pub(crate) fn new_draft_message_id(tx: &Transaction<'_>, draft: DraftId, account: AccountId) -> Result<String> {
+    let email: String = tx.query_row("SELECT email FROM account WHERE id = ?1", [account.0], |row| row.get(0))?;
+    let domain = email.rsplit_once('@').map_or("localhost", |(_, domain)| domain);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |now| now.as_nanos());
+    let seed = format!("{}:{}:{nanos}:{}", account.0, draft.0, std::process::id());
+    Ok(format!("{MESSAGE_ID_PREFIX}{}@{domain}", &blake3::hash(seed.as_bytes()).to_hex()[..24]))
 }
 
 /// Whether saving a content over a stored draft changes nothing of the
@@ -856,13 +886,15 @@ pub(crate) fn delete_draft_rows(tx: &Transaction<'_>, id: DraftId) -> Result<(bo
         [id.0],
     )?;
     let existed = tx.execute("DELETE FROM draft WHERE id = ?1", [id.0])? > 0;
+    // One a sync dropped is over now too: a late save must not bring it back.
+    tx.execute("DELETE FROM draft_dropped WHERE draft_id = ?1", [id.0])?;
     Ok((existed, hashes))
 }
 
 /// The blob hashes of a draft's attachments.
 ///
 /// Inputs: the transaction and the draft id. Returns the hashes.
-fn attachment_hashes(tx: &Transaction<'_>, id: DraftId) -> Result<Vec<ContentHash>> {
+pub(crate) fn attachment_hashes(tx: &Transaction<'_>, id: DraftId) -> Result<Vec<ContentHash>> {
     let mut stmt = tx.prepare_cached("SELECT content_hash FROM draft_attachment WHERE draft_id = ?1")?;
     let rows = stmt.query_map([id.0], |row| row.get::<_, Vec<u8>>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     rows.iter().map(|hash| ContentHash::from_slice(hash)).collect()

@@ -18,7 +18,7 @@ use rimu_store::{
 use crate::actions::flush_fenced;
 use crate::commands::{self, refusal, Fetched};
 use crate::connect::ImapStream;
-use crate::drafts::sync_drafts_to;
+use crate::drafts::{settle_drafts, sync_drafts_to};
 use crate::error::{Result, SyncError};
 use crate::roles::{archive_by_name, classify, junk_by_name, Listing};
 use crate::timeout::{self, within};
@@ -39,6 +39,9 @@ pub struct SyncReport {
     /// Mailboxes the server refused to open (NO or BAD). Their stored mail
     /// and cursor are as they were; the next pass tries them again.
     pub mailboxes_refused: usize,
+    /// Local drafts dropped, or kept as a message of their own, because
+    /// another client changed, sent or deleted them.
+    pub drafts_settled: usize,
     /// Copies downloaded.
     pub downloaded: usize,
     /// Downloads that were new messages (not just another copy).
@@ -328,6 +331,10 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
                 }
                 continue;
             }
+        }
+        if role_of(mailbox) == Some(MailboxRole::Drafts) {
+            // Sent was synced before it, so a draft sent elsewhere is known.
+            report.drafts_settled += settle_drafts(core, account, session, mailbox, name).await?;
         }
         if is_inbox {
             account_write(core, fence, || core.store().settle_fresh_arrivals(account, stored_before))?;

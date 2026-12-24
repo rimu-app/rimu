@@ -18,7 +18,7 @@
 use std::collections::HashSet;
 
 use async_imap::error::Error as ImapError;
-use async_imap::imap_proto::{AttributeValue, Capability, MailboxDatum, RequestId, Response, Status};
+use async_imap::imap_proto::{AttributeValue, Capability, MailboxDatum, RequestId, Response, ResponseCode, Status};
 use async_imap::types::Flag;
 use async_imap::Session;
 use tokio::io::AsyncWriteExt;
@@ -220,7 +220,8 @@ pub(crate) async fn capabilities<S: ImapStream>(session: &mut Session<S>) -> Res
 /// only after the server asks for it; a NO or BAD in place of that request
 /// is `Error::No` or `Bad` and leaves the connection ready for the next
 /// command, as does one after the message. Returns once the server ended the
-/// command with OK; a connection that closes first is `ConnectionLost`, and
+/// command with OK, with the place of the message when the server said it
+/// (UIDPLUS); a connection that closes first is `ConnectionLost`, and
 /// a limit that passes `Timeout`.
 pub(crate) async fn append<S: ImapStream>(
     session: &mut Session<S>,
@@ -228,7 +229,7 @@ pub(crate) async fn append<S: ImapStream>(
     mailbox: &str,
     flags: &str,
     message: &[u8],
-) -> Result<()> {
+) -> Result<Option<AppendedAt>> {
     let command = format!("APPEND {} {flags} {{{}}}", quote(mailbox)?, message.len());
     let tag = within(what, timeout::COMMAND, ask_to_append(session, command)).await?;
     let mut upload = Upload::new(session.get_mut(), timeout::COMMAND);
@@ -242,7 +243,16 @@ pub(crate) async fn append<S: ImapStream>(
         // `ErrorKind` is an open set: any other failure of the connection.
         _ => e.into(),
     })?;
-    within(what, timeout::TRANSFER, finish(session, &tag, |_| {})).await
+    within(what, timeout::TRANSFER, finish_with_place(session, &tag, |_| {})).await
+}
+
+/// Where the server put an appended message (`APPENDUID`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AppendedAt {
+    /// The mailbox's UIDVALIDITY.
+    pub(crate) uidvalidity: u32,
+    /// The message's UID.
+    pub(crate) uid: u32,
 }
 
 /// Send an `APPEND` command and read up to the server's request for the
@@ -345,8 +355,20 @@ pub(crate) async fn noop<S: ImapStream>(session: &mut Session<S>) -> Result<()> 
 async fn finish<S: ImapStream>(
     session: &mut Session<S>,
     tag: &RequestId,
-    mut on_response: impl FnMut(&Response<'_>),
+    on_response: impl FnMut(&Response<'_>),
 ) -> Result<()> {
+    finish_with_place(session, tag, on_response).await.map(|_| ())
+}
+
+/// [`finish`], with the place of an appended message.
+///
+/// Inputs: the same. Returns the place the answer gives (`APPENDUID`), or
+/// `None` when it gives none.
+async fn finish_with_place<S: ImapStream>(
+    session: &mut Session<S>,
+    tag: &RequestId,
+    mut on_response: impl FnMut(&Response<'_>),
+) -> Result<Option<AppendedAt>> {
     loop {
         let Some(response) = session.read_response().await? else {
             return Err(ImapError::ConnectionLost.into());
@@ -355,7 +377,14 @@ async fn finish<S: ImapStream>(
             Response::Done { tag: done, status, outcome } if done == tag => {
                 let said = outcome.information.as_deref().unwrap_or_default().to_string();
                 return match status {
-                    Status::Ok => Ok(()),
+                    Status::Ok => Ok(match &outcome.code {
+                        Some(ResponseCode::AppendUid(uidvalidity, uids)) => {
+                            only_uid(uids).map(|uid| AppendedAt { uidvalidity: *uidvalidity, uid })
+                        }
+                        // Any other code says nothing about a place;
+                        // `ResponseCode` is an open set from imap-proto.
+                        Some(_) | None => None,
+                    }),
                     Status::No => Err(ImapError::No(said).into()),
                     Status::Bad | Status::PreAuth | Status::Bye => Err(ImapError::Bad(said).into()),
                 };
@@ -363,6 +392,16 @@ async fn finish<S: ImapStream>(
             other => on_response(other),
         }
     }
+}
+
+/// The UID in the UID set of an `APPENDUID` for one message.
+///
+/// Input: imap-proto's parsed set, whose element type that crate does not
+/// export, so that it can only be read through its `Debug` form
+/// (`[Uid(7)]`). Returns the UID, or `None` for a set that is not one UID;
+/// callers then find the message by a search.
+fn only_uid(set: &impl std::fmt::Debug) -> Option<u32> {
+    format!("{set:?}").strip_prefix("[Uid(")?.strip_suffix(")]")?.parse().ok()
 }
 
 /// Write a mailbox name as an IMAP quoted string.
@@ -434,7 +473,7 @@ mod tests {
                 read += lines.read(&mut buffer).await.unwrap();
             }
             tokio::time::sleep(answers_after).await;
-            write.write_all(format!("{tag} OK done\r\n").as_bytes()).await.unwrap();
+            write.write_all(format!("{tag} OK [APPENDUID 9 41] done\r\n").as_bytes()).await.unwrap();
             std::future::pending::<()>().await;
         });
         async_imap::Client::new(near).login("me", "secret").await.map_err(|(e, _)| e).unwrap()
@@ -446,7 +485,8 @@ mod tests {
         let pace = timeout::COMMAND - Duration::from_secs(5);
         let started = tokio::time::Instant::now();
         let mut slow = appending(pace, usize::MAX, timeout::COMMAND).await;
-        append(&mut slow, "uploading", "Drafts", "()", &message).await.unwrap();
+        let place = append(&mut slow, "uploading", "Drafts", "()", &message).await.unwrap();
+        assert_eq!(place, Some(AppendedAt { uidvalidity: 9, uid: 41 }));
         assert!(started.elapsed() > timeout::TRANSFER * 3, "{:?}", started.elapsed());
 
         let started = tokio::time::Instant::now();
