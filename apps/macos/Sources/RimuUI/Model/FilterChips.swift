@@ -63,6 +63,17 @@ public enum FilterOperator: CaseIterable, Equatable, Sendable {
         }
     }
 
+    /// Whether parentheses after it make a group (`from:(anna OR bob)`): the
+    /// operators that search text. After the others they are part of the value.
+    var takesGroup: Bool {
+        switch self {
+        case .from, .to, .cc, .subject, .body, .attachment, .filename:
+            return true
+        case .has, .inFolder, .account, .after, .before, .isFlag:
+            return false
+        }
+    }
+
     /// The operator a typed (lower-case) prefix names, valid value or not.
     ///
     /// - Parameter prefix: The text before the colon, lower-cased.
@@ -185,6 +196,8 @@ public enum FilterChips {
     public static func chips(text: String, corrections: [SearchCorrection], accountCount: Int) -> FilterChipSet {
         let tokens: [SearchToken] = SearchHints.tokens(in: text)
         let joined: Set<Int> = orNeighbours(tokens)
+        let excluded: Set<Int> = notPairs(tokens)
+        let grouped: Set<Int> = groupMembers(tokens, excluded: excluded)
         var query: [FilterChip] = []
         var present: Set<FilterOperator> = []
         var plainWords: [(index: Int, token: SearchToken)] = []
@@ -192,6 +205,9 @@ public enum FilterChips {
             let parts: TokenParts = TokenParts(token)
             if let name = parts.prefix ?? parts.bareOperator, let op = FilterOperator.named(name) {
                 present.insert(op)
+            }
+            guard !excluded.contains(index), !grouped.contains(index) else {
+                continue
             }
             if parts.prefix == nil, !parts.negated, !parts.quoted, token.text != "OR" {
                 plainWords.append((index, token))
@@ -250,9 +266,54 @@ public enum FilterChips {
         return out
     }
 
+    /// Every `NOT` that excludes the token after it, and that token. A `NOT`
+    /// at the end or before an `OR` is a word, as in the core.
+    ///
+    /// - Parameter tokens: The tokens.
+    /// - Returns: Their indices.
+    private static func notPairs(_ tokens: [SearchToken]) -> Set<Int> {
+        var out: Set<Int> = []
+        for (index, token) in tokens.enumerated() where token.text == "NOT" && !out.contains(index) {
+            guard index + 1 < tokens.count, tokens[index + 1].text != "OR" else {
+                continue
+            }
+            out.formUnion([index, index + 1])
+        }
+        return out
+    }
+
+    /// The tokens of groups in parentheses: `from:(anna OR bob)`,
+    /// `-(draft OR plan)` and `NOT (draft OR plan)`. Such a group is one
+    /// filter written over several tokens, so none of them stands for itself.
+    ///
+    /// - Parameters:
+    ///   - tokens: The tokens.
+    ///   - excluded: Each `NOT` with the token after it.
+    /// - Returns: Their indices.
+    private static func groupMembers(_ tokens: [SearchToken], excluded: Set<Int>) -> Set<Int> {
+        var out: Set<Int> = []
+        for (index, token) in tokens.enumerated() where !out.contains(index) {
+            let parts: TokenParts = TokenParts(token)
+            let opens: Bool
+            if let prefix = parts.prefix {
+                opens = FilterOperator.named(prefix)?.takesGroup ?? false
+            } else {
+                opens = parts.negated || excluded.contains(index)
+            }
+            guard opens, !parts.quoted, parts.value.hasPrefix("("),
+                let last = tokens[index...].firstIndex(where: { $0.text.hasSuffix(")") })
+            else {
+                continue
+            }
+            out.formUnion(index...last)
+        }
+        return out
+    }
+
     /// Whether a date operator's value is valid, as the core reads it:
-    /// `today`, `yesterday`, `Nd`, or `YYYY`, `YYYY-MM`, `YYYY-MM-DD`
-    /// (also with `/` or `.`).
+    /// `today`, `yesterday`, `Nd`, `YYYY`, `YYYY-MM` or `YYYY-MM-DD` (also
+    /// with `/` or `.`), or with the year last `D.M.YYYY`, `M/D/YYYY` and,
+    /// when the first number can only be the day, `D/M/YYYY`.
     ///
     /// - Parameter value: The value, lower-cased.
     /// - Returns: `true` when the core accepts it.
@@ -264,6 +325,15 @@ public enum FilterChips {
             return true
         }
         let parts: [Substring] = value.split(omittingEmptySubsequences: false, whereSeparator: { "-/.".contains($0) })
+        if parts.count == 3, parts[2].count == 4, Int(parts[2]) != nil, let first = Int(parts[0]), let second = Int(parts[1]) {
+            let separators: String = value.filter { "-/.".contains($0) }
+            let dayFirst: Bool = separators == ".." || (separators == "//" && first > 12)
+            guard dayFirst || separators == "//" else {
+                return false
+            }
+            let (day, month): (Int, Int) = dayFirst ? (first, second) : (second, first)
+            return (1...12).contains(month) && (1...31).contains(day)
+        }
         guard let year = parts.first, year.count == 4, Int(year) != nil, parts.count <= 3 else {
             return false
         }

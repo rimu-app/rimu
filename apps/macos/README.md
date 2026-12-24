@@ -1881,8 +1881,8 @@ groups and footer states") are always derived from the field's text
 appearance (`from`, `to`, `cc`, `subject`, `body`, `attachment`,
 `filename`, `has:attachment`, `in`, `account`, `after`, `before`, `is`;
 aliases such as `f:`, `folder:` or `since:` show the canonical name; words,
-phrases, `-exclusions`, invalid values and anything joined by `OR` get
-none), then one "typed → used" chip per word the core corrected. The x
+phrases, exclusions with `-` or `NOT`, groups in parentheses, invalid
+values and anything joined by `OR` get none), then one "typed → used" chip per word the core corrected. The x
 removes the operator from the text (a correction's x puts the word back
 quoted, so it is searched as typed); the search runs again as when typing.
 Clicking a chip selects its value in the field and opens its value list

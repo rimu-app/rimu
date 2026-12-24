@@ -57,6 +57,34 @@ final class FilterChipsTests: XCTestCase {
         XCTAssertEqual(labels(chips("date:2026 on:2026-01-02").query), [], "date: and on: are not in the chip list")
     }
 
+    /// `NOT` excludes like `-`, so what follows it gets no chip; as a word it changes nothing.
+    func testNoChipForWhatNotExcludes() {
+        XCTAssertEqual(labels(chips("NOT from:anna to:mira").query), ["to:mira"])
+        XCTAssertEqual(labels(chips("budget NOT is:unread").query), [])
+        XCTAssertEqual(labels(chips("from:anna NOT").query), ["from:anna"])
+        XCTAssertEqual(labels(chips("not from:anna").query), ["from:anna"])
+        let fixed: [SearchCorrection] = [SearchCorrection(typed: "invoce", used: "invoice")]
+        XCTAssertEqual(labels(chips("NOT invoce", corrections: fixed).query), [])
+    }
+
+    /// A group in parentheses is one filter over several words: no chip for a part of it.
+    func testNoChipForPartsOfAGroup() {
+        XCTAssertEqual(labels(chips("from:(anna smith) to:mira").query), ["to:mira"])
+        XCTAssertEqual(labels(chips("NOT (draft from:bob) to:mira").query), ["to:mira"])
+        XCTAssertEqual(labels(chips("-(draft from:bob) to:mira").query), ["to:mira"])
+        XCTAssertEqual(labels(chips("in:(old) (draft from:bob").query), ["in:(old)", "from:bob"])
+    }
+
+    /// Dates with the year last get a chip exactly when the core accepts them.
+    func testDatesWithTheYearLast() {
+        XCTAssertEqual(
+            labels(chips("after:20.11.2023 before:11/20/2023").query), ["after:20.11.2023", "before:11/20/2023"])
+        XCTAssertEqual(labels(chips("after:20/11/2023").query), ["after:20/11/2023"])
+        for value in ["20/20/2023", "11.20.2023", "20-11-2023", "11/20.2023", "11/20/23"] {
+            XCTAssertEqual(labels(chips("after:" + value).query), [], value)
+        }
+    }
+
     /// A chip knows its token and value as UTF-16 ranges (after non-ASCII text too).
     func testRangesAreUTF16() throws {
         let text: String = #"договор 🙂 from:"Anna P" is:unread"#
