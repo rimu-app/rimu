@@ -734,9 +734,14 @@ books and hands out work; the app moves messages into the system's index.
   next; only a database failure ends the pass (and the round).
   The envelope (MAIL FROM, RCPT TO, DATA) is sent apart from the message
   data. A 5xx reply parks the message as failed; a 4xx reply, or a broken
-  connection before the data went out, puts it back to queued for a retry.
-  A broken connection, time-out or senseless reply after the data started
-  to go out and before the final reply leaves it unknown whether the server
+  or stalled connection before the end of the data went out, puts it back
+  to queued for a retry, since a server never keeps a message whose final
+  dot it did not get. A server that hangs up during the data after a 5xx or
+  4xx reply (552, too large) is taken at its word. Messages tried less often
+  go first, so one that breaks the connection every time does not hold up
+  the others.
+  A broken connection, time-out or senseless reply after the final dot
+  went out and before the final reply leaves it unknown whether the server
   took it: the message is parked as failed with an error starting "May have
   been delivered; check Sent before retrying." (`MAY_HAVE_BEEN_DELIVERED`)
   and is not sent again unless the user retries. A delivery pass (and the
@@ -752,7 +757,12 @@ books and hands out work; the app moves messages into the system's index.
   carries the error (`send_error`, bridged in `SyncSummary` and
   `DeliverySummary`).
 - Every network step has a time limit (30 s to connect and log in, 60 s per
-  command, 5 min per transfer). A timeout drops the connection.
+  command, 5 min per download batch). A timeout drops the connection. An
+  upload (a message sent over SMTP, an APPEND of a sent copy or a draft)
+  has no limit on its whole length, only 60 s during which the connection
+  takes nothing (`upload.rs`); then the server has 10 min to answer over
+  SMTP (RFC 5321) and 5 min over IMAP. TLS holds back up to 64 KB at a time,
+  so a line slower than about 1 KB/s can still fail.
 
 ## Folder management
 

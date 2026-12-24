@@ -21,6 +21,7 @@ mod setup;
 mod smtp;
 mod sync;
 mod timeout;
+mod upload;
 mod watch;
 
 pub use actions::{flush_actions, FlushReport};

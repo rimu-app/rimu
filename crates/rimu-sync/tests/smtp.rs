@@ -3,14 +3,14 @@
 mod fake_smtp;
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fake_smtp::{Gate, Mailbag};
-use mail_send::SmtpClientBuilder;
-use rimu_core::{Core, CoreError, Draft};
+use mail_send::{SmtpClient, SmtpClientBuilder};
+use rimu_core::{Core, CoreError, Draft, OutgoingAttachment};
 use rimu_model::Address;
-use rimu_store::{AccountId, OutboxState, MAY_HAVE_BEEN_DELIVERED};
-use rimu_sync::{deliver_account, send_due, Credential, DeliveryReport, SendReport};
+use rimu_store::{AccountId, OutboxId, OutboxState, MAY_HAVE_BEEN_DELIVERED};
+use rimu_sync::{deliver_account, send_due, Credential, DeliveryReport, SendReport, SyncError};
 
 /// Open a core with one account.
 fn core() -> (tempfile::TempDir, Core, AccountId) {
@@ -588,4 +588,96 @@ async fn a_message_signed_before_the_upgrade_is_signed_again_after_cancel_and_un
         assert!(of("Signed").data.contains(protocol), "{way:?}: {}", of("Signed").data);
         assert!(!of("Plain").data.contains("multipart/signed"), "{way:?}: the unsigned one stays unsigned");
     }
+}
+
+/// Time limit of the clients made by [`upload_to`].
+const LIMIT: Duration = Duration::from_millis(200);
+
+/// Send a message with a 300 KB attachment over a connection that holds only
+/// 4 KB, so that the server's pace is the upload's.
+///
+/// Inputs: the core, the account, the recipient (whose domain scripts the
+/// server, see [`fake_smtp`]) and the server's bag. Returns the message's
+/// outbox id, what the pass returned and how long it took.
+async fn upload_to(
+    core: &Core,
+    account: AccountId,
+    to: &str,
+    bag: &Mailbag,
+) -> (OutboxId, Result<SendReport, SyncError>, Duration) {
+    let mut large = draft(account, to, "Large");
+    large.attachments.push(OutgoingAttachment {
+        filename: "photo.bin".to_string(),
+        mime: "application/octet-stream".to_string(),
+        data: vec![7; 300_000],
+        inline_cid: None,
+    });
+    let id = core.send(&large, Duration::ZERO).unwrap();
+    let (near, far) = tokio::io::duplex(4096);
+    fake_smtp::serve_on(far, bag.clone(), Arc::new(Gate::default()));
+    let mut client = SmtpClient { stream: near, timeout: LIMIT };
+    assert_eq!(client.read().await.unwrap().code, 220);
+    let started = Instant::now();
+    let report = send_due(core, account, &mut client, false, unix_now()).await;
+    (id, report, started.elapsed())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_upload_is_sent_however_long_it_takes() {
+    let bag = Mailbag::default();
+    let (_dir, core, account) = core();
+    let (_, report, took) = upload_to(&core, account, "anna@crawl.example", &bag).await;
+    assert_eq!(report.unwrap(), SendReport { sent: 1, ..Default::default() });
+    assert!(took > LIMIT * 3, "{took:?}");
+    assert_eq!(bag.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_slow_to_answer_after_the_message_is_waited_for() {
+    let bag = Mailbag::default();
+    let (_dir, core, account) = core();
+    let (_, report, took) = upload_to(&core, account, "anna@late.example", &bag).await;
+    assert_eq!(report.unwrap(), SendReport { sent: 1, ..Default::default() });
+    assert!(took > LIMIT * 2, "{took:?}");
+}
+
+/// Until the end of the message went out the server cannot have it: it is
+/// not sent, and tried again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_that_stalls_or_breaks_leaves_the_message_queued() {
+    for to in ["anna@stall.example", "anna@cutoff.example"] {
+        let bag = Mailbag::default();
+        let (_dir, core, account) = core();
+        let (id, report, took) = upload_to(&core, account, to, &bag).await;
+        assert!(report.is_err(), "{to}: {report:?}");
+        assert!(took < LIMIT * 5, "{to}: {took:?}");
+        let item = core.store().outgoing(id).unwrap().unwrap();
+        assert_eq!((item.state, item.attempts), (OutboxState::Queued, 1), "{to}: {item:?}");
+        assert!(!item.last_error.unwrap().starts_with(MAY_HAVE_BEEN_DELIVERED), "{to}");
+    }
+}
+
+/// A server that hangs up on a message after refusing it is not sent the
+/// message again and again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_in_the_middle_of_the_message_counts() {
+    let bag = Mailbag::default();
+    let (_dir, core, account) = core();
+    let (id, report, _) = upload_to(&core, account, "anna@large.example", &bag).await;
+    assert_eq!(report.unwrap(), SendReport { failed: 1, ..Default::default() });
+    let item = core.store().outgoing(id).unwrap().unwrap();
+    assert_eq!(item.state, OutboxState::Failed);
+    let error = item.last_error.unwrap();
+    assert!(error.contains("message too big") && !error.starts_with(MAY_HAVE_BEEN_DELIVERED), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_answer_after_the_whole_message_parks_it_as_possibly_delivered() {
+    let bag = Mailbag::default();
+    let (_dir, core, account) = core();
+    let (id, report, _) = upload_to(&core, account, "anna@silent.example", &bag).await;
+    assert!(report.is_err());
+    let item = core.store().outgoing(id).unwrap().unwrap();
+    assert_eq!(item.state, OutboxState::Failed);
+    assert!(item.last_error.unwrap().starts_with(MAY_HAVE_BEEN_DELIVERED));
 }

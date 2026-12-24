@@ -553,9 +553,7 @@ async fn file_sent_mail<S: ImapStream>(
     for item in waiting {
         if let Some(sent) = listed_sent {
             let raw = blocking(|| core.store().outgoing_raw(item.id))?;
-            let appended =
-                within("copying a sent message", timeout::TRANSFER, commands::append(session, sent, "(\\Seen)", &raw))
-                    .await;
+            let appended = commands::append(session, "copying a sent message", sent, "(\\Seen)", &raw).await;
             if let Err(reason) = refusal(appended)? {
                 tracing::warn!(outbox = item.id.0, mailbox = sent, reason, "the server refused the sent copy");
                 continue;

@@ -88,8 +88,7 @@ pub(crate) async fn sync_drafts_to<S: ImapStream>(
             continue;
         };
         let uploading = async {
-            within("uploading a draft", timeout::TRANSFER, commands::append(session, name, "(\\Draft \\Seen)", &raw))
-                .await?;
+            commands::append(session, "uploading a draft", name, "(\\Draft \\Seen)", &raw).await?;
             // Keep the newest copy (highest UID); delete earlier versions.
             remove_copies(session, &upload.message_id, true, can_expunge_by_uid).await
         };

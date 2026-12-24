@@ -4,6 +4,8 @@ use mail_send::smtp::message::Parameters;
 use mail_send::smtp::AssertReply;
 use mail_send::{Credentials, SmtpClient, SmtpClientBuilder};
 use rimu_core::{Core, SignedForSending};
+use std::time::Duration;
+
 use rimu_store::{AccountId, OutboxId, OutboxItem, StoreError, MAY_HAVE_BEEN_DELIVERED};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
@@ -13,6 +15,7 @@ use crate::connect::tls_connector;
 use crate::credential::Credential;
 use crate::error::{ConnectProblem, Result, SyncError};
 use crate::timeout;
+use crate::upload::Upload;
 
 /// Port on which SMTP submission speaks TLS from the first byte.
 const IMPLICIT_TLS_PORT: u16 = 465;
@@ -20,6 +23,22 @@ const IMPLICIT_TLS_PORT: u16 = 465;
 /// Servers copy it into the message's Received header, where mail-send's
 /// default, the computer's host name, would tell every recipient the name.
 const EHLO_NAME: &str = "[127.0.0.1]";
+
+/// How many of the client's time limits the server has to answer the whole
+/// message: 10 minutes, the time RFC 5321 (4.5.3.2.6) asks for, as servers
+/// check a message before they take it, and giving up early leaves it unknown
+/// whether they did.
+const REPLY_PATIENCE: u32 = 10;
+/// Longest wait for the reply of a server that hung up on an upload.
+const LAST_WORDS: Duration = Duration::from_secs(5);
+
+/// A server's reply to a message.
+struct Reply {
+    /// Its code, from 200 to 599.
+    code: u16,
+    /// The whole reply, as mail-send writes it.
+    text: String,
+}
 
 /// Address of an SMTP submission server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,12 +83,12 @@ enum Attempt {
     Refused(String),
     /// A 4xx reply: try again later.
     Deferred(String),
-    /// The connection broke before any of the message data went out: the
+    /// The connection broke before the end of the message data went out: the
     /// server cannot have it, so it is tried again later.
     Broken(SyncError),
-    /// The connection broke (or the reply made no sense) after the message
-    /// data started to go out and before the server's final reply: the
-    /// server may have taken it, so it is not sent again by itself.
+    /// The connection broke (or the reply made no sense) after the whole
+    /// message data went out and before the server's final reply: the server
+    /// may have taken it, so it is not sent again by itself.
     Uncertain(SyncError),
 }
 
@@ -149,14 +168,16 @@ fn submission<'a>(
 /// (messages inside their undo-send delay are skipped). Each message is
 /// claimed (queued to sending) before it is read and handed over, and one
 /// that cannot be claimed (cancelled or taken back since the listing) is
-/// skipped, so it is sent at most once. A claimed message whose stored file
+/// skipped, so it is sent at most once. Messages tried less often go first,
+/// so that one the connection always breaks on does not hold up the others.
+/// A claimed message whose stored file
 /// cannot be read fails on its own with the reason on it, and the pass goes
 /// on; a database failure while reading it puts it back in the queue and
 /// ends the pass with that error. A message the server refuses stays in the
 /// outbox as failed, and so does one that was to be signed and cannot be
 /// (nothing of it is sent); a temporary refusal leaves it queued; a connection that breaks
-/// before the message data went out ends the pass with an error and leaves
-/// the message queued; one that breaks after that ends the pass with an
+/// before the end of the message data went out ends the pass with an error
+/// and leaves the message queued; one that breaks after that ends the pass with an
 /// error and parks the message as failed with an error text starting with
 /// [`MAY_HAVE_BEEN_DELIVERED`]. An accepted message is filed in the Sent
 /// mailbox locally before it leaves the outbox. Call it while holding the
@@ -172,7 +193,9 @@ where
     T: AsyncRead + AsyncWrite + Unpin,
 {
     let mut report = SendReport::default();
-    for item in blocking(|| core.store().due_outgoing(account, now))? {
+    let mut due = blocking(|| core.store().due_outgoing(account, now))?;
+    due.sort_by_key(|item| item.attempts);
+    for item in due {
         // Only the pass that moves it from queued to sending may send it,
         // and only a claimed message stays put while it is read.
         if !blocking(|| core.store().claim_outgoing(item.id))? {
@@ -307,9 +330,8 @@ fn settled(id: OutboxId, changed: bool) {
 ///
 /// Inputs: the client, the outbox entry and its raw bytes. The envelope
 /// (MAIL FROM, RCPT TO, DATA) is sent first: a failure there happens before
-/// any message data went out. Then the data and its final reply, under the
-/// client's time limit: a failure there leaves it unknown whether the server
-/// took the message. Returns how the attempt ended. After a refusal the mail
+/// any message data went out. Then the data and its final reply
+/// ([`hand_over`]). Returns how the attempt ended. After a refusal the mail
 /// transaction is reset so the next message starts clean.
 async fn attempt<T>(client: &mut SmtpClient<T>, item: &OutboxItem, raw: &[u8]) -> Attempt
 where
@@ -324,25 +346,15 @@ where
         client.cmd(b"DATA\r\n").await?.assert_code(354)
     };
     let outcome = match envelope.await {
-        Ok(()) => {
-            // From here on the server may end up with the message.
-            let limit = client.timeout;
-            let data = tokio::time::timeout(limit, async {
-                client.write_message(raw).await?;
-                client.read().await
-            });
-            match data.await {
-                Ok(Ok(reply)) if (200..300).contains(&reply.code) => return Attempt::Sent,
-                Ok(Ok(reply)) if (500..600).contains(&reply.code) => Attempt::Refused(reply.to_string()),
-                Ok(Ok(reply)) if (400..500).contains(&reply.code) => Attempt::Deferred(reply.to_string()),
-                // A reply outside 2xx-5xx, an I/O error or the time limit.
-                Ok(Ok(reply)) => {
-                    return Attempt::Uncertain(SyncError::Smtp(mail_send::Error::UnexpectedReply(reply).to_string()))
-                }
-                Ok(Err(e)) => return Attempt::Uncertain(SyncError::Smtp(e.to_string())),
-                Err(_) => return Attempt::Uncertain(SyncError::Smtp(mail_send::Error::Timeout.to_string())),
-            }
-        }
+        // From here on the server may end up with the message.
+        Ok(()) => match hand_over(client, raw).await {
+            Ok(reply) if (200..300).contains(&reply.code) => return Attempt::Sent,
+            Ok(reply) if (500..600).contains(&reply.code) => Attempt::Refused(reply.text),
+            Ok(reply) if (400..500).contains(&reply.code) => Attempt::Deferred(reply.text),
+            // A 3xx reply makes no sense here.
+            Ok(reply) => return Attempt::Uncertain(SyncError::Smtp(format!("Unexpected reply: {}", reply.text))),
+            Err(ended) => return ended,
+        },
         Err(mail_send::Error::UnexpectedReply(reply)) if (500..600).contains(&reply.code) => {
             Attempt::Refused(reply.to_string())
         }
@@ -357,6 +369,63 @@ where
         Ok(()) => outcome,
         Err(e) => Attempt::Broken(SyncError::Smtp(e.to_string())),
     }
+}
+
+/// Send the data of a message the server asked for and read its reply.
+///
+/// Inputs: the client, after the server answered DATA, and the message's raw
+/// bytes. The upload may take as long as it needs, but fails when the
+/// connection takes nothing for the client's time limit ([`Upload`]); then
+/// the server has [`REPLY_PATIENCE`] times that limit to answer. Returns the
+/// reply to the whole message, or how the attempt ended when the
+/// conversation cannot go on: `Broken` when it failed before the final dot
+/// went out, as the server cannot have the message then; `Refused` or
+/// `Deferred` when the server had said so before it hung up on the upload;
+/// and `Uncertain` when it failed after the final dot.
+async fn hand_over<T>(client: &mut SmtpClient<T>, raw: &[u8]) -> std::result::Result<Reply, Attempt>
+where
+    T: AsyncRead + AsyncWrite + Unpin,
+{
+    let limit = client.timeout;
+    let mut upload = SmtpClient { stream: Upload::new(&mut client.stream, limit), timeout: limit };
+    let written = upload.write_message(raw).await;
+    let whole = upload.stream.took_final_dot();
+    match written {
+        Ok(()) => reply_within(client, limit * REPLY_PATIENCE).await.map_err(|e| Attempt::Uncertain(smtp_error(&e))),
+        Err(e) if whole => Err(Attempt::Uncertain(smtp_error(&e.into()))),
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+            Err(Attempt::Broken(smtp_error(&mail_send::Error::Timeout)))
+        }
+        Err(e) => Err(match reply_within(client, limit.min(LAST_WORDS)).await {
+            // It says why it hung up, such as 552 for a message too large.
+            Ok(reply) if (500..600).contains(&reply.code) => Attempt::Refused(reply.text),
+            Ok(reply) if (400..500).contains(&reply.code) => Attempt::Deferred(reply.text),
+            Ok(_) | Err(_) => Attempt::Broken(smtp_error(&e.into())),
+        }),
+    }
+}
+
+/// Read one reply under a time limit.
+///
+/// Inputs: the client and the limit. Returns the reply, or an error when
+/// none came in time, the connection ended, or the reply cannot be read or
+/// has a code outside 200 to 599.
+async fn reply_within<T>(client: &mut SmtpClient<T>, limit: Duration) -> mail_send::Result<Reply>
+where
+    T: AsyncRead + AsyncWrite + Unpin,
+{
+    let reply = tokio::time::timeout(limit, client.read()).await.unwrap_or(Err(mail_send::Error::Timeout))?;
+    if !(200..600).contains(&reply.code) {
+        return Err(mail_send::Error::UnexpectedReply(reply));
+    }
+    Ok(Reply { code: reply.code, text: reply.to_string() })
+}
+
+/// An SMTP failure as the sync reports it.
+///
+/// Input: mail-send's error. Returns it with its text.
+fn smtp_error(error: &mail_send::Error) -> SyncError {
+    SyncError::Smtp(error.to_string())
 }
 
 /// Run a blocking store call from async code (see `sync::blocking`).

@@ -12,10 +12,13 @@ use crate::error::{Result, SyncError};
 
 /// Limit for connecting, the TLS handshake and logging in.
 pub(crate) const CONNECT: Duration = Duration::from_secs(30);
-/// Limit for a command with a short reply (SELECT, STORE, MOVE, LIST, IDLE start and end).
+/// Limit for a command with a short reply (SELECT, STORE, MOVE, LIST, IDLE
+/// start and end), and for an upload during which the connection takes
+/// nothing (see [`crate::upload`]).
 pub(crate) const COMMAND: Duration = Duration::from_secs(60);
 /// Limit for a command whose reply grows with the mailbox or carries message
-/// bodies (UID SEARCH, FETCH of flags, FETCH of one batch of messages).
+/// bodies (UID SEARCH, FETCH of flags, FETCH of one batch of messages), and
+/// for the answer to an uploaded message.
 pub(crate) const TRANSFER: Duration = Duration::from_secs(300);
 
 /// Run a network step under a time limit.

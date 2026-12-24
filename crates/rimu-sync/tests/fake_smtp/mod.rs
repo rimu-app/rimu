@@ -6,13 +6,19 @@
 //! it hang up at RCPT (before any message data); one at `drop.example` makes
 //! it keep the message and hang up before its final reply; one at
 //! `gated.example` makes it keep the message and wait for the [`Gate`]
-//! before replying.
+//! before replying. How it takes the message data can be scripted too: at
+//! `crawl.example` a little every 20 ms, at `stall.example` only the first
+//! of it, at `large.example` the first of it before it answers 552 and hangs
+//! up, and at `cutoff.example` the first of it before it hangs up. At
+//! `late.example` it takes the data and replies after half a second, at
+//! `silent.example` never.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
 /// One message the server accepted.
@@ -55,10 +61,21 @@ pub async fn start_gated(bag: Mailbag, gate: Arc<Gate>) -> SocketAddr {
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
-            tokio::spawn(serve(socket, bag.clone(), gate.clone()));
+            serve_on(socket, bag.clone(), gate.clone());
         }
     });
     addr
+}
+
+/// Serve one connection in the background.
+///
+/// Inputs: the server's end of the connection (a socket, or a pipe whose
+/// buffer the test chose), the bag and the gate.
+pub fn serve_on<S>(connection: S, bag: Mailbag, gate: Arc<Gate>)
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
+    tokio::spawn(serve(connection, bag, gate));
 }
 
 /// The address between `<` and `>` of a MAIL or RCPT line.
@@ -71,10 +88,10 @@ fn address_of(line: &str) -> String {
 
 /// Serve one connection until QUIT or disconnect.
 ///
-/// Inputs: the socket, the bag for accepted messages and the gate for
+/// Inputs: the connection, the bag for accepted messages and the gate for
 /// `gated.example` recipients.
-async fn serve(socket: TcpStream, bag: Mailbag, gate: Arc<Gate>) {
-    let (read, mut write) = socket.into_split();
+async fn serve<S: AsyncRead + AsyncWrite>(connection: S, bag: Mailbag, gate: Arc<Gate>) {
+    let (read, mut write) = tokio::io::split(connection);
     let mut lines = BufReader::new(read).lines();
     write.write_all(b"220 fake ESMTP ready\r\n").await.unwrap();
     let (mut helo, mut mail_from, mut rcpt_to) = (String::new(), String::new(), Vec::new());
@@ -104,8 +121,23 @@ async fn serve(socket: TcpStream, bag: Mailbag, gate: Arc<Gate>) {
             }
         } else if upper == "DATA" {
             write.write_all(b"354 go ahead\r\n").await.unwrap();
+            let is_at = |domain: &str| rcpt_to.iter().any(|rcpt| rcpt.ends_with(domain));
             let mut data = String::new();
+            let mut line_count = 0;
             while let Ok(Some(body_line)) = lines.next_line().await {
+                line_count += 1;
+                if line_count % 100 == 0 {
+                    if is_at("@crawl.example") {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    } else if is_at("@stall.example") {
+                        std::future::pending::<()>().await;
+                    } else if is_at("@large.example") {
+                        let _ = write.write_all(b"552 5.3.4 message too big\r\n").await;
+                        return;
+                    } else if is_at("@cutoff.example") {
+                        return;
+                    }
+                }
                 if body_line == "." {
                     break;
                 }
@@ -118,10 +150,16 @@ async fn serve(socket: TcpStream, bag: Mailbag, gate: Arc<Gate>) {
                 rcpt_to: rcpt_to.clone(),
                 data,
             });
-            if rcpt_to.iter().any(|rcpt| rcpt.ends_with("@drop.example")) {
+            if is_at("@drop.example") {
                 break;
             }
-            if rcpt_to.iter().any(|rcpt| rcpt.ends_with("@gated.example")) {
+            if is_at("@late.example") {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            if is_at("@silent.example") {
+                std::future::pending::<()>().await;
+            }
+            if is_at("@gated.example") {
                 gate.arrived.notify_one();
                 gate.release.notified().await;
             }

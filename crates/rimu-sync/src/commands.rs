@@ -12,7 +12,8 @@
 //! BAD is `Bad`, and a connection that closes first is `ConnectionLost`.
 //! Untagged responses that are not part of the answer (new mail, expunges in
 //! the selected mailbox) are passed over, as the sync re-reads the mailbox
-//! anyway. Callers keep their own time limits around these.
+//! anyway. Callers keep their own time limits around these, except around
+//! [`append`], whose steps have limits of their own.
 
 use std::collections::HashSet;
 
@@ -24,6 +25,8 @@ use tokio::io::AsyncWriteExt;
 
 use crate::connect::ImapStream;
 use crate::error::{Result, SyncError};
+use crate::timeout::{self, within};
+use crate::upload::Upload;
 
 /// One FETCH response, with what the sync reads from it copied out.
 ///
@@ -208,25 +211,54 @@ pub(crate) async fn capabilities<S: ImapStream>(session: &mut Session<S>) -> Res
 
 /// Run `APPEND`: put a message into a mailbox.
 ///
-/// Inputs: the session, the mailbox name as the server lists it, the flags
-/// in IMAP syntax (such as `(\Seen)`) and the message. The message is sent
+/// Inputs: the session, a short description of the step for the error
+/// message of a time limit, the mailbox name as the server lists it, the
+/// flags in IMAP syntax (such as `(\Seen)`) and the message. It keeps its own
+/// time limits: [`timeout::COMMAND`] until the server asks for the message
+/// and for an upload that stands still (one that moves takes as long as it
+/// needs), [`timeout::TRANSFER`] for the answer after it. The message is sent
 /// only after the server asks for it; a NO or BAD in place of that request
 /// is `Error::No` or `Bad` and leaves the connection ready for the next
 /// command, as does one after the message. Returns once the server ended the
-/// command with OK; a connection that closes first is `ConnectionLost`.
+/// command with OK; a connection that closes first is `ConnectionLost`, and
+/// a limit that passes `Timeout`.
 pub(crate) async fn append<S: ImapStream>(
     session: &mut Session<S>,
+    what: &'static str,
     mailbox: &str,
     flags: &str,
     message: &[u8],
 ) -> Result<()> {
-    let tag = session.run_command(format!("APPEND {} {flags} {{{}}}", quote(mailbox)?, message.len())).await?;
+    let command = format!("APPEND {} {flags} {{{}}}", quote(mailbox)?, message.len());
+    let tag = within(what, timeout::COMMAND, ask_to_append(session, command)).await?;
+    let mut upload = Upload::new(session.get_mut(), timeout::COMMAND);
+    let uploading = async {
+        upload.write_all(message).await?;
+        upload.write_all(b"\r\n").await?;
+        upload.flush().await
+    };
+    uploading.await.map_err(|e| match e.kind() {
+        std::io::ErrorKind::TimedOut => SyncError::Timeout { what, seconds: timeout::COMMAND.as_secs() },
+        // `ErrorKind` is an open set: any other failure of the connection.
+        _ => e.into(),
+    })?;
+    within(what, timeout::TRANSFER, finish(session, &tag, |_| {})).await
+}
+
+/// Send an `APPEND` command and read up to the server's request for the
+/// message.
+///
+/// Inputs: the session and the command with the message's length. Returns
+/// the command's tag once the server asked for the message, or an error as
+/// [`append`].
+async fn ask_to_append<S: ImapStream>(session: &mut Session<S>, command: String) -> Result<RequestId> {
+    let tag = session.run_command(command).await?;
     loop {
         let Some(response) = session.read_response().await? else {
             return Err(ImapError::ConnectionLost.into());
         };
         match response.parsed() {
-            Response::Continue(_) => break,
+            Response::Continue(_) => return Ok(tag),
             Response::Done { tag: done, status, outcome } if *done == tag => {
                 let said = outcome.information.as_deref().unwrap_or_default().to_string();
                 return match status {
@@ -244,11 +276,6 @@ pub(crate) async fn append<S: ImapStream>(
             _ => {}
         }
     }
-    let stream = session.get_mut();
-    stream.write_all(message).await?;
-    stream.write_all(b"\r\n").await?;
-    stream.flush().await?;
-    finish(session, &tag, |_| {}).await
 }
 
 /// Split a command's result into a refusal by the server and real failures.
@@ -353,6 +380,8 @@ fn quote(name: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader, DuplexStream};
 
     #[test]
     fn a_refusal_is_told_apart_from_a_failure() {
@@ -375,5 +404,55 @@ mod tests {
         assert_eq!(quote("Sent Items").unwrap(), "\"Sent Items\"");
         assert_eq!(quote("a\"b\\c").unwrap(), "\"a\\\"b\\\\c\"");
         assert!(quote("bad\r\nLOGOUT").is_err());
+    }
+
+    /// A session with a server that asks for an appended message, takes it
+    /// 1 KB at a time and then answers.
+    ///
+    /// Inputs: how long the server waits before each KB, how many bytes it
+    /// takes before it stops reading for good, and how long it waits before
+    /// its answer. Returns the session, not logged in.
+    async fn appending(pace: Duration, takes: usize, answers_after: Duration) -> Session<DuplexStream> {
+        let (near, far) = tokio::io::duplex(1024);
+        tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(far);
+            let mut lines = BufReader::with_capacity(1024, read);
+            let mut line = String::new();
+            lines.read_line(&mut line).await.unwrap();
+            write.write_all(b"A0001 OK logged in\r\n").await.unwrap();
+            line.clear();
+            lines.read_line(&mut line).await.unwrap();
+            let tag = line.split(' ').next().unwrap().to_string();
+            let length: usize = line.trim_end().trim_end_matches('}').rsplit_once('{').unwrap().1.parse().unwrap();
+            write.write_all(b"+ go ahead\r\n").await.unwrap();
+            let (mut read, mut buffer) = (0, [0; 1024]);
+            while read < length + 2 {
+                if read >= takes {
+                    std::future::pending::<()>().await;
+                }
+                tokio::time::sleep(pace).await;
+                read += lines.read(&mut buffer).await.unwrap();
+            }
+            tokio::time::sleep(answers_after).await;
+            write.write_all(format!("{tag} OK done\r\n").as_bytes()).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        async_imap::Client::new(near).login("me", "secret").await.map_err(|(e, _)| e).unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_append_may_take_long_but_not_stand_still() {
+        let message = vec![b'a'; 20 * 1024];
+        let pace = timeout::COMMAND - Duration::from_secs(5);
+        let started = tokio::time::Instant::now();
+        let mut slow = appending(pace, usize::MAX, timeout::COMMAND).await;
+        append(&mut slow, "uploading", "Drafts", "()", &message).await.unwrap();
+        assert!(started.elapsed() > timeout::TRANSFER * 3, "{:?}", started.elapsed());
+
+        let started = tokio::time::Instant::now();
+        let mut stalled = appending(Duration::ZERO, 5000, Duration::ZERO).await;
+        let failed = append(&mut stalled, "uploading", "Drafts", "()", &message).await;
+        assert!(matches!(failed, Err(SyncError::Timeout { what: "uploading", seconds: 60 })), "{failed:?}");
+        assert!(started.elapsed() < timeout::COMMAND * 2, "{:?}", started.elapsed());
     }
 }
