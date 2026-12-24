@@ -22,6 +22,8 @@ fn semantic_candidates_beyond_the_keyword_list_are_keyword_hits() {
             from: vec![Address { name: None, email: Some("x@example.com".into()) }],
             to: Vec::new(),
             cc: Vec::new(),
+            bcc: Vec::new(),
+            size: 0,
             body: String::new(),
             attachments: Vec::new(),
         };

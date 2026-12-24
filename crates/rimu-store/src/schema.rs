@@ -62,6 +62,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0054_action_refused.sql"),
     include_str!("../migrations/0055_invite_version.sql"),
     include_str!("../migrations/0057_sent_marks.sql"),
+    include_str!("../migrations/0058_search_marks.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -570,6 +571,7 @@ mod tests {
                 "message_by_header_id",
                 "draft_copy_by_draft",
                 "message_marks_waiting",
+                "message_sent_marks",
             ];
             after.retain(|(name, _)| !added.contains(&name.as_str()));
             assert_eq!(after, triggers_before, "every trigger and index as it was");

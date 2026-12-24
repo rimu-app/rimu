@@ -6,8 +6,8 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
-use crate::sent_marks::with_marks;
-use crate::snooze::NOT_SNOOZED_INBOX_COPY;
+use crate::sent_marks::{with_marks, SentMark};
+use crate::snooze::{snoozed_inbox_copy, NOT_SNOOZED_INBOX_COPY};
 use crate::types::{AccountId, Flags, MailboxId, MailboxRole, MessageSummary, ThreadId};
 
 /// A server copy of a message in another mailbox, as [`copy_elsewhere_in`] finds it.
@@ -38,6 +38,11 @@ pub(crate) fn copy_elsewhere_in(conn: &Connection, doc_id: DocId, not_in: Mailbo
         )
         .optional()?)
 }
+
+/// The messages with a mark (`?1`, as a flag), on a copy or kept with the
+/// message itself.
+pub(crate) const MARKED_DOCS: &str = "SELECT message_id FROM mailbox_message WHERE flags & ?1 = ?1
+     UNION ALL SELECT id FROM message WHERE sent_marks != 0 AND sent_marks & ?1 = ?1";
 
 /// Message columns selected for a [`MessageSummary`]; the flags column is
 /// appended by each query.
@@ -376,6 +381,24 @@ impl Store {
     /// caller, for `is:unread`.
     pub fn flagged_docs(&self, flags: Flags) -> Result<DocSet> {
         self.doc_set("SELECT message_id FROM mailbox_message WHERE flags & ?1 = ?1", flags.0 as i64)
+    }
+
+    /// The set of messages that were answered, or forwarded.
+    ///
+    /// Input: the mark. A message has it when one of its copies says so or
+    /// when it was sent from here ([`crate::sent_marks`]), as in the lists.
+    /// Used as a search allow-list for `is:answered` and `is:forwarded`.
+    pub fn marked_docs(&self, mark: SentMark) -> Result<DocSet> {
+        self.doc_set(MARKED_DOCS, mark.flag().0 as i64)
+    }
+
+    /// The set of messages the Snoozed list shows: those of snoozed
+    /// conversations that are in an Inbox.
+    ///
+    /// Used as a search allow-list for `is:snoozed`.
+    pub fn snoozed_docs(&self) -> Result<DocSet> {
+        let sql = format!("SELECT mm.message_id FROM mailbox_message mm WHERE ?1 AND {}", snoozed_inbox_copy());
+        self.doc_set(&sql, 1)
     }
 
     /// The set of all messages that have at least one copy.

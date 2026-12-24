@@ -2,10 +2,11 @@
 
 use std::collections::HashSet;
 
-use crate::build::{fuzzy_fields, BuildOptions};
+use crate::build::{fuzzy_fields, is_last_clause, BuildOptions};
 use crate::expand::Expander;
 use crate::query::{Clause, ParsedQuery, TextField, TextTerm};
 use crate::schema::Fields;
+use crate::tree::last_with_text;
 use crate::typos::names_an_address;
 use crate::words::{chunks, Chunk};
 
@@ -37,26 +38,30 @@ fn correct_term(f: &Fields, term: &TextTerm, is_last_clause: bool, expander: &Ex
 /// The corrections made to the words of `q`.
 ///
 /// Positive terms are visited in query order (a plain term, then each
-/// alternative of an `OR` group); excluded terms, operator values and quoted
+/// alternative of an `OR` group), those in groups last; excluded terms, operator values and quoted
 /// words never get a correction. A word is the one being typed when
 /// `opts.prefix_last` and it belongs to the last required clause, exactly as
 /// the query builder decides. Duplicates by `typed` keep the first. Returns
 /// the corrections in query order (see [`Expander::correction`] for the rule).
 pub fn corrections(f: &Fields, q: &ParsedQuery, opts: BuildOptions, expander: &Expander<'_>) -> Vec<Correction> {
-    let n = q.must.len();
+    let mut words: Vec<(&TextTerm, bool)> = Vec::new();
+    for (i, clause) in q.must.iter().enumerate() {
+        let is_last = is_last_clause(q, opts, i);
+        match clause {
+            Clause::Term(t) => words.push((t, is_last)),
+            Clause::Or(ts) => words.extend(ts.iter().map(|t| (t, is_last))),
+        }
+    }
+    let last = if opts.prefix_last && q.ends_in_group { last_with_text(&q.groups) } else { None };
+    for (i, group) in q.groups.iter().enumerate() {
+        words.extend(group.positive_terms(Some(i) == last));
+    }
     let mut seen: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
-    for (i, clause) in q.must.iter().enumerate() {
-        let is_last = opts.prefix_last && i + 1 == n;
-        let terms: Vec<&TextTerm> = match clause {
-            Clause::Term(t) => vec![t],
-            Clause::Or(ts) => ts.iter().collect(),
-        };
-        for term in terms {
-            if let Some(c) = correct_term(f, term, is_last, expander) {
-                if seen.insert(c.typed.clone()) {
-                    out.push(c);
-                }
+    for (term, is_last) in words {
+        if let Some(c) = correct_term(f, term, is_last, expander) {
+            if seen.insert(c.typed.clone()) {
+                out.push(c);
             }
         }
     }

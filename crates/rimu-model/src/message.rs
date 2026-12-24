@@ -60,7 +60,8 @@ impl ParsedMessage {
     ///
     /// Inputs: the store id assigned to the message and the owning account's
     /// name as matched by `account:`. Returns an [`IndexDoc`] holding copies
-    /// of the searchable fields.
+    /// of the searchable fields; its size is 0, for the caller, who has the
+    /// raw message, to set.
     pub fn to_index_doc(&self, doc_id: DocId, account: &str) -> IndexDoc {
         IndexDoc {
             doc_id,
@@ -70,6 +71,8 @@ impl ParsedMessage {
             from: self.from.clone(),
             to: self.to.clone(),
             cc: self.cc.clone(),
+            bcc: self.bcc.clone(),
+            size: 0,
             body: self.body_text.clone(),
             attachments: self
                 .attachments

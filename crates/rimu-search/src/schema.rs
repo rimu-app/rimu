@@ -56,6 +56,11 @@ pub struct Fields {
     pub to: Field,
     /// `Cc` addresses, one per line.
     pub cc: Field,
+    /// `Bcc` addresses, one per line; not in `all`, so that only `bcc:`
+    /// finds them.
+    pub bcc: Field,
+    /// Size of the raw message in bytes.
+    pub size: Field,
     /// Plain-text body.
     pub body: Field,
     /// Attachment file names, one per line.
@@ -91,6 +96,7 @@ pub fn build_schema() -> (Schema, Fields) {
     let all_opts = TextOptions::default().set_indexing_options(
         TextFieldIndexing::default().set_tokenizer(ANALYZER).set_index_option(IndexRecordOption::WithFreqs),
     );
+    let with_freqs = all_opts.clone();
     let fields = Fields {
         doc_id: b.add_u64_field(DOC_ID_FIELD, INDEXED | FAST | STORED),
         account: b.add_text_field("account", STRING | STORED),
@@ -100,6 +106,8 @@ pub fn build_schema() -> (Schema, Fields) {
         from: b.add_text_field("from", with_freqs_stored.clone()),
         to: b.add_text_field("to", with_freqs_stored.clone()),
         cc: b.add_text_field("cc", with_freqs_stored.clone()),
+        bcc: b.add_text_field("bcc", with_freqs),
+        size: b.add_u64_field("size", FAST),
         body: b.add_text_field("body", with_positions(true)),
         att_names: b.add_text_field("att_names", with_freqs_stored),
         att_text: b.add_text_field("att_text", with_positions(true)),
@@ -208,6 +216,8 @@ pub fn to_tantivy(f: &Fields, doc: &IndexDoc) -> TantivyDocument {
     d.add_text(f.from, &from);
     d.add_text(f.to, &to);
     d.add_text(f.cc, &cc);
+    d.add_text(f.bcc, join_addresses(&doc.bcc));
+    d.add_u64(f.size, doc.size);
     d.add_text(f.body, &body);
     d.add_text(f.att_names, &att_names);
     d.add_text(f.att_text, &att_text);

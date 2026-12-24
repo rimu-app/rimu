@@ -11,7 +11,7 @@ use crate::conversations::{marks_sql, size_sql, window_sql, ConversationFilter, 
 use crate::db::Store;
 use crate::outbox::BLOB_IN_USE;
 use crate::outgoing_threads::FILED_BY_HEADER_ID;
-use crate::query::{count_where_sql, in_mailboxes_with, list_where_sql};
+use crate::query::{count_where_sql, in_mailboxes_with, list_where_sql, MARKED_DOCS};
 use crate::snooze::inbox_copy_in;
 use crate::types::MailboxRole;
 
@@ -70,6 +70,20 @@ fn a_files_use_is_checked_without_reading_every_message() {
             let steps = plan(conn, BLOB_IN_USE, &[&&[0u8; 32][..]]);
             assert!(steps.iter().any(|step| step.contains("(account_id=? AND content_hash=?)")), "{steps:#?}");
             assert!(!scans(&steps, "message") && !scans(&steps, "m"), "{steps:#?}");
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// The marks kept with messages are found without reading every message.
+#[test]
+fn marked_messages_are_found_through_their_index() {
+    let (_dir, store) = store();
+    store
+        .read(|conn| {
+            let steps = plan(conn, MARKED_DOCS, &[&4i64]);
+            let marks: Vec<&String> = steps.iter().filter(|step| step.contains(" message ")).collect();
+            assert!(!marks.is_empty() && marks.iter().all(|s| s.contains("message_sent_marks")), "{steps:#?}");
             Ok(())
         })
         .unwrap();

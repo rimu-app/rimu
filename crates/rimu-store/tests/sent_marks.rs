@@ -265,3 +265,26 @@ fn a_conversation_shows_the_marks_of_its_newest_received_message() {
     f.put(at(f.inbox, 2), "c@x", &["a@x", "r@x"], 300);
     assert_eq!(f.row(Scope::Mailbox(f.inbox)), (false, false), "nobody answered the new message");
 }
+
+/// The sets behind `is:answered`, `is:forwarded` and `is:snoozed` hold what
+/// the lists show.
+#[test]
+fn the_search_sets_agree_with_the_lists() {
+    let f = fixture();
+    let here = f.put(at(f.inbox, 1), "a@x", &[], 10);
+    let elsewhere = f.put(Location { flags: Flags::ANSWERED, ..at(f.archive, 1) }, "b@x", &[], 20);
+    let both = f.put(at(f.inbox, 2), "c@x", &[], 30);
+    f.mark(here, SentMark::Answered);
+    f.mark(both, SentMark::Answered);
+    f.mark(both, SentMark::Forwarded);
+    // The server knows nothing of it.
+    f.store.set_flags(f.inbox, 1, Flags::default(), None).unwrap();
+    let docs = |mark: SentMark| f.store.marked_docs(mark).unwrap().iter().collect::<Vec<_>>();
+    assert_eq!(docs(SentMark::Answered), [here, elsewhere, both]);
+    assert_eq!(docs(SentMark::Forwarded), [both]);
+
+    assert!(f.store.snoozed_docs().unwrap().is_empty());
+    let thread = f.store.summaries(&[here]).unwrap()[0].thread;
+    assert!(f.store.snooze_thread(thread, 1_000).unwrap());
+    assert_eq!(f.store.snoozed_docs().unwrap().iter().collect::<Vec<_>>(), [here]);
+}

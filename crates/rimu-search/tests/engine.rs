@@ -27,6 +27,8 @@ fn msg(id: DocId, from: &str, subject: &str, date: i64, body: &str) -> IndexDoc 
         from: vec![addr(from)],
         to: vec![addr("me@example.com")],
         cc: Vec::new(),
+        bcc: Vec::new(),
+        size: 0,
         body: body.into(),
         attachments: Vec::new(),
     }

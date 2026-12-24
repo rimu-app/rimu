@@ -45,7 +45,7 @@ use std::time::Instant;
 
 use rimu_embed::{Embedder, VectorStore};
 use rimu_extract::{extract_attachment, pdf_parser_busy, Extraction, Limits};
-use rimu_model::DocId;
+use rimu_model::{DocId, IndexDoc};
 use rimu_search::{
     embed_step, parse_query_at, Fragment, HighlightScope, HighlightTerms, Highlighter, SearchIndex, SearchOptions,
 };
@@ -530,7 +530,8 @@ impl Core {
                 // A message that parsed at ingest parses again; skip it if the file changed underneath us.
                 if let Some(parsed) = self.listed(&raw, &text_of) {
                     added.push(*id);
-                    self.index.add(&parsed.to_index_doc(*id, &email)).map_err(CoreError::Search)?;
+                    let doc = IndexDoc { size: raw.len() as u64, ..parsed.to_index_doc(*id, &email) };
+                    self.index.add(&doc).map_err(CoreError::Search)?;
                 }
                 if busy.load(Ordering::SeqCst) && !timed_out.load(Ordering::SeqCst) {
                     deferred.push(*id);
@@ -647,9 +648,10 @@ impl Core {
     /// Search mail.
     ///
     /// Inputs: the query in Rimu's query language, the number of rows to
-    /// return and the number to skip. Folder and flag filters are resolved by
-    /// the store; Trash and Junk are hidden unless the query names a mailbox
-    /// or says `in:all`. With semantic search on, messages that match by
+    /// return and the number to skip. Folder, label and flag filters are
+    /// resolved by the store; Trash and Junk are hidden unless the query
+    /// names a mailbox or says `in:all` (in alternatives, only that one shows
+    /// them). With semantic search on, messages that match by
     /// meaning are fused into the ranking. Returns one page of results, best
     /// first.
     pub fn search(&self, query: &str, limit: usize, offset: usize) -> Result<SearchPage> {
@@ -671,14 +673,17 @@ impl Core {
         offset: usize,
     ) -> Result<SearchPage> {
         let parsed = parse_query_at(query, clock);
-        let allow = filters::allow_list(&self.store, &parsed.state_filters)?;
+        let scope = filters::resolve(&self.store, &parsed)?;
         // Announce the search first, so background embedding gets out of the way.
         let active = self.active_semantic();
         let _in_flight = active.map(|s| SearchInFlight::begin(&s.searches));
         let vectors = active.map(|s| (s, s.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner())));
         let semantic = vectors.as_ref().map(|(s, guard)| (s.embedder.as_ref(), &**guard));
         let options = SearchOptions { sort, limit, offset, ..SearchOptions::default() };
-        let results = self.index.search_with(&parsed, allow.as_ref(), semantic, &options).map_err(CoreError::Search)?;
+        let results = self
+            .index
+            .search_grouped(&parsed, scope.allow.as_ref(), &scope.groups, semantic, &options)
+            .map_err(CoreError::Search)?;
         drop(vectors);
 
         let ids: Vec<DocId> = results.hits.iter().map(|hit| hit.doc_id).collect();

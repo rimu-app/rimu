@@ -19,6 +19,8 @@ fn index_of(subjects: &[(u64, &str)]) -> (tempfile::TempDir, SearchIndex) {
             from: vec![Address { name: None, email: Some("x@example.com".into()) }],
             to: Vec::new(),
             cc: Vec::new(),
+            bcc: Vec::new(),
+            size: 0,
             body: String::new(),
             attachments: Vec::new(),
         };

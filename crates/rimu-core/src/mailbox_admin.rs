@@ -7,9 +7,10 @@
 //! back to record the result. See "Folder management" in
 //! `docs/architecture.md`.
 
+use rimu_search::{rewrite_label_terms, rewrite_mailbox_terms};
 use rimu_store::{
-    decode_mailbox_name, delimiter_for, encode_mailbox_name, is_below, subtree_of, Account, AccountId, Mailbox,
-    MailboxId, MailboxRenamed,
+    decode_mailbox_name, delimiter_for, encode_mailbox_name, is_below, label_spelling, subtree_of, Account, AccountId,
+    Mailbox, MailboxId, MailboxRenamed,
 };
 
 use crate::{Core, CoreError, Result};
@@ -347,7 +348,8 @@ impl Core {
     /// stored folders below it, and rewrites every saved search whose `in:`
     /// or `folder:` term names the folder or one below it (by its full
     /// name as people read it, or as the server lists it; letter case
-    /// ignored) to the new name, in one transaction
+    /// ignored), or whose `label:` term does ([`renamed_label`]), to the new
+    /// name, in one transaction
     /// ([`rimu_store::Store::rename_mailbox_tree`]). Returns what changed.
     pub fn record_rename(&self, plan: &RenamePlan) -> Result<MailboxRenamed> {
         let old_wire = plan.mailbox.name.clone();
@@ -365,9 +367,28 @@ impl Core {
                 Some(format!("{new_read}{delimiter}{below}"))
             })
         };
-        let rewrite = |query: &str| rimu_search::rewrite_mailbox_terms(query, &rename);
+        let rename_label = |label: &str| renamed_label(label, &old_read, &new_read, delimiter);
+        let rewrite = |query: &str| {
+            let folders = rewrite_mailbox_terms(query, &rename);
+            rewrite_label_terms(folders.as_deref().unwrap_or(query), &rename_label).or(folders)
+        };
         Ok(self.store().rename_mailbox_tree(plan.mailbox.id, &old_wire, &plan.new_wire_name, &rewrite)?)
     }
+}
+
+/// What a `label:` that names a renamed folder, or one below it, says now.
+///
+/// Inputs: the label as typed, the folder's full name before and after, as
+/// people read them, and the delimiter in them. The label can be written in
+/// any way [`label_spelling`] knows. Returns the new full name, with `/`
+/// between folders, and what the label had below it, or `None` when the
+/// label is another one.
+fn renamed_label(label: &str, old: &str, new: &str, delimiter: char) -> Option<String> {
+    let end = label.char_indices().map(|(at, _)| at).chain([label.len()]).nth(old.chars().count())?;
+    let (name, below) = label.split_at(end);
+    let is_it = label_spelling(name, Some(delimiter)) == label_spelling(old, Some(delimiter));
+    let is_whole = below.is_empty() || below.starts_with(['/', delimiter]);
+    (is_it && is_whole).then(|| format!("{}{below}", new.replace(delimiter, "/")))
 }
 
 /// `value` without a leading `prefix`, letter case ignored.
@@ -382,6 +403,23 @@ fn strip_prefix_ignoring_case<'a>(value: &'a str, prefix: &str) -> Option<&'a st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A label follows its folder's new name, however it is written.
+    #[test]
+    fn a_label_is_renamed_with_its_folder() {
+        let renamed = |label: &str| renamed_label(label, "Work.Old Plans", "Jobs.2026", '.');
+        for (label, expected) in [
+            ("Work/Old Plans", Some("Jobs/2026")),
+            ("work/old-plans", Some("Jobs/2026")),
+            ("work.old-plans/june", Some("Jobs/2026/june")),
+            ("work/old-plansandmore", None),
+            ("old-plans", None),
+            ("work", None),
+            ("", None),
+        ] {
+            assert_eq!(renamed(label).as_deref(), expected, "{label}");
+        }
+    }
 
     /// A stored mailbox of account 1.
     fn row(id: i64, name: &str, role: Option<rimu_store::MailboxRole>) -> Mailbox {
