@@ -59,6 +59,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0051_garbled_text.sql"),
     include_str!("../migrations/0052_draft_copies.sql"),
     include_str!("../migrations/0053_plain_names.sql"),
+    include_str!("../migrations/0054_action_refused.sql"),
 ];
 
 /// Bring the database up to the newest schema version.

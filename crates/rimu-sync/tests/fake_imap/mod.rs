@@ -74,6 +74,9 @@ pub struct FakeMailbox {
     pub drop_during_body_fetch: bool,
     /// When set, SELECT of this mailbox is answered NO.
     pub refuse_select: bool,
+    /// When set, SELECT and STORE in this mailbox are answered NO because the
+    /// server is busy.
+    pub busy: bool,
     /// When set on any mailbox, the server has no UIDPLUS: it does not name
     /// the capability, refuses `UID EXPUNGE` and gives no `APPENDUID`.
     pub no_uidplus: bool,
@@ -451,6 +454,9 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 return;
             }
             match mailboxes.lock().unwrap().get(&name) {
+                Some(mailbox) if mailbox.busy && upper.starts_with("SELECT ") => {
+                    "NO [UNAVAILABLE] try again later".to_string()
+                }
                 Some(mailbox) if mailbox.refuse_select && upper.starts_with("SELECT ") => {
                     "NO [NOPERM] mailbox cannot be opened for writing".to_string()
                 }

@@ -9,6 +9,7 @@ use rimu_store::{AccountId, Action, ActionKind, Fenced, Flags, MailboxId, PassFe
 use crate::commands;
 use crate::connect::ImapStream;
 use crate::error::{Result, SyncError};
+use crate::refusals::is_temporary;
 use crate::sync::account_removed;
 use crate::timeout::{self, within};
 
@@ -17,7 +18,7 @@ use crate::timeout::{self, within};
 pub struct FlushReport {
     /// Actions the server accepted.
     pub applied: usize,
-    /// Actions the server refused; their local change was rolled back.
+    /// Actions the server refused for good; their local change was rolled back.
     pub rejected: usize,
 }
 
@@ -29,12 +30,29 @@ enum Sent {
     /// Refused by the server with this explanation, or refused here
     /// because the copy's UID no longer names it on the server.
     Rejected(String),
+    /// Refused by the server with this explanation for a reason that may
+    /// pass ([`is_temporary`]): it is sent again after a pause.
+    Postponed(String),
     /// Not sent, for this reason, and left queued for a later flush.
     Held(&'static str),
     /// Not sent: no longer queued since the flush read it (undone, or
     /// dropped with the copies of its mailbox when another pass found it
     /// renumbered).
     Gone,
+}
+
+impl Sent {
+    /// The outcome of a command the server refused.
+    ///
+    /// Input: the server's reason. Nothing may have been changed by the
+    /// action's earlier commands, since it may be sent again from the start.
+    fn refused(reason: String) -> Sent {
+        if is_temporary(&reason) {
+            Sent::Postponed(reason)
+        } else {
+            Sent::Rejected(reason)
+        }
+    }
 }
 
 /// The destination of a copy or move as `COPYUID` names it.
@@ -67,8 +85,10 @@ fn flush_lock(account: AccountId) -> std::sync::Arc<tokio::sync::Mutex<()>> {
 ///
 /// Inputs: the core, the account, an authenticated session and the current
 /// time in Unix seconds (actions inside their undo window are skipped). An
-/// action the server refuses (`NO` or `BAD`) is rolled back locally, and so
-/// is one whose mailbox the server renumbered (a new UIDVALIDITY) since its
+/// action the server refuses (`NO` or `BAD`) is rolled back locally, unless
+/// the refusal is one that may pass: then it stays queued and is sent again
+/// after a pause, for up to a day ([`rimu_store::Store::postpone_action`]).
+/// Rolled back is also one whose mailbox the server renumbered (a new UIDVALIDITY) since its
 /// copy was downloaded, without any command being sent for it. One whose
 /// mailbox has no UIDVALIDITY stored stays queued, unsent (see [`send`]).
 /// A destination UID from `COPYUID` is recorded only under the UIDVALIDITY
@@ -127,8 +147,13 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
         is_gmail: capabilities.contains("X-GM-EXT-1"),
     };
     let mut selected: Option<(MailboxId, u32)> = None;
+    // Messages with a change that waits: later changes to them wait too.
+    let mut waiting = std::collections::HashSet::new();
 
     for action in actions {
+        if waiting.contains(&action.doc_id) {
+            continue;
+        }
         let started = std::time::Instant::now();
         let outcome = within(
             "sending a queued action",
@@ -150,6 +175,18 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
                 tracing::warn!(action = action.id.0, reason, "server refused an action; rolling it back");
                 under_fence(core, fence, || core.store().reject_action(action.id).map(Some))?;
                 report.rejected += 1;
+            }
+            Ok(Sent::Postponed(reason)) => {
+                let waits =
+                    under_fence(core, fence, || core.store().postpone_action(action.id, &reason, now).map(Some))?;
+                if waits == Some(false) {
+                    tracing::warn!(action = action.id.0, reason, "server kept refusing an action; rolling it back");
+                    under_fence(core, fence, || core.store().reject_action(action.id).map(Some))?;
+                    report.rejected += 1;
+                } else {
+                    waiting.insert(action.doc_id);
+                    tracing::info!(action = action.id.0, reason, "server refused an action for now");
+                }
             }
             Ok(Sent::Held(reason)) => {
                 tracing::info!(action = action.id.0, reason, "action not sent yet");
@@ -273,7 +310,7 @@ async fn send<S: ImapStream>(
                     SyncError::Protocol(format!("no UIDVALIDITY for the mailbox {}", target.mailbox_name))
                 })?,
                 Err(async_imap::error::Error::No(reason) | async_imap::error::Error::Bad(reason)) => {
-                    return Ok(Sent::Rejected(reason))
+                    return Ok(Sent::refused(reason))
                 }
                 // Everything else (network, protocol; the enum is
                 // non-exhaustive) leaves the connection unusable, as in `refusal`.
@@ -302,7 +339,8 @@ async fn send<S: ImapStream>(
                 }
                 let query = format!("{sign}FLAGS.SILENT ({})", flag_names(flags));
                 if let Some(reason) = refusal(store(session, uid, &query).await)? {
-                    return Ok(Sent::Rejected(reason));
+                    // A STORE that was done already is harmless to repeat.
+                    return Ok(Sent::refused(reason));
                 }
             }
             Ok(Sent::Applied(None))
@@ -340,7 +378,7 @@ async fn send<S: ImapStream>(
             // for good, depending on the account's settings.
             let query = format!("-X-GM-LABELS ({})", gmail_label(&other_name(&target)?));
             match refusal(store(session, uid, &query).await)? {
-                Some(reason) => Ok(Sent::Rejected(reason)),
+                Some(reason) => Ok(Sent::refused(reason)),
                 None => Ok(Sent::Applied(None)),
             }
         }
@@ -416,7 +454,7 @@ async fn copy_command<S: ImapStream>(session: &mut Session<S>, command: String) 
                 let text = || outcome.information.as_deref().unwrap_or("no reason given").to_string();
                 return match status {
                     Status::Ok => Ok(Sent::Applied(new_uid)),
-                    Status::No | Status::Bad => Ok(Sent::Rejected(text())),
+                    Status::No | Status::Bad => Ok(Sent::refused(text())),
                     Status::PreAuth | Status::Bye => Err(SyncError::Protocol(format!("unexpected reply to {command}"))),
                 };
             }

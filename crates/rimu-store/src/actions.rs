@@ -86,6 +86,13 @@ pub struct Action {
 /// How long a completed action stays reversible, in seconds.
 const DONE_RETENTION_SECS: i64 = 86_400;
 
+/// The shortest and longest pause before an action the server refused for a
+/// passing reason is sent again, in seconds.
+const REFUSED_PAUSE_SECS: std::ops::RangeInclusive<i64> = 60..=3_600;
+
+/// How long such an action is tried before it counts as refused, in seconds.
+const REFUSED_PATIENCE_SECS: i64 = 86_400;
+
 /// Columns selected for an [`Action`], in the order [`action_from_row`] reads them.
 const ACTION_COLUMNS: &str =
     "id, account_id, mailbox_id, uid, message_id, kind, add_flags, remove_flags, dest_mailbox_id, \
@@ -293,11 +300,16 @@ impl Store {
     /// Queued actions of an account that are due, oldest first.
     ///
     /// Inputs: the account and the current time in Unix seconds. Actions
-    /// still inside their undo window are left out.
+    /// still inside their undo window are left out, and so are those waiting
+    /// after a passing refusal ([`Store::postpone_action`]) with every later
+    /// action on the same message, since changes to a message keep their order.
     pub fn due_actions(&self, account: AccountId, now: i64) -> Result<Vec<Action>> {
         self.read(|conn| {
             let sql =
-                format!("SELECT {ACTION_COLUMNS} FROM action WHERE account_id = ?1 AND state = 'pending' AND not_before <= ?2 ORDER BY id");
+                format!("SELECT {ACTION_COLUMNS} FROM action a WHERE account_id = ?1 AND state = 'pending' AND not_before <= ?2
+                 AND NOT EXISTS (SELECT 1 FROM action w WHERE w.message_id = a.message_id AND w.state = 'pending'
+                                 AND w.id < a.id AND w.refused_since IS NOT NULL AND w.not_before > ?2)
+                 ORDER BY id");
             let mut stmt = conn.prepare_cached(&sql)?;
             let rows =
                 stmt.query_map(params![account.0, now], action_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -489,6 +501,33 @@ impl Store {
         self.write(|tx| {
             let (action, prev_flags) = load_action(tx, id)?.ok_or(StoreError::NotFound("action"))?;
             revert(tx, &action, prev_flags)
+        })
+    }
+
+    /// Record that the server refused an action for a reason that may pass.
+    ///
+    /// Inputs: the action id, the server's reason and the current time in
+    /// Unix seconds. The action stays queued and is due again after a pause
+    /// as long as it has been refused so far, from a minute to an hour.
+    /// Returns false, changing nothing, once it has been refused for a day:
+    /// the caller then rejects it ([`Store::reject_action`]).
+    pub fn postpone_action(&self, id: ActionId, reason: &str, now: i64) -> Result<bool> {
+        self.write(|tx| {
+            let since: Option<i64> = tx
+                .query_row("SELECT refused_since FROM action WHERE id = ?1 AND state = 'pending'", [id.0], |row| row.get(0))
+                .optional()?
+                .ok_or(StoreError::NotFound("action"))?;
+            let refused_for = now - since.unwrap_or(now);
+            if refused_for >= REFUSED_PATIENCE_SECS {
+                return Ok(false);
+            }
+            let pause = refused_for.clamp(*REFUSED_PAUSE_SECS.start(), *REFUSED_PAUSE_SECS.end());
+            tx.execute(
+                "UPDATE action SET attempts = attempts + 1, last_error = ?2, refused_since = ?3, not_before = ?4
+                 WHERE id = ?1",
+                params![id.0, reason, since.unwrap_or(now), now + pause],
+            )?;
+            Ok(true)
         })
     }
 

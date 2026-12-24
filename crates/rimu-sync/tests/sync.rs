@@ -335,6 +335,51 @@ async fn an_action_the_server_refuses_is_rolled_back() {
     assert_eq!(found(&core, "lunch in:inbox"), vec!["Lunch"], "back where it was");
 }
 
+/// A change the server cannot make just now stays done here and is sent
+/// again after a pause, with later changes to the message after it; a day
+/// of refusals undoes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_a_busy_server_refuses_is_sent_again() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (inbox, archive, _) = boxes(&core, account);
+    let lunch = doc(&core, inbox, "Lunch");
+    let flush = |now: i64| {
+        let core = &core;
+        async move {
+            let stream = TcpStream::connect(addr).await.unwrap();
+            let mut session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+            let report = flush_actions(core, account, &mut session, now).await.unwrap();
+            (report.applied, report.rejected)
+        }
+    };
+
+    core.store().enqueue_set_flags(inbox, lunch, Flags::ANSWERED, Flags::default(), 0, 0).unwrap();
+    core.store().enqueue_move(inbox, lunch, archive, 0, 0).unwrap();
+    state.lock().unwrap().get_mut("INBOX").unwrap().busy = true;
+    assert_eq!(flush(1_000).await, (0, 0));
+    assert_eq!(found(&core, "lunch in:inbox"), Vec::<String>::new(), "still archived here");
+    state.lock().unwrap().get_mut("INBOX").unwrap().busy = false;
+    assert_eq!(flush(1_030).await, (0, 0), "not before the pause is over");
+    assert_eq!(flush(1_061).await, (2, 0), "the flag, then the move");
+    assert!(state.lock().unwrap()["Archive"].messages.values().any(|message| message.flags.contains("Answered")));
+
+    let invoice = doc(&core, inbox, "Invoice for November");
+    core.store().enqueue_move(inbox, invoice, archive, 0, 0).unwrap();
+    state.lock().unwrap().get_mut("INBOX").unwrap().busy = true;
+    let mut now = 2_000;
+    for _ in 0..40 {
+        if flush(now).await == (0, 1) {
+            break;
+        }
+        now += 3_600;
+    }
+    assert!((80_000..100_000).contains(&now), "given up after a day, not {now}");
+    assert_eq!(found(&core, "invoice in:inbox"), vec!["Invoice for November"]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_queued_action_on_a_renumbered_mailbox_is_refused_without_touching_the_server() {
     let state = server_state();

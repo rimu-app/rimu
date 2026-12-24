@@ -134,7 +134,12 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
 - `action`: the offline queue. A user action is applied to the local rows
   first and replayed to the server on the next sync, after its undo window.
   Undo before sending restores the rows; an action the server refuses is
-  rolled back the same way. A moved message shows in its destination at once
+  rolled back the same way. A refusal that may pass (`refusals.rs`: a
+  response code such as `UNAVAILABLE` or `INUSE`, or words like "try again")
+  leaves the action queued instead: it is sent again after a pause that grows
+  from a minute to an hour (`postpone_action`, `action.refused_since`,
+  migration 0054), later changes to the same message wait for it, and after
+  a day it is rolled back. A moved message shows in its destination at once
   through a placeholder copy with a negative UID, replaced by the real UID
   from `COPYUID` when the UIDVALIDITY `COPYUID` names is the one stored for
   the destination (recorded then if the destination has none and no copy
