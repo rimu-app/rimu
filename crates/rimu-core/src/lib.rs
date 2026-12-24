@@ -17,6 +17,7 @@ mod file_messages;
 mod filters;
 mod garbled_text_repair;
 mod invite;
+mod invite_versions;
 pub mod legacy;
 mod mailbox_admin;
 mod outbox;
@@ -238,7 +239,8 @@ impl Core {
     /// download when it is newer than the bundled one. Once per store,
     /// rows of signed mail that name a sender from inside the signature
     /// are put right (see `stored_sender_repair`), and so are list previews
-    /// that show HTML tags (see `stored_html_preview_repair`). Returns the
+    /// that show HTML tags (see `stored_html_preview_repair`); the versions
+    /// of stored invitations are noted (see `invite_versions`). Returns the
     /// core or the first error from the store or the index.
     pub fn open(dir: &Path) -> Result<Self> {
         rimu_store::create_private_dir(dir)?;
@@ -264,6 +266,7 @@ impl Core {
         core.build_address_book_if_missing()?;
         core.repair_stored_senders()?;
         core.repair_html_previews()?;
+        core.note_stored_invites()?;
         Ok(core)
     }
 
@@ -426,6 +429,11 @@ impl Core {
         // their signatures. Never a reason to lose the message.
         if let Err(error) = self.learn_sender_key(ingested.doc_id, raw) {
             tracing::warn!(%error, "could not read the sender's key");
+        }
+        // Likewise which version of a meeting it is about.
+        let account = self.store.message_account(ingested.doc_id)?;
+        if let Err(error) = self.note_invite_version(account, raw, &parsed) {
+            tracing::warn!(%error, "could not note an invitation's version");
         }
         Ok(ingested)
     }

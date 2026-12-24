@@ -23,6 +23,7 @@ mod hosts;
 mod html_previews;
 mod ingest;
 mod invite_answers;
+mod invite_versions;
 mod mailbox_admin;
 mod mailbox_name;
 mod outbox;
@@ -62,6 +63,7 @@ pub use error::{Result, StoreError};
 pub use fence::{Fenced, PassFence, Superseded};
 pub use hosts::{host_is_or_under, is_gmail_host};
 pub use invite_answers::{InviteAnswer, InviteKey, StoredInviteAnswer};
+pub use invite_versions::InviteVersion;
 pub use mailbox_admin::{
     delimiter_for, is_below, subtree_of, AppliedListing, ListedMailbox, MailboxAdminEpoch, MailboxAdminGuard,
     MailboxDeleteSummary, MailboxRenamed, FALLBACK_DELIMITER,

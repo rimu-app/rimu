@@ -2206,7 +2206,7 @@ one avatar grey was the selection fill itself before that.
 
 A meeting invitation gets a card in the reader with its details and,
 when the user can answer, Yes / Maybe / No. Like the unsubscribe offer,
-nothing is stored per message: the card is worked out from the raw file
+nothing is stored about the message itself: the card is worked out from the raw file
 whenever the app asks (`Core::invite_card`, `rimu-core/src/invite.rs`),
 and acting works it out again rather than taking anything from the app.
 
@@ -2229,6 +2229,13 @@ and acting works it out again rather than taking anything from the app.
   (IANA names, the database compiled in; MIT OR Apache-2.0, like the
   `chrono` it builds on), Outlook's Windows zone names through a
   built-in table, and anything else through the file's own `VTIMEZONE`.
+- Only the newest version of an event takes an answer. The version
+  (`SEQUENCE`, `DTSTAMP`, cancelled or not) every verified sender mails is
+  noted per event when the message is stored (`invite_version`, migration
+  0055; mail from before it once, when the core opens). An invitation its
+  sender or organizer has since cancelled reads as cancelled, and one they
+  have changed can only be read (`Core::overtaken`). The note outlives the
+  later message.
 - No card (`None`) when there is no readable calendar part, when the
   method is `REPLY`, `COUNTER` or another one, when the message has a
   copy in Sent or Drafts, or when its `From` is one of the user's

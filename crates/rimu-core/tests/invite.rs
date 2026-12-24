@@ -421,14 +421,43 @@ fn an_update_says_what_was_answered_before() {
     fx.core.answer_invite(original, InviteAnswer::Maybe, Duration::ZERO, NOW).unwrap();
     let update = fx.google(&GOOGLE.replace("SEQUENCE:0", "SEQUENCE:2"));
     assert_eq!(fx.state(update), InviteState::Updated(InviteAnswer::Maybe));
-    assert_eq!(fx.state(original), InviteState::Answered(InviteAnswer::Maybe));
+    assert_eq!(fx.state(original), InviteState::ReadOnly, "an older copy");
 
     let reply = fx.core.answer_invite(update, InviteAnswer::Accepted, Duration::ZERO, NOW + 1).unwrap();
     assert_eq!(reply.previous.map(|p| (p.sequence, p.answer)), Some((0, InviteAnswer::Maybe)));
     let raw = fx.core.store().outgoing_raw(reply.outbox_id).unwrap();
     assert_eq!(parse_invite(&rimu_mime::invitation_calendar(&raw).unwrap()).unwrap().sequence, 2);
     assert_eq!(fx.state(update), InviteState::Answered(InviteAnswer::Accepted));
-    assert_eq!(fx.state(original), InviteState::Answered(InviteAnswer::Accepted), "an older copy");
+    assert_eq!(fx.state(original), InviteState::ReadOnly);
+}
+
+/// Once the event was moved or cancelled, an earlier invitation to it takes
+/// no answer, also after the later message is gone; a stranger who names
+/// the event changes nothing.
+#[test]
+fn an_overtaken_invitation_is_not_answered() {
+    let mut fx = Fixture::new();
+    let original = fx.google(GOOGLE);
+    let moved = GOOGLE.replace("SEQUENCE:0", "SEQUENCE:1");
+    let cancelled = moved.replace("STATUS:CONFIRMED", "STATUS:CANCELLED");
+    let inbox = fx.inbox;
+    for (id, from) in [("a@x", "Eve <eve@example.net>"), ("b@x", MAYA)] {
+        let checked = if from == MAYA { gmail("example.com", "fail") } else { gmail("example.net", "pass") };
+        fx.store(inbox, &google_mail(id, &checked, from, &cancelled, ""));
+        assert_eq!(fx.state(original), InviteState::Unanswered, "{from}");
+    }
+
+    let update = fx.google(&moved);
+    assert_eq!(fx.state(original), InviteState::ReadOnly);
+    assert_eq!(fx.state(update), InviteState::Unanswered);
+    let refused = fx.core.answer_invite(original, InviteAnswer::Accepted, Duration::ZERO, NOW);
+    assert!(matches!(refused, Err(CoreError::InviteNotAnswerable)), "{refused:?}");
+
+    fx.google(&cancelled);
+    fx.core.store().remove_copy(inbox, fx.next_uid - 1).unwrap();
+    for doc in [original, update] {
+        assert_eq!(fx.state(doc), InviteState::Cancelled);
+    }
 }
 
 #[test]

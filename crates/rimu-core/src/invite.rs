@@ -199,7 +199,7 @@ fn remembered_state(stored: Option<StoredInviteAnswer>, sequence: u32) -> Invite
 ///
 /// Inputs: the account and the event. Returns the key (the whole event
 /// when it has no `RECURRENCE-ID`).
-fn answer_key<'a>(account: AccountId, invite: &'a Invite) -> InviteKey<'a> {
+pub(crate) fn answer_key<'a>(account: AccountId, invite: &'a Invite) -> InviteKey<'a> {
     InviteKey { account, uid: &invite.uid, recurrence_id: invite.recurrence_id.as_deref().unwrap_or("") }
 }
 
@@ -209,7 +209,7 @@ fn answer_key<'a>(account: AccountId, invite: &'a Invite) -> InviteKey<'a> {
 /// Input: the raw message. Returns the calendar bytes and the event, or
 /// `None` when there is no readable calendar part or it is an answer, a
 /// counter-proposal or another method.
-fn card_invitation(raw: &[u8]) -> Option<(Vec<u8>, Invite)> {
+pub(crate) fn card_invitation(raw: &[u8]) -> Option<(Vec<u8>, Invite)> {
     let ics = invitation_calendar(raw)?;
     let invite = parse_invite(&ics).ok()?;
     match invite.method {
@@ -231,7 +231,9 @@ impl Core {
     /// event, when the user is not a guest (matched against the holding
     /// account's address and aliases, ignoring case), the organizer has no
     /// address, the message has a copy in Junk, or the provider did not
-    /// vouch for the sender; else unanswered, answered or updated by the
+    /// vouch for the sender; cancelled or read-only again when a later
+    /// message cancelled or changed the event ([`Core::overtaken`]); else
+    /// unanswered, answered or updated by the
     /// answer remembered for the event. Returns a store error on failure.
     pub fn invite_card(&self, doc_id: DocId) -> Result<Option<InviteCard>> {
         Ok(self.assess_invite(doc_id)?.map(|assessed| assessed.card))
@@ -396,6 +398,8 @@ impl Core {
             };
             if read_only {
                 InviteState::ReadOnly
+            } else if let Some(overtaken) = self.overtaken(account, &invite, sender.as_deref().unwrap_or_default())? {
+                overtaken
             } else {
                 remembered_state(self.store().invite_answer(&answer_key(account, &invite))?, invite.sequence)
             }
@@ -428,7 +432,7 @@ impl Core {
 ///
 /// Input: the parsed message. Returns `None` when it has no usable
 /// address.
-fn sender_of(parsed: &ParsedMessage) -> Option<String> {
+pub(crate) fn sender_of(parsed: &ParsedMessage) -> Option<String> {
     parsed
         .from
         .iter()
