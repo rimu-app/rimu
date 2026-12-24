@@ -7,6 +7,8 @@
 mod cfb;
 mod doc;
 mod html;
+mod iwa;
+mod iwork;
 mod legacy;
 mod meta_charset;
 mod odf;
@@ -14,6 +16,7 @@ mod ooxml;
 mod pdf;
 mod ppt;
 mod rtf;
+mod snappy;
 mod text;
 mod xls;
 mod zipio;
@@ -67,6 +70,8 @@ enum Format {
     Odf,
     /// `.doc`, `.xls` and `.ppt`: which one is told by the content.
     LegacyOffice,
+    /// Pages, Numbers and Keynote.
+    IWork,
     Html,
     Rtf,
     Calendar,
@@ -108,6 +113,12 @@ impl Format {
             | "application/x-msexcel"
             | "application/vnd.ms-powerpoint"
             | "application/x-mspowerpoint" => Self::LegacyOffice,
+            "application/vnd.apple.pages"
+            | "application/vnd.apple.numbers"
+            | "application/vnd.apple.keynote"
+            | "application/x-iwork-pages-sffpages"
+            | "application/x-iwork-numbers-sffnumbers"
+            | "application/x-iwork-keynote-sffkey" => Self::IWork,
             "text/html" | "application/xhtml+xml" => Self::Html,
             "text/calendar" => Self::Calendar,
             "application/rtf" | "text/rtf" | "text/richtext" => Self::Rtf,
@@ -130,6 +141,7 @@ impl Format {
             "pptx" | "pptm" => Self::Pptx,
             "odt" | "ods" | "odp" | "ott" | "ots" | "otp" => Self::Odf,
             "doc" | "dot" | "xls" | "xlt" | "ppt" | "pps" | "pot" => Self::LegacyOffice,
+            "pages" | "numbers" | "key" => Self::IWork,
             "html" | "htm" | "xhtml" => Self::Html,
             "ics" | "ical" | "ifb" => Self::Calendar,
             "rtf" => Self::Rtf,
@@ -153,6 +165,7 @@ impl Format {
             Self::Odf => found(odf::extract_odf(data, limits)),
             Self::LegacyOffice if data.starts_with(&cfb::MAGIC) => found(legacy::extract(data, limits)),
             Self::LegacyOffice => Self::extract_mislabelled(data, filename, limits),
+            Self::IWork => found(iwork::extract(data, limits)),
             Self::Html => Extraction::Text(html::extract_html(data)),
             Self::Rtf => Extraction::Text(rtf::extract_rtf(data)),
             Self::Calendar => Extraction::Text(text::extract_ics(data)),

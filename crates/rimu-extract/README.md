@@ -25,6 +25,7 @@ again once `pdf_parser_busy()` is false).
 | ODT, ODS, ODP | `content.xml` text |
 | HTML | hand-written converter (drops script/style/head, decodes entities) |
 | DOC, XLS, PPT (Office 97-2003) | hand-written compound-file reader (`cfb.rs`); DOC through the piece table, XLS shared and cell strings and sheet names (BIFF5/8), PPT text records of slides and notes |
+| Pages, Numbers, Keynote | text storages and table strings of `Index/*.iwa` (Snappy-packed protocol buffers, `snappy.rs` and `iwa.rs`); `index.xml`/`index.apxl` of iWork '09 |
 | RTF | control-word stripper (`\'hh` in code page 1251, 932, 936, 949, 950 or 1252, `\uN`) |
 | iCalendar (.ics) | SUMMARY, DESCRIPTION, LOCATION, COMMENT, attendee names |
 | txt, csv, tsv, md, json | decoded text |
@@ -57,6 +58,11 @@ own that timed out) is added to the index without that text but stays waiting: `
 while the parser is busy and indexes it again, with the text, once the parser is free (or after a restart).
 `rimu-mime` also limits what one message hands to the extractor: at most 20 attachments that have a format,
 30 MiB of them together, and none once its 200,000 characters of attachment text are used up.
+
+iWork misses: encrypted documents, numbers and dates in tables, sheet and table names, chart labels, comments,
+documents still in the old directory form zipped by hand (`x.pages/…` inside a zip) and gzipped `index.xml.gz`.
+`QuickLook/Preview.pdf` is not read: it adds little and would take the one PDF parser. Object types are Apple's
+undocumented ones, so a future format change can lose text without an error.
 
 ## Tests
 
