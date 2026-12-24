@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use mail_parser::{AddressList, Message, MessageParser, MessagePart, PartKind, TextList};
 use rimu_model::{Address, ParsedAttachment, ParsedMessage};
 
+use crate::charset::{extractor_bytes, part_text};
 use crate::ids::{normalize_message_id, synthetic_message_id};
 use crate::text::{is_html_document, preview_of, truncate_chars};
 
@@ -107,8 +108,8 @@ fn parse_for(raw: &[u8], extract: Extractor<'_>, body_use: BodyUse) -> Option<Pa
         // HTML-only bodies go through Rimu's own converter: mail-parser's
         // keeps conditional comments (`<!--[if mso]>`), which newsletters are full of.
         let text = match part.kind() {
-            PartKind::Text => part.text().map(|text| body_use.plain_text(text)),
-            PartKind::Html => part.text().map(|html| rimu_extract::html_to_text(&html)),
+            PartKind::Text => part_text(&part).map(|text| body_use.plain_text(text)),
+            PartKind::Html => part_text(&part).map(|html| rimu_extract::html_to_text(&html)),
             PartKind::Binary | PartKind::InlineBinary | PartKind::Message(_) | PartKind::Multipart => None,
         };
         let Some(text) = text else { continue };
@@ -243,7 +244,7 @@ fn attachment_of(
             }
             let size = part.decoded_len();
             Some(ParsedAttachment {
-                text: budget.extract(extract, size, || part.decoded(), &mime, filename.as_deref()),
+                text: budget.extract(extract, size, || extractor_bytes(part), &mime, filename.as_deref()),
                 filename,
                 mime,
                 size: size as u64,

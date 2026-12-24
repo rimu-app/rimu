@@ -1,6 +1,6 @@
 //! A simple RTF control-word stripper.
 
-use encoding_rs::{Encoding, WINDOWS_1251, WINDOWS_1252};
+use encoding_rs::{Encoding, BIG5, EUC_KR, GBK, SHIFT_JIS, WINDOWS_1251, WINDOWS_1252};
 
 /// Control words that introduce a destination whose content is not body text.
 const SKIP_DESTINATIONS: [&str; 15] = [
@@ -20,6 +20,26 @@ const SKIP_DESTINATIONS: [&str; 15] = [
     "latentstyles",
     "fldinst",
 ];
+
+/// The encoding of the ANSI code page an RTF file declares.
+///
+/// Input: the whole file as text. Returns the encoding of the code page
+/// after the first `\ansicpg`: Cyrillic (1251), Japanese (932), Chinese (936
+/// and 950) or Korean (949). Any other number, and a file without one, is
+/// read as Western European (1252).
+fn declared_encoding(text: &str) -> &'static Encoding {
+    let after = text.split_once("\\ansicpg").map_or("", |(_, after)| after);
+    let digits = after.find(|c: char| !c.is_ascii_digit()).unwrap_or(after.len());
+    // Code pages are an open-ended set, so the last arm is a deliberate fallback.
+    match &after[..digits] {
+        "1251" => WINDOWS_1251,
+        "932" => SHIFT_JIS,
+        "936" => GBK,
+        "949" => EUC_KR,
+        "950" => BIG5,
+        _ => WINDOWS_1252,
+    }
+}
 
 /// Output accumulator that batches code-page bytes so multi-byte text decodes correctly.
 struct Sink {
@@ -49,11 +69,10 @@ impl Sink {
 ///
 /// Behavior: skips font/color tables, `{\*...}` destinations and pictures;
 /// maps `\par`, `\line`, `\tab`; decodes `\'hh` using the declared ANSI code
-/// page (1251 or, by default, 1252) and `\uN` Unicode escapes.
+/// page (see [`declared_encoding`]) and `\uN` Unicode escapes.
 /// Inputs: raw RTF bytes. Returns the text (not yet whitespace-normalized).
 pub fn extract_rtf(data: &[u8]) -> String {
-    let text = String::from_utf8_lossy(data);
-    let enc = if text.contains("\\ansicpg1251") { WINDOWS_1251 } else { WINDOWS_1252 };
+    let enc = declared_encoding(&String::from_utf8_lossy(data));
     let b = data;
     let mut sink = Sink { out: String::new(), pending: Vec::new(), enc };
     let mut stack: Vec<bool> = Vec::new();
@@ -128,7 +147,7 @@ pub fn extract_rtf(data: &[u8]) -> String {
                             if skip_chars > 0 {
                                 skip_chars -= 1;
                             } else {
-                                sink.push_char(char::from(c));
+                                sink.pending.push(c);
                             }
                         }
                         _ => {}
@@ -142,9 +161,9 @@ pub fn extract_rtf(data: &[u8]) -> String {
                 }
                 if skip_chars > 0 {
                     skip_chars -= 1;
-                } else if byte.is_ascii() {
-                    sink.push_char(char::from(byte));
                 } else {
+                    // An ASCII byte too: it can be the second half of a
+                    // two-byte character, and otherwise decodes to itself.
                     sink.pending.push(byte);
                 }
             }
@@ -162,6 +181,15 @@ mod tests {
     fn cp1251_hex_escapes() {
         let rtf = r"{\rtf1\ansi\ansicpg1251 \'cf\'f0\'e8\'e2\'e5\'f2}";
         assert_eq!(extract_rtf(rtf.as_bytes()), "Привет");
+    }
+
+    #[test]
+    fn two_byte_code_pages() {
+        // The second byte of a character may be written as a plain letter.
+        assert_eq!(extract_rtf(br"{\rtf1\ansi\ansicpg932 \'83n\'83\'8d\'81[ RTF}"), "ハロー RTF");
+        assert_eq!(extract_rtf(br"{\rtf1\ansi\ansicpg936 \'c4\'e3\'ba\'c3}"), "你好");
+        assert_eq!(extract_rtf(br"{\rtf1\ansi\ansicpg949 \'be\'c8\'b3\'e7}"), "안녕");
+        assert_eq!(extract_rtf(br"{\rtf1\ansi\ansicpg950 \'a7A\'a6n}"), "你好");
     }
 
     #[test]

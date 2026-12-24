@@ -118,9 +118,8 @@ struct EncodedWord<'a> {
 /// charset are joined before they are converted, so a character split
 /// between two words comes out whole. A word that is malformed (bad
 /// Base64 or `=XX` escape, no closing `?=`) or whose charset is unknown or
-/// one that cannot be converted here (the multi-byte East Asian charsets,
-/// which `mail-parser` decodes only with its `full_encoding` feature) is
-/// left as written. Returns the decoded text.
+/// cannot be converted (see [`charset_of`]) is left as written. Returns the
+/// decoded text.
 pub(crate) fn decode_encoded_words(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     // The bytes of the encoded words just read, with their charset; only
@@ -259,26 +258,11 @@ fn read_encoded_word(text: &str) -> WordRead<'_> {
 
 /// The charset to convert an encoded word's bytes with.
 ///
-/// Input: the charset name. Returns `None` for an unknown name and for the
-/// multi-byte charsets `mail-parser` converts only with its `full_encoding`
-/// feature (without it they would come out as UTF-8 garbage).
+/// Input: the charset name. Returns `None` for an unknown name and for a
+/// charset `mail-parser` knows but does not convert (ISO-2022-KR and
+/// HZ-GB-2312, whose text would come out as one replacement character).
 fn charset_of(name: &str) -> Option<Charset> {
-    let charset = Charset::from_label(name.as_bytes())?;
-    let needs_full_encoding = matches!(
-        charset,
-        Charset::ShiftJis
-            | Charset::Big5
-            | Charset::EucJp
-            | Charset::EucKr
-            | Charset::Gb18030
-            | Charset::Gbk
-            | Charset::Iso2022Jp
-            | Charset::Ibm866
-            | Charset::XMacCyrillic
-            | Charset::XUserDefined
-            | Charset::Replacement
-    );
-    (!needs_full_encoding).then_some(charset)
+    Charset::from_label(name.as_bytes()).filter(|charset| *charset != Charset::Replacement)
 }
 
 /// Decode the text of a `Q` encoded word.
@@ -412,7 +396,7 @@ mod tests {
     #[test]
     fn malformed_and_unknown_encoded_words_stay_as_written() {
         let raw = b"A: =?x-unknown-charset?Q?abc?=\r\nB: =?UTF-8?Q?bad=Z1?=\r\nC: =?UTF-8?B?#$%?=\r\n\
-                    D: =?UTF-8?X?abc?=\r\nE: =?UTF-8?Q?no end\r\nF: =?Shift_JIS?B?gqA=?=\r\nG: =?\r\n\r\n";
+                    D: =?UTF-8?X?abc?=\r\nE: =?UTF-8?Q?no end\r\nF: =?ISO-2022-KR?B?GyQpQw==?=\r\nG: =?\r\n\r\n";
         assert_eq!(
             pairs(raw),
             expected(&[
@@ -421,7 +405,7 @@ mod tests {
                 ("C", "=?UTF-8?B?#$%?="),
                 ("D", "=?UTF-8?X?abc?="),
                 ("E", "=?UTF-8?Q?no end"),
-                ("F", "=?Shift_JIS?B?gqA=?="),
+                ("F", "=?ISO-2022-KR?B?GyQpQw==?="),
                 ("G", "=?"),
             ])
         );

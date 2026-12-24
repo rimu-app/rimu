@@ -24,11 +24,14 @@ again once `pdf_parser_busy()` is false).
 | DOCX, XLSX, PPTX | `zip` + `quick-xml` (paragraphs, shared/inline strings, slides + notes) |
 | ODT, ODS, ODP | `content.xml` text |
 | HTML | hand-written converter (drops script/style/head, decodes entities) |
-| RTF | control-word stripper (`\'hh` cp1251/cp1252, `\uN`) |
+| RTF | control-word stripper (`\'hh` in code page 1251, 932, 936, 949, 950 or 1252, `\uN`) |
 | iCalendar (.ics) | SUMMARY, DESCRIPTION, LOCATION, COMMENT, attendee names |
 | txt, csv, tsv, md, json | decoded text |
 
 Text charset: UTF-8/UTF-16 (BOM), else windows-1251 if mostly Cyrillic, else windows-1252.
+HTML that is not UTF-8 is read in the charset its `<meta>` tag names, if any
+(`decode_by_meta_charset`). `rimu-mime` converts text parts that declare a charset before
+they get here.
 MIME decides first; unknown or generic MIME types (`application/octet-stream`,
 `application/zip`) fall back to the file extension. Images, audio, video,
 archives and legacy `.doc/.xls/.ppt` are unsupported.

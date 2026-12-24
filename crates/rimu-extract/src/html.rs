@@ -1,5 +1,6 @@
 //! A small dependency-free HTML to text converter.
 
+use crate::meta_charset::decode_by_meta_charset;
 use crate::text::decode_bytes;
 
 /// Tags whose entire content is dropped.
@@ -32,12 +33,13 @@ const BLOCK: [&str; 22] = [
 
 /// Convert HTML bytes into plain text.
 ///
-/// Behavior: decodes the charset, drops comments, scripts, styles and the head,
+/// Behavior: decodes the charset (the one the document names in its `<meta>`
+/// tag, else a guess), drops comments, scripts, styles and the head,
 /// turns block-level tags into line breaks and table cells into spaces, and
 /// decodes character entities.
 /// Inputs: raw HTML bytes. Returns the text (not yet whitespace-normalized).
 pub fn extract_html(data: &[u8]) -> String {
-    html_to_text(&decode_bytes(data))
+    html_to_text(&decode_by_meta_charset(data).unwrap_or_else(|| decode_bytes(data)))
 }
 
 /// Convert an HTML string into text (see [`extract_html`]).

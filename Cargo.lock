@@ -3174,6 +3174,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e57f7caaeb0071026b4be388c81e9c253853d9ed072a3061d425ef1c1b1b569"
 dependencies = [
  "encodify",
+ "encoding_rs",
  "hashify",
  "memchr",
  "simdutf8",
@@ -4778,6 +4779,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
+ "encoding_rs",
  "mail-builder",
  "mail-parser",
  "memchr",

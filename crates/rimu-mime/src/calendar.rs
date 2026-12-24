@@ -11,6 +11,7 @@ use std::borrow::Cow;
 
 use mail_parser::{MessageParser, MessagePart, PartKind};
 
+use crate::charset::part_text;
 use crate::display::is_regular_attachment;
 
 /// The largest calendar part accepted, in decoded bytes. A larger part is
@@ -96,7 +97,7 @@ fn is_calendar_file(part: &MessagePart<'_>) -> bool {
 /// text (transfer-decoded and converted from its charset to UTF-8), any
 /// other part's transfer-decoded bytes.
 fn calendar_bytes(part: &MessagePart<'_>) -> Vec<u8> {
-    match part.text() {
+    match part_text(part) {
         Some(Cow::Borrowed(text)) => text.as_bytes().to_vec(),
         Some(Cow::Owned(text)) => text.into_bytes(),
         None => part.decoded().into_owned(),

@@ -9,8 +9,14 @@ license.workspace = true
 rimu-model.workspace = true
 rimu-extract.workspace = true
 blake3.workspace = true
-mail-parser = "1"
+# `full_encoding`: the multi-byte charsets of Chinese, Japanese and Korean
+# mail (through encoding_rs, which rimu-extract uses too).
+mail-parser = { version = "1", features = ["full_encoding"] }
 mail-builder = { version = "2", default-features = false }
 memchr = "2"
 # Writes the S/MIME signature part of signed outgoing mail.
 base64 = "0.22"
+
+[dev-dependencies]
+# Writes test mail in the charsets that senders use.
+encoding_rs = "0.8"

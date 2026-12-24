@@ -2,6 +2,7 @@
 
 use mail_parser::{MessageParser, PartKind};
 
+use crate::charset::part_text;
 use crate::ids::normalize_message_id;
 
 /// The body of a message as it should be displayed.
@@ -88,16 +89,20 @@ fn mime_of(part: &mail_parser::MessagePart<'_>) -> String {
 /// message or has no body at all.
 pub fn display_body(raw: &[u8]) -> Option<DisplayBody> {
     let msg = MessageParser::new().parse(raw)?;
-    let has_html = msg.html_body().any(|part| match part.kind() {
+    let is_html = |part: &mail_parser::MessagePart<'_>| match part.kind() {
         PartKind::Html => true,
         PartKind::Text | PartKind::Binary | PartKind::InlineBinary | PartKind::Message(_) | PartKind::Multipart => {
             false
         }
-    });
-    if has_html {
-        return msg.body_html(0).map(|html| DisplayBody::Html(html.into_owned()));
+    };
+    if msg.html_body().any(|part| is_html(&part)) {
+        let html = match msg.html_body().next().filter(is_html) {
+            Some(part) => part_text(&part),
+            None => msg.body_html(0),
+        };
+        return html.map(|html| DisplayBody::Html(html.into_owned()));
     }
-    let text: Vec<String> = msg.text_bodies().map(|t| t.into_owned()).collect();
+    let text: Vec<String> = msg.text_body().filter_map(|part| part_text(&part)).map(|t| t.into_owned()).collect();
     if text.is_empty() {
         return None;
     }

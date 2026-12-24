@@ -7,6 +7,7 @@
 
 mod auth_results;
 mod calendar;
+mod charset;
 mod compose;
 mod display;
 mod encrypted;

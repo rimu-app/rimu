@@ -5,6 +5,7 @@
 //! of a panic. See the crate README for the supported formats.
 
 mod html;
+mod meta_charset;
 mod odf;
 mod ooxml;
 mod pdf;
@@ -13,6 +14,7 @@ mod text;
 mod zipio;
 
 pub use html::{decode_entities, html_to_text};
+pub use meta_charset::decode_by_meta_charset;
 pub use pdf::parser_busy as pdf_parser_busy;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
