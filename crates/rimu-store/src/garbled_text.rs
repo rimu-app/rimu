@@ -4,7 +4,9 @@
 //! UTF-8, so its row holds a garbled subject, sender's name, preview or file
 //! name. Migration 51 lists the messages that may be meant in the table
 //! `garbled_text`; the core reads each one again and hands its parsed form
-//! here. Nothing is added to the table later, so the work ends.
+//! here. Migration 56 puts mail listed with a `winmail.dat` on the same list:
+//! its row names that file instead of the ones inside it. Nothing is added to
+//! the table later, so the work ends.
 
 use rimu_model::{DocId, ParsedMessage};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -58,7 +60,8 @@ fn correct_address_names(
 }
 
 impl Store {
-    /// Messages whose stored text may be garbled and was not checked yet.
+    /// Messages whose stored row may be garbled, or name a `winmail.dat`
+    /// instead of the files in it, and was not checked yet.
     ///
     /// Input: the most ids wanted. Returns them newest id first; none when
     /// the work is done.

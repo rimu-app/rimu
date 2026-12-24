@@ -2,12 +2,13 @@
 
 use std::borrow::Cow;
 
-use mail_parser::{AddressList, Message, MessageParser, MessagePart, PartKind, TextList};
+use mail_parser::{AddressList, Message, MessagePart, PartKind, TextList};
 use rimu_model::{Address, ParsedAttachment, ParsedMessage};
 
 use crate::charset::{extractor_bytes, part_text};
 use crate::ids::{normalize_message_id, synthetic_message_id};
 use crate::text::{honest_name, is_html_document, preview_of, truncate_chars};
+use crate::unwrapped::with_message;
 
 /// Maximum characters of body text kept per message.
 pub const MAX_BODY_CHARS: usize = 100_000;
@@ -74,6 +75,8 @@ impl BodyUse {
 /// into text. A plain-text part that is really an HTML document gives its
 /// text without the tags. A missing `Message-ID` is replaced by a synthetic id derived
 /// from the header block, so copies of the same message still share an id.
+/// The files inside a `winmail.dat` are listed in its place, and its body is
+/// the message's when there is no other.
 /// Returns `None` only for input that is not a message at all.
 pub fn parse_message(raw: &[u8], extract: Extractor<'_>) -> Option<ParsedMessage> {
     parse_for(raw, extract, BodyUse::Reading)
@@ -96,8 +99,16 @@ pub fn parse_message_uncapped(raw: &[u8], extract: Extractor<'_>) -> Option<Pars
 /// Inputs: the raw bytes, the attachment text extractor, and what the body
 /// text is for. Returns `None` only for input that is not a message at all.
 fn parse_for(raw: &[u8], extract: Extractor<'_>, body_use: BodyUse) -> Option<ParsedMessage> {
+    with_message(raw, |msg| Some(parsed_form(msg, raw, extract, body_use)))
+}
+
+/// Turn a parsed MIME structure into Rimu's model.
+///
+/// Inputs: the structure, the raw bytes as they came (an id is made from
+/// their header when the message has none), the attachment text extractor,
+/// and what the body text is for. Returns the message.
+fn parsed_form(msg: &Message<'_>, raw: &[u8], extract: Extractor<'_>, body_use: BodyUse) -> ParsedMessage {
     let body_cap = body_use.cap();
-    let msg = MessageParser::new().parse(raw)?;
     let message_id = match msg.message_id().map(normalize_message_id) {
         Some(id) if !id.is_empty() => id,
         Some(_) | None => synthetic_message_id(raw),
@@ -129,7 +140,7 @@ fn parse_for(raw: &[u8], extract: Extractor<'_>, body_use: BodyUse) -> Option<Pa
     let attachments: Vec<ParsedAttachment> =
         msg.attachments().filter_map(|part| attachment_of(&part, extract, &mut budget)).collect();
 
-    Some(ParsedMessage {
+    ParsedMessage {
         message_id,
         in_reply_to: id_list(msg.in_reply_to()),
         references: id_list(msg.references()),
@@ -142,9 +153,9 @@ fn parse_for(raw: &[u8], extract: Extractor<'_>, body_use: BodyUse) -> Option<Pa
         reply_to: addresses(msg.reply_to()),
         preview: preview_of(&body_text, PREVIEW_CHARS),
         body_text,
-        has_html: has_html_part(&msg),
+        has_html: has_html_part(msg),
         attachments,
-    })
+    }
 }
 
 /// Whether any body part of `msg` is HTML.

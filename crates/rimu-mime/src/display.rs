@@ -1,9 +1,10 @@
 //! Getting the parts of a message that are shown to the reader.
 
-use mail_parser::{MessageParser, PartKind};
+use mail_parser::PartKind;
 
 use crate::charset::part_text;
 use crate::ids::normalize_message_id;
+use crate::unwrapped::with_message;
 
 /// The body of a message as it should be displayed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,16 +42,17 @@ pub struct AttachmentData {
 /// non-inline attachments, counted as [`crate::parse_message`] lists them.
 /// Returns the file, or `None` when there is no such attachment.
 pub fn attachment_data(raw: &[u8], index: usize) -> Option<AttachmentData> {
-    let msg = MessageParser::new().parse(raw)?;
-    let part = msg.attachments().filter(is_regular_attachment).nth(index)?;
-    Some(AttachmentData {
-        filename: part
-            .attachment_name()
-            .map(|n| n.trim().to_string())
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| "attachment".into()),
-        mime: mime_of(&part),
-        data: part.decoded().into_owned(),
+    with_message(raw, |msg| {
+        let part = msg.attachments().filter(is_regular_attachment).nth(index)?;
+        Some(AttachmentData {
+            filename: part
+                .attachment_name()
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| "attachment".into()),
+            mime: mime_of(&part),
+            data: part.decoded().into_owned(),
+        })
     })
 }
 
@@ -88,25 +90,26 @@ fn mime_of(part: &mail_parser::MessagePart<'_>) -> String {
 /// only plain text yields text. Returns `None` for input that is not a
 /// message or has no body at all.
 pub fn display_body(raw: &[u8]) -> Option<DisplayBody> {
-    let msg = MessageParser::new().parse(raw)?;
-    let is_html = |part: &mail_parser::MessagePart<'_>| match part.kind() {
-        PartKind::Html => true,
-        PartKind::Text | PartKind::Binary | PartKind::InlineBinary | PartKind::Message(_) | PartKind::Multipart => {
-            false
-        }
-    };
-    if msg.html_body().any(|part| is_html(&part)) {
-        let html = match msg.html_body().next().filter(is_html) {
-            Some(part) => part_text(&part),
-            None => msg.body_html(0),
+    with_message(raw, |msg| {
+        let is_html = |part: &mail_parser::MessagePart<'_>| match part.kind() {
+            PartKind::Html => true,
+            PartKind::Text | PartKind::Binary | PartKind::InlineBinary | PartKind::Message(_) | PartKind::Multipart => {
+                false
+            }
         };
-        return html.map(|html| DisplayBody::Html(html.into_owned()));
-    }
-    let text: Vec<String> = msg.text_body().filter_map(|part| part_text(&part)).map(|t| t.into_owned()).collect();
-    if text.is_empty() {
-        return None;
-    }
-    Some(DisplayBody::Text(text.join("\n")))
+        if msg.html_body().any(|part| is_html(&part)) {
+            let html = match msg.html_body().next().filter(is_html) {
+                Some(part) => part_text(&part),
+                None => msg.body_html(0),
+            };
+            return html.map(|html| DisplayBody::Html(html.into_owned()));
+        }
+        let text: Vec<String> = msg.text_body().filter_map(|part| part_text(&part)).map(|t| t.into_owned()).collect();
+        if text.is_empty() {
+            return None;
+        }
+        Some(DisplayBody::Text(text.join("\n")))
+    })
 }
 
 /// Find the part an inline image reference (`cid:`) names.
@@ -122,18 +125,19 @@ pub fn display_body(raw: &[u8]) -> Option<DisplayBody> {
 /// bytes are an image is reported as that image (see [`sniff_image`]).
 pub fn inline_part(raw: &[u8], content_id: &str) -> Option<InlinePart> {
     let wanted = normalize_message_id(content_id);
-    let msg = MessageParser::new().parse(raw)?;
-    let id_of = |part: &mail_parser::MessagePart<'_>| part.content_id().map(normalize_message_id);
-    let part = msg
-        .parts()
-        .find(|part| id_of(part).as_deref() == Some(wanted.as_str()))
-        .or_else(|| msg.parts().find(|part| id_of(part).is_some_and(|id| id.eq_ignore_ascii_case(&wanted))))
-        .or_else(|| msg.parts().find(|part| part.content_location().map(str::trim) == Some(wanted.as_str())))?;
-    let data = part.decoded().into_owned();
-    let declared = mime_of(&part);
-    let mime =
-        if declared.starts_with("image/") { declared } else { sniff_image(&data).map_or(declared, str::to_string) };
-    Some(InlinePart { mime, data })
+    with_message(raw, |msg| {
+        let id_of = |part: &mail_parser::MessagePart<'_>| part.content_id().map(normalize_message_id);
+        let part = msg
+            .parts()
+            .find(|part| id_of(part).as_deref() == Some(wanted.as_str()))
+            .or_else(|| msg.parts().find(|part| id_of(part).is_some_and(|id| id.eq_ignore_ascii_case(&wanted))))
+            .or_else(|| msg.parts().find(|part| part.content_location().map(str::trim) == Some(wanted.as_str())))?;
+        let data = part.decoded().into_owned();
+        let declared = mime_of(&part);
+        let mime =
+            if declared.starts_with("image/") { declared } else { sniff_image(&data).map_or(declared, str::to_string) };
+        Some(InlinePart { mime, data })
+    })
 }
 
 /// Recognise an image by the signature at the start of its bytes.

@@ -34,10 +34,11 @@ fn version_of(invite: &Invite) -> InviteVersion {
 /// Whether a raw message may hold a calendar file, without parsing it.
 ///
 /// Input: the raw message. Looks for the types and the file name ending
-/// `rimu_mime::invitation_calendar` goes by; true may be wrong.
+/// `rimu_mime::invitation_calendar` goes by, and for a `winmail.dat`, whose
+/// files are not readable in the raw message; true may be wrong.
 fn may_hold_calendar(raw: &[u8]) -> bool {
     let has = |mark: &[u8]| raw.windows(mark.len()).any(|bytes| bytes.eq_ignore_ascii_case(mark));
-    has(b"text/calendar") || has(b"application/ics") || has(b".ics")
+    has(b"text/calendar") || has(b"application/ics") || has(b".ics") || has(b"ms-tnef") || has(b"winmail.dat")
 }
 
 impl Core {
@@ -118,7 +119,13 @@ mod tests {
 
     #[test]
     fn a_calendar_file_is_seen_without_parsing() {
-        for raw in ["Content-Type: TEXT/Calendar; method=REQUEST", "application/ics", "name=\"Invite.ICS\""] {
+        for raw in [
+            "Content-Type: TEXT/Calendar; method=REQUEST",
+            "application/ics",
+            "name=\"Invite.ICS\"",
+            "Content-Type: application/ms-tnef",
+            "name=WinMail.dat",
+        ] {
             assert!(may_hold_calendar(raw.as_bytes()), "{raw}");
         }
         assert!(!may_hold_calendar(b"Subject: Your calendar for topics"));

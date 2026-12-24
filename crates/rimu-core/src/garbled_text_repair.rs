@@ -7,6 +7,10 @@
 //! them again from disk, a few at a time, and corrects what is stored. The
 //! list only gets shorter, so a pass that was cut short goes on where it
 //! stopped, and a finished one costs one query.
+//!
+//! The list also holds the mail that was stored with a `winmail.dat` before
+//! the files inside one were listed (migration 0056). It is put right the
+//! same way: read again, compared, corrected and indexed again.
 
 use rimu_mime::no_extract;
 use rimu_model::{DocId, ParsedMessage};
@@ -26,8 +30,9 @@ pub struct GarbledTextStep {
 }
 
 impl Core {
-    /// Read a few of the messages again whose stored text may be garbled,
-    /// and correct those that are.
+    /// Read a few of the messages again whose stored text may be garbled
+    /// or that are listed with a `winmail.dat`, and correct those whose row
+    /// says something else than the message.
     ///
     /// Input: the most messages to look at in this call. Made to be called
     /// again and again from a background thread until nothing is left. A

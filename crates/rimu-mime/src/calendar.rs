@@ -9,10 +9,11 @@
 
 use std::borrow::Cow;
 
-use mail_parser::{MessageParser, MessagePart, PartKind};
+use mail_parser::{MessagePart, PartKind};
 
 use crate::charset::part_text;
 use crate::display::is_regular_attachment;
+use crate::unwrapped::with_message;
 
 /// The largest calendar part accepted, in decoded bytes. A larger part is
 /// skipped as if it were not there (the reader then shows it as a plain
@@ -40,11 +41,12 @@ pub struct CalendarAttachment {
 /// part converted from its charset to UTF-8, as `mail-parser` does it), or
 /// `None` when the message has no such part or is not a message.
 pub fn invitation_calendar(raw: &[u8]) -> Option<Vec<u8>> {
-    let msg = MessageParser::new().parse(raw)?;
-    let root = msg.root();
-    let leaves = || root.parts().filter(is_leaf).filter(|part| part.decoded_len() <= MAX_CALENDAR_BYTES);
-    let part = leaves().find(is_text_calendar).or_else(|| leaves().find(is_calendar_file))?;
-    Some(calendar_bytes(&part))
+    with_message(raw, |msg| {
+        let root = msg.root();
+        let leaves = || root.parts().filter(is_leaf).filter(|part| part.decoded_len() <= MAX_CALENDAR_BYTES);
+        let part = leaves().find(is_text_calendar).or_else(|| leaves().find(is_calendar_file))?;
+        Some(calendar_bytes(&part))
+    })
 }
 
 /// The calendar files among a message's regular attachments.
@@ -55,15 +57,17 @@ pub fn invitation_calendar(raw: &[u8]) -> Option<Vec<u8>> {
 /// their positions in [`crate::attachment_data`]'s numbering, in order;
 /// empty when there are none or the input is not a message.
 pub fn calendar_attachments(raw: &[u8]) -> Vec<CalendarAttachment> {
-    let Some(msg) = MessageParser::new().parse(raw) else {
-        return Vec::new();
-    };
-    msg.attachments()
-        .filter(is_regular_attachment)
-        .enumerate()
-        .filter(|(_, part)| is_calendar_file(part) && part.decoded_len() <= MAX_CALENDAR_BYTES)
-        .map(|(index, part)| CalendarAttachment { index, data: calendar_bytes(&part) })
-        .collect()
+    let found = with_message(raw, |msg| {
+        let files = msg
+            .attachments()
+            .filter(is_regular_attachment)
+            .enumerate()
+            .filter(|(_, part)| is_calendar_file(part) && part.decoded_len() <= MAX_CALENDAR_BYTES)
+            .map(|(index, part)| CalendarAttachment { index, data: calendar_bytes(&part) })
+            .collect();
+        Some(files)
+    });
+    found.unwrap_or_default()
 }
 
 /// Whether a part has a body of its own (not a container or a nested
@@ -240,7 +244,7 @@ mod tests {
         // among the attachments, so the reader would show it as one.
         assert_eq!(calendar_attachments(&raw).len(), 1);
 
-        let parsed = MessageParser::new().parse(&raw[..]).unwrap();
+        let parsed = mail_parser::MessageParser::new().parse(&raw[..]).unwrap();
         let alternative = parsed
             .root()
             .parts()
