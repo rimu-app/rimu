@@ -673,6 +673,21 @@ fn mail_in_junk_never_loads_by_itself() {
 }
 
 #[test]
+fn a_sender_is_verified_only_where_the_provider_vouches() {
+    let (_dir, core, inbox, junk, _sent) = gmail_fixture();
+    let mail = |id: &str, dmarc: &str| remote_mail(id, &gmail_results(dmarc), "Anna <anna@example.com>");
+    let verified = |mailbox, uid, raw: &[u8]| {
+        let doc = core.ingest(&at(mailbox, uid, Flags::default()), raw).unwrap().doc_id;
+        core.is_sender_verified(doc).unwrap()
+    };
+    assert!(verified(inbox, 100, &mail("v1@x", "pass")));
+    assert!(!verified(inbox, 101, &mail("v2@x", "fail")));
+    assert!(!verified(inbox, 102, &remote_mail("v3@x", "", "anna@example.com")));
+    assert!(!verified(junk, 103, &mail("v4@x", "pass")));
+    assert!(core.is_sender_verified(987_654).is_err());
+}
+
+#[test]
 fn the_users_own_sent_mail_and_unknown_servers() {
     let (_dir, core, _inbox, _junk, sent) = gmail_fixture();
     core.set_remote_sender("me@example.com", true).unwrap();

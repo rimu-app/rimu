@@ -62,6 +62,14 @@ public final class RimuMailService: MailService {
         senderLogoDomain(email: email)
     }
 
+    /// Forwards to `Rimu.isSenderVerified(messageId:)`.
+    ///
+    /// - Parameter messageID: The message.
+    /// - Returns: Whether the provider vouches for its sender.
+    public func isSenderVerified(messageID: UInt64) throws -> Bool {
+        try core.isSenderVerified(messageId: messageID)
+    }
+
     /// Forwards to `Rimu.senderLogo(domain:)`.
     ///
     /// - Parameter domain: The domain.

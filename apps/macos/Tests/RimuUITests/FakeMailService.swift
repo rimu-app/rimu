@@ -92,6 +92,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var nextOutboxID: Int64 = 100
     /// What `storageStats` returns.
     private var stats: StorageStats = StorageStats(messages: 0, unindexed: 0, bytes: 0)
+    /// Messages whose sender nobody vouches for (`isSenderVerified`).
+    private var unverifiedSenders: Set<UInt64> = []
     /// Cached logos `senderLogo` answers, by domain (absent: none cached, lookup due).
     private var cachedLogos: [String: SenderLogoState] = [:]
     /// What `fetchSenderLogo` finds, by domain and whether BIMI was skipped.
@@ -3145,6 +3147,21 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
         let domain: String = String(email[email.index(after: at)...]).lowercased()
         return domain.isEmpty || domain == "gmail.com" ? nil : domain
+    }
+
+    /// See `MailService.isSenderVerified(messageID:)`; records the call.
+    ///
+    /// - Parameter messageID: The message.
+    /// - Returns: `true` unless `setSenderUnverified` named the message.
+    func isSenderVerified(messageID: UInt64) throws -> Bool {
+        record("isSenderVerified") { !unverifiedSenders.contains(messageID) }
+    }
+
+    /// Script a message whose sender nobody vouches for.
+    ///
+    /// - Parameter messageID: The message.
+    func setSenderUnverified(_ messageID: UInt64) {
+        locked { _ = unverifiedSenders.insert(messageID) }
     }
 
     /// See `MailService.senderLogo(domain:)`.

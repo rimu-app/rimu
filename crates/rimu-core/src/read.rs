@@ -302,6 +302,22 @@ impl Core {
         Ok(SenderRule { sender, trust, always })
     }
 
+    /// Whether a message really comes from the address it names, as far as
+    /// the account's provider can tell.
+    ///
+    /// Input: the message. The answer is the one behind remote images
+    /// ([`SenderTrust::Verified`]): false for mail in Junk, for a message
+    /// opened from a file and wherever the provider did not vouch for the
+    /// sender. For encrypted mail the outer header decides, so nothing is
+    /// decrypted. Returns the not-found error as [`Core::raw_message`].
+    pub fn is_sender_verified(&self, doc_id: DocId) -> Result<bool> {
+        let raw = self.raw_message(doc_id)?;
+        Ok(match self.sender_rule(doc_id, &raw)?.trust {
+            SenderTrust::Verified => true,
+            SenderTrust::NotVerified | SenderTrust::Junk | SenderTrust::NoSender => false,
+        })
+    }
+
     /// Render a Markdown draft as a document for the live preview pane.
     ///
     /// Input: the Markdown source. Returns a complete HTML document with the

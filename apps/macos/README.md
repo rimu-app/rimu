@@ -2302,7 +2302,9 @@ and no logo is looked up.
 
 Logos come from the core (`senderLogoDomain`, `senderLogo`,
 `fetchSenderLogo`; see "Sender logos" in `docs/architecture.md`): personal
-providers and your own addresses get initials and are never looked up. The
+providers, your own addresses and senders the account's provider does not
+vouch for (`isSenderVerified`, asked once per message and mailbox) get
+initials and are never looked up. The
 app shows initials first, reads the core's cache off the main thread, and
 when it has nothing or an old answer runs the network lookup (at most four
 at a time, once per domain per run) and swaps the logo in
@@ -2315,7 +2317,7 @@ initials. Small favicons are drawn at 18 pt like any logo.
 `RIMU_SNAPSHOT_LOGOS=<directory>` seeds the core's logo cache from files
 named after their domain (`github.com.png`, `linear.app.svg`, `.ico`,
 `.gif`, `.jpg`, `.webp`) before the first picture, so a snapshot run without
-network shows logos (use a data copy: they are written into the store).
+network shows logos, for every sender (use a data copy: they are written into the store).
 Launching with `-appearance.senderAvatars '<false/>'` turns the switch off for
 one run without changing the saved preference.
 

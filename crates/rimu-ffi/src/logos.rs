@@ -84,6 +84,16 @@ pub fn sender_logo_domain(email: String) -> Option<String> {
 
 #[uniffi::export]
 impl Rimu {
+    /// Whether the account's provider vouches for a message's sender: the
+    /// logo of a sender it does not vouch for is not shown.
+    ///
+    /// Input: the message. Returns false for mail in Junk, a message opened
+    /// from a file and a sender nobody checked; an error when the message is
+    /// gone.
+    pub fn is_sender_verified(&self, message_id: u64) -> Result<bool> {
+        Ok(self.core.is_sender_verified(message_id)?)
+    }
+
     /// The cached logo of a sender domain; never touches the network.
     ///
     /// Input: the domain (normalised again: trimmed, lower-cased). Returns

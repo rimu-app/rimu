@@ -288,7 +288,7 @@ struct MessageListView: View {
             return nil
         }
         let own: Bool = row.fromEmail.map { model.ownAddresses.contains($0.lowercased()) } ?? false
-        return AvatarSender(name: row.fromName, email: row.fromEmail, isOwn: own)
+        return AvatarSender(name: row.fromName, email: row.fromEmail, isOwn: own, proof: SenderLogoStore.Proof(row))
     }
 
     /// The sidebar position of the account owning a row's mailbox.

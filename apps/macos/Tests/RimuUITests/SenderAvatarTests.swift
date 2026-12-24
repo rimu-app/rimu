@@ -193,6 +193,25 @@ final class SenderAvatarTests: XCTestCase {
         XCTAssertNil(cachedLogos.image(for: "brand.example"), "the fake finds no favicon: initials")
     }
 
+    /// A sender the provider does not vouch for keeps initials, and nothing is looked up for it.
+    func testAForgedSenderGetsNoLogo() async throws {
+        let service: FakeMailService = FakeMailService()
+        service.setFoundLogo(logo("bank.example", try png(width: 32), .favicon), for: "bank.example")
+        service.setSenderUnverified(1)
+        let logos: SenderLogoStore = SenderLogoStore(service: service, isEnabled: { true })
+        let forged = SenderLogoStore.Proof(FakeMailService.row(id: 1, read: true))
+        await logos.load("bank.example", provenBy: forged)
+        XCTAssertNil(logos.image(for: "bank.example", provenBy: forged))
+        XCTAssertTrue(service.senderLogoFetches.isEmpty)
+
+        let real = SenderLogoStore.Proof(FakeMailService.row(id: 2, read: true))
+        await logos.load("bank.example", provenBy: real)
+        await logos.load("bank.example", provenBy: real)
+        XCTAssertNotNil(logos.image(for: "bank.example", provenBy: real))
+        XCTAssertNil(logos.image(for: "bank.example", provenBy: forged), "the logo is known by now")
+        XCTAssertEqual(service.calls.filter { $0 == "isSenderVerified" }.count, 2, "each message is asked about once")
+    }
+
     /// Reset forgets what is known so avatars read the cache again.
     func testReset() async throws {
         let service: FakeMailService = FakeMailService()

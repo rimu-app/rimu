@@ -908,6 +908,16 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Returns: The lower-cased lookup domain, or `nil`.
     func logoDomain(email: String) -> String?
 
+    /// Whether the account's provider vouches for a message's sender; only
+    /// such a sender is shown with a logo. Reads the stored message, so call
+    /// it off the main thread.
+    ///
+    /// - Parameter messageID: The message.
+    /// - Returns: `false` for mail in Junk, a message opened from a file and
+    ///   a sender nobody checked.
+    /// - Throws: `RimuError` when the message is gone or the store fails.
+    func isSenderVerified(messageID: UInt64) throws -> Bool
+
     /// The cached logo of a domain, without any network (fast).
     ///
     /// - Parameter domain: A domain from `logoDomain(email:)`.

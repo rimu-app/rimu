@@ -57,6 +57,6 @@ enum LogoSnapshotSample {
                 try service.storeSenderLogo(domain: entry.domain, mime: entry.mime, bytes: bytes)
             }
         }
-        model.logos.reset()
+        model.logos.reset(trustingEverySender: true)
     }
 }

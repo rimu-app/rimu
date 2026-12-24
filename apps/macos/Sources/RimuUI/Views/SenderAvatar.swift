@@ -10,6 +10,8 @@ struct AvatarSender: Equatable, Sendable {
     /// Whether it is one of the user's own addresses (never a logo; nothing
     /// about the user is looked up).
     var isOwn: Bool = false
+    /// The message that shows the sender; without one there is never a logo.
+    var proof: SenderLogoStore.Proof?
 
     /// The coloured avatar's letters (`AvatarInitials.of`).
     var initials: String {
@@ -29,7 +31,8 @@ struct AvatarSender: Equatable, Sendable {
 ///
 /// - `.colored`: the initials (Medium, 11 at 32 and scaled with the size,
 ///   tracking 0.06 scaled) in avatar/<colour>-fg on avatar/<colour>-bg; with
-///   a logo store, a company sender's logo replaces them once it is known:
+///   a logo store, a company sender's logo replaces them once it is known
+///   and the account's provider vouches for the message's sender:
 ///   18 pt (at 32) with radius 4, centred in a bg/surface circle with a 1 pt
 ///   border/subtle edge inside.
 /// - `.plain`: the look from before sender avatars, used while they are off:
@@ -65,16 +68,18 @@ struct SenderAvatar: View {
     /// The logo when one is known, else the coloured initials (and a lookup).
     @ViewBuilder
     private var colored: some View {
-        if let logos, !sender.isOwn, let email = sender.email, let domain = logos.domain(forEmail: email) {
+        if let logos, !sender.isOwn, let email = sender.email, let proof = sender.proof,
+            let domain = logos.domain(forEmail: email)
+        {
             Group {
-                if let image = logos.image(for: domain) {
+                if let image = logos.image(for: domain, provenBy: proof) {
                     logo(image)
                 } else {
                     coloredInitials
                 }
             }
-            .task(id: "\(domain) \(logos.generation)") {
-                await logos.load(domain)
+            .task(id: "\(domain) \(proof) \(logos.generation)") {
+                await logos.load(domain, provenBy: proof)
             }
         } else {
             coloredInitials

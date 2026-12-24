@@ -1982,7 +1982,12 @@ snapshots).
   to the BIMI URL's host and to `<domain>`. Requests carry a generic user
   agent (`Mozilla/5.0 (compatible)`), `Accept: image/*`, no cookies, no
   `Referer`, no credentials, no proxy, nothing about the user.
-- When: only when the app shows a sender from a non-personal domain, the
+- Who gets one: only a sender the account's provider vouches for
+  (`is_sender_verified`, the check behind remote images, see "Sender
+  check"), so a forged address shows initials and not the company's logo.
+  Mail in Junk, messages opened from a file and accounts whose provider
+  records no result that Rimu knows get initials.
+- When: only when the app shows such a sender from a non-personal domain, the
   setting is on, and the cache has nothing or an old result. Concurrent
   requests for one domain run one lookup.
 - Limits: `https:` only, default port, host names only (no IP literals); at
