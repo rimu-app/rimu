@@ -11,7 +11,7 @@ use std::collections::HashSet;
 
 use async_imap::Session;
 use rimu_core::Core;
-use rimu_store::{may_delete_for_good, Action, ActionId, ActionKind, Flags, MailboxId, PassFence};
+use rimu_store::{may_delete_for_good, Action, ActionId, ActionKind, Flags, PassFence};
 
 use crate::actions::{
     blocking, flag_names, open_to_change, refusal, store, under_fence, FlushReport, Opened, Sent, Server, NUMBERING_UNKNOWN,
@@ -79,7 +79,7 @@ impl Flush<'_> {
     /// Send the actions of one group and record what the server did.
     ///
     /// Inputs: the actions (see [`Work::Together`]), the session, the
-    /// mailbox currently selected read-write with its UIDVALIDITY (updated
+    /// mailbox currently selected read-write (updated
     /// here) and what the server can do. An error means the connection is
     /// unusable or the account was removed; the actions stay queued then.
     pub(crate) async fn send_together<S: ImapStream>(
@@ -276,7 +276,7 @@ pub(crate) fn uid_ranges(uids: &[u32]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use rimu_store::{AccountId, BatchId};
+    use rimu_store::{AccountId, BatchId, MailboxId};
 
     use super::*;
 
