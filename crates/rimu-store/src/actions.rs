@@ -148,7 +148,9 @@ impl Store {
     /// window in seconds (the action is not sent before `now + delay`).
     /// Returns the action id, `None` when the flags already have the wanted
     /// values, [`StoreError::NotFound`] when the message has no copy in that
-    /// mailbox, or [`StoreError::MovePending`] for a placeholder copy.
+    /// mailbox, or [`StoreError::MovePending`] for a placeholder copy. On
+    /// Gmail the message's other copies change with it, since its flags are
+    /// the same under every label.
     pub fn enqueue_set_flags(
         &self,
         mailbox: MailboxId,
@@ -168,6 +170,7 @@ impl Store {
                 "UPDATE mailbox_message SET flags = ?3 WHERE mailbox_id = ?1 AND uid = ?2",
                 params![mailbox.0, copy.uid, new_flags.0],
             )?;
+            change_gmail_copies(tx, doc_id, add, remove)?;
             tx.execute(
                 "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags,
                                      add_flags, remove_flags, not_before, uidvalidity)
@@ -320,10 +323,18 @@ impl Store {
     /// UIDs in a mailbox that have a queued action.
     ///
     /// Input: the mailbox. Sync must not touch these copies: the server does
-    /// not know about the local change yet, so its view would undo it.
+    /// not know about the local change yet, so its view would undo it. On
+    /// Gmail that holds for every copy of a message whose flags change.
     pub fn pending_uids(&self, mailbox: MailboxId) -> Result<HashSet<u32>> {
         self.read(|conn| {
-            let mut stmt = conn.prepare_cached("SELECT uid FROM action WHERE mailbox_id = ?1 AND state = 'pending'")?;
+            let mut stmt = conn.prepare_cached(
+                "SELECT uid FROM action WHERE mailbox_id = ?1 AND state = 'pending'
+                 UNION
+                 SELECT mm.uid FROM action a
+                 JOIN message m ON m.id = a.message_id JOIN mailbox_message mm ON mm.message_id = m.id
+                 WHERE a.state = 'pending' AND a.kind = 'set_flags' AND m.gm_msgid IS NOT NULL
+                   AND mm.mailbox_id = ?1 AND mm.uid > 0",
+            )?;
             let rows = stmt.query_map([mailbox.0], |row| row.get(0))?.collect::<rusqlite::Result<HashSet<u32>>>()?;
             Ok(rows)
         })
@@ -594,6 +605,22 @@ fn find_copy(tx: &Transaction<'_>, mailbox: MailboxId, doc_id: DocId) -> Result<
     Ok(copy)
 }
 
+/// Change the flags of every copy of a Gmail message.
+///
+/// Inputs: the transaction, the message and the flags to add and to remove.
+/// Gmail shows one message under each of its labels, so a star on one copy
+/// is on all of them. Anywhere else copies are messages of their own, and
+/// nothing changes. Returns an error if the update fails.
+fn change_gmail_copies(tx: &Transaction<'_>, doc_id: DocId, add: Flags, remove: Flags) -> Result<()> {
+    tx.execute(
+        "UPDATE mailbox_message SET flags = (flags | ?2) & ~?3
+         WHERE message_id = (SELECT id FROM message WHERE id = ?1 AND gm_msgid IS NOT NULL)
+           AND flags <> (flags | ?2) & ~?3",
+        params![doc_id as i64, add.0, remove.0],
+    )?;
+    Ok(())
+}
+
 /// Insert a copy row, taking the list date from the message.
 ///
 /// Inputs: the transaction, the mailbox, the UID (negative for a
@@ -650,7 +677,10 @@ pub(crate) fn drop_pending_actions_in(tx: &Transaction<'_>, mailbox: MailboxId) 
 /// Returns an error if a statement fails.
 fn revert(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<()> {
     match action.kind {
-        ActionKind::SetFlags { .. } => {
+        ActionKind::SetFlags { add, remove } => {
+            // What the action changed, the other way round.
+            let before = Flags(prev_flags);
+            change_gmail_copies(tx, action.doc_id, Flags(remove.0 & before.0), add.without(before))?;
             tx.execute(
                 "UPDATE mailbox_message SET flags = ?3 WHERE mailbox_id = ?1 AND uid = ?2",
                 params![action.mailbox.0, action.uid, prev_flags],

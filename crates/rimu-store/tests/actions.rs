@@ -43,6 +43,27 @@ fn flag_changes_apply_at_once_and_wait_out_the_undo_window() {
     assert!(!store.undo_action(id).unwrap(), "too late to undo");
 }
 
+/// A Gmail message has the same flags under each label, so a change shows
+/// on every copy, sync leaves them all alone meanwhile, and undo takes it
+/// back everywhere; copies on another server are messages of their own.
+#[test]
+fn a_flag_change_reaches_every_copy_of_a_gmail_message() {
+    for gmail in [true, false] {
+        let (_dir, store, inbox, all) = fixture();
+        store.link_copy(&Location { mailbox: all, uid: 9, flags: Flags::default(), modseq: None }, 1).unwrap();
+        if gmail {
+            store.set_gmail_id(1, 777).unwrap();
+        }
+        let elsewhere = |flags: Flags| vec![if gmail { flags } else { Flags::default() }];
+        let id = store.enqueue_set_flags(inbox, 1, Flags::FLAGGED, Flags::default(), 0, 5).unwrap().unwrap();
+        assert_eq!((flags_in(&store, inbox), flags_in(&store, all)), (vec![Flags::FLAGGED], elsewhere(Flags::FLAGGED)));
+        assert_eq!(store.pending_uids(all).unwrap().contains(&9), gmail);
+        assert!(store.undo_action(id).unwrap());
+        assert_eq!((flags_in(&store, inbox), flags_in(&store, all)), (vec![Flags::default()], vec![Flags::default()]));
+        assert!(store.pending_uids(all).unwrap().is_empty());
+    }
+}
+
 #[test]
 fn undo_and_rejection_restore_flags() {
     let (_dir, store, inbox, _) = fixture();
