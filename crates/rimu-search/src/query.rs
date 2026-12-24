@@ -7,6 +7,10 @@
 //! the index. They are returned in [`ParsedQuery::state_filters`] for the
 //! store to resolve into a [`rimu_model::DocSet`] allow-list.
 
+use crate::dates::parse_date_value;
+pub use crate::dates::DayClock;
+use crate::lexer::tokenize;
+
 /// Which text field(s) a term targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TextField {
@@ -34,7 +38,7 @@ impl TextField {
     /// Returns `None` when `prefix` is not a text field operator. The input
     /// is arbitrary user text, so the final arm is a deliberate fallback for
     /// an open domain, not an omitted case.
-    fn from_prefix(prefix: &str) -> Option<Self> {
+    pub(crate) fn from_prefix(prefix: &str) -> Option<Self> {
         Some(match prefix {
             "subject" | "s" => Self::Subject,
             "body" => Self::Body,
@@ -75,6 +79,8 @@ pub struct Filters {
     pub after: Option<i64>,
     /// Exclusive upper bound, Unix seconds.
     pub before: Option<i64>,
+    /// Half-open intervals, Unix seconds, a date must not be in (`-date:2024`).
+    pub not_within: Vec<(i64, i64)>,
     /// `has:attachment` (true) or `-has:attachment` (false).
     pub has_attachment: Option<bool>,
     /// Account substrings (lower-case); the account must contain one.
@@ -90,6 +96,7 @@ impl Filters {
     pub fn is_restrictive(&self) -> bool {
         self.after.is_some()
             || self.before.is_some()
+            || !self.not_within.is_empty()
             || self.has_attachment.is_some()
             || !self.accounts.is_empty()
             || !self.not_accounts.is_empty()
@@ -212,75 +219,6 @@ impl ParsedQuery {
     }
 }
 
-/// A lexical token of the query string.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Token {
-    /// Preceded by `-`.
-    negated: bool,
-    /// Lower-cased operator before `:`, if any.
-    prefix: Option<String>,
-    /// The value (without quotes).
-    value: String,
-    /// The value was double-quoted.
-    quoted: bool,
-    /// Where the value is written in the input, quotes included: the
-    /// positions of its first character and one past its last, counted in
-    /// characters.
-    span: (usize, usize),
-}
-
-/// Split the query into tokens, honoring double quotes (also after `field:`)
-/// and a leading `-` for negation.
-///
-/// Returns the tokens in order.
-fn tokenize(input: &str) -> Vec<Token> {
-    let chars: Vec<char> = input.chars().collect();
-    let mut i = 0;
-    let mut out = Vec::new();
-    while i < chars.len() {
-        if chars[i].is_whitespace() {
-            i += 1;
-            continue;
-        }
-        let mut negated = false;
-        if chars[i] == '-' && i + 1 < chars.len() && !chars[i + 1].is_whitespace() {
-            negated = true;
-            i += 1;
-        }
-        // Read an optional `prefix:`.
-        let mut prefix = None;
-        let start = i;
-        let mut j = i;
-        while j < chars.len() && (chars[j].is_alphanumeric() || chars[j] == '_') {
-            j += 1;
-        }
-        if j > start && j + 1 < chars.len() && chars[j] == ':' && !chars[j + 1].is_whitespace() {
-            prefix = Some(chars[start..j].iter().collect::<String>().to_lowercase());
-            i = j + 1;
-        }
-        let value_start = i;
-        let (value, quoted) = if chars[i] == '"' {
-            let mut k = i + 1;
-            while k < chars.len() && chars[k] != '"' {
-                k += 1;
-            }
-            let v: String = chars[i + 1..k].iter().collect();
-            i = (k + 1).min(chars.len());
-            (v, true)
-        } else {
-            let mut k = i;
-            while k < chars.len() && !chars[k].is_whitespace() {
-                k += 1;
-            }
-            let v: String = chars[i..k].iter().collect();
-            i = k;
-            (v, false)
-        };
-        out.push(Token { negated, prefix, value, quoted, span: (value_start, i) });
-    }
-    out
-}
-
 /// Rewrite the folder named by every `in:` and `folder:` term of a query.
 ///
 /// Inputs: the query as typed and a function that takes a term's folder
@@ -327,32 +265,6 @@ pub fn parse_query(input: &str) -> ParsedQuery {
     parse_query_at(input, DayClock::utc_now())
 }
 
-/// What "today" means for relative dates (`after:today`, `before:7d`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DayClock {
-    /// The current time, Unix seconds.
-    pub now: i64,
-    /// The user's offset from UTC in seconds (east is positive), so that
-    /// "today" starts at their local midnight.
-    pub utc_offset: i32,
-}
-
-impl DayClock {
-    /// The system clock, with days starting at UTC midnight.
-    pub fn utc_now() -> Self {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs() as i64);
-        Self { now, utc_offset: 0 }
-    }
-
-    /// Unix seconds at which the user's current day started.
-    fn start_of_today(&self) -> i64 {
-        let offset = i64::from(self.utc_offset);
-        (self.now + offset).div_euclid(86_400) * 86_400 - offset
-    }
-}
-
 /// Parse a query string, resolving relative dates against a given day.
 ///
 /// As [`parse_query`], with the clock that decides what `today`,
@@ -362,7 +274,7 @@ pub fn parse_query_at(input: &str, clock: DayClock) -> ParsedQuery {
     let tokens = tokenize(input);
     let mut pending_or = false;
     for tok in tokens {
-        if tok.prefix.is_none() && !tok.quoted && !tok.negated && tok.value == "OR" {
+        if tok.is_or() {
             pending_or = !q.must.is_empty();
             continue;
         }
@@ -411,7 +323,7 @@ pub fn parse_query_at(input: &str, clock: DayClock) -> ParsedQuery {
 /// Apply a non-text operator to `filters` or `state`.
 ///
 /// `prefix` is the lower-cased operator, `value` its argument and `negated`
-/// whether it was preceded by `-`. Returns false if `prefix` is not a known
+/// whether it was preceded by `-` or `NOT`. Returns false if `prefix` is not a known
 /// filter operator or its value is invalid (it is then treated as text). The
 /// operator is arbitrary user text, so the final arm is a deliberate fallback
 /// for an open domain.
@@ -431,19 +343,25 @@ fn apply_filter(
         }
         "after" | "since" => match parse_date_value(value, clock) {
             Some((start, _)) => {
-                filters.after = Some(start);
+                let bound = if negated { &mut filters.before } else { &mut filters.after };
+                *bound = Some(start);
                 true
             }
             None => false,
         },
         "before" | "until" => match parse_date_value(value, clock) {
             Some((start, _)) => {
-                filters.before = Some(start);
+                let bound = if negated { &mut filters.after } else { &mut filters.before };
+                *bound = Some(start);
                 true
             }
             None => false,
         },
         "date" | "on" => match parse_date_value(value, clock) {
+            Some(day) if negated => {
+                filters.not_within.push(day);
+                true
+            }
             Some((start, end)) => {
                 filters.after = Some(start);
                 filters.before = Some(end);
@@ -478,76 +396,10 @@ fn apply_filter(
     }
 }
 
-/// Parse a date operator's value: a relative day or an absolute date.
-///
-/// Relative forms, resolved in the user's time zone: `today`, `yesterday`,
-/// and `Nd` for the day N days ago (`7d`, `30d`). Otherwise as
-/// [`parse_date_range`]. Returns the half-open interval `[start, end)` of
-/// that day (or month, or year) in Unix seconds, or `None`.
-pub fn parse_date_value(value: &str, clock: DayClock) -> Option<(i64, i64)> {
-    let lower = value.trim().to_lowercase();
-    let days_ago = match lower.as_str() {
-        "today" => Some(0),
-        "yesterday" => Some(1),
-        other => other.strip_suffix('d').and_then(|n| n.parse::<i64>().ok()).filter(|n| (0..=36_500).contains(n)),
-    };
-    match days_ago {
-        Some(days) => {
-            let start = clock.start_of_today() - days * 86_400;
-            Some((start, start + 86_400))
-        }
-        None => parse_date_range(value),
-    }
-}
-
-/// Parse `YYYY`, `YYYY-MM` or `YYYY-MM-DD` (also with `/` or `.`).
-///
-/// Returns the half-open UTC interval `[start, end)` in Unix seconds, or
-/// `None` if `value` is not such a date.
-pub fn parse_date_range(value: &str) -> Option<(i64, i64)> {
-    let parts: Vec<&str> = value.split(['-', '/', '.']).collect();
-    let num = |s: &str| s.parse::<i64>().ok();
-    match parts.as_slice() {
-        [y] if y.len() == 4 => {
-            let y = num(y)?;
-            Some((ymd_to_unix(y, 1, 1), ymd_to_unix(y + 1, 1, 1)))
-        }
-        [y, m] if y.len() == 4 => {
-            let (y, m) = (num(y)?, num(m)?);
-            if !(1..=12).contains(&m) {
-                return None;
-            }
-            let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
-            Some((ymd_to_unix(y, m, 1), ymd_to_unix(ny, nm, 1)))
-        }
-        [y, m, d] if y.len() == 4 => {
-            let (y, m, d) = (num(y)?, num(m)?, num(d)?);
-            if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
-                return None;
-            }
-            let start = ymd_to_unix(y, m, d);
-            Some((start, start + 86_400))
-        }
-        _ => None,
-    }
-}
-
-/// Days-from-civil (Howard Hinnant).
-///
-/// Returns Unix seconds at 00:00 UTC of `y-m-d`.
-fn ymd_to_unix(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    (era * 146_097 + doe - 719_468) * 86_400
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dates::parse_date_range;
 
     /// Build an any-field single-term clause.
     fn any(text: &str) -> Clause {
@@ -737,6 +589,8 @@ mod tests {
             ("in:all", None),
             ("-in:All", Some("-in:Everything")),
             ("in:Odd", None),
+            ("NOT in:Projects", Some("NOT in:Clients")),
+            ("from:(a OR b) in:Projects", Some("from:(a OR b) in:Clients")),
             ("", None),
         ];
         for (query, expected) in cases {
@@ -748,6 +602,94 @@ mod tests {
             parse_query(&rewritten).state_filters,
             vec![StateFilter::InMailbox { mailbox: "Paid bills".into(), negated: false }]
         );
+    }
+
+    /// What a query means, for comparing two spellings of it.
+    fn same(left: &str, right: &str) {
+        let clock = DayClock { now: 1_796_005_800, utc_offset: 0 };
+        assert_eq!(parse_query_at(left, clock), parse_query_at(right, clock), "{left} | {right}");
+    }
+
+    /// `NOT` before a term is `-`; elsewhere it is a word.
+    #[test]
+    fn not_is_a_minus() {
+        same("invoice NOT draft", "invoice -draft");
+        same("NOT \"annual report\" budget", "-\"annual report\" budget");
+        same(
+            "NOT from:anna NOT in:spam NOT is:read NOT has:attachment",
+            "-from:anna -in:spam -is:read -has:attachment",
+        );
+        same("NOT account:gmail  NOT   in:all", "-account:gmail -in:all");
+        same("a OR NOT b", "a OR -b");
+        same("NOT -draft", "draft");
+        assert_eq!(parse_query("not draft").must, vec![any("not"), any("draft")]);
+        assert_eq!(parse_query("why NOT").must, vec![any("why"), any("NOT")]);
+        assert_eq!(parse_query("\"NOT\" x").must.len(), 2);
+        assert_eq!(parse_query("NOT OR x").must.len(), 1, "alternatives, as before");
+        assert_eq!(parse_query("in:NOT x").must, vec![any("x")]);
+    }
+
+    /// A negated date is the other side of it, or everything outside the period.
+    #[test]
+    fn negated_dates_are_the_other_side() {
+        same("-after:2024", "before:2024");
+        same("NOT before:2024-03", "after:2024-03");
+        let q = parse_query("NOT date:2024 invoice");
+        assert_eq!((q.filters.after, q.filters.before), (None, None));
+        assert_eq!(q.filters.not_within, vec![(1_704_067_200, 1_735_689_600)]);
+        assert!(q.filters.is_restrictive());
+    }
+
+    /// An operator before parentheses applies to every word inside.
+    #[test]
+    fn an_operator_applies_to_a_group() {
+        same("from:(anna OR bob) budget", "from:anna OR from:bob budget");
+        same("from:(anna)", "from:anna");
+        same("subject:( \"annual report\" OR budget )", "subject:\"annual report\" OR subject:budget");
+        same("F:(anna OR bob OR carol)", "from:anna OR from:bob OR from:carol");
+        same("x OR from:(anna OR bob)", "x OR from:anna OR from:bob");
+        same("from:(anna -bob)", "from:anna -from:bob");
+        same("from:(anna NOT bob)", "from:anna -from:bob");
+        same("from:(anna OR bob -carol)", "from:anna OR from:bob -from:carol");
+        same("subject:(\"a (b)\" OR c)", "subject:\"a (b)\" OR subject:c");
+        // Both words, as one term, so that it can be excluded or be an alternative.
+        let both = |field: TextField| TextTerm { field, text: "anna lee".into(), phrase: false };
+        assert_eq!(parse_query("from:(anna lee)").must, vec![Clause::Term(both(TextField::From))]);
+        assert_eq!(parse_query("x OR to:(anna lee)").positive_terms()[1], &both(TextField::To));
+        assert_eq!(parse_query("-from:(anna lee)").must_not, vec![both(TextField::From)]);
+    }
+
+    /// A negated group excludes each alternative.
+    #[test]
+    fn a_negated_group_excludes_what_is_inside() {
+        same("budget -from:(anna OR bob)", "budget -from:anna -from:bob");
+        same("budget NOT from:(anna OR bob)", "budget -from:anna -from:bob");
+        same("budget NOT (from:anna OR draft)", "budget -from:anna -draft");
+        same("budget -(draft OR \"old plan\")", "budget -draft -\"old plan\"");
+        same("budget NOT -from:(anna OR bob)", "budget from:anna OR from:bob");
+        assert_eq!(parse_query("NOT (anna lee)").must_not[0].text, "anna lee");
+    }
+
+    /// Parentheses that make no group the parser can express are read as
+    /// before: word by word.
+    #[test]
+    fn other_parentheses_are_punctuation() {
+        let texts = |query: &str| -> Vec<String> {
+            let q = parse_query(query);
+            let excluded = q.must_not.iter().map(|t| format!("-{}", t.text));
+            q.positive_terms().into_iter().map(|t| t.text.clone()).chain(excluded).collect()
+        };
+        assert_eq!(texts("(anna OR bob) plan"), ["(anna", "bob)", "plan"]);
+        assert_eq!(texts("from:(anna bob"), ["(anna", "bob"]);
+        assert_eq!(texts("from:()"), ["()"]);
+        assert_eq!(texts("from:(anna),"), ["(anna),"]);
+        assert_eq!(texts("from:(a OR (b c))"), ["(a", "(b", "c))"]);
+        assert_eq!(texts("from:(to:a OR b)"), ["(to:a", "b)"]);
+        assert_eq!(texts("from:(a OR)"), ["(a", "OR)"]);
+        assert_eq!(texts("NOT (in:spam x)"), ["NOT", "(in:spam", "x)"]);
+        assert_eq!(texts("NOT (a b OR c)"), ["NOT", "(a", "b", "c)"]);
+        assert_eq!(texts("x OR from:(a \"b\")"), ["x", "(a", "b", ")"]);
+        assert_eq!(parse_query("in:(old)").state_filters.len(), 1, "a folder named so");
     }
 
     /// A dangling `OR` and a lone dash do not break parsing.

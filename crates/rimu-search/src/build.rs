@@ -397,6 +397,11 @@ pub fn filter_clauses(f: &Fields, filters: &Filters, accounts: &[String]) -> Vec
         let hi = filters.before.map_or(Bound::Unbounded, |v| Bound::Excluded(Term::from_field_i64(f.date, v)));
         out.push((Occur::Must, Box::new(RangeQuery::new(lo, hi))));
     }
+    for &(start, end) in &filters.not_within {
+        let lo = Bound::Included(Term::from_field_i64(f.date, start));
+        let hi = Bound::Excluded(Term::from_field_i64(f.date, end));
+        out.push((Occur::MustNot, Box::new(RangeQuery::new(lo, hi))));
+    }
     if let Some(has) = filters.has_attachment {
         let tq = TermQuery::new(Term::from_field_u64(f.has_att, 1), IndexRecordOption::Basic);
         out.push((if has { Occur::Must } else { Occur::MustNot }, Box::new(tq)));

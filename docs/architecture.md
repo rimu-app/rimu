@@ -485,7 +485,11 @@ a mistake in the triggers; it is not part of a sync.
   the core opens. A search over a store without vectors does not embed
   its query, so it never loads the model.
 - Query language, expansion weights, RRF and snippets follow the earlier
-  search tool the code was ported from.
+  search tool the code was ported from. The language is described in the
+  README of `rimu-search`; `lexer.rs` turns `NOT` and groups
+  (`from:(a OR b)`) into the tokens of the longer spelling, so the parser
+  and the rewriting of folder names see one form. A date such as 3/4/2023
+  that could start with the day or the month starts with the month.
 - Ranking by relevance has two strict groups: keyword hits (anything the
   keyword query matches, including typo expansions, also when found by
   meaning too) before meaning-only hits, with the RRF order (keyword rank

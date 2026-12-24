@@ -5,6 +5,7 @@
 //! - [`prefix`]: every word that starts as typed.
 //! - [`query`]: parse the user query syntax, including state filters.
 //! - [`build`]: turn a parsed query into Tantivy queries.
+//! - [`dates`]: the dates of `after:`, `before:` and `date:`.
 //! - [`expand`]: expand words into index terms (stems, completions, typos).
 //! - [`correct`]: which typed words were corrected, and to what.
 //! - [`schema`]: fields, analyzer and document conversion.
@@ -17,8 +18,10 @@
 pub mod build;
 pub mod correct;
 mod damage;
+pub mod dates;
 pub mod expand;
 pub mod index;
+mod lexer;
 pub mod prefix;
 pub mod query;
 pub mod schema;

@@ -53,9 +53,10 @@ restriction.
 | Syntax | Meaning | Runs in |
 |--------|---------|---------|
 | `invoice anna` | All words, any field. 4+ chars tolerate one typo, 8+ two; words with a digit, e-mail addresses and domains none. Last word also matches as a prefix (2+ chars), whatever the number of completions. English stemming; other words match as written, by prefix and with typos. | Tantivy |
-| `"exact phrase"`, `a OR b`, `-word`, `-from:x` | Phrase, alternatives, exclusion. | Tantivy |
+| `"exact phrase"`, `a OR b`, `-word`, `-from:x` | Phrase, alternatives, exclusion. `NOT x` is `-x`. | Tantivy |
+| `from:(a OR b)`, `subject:(a b)`, `-from:(a OR b)`, `NOT (a OR b)` | The text operator, or the exclusion, for every word inside: either one, or both. | Tantivy |
 | `from:`, `to:` (To+Cc), `cc:`, `subject:`, `body:`, `attachment:`, `filename:` | Field-restricted text. | Tantivy |
-| `has:attachment`, `after:`, `before:`, `date:` (`YYYY[-MM[-DD]]`) | Immutable filters. | Tantivy |
+| `has:attachment`, `after:`, `before:`, `date:` (dates below) | Immutable filters. | Tantivy |
 | `account:gmail` | Account contains this text (case-insensitive). | Tantivy |
 | `in:NAME`, `folder:NAME`, `-in:spam` | `StateFilter::InMailbox { mailbox, negated }` (value as typed; the store matches a folder's role or part of its name). | store |
 | `in:all`, `in:anywhere`, `in:*` | `StateFilter::AllMailboxes` (include Trash/Spam). | store |
@@ -63,6 +64,17 @@ restriction.
 
 Every operator, exclusion and quoted phrase also restricts the hits found by
 meaning; only plain words may be matched by meaning alone.
+
+Dates are `YYYY`, `YYYY-MM`, `YYYY-MM-DD` (`/` and `.` work too), `today`,
+`yesterday`, `7d` (seven days ago), or with the year last: with dots the day is first
+(`20.11.2023`), with slashes the month (`11/20/2023`). A slash date whose
+first number is above 12 can only start with the day (`20/11/2023`); one that
+could be read both ways has the month first, so `3/4/2023` is March 4.
+
+`NOT` counts only in upper case and before a term. A group works after a text
+operator or an exclusion; it cannot hold another group or a filter such as
+`in:`, and a group mixing `OR` with required words cannot be excluded or stand
+beside another `OR`. Such parentheses are read as punctuation, word by word.
 
 Unknown operators and invalid values are searched as text. Hiding Trash and
 Junk by default belongs to the store, not to the index.

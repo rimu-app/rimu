@@ -185,6 +185,12 @@ fn field_filters_phrases_negation_and_dates() {
     assert_eq!(fx.ids("account:WORK@EXAMPLE").len(), 5, "account match is a case-insensitive substring");
     assert!(fx.ids("account:gmail").is_empty());
     assert!(fx.ids("-account:work").is_empty());
+    assert_eq!(fx.ids("from:(anna OR ivan)").len(), 2);
+    assert_eq!(fx.ids("from:(anna smith)"), vec![1]);
+    assert!(fx.ids("from:(anna bob)").is_empty(), "both words");
+    assert_eq!(fx.ids("invoice NOT from:(anna OR bob)"), vec![5]);
+    assert_eq!(fx.ids("NOT date:2024-10"), vec![4, 5]);
+    assert_eq!(fx.ids("after:15.10.2024 before:1/6/2025"), vec![5, 3, 2]);
 }
 
 /// Expansion weights rank exact words above variants and exclude unrelated words.
