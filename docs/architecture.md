@@ -1521,6 +1521,56 @@ version quotes in its Markdown and is sent as it is.
   light paper card in dark appearance.
 - The drafts list preview is the Markdown followed by the start of `text`.
 
+## Answered and forwarded marks
+
+A message is marked once a reply to it, or a forward of it, made here was
+really sent; the marks of other mail programs are read as well. The code is
+`rimu-store/src/sent_marks.rs`, `rimu-sync/src/forwarded.rs` and one call in
+`rimu-sync/src/smtp.rs`.
+
+- **When.** The outbox entry names its original and the mark
+  (`outbox.original_id`, `original_mark`, migration 0057; set by
+  `Core::queue_message_with` from the draft's `in_reply_to` or `forward_of`).
+  `send_due` sets the mark after the server accepted the message and the
+  outbox entry was settled. A failure to store it is logged and nothing
+  else, so marking cannot hold up a send, fail it or repeat it. An undone,
+  refused or put off send marks nothing, and neither does one parked as
+  "may have been delivered". An answer to an invitation is no reply and
+  marks nothing.
+- **Which messages.** The original by its id, in whichever account it is
+  (a reply can go out from another one), or by its Message-ID when it was
+  deleted and downloaded again. Every message of that account with the same
+  Message-ID is marked: one's own copy and the mailing list's agree.
+- **Where it is kept.** `message.sent_marks` is what this app sent. Nothing
+  the server says takes it away: not a refusal, a server without the
+  keyword, a new numbering or a sync that reports the message without it.
+  The copies' flags are what the server knows, changed through the action
+  queue like a star (one change for each server copy; on Gmail one for all)
+  and refreshed by each sync, so a mark set *or taken back* in another
+  program follows. A message is marked when either says so for any copy
+  (`with_marks`), so all lists agree.
+- **A message being moved** (answered, then archived before the reply went
+  out) has no copy the server could be told about. The mark waits in
+  `message.marks_waiting`, and each pass queues it once the copy is known
+  (`Store::queue_waiting_marks`).
+- **Server.** Answered is the system flag `\Answered`. Forwarded is the
+  keyword `$Forwarded` (RFC 5788); it is read in any letter case and also as
+  `Forwarded`. It is written only where the PERMANENTFLAGS of the SELECT
+  name it or allow new keywords (`\*`), or are not given; elsewhere the mark
+  stays local without the server being asked. Gmail is treated by what it
+  answers, like any other server. The keyword was not read before
+  migration 0057, which clears the stored MODSEQ of every mailbox: the next
+  sync reads all flags once.
+- **Conversation rows** show the marks of the newest message *received* in
+  the list's mailboxes (`marks_sql`). The mark answers "did I deal with
+  this?", so a new message in an answered conversation shows none until it
+  is answered too, as Outlook does. One's own mail is passed over, or a
+  reply next to its original in All Mail would hide the mark; in Sent,
+  where nothing was received, the row shows whether the sent message itself
+  was answered or forwarded.
+- **Bridge.** `MessageRow.is_answered` and `is_forwarded`, in every list,
+  conversation, thread and search row.
+
 ## Missing attachment warning
 
 The compose window warns when the user's text says a file is attached and

@@ -177,7 +177,11 @@ where
     F: Future<Output = Result<S>>,
 {
     let (sent, send_error) = send_reporting(core, account, credentials).await?;
-    let due = tokio::task::block_in_place(|| core.store().due_actions(account.id, unix_now()))?;
+    // A mark that waited for its message to arrive somewhere may go now.
+    let due = tokio::task::block_in_place(|| {
+        core.store().queue_waiting_marks(account.id, unix_now())?;
+        core.store().due_actions(account.id, unix_now())
+    })?;
     // A sent or discarded draft's copy on the server goes now, not at the next round.
     let drafts_gone = tokio::task::block_in_place(|| core.store().draft_tombstones(account.id))?;
     let actions = if due.is_empty() && drafts_gone.is_empty() {

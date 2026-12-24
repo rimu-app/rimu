@@ -41,6 +41,7 @@ mod schema;
 mod sender_logos;
 mod sender_repair;
 mod senders;
+mod sent_marks;
 mod signing_keys;
 mod snooze;
 mod system_search;
@@ -81,6 +82,7 @@ pub use saved_searches::{SavedSearch, SavedSearchId, SavedSearchSort};
 pub use templates::{SaveTemplate, Template, TemplateFile, TemplateId, TEMPLATE_FILES_LIMIT};
 pub use sender_logos::{CachedLogo, LogoSource};
 pub use senders::SenderAddress;
+pub use sent_marks::{OriginalMark, SentMark};
 pub use signing_keys::{MergedPgpKey, NewPgpKey, PgpKeyAddress, PgpKeySource, StoredPgpKey};
 pub use tracker_list::{CachedTrackerList, TrackerListCheck};
 pub use types::{

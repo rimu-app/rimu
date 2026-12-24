@@ -7,7 +7,7 @@
 
 use rusqlite::{Connection, ToSql};
 
-use crate::conversations::{size_sql, window_sql, ConversationFilter, Listing, Scope};
+use crate::conversations::{marks_sql, size_sql, window_sql, ConversationFilter, Listing, Scope};
 use crate::db::Store;
 use crate::outbox::BLOB_IN_USE;
 use crate::outgoing_threads::FILED_BY_HEADER_ID;
@@ -107,6 +107,9 @@ fn lists_of_a_role_read_only_the_mailboxes_with_it() {
                 let size = plan(conn, &size_sql(listing), &[&1i64]);
                 assert!(!scans(&size, "t") && !scans(&size, "mm"), "{name} {size:#?}");
                 assert!(!size.iter().any(|s| s.contains("(mailbox_id=?")), "found by message: {name} {size:#?}");
+                let marks = plan(conn, &marks_sql(listing), &[&1i64]);
+                assert!(!scans(&marks, "m") && !scans(&marks, "mm") && !scans(&marks, "fc"), "{name} {marks:#?}");
+                assert!(!marks.iter().any(|s| s.contains("(mailbox_id=?")), "found by message: {name} {marks:#?}");
             }
             let condition = in_mailboxes_with(&archive);
             by_mailbox("messages", &plan(conn, &list_where_sql(&condition), &[&100i64, &0i64]));

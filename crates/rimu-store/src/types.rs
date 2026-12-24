@@ -91,7 +91,8 @@ impl MailboxRole {
     }
 }
 
-/// IMAP system flags of one copy of a message, as a bit set.
+/// IMAP flags of one copy of a message, as a bit set: the system flags and
+/// the forwarded keyword.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Flags(pub u32);
 
@@ -106,6 +107,8 @@ impl Flags {
     pub const DRAFT: Flags = Flags(1 << 3);
     /// `\Deleted`: the message is marked for removal.
     pub const DELETED: Flags = Flags(1 << 4);
+    /// `$Forwarded` (a keyword, RFC 5788): the message has been forwarded.
+    pub const FORWARDED: Flags = Flags(1 << 5);
 
     /// Whether every bit of `other` is set in `self`.
     pub fn contains(self, other: Flags) -> bool {

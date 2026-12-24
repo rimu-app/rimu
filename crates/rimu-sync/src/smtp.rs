@@ -184,7 +184,8 @@ fn submission<'a>(
 /// and leaves the message queued; one that breaks after that ends the pass with an
 /// error and parks the message as failed with an error text starting with
 /// [`MAY_HAVE_BEEN_DELIVERED`]. An accepted message is filed in the Sent
-/// mailbox locally before it leaves the outbox. Call it while holding the
+/// mailbox locally before it leaves the outbox, and the message it answers
+/// or forwards is marked so after that ([`mark_original`]). Call it while holding the
 /// account's send lock. Returns the counts.
 pub async fn send_due<T>(
     core: &Core,
@@ -270,7 +271,10 @@ where
                 if let Err(e) = blocking(|| core.file_sent_locally(account, item.id, &raw)) {
                     tracing::warn!(outbox = item.id.0, error = %e, "could not file a sent message locally");
                 }
-                settled(item.id, blocking(|| core.store().mark_outgoing_sent(item.id, needs_copy))?);
+                let recorded = blocking(|| core.store().mark_outgoing_sent(item.id, needs_copy));
+                // Sent it is, whatever became of the entry.
+                mark_original(core, &item, now);
+                settled(item.id, recorded?);
                 report.sent += 1;
             }
             Attempt::Refused(reason) => {
@@ -295,6 +299,18 @@ where
         }
     }
     Ok(report)
+}
+
+/// Mark the message a sent one answers or forwards, as far as possible.
+///
+/// Inputs: the core, the outbox entry as it was read before sending and the
+/// current time in Unix seconds. The message is out and recorded as sent by
+/// now: a mark that cannot be stored is logged and given up, never an error
+/// of the send.
+fn mark_original(core: &Core, item: &OutboxItem, now: i64) {
+    if let Err(e) = blocking(|| core.store().mark_original(item, now)) {
+        tracing::warn!(outbox = item.id.0, error = %e, "could not mark the message a sent one answers");
+    }
 }
 
 /// Why a claimed message could not be read for sending.

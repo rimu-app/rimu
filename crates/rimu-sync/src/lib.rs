@@ -11,6 +11,7 @@ mod connect;
 mod credential;
 mod drafts;
 mod error;
+mod forwarded;
 mod hosting;
 mod mailboxes;
 mod oauth;
