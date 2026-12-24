@@ -763,18 +763,8 @@ impl Core {
     /// a preview and no body or attachments. Returns the parsed message,
     /// or `None` for bytes that are not a message.
     pub(crate) fn listed(&self, raw: &[u8], extract: rimu_mime::Extractor<'_>) -> Option<ParsedMessage> {
-        if !is_encrypted(raw) {
-            return parse_message(&readable(raw.to_vec()), extract);
-        }
-        if self.search_encrypted_mail() {
-            if let Some(opening) = self.open_raw(raw) {
-                match opening.status {
-                    EncryptionStatus::OpenedPgp { .. } | EncryptionStatus::OpenedSmime { .. } => {
-                        return parse_message(&readable(opening.message), extract);
-                    }
-                    EncryptionStatus::NoKey { .. } | EncryptionStatus::Damaged => {}
-                }
-            }
+        if let Some(readable) = self.keepable(raw.to_vec()) {
+            return parse_message(&readable, extract);
         }
         let mut parsed = parse_message(raw, &rimu_mime::no_extract)?;
         parsed.body_text = String::new();
@@ -782,6 +772,29 @@ impl Core {
         parsed.has_html = false;
         parsed.attachments = Vec::new();
         Some(parsed)
+    }
+
+    /// The readable form of a message whose content the store and the index
+    /// may hold.
+    ///
+    /// Input: the raw message. Returns it as it is read (an S/MIME signature
+    /// wrapped around it taken off), an encrypted one decrypted when "Search
+    /// encrypted mail" is on and it opens; `None` for any other encrypted
+    /// message, of which nothing inside may be kept.
+    pub(crate) fn keepable(&self, raw: Vec<u8>) -> Option<Vec<u8>> {
+        if !is_encrypted(&raw) {
+            return Some(readable(raw));
+        }
+        if !self.search_encrypted_mail() {
+            return None;
+        }
+        let opening = self.open_raw(&raw)?;
+        match opening.status {
+            EncryptionStatus::OpenedPgp { .. } | EncryptionStatus::OpenedSmime { .. } => {
+                Some(readable(opening.message))
+            }
+            EncryptionStatus::NoKey { .. } | EncryptionStatus::Damaged => None,
+        }
     }
 
     /// Try to open an encrypted message with the user's keys.

@@ -203,25 +203,45 @@ fn addresses(list: Option<AddressList<'_>>) -> Vec<Address> {
         .collect()
 }
 
+/// Whether an attachment part is one of [`ParsedMessage::attachments`].
+///
+/// Input: a part from the message's attachments. Returns false for a
+/// nameless image without a `Content-ID` (a signature logo, a tracking
+/// pixel) and for the signature half of a `multipart/signed`
+/// (`signature.asc`, `smime.p7s`), which the reader shows as a mark on the
+/// sender instead.
+pub(crate) fn is_listed(part: &MessagePart<'_>) -> bool {
+    if crate::signed::is_signature_part(part) {
+        return false;
+    }
+    match part.kind() {
+        PartKind::Message(_) => true,
+        PartKind::Text | PartKind::Html | PartKind::Binary | PartKind::InlineBinary | PartKind::Multipart => {
+            part.attachment_name().and_then(honest_name).is_some()
+                || part.content_id().map(normalize_message_id).is_some_and(|id| !id.is_empty())
+                || !part.content_type().is_some_and(|ct| ct.ctype().eq_ignore_ascii_case("image"))
+        }
+    }
+}
+
 /// Describe one attachment part, extracting its text.
 ///
 /// Inputs: the MIME part, the text extractor and what is left of the
 /// message's extraction budget (the text is cut to it, and the extractor is
-/// not called once it is spent; the name is kept). Nameless images without a
-/// `Content-ID` (signature logos, tracking pixels) are skipped and yield
-/// `None`; so is the signature half of a `multipart/signed`
-/// (`signature.asc`, `smime.p7s`), which the reader shows as a mark on the
-/// sender instead. Inline images that belong to the HTML body are not attachments at
-/// all; the renderer resolves their `cid:` references from the raw message. A nested message becomes a `message/rfc822` attachment whose
-/// text is its subject and body (not its own attachments), charged to the
-/// budget as it is collected. A body is transfer-decoded only when it is
-/// handed to the extractor; its size is measured without decoding.
+/// not called once it is spent; the name is kept). A part that is not
+/// listed ([`is_listed`]) yields `None`. Inline images that belong to the
+/// HTML body are not attachments at all; the renderer resolves their `cid:`
+/// references from the raw message. A nested message becomes a
+/// `message/rfc822` attachment whose text is its subject and body (not its
+/// own attachments), charged to the budget as it is collected. A body is
+/// transfer-decoded only when it is handed to the extractor; its size is
+/// measured without decoding.
 fn attachment_of(
     part: &MessagePart<'_>,
     extract: Extractor<'_>,
     budget: &mut ExtractionBudget,
 ) -> Option<ParsedAttachment> {
-    if crate::signed::is_signature_part(part) {
+    if !is_listed(part) {
         return None;
     }
     let mime = part
@@ -250,9 +270,6 @@ fn attachment_of(
             })
         }
         PartKind::Text | PartKind::Html | PartKind::Binary | PartKind::InlineBinary | PartKind::Multipart => {
-            if filename.is_none() && content_id.is_none() && mime.starts_with("image/") {
-                return None;
-            }
             let size = part.decoded_len();
             Some(ParsedAttachment {
                 text: budget.extract(extract, size, || extractor_bytes(part), &mime, filename.as_deref()),

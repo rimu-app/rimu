@@ -47,15 +47,29 @@ pub struct AttachmentData {
 pub fn attachment_data(raw: &[u8], index: usize) -> Option<AttachmentData> {
     with_message(raw, |msg| {
         let part = msg.attachments().filter(is_regular_attachment).nth(index)?;
-        Some(AttachmentData {
-            filename: part
-                .attachment_name()
-                .and_then(honest_name)
-                .unwrap_or_else(|| "attachment".into()),
-            mime: mime_of(&part),
-            data: part.decoded().into_owned(),
-        })
+        Some(data_of(&part))
     })
+}
+
+/// Extract one attachment, inline ones included.
+///
+/// Inputs: the raw message and the attachment's position in the
+/// `attachments` of [`crate::parse_message`], which is also its position in
+/// the store. Returns the file, or `None` when there is no such attachment.
+pub fn listed_attachment_data(raw: &[u8], position: usize) -> Option<AttachmentData> {
+    with_message(raw, |msg| {
+        let part = msg.attachments().filter(crate::parse::is_listed).nth(position)?;
+        Some(data_of(&part))
+    })
+}
+
+/// The listed name, the type and the decoded bytes of an attachment part.
+fn data_of(part: &mail_parser::MessagePart<'_>) -> AttachmentData {
+    AttachmentData {
+        filename: part.attachment_name().and_then(honest_name).unwrap_or_else(|| "attachment".into()),
+        mime: mime_of(part),
+        data: part.decoded().into_owned(),
+    }
 }
 
 /// Whether an attachment part is a regular attachment, one the reader
@@ -256,6 +270,14 @@ mod tests {
             ("b.pdf", "application/pdf", &b"%PDF"[..])
         );
         assert_eq!(attachment_data(&raw, 0).unwrap().data, b"first");
+        // By their position in the parsed message.
+        for (position, attachment) in listed.attachments.iter().enumerate() {
+            let data = listed_attachment_data(&raw, position).unwrap();
+            let name = attachment.filename.as_deref().unwrap_or("attachment");
+            assert_eq!((data.filename.as_str(), &data.mime), (name, &attachment.mime));
+            assert_eq!(data.data.len() as u64, attachment.size);
+        }
+        assert_eq!(listed_attachment_data(&raw, listed.attachments.len()), None);
         assert_eq!(attachment_data(&raw, 2), None);
     }
 

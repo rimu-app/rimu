@@ -378,6 +378,13 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   stored text may have been read in the wrong charset or (migration 0056)
   because they are listed with a `winmail.dat`; only ever gets shorter. See
   "Charsets" and "winmail.dat".
+- `scan` and `recognized_text` (migration 0063): the attachments that may be
+  scans, with what is left to do for each, and the text recognized in them,
+  one row per file (BLAKE3 of the decoded bytes) however many messages have
+  it. A `scan` row refers to its `attachment` row and goes with it, and a
+  trigger deletes a file's text with the last `scan` row that refers to it:
+  when the message is purged or its account removed, and when an encrypted
+  message is listed anew without its content. See "Text in scans".
 - `message.indexed` and `message.embedded` mark what the search indexes have
   already taken in, so indexing resumes after a crash. A message whose PDF
   found the parser busy is added to the index but keeps `indexed = 0`; the
@@ -661,6 +668,65 @@ a mistake in the triggers; it is not part of a sync.
   `matches` module works on the sanitized HTML's text nodes only, never in
   tags, attributes, `<style>` or character references; a word split across
   tags is not matched). A meaning-only hit's excerpt is not highlighted.
+
+### Text in scans
+
+Pictures and PDFs made of pictures are found by the words on their pages.
+The recognition is the system's (Vision) and done by the app; everything
+else is in the core (`rimu-core/src/scans.rs`, `rimu-store/src/scans.rs`,
+`rimu-extract/src/scan.rs`).
+
+- Indexing never waits for it. `index_pending` puts a message's attachments
+  that may be scans into the queue (`scan`) and indexes the message at once.
+  `Core::recognize_step` works through the queue in the background, newest
+  mail first: it reads the file from its message, hands it to the
+  `TextRecognizer`, stores the text and indexes the message again. The text
+  is added to the attachment's own (`att_text` in the index), so searching,
+  excerpts and highlighting treat it like any attachment text, and it shares
+  the message's 200,000 characters with it.
+- What may be a scan: a PDF whose extraction gave no text, or fewer than 60
+  letters in different words (scanning apps print a line of their own on
+  each page). Not one that needs a password (`Extraction::Locked`), overran
+  the parser's time or found it busy; the last comes again when its message
+  does. A picture (JPEG, PNG, TIFF, HEIC, GIF, WebP, BMP) of 10 KiB to
+  30 MiB with at least 200 pixels on the shorter side and 250,000 to 100
+  million in all, read from the header (`picture.rs`); the type is told by
+  the content. At most 20 attachments of a message, 30 pages of a file.
+- Left out: a picture shown inside the text (inline or with a `Content-ID`)
+  when one of the same type and size in bytes is in more than three
+  conversations, which makes it part of a signature or a newsletter; and
+  mail that is only in Trash or Spam, which stays in the queue and is read
+  if it is moved out.
+- Old mail: migration 0063 fills the queue from the `attachment` table by
+  type, name and size, without reading a file. Whether an old PDF has text
+  is not known then, so it is marked (`check_text`) and parsed when its turn
+  comes. The migration also queues for the index the messages with a kind of
+  file whose text was not read before (legacy Office, iWork, zip).
+- One file is read once: the text is kept by the hash of the file, and a
+  message whose file is known gets the text without recognition. A rebuilt
+  index or a reindexed message takes the text from the store.
+- A file that ends the app: `start_scan` counts the attempt and commits
+  before the file is handed over. Without an answer the file waits behind
+  all others (`scan.started`), and after the second time it is given up. The
+  answer `Failed` counts the same way. `TryAgain` (the app quits, the Mac
+  saves power) takes the attempt back and ends the step.
+- Locks: one step runs at a time, and nothing of the store or the index is
+  locked while a file is read. `index_gate` is held only for the two short
+  writes that queue messages for the index (`start_scan`, `finish_scan`):
+  otherwise a message being indexed without the text could be marked as
+  indexed after it was queued. An answer for a message purged meanwhile
+  finds no row and is dropped; the reindexing after it is checked against
+  the store like any other (see above).
+- Encrypted mail: its attachments get rows only while "Search encrypted
+  mail" is on and the message opens, since only then are they listed at all.
+  The setting is asked again before a file is handed over (`Core::keepable`).
+  Turned off, relisting the message deletes its attachment rows and with
+  them its scans and their text, also when the answer is still to come. A
+  message whose key is not there now is passed over, in memory, until the
+  keys or the setting change.
+- Not read: pictures and PDFs inside zip files, and pictures that are part
+  of the message text instead of attachments (Apple Mail sends photos that
+  way in plain mail): `rimu-mime` does not list those.
 
 ## List previews
 
@@ -2905,7 +2971,8 @@ Sending encrypted mail is a later slice; signing what is sent is under
   default). Off: the list row keeps the outer subject, its preview is
   "Encrypted message", it lists no attachments, and the search index and
   the meaning vectors hold nothing from inside. On: the row, the index and
-  the vectors are made from the readable form. Changing the setting or the
+  the vectors are made from the readable form, and text in its scans is
+  recognized (see "Text in scans"). Changing the setting or the
   keys runs `relist_encrypted_mail`, which rewrites the rows, removes the
   index documents and vectors, has the system's search drop its entries
   (see "System search") and queues the messages again; a mutex
@@ -3588,6 +3655,12 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   (with `MailboxNameProblem`: `Empty`, `ContainsDelimiter`,
   `ControlCharacter`) and `MailboxExists`, each with a message that reads
   after "Rename failed: ".
+- Text in scans (`crates/rimu-ffi/src/scans.rs`): the app implements
+  `TextRecognizer` (`recognize_text(ScannedFile) -> RecognizedText`, called
+  on the calling thread, one file at a time) and calls
+  `recognize_scans_step(recognizer, max_files)` in a loop on a low-priority
+  thread: again at once while `looked_at` is above zero, otherwise after new
+  mail or a while. `waiting_scans` counts what waits. See "Text in scans".
 - Not built yet: change events from the core. The app re-queries the visible
   window after each action and sync.
 

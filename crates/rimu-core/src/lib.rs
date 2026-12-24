@@ -28,6 +28,7 @@ mod read;
 mod recipient_name;
 mod reply;
 mod rules;
+mod scans;
 mod sender_trust;
 mod signed_mail;
 mod signer_keys;
@@ -62,6 +63,8 @@ pub use encrypted_mail::{
 };
 pub use encrypted_original::{AnswerKind, EncryptedOriginal};
 pub use error::{CoreError, Result};
+/// Whether a file to recognize text in is a picture or a PDF.
+pub use rimu_extract::ScanKind;
 pub use rimu_crypto::{KeyWrap, PgpImportError, SmimeIdentity};
 pub use file_messages::{file_thread_id, FileMessage, FILE_MESSAGE_BASE};
 pub use garbled_text_repair::GarbledTextStep;
@@ -80,6 +83,7 @@ pub use rimu_mime::{AttachmentData, InlinePart};
 pub use rimu_render::Layout;
 pub use signed_mail::{PgpKeyOrigin, SenderKeyImport, SigningStatus, SigningUnchecked};
 pub use rules::{ActionActivity, RuleActivity, RuleSkip, RulesReport};
+pub use scans::{RecognizeStep, RecognizedText, ScannedFile, TextRecognizer};
 pub use system_search::SystemSearchDoc;
 pub use unsubscribe::{UnsubscribeMethod, UnsubscribeOffer, DEFAULT_UNSUBSCRIBE_SUBJECT};
 
@@ -194,6 +198,12 @@ pub struct Core {
     /// rows of encrypted messages are replaced, so that no message is
     /// indexed in a form that is being replaced.
     index_gate: Mutex<()>,
+    /// Held for the whole of a [`Core::recognize_step`], so that one file at
+    /// a time is recognized. Nothing else waits for it.
+    recognizing: Mutex<()>,
+    /// Encrypted messages whose scans are passed over for now; in memory
+    /// only.
+    closed_scans: Mutex<scans::ClosedMessages>,
 }
 
 /// The semantic half of search.
@@ -264,6 +274,8 @@ impl Core {
             files: file_messages::FileMessages::default(),
             encryption,
             index_gate: Mutex::new(()),
+            recognizing: Mutex::new(()),
+            closed_scans: Mutex::new(scans::ClosedMessages::default()),
         };
         core.build_address_book_if_missing()?;
         core.repair_stored_senders()?;
@@ -455,9 +467,12 @@ impl Core {
     /// [`Core::index_pending_with`]); one already gone when its turn comes
     /// is skipped. So is one whose file is missing or damaged: it is logged,
     /// left out of the queue, and indexed once sync has downloaded it again
-    /// (see [`Store::message_file`]). Returns the number of messages taken
-    /// in by this call, deferred and skipped ones included; zero means
-    /// nothing is left that can be indexed now.
+    /// (see [`Store::message_file`]). Text recognized in a message's scans
+    /// earlier is indexed with it; attachments that may be scans and were
+    /// not read yet are queued for [`Core::recognize_step`], which this
+    /// never waits for. Returns the number of messages taken in by this call,
+    /// deferred and skipped ones included; zero means nothing is left that
+    /// can be indexed now.
     pub fn index_pending(&self, batch: usize) -> Result<usize> {
         let limits = Limits::default();
         let extract = |data: &[u8], mime: &str, name: Option<&str>| extract_attachment(data, mime, name, &limits);
@@ -507,20 +522,26 @@ impl Core {
         let mut done = Vec::with_capacity(ids.len());
         let mut deferred = Vec::new();
         let mut added = Vec::with_capacity(ids.len());
+        let mut may_be_scans = Vec::new();
         let mut add_all = || -> Result<()> {
             for id in &ids {
                 let busy = AtomicBool::new(false);
                 let timed_out = AtomicBool::new(false);
-                let text_of = |data: &[u8], mime: &str, name: Option<&str>| match extract(data, mime, name) {
-                    Extraction::Text(text) => Some(text),
-                    Extraction::NoText => None,
-                    Extraction::TimedOut => {
-                        timed_out.store(true, Ordering::SeqCst);
-                        None
-                    }
-                    Extraction::Busy => {
-                        busy.store(true, Ordering::SeqCst);
-                        None
+                let pdf_answers = scans::PdfAnswers::default();
+                let text_of = |data: &[u8], mime: &str, name: Option<&str>| {
+                    let extraction = extract(data, mime, name);
+                    pdf_answers.note(data, mime, name, &extraction);
+                    match extraction {
+                        Extraction::Text(text) => Some(text),
+                        Extraction::NoText | Extraction::Locked => None,
+                        Extraction::TimedOut => {
+                            timed_out.store(true, Ordering::SeqCst);
+                            None
+                        }
+                        Extraction::Busy => {
+                            busy.store(true, Ordering::SeqCst);
+                            None
+                        }
                     }
                 };
                 let Some((raw, email)) = self.indexable(*id)? else {
@@ -529,7 +550,9 @@ impl Core {
                     continue;
                 };
                 // A message that parsed at ingest parses again; skip it if the file changed underneath us.
-                if let Some(parsed) = self.listed(&raw, &text_of) {
+                if let Some(mut parsed) = self.listed(&raw, &text_of) {
+                    may_be_scans.push((*id, scans::scans_in(&parsed, pdf_answers)));
+                    scans::add_recognized(&mut parsed, self.store.recognized_texts(*id)?);
                     added.push(*id);
                     let doc = IndexDoc { size: raw.len() as u64, ..parsed.to_index_doc(*id, &email) };
                     self.index.add(&doc).map_err(CoreError::Search)?;
@@ -547,6 +570,8 @@ impl Core {
         self.forget_indexed(&gone)?;
         outcome?;
         self.index.commit().map_err(CoreError::Search)?;
+        // Before the mark: cut short in between, the message is indexed again.
+        self.store.queue_scans(&may_be_scans)?;
         // A row deleted meanwhile is simply not marked.
         self.store.mark_indexed(&done)?;
         if !deferred.is_empty() {

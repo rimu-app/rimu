@@ -15,8 +15,10 @@ mod meta_charset;
 mod odf;
 mod ooxml;
 mod pdf;
+mod picture;
 mod ppt;
 mod rtf;
+mod scan;
 mod snappy;
 mod text;
 mod xls;
@@ -25,6 +27,9 @@ mod zipio;
 pub use html::{decode_entities, html_to_text};
 pub use meta_charset::decode_by_meta_charset;
 pub use pdf::parser_busy as pdf_parser_busy;
+pub use scan::{
+    has_little_text, scan_kind, scan_size_fits, scan_type, tidy_text, ScanKind, MAX_SCAN_BYTES, MIN_PICTURE_BYTES,
+};
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -50,8 +55,11 @@ pub enum Extraction {
     /// The attachment's text, normalized, truncated and not empty.
     Text(String),
     /// No text, for good: the format is unsupported, the input too large,
-    /// the file encrypted, corrupt or empty.
+    /// the file corrupt or empty (an encrypted one too, unless it is a PDF).
     NoText,
+    /// A PDF that opens only with a password. Final, and there is no use in
+    /// looking for text in its pages either.
+    Locked,
     /// A PDF whose parse overran its time and was abandoned. Final as well:
     /// trying the same file again would only tie up the parser again.
     TimedOut,
@@ -165,7 +173,7 @@ impl Format {
     ///
     /// Inputs: the attachment bytes, file name and limits. Returns the raw (not yet
     /// normalized) text as [`Extraction::Text`], [`Extraction::NoText`] if
-    /// extraction failed, or for a PDF also `TimedOut` or `Busy`.
+    /// extraction failed, or for a PDF also `Locked`, `TimedOut` or `Busy`.
     fn extract(self, data: &[u8], filename: Option<&str>, limits: &Limits) -> Extraction {
         let found = |text: Option<String>| text.map_or(Extraction::NoText, Extraction::Text);
         match self {
@@ -226,7 +234,7 @@ pub fn is_supported(mime: &str, filename: Option<&str>) -> bool {
 pub fn extract_text(data: &[u8], mime: &str, filename: Option<&str>, limits: &Limits) -> Option<String> {
     match extract_attachment(data, mime, filename, limits) {
         Extraction::Text(text) => Some(text),
-        Extraction::NoText | Extraction::TimedOut | Extraction::Busy => None,
+        Extraction::NoText | Extraction::Locked | Extraction::TimedOut | Extraction::Busy => None,
     }
 }
 
@@ -234,8 +242,9 @@ pub fn extract_text(data: &[u8], mime: &str, filename: Option<&str>, limits: &Li
 ///
 /// Behavior: as [`extract_text`]. Inputs: the attachment bytes, its MIME
 /// type, optional file name and limits. Returns the text, or
-/// [`Extraction::NoText`] for every case [`extract_text`] lists except two
-/// PDF ones: [`Extraction::TimedOut`] when this file's parse overran (final)
+/// [`Extraction::NoText`] for every case [`extract_text`] lists except three
+/// PDF ones: [`Extraction::Locked`] when it needs a password (final),
+/// [`Extraction::TimedOut`] when this file's parse overran (final)
 /// and [`Extraction::Busy`] when the parser was still busy with an earlier
 /// file that overran (try again later).
 pub fn extract_attachment(data: &[u8], mime: &str, filename: Option<&str>, limits: &Limits) -> Extraction {
@@ -245,7 +254,9 @@ pub fn extract_attachment(data: &[u8], mime: &str, filename: Option<&str>, limit
     let Some(format) = Format::detect(mime, filename) else { return Extraction::NoText };
     let raw = match catch_unwind(AssertUnwindSafe(|| format.extract(data, filename, limits))) {
         Ok(Extraction::Text(raw)) => raw,
-        Ok(other @ (Extraction::NoText | Extraction::TimedOut | Extraction::Busy)) => return other,
+        Ok(other @ (Extraction::NoText | Extraction::Locked | Extraction::TimedOut | Extraction::Busy)) => {
+            return other;
+        }
         Err(_) => return Extraction::NoText,
     };
     let cleaned = text::truncate_chars(text::normalize(&raw), limits.max_output_chars);

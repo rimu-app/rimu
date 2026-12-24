@@ -21,7 +21,7 @@ in the core during sync and are set up in the app's Settings (see
 | `rimu-model` | Shared plain types (`IndexDoc`, `ParsedMessage`, `DocSet`) | working |
 | `rimu-mime` | Raw mail to `ParsedMessage` (`mail-parser`) | working |
 | `rimu-store` | SQLite metadata, raw message files, threading, the folder hierarchy, mail rules, snoozes, answers to invitations | working |
-| `rimu-extract` | Attachment text: PDF, OOXML, ODF, legacy Office, iWork, zip, RTF, HTML | working |
+| `rimu-extract` | Attachment text: PDF, OOXML, ODF, legacy Office, iWork, zip, RTF, HTML; which attachments may be scans | working |
 | `rimu-embed` | Embedding model, its pinned download, and vector store | working |
 | `rimu-search` | Tantivy index, query language, hybrid ranking | working |
 | `rimu-render` | HTML sanitizer, content policy, Markdown to HTML | working |
@@ -33,7 +33,7 @@ in the core during sync and are set up in the app's Settings (see
 | `rimu-logo` | Sender avatars: company logos from BIMI DNS records and favicons, cached in the store | working |
 | `rimu-net` | The HTTPS GET with destination checks used by `rimu-logo`, `rimu-trackers` and the search for mail servers in `rimu-sync`, the streamed one that downloads the search model, and the one-click unsubscribe POST | working |
 | `rimu-trackers` | Daily refresh of the known-tracker list: download, validate, store, swap in | working (no URL yet) |
-| `rimu-core` | Facade: ingest, index, keyword and semantic search, actions, snoozing, sending (also at a chosen time), mail rules, answering invitations | working |
+| `rimu-core` | Facade: ingest, index, keyword and semantic search, actions, snoozing, sending (also at a chosen time), mail rules, answering invitations, the queue of scans whose text the app recognizes | working |
 | `rimu-cli` | Headless `rimu` binary: accounts, sync, search | working |
 | `rimu-ffi` | Swift bindings (UniFFI) | working |
 | `apps/macos` | SwiftUI app: three panes, search, reading, shortcuts, undo, sync, mail in Spotlight ([README](apps/macos/README.md)) | first version |

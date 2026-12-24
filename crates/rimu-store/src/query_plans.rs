@@ -12,6 +12,7 @@ use crate::db::Store;
 use crate::outbox::BLOB_IN_USE;
 use crate::outgoing_threads::FILED_BY_HEADER_ID;
 use crate::query::{count_where_sql, in_mailboxes_with, list_where_sql, MARKED_DOCS};
+use crate::scans::{waiting_sql, CONVERSATIONS_WITH_PICTURE};
 use crate::snooze::inbox_copy_in;
 use crate::types::MailboxRole;
 
@@ -84,6 +85,27 @@ fn marked_messages_are_found_through_their_index() {
             let steps = plan(conn, MARKED_DOCS, &[&4i64]);
             let marks: Vec<&String> = steps.iter().filter(|step| step.contains(" message ")).collect();
             assert!(!marks.is_empty() && marks.iter().all(|s| s.contains("message_sent_marks")), "{steps:#?}");
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// The next attachment that waits for text recognition is the first entry of
+/// the queue's index, found without sorting the queue, and pictures are
+/// compared through the index on their size.
+#[test]
+fn waiting_scans_come_from_the_queues_index_in_order() {
+    let (_dir, store) = store();
+    store
+        .read(|conn| {
+            let next = plan(conn, &waiting_sql(), &[&true]);
+            assert!(next[0].contains("scan_waiting"), "{next:#?}");
+            assert!(!next.iter().any(|step| step.contains("TEMP B-TREE")), "{next:#?}");
+            assert!(!scans(&next, "a") && !scans(&next, "m") && !scans(&next, "mm"), "{next:#?}");
+            let repeated = plan(conn, CONVERSATIONS_WITH_PICTURE, &[&1i64, &"image/png", &4i64]);
+            assert!(repeated.iter().any(|step| step.contains("attachment_inline_by_size (size=? AND mime=?)")));
+            let deleted = plan(conn, "SELECT 1 FROM scan WHERE text_id = ?1", &[&1i64]);
+            assert!(deleted[0].contains("scan_by_text"), "{deleted:#?}");
             Ok(())
         })
         .unwrap();

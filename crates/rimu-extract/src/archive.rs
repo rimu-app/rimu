@@ -133,7 +133,7 @@ fn contents(archive: &mut Archive<'_>, entries: &[Entry], limits: &Limits, sink:
         match found {
             Ok(Extraction::Text(text)) => sink.line(&text),
             // No PDF is read here, so there is nothing to try again.
-            Ok(Extraction::NoText | Extraction::TimedOut | Extraction::Busy) | Err(_) => {}
+            Ok(Extraction::NoText | Extraction::Locked | Extraction::TimedOut | Extraction::Busy) | Err(_) => {}
         }
     }
 }

@@ -22,6 +22,7 @@ mod pasted_html;
 mod recipient_name;
 mod rules;
 mod saved_searches;
+mod scans;
 mod scheduled_send;
 mod search_model;
 mod server_search;
@@ -63,6 +64,7 @@ pub use rules::{
     RuleMatchMode, RuleProblem, RuleRun, RuleSkipReason, RuleTest,
 };
 pub use saved_searches::SavedSearchInfo;
+pub use scans::{RecognizedText, ScanProgress, ScannedFile, ScannedFileKind, TextRecognizer};
 pub use encrypted_mail::{EncryptionKind, EncryptionStatus, NewPgpKey, OwnSmimeCertificate, PgpImport, PgpKeyInfo};
 pub use outgoing_signing::OutgoingSigning;
 pub use server_search::{FoundServers, ServersSource};

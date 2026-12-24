@@ -31,6 +31,10 @@ files for everything else.
   messages (`batches.rs`, "mark all as read") are queued, sent and undone as
   one batch. So is deleting for good (`deletions.rs`), which takes the exact
   copies the user confirmed and only from Trash and Spam.
+- `src/scans.rs` keeps the queue of attachments that may be scans and the
+  text recognized in them, once per file. `start_scan` commits before a file
+  is handed to the recognizer, so a file that ends the app is given up after
+  two attempts. The rows go with the message's attachment rows.
 - Writes go through one connection; reads use pooled read-only connections
   (WAL), so lists stay responsive while sync writes.
 - Migrations are numbered files in `migrations/`, applied by

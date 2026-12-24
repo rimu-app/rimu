@@ -66,6 +66,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0058_search_marks.sql"),
     include_str!("../migrations/0059_imap_security.sql"),
     include_str!("../migrations/0060_action_batches.sql"),
+    include_str!("../migrations/0063_scans.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -92,6 +93,8 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<u32> {
 
 #[cfg(test)]
 mod tests {
+    use rusqlite::OptionalExtension;
+
     use super::*;
 
     #[test]
@@ -238,6 +241,81 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(listed, vec![1, 2, 3, 4]);
+    }
+
+    /// The migration that adds the table `scan` puts stored attachments that
+    /// may be scans into the queue by type and size, the first 20 of a
+    /// message, and queues for the index the messages with a file whose text
+    /// was not read before.
+    #[test]
+    fn stored_attachments_that_may_be_scans_wait() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("CREATE TABLE scan")).unwrap();
+        for script in &MIGRATIONS[..version] {
+            conn.execute_batch(script).unwrap();
+        }
+        conn.pragma_update(None, "user_version", version as u32).unwrap();
+        conn.execute("INSERT INTO account (id, email) VALUES (1, 'me@example.com')", []).unwrap();
+        conn.execute("INSERT INTO thread (id, account_id) VALUES (1, 1)", []).unwrap();
+        /// Type, file name, size, whether it waits (and is checked for text
+        /// first), and whether its message is indexed again.
+        type Row = (&'static str, Option<&'static str>, i64, Option<bool>, bool);
+        let rows: [Row; 13] = [
+            ("image/jpeg", None, 50_000, Some(false), false),
+            ("image/png", Some("logo.png"), 9_000, None, false),
+            ("image/tiff", Some("huge.tif"), 40 << 20, None, false),
+            ("image/svg+xml", Some("a.svg"), 50_000, None, false),
+            ("application/octet-stream", Some("IMG_1.HEIC"), 50_000, Some(false), false),
+            ("application/pdf", None, 900, Some(true), false),
+            ("application/octet-stream", Some("Scan.PDF"), 900, Some(true), false),
+            ("application/msword", None, 900, None, true),
+            ("application/octet-stream", Some("Prices.XLS"), 900, None, true),
+            ("application/zip", Some("all.zip"), 900, None, true),
+            ("application/octet-stream", Some("Plan.key"), 900, None, true),
+            ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", Some("a.docx"), 900, None, false),
+            ("text/plain", Some("a.txt"), 50_000, None, false),
+        ];
+        let message = |id: i64| {
+            conn.execute(
+                "INSERT INTO message (id, account_id, content_hash, message_id, thread_id, date, size, indexed)
+                 VALUES (?1, 1, ?2, ?3, 1, ?1 * 10, 1, 1)",
+                rusqlite::params![id, vec![id as u8], format!("{id}@x")],
+            )
+            .unwrap();
+        };
+        let attach = |id: i64, ord: i64, mime: &str, name: Option<&str>, size: i64| {
+            conn.execute(
+                "INSERT INTO attachment (message_id, ord, filename, mime, size) VALUES (?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![id, ord, name, mime, size],
+            )
+            .unwrap();
+        };
+        for (id, (mime, name, size, _, _)) in (1i64..).zip(rows) {
+            message(id);
+            attach(id, 0, mime, name, size);
+        }
+        message(100);
+        for ord in 0..30 {
+            attach(100, ord, if ord == 0 { "text/plain" } else { "image/jpeg" }, None, 50_000);
+        }
+        migrate(&mut conn).unwrap();
+        for (id, row) in (1i64..).zip(rows) {
+            let waits: Option<(bool, i64)> = conn
+                .query_row("SELECT check_text, date FROM scan WHERE message_id = ?1 AND done = 0", [id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()
+                .unwrap();
+            assert_eq!(waits, row.3.map(|check_text| (check_text, id * 10)), "{row:?}");
+            let indexed: bool =
+                conn.query_row("SELECT indexed FROM message WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+            assert_eq!(indexed, !row.4, "{row:?}");
+        }
+        let many: (i64, i64) = conn
+            .query_row("SELECT count(*), max(ord) FROM scan WHERE message_id = 100", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(many, (20, 20));
     }
 
     /// Migration 42 marks the encrypted messages stored before it by the
@@ -653,6 +731,10 @@ mod tests {
                 "message_sent_marks",
                 "action_by_batch",
                 "action_by_message",
+                "scan_waiting",
+                "scan_by_text",
+                "recognized_text_unused",
+                "attachment_inline_by_size",
             ];
             after.retain(|(name, _)| !added.contains(&name.as_str()));
             assert_eq!(after, triggers_before, "every trigger and index as it was");
