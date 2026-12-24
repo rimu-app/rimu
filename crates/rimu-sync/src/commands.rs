@@ -298,6 +298,17 @@ pub(crate) async fn mailbox_command<S: ImapStream>(
     finish(session, &tag, |_| {}).await
 }
 
+/// Run `NOOP`, passing over everything the server still says before its
+/// answer.
+///
+/// Input: the session. Returns once the server answered it with OK; a NO or
+/// BAD is `Error::No` or `Bad`, and a connection that closes first
+/// `ConnectionLost`.
+pub(crate) async fn noop<S: ImapStream>(session: &mut Session<S>) -> Result<()> {
+    let tag = session.run_command("NOOP").await?;
+    finish(session, &tag, |_| {}).await
+}
+
 /// Read a command's responses up to its tagged answer.
 ///
 /// Inputs: the session, the command's tag and what to do with every other

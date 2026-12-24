@@ -36,6 +36,9 @@ const SIZE_CHUNK: usize = 1000;
 pub struct SyncReport {
     /// Mailboxes visited.
     pub mailboxes: usize,
+    /// Mailboxes the server refused to open (NO or BAD). Their stored mail
+    /// and cursor are as they were; the next pass tries them again.
+    pub mailboxes_refused: usize,
     /// Copies downloaded.
     pub downloaded: usize,
     /// Downloads that were new messages (not just another copy).
@@ -80,7 +83,11 @@ pub struct SyncReport {
 /// through the account's rules (see [`sync_mailbox`]) and what they queued
 /// is sent before the other mailboxes are looked at. Messages that lost their last copy are deleted at the end
 /// of the pass, which lets a move between mailboxes keep the stored message.
-/// Returns a report of what changed.
+/// A mailbox the server refuses to open is logged and left as it is, and the
+/// others are synced ([`SyncReport::mailboxes_refused`]). Returns a report of
+/// what changed, or an error when the connection is lost or a time limit
+/// passes, and also when the Inbox, or every mailbox, was refused: the
+/// account is not up to date then, though the others were synced.
 pub async fn sync_account<S: ImapStream>(
     core: &Core,
     account: AccountId,
@@ -282,7 +289,15 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
         if each_message_once && !holds_each_once {
             continue;
         }
-        let status = within("counting messages", timeout::COMMAND, session.status(name, "(MESSAGES)")).await?;
+        let counting = within("counting messages", timeout::COMMAND, session.status(name, "(MESSAGES)")).await;
+        let status = match refusal(counting)? {
+            Ok(status) => status,
+            Err(reason) => {
+                // Only the progress needs the count: opening it is tried below.
+                tracing::warn!(mailbox = name, reason, "the server refused to count a mailbox's messages");
+                continue;
+            }
+        };
         total += u64::from(status.exists);
         if !each_message_once {
             done += u64::from(blocking(|| core.store().mailbox_counts(*mailbox))?.0);
@@ -295,11 +310,26 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
     // New mail stored up to here that this pass does not find in the Inbox
     // (synced first) never was there: rules will not run on it later.
     let stored_before = blocking(|| core.store().latest_message_id())?;
+    let mut inbox_refused: Option<SyncError> = None;
+    let mut last_refused: Option<SyncError> = None;
     for (_, mailbox, name) in selectable {
         let started = std::time::Instant::now();
         let ran_before = report.rules.applied();
-        sync_mailbox(core, fence, mailbox, name, gmail, session, &mut report, &mut tracker).await?;
-        if role_of(mailbox) == Some(MailboxRole::Inbox) {
+        let is_inbox = role_of(mailbox) == Some(MailboxRole::Inbox);
+        match sync_mailbox(core, fence, mailbox, name, gmail, session, &mut report, &mut tracker).await? {
+            Visit::Opened => {}
+            Visit::Refused(e) => {
+                tracing::warn!(mailbox = name, error = %e, "the server refused to open a mailbox; left for the next sync");
+                report.mailboxes_refused += 1;
+                if is_inbox {
+                    inbox_refused = Some(e);
+                } else {
+                    last_refused = Some(e);
+                }
+                continue;
+            }
+        }
+        if is_inbox {
             account_write(core, fence, || core.store().settle_fresh_arrivals(account, stored_before))?;
             if report.rules.applied() > ran_before {
                 // What the rules queued goes up now, so the server (and the
@@ -314,7 +344,13 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
         report.mailboxes += 1;
     }
     report.deleted_messages = account_write(core, fence, || core.purge_deleted(account))?.len();
-    Ok(report)
+    // An account whose Inbox (or nothing at all) could be read is not up to
+    // date, whatever the other mailboxes brought: the round failed.
+    match (inbox_refused, last_refused) {
+        (Some(e), _) => Err(e),
+        (None, Some(e)) if report.mailboxes == 0 => Err(e),
+        (None, Some(_) | None) => Ok(report),
+    }
 }
 
 /// The error that ends a pass whose account was removed while it ran.
@@ -544,10 +580,12 @@ async fn file_sent_mail<S: ImapStream>(
 /// another pass renumbered or retired meanwhile is left to that pass. The
 /// rules step ([`Core::run_pending_rules`]) runs after every sync of the
 /// Inbox, also one that found nothing, so mail left waiting by a crash is
-/// picked up. Returns an error on a lost connection, a time limit or a store
-/// failure (a search or fetch the server refuses is logged instead, see
-/// [`download_mailbox`]), and [`account_removed`] once the account was
-/// removed; work done before the failure is kept.
+/// picked up; it is left out when the server refused to open the Inbox.
+/// Returns whether the mailbox was opened, or an error on a lost
+/// connection, a time limit or a store failure (a search or fetch the
+/// server refuses is logged instead, see [`download_mailbox`]), and
+/// [`account_removed`] once the account was removed; work done before the
+/// failure is kept.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn sync_mailbox<S: ImapStream>(
     core: &Core,
@@ -558,16 +596,79 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
     session: &mut Session<S>,
     report: &mut SyncReport,
     tracker: &mut Tracker<'_>,
-) -> Result<()> {
+) -> Result<Visit> {
     let (mailbox_fence, stored) = match blocking(|| core.store().fence_mailbox(fence, mailbox, name))? {
         Fenced::Done(taken) => taken,
-        Fenced::Superseded(reason) => return superseded(reason, name),
+        Fenced::Superseded(reason) => return superseded(reason, name).map(|()| Visit::Opened),
     };
-    download_mailbox(core, &mailbox_fence, &stored, name, gmail, session, report, tracker).await?;
+    let status = match open_mailbox(core, &mailbox_fence, name, session).await? {
+        Opening::Open(status) => status,
+        Opening::Left => return Ok(Visit::Opened),
+        Opening::Refused(e) => return Ok(Visit::Refused(e)),
+    };
+    download_mailbox(core, &mailbox_fence, &stored, name, status, gmail, session, report, tracker).await?;
     if stored.role == Some(MailboxRole::Inbox) {
         report.rules.absorb(account_write(core, fence, || core.run_pending_rules(stored.account))?);
     }
-    Ok(())
+    Ok(Visit::Opened)
+}
+
+/// Whether a pass got to read a mailbox.
+#[derive(Debug)]
+pub(crate) enum Visit {
+    /// It was opened and synced as far as the server answered, or left alone
+    /// because it was renamed, deleted or renumbered meanwhile.
+    Opened,
+    /// The server refused to open it, with this answer (NO or BAD). Nothing
+    /// stored of it was touched.
+    Refused(SyncError),
+}
+
+/// How opening a mailbox for its download ended.
+enum Opening {
+    /// It is open; what the server said about it.
+    Open(async_imap::types::Mailbox),
+    /// The app renamed or deleted it meanwhile: there is nothing to do.
+    Left,
+    /// The server refused to open it, with this answer (NO or BAD).
+    Refused(SyncError),
+}
+
+/// Open a mailbox read-only for its download.
+///
+/// Inputs: the core, the mailbox's fence, its server name and the session.
+/// After a refusal the connection is read up to the answer of a `NOOP`:
+/// async-imap also takes an untagged NO, which is only a warning, for the
+/// answer, and the rest of the real one must not be read as another
+/// mailbox's. Returns how it ended, or an error on a lost connection, a time
+/// limit or an answer without a UIDVALIDITY.
+async fn open_mailbox<S: ImapStream>(
+    core: &Core,
+    fence: &PassFence,
+    name: &str,
+    session: &mut Session<S>,
+) -> Result<Opening> {
+    use async_imap::error::Error as ImapError;
+    let status = match within("opening a mailbox", timeout::COMMAND, session.examine(name)).await {
+        Ok(status) => status,
+        Err(SyncError::Imap(e @ (ImapError::No(_) | ImapError::Bad(_)))) => {
+            within("checking the connection", timeout::COMMAND, commands::noop(session)).await?;
+            if matches!(e, ImapError::No(_)) && renamed_or_deleted(core, fence)? {
+                // The user renamed or deleted it after this pass read its row:
+                // the new name is synced next time, a deleted one is gone.
+                tracing::info!(mailbox = name, error = %e, "the mailbox was renamed or deleted meanwhile; left");
+                return Ok(Opening::Left);
+            }
+            return Ok(Opening::Refused(e.into()));
+        }
+        Err(e) => return Err(e),
+    };
+    if status.uid_validity.is_none() {
+        // Every server gives it; a connection that closed during EXAMINE
+        // reads as an empty answer, which must not pass for an empty mailbox.
+        return Err(SyncError::Protocol(format!("no UIDVALIDITY for the mailbox {name}")));
+    }
+    Ok(Opening::Open(status))
 }
 
 /// How a copy found by a sync of a mailbox is to be stored: as new mail, or
@@ -729,7 +830,8 @@ fn renamed_or_deleted(core: &Core, fence: &PassFence) -> Result<bool> {
 /// The download half of [`sync_mailbox`].
 ///
 /// Inputs: as [`sync_mailbox`], with the mailbox's fence and its stored row
-/// (read together) in place of its id. Copies found by a later sync of a
+/// (read together) in place of its id, and what the server said when it was
+/// opened ([`open_mailbox`]). Copies found by a later sync of a
 /// mailbox are stored as new mail ([`arrival_for`]), which is what marks
 /// Inbox mail for the rules. The server's UIDVALIDITY is stored before any
 /// copy is (see [`rimu_store::Store::begin_mailbox_generation`]), so a
@@ -758,27 +860,13 @@ async fn download_mailbox<S: ImapStream>(
     fence: &PassFence,
     stored: &Mailbox,
     name: &str,
+    status: async_imap::types::Mailbox,
     gmail: bool,
     session: &mut Session<S>,
     report: &mut SyncReport,
     tracker: &mut Tracker<'_>,
 ) -> Result<()> {
     let mailbox = stored.id;
-    let status = match within("opening a mailbox", timeout::COMMAND, session.examine(name)).await {
-        Ok(status) => status,
-        Err(SyncError::Imap(async_imap::error::Error::No(reason))) if renamed_or_deleted(core, fence)? => {
-            // The user renamed or deleted it after this pass read its row:
-            // the new name is synced next time, a deleted one is gone.
-            tracing::info!(mailbox = name, reason, "the mailbox was renamed or deleted meanwhile; left");
-            return Ok(());
-        }
-        Err(e) => return Err(e),
-    };
-    if status.uid_validity.is_none() {
-        // Every server gives it; a connection that closed during EXAMINE
-        // reads as an empty answer, which must not pass for an empty mailbox.
-        return Err(SyncError::Protocol(format!("no UIDVALIDITY for the mailbox {name}")));
-    }
     let arrival = arrival_for(stored.uidvalidity, stored.download_finished(), status.uid_validity);
     let mut local: HashMap<u32, Flags> = blocking(|| core.store().mailbox_copies(mailbox))?.into_iter().collect();
     let mut reset = renumbered(stored.uidvalidity, local.keys().max().copied(), status.uid_validity, status.uid_next);

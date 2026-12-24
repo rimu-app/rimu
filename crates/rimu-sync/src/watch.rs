@@ -10,7 +10,7 @@ use tokio::sync::Notify;
 use crate::connect::ImapStream;
 use crate::error::Result;
 use crate::roles::classify;
-use crate::sync::{account_removed, is_gmail, sync_mailbox, SyncProgress, SyncReport, Tracker};
+use crate::sync::{account_removed, is_gmail, sync_mailbox, SyncProgress, SyncReport, Tracker, Visit};
 use crate::timeout::{self, within};
 
 /// How long one IDLE lasts before it is renewed. RFC 2177 asks for under 29
@@ -50,7 +50,8 @@ pub async fn watch_mailbox<S: ImapStream>(
 /// writes nothing once the account was removed (its ids possibly given to a
 /// new account) and ends with [`rimu_store::StoreError::NotFound`]; one
 /// whose mailbox a full pass renumbered meanwhile leaves that sync to it
-/// and syncs again on the next change. Returns as [`watch_mailbox`].
+/// and syncs again on the next change. A mailbox the server refuses to open
+/// ends the watch with that error. Returns as [`watch_mailbox`].
 pub(crate) async fn watch_fenced<S: ImapStream>(
     core: &Core,
     fence: &PassFence,
@@ -74,7 +75,11 @@ pub(crate) async fn watch_fenced<S: ImapStream>(
     loop {
         let mut report = SyncReport { mailboxes: 1, ..Default::default() };
         let mut tracker = Tracker::new(&silent, 0, 0, true);
-        sync_mailbox(core, fence, mailbox, mailbox_name, gmail, &mut session, &mut report, &mut tracker).await?;
+        match sync_mailbox(core, fence, mailbox, mailbox_name, gmail, &mut session, &mut report, &mut tracker).await? {
+            Visit::Opened => {}
+            // No mailbox is open to watch.
+            Visit::Refused(e) => return Err(e),
+        }
         on_sync(&report);
 
         let mut idle = session.idle();

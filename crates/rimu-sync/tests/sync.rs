@@ -2348,3 +2348,79 @@ async fn new_mail_in_a_snoozed_conversation_ends_the_snooze_and_a_quiet_sync_kee
     let rows = core.store().list_conversations(rimu_store::Scope::Mailbox(inbox), 0, 10).unwrap();
     assert_eq!(rows[0].newest.thread, invoice, "back in the Inbox with its new mail on top");
 }
+
+/// Run one sync pass that may fail.
+///
+/// Inputs: the core, the account and the server's address. Returns what the
+/// pass returned.
+async fn try_sync(core: &Core, account: AccountId, addr: std::net::SocketAddr) -> Result<SyncReport, SyncError> {
+    let mut session = login(TcpStream::connect(addr).await.unwrap(), "me@example.com", PASSWORD).await.unwrap();
+    sync_account(core, account, &mut session).await
+}
+
+/// Subjects stored in a mailbox, sorted.
+fn subjects_of(core: &Core, account: AccountId, name: &str) -> Vec<String> {
+    let mailbox = core.store().mailboxes(account).unwrap().into_iter().find(|m| m.name == name).unwrap().id;
+    let mut subjects: Vec<String> =
+        core.store().list_mailbox(mailbox, 0, 50).unwrap().into_iter().map(|m| m.subject).collect();
+    subjects.sort();
+    subjects
+}
+
+/// A shared folder without access (or one the server cannot open just now)
+/// is left as it was, with its cursor, and the others are synced.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_the_server_refuses_does_not_stop_the_others() {
+    for answer in ["NO [NOPERM] no access", "BAD cannot open that"] {
+        let state = server_state();
+        let mut shared = FakeMailbox { uidvalidity: 1, ..Default::default() };
+        shared.messages.insert(1, message("", raw("s@x", "Shared", "For all.")));
+        let mut work = FakeMailbox { uidvalidity: 1, ..Default::default() };
+        work.messages.insert(1, message("", raw("w@x", "Work mail", "Hi.")));
+        state.lock().unwrap().extend([("AShared".to_string(), shared), ("Work".to_string(), work)]);
+        let addr = fake_imap::start(state.clone(), PASSWORD).await;
+        let (_dir, core, account) = core();
+        assert_eq!(sync(&core, account, addr).await.mailboxes, 5);
+        let stored = |core: &Core| core.store().mailboxes(account).unwrap().into_iter().find(|m| m.name == "AShared");
+        let before = stored(&core);
+
+        {
+            let mut boxes = state.lock().unwrap();
+            let shared = boxes.get_mut("AShared").unwrap();
+            (shared.refuse_status, shared.refuse_examine) = (true, Some(answer));
+            shared.messages.clear();
+            boxes.get_mut("Work").unwrap().messages.insert(2, message("", raw("w2@x", "More work", "Hi.")));
+        }
+        let report = sync(&core, account, addr).await;
+        assert_eq!((report.mailboxes, report.mailboxes_refused, report.downloaded), (4, 1, 1), "{answer}: {report:?}");
+        assert_eq!(subjects_of(&core, account, "AShared"), ["Shared"], "{answer}: left as it is");
+        assert_eq!(stored(&core), before, "{answer}: with its cursor");
+        assert_eq!(subjects_of(&core, account, "Work"), ["More work", "Work mail"]);
+
+        // Access is back: the folder is read again.
+        {
+            let mut boxes = state.lock().unwrap();
+            let shared = boxes.get_mut("AShared").unwrap();
+            (shared.refuse_status, shared.refuse_examine) = (false, None);
+        }
+        let report = sync(&core, account, addr).await;
+        assert_eq!((report.mailboxes, report.mailboxes_refused, report.removed_copies), (5, 0, 1), "{report:?}");
+    }
+}
+
+/// Without the Inbox the account is not up to date: the others are synced,
+/// and the round fails.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_inbox_fails_the_round_after_the_other_folders() {
+    let state = server_state();
+    state.lock().unwrap().get_mut("INBOX").unwrap().refuse_examine = Some("NO [UNAVAILABLE] try later");
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+
+    let failed = try_sync(&core, account, addr).await;
+    assert!(matches!(failed, Err(SyncError::Imap(async_imap::error::Error::No(_)))), "{failed:?}");
+    assert_eq!(subjects_of(&core, account, "Archive"), ["Old invoice"]);
+
+    state.lock().unwrap().get_mut("INBOX").unwrap().refuse_examine = None;
+    assert_eq!(sync(&core, account, addr).await.downloaded, 2);
+}

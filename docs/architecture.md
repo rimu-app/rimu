@@ -625,8 +625,17 @@ books and hands out work; the app moves messages into the system's index.
   again next time. A stored copy whose message file is missing or damaged
   is fetched again even in a mailbox that did not change, and on Gmail its
   body is downloaded, not linked (`Store::copies_to_download_again`); a
-  pass that got no body for it does not lead to another try. A later pass
-  that finds another UIDVALIDITY resets the mailbox (its copies and their queued actions go)
+  pass that got no body for it does not lead to another try. A mailbox the
+  server refuses to open (EXAMINE answered NO or BAD: a shared folder
+  without access, one that cannot be opened just now) waits for the next
+  pass too: its mail and cursor stay as they are, it is logged by name and
+  counted in `SyncReport::mailboxes_refused`, and the others are synced. A
+  refused STATUS only leaves the mailbox out of the progress. When the
+  Inbox is refused, or every mailbox, the others are still synced and the
+  round then fails with that refusal, since the account is not up to date;
+  the inbox watch, which has no mailbox to IDLE on, fails at once. Lost
+  connections and time limits always end the round. A later pass that finds
+  another UIDVALIDITY resets the mailbox (its copies and their queued actions go)
   whether or not its download had finished, and an interrupted download
   goes on without fetching again what it stored. Copies an earlier version
   left without a UIDVALIDITY (an unfinished first download) are dropped the

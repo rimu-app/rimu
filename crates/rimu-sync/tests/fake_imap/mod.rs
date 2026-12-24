@@ -71,6 +71,11 @@ pub struct FakeMailbox {
     pub drop_during_body_fetch: bool,
     /// When set, SELECT of this mailbox is answered NO.
     pub refuse_select: bool,
+    /// When set, EXAMINE of this mailbox is given this tagged answer, such
+    /// as `NO [NOPERM] no access`, and no mailbox is selected.
+    pub refuse_examine: Option<&'static str>,
+    /// When set, STATUS of this mailbox is answered NO.
+    pub refuse_status: bool,
     /// When set, SELECT of this mailbox sends its message count, then the
     /// connection drops before the UIDVALIDITY and the command's answer.
     pub drop_during_select: bool,
@@ -402,6 +407,10 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 Some(mailbox) if mailbox.refuse_select && upper.starts_with("SELECT ") => {
                     "NO [NOPERM] mailbox cannot be opened for writing".to_string()
                 }
+                Some(FakeMailbox { refuse_examine: Some(answer), .. }) if upper.starts_with("EXAMINE ") => {
+                    selected = None;
+                    answer.to_string()
+                }
                 Some(mailbox) => {
                     let next = mailbox.messages.keys().next_back().map_or(1, |uid| uid + 1);
                     out.extend(format!("* {} EXISTS\r\n", mailbox.messages.len()).as_bytes());
@@ -442,6 +451,7 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
         } else if upper.starts_with("STATUS ") {
             let name = rest[7..].split('"').nth(1).unwrap_or("").to_string();
             match mailboxes.lock().unwrap().get(&name) {
+                Some(mailbox) if mailbox.refuse_status => "NO [NOPERM] no access".to_string(),
                 Some(mailbox) => {
                     out.extend(format!("* STATUS \"{name}\" (MESSAGES {})\r\n", mailbox.messages.len()).as_bytes());
                     "OK STATUS done".to_string()
