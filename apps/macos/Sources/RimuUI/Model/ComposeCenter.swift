@@ -141,6 +141,13 @@ public final class ComposeCenter {
         }
     }
 
+    /// Wait until every editor that is closing has written what it holds.
+    public func closingFinished() async {
+        for editor in made.compactMap(\.model) {
+            await editor.closeFinished()
+        }
+    }
+
     /// Keep an editor that closed with a save that failed: it stays
     /// registered, so opening its draft brings the text back and Undo of
     /// Cancel saves it first, but it has no window, so it is not where

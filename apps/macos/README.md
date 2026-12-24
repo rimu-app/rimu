@@ -1420,7 +1420,8 @@ refresh that finishes after one started later is dropped
 (`MessageListModel.reload`, `StaleListReloadTests`). A dropped connection shows "Offline, retrying in N s" in the
 status line until the core reports the connection up again (with or without
 new mail). Events of an account being removed (or removed) are dropped. On
-quit the app saves every open draft that changed and lets an account
+quit the app saves every open draft that changed (compose windows and quick
+replies) and lets an account
 removal under way finish (waiting at most 3 s), sends the mail waiting in the
 Outbox, stops live updates and detaches the observer. A message still in its
 undo-send delay goes at once; one scheduled with Send Later keeps its time.

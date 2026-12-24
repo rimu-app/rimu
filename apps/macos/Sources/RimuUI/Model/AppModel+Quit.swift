@@ -7,8 +7,8 @@ extension AppModel {
     /// message already being handed over is waited for beyond it.
     public static let quitSendTimeout: Duration = .seconds(10)
 
-    /// Before quitting: save every open draft worth keeping and let an
-    /// account removal under way finish, waiting at most `timeout`; send the
+    /// Before quitting: save every open draft worth keeping, in a compose
+    /// window or a quick reply's box, wait for boxes just left, let an account removal under way finish, waiting at most `timeout`; send the
     /// mail waiting in the Outbox (`sendWaitingMail`); then stop live
     /// updates and detach the observer.
     ///
@@ -17,12 +17,13 @@ extension AppModel {
     ///   - sendTimeout: The longest it waits to reach the servers with waiting mail.
     /// - Returns: `true` when every save finished in time.
     public func prepareForQuit(timeout: Duration, sendTimeout: Duration = AppModel.quitSendTimeout) async -> Bool {
-        let drafts: [ComposeModel] = compose.models.values.filter(\.shouldSave)
+        let drafts: [ComposeModel] = openDrafts.filter(\.shouldSave)
         let removals: [Task<Void, Error>] = Array(accountRemovals.values)
         let saving: Task<Void, Never> = Task { @MainActor in
             for draft in drafts {
-                await draft.saveNow()
+                await draft.writeOrDrop()
             }
+            await compose.closingFinished()
             for removal in removals {
                 _ = try? await removal.value
             }

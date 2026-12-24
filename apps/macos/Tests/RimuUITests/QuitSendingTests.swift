@@ -121,4 +121,18 @@ final class QuitSendingTests: XCTestCase {
 
         XCTAssertTrue(try service.waitingOutbox().isEmpty, "it went out")
     }
+
+    /// What was typed in a quick reply just before the quit is saved.
+    func testQuitSavesAQuickReply() async throws {
+        let service: FakeMailService = QuickReplyFixtures.makeService()
+        let model: AppModel = await QuickReplyFixtures.makeModel(service)
+        await model.perform(.reply)
+        let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
+        quick.setUserText("Almost lost")
+
+        _ = await model.prepareForQuit(timeout: .seconds(3))
+
+        let id: Int64 = try XCTUnwrap(quick.compose.savedDraftID)
+        XCTAssertTrue(try XCTUnwrap(service.savedDraft(id)).markdown.contains("Almost lost"))
+    }
 }
