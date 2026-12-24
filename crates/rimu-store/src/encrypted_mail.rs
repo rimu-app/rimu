@@ -3,10 +3,68 @@
 //! Also the named settings the core reads while mail is synced.
 
 use rimu_model::{DocId, ParsedMessage};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::db::Store;
 use crate::error::Result;
+
+/// Whether a message's row says something else about its content than its
+/// parsed form does.
+///
+/// Inputs: a connection, the message's row id and its parsed form. The
+/// subject, the preview, whether it has an HTML body and its attachments
+/// are compared. Returns false for an unknown message.
+pub(crate) fn content_differs(conn: &Connection, id: i64, parsed: &ParsedMessage) -> Result<bool> {
+    let Some(current) = conn
+        .query_row("SELECT subject, preview, has_attachments, has_html FROM message WHERE id = ?1", [id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?, row.get::<_, bool>(3)?))
+        })
+        .optional()?
+    else {
+        return Ok(false);
+    };
+    let has_attachments = parsed.attachments.iter().any(|a| !a.inline);
+    if current != (parsed.subject.clone(), parsed.preview.clone(), has_attachments, parsed.has_html) {
+        return Ok(true);
+    }
+    let mut stmt =
+        conn.prepare_cached("SELECT filename, mime, size FROM attachment WHERE message_id = ?1 ORDER BY ord")?;
+    let listed: Vec<(Option<String>, String, i64)> = stmt
+        .query_map([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let wanted: Vec<(Option<String>, String, i64)> =
+        parsed.attachments.iter().map(|a| (a.filename.clone(), a.mime.clone(), a.size as i64)).collect();
+    Ok(listed != wanted)
+}
+
+/// Write what a message's row says about its content, and queue the
+/// message for the keyword index and the system's search again.
+///
+/// Inputs: the write transaction, the message's row id and its parsed form.
+/// The columns [`content_differs`] compares are replaced, and a note is left
+/// that the system's search must drop what it holds of the message first
+/// (see [`Store::relist_message`]).
+pub(crate) fn write_content(tx: &Transaction<'_>, id: i64, parsed: &ParsedMessage) -> Result<()> {
+    let has_attachments = parsed.attachments.iter().any(|a| !a.inline);
+    tx.execute(
+        "UPDATE message SET subject = ?2, preview = ?3, has_attachments = ?4, has_html = ?5, indexed = 0,
+                system_search = 0
+         WHERE id = ?1",
+        params![id, parsed.subject, parsed.preview, has_attachments, parsed.has_html],
+    )?;
+    // Noted even when the message is not marked as listed: a batch
+    // with the old content may be on its way to the system.
+    tx.execute("INSERT OR IGNORE INTO system_search_removed (message_id) VALUES (?1)", [id])?;
+    tx.execute("DELETE FROM attachment WHERE message_id = ?1", [id])?;
+    let mut insert = tx.prepare_cached(
+        "INSERT INTO attachment (message_id, ord, filename, mime, size, content_id, inline)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )?;
+    for (ord, att) in parsed.attachments.iter().enumerate() {
+        insert.execute(params![id, ord as i64, att.filename, att.mime, att.size as i64, att.content_id, att.inline])?;
+    }
+    Ok(())
+}
 
 impl Store {
     /// Mark a message as encrypted.
@@ -48,57 +106,11 @@ impl Store {
     /// before; when it did not, nothing is written or queued.
     pub fn relist_message(&self, doc_id: DocId, parsed: &ParsedMessage) -> Result<bool> {
         let id = doc_id as i64;
-        let has_attachments = parsed.attachments.iter().any(|a| !a.inline);
         self.write(|tx| {
-            let Some(current) = tx
-                .query_row(
-                    "SELECT subject, preview, has_attachments, has_html FROM message WHERE id = ?1",
-                    [id],
-                    |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, bool>(2)?,
-                            row.get::<_, bool>(3)?,
-                        ))
-                    },
-                )
-                .optional()?
-            else {
-                return Ok(false);
-            };
-            let listed: Vec<(Option<String>, String, i64)> = {
-                let mut stmt =
-                    tx.prepare_cached("SELECT filename, mime, size FROM attachment WHERE message_id = ?1 ORDER BY ord")?;
-                let rows = stmt
-                    .query_map([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                rows
-            };
-            let wanted: Vec<(Option<String>, String, i64)> =
-                parsed.attachments.iter().map(|a| (a.filename.clone(), a.mime.clone(), a.size as i64)).collect();
-            let same = current == (parsed.subject.clone(), parsed.preview.clone(), has_attachments, parsed.has_html)
-                && listed == wanted;
-            if same {
+            if !content_differs(tx, id, parsed)? {
                 return Ok(false);
             }
-            tx.execute(
-                "UPDATE message SET subject = ?2, preview = ?3, has_attachments = ?4, has_html = ?5, indexed = 0,
-                        system_search = 0
-                 WHERE id = ?1",
-                params![id, parsed.subject, parsed.preview, has_attachments, parsed.has_html],
-            )?;
-            // Noted even when the message is not marked as listed: a batch
-            // with the old content may be on its way to the system.
-            tx.execute("INSERT OR IGNORE INTO system_search_removed (message_id) VALUES (?1)", [id])?;
-            tx.execute("DELETE FROM attachment WHERE message_id = ?1", [id])?;
-            let mut insert = tx.prepare_cached(
-                "INSERT INTO attachment (message_id, ord, filename, mime, size, content_id, inline)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            )?;
-            for (ord, att) in parsed.attachments.iter().enumerate() {
-                insert.execute(params![id, ord as i64, att.filename, att.mime, att.size as i64, att.content_id, att.inline])?;
-            }
+            write_content(tx, id, parsed)?;
             Ok(true)
         })
     }

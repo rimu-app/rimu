@@ -16,6 +16,7 @@ mod drafts;
 mod encrypted_mail;
 mod error;
 mod fence;
+mod garbled_text;
 mod hosts;
 mod html_previews;
 mod ingest;

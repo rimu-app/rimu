@@ -9,6 +9,7 @@ mod attachment_mention;
 mod encrypted_mail;
 mod error;
 mod folders;
+mod garbled_text;
 mod invite;
 mod logos;
 mod message_source;
@@ -360,6 +361,7 @@ impl Rimu {
         let core = Arc::new(core);
         recount_in_background(Arc::clone(&core));
         compress_in_background(Arc::clone(&core));
+        garbled_text::repair_in_background(Arc::clone(&core));
         Ok(Arc::new(Self {
             core,
             observer: Arc::new(Mutex::new(None)),

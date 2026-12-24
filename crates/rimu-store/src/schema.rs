@@ -56,6 +56,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0048_cancelled_anchor.sql"),
     include_str!("../migrations/0049_relist_encrypted_in_system_search.sql"),
     include_str!("../migrations/0050_message_header_id_index.sql"),
+    include_str!("../migrations/0051_garbled_text.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -93,6 +94,58 @@ mod tests {
             .query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'message'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(tables, 1);
+    }
+
+    /// The migration that adds the table `garbled_text` lists the messages
+    /// whose stored text looks garbled, in each form it takes, and leaves
+    /// ordinary mail in many alphabets alone.
+    #[test]
+    fn stored_garbled_messages_are_listed() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("CREATE TABLE garbled_text")).unwrap();
+        for script in &MIGRATIONS[..version] {
+            conn.execute_batch(script).unwrap();
+        }
+        conn.pragma_update(None, "user_version", version as u32).unwrap();
+        conn.execute("INSERT INTO account (id, email) VALUES (1, 'me@example.com')", []).unwrap();
+        conn.execute("INSERT INTO thread (id, account_id) VALUES (1, 1)", []).unwrap();
+        /// Subject, sender's name, preview, file name, and whether it is listed.
+        type Row = (&'static str, Option<&'static str>, &'static str, Option<&'static str>, bool);
+        let rows: [Row; 11] = [
+            ("\u{FFFD}\u{FFFD}\u{36C}", None, "", None, true),
+            ("Hello", Some("\u{FFFD}\u{FFFD}С\u{FFFD}"), "Hello", None, true),
+            ("Hello", None, "\u{1b}$B$*@$\u{1b}(B", None, true),
+            ("Hello", None, "Hello", Some("\u{FFFD}\u{FFFD}.txt"), true),
+            // Two Chinese characters whose bytes happen to be valid UTF-8.
+            ("Hello", Some("\u{36C}\u{3A2}"), "Hello", None, true),
+            ("Hello", Some("\u{5A2}"), "Hello", None, true),
+            ("Счёт за ноябрь — «Ёлка»", Some("Анна"), "Добрый день, № 5", Some("счёт.pdf"), false),
+            ("Déjà payé à l’hôtel", Some("Renée Müller"), "Voilà 5 €, ½ · ÿ", None, false),
+            ("报价单和合同", Some("山田太郎"), "안녕하세요 👋", Some("见.txt"), false),
+            ("Re: a-b [x] ^ ]", Some("O'Neil"), "", None, false),
+            ("", None, "", None, false),
+        ];
+        for (id, (subject, name, preview, file, _)) in (1i64..).zip(rows) {
+            conn.execute(
+                "INSERT INTO message (id, account_id, content_hash, message_id, thread_id, subject, from_name, preview,
+                                      size)
+                 VALUES (?1, 1, ?2, ?3, 1, ?4, ?5, ?6, 1)",
+                rusqlite::params![id, vec![id as u8], format!("{id}@x"), subject, name, preview],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO attachment (message_id, ord, filename, mime, size) VALUES (?1, 0, ?2, 'text/plain', 1)",
+                rusqlite::params![id, file],
+            )
+            .unwrap();
+        }
+        migrate(&mut conn).unwrap();
+        for (id, row) in (1i64..).zip(rows) {
+            let listed: bool = conn
+                .query_row("SELECT EXISTS (SELECT 1 FROM garbled_text WHERE message_id = ?1)", [id], |r| r.get(0))
+                .unwrap();
+            assert_eq!(listed, row.4, "{row:?}");
+        }
     }
 
     /// Migration 42 marks the encrypted messages stored before it by the

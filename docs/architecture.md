@@ -53,7 +53,7 @@ The UI never opens a socket, the database, or a message file. It calls
 | TLS | `rustls` via `tokio-rustls`, `rustls-platform-verifier`, `ring` provider | No OpenSSL build; certificates are checked against the macOS / Linux system trust store. | native-tls |
 | IMAP | `async-imap` 0.12 (`runtime-tokio`) | Maintained by Delta Chat and used in production against Gmail, Outlook, Dovecot and odd servers. Has IDLE, CONDSTORE select, MOVE, XOAUTH2, `MODSEQ`, Gmail `X-GM-MSGID` / `X-GM-THRID` / `X-GM-LABELS`. Its parser (`imap-proto`) already understands `VANISHED`, and the session exposes raw commands, so QRESYNC is a small addition in `rimu-sync`. | `imap-codec` / `imap-next`: the cleanest design, but stable 1.0 marks CONDSTORE/QRESYNC "unfinished" and has no Gmail extensions, and `imap-next` depends on a 2.0 alpha. Revisit when 2.0 ships. `imap` (jonhoo): blocking, last stable release is old. |
 | SMTP | `mail-send` 0.7 (no DKIM, no MD5 auth features) | About 2k lines, Tokio + rustls, PLAIN / LOGIN / XOAUTH2 / OAUTHBEARER. Same family as the parser and builder. | `lettre`: larger, brings its own message builder and transports we do not need. |
-| MIME parsing | `mail-parser` 1.0 | Zero-copy, no dependencies, handles broken mail and 40+ charsets. Already proven on 33 GB of mail in the earlier search tool. | `mailparse`, `eml-codec` |
+| MIME parsing | `mail-parser` 1.0 with `full_encoding` | Zero-copy, handles broken mail and 40+ charsets; the feature adds the Chinese, Japanese and Korean ones through `encoding_rs`, which `rimu-extract` uses too. Already proven on 33 GB of mail in the earlier search tool. | `mailparse`, `eml-codec` |
 | iCalendar (invitations) | Own reader and writer (`rimu-calendar`), time zones with `chrono-tz` 0.10 (MIT OR Apache-2.0, on `chrono` 0.4, MIT OR Apache-2.0) | The card needs one event, its times, people and repeat rule, and the answer is one short `REPLY`; a few hundred tested lines read the content lines leniently and refuse anything that would make a wrong card. `chrono-tz` compiles the IANA database in, so an invitation's zone resolves the same on every Mac; Windows zone names (Outlook) are a built-in table, anything else comes from the file's own `VTIMEZONE`. See "Calendar invites". | A general iCalendar library: far more model than one card and one answer need |
 | MIME building | `mail-builder` 2.0 | Tiny; multipart/alternative with inline images and attachments is all compose needs. | lettre's builder |
 | Metadata DB | `rusqlite` 0.43, bundled SQLite, WAL | Synchronous SQLite on one writer thread plus a few readers is the fastest and simplest fit for a local app. Migrations are numbered SQL files applied by `PRAGMA user_version` (own code, ~50 lines). | `sqlx` (async overhead, compile-time DB), ORMs, migration frameworks |
@@ -279,6 +279,9 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   sidebar: name, query as typed, the order of the results (stored by name)
   and the sidebar position. One row per query and order (`UNIQUE (query,
   sort)`), names free. Local only; nothing about it reaches a mail server.
+- `garbled_text` (migration 0051): messages whose stored text may have been
+  read in the wrong charset and was not checked yet; only ever gets shorter.
+  See "Charsets".
 - `message.indexed` and `message.embedded` mark what the search indexes have
   already taken in, so indexing resumes after a crash. A message whose PDF
   found the parser busy is added to the index but keeps `indexed = 0`; the
@@ -502,6 +505,48 @@ The preview is the first 200 characters of the body text
   is loaded yet at that point. The vector for search by meaning is not
   recalculated: the vectors are not open yet then, and embedding passes
   over a message that has one.
+
+## Charsets
+
+Headers and file names are converted by `mail-parser`, and so is a text part
+with a declared charset. `rimu-mime/src/charset.rs` adds three cases: an HTML
+part whose `Content-Type` names no charset is read in the one its `<meta>` tag
+names, unless the text is valid UTF-8 already; text in ISO-2022-KR or
+HZ-GB-2312, which nothing here converts, is read as UTF-8 so its Latin letters
+stay; and a text attachment is handed to the extractor in UTF-8 when its
+declared charset says something (UTF-8, ASCII and Latin-1 are written by
+programs that did not look, so those are still guessed from the bytes). Text
+that is not UTF-8 and names no charset anywhere is not guessed in bodies and
+headers.
+
+Until migration 0051 the Chinese, Japanese and Korean charsets and code page
+866 were read as UTF-8, so stored rows, the keyword index, the vectors and the
+system's search held garbled text. Stored mail is corrected once:
+
+- The migration lists candidates in `garbled_text` by one look at the rows, no
+  files: a subject, sender's name, preview or attachment name with U+FFFD, with
+  the ESC character (ISO-2022-JP is plain ASCII, so it had no U+FFFD), or with
+  letters from U+0100 to U+03FF or U+0460 to U+07FF, which two bytes of Chinese
+  or Korean make when they happen to be valid UTF-8. Ordinary mail in some
+  alphabets (Polish, Greek, Arabic) is listed too, read once and left alone.
+- `Core::repair_garbled_text_step` takes the newest few from the list, reads
+  their files and compares. A message that differs leaves the keyword index and
+  the vectors, then one short transaction corrects its row and the garbled names
+  of its people in the address book, queues it for the indexes and the system's
+  search, and takes it off the list. Flags, dates and threads stay. Cut short
+  anywhere, the message is still on the list. One that cannot be read is logged
+  and dropped from it.
+- An encrypted message keeps its fixed preview; its outer subject and sender are
+  corrected while "Search encrypted mail" is off. While it is on, the message is
+  left to `relist_encrypted_mail`, which needs the keys and corrects the subject
+  and preview but not the sender's name.
+- The app runs the steps on a background thread at launch
+  (`crates/rimu-ffi/src/garbled_text.rs`, 50 messages at a time), the CLI before
+  it indexes after a sync. Lists on screen show the corrected rows at the next
+  refresh.
+- Not found: a message whose row looks fine and whose garbled text is only
+  further down the body, in a recipient's name or in an attachment. It reads
+  right when opened, but search holds its old text.
 
 ## System search
 

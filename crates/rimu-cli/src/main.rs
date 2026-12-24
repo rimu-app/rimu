@@ -506,8 +506,11 @@ async fn sync(core: &Core, data_dir: &Path) -> anyhow::Result<()> {
 
 /// Index everything that is waiting for the keyword index.
 ///
-/// Input: the core. Returns the number of messages indexed.
+/// Input: the core. Messages an earlier version stored with garbled text
+/// are corrected first (see [`Core::repair_garbled_text_step`]), so they
+/// are indexed by what they say. Returns the number of messages indexed.
 fn index_all(core: &Core) -> anyhow::Result<usize> {
+    while tokio::task::block_in_place(|| core.repair_garbled_text_step(INDEX_BATCH))?.checked > 0 {}
     let mut indexed = 0;
     loop {
         let n = tokio::task::block_in_place(|| core.index_pending(INDEX_BATCH))?;

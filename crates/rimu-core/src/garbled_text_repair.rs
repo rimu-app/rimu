@@ -1,0 +1,86 @@
+//! Stored mail whose text was read in the wrong charset.
+//!
+//! Mail in the charsets of Chinese, Japanese and Korean was once read as
+//! UTF-8: its row, the keyword index, the vectors and the system's search
+//! hold garbled text. New mail is read right (`rimu_mime::parse_message`).
+//! The store lists the older messages that may be meant; this module reads
+//! them again from disk, a few at a time, and corrects what is stored. The
+//! list only gets shorter, so a pass that was cut short goes on where it
+//! stopped, and a finished one costs one query.
+
+use rimu_mime::no_extract;
+use rimu_model::{DocId, ParsedMessage};
+
+use crate::encrypted_mail::is_encrypted;
+use crate::error::Result;
+use crate::Core;
+
+/// What one step of the repair did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GarbledTextStep {
+    /// Messages looked at and taken off the list; zero when the list is
+    /// empty and the work is done.
+    pub checked: usize,
+    /// Messages of those whose row said something else and was corrected.
+    pub corrected: usize,
+}
+
+impl Core {
+    /// Read a few of the messages again whose stored text may be garbled,
+    /// and correct those that are.
+    ///
+    /// Input: the most messages to look at in this call. Made to be called
+    /// again and again from a background thread until nothing is left. A
+    /// corrected message leaves the keyword index and the vectors first,
+    /// then its row, its people's names in the address book and the lists
+    /// of what waits for the indexes change in one short transaction, so a
+    /// step cut short anywhere is done again by the next one. The caller
+    /// then runs [`Core::index_pending`]. Flags, dates and threads stay. A
+    /// message that cannot be read is logged and not tried again. Returns
+    /// what was done, or the first error of the store or an index.
+    pub fn repair_garbled_text_step(&self, max_messages: usize) -> Result<GarbledTextStep> {
+        // No message may be indexed between leaving the index and getting
+        // its new row.
+        let _gate = self.index_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let ids = self.store.garbled_messages(max_messages)?;
+        let mut wrong: Vec<(DocId, ParsedMessage)> = Vec::new();
+        let mut fine: Vec<DocId> = Vec::new();
+        for &id in &ids {
+            match self.reread(id) {
+                Some(parsed) if self.store.text_differs(id, &parsed)? => wrong.push((id, parsed)),
+                Some(_) | None => fine.push(id),
+            }
+        }
+        self.store.forget_garbled(&fine)?;
+        self.forget_indexed(&wrong.iter().map(|(id, _)| *id).collect::<Vec<_>>())?;
+        let mut corrected = 0;
+        for (id, parsed) in &wrong {
+            if self.store.repair_garbled(*id, parsed)? {
+                corrected += 1;
+            }
+        }
+        Ok(GarbledTextStep { checked: ids.len(), corrected })
+    }
+
+    /// A stored message as it is listed now, for comparing with its row.
+    ///
+    /// Input: the message. An encrypted one is listed by its outer header
+    /// and the fixed preview while "Search encrypted mail" is off; while it
+    /// is on, its row depends on keys that may not be loaded yet, so it is
+    /// left to [`Core::relist_encrypted_mail`]. Returns `None` for such a
+    /// message, for one that was purged, and for one whose file cannot be
+    /// read (which is logged) or is not a message.
+    fn reread(&self, id: DocId) -> Option<ParsedMessage> {
+        let raw = match self.store.raw_message(id) {
+            Ok(raw) => raw,
+            Err(error) => {
+                tracing::warn!(%error, id, "could not read a message to correct its text");
+                return None;
+            }
+        };
+        if is_encrypted(&raw) && self.search_encrypted_mail() {
+            return None;
+        }
+        self.listed(&raw, &no_extract)
+    }
+}
