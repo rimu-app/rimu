@@ -921,9 +921,11 @@ async fn download_mailbox<S: ImapStream>(
     if pending.is_empty() && again.is_empty() && is_unchanged(&stored_cursor, &cursor, status.exists, local.len()) {
         return Ok(());
     }
+    // A copy marked `\Deleted` counts as gone: a server that can neither
+    // move nor expunge one message keeps it that way, and so do some clients.
     // Asked even of an empty mailbox: the search's OK is what shows the
     // connection still there before copies are removed.
-    let searched = within("listing message ids", timeout::TRANSFER, commands::uid_search(session, "ALL")).await;
+    let searched = within("listing message ids", timeout::TRANSFER, commands::uid_search(session, "UNDELETED")).await;
     let server: HashSet<u32> = match refusal(searched)? {
         Ok(uids) => uids,
         Err(reason) => {

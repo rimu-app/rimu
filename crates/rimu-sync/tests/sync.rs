@@ -371,6 +371,26 @@ async fn a_message_without_a_usable_date_gets_the_time_it_arrived() {
     assert_eq!(dates(), expected);
 }
 
+/// A copy another client, or a server that cannot move, only marked as
+/// deleted is gone here, and comes back when the mark is taken off.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_marked_deleted_is_not_shown() {
+    let state = server_state();
+    let mark = |uid: u32, flags: &str| {
+        state.lock().unwrap().get_mut("INBOX").unwrap().messages.get_mut(&uid).unwrap().flags = flags.into();
+    };
+    mark(1, "\\Deleted");
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    assert_eq!(found(&core, "in:inbox"), vec!["Lunch"]);
+
+    mark(1, "");
+    mark(2, "\\Seen \\Deleted");
+    sync(&core, account, addr).await;
+    assert_eq!(found(&core, "in:inbox"), vec!["Invoice for November"]);
+}
+
 /// A change the server cannot make just now stays done here and is sent
 /// again after a pause, with later changes to the message after it; a day
 /// of refusals undoes it.

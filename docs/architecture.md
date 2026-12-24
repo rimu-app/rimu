@@ -646,6 +646,8 @@ books and hands out work; the app moves messages into the system's index.
   dated more than a day ahead, gets the time the server received it
   instead (INTERNALDATE, asked for these alone; `date_by_arrival`), so it
   neither sinks to the bottom nor stays on top.
+- A copy marked `\Deleted` counts as gone (`UID SEARCH UNDELETED`): a server
+  without MOVE and UIDPLUS keeps moved mail in its old mailbox that way.
 - A mailbox's UIDVALIDITY is stored before the first copy of a download
   (`Store::begin_mailbox_generation`, with `uidnext` 0 marking the download
   unfinished, `Mailbox::download_finished`); the whole cursor is written
