@@ -14,7 +14,8 @@ use tantivy::schema::{Field, Value};
 use tantivy::{DocAddress, Order, Searcher, TantivyDocument, Term};
 
 use crate::build::{
-    build_lexical, combine, exclusion_clauses, filter_clauses, BuildOptions, HighlightScope, HighlightTerms,
+    build_lexical, combine, exclusion_clauses, filter_clauses, restriction_clauses, BuildOptions, HighlightScope,
+    HighlightTerms,
 };
 use crate::correct::{corrections, Correction};
 use crate::expand::Expander;
@@ -361,7 +362,9 @@ impl SearchIndex {
         // not embedded (which would load the model for nothing).
         let semantic = semantic.filter(|(_, store)| !store.is_empty());
         if let (Some(sem), true, true) = (semantic, opts.mode != SearchMode::Lexical, pq.has_text()) {
-            semantic_hits = self.semantic_candidates(&searcher, sem, pq, &accounts, allow)?;
+            let mut filter = filter_clauses(&self.fields, &pq.filters, &accounts);
+            filter.extend(restriction_clauses(&self.fields, pq, build_opts, &expander));
+            semantic_hits = self.semantic_candidates(&searcher, sem, pq, filter, allow)?;
             if opts.sort == SortOrder::Relevance {
                 prefer_recent_among_near_ties(&mut semantic_hits, NearTie::Meaning);
             }
@@ -509,23 +512,25 @@ impl SearchIndex {
     /// Semantic candidates that satisfy the query's filters, exclusions and
     /// the allow-list.
     ///
-    /// The vector scan is restricted to the allowed messages when their
-    /// number is at most `ALLOW_LIST_MAX`; otherwise the top candidates are
+    /// `filter` holds the clauses every result must satisfy (dates,
+    /// attachments, accounts, field operators and quoted phrases). The
+    /// vector scan is restricted to the allowed messages when their number is
+    /// at most `ALLOW_LIST_MAX`; otherwise the top candidates are
     /// post-filtered. Returns them in decreasing similarity.
     fn semantic_candidates(
         &self,
         searcher: &Searcher,
         (embedder, store): Semantic<'_>,
         pq: &ParsedQuery,
-        accounts: &[String],
+        mut filter: Vec<(Occur, Box<dyn Query>)>,
         allow: Option<&Arc<DocSet>>,
     ) -> Result<Vec<Retrieved>> {
         let qv = embedder.embed_query(&pq.free_text())?;
-        let mut filter = filter_clauses(&self.fields, &pq.filters, accounts);
+        let narrowed = !filter.is_empty();
         filter.extend(exclusion_clauses(&self.fields, pq));
         let filter_q = combine(filter);
 
-        let scan_allow: Option<HashSet<DocId>> = if pq.filters.is_restrictive() {
+        let scan_allow: Option<HashSet<DocId>> = if narrowed {
             if collect(searcher, &*filter_q, Count, allow)? <= ALLOW_LIST_MAX {
                 let addrs = collect(searcher, &*filter_q, DocSetCollector, allow)?;
                 let addrs = addrs.into_iter().map(|a| (0.0, a)).collect();

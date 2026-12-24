@@ -61,6 +61,9 @@ restriction.
 | `in:all`, `in:anywhere`, `in:*` | `StateFilter::AllMailboxes` (include Trash/Spam). | store |
 | `is:unread`, `is:read`, `is:starred` (`is:flagged`), `-is:…` | `StateFilter::Is { flag, negated }`. | store |
 
+Every operator, exclusion and quoted phrase also restricts the hits found by
+meaning; only plain words may be matched by meaning alone.
+
 Unknown operators and invalid values are searched as text. Hiding Trash and
 Junk by default belongs to the store, not to the index.
 

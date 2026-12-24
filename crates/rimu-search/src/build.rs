@@ -398,6 +398,77 @@ pub fn combine(mut clauses: Vec<(Occur, Box<dyn Query>)>) -> Box<dyn Query> {
     Box::new(BooleanQuery::new(clauses))
 }
 
+/// Build the query for one required clause.
+///
+/// `is_last` marks the last clause of the query (its last word is
+/// prefix-matched); highlight terms are recorded in `hl`. Returns `None` if
+/// the clause has no indexable words.
+fn clause_query(
+    f: &Fields,
+    clause: &Clause,
+    is_last: bool,
+    expander: &Expander<'_>,
+    hl: &mut HighlightTerms,
+) -> Option<Box<dyn Query>> {
+    match clause {
+        Clause::Term(t) => term_query(f, t, is_last, Some(expander), hl),
+        Clause::Or(ts) => {
+            let alts: Vec<(Occur, Box<dyn Query>)> = ts
+                .iter()
+                .filter_map(|t| term_query(f, t, is_last, Some(expander), hl))
+                .map(|q| (Occur::Should, q))
+                .collect();
+            (!alts.is_empty()).then(|| Box::new(BooleanQuery::new(alts)) as Box<dyn Query>)
+        }
+    }
+}
+
+/// Whether a term restricts the results instead of describing what they are
+/// about: a word looked for in one field (`from:anna`) or a quoted phrase.
+///
+/// Returns false for a plain word, which a message may match by meaning.
+fn is_restriction(term: &TextTerm) -> bool {
+    term.phrase
+        || match term.field {
+            TextField::Any => false,
+            TextField::Subject
+            | TextField::Body
+            | TextField::From
+            | TextField::To
+            | TextField::Cc
+            | TextField::Attachment
+            | TextField::Filename => true,
+        }
+}
+
+/// `Must` clauses for the text a message found by meaning must hold too:
+/// words behind a field operator and quoted phrases, matched exactly as the
+/// keyword query matches them.
+///
+/// Alternatives joined with `OR` count only when each of them is such a
+/// restriction: `from:anna OR budget` is also met by a message about the
+/// budget. `opts` and `expander` are those of [`build_lexical`]. Returns one
+/// clause per restriction with indexable words.
+pub fn restriction_clauses(
+    f: &Fields,
+    q: &ParsedQuery,
+    opts: BuildOptions,
+    expander: &Expander<'_>,
+) -> Vec<(Occur, Box<dyn Query>)> {
+    let mut ignored = HighlightTerms::new();
+    let n = q.must.len();
+    q.must
+        .iter()
+        .enumerate()
+        .filter(|(_, clause)| match clause {
+            Clause::Term(t) => is_restriction(t),
+            Clause::Or(ts) => ts.iter().all(is_restriction),
+        })
+        .filter_map(|(i, clause)| clause_query(f, clause, opts.prefix_last && i + 1 == n, expander, &mut ignored))
+        .map(|sub| (Occur::Must, sub))
+        .collect()
+}
+
 /// Build the full lexical query (text + filters) and the expanded terms to
 /// highlight.
 ///
@@ -416,18 +487,7 @@ pub fn build_lexical(
     let n = q.must.len();
     for (i, clause) in q.must.iter().enumerate() {
         let is_last = opts.prefix_last && i + 1 == n;
-        let sub = match clause {
-            Clause::Term(t) => term_query(f, t, is_last, Some(expander), &mut hl),
-            Clause::Or(ts) => {
-                let alts: Vec<(Occur, Box<dyn Query>)> = ts
-                    .iter()
-                    .filter_map(|t| term_query(f, t, is_last, Some(expander), &mut hl))
-                    .map(|q| (Occur::Should, q))
-                    .collect();
-                (!alts.is_empty()).then(|| Box::new(BooleanQuery::new(alts)) as Box<dyn Query>)
-            }
-        };
-        if let Some(sub) = sub {
+        if let Some(sub) = clause_query(f, clause, is_last, expander, &mut hl) {
             clauses.push((Occur::Must, sub));
         }
     }

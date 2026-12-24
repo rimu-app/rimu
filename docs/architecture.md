@@ -494,7 +494,12 @@ a mistake in the triggers; it is not part of a sync.
   checked against the keyword query, so it is never mislabelled
   meaning-only. The keyword depth of a relevance search is fixed (2000) and
   independent of the offset, so pages are stable across the group boundary.
-  Date orders stay one mixed list; every hit carries `meaning_only`. The
+  Date orders stay one mixed list; every hit carries `meaning_only`. What
+  narrows a search holds for the hits found by meaning too: the state,
+  date, attachment and account filters, exclusions, words behind a text
+  operator (`from:`, `to:`, `subject:` and the others) and quoted phrases
+  (`restriction_clauses`). Only plain words are replaced by meaning, so
+  `from:anna OR budget`, with one plain alternative, narrows nothing. The
   total is the keyword count plus the meaning-only candidates.
 - Corrections (`rimu-search/src/correct.rs`, `Expander::correction`): a
   plain, unquoted one-token word is corrected when its exact term has no
