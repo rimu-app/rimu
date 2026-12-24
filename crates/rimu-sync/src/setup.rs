@@ -38,11 +38,23 @@ const STARTTLS_SMTP_HOSTS: &[&str] = &["smtp.mail.me.com", "smtp-mail.outlook.co
 /// STARTTLS. Returns the guess for the user to confirm or edit.
 pub fn guess_servers(email: &str) -> ServerSettings {
     let domain = email.rsplit_once('@').map_or("", |(_, domain)| domain).trim().to_lowercase();
-    let known = PROVIDERS.iter().find(|(domains, _, _)| domains.contains(&domain.as_str()));
-    let (imap_host, smtp_host) = match known {
-        Some((_, imap, smtp)) => (imap.to_string(), smtp.to_string()),
-        None => (format!("imap.{domain}"), format!("smtp.{domain}")),
-    };
+    known_servers(&domain).unwrap_or_else(|| usual_servers(format!("imap.{domain}"), format!("smtp.{domain}")))
+}
+
+/// The servers of a known provider.
+///
+/// Input: the mail domain in lower case. Returns the hosts its provider
+/// publishes, or `None` for a domain that is not in [`PROVIDERS`].
+pub(crate) fn known_servers(domain: &str) -> Option<ServerSettings> {
+    let (_, imap, smtp) = PROVIDERS.iter().find(|(domains, _, _)| domains.contains(&domain))?;
+    Some(usual_servers(imap.to_string(), smtp.to_string()))
+}
+
+/// Settings with the usual ports for two hosts.
+///
+/// Inputs: the IMAP and the SMTP host. Returns IMAP with TLS on 993, and
+/// SMTP on 465, or on 587 for the hosts that only offer STARTTLS.
+fn usual_servers(imap_host: String, smtp_host: String) -> ServerSettings {
     let smtp_port = if STARTTLS_SMTP_HOSTS.contains(&smtp_host.as_str()) { 587 } else { 465 };
     ServerSettings {
         imap: ImapServer { host: imap_host, port: 993, security: ImapSecurity::Tls },

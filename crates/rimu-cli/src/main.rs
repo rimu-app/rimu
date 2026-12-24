@@ -20,8 +20,9 @@ use rimu_core::{Core, Draft, OutgoingAttachment};
 use rimu_model::Address;
 use rimu_store::{Account, AuthKind, DraftContent, DraftId, Flags, ImapSecurity, MailKind, MailboxId, MailboxRole};
 use rimu_sync::{
-    connect_smtp_with, connect_tls, login_with, send_due, sync_account, sync_account_with, watch_mailbox, Credential,
-    CredentialSource, ImapServer, OAuthClient, OAuthCredentials, OAuthProvider, SmtpServer, SyncProgress, SyncReport,
+    connect_smtp_with, connect_tls, find_servers, login_with, send_due, sync_account, sync_account_with, watch_mailbox,
+    Credential, CredentialSource, FoundServers, ImapServer, OAuthClient, OAuthCredentials, OAuthProvider,
+    ServersSource, SmtpServer, SyncProgress, SyncReport,
 };
 use tracing_subscriber::filter::{filter_fn, Directive, EnvFilter, FilterExt};
 use tracing_subscriber::fmt::MakeWriter;
@@ -212,6 +213,12 @@ enum AccountCommand {
     },
     /// List accounts.
     List,
+    /// Look up the servers for an address, without adding it or signing in.
+    /// Sends only the domain, not the address.
+    Servers {
+        /// E-mail address.
+        email: String,
+    },
     /// Set an account's signature (Markdown; empty text removes it).
     Signature {
         /// E-mail address of the account.
@@ -300,6 +307,11 @@ fn main() -> anyhow::Result<()> {
             )
         }
         Command::Account(AccountCommand::List) => list_accounts(&core),
+        Command::Account(AccountCommand::Servers { email }) => {
+            let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+            print!("{}", describe_servers(&runtime.block_on(find_servers(&email))));
+            Ok(())
+        }
         Command::Sync => tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(sync(&core, dir)),
         Command::Watch { account } => tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -493,6 +505,35 @@ fn list_accounts(core: &Core) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Describe the servers found for an address.
+///
+/// Input: what was found. Returns lines with the servers, how each is
+/// encrypted, the user name when it is not the address, and the source.
+fn describe_servers(found: &FoundServers) -> String {
+    let (imap, smtp) = (&found.servers.imap, &found.servers.smtp);
+    let imap_security = match imap.security {
+        ImapSecurity::Tls => "TLS",
+        ImapSecurity::StartTls => "STARTTLS",
+    };
+    let smtp_security = if smtp.starts_with_tls() { "TLS" } else { "STARTTLS" };
+    let source = match found.source {
+        ServersSource::KnownProvider => "known provider",
+        ServersSource::GoogleHosted => "mail hosted by Google",
+        ServersSource::MicrosoftHosted => "mail hosted by Microsoft",
+        ServersSource::MailDomain => "published by the domain",
+        ServersSource::ProviderDatabase => "Mozilla's provider database",
+        ServersSource::MailExchange => "Mozilla's provider database, by the mail exchange",
+        ServersSource::ServiceRecords => "the domain's SRV records",
+        ServersSource::Guess => "a guess, nothing was published",
+    };
+    let username = found.username.as_ref().map_or_else(String::new, |name| format!("User    {name}\n"));
+    let outside = if found.outside_domain { "Note    the servers are outside the address's domain\n" } else { "" };
+    format!(
+        "IMAP    {}:{} ({imap_security})\nSMTP    {}:{} ({smtp_security})\n{username}Source  {source}\n{outside}",
+        imap.host, imap.port, smtp.host, smtp.port
+    )
 }
 
 /// Sync every configured account, then index what was downloaded.
@@ -919,6 +960,24 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn found_servers_are_described_with_their_source() {
+        let found = FoundServers {
+            servers: rimu_sync::ServerSettings {
+                imap: ImapServer { host: "imap.hoster.example".into(), port: 143, security: ImapSecurity::StartTls },
+                smtp: SmtpServer { host: "smtp.hoster.example".into(), port: 465 },
+            },
+            username: Some("anna".into()),
+            source: ServersSource::MailDomain,
+            outside_domain: true,
+        };
+        assert_eq!(
+            describe_servers(&found),
+            "IMAP    imap.hoster.example:143 (STARTTLS)\nSMTP    smtp.hoster.example:465 (TLS)\nUser    anna\n\
+             Source  published by the domain\nNote    the servers are outside the address's domain\n"
+        );
     }
 
     /// Log one wire-level and one ordinary event under the filter `spec`.

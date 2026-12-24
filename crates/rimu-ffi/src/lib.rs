@@ -22,6 +22,7 @@ mod rules;
 mod saved_searches;
 mod scheduled_send;
 mod search_model;
+mod server_search;
 mod signed_mail;
 mod snooze;
 mod system_search;
@@ -60,6 +61,7 @@ pub use rules::{
 pub use saved_searches::SavedSearchInfo;
 pub use encrypted_mail::{EncryptionKind, EncryptionStatus, NewPgpKey, OwnSmimeCertificate, PgpImport, PgpKeyInfo};
 pub use outgoing_signing::OutgoingSigning;
+pub use server_search::{FoundServers, ServersSource};
 pub use signed_mail::{PgpKeyOrigin, SenderKeyImport, SigningStatus, SigningUnchecked};
 pub use system_search::SystemSearchMessage;
 pub use templates::{SaveTemplateResult, TemplateFileInfo, TemplateInfo};

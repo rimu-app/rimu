@@ -31,15 +31,8 @@ pub fn logo_domain(email: &str) -> Option<String> {
 /// neither start nor end with a hyphen; at most 253 characters), or a
 /// personal mail provider.
 pub fn normalize_domain(domain: &str) -> Option<String> {
-    let trimmed = domain.trim().trim_end_matches('.');
-    if trimmed.is_empty() || trimmed.starts_with('[') {
-        return None;
-    }
-    let ascii = match Host::parse(trimmed).ok()? {
-        Host::Domain(name) => name.to_ascii_lowercase(),
-        Host::Ipv4(_) | Host::Ipv6(_) => return None,
-    };
-    if !is_hostname(&ascii) || is_personal_provider(&ascii) {
+    let ascii = ascii_host(domain)?;
+    if is_personal_provider(&ascii) {
         return None;
     }
     // Only the organisational domain is ever looked up. A sender could
@@ -50,6 +43,26 @@ pub fn normalize_domain(domain: &str) -> Option<String> {
         return None;
     }
     Some(organisation)
+}
+
+/// A host name in the form it is looked up and compared.
+///
+/// Input: a name as given (any case, maybe with a trailing dot or
+/// international). Returns it trimmed, lower-cased, without the trailing
+/// dot and in ASCII (`xn--`); `None` when it is empty, an IP address or not
+/// a valid host name of at least two labels (letters, digits, hyphens and
+/// dots; labels of 1 to 63 characters that neither start nor end with a
+/// hyphen; at most 253 characters).
+pub fn ascii_host(name: &str) -> Option<String> {
+    let trimmed = name.trim().trim_end_matches('.');
+    if trimmed.is_empty() || trimmed.starts_with('[') {
+        return None;
+    }
+    let ascii = match Host::parse(trimmed).ok()? {
+        Host::Domain(name) => name.to_ascii_lowercase(),
+        Host::Ipv4(_) | Host::Ipv6(_) => return None,
+    };
+    is_hostname(&ascii).then_some(ascii)
 }
 
 /// Whether a lower-cased ASCII string is a plain DNS host name.
@@ -145,6 +158,15 @@ mod tests {
     fn international_names_become_ascii() {
         assert_eq!(normalize_domain("Bücher.example").as_deref(), Some("xn--bcher-kva.example"));
         assert_eq!(logo_domain("info@пример.рф").as_deref(), Some("xn--e1afmkfd.xn--p1ai"));
+    }
+
+    #[test]
+    fn host_names_keep_their_subdomain() {
+        assert_eq!(ascii_host(" IMAP.Gmail.com. ").as_deref(), Some("imap.gmail.com"));
+        assert_eq!(ascii_host("почта.пример.рф").as_deref(), Some("xn--80a1acny.xn--e1afmkfd.xn--p1ai"));
+        for bad in ["", ".", "localhost", "10.0.0.1", "[::1]", "a_b.example.org", "a.example:993", "a.example/x"] {
+            assert_eq!(ascii_host(bad), None, "{bad:?}");
+        }
     }
 
     #[test]

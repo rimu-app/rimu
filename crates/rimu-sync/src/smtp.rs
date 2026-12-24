@@ -50,6 +50,14 @@ pub struct SmtpServer {
 }
 
 impl SmtpServer {
+    /// Whether the connection is encrypted from the first byte.
+    ///
+    /// The port says it: true on 465; on every other port the connection
+    /// starts in clear and STARTTLS is required.
+    pub fn starts_with_tls(&self) -> bool {
+        self.port == IMPLICIT_TLS_PORT
+    }
+
     /// Whether the server files sent mail in the Sent mailbox itself.
     ///
     /// Gmail (any host under `gmail.com` or `googlemail.com`,
@@ -158,7 +166,7 @@ fn submission<'a>(
         Credential::OAuthToken(token) => Credentials::XOauth2 { username, secret: token.as_str() },
     };
     Ok(SmtpClientBuilder::new_with_tls_connector(server.host.as_str(), server.port, tls_connector()?)
-        .implicit_tls(server.port == IMPLICIT_TLS_PORT)
+        .implicit_tls(server.starts_with_tls())
         .helo_host(EHLO_NAME)
         .credentials(credentials)
         .timeout(timeout::COMMAND))

@@ -8,9 +8,11 @@
 //! otherwise: BIMI records are short, and falling back to TCP is not worth
 //! its code here.
 //!
-//! The same client answers one more question type, MX
-//! ([`UdpResolver::mx`]), which account setup in `rimu-sync` uses to
-//! recognise domains whose mail is hosted by Google.
+//! The same client answers two more question types for account setup in
+//! `rimu-sync`: MX ([`UdpResolver::mx`]), to recognise domains whose mail is
+//! hosted by Google, and SRV ([`UdpResolver::srv`]), which domains name
+//! their mail servers with. The answers are not signed: whoever can change
+//! them on the way can name any host.
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
@@ -22,6 +24,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const TYPE_TXT: u16 = 16;
 /// Record type MX.
 const TYPE_MX: u16 = 15;
+/// Record type SRV.
+const TYPE_SRV: u16 = 33;
 /// Class IN.
 const CLASS_IN: u16 = 1;
 /// Time allowed for one lookup across all nameservers.
@@ -48,6 +52,24 @@ pub enum DnsError {
     Unavailable(String),
 }
 
+/// One SRV record: a server of a service (RFC 2782).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SrvRecord {
+    /// Servers with the lowest priority are used first.
+    pub priority: u16,
+    /// Share of the load among servers of one priority.
+    pub weight: u16,
+    /// The server's port.
+    pub port: u16,
+    /// The server's host name, lower-cased and without a trailing dot; empty
+    /// when the domain says that it does not have the service.
+    pub target: String,
+}
+
+/// Reads one record's data: the whole message (names may be compressed
+/// against it), where the data starts and how long it is, within the message.
+type ReadData<T> = fn(&[u8], usize, usize) -> Result<T, DnsError>;
+
 /// Looks up the TXT records of a name.
 pub trait TxtResolver: Send + Sync {
     /// The TXT records of `name`.
@@ -58,7 +80,7 @@ pub trait TxtResolver: Send + Sync {
     fn txt(&self, name: &str) -> Result<Vec<String>, DnsError>;
 }
 
-/// TXT and MX lookups over UDP to the system's (or given) nameservers.
+/// TXT, MX and SRV lookups over UDP to the system's (or given) nameservers.
 #[derive(Debug, Clone)]
 pub struct UdpResolver {
     /// Fixed nameservers, or `None` to read `/etc/resolv.conf` per lookup.
@@ -94,17 +116,19 @@ impl UdpResolver {
 
     /// Ask one nameserver.
     ///
-    /// Inputs: the server, the query packet, the question it carries and
-    /// when to give up. Replies with another id are ignored (a late answer
-    /// to an earlier query). Returns the parsed reply, or
-    /// [`DnsError::Unavailable`] on a socket error or timeout.
-    fn ask(
+    /// Inputs: the server, the query packet, the question it carries, what
+    /// reads the data of its records and when to give up. Replies with
+    /// another id are ignored (a late answer to an earlier query). Returns
+    /// the parsed reply, or [`DnsError::Unavailable`] on a socket error or
+    /// timeout.
+    fn ask<T>(
         &self,
         server: SocketAddr,
         packet: &[u8],
         question: &Question<'_>,
+        read_data: ReadData<T>,
         deadline: Instant,
-    ) -> Result<Vec<String>, DnsError> {
+    ) -> Result<Vec<T>, DnsError> {
         let unavailable = |e: std::io::Error| DnsError::Unavailable(format!("{server}: {e}"));
         let local: SocketAddr = if server.is_ipv4() { ([0, 0, 0, 0], 0).into() } else { ([0u16; 8], 0).into() };
         let socket = UdpSocket::bind(local).map_err(unavailable)?;
@@ -120,18 +144,24 @@ impl UdpResolver {
             let read = socket.recv(&mut buf).map_err(unavailable)?;
             let reply = &buf[..read];
             if reply.len() >= 2 && reply[..2] == question.id.to_be_bytes() {
-                return parse_answers(reply, question);
+                return parse_answers(reply, question, read_data);
             }
         }
     }
 
     /// Look a name up, asking each nameserver in turn until one answers.
     ///
-    /// Inputs: the name, the record type and the time allowed for the whole
-    /// lookup, shared evenly among the servers not yet asked. Returns the
-    /// records, or the last server's error ([`DnsError::Unavailable`] when
+    /// Inputs: the name, the record type, what reads the data of such a
+    /// record and the time allowed for the whole lookup, shared evenly among
+    /// the servers not yet asked. Returns the records, or the last server's error ([`DnsError::Unavailable`] when
     /// there is no nameserver at all).
-    fn lookup(&self, name: &str, kind: u16, limit: Duration) -> Result<Vec<String>, DnsError> {
+    fn lookup<T>(
+        &self,
+        name: &str,
+        kind: u16,
+        read_data: ReadData<T>,
+        limit: Duration,
+    ) -> Result<Vec<T>, DnsError> {
         let servers = self.nameservers();
         let question = Question { id: random_id(), name, kind };
         let packet = build_query(question.id, name, kind)?;
@@ -140,7 +170,7 @@ impl UdpResolver {
         for (index, server) in servers.iter().enumerate() {
             let left = u32::try_from(servers.len() - index).unwrap_or(u32::MAX);
             let share = deadline.saturating_duration_since(Instant::now()) / left;
-            match self.ask(*server, &packet, &question, Instant::now() + share) {
+            match self.ask(*server, &packet, &question, read_data, Instant::now() + share) {
                 Ok(records) => return Ok(records),
                 Err(DnsError::NoRecords) => return Err(DnsError::NoRecords),
                 Err(error @ DnsError::Unavailable(_)) => last = error,
@@ -154,11 +184,24 @@ impl UdpResolver {
     /// Inputs: the domain (fully qualified, a trailing dot is allowed) and
     /// the time allowed for the whole lookup. Blocks for at most that long.
     /// Returns the exchange host names, lower-cased and without a trailing
-    /// dot, in the order the server sent them (preferences are not
-    /// returned); [`DnsError::NoRecords`] for NXDOMAIN or a domain without
-    /// MX records; [`DnsError::Unavailable`] when no answer could be had.
+    /// dot, the preferred one first; [`DnsError::NoRecords`] for NXDOMAIN or
+    /// a domain without MX records; [`DnsError::Unavailable`] when no answer
+    /// could be had.
     pub fn mx(&self, domain: &str, limit: Duration) -> Result<Vec<String>, DnsError> {
-        self.lookup(domain, TYPE_MX, limit)
+        let mut exchanges = self.lookup(domain, TYPE_MX, mx_data, limit)?;
+        exchanges.sort_by_key(|(preference, _)| *preference);
+        Ok(exchanges.into_iter().map(|(_, host)| host).collect())
+    }
+
+    /// The servers of a service (its SRV records).
+    ///
+    /// Inputs: the service's name, such as `_imaps._tcp.example.org`, and
+    /// the time allowed for the whole lookup. Blocks for at most that long.
+    /// Returns the records in the order the server sent them;
+    /// [`DnsError::NoRecords`] and [`DnsError::Unavailable`] as
+    /// [`UdpResolver::mx`].
+    pub fn srv(&self, name: &str, limit: Duration) -> Result<Vec<SrvRecord>, DnsError> {
+        self.lookup(name, TYPE_SRV, srv_data, limit)
     }
 }
 
@@ -169,7 +212,7 @@ pub(crate) struct Question<'a> {
     pub(crate) id: u16,
     /// The queried name (a trailing dot is allowed).
     pub(crate) name: &'a str,
-    /// The record type, [`TYPE_TXT`] or [`TYPE_MX`].
+    /// The record type, [`TYPE_TXT`], [`TYPE_MX`] or [`TYPE_SRV`].
     pub(crate) kind: u16,
 }
 
@@ -181,7 +224,7 @@ impl TxtResolver for UdpResolver {
     /// last server's error ([`DnsError::Unavailable`] when there is no
     /// nameserver at all).
     fn txt(&self, name: &str) -> Result<Vec<String>, DnsError> {
-        self.lookup(name, TYPE_TXT, LOOKUP_TIMEOUT)
+        self.lookup(name, TYPE_TXT, txt_data, LOOKUP_TIMEOUT)
     }
 }
 
@@ -298,35 +341,57 @@ pub(crate) fn read_name(msg: &[u8], start: usize) -> Result<(String, usize), Dns
 
 /// Join the character-strings of one TXT record.
 ///
-/// Input: the record's RDATA. Returns the strings concatenated (invalid
+/// Inputs: as [`ReadData`]. Returns the strings concatenated (invalid
 /// UTF-8 replaced), or a malformed error when a length runs past the end.
-fn txt_rdata(rdata: &[u8]) -> Result<String, DnsError> {
-    let mut text: Vec<u8> = Vec::with_capacity(rdata.len());
+fn txt_data(msg: &[u8], start: usize, length: usize) -> Result<String, DnsError> {
+    let data = msg.get(start..start + length).ok_or_else(|| malformed("truncated record"))?;
+    let mut text: Vec<u8> = Vec::with_capacity(data.len());
     let mut pos = 0usize;
-    while pos < rdata.len() {
-        let len = rdata[pos] as usize;
-        let part = rdata.get(pos + 1..pos + 1 + len).ok_or_else(|| malformed("truncated TXT string"))?;
+    while pos < data.len() {
+        let len = data[pos] as usize;
+        let part = data.get(pos + 1..pos + 1 + len).ok_or_else(|| malformed("truncated TXT string"))?;
         text.extend_from_slice(part);
         pos += 1 + len;
     }
     Ok(String::from_utf8_lossy(&text).into_owned())
 }
 
-/// Read the exchange host of one MX record.
+/// Read a host name that ends a record's data.
 ///
-/// Inputs: the whole message (the host may be compressed against it) and
-/// where the record's RDATA starts and how long it is. Returns the host
-/// after the 16-bit preference, lower-cased and without a trailing dot, or
-/// a malformed error when the RDATA is too short or the name runs past it.
-fn mx_rdata(msg: &[u8], start: usize, rdlength: usize) -> Result<String, DnsError> {
-    if rdlength < 3 {
-        return Err(malformed("short MX record"));
+/// Inputs: the whole message, where the name starts and where the record's
+/// data ends. Returns the name, lower-cased and without a trailing dot, or a
+/// malformed error when there is no room for one or it runs past the end.
+fn host_data(msg: &[u8], start: usize, end: usize) -> Result<String, DnsError> {
+    if start >= end {
+        return Err(malformed("short record"));
     }
-    let (host, end) = read_name(msg, start + 2)?;
-    if end > start + rdlength {
-        return Err(malformed("MX host runs past its record"));
+    let (host, after) = read_name(msg, start)?;
+    if after > end {
+        return Err(malformed("host runs past its record"));
     }
     Ok(host)
+}
+
+/// Read one MX record.
+///
+/// Inputs: as [`ReadData`]. Returns its preference (lower is better) and
+/// its exchange host, or a malformed error.
+fn mx_data(msg: &[u8], start: usize, length: usize) -> Result<(u16, String), DnsError> {
+    let host = host_data(msg, start + 2, start + length)?;
+    Ok((read_u16(msg, start)?, host))
+}
+
+/// Read one SRV record.
+///
+/// Inputs: as [`ReadData`]. Returns the record, or a malformed error.
+fn srv_data(msg: &[u8], start: usize, length: usize) -> Result<SrvRecord, DnsError> {
+    let target = host_data(msg, start + 6, start + length)?;
+    Ok(SrvRecord {
+        priority: read_u16(msg, start)?,
+        weight: read_u16(msg, start + 2)?,
+        port: read_u16(msg, start + 4)?,
+        target,
+    })
 }
 
 /// Parse a reply to a TXT query.
@@ -339,20 +404,24 @@ fn mx_rdata(msg: &[u8], start: usize, rdlength: usize) -> Result<String, DnsErro
 /// malformed reply, or a truncated (TC) reply without TXT data.
 #[cfg(test)]
 pub(crate) fn parse_reply(reply: &[u8], id: u16, name: &str) -> Result<Vec<String>, DnsError> {
-    parse_answers(reply, &Question { id, name, kind: TYPE_TXT })
+    parse_answers(reply, &Question { id, name, kind: TYPE_TXT }, txt_data)
 }
 
 /// Parse a reply to a question.
 ///
-/// Inputs: the reply bytes and the question that was asked. Checks the id,
-/// the QR bit and that the single question echoes the name (any case), the
-/// type and IN. Returns the answer section's records of the asked type (TXT
-/// strings joined per record, or MX exchange hosts; other types, such as
-/// CNAMEs, are skipped); [`DnsError::NoRecords`] for NXDOMAIN or an answer
-/// without such records; [`DnsError::Unavailable`] for another error code,
-/// a mismatch, a malformed reply, a type this client does not read, or a
-/// truncated (TC) reply without such records.
-pub(crate) fn parse_answers(reply: &[u8], question: &Question<'_>) -> Result<Vec<String>, DnsError> {
+/// Inputs: the reply bytes, the question that was asked and what reads the
+/// data of a record of its type. Checks the id, the QR bit and that the
+/// single question echoes the name (any case), the type and IN. Returns the
+/// answer section's records of the asked type (other types, such as CNAMEs,
+/// are skipped); [`DnsError::NoRecords`] for NXDOMAIN or an answer without
+/// such records; [`DnsError::Unavailable`] for another error code, a
+/// mismatch, a malformed reply, or a truncated (TC) reply without such
+/// records.
+pub(crate) fn parse_answers<T>(
+    reply: &[u8],
+    question: &Question<'_>,
+    read_data: ReadData<T>,
+) -> Result<Vec<T>, DnsError> {
     if reply.len() < 12 {
         return Err(malformed("short header"));
     }
@@ -388,24 +457,19 @@ pub(crate) fn parse_answers(reply: &[u8], question: &Question<'_>) -> Result<Vec
             let class = read_u16(reply, after + 2)?;
             let rdlength = read_u16(reply, after + 8)? as usize;
             let start = after + 10;
-            let rdata = reply.get(start..start + rdlength).ok_or_else(|| malformed("truncated record"))?;
-            Ok((kind, class, rdata, start))
+            reply.get(start..start + rdlength).ok_or_else(|| malformed("truncated record"))?;
+            Ok((kind, class, start, rdlength))
         });
-        let (kind, class, rdata, start) = match parsed {
+        let (kind, class, start, rdlength) = match parsed {
             Ok(record) => record,
             // A truncated reply may stop mid-record; keep what came before.
             Err(_) if truncated => break,
             Err(error) => return Err(error),
         };
         if kind == question.kind && class == CLASS_IN {
-            records.push(match kind {
-                TYPE_TXT => txt_rdata(rdata)?,
-                TYPE_MX => mx_rdata(reply, start, rdata.len())?,
-                // Deliberate fallback for an open-ended number: this client asks only TXT and MX.
-                other => return Err(DnsError::Unavailable(format!("record type {other} is not read"))),
-            });
+            records.push(read_data(reply, start, rdlength)?);
         }
-        pos = start + rdata.len();
+        pos = start + rdlength;
     }
     match (records.is_empty(), truncated) {
         (false, _) => Ok(records),
@@ -587,23 +651,71 @@ mod tests {
         let spelled = record(&QUESTION, TYPE_MX, b"\x00\x0A\x05ASPMX\x01L\x06GOOGLE\x03COM\x00");
         let pointed = record(&QUESTION, TYPE_MX, &[0, 20, 2, b'm', b'x', 0xC0, 0x0C]);
         let cname = record(&QUESTION, 5, &QUESTION);
-        let hosts = parse_answers(&mx_reply(OK, &[cname, spelled, pointed]), &MX_QUESTION).unwrap();
-        assert_eq!(hosts, vec!["aspmx.l.google.com", "mx.example.com"]);
+        let hosts = parse_answers(&mx_reply(OK, &[cname, spelled, pointed]), &MX_QUESTION, mx_data).unwrap();
+        assert_eq!(hosts, vec![(10, "aspmx.l.google.com".to_string()), (20, "mx.example.com".to_string())]);
+    }
+
+    /// Answer every question a resolver asks a local nameserver.
+    ///
+    /// Inputs: the answer records and how many questions to answer. Returns
+    /// the nameserver's address.
+    fn nameserver(answers: Vec<Vec<u8>>, questions: usize) -> SocketAddr {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let address = socket.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 512];
+            for _ in 0..questions {
+                let (read, from) = socket.recv_from(&mut buf).unwrap();
+                let mut msg = buf[..read].to_vec();
+                msg[2..4].copy_from_slice(&OK.to_be_bytes());
+                msg[6..8].copy_from_slice(&(answers.len() as u16).to_be_bytes());
+                msg.extend(answers.concat());
+                socket.send_to(&msg, from).unwrap();
+            }
+        });
+        address
+    }
+
+    #[test]
+    fn the_preferred_exchange_comes_first() {
+        let second = record(&QUESTION, TYPE_MX, &[0, 20, 1, b'b', 0xC0, 0x0C]);
+        let first = record(&QUESTION, TYPE_MX, &[0, 5, 1, b'a', 0xC0, 0x0C]);
+        let resolver = UdpResolver::with_servers(vec![nameserver(vec![second, first], 1)]);
+        let hosts = resolver.mx("example.com", Duration::from_secs(5)).unwrap();
+        assert_eq!(hosts, vec!["a.example.com", "b.example.com"]);
+    }
+
+    #[test]
+    fn srv_records_name_a_services_servers() {
+        // Priority 1, weight 2, port 993, "imap" + pointer to "example.com" after "_imaps._tcp".
+        let name = "_imaps._tcp.example.com";
+        let target = [&[0, 1, 0, 2, 0x03, 0xE1, 4][..], b"imap", &[0xC0, 12 + 12]].concat();
+        let none = record(&QUESTION, TYPE_SRV, &[0, 0, 0, 0, 0, 0, 0]);
+        let resolver =
+            UdpResolver::with_servers(vec![nameserver(vec![record(&QUESTION, TYPE_SRV, &target), none], 1)]);
+        let records = resolver.srv(name, Duration::from_secs(5)).unwrap();
+        let imap = SrvRecord { priority: 1, weight: 2, port: 993, target: "imap.example.com".into() };
+        assert_eq!(records, vec![imap, SrvRecord { priority: 0, weight: 0, port: 0, target: String::new() }]);
+        for bad in [&[0u8, 1, 0, 2, 3, 0xE1][..], &[0, 1], &[], &[0, 1, 0, 2, 3, 0xE1, 9, b'a']] {
+            let resolver = UdpResolver::with_servers(vec![nameserver(vec![record(&QUESTION, TYPE_SRV, bad)], 1)]);
+            let result = resolver.srv(name, Duration::from_secs(5));
+            assert!(matches!(result, Err(DnsError::Unavailable(_))), "{bad:?}: {result:?}");
+        }
     }
 
     #[test]
     fn mx_replies_without_records_or_with_bad_ones_are_refused() {
-        assert_eq!(parse_answers(&mx_reply(OK, &[]), &MX_QUESTION), Err(DnsError::NoRecords));
-        assert_eq!(parse_answers(&mx_reply(0x8183, &[]), &MX_QUESTION), Err(DnsError::NoRecords));
-        let unavailable = |result: Result<Vec<String>, DnsError>| matches!(result, Err(DnsError::Unavailable(_)));
+        assert_eq!(parse_answers(&mx_reply(OK, &[]), &MX_QUESTION, mx_data), Err(DnsError::NoRecords));
+        assert_eq!(parse_answers(&mx_reply(0x8183, &[]), &MX_QUESTION, mx_data), Err(DnsError::NoRecords));
+        let unavailable = |result: Result<Vec<(u16, String)>, DnsError>| matches!(result, Err(DnsError::Unavailable(_)));
         let short = record(&QUESTION, TYPE_MX, &[0, 10]);
-        assert!(unavailable(parse_answers(&mx_reply(OK, &[short]), &MX_QUESTION)), "no host");
+        assert!(unavailable(parse_answers(&mx_reply(OK, &[short]), &MX_QUESTION, mx_data)), "no host");
         let overrun = record(&QUESTION, TYPE_MX, &[0, 10, 5, b'a']);
-        assert!(unavailable(parse_answers(&mx_reply(OK, &[overrun]), &MX_QUESTION)), "host past the record");
+        assert!(unavailable(parse_answers(&mx_reply(OK, &[overrun]), &MX_QUESTION, mx_data)), "host past the record");
         // A TXT answer to an MX question is skipped; a reply to a TXT question does not match.
         let txt = record(&QUESTION, TYPE_TXT, b"\x05hello");
-        assert_eq!(parse_answers(&mx_reply(OK, &[txt]), &MX_QUESTION), Err(DnsError::NoRecords));
+        assert_eq!(parse_answers(&mx_reply(OK, &[txt]), &MX_QUESTION, mx_data), Err(DnsError::NoRecords));
         let as_txt = Question { id: 9, name: "example.com", kind: TYPE_TXT };
-        assert!(unavailable(parse_answers(&mx_reply(OK, &[]), &as_txt)), "question type");
+        assert!(unavailable(parse_answers(&mx_reply(OK, &[]), &as_txt, mx_data)), "question type");
     }
 }

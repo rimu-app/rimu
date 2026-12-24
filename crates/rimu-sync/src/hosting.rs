@@ -44,6 +44,30 @@ const GOOGLE: MailHost = MailHost { domains: GOOGLE_DOMAINS, mx_suffixes: GOOGLE
 /// Microsoft: Outlook.com and Microsoft 365.
 const MICROSOFT: MailHost = MailHost { domains: MICROSOFT_DOMAINS, mx_suffixes: MICROSOFT_MX_SUFFIXES };
 
+/// Who runs a domain's mail exchanges, when it is one Rimu treats specially.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExchangeHost {
+    /// Google (Gmail, Google Workspace).
+    Google,
+    /// Microsoft (Outlook.com, Microsoft 365).
+    Microsoft,
+}
+
+/// Who runs the mail exchanges of a domain.
+///
+/// Input: the exchange hosts. Returns Google or Microsoft when any of them
+/// is theirs (Google first, as the app asks), `None` for anyone else.
+pub(crate) fn exchange_host(exchanges: &[String]) -> Option<ExchangeHost> {
+    let any_of = |mail_host: &MailHost| exchanges.iter().any(|host| is_mail_exchange_of(mail_host, host));
+    if any_of(&GOOGLE) {
+        Some(ExchangeHost::Google)
+    } else if any_of(&MICROSOFT) {
+        Some(ExchangeHost::Microsoft)
+    } else {
+        None
+    }
+}
+
 /// What an address tells before any network lookup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Shortcut {
