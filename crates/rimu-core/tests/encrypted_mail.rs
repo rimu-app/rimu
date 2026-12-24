@@ -664,6 +664,23 @@ fn decrypted_mail_loads_remote_content_only_when_asked_and_only_with_an_integrit
 }
 
 #[test]
+fn a_draft_shows_an_encrypted_original_without_its_remote_content() {
+    let mut f = Fixture::with_keys();
+    f.core.set_remote_sender("anna@petrova.example", true).unwrap();
+    let picture = "https://petrova.example/plan.png";
+    let html = format!("<p>Plan</p><img src=\"{picture}\" width=\"600\" height=\"400\">");
+    let plain = f.inbox(&with_headers(
+        VOUCHED,
+        format!("From: Anna <anna@petrova.example>\r\nContent-Type: text/html\r\n\r\n{html}\r\n").as_bytes(),
+    ));
+    assert!(f.core.render_quoted(&html, Some(plain)).unwrap().document.contains(picture));
+    for sample in [PGP_HTML, SMIME_HTML_GCM, SMIME_HTML] {
+        let doc = f.inbox(&with_headers(VOUCHED, sample));
+        assert!(!f.core.render_quoted(&html, Some(doc)).unwrap().document.contains(picture));
+    }
+}
+
+#[test]
 fn a_key_is_made_or_read_from_a_file_and_then_opens_mail() {
     let made = generate_pgp_key("Reader", READER).unwrap();
     assert_eq!(made.emails, [READER.to_string()]);

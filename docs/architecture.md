@@ -1442,7 +1442,8 @@ version quotes in its Markdown and is sent as it is.
   pair's HTML with the display sanitizer, so `cid:` becomes `rimu-cid:`
   and the app serves the images from the draft's inline attachments;
   remote content is blocked unless that message's sender has an "always"
-  rule and the message passes the sender check (see "Rendering"). The Outbox's documents always block remote
+  rule and the message passes the sender check (see "Rendering"), and always
+  for an original that was encrypted. The Outbox's documents always block remote
   content. Both say whether the original needs the
   light paper card in dark appearance.
 - The drafts list preview is the Markdown followed by the start of `text`.

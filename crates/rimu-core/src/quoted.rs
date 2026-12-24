@@ -18,6 +18,7 @@ use rimu_render::{
     RemoteContent, TrackerList,
 };
 
+use crate::encrypted_mail::RemoteLimit;
 use crate::error::Result;
 use crate::read::DarkModeBody;
 use crate::Core;
@@ -636,13 +637,18 @@ impl Core {
     /// unless the original message's sender is always allowed (see
     /// [`Core::set_remote_sender`]) and the original message passes the
     /// same check as when it is read (verified by the account's provider,
-    /// not in Junk; see [`crate::SenderTrust`]); an original message that is
-    /// gone counts as unknown. Returns the document and how to show it in
+    /// not in Junk; see [`crate::SenderTrust`]); an original that was
+    /// encrypted never loads any, and an original message that is gone
+    /// counts as unknown. Returns the document and how to show it in
     /// dark appearance.
     pub fn render_quoted(&self, html: &str, original: Option<DocId>) -> Result<QuotedDocument> {
         let always = match original {
             Some(doc_id) => match self.readable_message(doc_id) {
-                Ok(raw) => self.sender_rule(doc_id, &raw)?.always,
+                Ok(raw) => match self.remote_limit(doc_id)? {
+                    RemoteLimit::None => self.sender_rule(doc_id, &raw)?.always,
+                    // As in the reader: nothing of decrypted mail loads by a rule.
+                    RemoteLimit::OnRequest | RemoteLimit::Never => false,
+                },
                 Err(_) => false,
             },
             None => false,
