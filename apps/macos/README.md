@@ -663,8 +663,8 @@ The label column and the box grow with the text size.
 - Appearance: Mode (System, Light, Dark; applies at once and at launch,
   unless `RIMU_SNAPSHOT_APPEARANCE` forces one), then "Text size" (Small,
   Default, Large, Larger in the Mode control's look, Default at first; the
-  `appearance.textSize` preference; caption "Changes the size of text in
-  Rimu. Email bodies follow Settings › Reading."; VoiceOver reads it as
+  `appearance.textSize` preference; caption "Lists, menus and headers.
+  Email text has its own size in Reading."; VoiceOver reads it as
   "Text size" with the chosen size). It applies at once to every window
   (main, message windows, compose and Zen, Settings, onboarding, Activity):
   `TextScale` holds the size as `ActiveTheme` holds the colours, every
@@ -691,9 +691,9 @@ The label column and the box grow with the text size.
   is shown on the light paper card in a dark colour set; see Reading).
 - Reading (Figma "Settings · Reading, form with one control edge",
   `ReadingPane`, `ReadingSettings`), a form like General: "Email font:",
-  "Text size:" and "Layout:" with the checkbox "Simplify emails". "Email font" ("For emails that don't choose their own
+  "Email text size:" and "Layout:" with the checkbox "Simplify emails". "Email font" ("For emails that don't choose their own
   font": System, then New York and the Mac's installed font families in a
-  scrolling menu of eight rows), "Text size" (13 to 20, 15 by default) and
+  scrolling menu of eight rows), "Email text size" (13 to 20, 15 by default) and
   "Simplify emails" (off by default; "Show every email in your font and
   colors, without the sender's layout"). All three apply at once to the
   messages on screen. See [Reading font and simplified

@@ -30,7 +30,7 @@ final class SettingsTests: XCTestCase {
             ])
         XCTAssertEqual(
             SettingsPane.allCases.map(\.icon),
-            [.settings, .mail, .bolt, .book, .keyboard, .sun, .book, .bell, .shield, .globe])
+            [.settings, .mail, .bolt, .book, .keyboard, .sun, .reader, .bell, .shield, .globe])
         XCTAssertEqual(SettingsPane(snapshotName: "rules"), .rules)
         XCTAssertEqual(SettingsPane(snapshotName: "general"), .general)
         XCTAssertEqual(SettingsPane(snapshotName: "appearance"), .appearance)

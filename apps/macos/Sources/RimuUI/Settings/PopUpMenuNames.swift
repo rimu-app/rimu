@@ -11,7 +11,7 @@ extension GeneralMenu {
         case .signaturePosition: return SignatureText.positionRow
         case .signOutgoing: return OutgoingSigningText.row
         case .emailFont: return "Email font"
-        case .textSize: return "Text size"
+        case .textSize: return "Email text size"
         case .translateTo: return "Translate to"
         case .addReadLanguage: return "Add language"
         case .addAlwaysLanguage: return "Add language to always translate"

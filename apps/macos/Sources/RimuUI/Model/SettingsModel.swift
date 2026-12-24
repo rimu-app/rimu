@@ -51,7 +51,7 @@ public enum SettingsPane: CaseIterable, Hashable, Sendable {
         case .templates: return .book
         case .shortcuts: return .keyboard
         case .appearance: return .sun
-        case .reading: return .book
+        case .reading: return .reader
         case .notifications: return .bell
         case .remoteContent: return .shield
         case .translation: return .globe
@@ -84,7 +84,7 @@ public enum GeneralMenu: Hashable, Sendable {
     case signOutgoing(accountID: Int64)
     /// "Email font": System, New York and the installed families.
     case emailFont
-    /// "Text size": the sizes in points.
+    /// "Email text size": the sizes in points.
     case textSize
     /// "Translate to": the languages mail can be translated into.
     case translateTo

@@ -3,7 +3,7 @@ import SwiftUI
 /// The Reading pane (Figma "Settings · Reading, form with one control
 /// edge"): a form (`FormRow`), rows 8 apart. "Email font:" with a pop-up
 /// (System, New York, the installed families; eight rows then its menu
-/// scrolls) and its caption 4 under the pop-up, "Text size:" with a pop-up
+/// scrolls) and its caption 4 under the pop-up, "Email text size:" with a pop-up
 /// of the sizes, and "Layout:" with the checkbox "Simplify emails", its
 /// caption 4 under the title and starting where the title does. Every
 /// change applies at once.
@@ -28,7 +28,7 @@ struct ReadingPane: View {
                         FormCaption(text: "For emails that don't choose their own font")
                     }
                 }
-                FormRow(title: "Text size", style: .padded) {
+                FormRow(title: "Email text size", style: .padded) {
                     PopUpButton(
                         title: "\(reading.textSize)", dotIndex: nil, isOpen: isOpen(.textSize),
                         accessibilityName: GeneralMenu.textSize.accessibilityName

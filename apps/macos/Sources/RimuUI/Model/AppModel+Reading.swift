@@ -1,7 +1,7 @@
 import Foundation
 
 /// Settings › Reading: the rows of its two pop-up menus ("Email font",
-/// "Text size") and what choosing one of them stores.
+/// "Email text size") and what choosing one of them stores.
 extension AppModel {
     /// The "Email font" menu's rows: System, then New York and the installed
     /// families as read when the menu opened, a check on the current font.
@@ -17,7 +17,7 @@ extension AppModel {
         return [system] + families
     }
 
-    /// The "Text size" menu's rows: the sizes in points, a check on the current one.
+    /// The "Email text size" menu's rows: the sizes in points, a check on the current one.
     ///
     /// - Returns: The rows in order.
     func readingTextSizeMenuRows() -> [GeneralMenuRow] {
@@ -41,7 +41,7 @@ extension AppModel {
         }
     }
 
-    /// Choose a row of the "Text size" menu. An index outside the menu does nothing.
+    /// Choose a row of the "Email text size" menu. An index outside the menu does nothing.
     ///
     /// - Parameter index: The row.
     func chooseReadingTextSize(_ index: Int) {

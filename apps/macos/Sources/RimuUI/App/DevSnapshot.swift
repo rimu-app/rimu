@@ -26,7 +26,7 @@ import WebKit
 /// `translate-to`, `add-language` and `add-always-language` open the Translation pane's menus
 /// (with `RIMU_SNAPSHOT_SETTINGS=translation`).
 /// `RIMU_SNAPSHOT_READING_MENU=font` (or `size`) opens the Reading pane's
-/// "Email font" (or "Text size") menu (with `RIMU_SNAPSHOT_SETTINGS=reading`).
+/// "Email font" (or "Email text size") menu (with `RIMU_SNAPSHOT_SETTINGS=reading`).
 /// `RIMU_SNAPSHOT_SIMPLIFY=1` shows the open messages simplified after the
 /// keys, as their "Simplify" button does; `RIMU_SNAPSHOT_READING_STYLE=<family>:<size>`
 /// (`Georgia:18`, `System:13`) draws mail in that font and size, in memory only.

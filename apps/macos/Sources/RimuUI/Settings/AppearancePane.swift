@@ -38,7 +38,7 @@ struct AppearancePane: View {
                 TextSizePicker(selection: appearance.textSize) { size in
                     model.setTextSize(size)
                 }
-                Text("Changes the size of text in Rimu. Email bodies follow Settings › Reading.")
+                Text("Lists, menus and headers. Email text has its own size in Reading.")
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textTertiary)

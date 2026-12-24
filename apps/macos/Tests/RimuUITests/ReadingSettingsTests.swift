@@ -168,7 +168,7 @@ final class ReadingSettingsTests: XCTestCase {
         let appearance: Int = try XCTUnwrap(panes.firstIndex(of: .appearance))
         XCTAssertEqual(panes[appearance + 1], .reading)
         XCTAssertEqual(SettingsPane.reading.title, "Reading")
-        XCTAssertEqual(SettingsPane.reading.icon, .book)
+        XCTAssertEqual(SettingsPane.reading.icon, .reader)
         XCTAssertEqual(SettingsPane(snapshotName: "reading"), .reading)
         XCTAssertEqual(SettingsPane(snapshotName: "Reading"), .reading)
     }
