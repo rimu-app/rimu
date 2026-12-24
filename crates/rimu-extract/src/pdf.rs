@@ -68,12 +68,26 @@ static SLOT: ParserSlot = ParserSlot::new();
 /// [`Extraction::Busy`] at once while a parse whose caller already gave up
 /// is still running. The input size is capped by the caller
 /// (`Limits::max_input_bytes`).
-/// Inputs: the PDF bytes. Returns the raw text, [`Extraction::NoText`] when
-/// the file is encrypted, corrupt or unparseable, [`Extraction::TimedOut`]
-/// when this parse overran, or [`Extraction::Busy`] when the parser was
-/// still busy with an earlier file that overran.
+/// Inputs: the PDF bytes. Returns the raw text (empty for a file made of
+/// pictures), [`Extraction::Locked`] when the file needs a password,
+/// [`Extraction::NoText`] when it is corrupt or unparseable,
+/// [`Extraction::TimedOut`] when this parse overran, or [`Extraction::Busy`]
+/// when the parser was still busy with an earlier file that overran.
 pub fn extract_pdf(data: &[u8]) -> Extraction {
-    extract_with(data, &SLOT, TIMEOUT, |bytes: &[u8]| pdf_extract::extract_text_from_mem(bytes).ok())
+    let found = extract_with(data, &SLOT, TIMEOUT, |bytes: &[u8]| pdf_extract::extract_text_from_mem(bytes).ok());
+    // The parser opens an encrypted file that has an empty password.
+    if found == Extraction::NoText && is_encrypted(data) {
+        return Extraction::Locked;
+    }
+    found
+}
+
+/// Whether a PDF is encrypted.
+///
+/// Input: the PDF bytes. The trailer that names the encryption is never
+/// compressed or encrypted itself, so its key is looked for in the bytes.
+fn is_encrypted(data: &[u8]) -> bool {
+    data.windows(8).any(|bytes| bytes == b"/Encrypt")
 }
 
 /// Run one parse through a slot; the body of [`extract_pdf`], with the
@@ -188,6 +202,13 @@ mod tests {
         }
         assert_eq!(calls.load(Ordering::SeqCst), 3);
         assert!(!slot.running.load(Ordering::SeqCst));
+    }
+
+    /// A file the parser cannot read is locked when it is encrypted.
+    #[test]
+    fn an_unreadable_file_is_locked_only_when_encrypted() {
+        assert_eq!(extract_pdf(b"%PDF-1.4 broken"), Extraction::NoText);
+        assert_eq!(extract_pdf(b"%PDF-1.4 broken trailer <</Encrypt 5 0 R>>"), Extraction::Locked);
     }
 
     /// A panicking parser yields `None` and frees the slot.

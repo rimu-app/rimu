@@ -12,8 +12,8 @@ if is_supported(mime, Some(filename)) {
 `extract_text` returns `None` for unsupported, oversized (default 30 MiB),
 encrypted, corrupt or empty input. Output is whitespace-normalized and
 truncated to `max_output_chars` (default 200,000). `extract_attachment` takes the same
-arguments and returns an `Extraction`: `Text`, `NoText`, or for a PDF `TimedOut` (this file's
-parse overran: final) or `Busy` (the parser is still busy with an earlier file that overran: try
+arguments and returns an `Extraction`: `Text`, `NoText`, or for a PDF `Locked` (it needs a password:
+final), `TimedOut` (this file's parse overran: final) or `Busy` (the parser is still busy with an earlier file that overran: try
 again once `pdf_parser_busy()` is false).
 
 ## Supported formats
@@ -73,6 +73,18 @@ and `.DS_Store` are left out. Encrypted files and archives inside are named only
 read as code page 866 if that gives Cyrillic, else code page 437. PDFs inside an archive are named but never
 parsed: one archive can hold hundreds, each could hold the one PDF parser for 30 s, and the single
 [`Extraction`] of the attachment cannot say both "here is text" and "a PDF overran" or "try again".
+
+## Scans
+
+Text that is only in a picture is not recognized here (the Mac app does that), but which files are worth it
+is decided here (`scan.rs`, `picture.rs`):
+
+- `scan_kind(mime, filename)`: `Picture` (JPEG, PNG, GIF, WebP, TIFF, HEIC, BMP), `Pdf` or `None`.
+- `scan_size_fits(kind, bytes)`: pictures from 10 KiB, everything up to 30 MiB.
+- `scan_type(kind, data)`: the MIME type by content, `None` for damaged files and for pictures that are too
+  small for text or too large to open (by the pixel size in the header).
+- `has_little_text(text)`: whether a PDF's text is only a stamp or a page number.
+- `tidy_text(text, max_chars)`: recognized text, normalized like extracted text.
 
 ## Tests
 

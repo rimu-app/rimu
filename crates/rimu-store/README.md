@@ -22,6 +22,10 @@ files for everything else.
   mailboxes the server no longer has with their copies (not one with queued
   work or a placeholder copy in it); their messages also wait for
   `purge_orphans`.
+- `src/scans.rs` keeps the queue of attachments that may be scans and the
+  text recognized in them, once per file. `start_scan` commits before a file
+  is handed to the recognizer, so a file that ends the app is given up after
+  two attempts. The rows go with the message's attachment rows.
 - Writes go through one connection; reads use pooled read-only connections
   (WAL), so lists stay responsive while sync writes.
 - Migrations are numbered files in `migrations/`, applied by

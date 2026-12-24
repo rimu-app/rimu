@@ -37,6 +37,7 @@ mod remote_senders;
 mod rule_queue;
 mod rules;
 mod saved_searches;
+mod scans;
 mod schema;
 mod sender_logos;
 mod sender_repair;
@@ -78,6 +79,7 @@ pub use rules::{
     RuleTest,
 };
 pub use saved_searches::{SavedSearch, SavedSearchId, SavedSearchSort};
+pub use scans::{QueuedScan, ScanStart, WaitingScan, MAX_ATTEMPTS};
 pub use templates::{SaveTemplate, Template, TemplateFile, TemplateId, TEMPLATE_FILES_LIMIT};
 pub use sender_logos::{CachedLogo, LogoSource};
 pub use senders::SenderAddress;
