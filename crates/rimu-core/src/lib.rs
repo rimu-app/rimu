@@ -46,7 +46,7 @@ use rimu_search::{
     embed_step, parse_query_at, Fragment, HighlightScope, HighlightTerms, Highlighter, SearchIndex, SearchOptions,
 };
 pub use rimu_search::{DayClock, EmbedStep, SortOrder};
-use rimu_store::{AddressSuggestion, Arrival, Ingested, Location, MessageSummary, Store};
+use rimu_store::{AddressSuggestion, Arrival, Ingested, Location, MessageFile, MessageSummary, Store};
 
 pub use actions::DEFAULT_UNDO_WINDOW;
 pub use attachment_mention::{attachment_mention, own_markdown};
@@ -265,13 +265,17 @@ impl Core {
     /// Build the address book from stored mail when it is empty.
     ///
     /// Mail stored before the address book existed is parsed once; afterwards
-    /// ingest keeps it up to date. Returns an error if the store fails.
+    /// ingest keeps it up to date. A message whose file is missing or
+    /// damaged is left out. Returns an error if the store fails.
     fn build_address_book_if_missing(&self) -> Result<()> {
         if self.store.has_addresses()? {
             return Ok(());
         }
         for id in self.store.all_message_ids()? {
-            let raw = self.store.raw_message(id)?;
+            let raw = match self.store.message_file(id)? {
+                MessageFile::Read(raw) => raw,
+                MessageFile::Purged | MessageFile::Unreadable => continue,
+            };
             if let Some(parsed) = rimu_mime::parse_message(&raw, &rimu_mime::no_extract) {
                 self.store.record_message_addresses(self.store.message_account(id)?, &parsed)?;
             }
@@ -434,9 +438,11 @@ impl Core {
     /// not come back: before the commit the batch is checked against the
     /// store and what is gone is removed again (see
     /// [`Core::index_pending_with`]); one already gone when its turn comes
-    /// is skipped. Returns the number of messages taken in by this call,
-    /// deferred and skipped ones included; zero means nothing is left that
-    /// can be indexed now.
+    /// is skipped. So is one whose file is missing or damaged: it is logged,
+    /// left out of the queue, and indexed once sync has downloaded it again
+    /// (see [`Store::message_file`]). Returns the number of messages taken
+    /// in by this call, deferred and skipped ones included; zero means
+    /// nothing is left that can be indexed now.
     pub fn index_pending(&self, batch: usize) -> Result<usize> {
         let limits = Limits::default();
         let extract = |data: &[u8], mime: &str, name: Option<&str>| extract_attachment(data, mime, name, &limits);
@@ -503,7 +509,8 @@ impl Core {
                     }
                 };
                 let Some((raw, email)) = self.indexable(*id)? else {
-                    // Purged since the queue was read: nothing to index.
+                    // Purged since the queue was read, or its file is bad:
+                    // nothing to index, and it is not marked as indexed.
                     continue;
                 };
                 // A message that parsed at ingest parses again; skip it if the file changed underneath us.
@@ -536,17 +543,17 @@ impl Core {
     /// index.
     ///
     /// Input: the message id. Returns `None` when the message was purged
-    /// (its row, or its file after the row, is gone), or the first other
-    /// error.
+    /// (its row, or its file after the row, is gone) or its file is missing
+    /// or damaged, or the first other error.
     fn indexable(&self, id: DocId) -> Result<Option<(Vec<u8>, String)>> {
-        let read = || -> Result<(Vec<u8>, String)> {
-            // What of it is indexed is decided by `Core::listed`.
-            let raw = self.store.raw_message(id)?;
-            let account = self.store.account(self.store.message_account(id)?)?;
-            Ok((raw, account.email))
+        // What of it is indexed is decided by `Core::listed`.
+        let raw = match self.store.message_file(id)? {
+            MessageFile::Read(raw) => raw,
+            MessageFile::Purged | MessageFile::Unreadable => return Ok(None),
         };
-        match read() {
-            Ok(found) => Ok(Some(found)),
+        let email = || -> Result<String> { Ok(self.store.account(self.store.message_account(id)?)?.email) };
+        match email() {
+            Ok(email) => Ok(Some((raw, email))),
             Err(error) if self.vanished(&[id])?.is_empty() => Err(error),
             Err(_) => Ok(None),
         }

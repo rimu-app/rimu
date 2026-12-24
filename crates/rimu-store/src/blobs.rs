@@ -112,6 +112,23 @@ impl BlobStore {
         write_compressed(&path, hash, raw)
     }
 
+    /// Store a raw message over the file that is there, if any.
+    ///
+    /// Inputs: the hash of the bytes and the bytes. For a file that is
+    /// missing or damaged: the new one is written beside it and renamed into
+    /// place. Returns an I/O error when it cannot be written.
+    pub(crate) fn replace(&self, hash: &ContentHash, raw: &[u8]) -> Result<()> {
+        write_compressed(&self.path_of(hash), hash, raw)
+    }
+
+    /// Check that the message directory itself can be read.
+    ///
+    /// Returns its I/O error when it cannot: a message file that is not
+    /// found then says nothing about that message.
+    pub(crate) fn check_available(&self) -> Result<()> {
+        fs::read_dir(&self.root).map(drop).map_err(|e| StoreError::io(&self.root, e))
+    }
+
     /// Read a raw message.
     ///
     /// Input: its content hash. Returns the raw bytes (decompressed), or an

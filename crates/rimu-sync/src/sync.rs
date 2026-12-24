@@ -748,8 +748,10 @@ fn renamed_or_deleted(core: &Core, fence: &PassFence) -> Result<bool> {
 /// cursor is written last, only when every FETCH of the mailbox was answered
 /// with OK (see [`commands`]). A search or fetch the server refuses leaves
 /// the mailbox as far as it got, without its cursor, and the pass goes on
-/// with the next one. Returns an error on a lost connection, a time limit
-/// or a store failure.
+/// with the next one. A stored copy whose message file is missing or damaged
+/// is downloaded once more, which writes the file again and leaves the
+/// message as it is ([`rimu_store::Store::copies_to_download_again`]).
+/// Returns an error on a lost connection, a time limit or a store failure.
 #[allow(clippy::too_many_arguments)]
 async fn download_mailbox<S: ImapStream>(
     core: &Core,
@@ -819,7 +821,10 @@ async fn download_mailbox<S: ImapStream>(
         SyncCursor { uidvalidity: status.uid_validity, uidnext: status.uid_next, highestmodseq: status.highest_modseq };
     let stored_cursor =
         SyncCursor { uidvalidity: stored.uidvalidity, uidnext: stored.uidnext, highestmodseq: stored.highestmodseq };
-    if pending.is_empty() && is_unchanged(&stored_cursor, &cursor, status.exists, local.len()) {
+    // Stored copies whose message file is missing or damaged: fetched again.
+    let mut again = blocking(|| core.store().copies_to_download_again(mailbox))?;
+    again.retain(|uid| local.contains_key(uid) && !pending.contains(uid));
+    if pending.is_empty() && again.is_empty() && is_unchanged(&stored_cursor, &cursor, status.exists, local.len()) {
         return Ok(());
     }
     // Asked even of an empty mailbox: the search's OK is what shows the
@@ -860,8 +865,10 @@ async fn download_mailbox<S: ImapStream>(
         }
     }
 
+    again.retain(|uid| server.contains(uid));
     let mut missing: Vec<u32> =
         server.iter().copied().filter(|uid| !local.contains_key(uid) && !pending.contains(uid)).collect();
+    missing.extend(&again);
     missing.sort_unstable_by(|a, b| b.cmp(a));
     let account = stored.account;
     let sizes = message_sizes(session, &missing).await?;
@@ -878,6 +885,10 @@ async fn download_mailbox<S: ImapStream>(
             complete &= answer.complete(name, "Gmail ids");
             for fetch in &answer.fetches {
                 let (Some(uid), Some(gmail_id)) = (fetch.uid, fetch.gmail_msg_id().copied()) else { continue };
+                if again.contains(&uid) {
+                    // It is stored and linked; its bytes are what is missing.
+                    continue;
+                }
                 if let Some(doc_id) = blocking(|| core.store().find_by_gmail_id(account, gmail_id))? {
                     let location = Location { mailbox, uid, flags: flags_of(fetch), modseq: fetch.modseq };
                     if mailbox_write(core, &fence, name, || core.store().link_copy_as(&location, doc_id, arrival))?
@@ -908,6 +919,8 @@ async fn download_mailbox<S: ImapStream>(
             // next sync.
             let (Some(uid), Some(raw)) = (fetch.uid, fetch.body()) else { continue };
             let location = Location { mailbox, uid, flags: flags_of(fetch), modseq: fetch.modseq };
+            // Only the file of a message fetched again is new: not the mail.
+            let arrival = if again.contains(&uid) { Arrival::Existing } else { arrival };
             match blocking(|| core.store().fenced(&fence, || core.ingest_as(&location, raw, arrival))) {
                 Ok(Fenced::Done(ingested)) => {
                     report.downloaded += 1;
@@ -950,6 +963,7 @@ async fn download_mailbox<S: ImapStream>(
         // Mail the server did not hand over is asked for again next time.
         return Ok(());
     }
+    blocking(|| core.store().downloaded_again(mailbox, &again))?;
     mailbox_write(core, &fence, name, || core.store().set_sync_cursor(mailbox, cursor))?;
     Ok(())
 }

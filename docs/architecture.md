@@ -300,6 +300,21 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   transaction and makes sure it is still there inside it, before the row
   that refers to it commits, so a file deleted as unused in between (another
   account's purge of the same bytes) is written again.
+- A message file that is missing or damaged (it does not decompress, or
+  holds other bytes than its name says) is noted when the index queue or a
+  mail rule needs it (`Store::message_file`, `unreadable_files.rs`) and
+  logged. The message is then left out of `Store::unindexed`, so the rest of
+  the mail is indexed, and the next sync of a mailbox with a copy of it
+  downloads it again (see "Sync"). That writes the file again and nothing
+  else: same row, same conversation, no rules, no notification. No row is
+  deleted for it, since that would take the message out of the lists and
+  bring it back as new mail. Mail with no copy on the server only stays out
+  of the index, and so does a message whose file is unreadable again after
+  the download or that the server did not send. The notes are in memory: a
+  restart tries each such message once more. Trouble that is not one file's
+  (the database, a full disk, too many open files, the `messages` directory
+  itself) is an error as before. A message indexed before its file was
+  damaged is not noticed until something queues it again.
 - Removing an account deletes its copies, its messages and the account row
   (with everything that cascades from it) in one transaction, then the files
   no one else uses. Before that the bridge (`Rimu::remove_account`,
@@ -552,8 +567,11 @@ books and hands out work; the app moves messages into the system's index.
   keeps the messages that came whole before the NO (Gmail and Exchange
   answer NO when one message cannot be read) but not the cursor; either
   way the pass goes on with the next mailbox and the rest is asked for
-  again next time. A later pass that finds another
-  UIDVALIDITY resets the mailbox (its copies and their queued actions go)
+  again next time. A stored copy whose message file is missing or damaged
+  is fetched again even in a mailbox that did not change, and on Gmail its
+  body is downloaded, not linked (`Store::copies_to_download_again`); a
+  pass that got no body for it does not lead to another try. A later pass
+  that finds another UIDVALIDITY resets the mailbox (its copies and their queued actions go)
   whether or not its download had finished, and an interrupted download
   goes on without fetching again what it stored. Copies an earlier version
   left without a UIDVALIDITY (an unfinished first download) are dropped the
@@ -895,7 +913,8 @@ in the Inbox also sets `rules_state` to pending, so a crash before the rules
 ran only delays them. After every sync of the Inbox (the full pass and the
 IDLE watch alike, also when nothing was downloaded) `Core::run_pending_rules`
 handles what is pending, message by message, and each stops being pending
-once handled. Mail the first sync found, mail from before rules existed and
+once handled. A message a rule must read and whose file is missing or
+damaged is passed over and stays pending until it was downloaded again. Mail the first sync found, mail from before rules existed and
 mail the user moves back into the Inbox are never pending.
 
 On Gmail a new message can be downloaded from All Mail a moment before a

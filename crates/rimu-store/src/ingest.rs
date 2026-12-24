@@ -23,7 +23,9 @@ impl Store {
     /// copy, after making sure the file is still there. When that
     /// transaction fails (say the mailbox was removed with its account
     /// meanwhile) the file goes again unless something else uses it. If the same bytes are already stored for the account (the
-    /// message sits in another mailbox too), only the copy is recorded.
+    /// message sits in another mailbox too), only the copy is recorded; that
+    /// also puts back a message file that was missing or damaged (see
+    /// `unreadable_files`).
     /// Returns the message id, its thread and whether the message is new.
     /// A message filed locally after sending (see `outgoing_threads`) is
     /// taken over by its server copy: by the same bytes, or by the same
@@ -71,7 +73,7 @@ impl Store {
         parsed: &ParsedMessage,
         arrival: Arrival,
     ) -> Result<Ingested> {
-        let hash = self.blobs.put(raw)?;
+        let hash = self.store_message_file(raw)?;
         let mut replaced: Option<Vec<u8>> = None;
         let ingested = self.write(|tx| {
             // Deleted as unused since it was written? Then it is written again.

@@ -10,6 +10,7 @@ use crate::error::{Result, StoreError};
 use crate::fence::Removals;
 use crate::mailbox_admin::MailboxAdmin;
 use crate::schema;
+use crate::unreadable_files::UnreadableFiles;
 
 /// File name of the SQLite database inside the store directory.
 const DB_NAME: &str = "rimu.db";
@@ -51,6 +52,9 @@ pub struct Store {
     /// Folder changes the user is making on a server, per account, for the
     /// listing guard of sync passes (see `mailbox_admin.rs`).
     pub(crate) mailbox_admin: Mutex<MailboxAdmin>,
+    /// Message files found missing or damaged since the store was opened
+    /// (see `unreadable_files.rs`).
+    pub(crate) unreadable: Mutex<UnreadableFiles>,
 }
 
 impl Store {
@@ -83,6 +87,7 @@ impl Store {
             template_files,
             removals: Mutex::new(Removals::default()),
             mailbox_admin: Mutex::new(MailboxAdmin::default()),
+            unreadable: Mutex::new(UnreadableFiles::default()),
         })
     }
 

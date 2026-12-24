@@ -19,7 +19,9 @@ use std::collections::{HashMap, HashSet};
 
 use rimu_mime::{no_extract, parse_message};
 use rimu_model::{Address, DocId};
-use rimu_store::{AccountId, InboxMessage, MatchMode, Rule, RuleCondition, RuleDraft, RuleError, RuleField, RuleId};
+use rimu_store::{
+    AccountId, InboxMessage, MatchMode, MessageFile, Rule, RuleCondition, RuleDraft, RuleError, RuleField, RuleId,
+};
 
 pub use report::{ActionActivity, RuleActivity, RuleSkip, RulesReport};
 
@@ -78,21 +80,24 @@ impl<'a> LazyFacts<'a> {
     /// Inputs: the mode and the conditions. The rows are asked first; the
     /// raw message is read and parsed (once per message) only when they do
     /// not settle it. Stored bytes that do not parse leave the recipients
-    /// and the body empty. Returns the answer, or an error when the raw
-    /// file cannot be read.
-    fn meets(&mut self, mode: MatchMode, conditions: &[RuleCondition]) -> Result<bool> {
+    /// and the body empty. Returns the answer, or `None` when it takes the
+    /// raw message and its file is missing or damaged (or was purged).
+    fn meets(&mut self, mode: MatchMode, conditions: &[RuleCondition]) -> Result<Option<bool>> {
         if !self.parsed {
             if let Some(verdict) = verdict_from_rows(mode, conditions, &self.facts) {
-                return Ok(verdict);
+                return Ok(Some(verdict));
             }
-            let raw = self.core.store().raw_message(self.doc_id)?;
+            let raw = match self.core.store().message_file(self.doc_id)? {
+                MessageFile::Read(raw) => raw,
+                MessageFile::Purged | MessageFile::Unreadable => return Ok(None),
+            };
             if let Some(message) = parse_message(&raw, &no_extract) {
                 self.facts.recipients = message.to.into_iter().chain(message.cc).collect();
                 self.facts.body = message.body_text;
             }
             self.parsed = true;
         }
-        Ok(matches(mode, conditions, &self.facts))
+        Ok(Some(matches(mode, conditions, &self.facts)))
     }
 }
 
@@ -153,7 +158,8 @@ impl Core {
     /// A conversation counts when at least one of its messages in the Inbox
     /// matches. Conditions on the recipients or the body read each message's
     /// raw file unless its other conditions already decide, which takes
-    /// time in a large Inbox; call this off the main thread. Returns the
+    /// time in a large Inbox; call this off the main thread. A message whose
+    /// file they need and which cannot be read is not counted. Returns the
     /// count, or [`RuleError::Invalid`] when the conditions are incomplete.
     pub fn count_matching_in_inbox(&self, draft: &RuleDraft) -> std::result::Result<usize, RuleError> {
         draft.check_conditions()?;
@@ -166,7 +172,7 @@ impl Core {
             }
             let mut facts = LazyFacts::from_row(self, message, &names);
             let hit = facts.meets(draft.mode, &draft.conditions).map_err(store_error)?;
-            if hit {
+            if hit == Some(true) {
                 threads.insert(message.thread);
             }
         }
@@ -227,8 +233,10 @@ impl Core {
     /// Try rules on messages and carry out the ones that match.
     ///
     /// Inputs: the account, its rules to run in order, the Inbox messages
-    /// to try them on and whether those were waiting for the rules. Returns
-    /// what was done.
+    /// to try them on and whether those were waiting for the rules. A
+    /// message a rule must read and whose file is missing or damaged is
+    /// passed over, and goes on waiting: the rules run on it once it was
+    /// downloaded again. Returns what was done.
     fn run_rules(
         &self,
         account: AccountId,
@@ -247,14 +255,19 @@ impl Core {
         let conditions: Vec<&[RuleCondition]> = rules.iter().map(|rule| rule.conditions.as_slice()).collect();
         let names = self.attachment_names_for(account, &conditions).map_err(crate::CoreError::Store)?;
         let now = unix_now();
-        for message in messages {
-            tally.checked();
+        'messages: for message in messages {
             let mut facts = LazyFacts::from_row(self, message, &names);
-            let mut matched: Vec<(usize, &[Step])> = Vec::new();
+            let mut hits: Vec<usize> = Vec::new();
             for (at, rule) in rules.iter().enumerate() {
-                if !facts.meets(rule.mode, &rule.conditions)? {
-                    continue;
+                match facts.meets(rule.mode, &rule.conditions)? {
+                    Some(true) => hits.push(at),
+                    Some(false) => {}
+                    None => continue 'messages,
                 }
+            }
+            tally.checked();
+            let mut matched: Vec<(usize, &[Step])> = Vec::new();
+            for at in hits {
                 tally.matched(at);
                 if let Some(steps) = &resolved[at] {
                     matched.push((at, steps.as_slice()));

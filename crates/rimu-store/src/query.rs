@@ -403,9 +403,22 @@ impl Store {
 
     /// Messages waiting for keyword indexing, oldest id first.
     ///
-    /// Input: the maximum number of ids. Returns the ids.
+    /// Input: the maximum number of ids. A message whose file was found
+    /// missing or damaged is left out while it is (see `unreadable_files`).
+    /// Returns the ids.
     pub fn unindexed(&self, limit: usize) -> Result<Vec<DocId>> {
-        self.queue("SELECT id FROM message WHERE indexed = 0 ORDER BY id LIMIT ?1", limit)
+        self.read(|conn| {
+            let mut stmt = conn.prepare_cached("SELECT id, content_hash FROM message WHERE indexed = 0 ORDER BY id")?;
+            let mut rows = stmt.query([])?;
+            let mut ids = Vec::new();
+            while ids.len() < limit {
+                let Some(row) = rows.next()? else { break };
+                if !self.is_file_unreadable(row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?) {
+                    ids.push(row.get::<_, i64>(0)? as DocId);
+                }
+            }
+            Ok(ids)
+        })
     }
 
     /// Messages waiting for embedding, newest date first.

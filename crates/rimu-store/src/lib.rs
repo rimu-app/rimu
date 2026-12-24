@@ -44,6 +44,7 @@ mod templates;
 mod threading;
 mod tracker_list;
 mod types;
+mod unreadable_files;
 mod unsubscribe_requests;
 
 pub use actions::{Action, ActionId, ActionKind, ActionTarget, ToSend};
@@ -80,3 +81,4 @@ pub use types::{
     Account, AccountId, AuthKind, CopyIdentity, Flags, Ingested, Location, MailKind, Mailbox, MailboxId, MailboxRole,
     MessageSummary, SignatureOptions, SignaturePlacement, SyncCursor, ThreadId,
 };
+pub use unreadable_files::MessageFile;
