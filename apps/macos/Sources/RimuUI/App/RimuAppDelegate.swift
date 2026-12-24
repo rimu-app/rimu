@@ -27,34 +27,21 @@ public final class RimuAppDelegate: NSObject, NSApplicationDelegate {
     }
     /// Files opened before the core was open (a file launched the app).
     @MainActor private static var pendingMessageFiles: [URL] = []
-    /// Whether a quit is already waiting for `prepareForQuit`.
-    @MainActor private var isQuitting: Bool = false
-    /// Whether `prepareForQuit` has finished, so the next quit goes through.
-    @MainActor private var isReadyToQuit: Bool = false
+    /// Holds or repeats a quit while `prepareForQuit` runs.
+    @MainActor private lazy var quit: QuitCoordinator = QuitCoordinator()
 
     /// Delay quitting until open drafts are saved (bounded by `quitTimeout`
     /// inside `prepareForQuit`) and waiting mail is sent, so nothing is lost
-    /// or left unsent.
+    /// or left unsent, without stopping a logout, restart or shutdown
+    /// (`QuitCoordinator`).
     ///
     /// - Parameter sender: The application.
-    /// - Returns: `.terminateLater` while saving, else `.terminateNow`.
+    /// - Returns: `.terminateNow` once all is saved; until then
+    ///   `.terminateLater` when the Mac asks and `.terminateCancel` otherwise.
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let prepare = Self.prepareForQuit, !isReadyToQuit else {
-            return .terminateNow
-        }
-        // Cancel this quit, finish the saves on the normal run loop, then quit
-        // again. `.terminateLater` is not usable here: while AppKit waits for
-        // the reply it runs the run loop in a mode in which main-actor tasks
-        // are not serviced, so the saves would never run and quit would hang.
-        if !isQuitting {
-            isQuitting = true
-            Task { @MainActor in
-                await prepare()
-                self.isReadyToQuit = true
-                NSApp.terminate(nil)
-            }
-        }
-        return .terminateCancel
+        quit.answer(
+            QuitRequest(event: NSAppleEventManager.shared().currentAppleEvent), isModal: sender.modalWindow != nil,
+            prepare: Self.prepareForQuit)
     }
 
     /// Become a regular app and come to the front, and start keeping
