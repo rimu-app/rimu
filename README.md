@@ -84,6 +84,11 @@ cargo build --release -p rimu-cli
 ./target/release/rimu account add you@gmail.com --host imap.gmail.com
 ```
 
+IMAP uses TLS from the first byte, on port 993 unless `--port` says another;
+`--port 143` uses STARTTLS, and `--starttls` asks for it on any other port. A
+server that offers neither is refused: nothing is ever sent without
+encryption.
+
 The command asks for the password (for Gmail, an app password) without
 echoing it and saves it in the system keychain; Rimu never writes it to its
 own files. An Outlook.com or Microsoft 365 account signs in on Microsoft's

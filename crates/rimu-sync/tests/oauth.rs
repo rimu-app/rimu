@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rimu_sync::{
-    login_with, sign_in, with_credential, Credential, CredentialSource, OAuthClient, OAuthCredentials, OAuthProvider,
-    SyncError,
+    login_with, sign_in, with_credential, Credential, CredentialSource, ImapConnection, OAuthClient, OAuthCredentials,
+    OAuthProvider, SyncError,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -194,12 +194,12 @@ async fn imap_login_with_a_token_uses_xoauth2() {
     let addr = fake_imap::start(state, "unused").await;
     let good = Credential::OAuthToken("good-token".into());
     let stream = TcpStream::connect(addr).await.unwrap();
-    let mut session = login_with(stream, "me@example.com", &good).await.unwrap();
+    let mut session = login_with(ImapConnection::new(stream), "me@example.com", &good).await.unwrap();
     session.logout().await.unwrap();
 
     let bad = Credential::OAuthToken("expired-token".into());
     let stream = TcpStream::connect(addr).await.unwrap();
-    let err = login_with(stream, "me@example.com", &bad).await.err().unwrap();
+    let err = login_with(ImapConnection::new(stream), "me@example.com", &bad).await.err().unwrap();
     assert!(matches!(err, SyncError::Login(_)), "{err:?}");
 }
 
@@ -212,7 +212,7 @@ async fn log_in(
     with_credential(source, |credential| async move {
         attempts.fetch_add(1, Ordering::SeqCst);
         let stream = TcpStream::connect(addr).await?;
-        let mut session = login_with(stream, "me@example.com", &credential).await?;
+        let mut session = login_with(ImapConnection::new(stream), "me@example.com", &credential).await?;
         let _ = session.logout().await;
         Ok(())
     })
@@ -273,7 +273,7 @@ async fn a_connection_lost_while_logging_in_is_not_a_refused_login() {
     });
     for credential in [Credential::Password("p".into()), Credential::OAuthToken("good-token".into())] {
         let stream = TcpStream::connect(addr).await.unwrap();
-        let err = login_with(stream, "me@example.com", &credential).await.err().unwrap();
+        let err = login_with(ImapConnection::new(stream), "me@example.com", &credential).await.err().unwrap();
         assert!(!matches!(err, SyncError::Login(_)), "{err:?}");
     }
 }

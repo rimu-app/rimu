@@ -1,5 +1,7 @@
 //! Setting up an account: guessing its servers and checking a login.
 
+use rimu_store::ImapSecurity;
+
 use crate::connect::{connect_tls, login_with, ImapServer};
 use crate::credential::Credential;
 use crate::error::Result;
@@ -8,7 +10,7 @@ use crate::smtp::{connect_smtp_with, SmtpServer};
 /// The servers of a mail account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerSettings {
-    /// IMAP server (implicit TLS).
+    /// IMAP server.
     pub imap: ImapServer,
     /// SMTP submission server.
     pub smtp: SmtpServer,
@@ -32,7 +34,7 @@ const STARTTLS_SMTP_HOSTS: &[&str] = &["smtp.mail.me.com", "smtp-mail.outlook.co
 ///
 /// Input: the address. Known providers get their published hosts; any other
 /// domain gets the conventional `imap.<domain>` and `smtp.<domain>`. IMAP is
-/// always port 993; SMTP is 465, or 587 where the provider only offers
+/// always port 993 with TLS from the first byte; SMTP is 465, or 587 where the provider only offers
 /// STARTTLS. Returns the guess for the user to confirm or edit.
 pub fn guess_servers(email: &str) -> ServerSettings {
     let domain = email.rsplit_once('@').map_or("", |(_, domain)| domain).trim().to_lowercase();
@@ -43,7 +45,7 @@ pub fn guess_servers(email: &str) -> ServerSettings {
     };
     let smtp_port = if STARTTLS_SMTP_HOSTS.contains(&smtp_host.as_str()) { 587 } else { 465 };
     ServerSettings {
-        imap: ImapServer { host: imap_host, port: 993 },
+        imap: ImapServer { host: imap_host, port: 993, security: ImapSecurity::Tls },
         smtp: SmtpServer { host: smtp_host, port: smtp_port },
     }
 }
@@ -54,7 +56,7 @@ pub fn guess_servers(email: &str) -> ServerSettings {
 /// accounts on their own domain, so the address's domain is not consulted.
 pub fn google_servers() -> ServerSettings {
     ServerSettings {
-        imap: ImapServer { host: "imap.gmail.com".to_string(), port: 993 },
+        imap: ImapServer { host: "imap.gmail.com".to_string(), port: 993, security: ImapSecurity::Tls },
         smtp: SmtpServer { host: "smtp.gmail.com".to_string(), port: 465 },
     }
 }
@@ -77,8 +79,8 @@ pub fn microsoft_servers() -> ServerSettings {
 /// failure: [`crate::SyncError::Login`] for refused credentials, a network or
 /// TLS error otherwise.
 pub async fn check_login(settings: &ServerSettings, username: &str, credential: &Credential) -> Result<()> {
-    let stream = connect_tls(&settings.imap).await?;
-    let mut session = login_with(stream, username, credential).await?;
+    let connection = connect_tls(&settings.imap).await?;
+    let mut session = login_with(connection, username, credential).await?;
     // A failed LOGOUT does not matter: the login itself succeeded.
     let _ = session.logout().await;
     let client = connect_smtp_with(&settings.smtp, username, credential).await?;

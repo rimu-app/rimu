@@ -9,7 +9,7 @@ use rimu_core::Core;
 use rimu_store::{Account, AccountId, PassFence};
 
 use crate::actions::{flush_fenced, FlushReport};
-use crate::connect::{connect_tls, login_with, ImapServer, ImapStream};
+use crate::connect::{connect_tls, login_with, ImapConnection, ImapServer, ImapStream};
 use crate::credential::{with_credential, Credential, CredentialSource};
 use crate::drafts::remove_deleted_drafts;
 use crate::error::{Result, SyncError};
@@ -137,8 +137,10 @@ async fn send_reporting(
 /// Open a TLS connection to an IMAP server: how rounds and delivery passes
 /// reach the server outside tests.
 ///
-/// Input: the server address. Returns the stream, as [`connect_tls`].
-async fn connect_imap(server: ImapServer) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>> {
+/// Input: the server. Returns the connection, as [`connect_tls`].
+async fn connect_imap(
+    server: ImapServer,
+) -> Result<ImapConnection<tokio_rustls::client::TlsStream<tokio::net::TcpStream>>> {
     connect_tls(&server).await
 }
 
@@ -163,8 +165,8 @@ pub async fn deliver_account(
 
 /// [`deliver_account`] with the way to reach the IMAP server passed in.
 ///
-/// Inputs: as [`deliver_account`], plus the function that opens a stream to
-/// the IMAP server (tests use plain TCP). Returns what was done.
+/// Inputs: as [`deliver_account`], plus the function that opens a connection
+/// to the IMAP server (tests use plain TCP). Returns what was done.
 async fn deliver_over<S, C, F>(
     core: &Core,
     account: &Account,
@@ -174,7 +176,7 @@ async fn deliver_over<S, C, F>(
 where
     S: ImapStream,
     C: Fn(ImapServer) -> F,
-    F: Future<Output = Result<S>>,
+    F: Future<Output = Result<ImapConnection<S>>>,
 {
     let (sent, send_error) = send_reporting(core, account, credentials).await?;
     let due = tokio::task::block_in_place(|| core.store().due_actions(account.id, unix_now()))?;
@@ -192,7 +194,7 @@ where
 /// One attempt at applying an account's due actions with a given credential.
 ///
 /// Inputs: the core, the account, the credential and the function that
-/// opens a stream to the IMAP server. The account is checked to be the one
+/// opens a connection to the IMAP server. The account is checked to be the one
 /// the caller read (same id and address) before anything is sent for it
 /// ([`account_fence`]). Returns what the flush did, or an error when no
 /// IMAP server is configured, the connection fails or the account was removed.
@@ -205,12 +207,11 @@ async fn flush_once<S, C, F>(
 where
     S: ImapStream,
     C: Fn(ImapServer) -> F,
-    F: Future<Output = Result<S>>,
+    F: Future<Output = Result<ImapConnection<S>>>,
 {
     let fence = account_fence(core, account)?;
-    let (host, port) = account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
-    let stream = connect(ImapServer { host, port }).await?;
-    let mut session = login_with(stream, account.login_name(), credential).await?;
+    let connection = connect(ImapServer::of(account)?).await?;
+    let mut session = login_with(connection, account.login_name(), credential).await?;
     let flushed = flush_fenced(core, &fence, &mut session, unix_now()).await?;
     // Drafts are read by account id: not once the id may be another account's.
     // A failure here loses nothing either: the next round removes them.
@@ -265,7 +266,7 @@ pub async fn run_account_with(
 
 /// [`run_account_with`] with the way to reach the IMAP server passed in.
 ///
-/// Inputs: as [`run_account_with`], plus the function that opens a stream
+/// Inputs: as [`run_account_with`], plus the function that opens a connection
 /// to the IMAP server (tests use plain TCP). Returns the combined report.
 async fn run_over<S, C, F>(
     core: &Core,
@@ -277,7 +278,7 @@ async fn run_over<S, C, F>(
 where
     S: ImapStream,
     C: Fn(ImapServer) -> F,
-    F: Future<Output = Result<S>>,
+    F: Future<Output = Result<ImapConnection<S>>>,
 {
     let (sent, send_error) = send_reporting(core, account, credentials).await?;
     let sync = with_credential(credentials, |credential| async move {
@@ -290,7 +291,7 @@ where
 /// One attempt at syncing an account with a given credential.
 ///
 /// Inputs: the core, the account, the credential, the progress callback and
-/// the function that opens a stream to the IMAP server. The pass is fenced
+/// the function that opens a connection to the IMAP server. The pass is fenced
 /// on the account the caller read ([`account_fence`]). Returns what the
 /// sync did, or an error when no IMAP server is configured, the connection
 /// fails or the account was removed.
@@ -304,12 +305,11 @@ async fn sync_once<S, C, F>(
 where
     S: ImapStream,
     C: Fn(ImapServer) -> F,
-    F: Future<Output = Result<S>>,
+    F: Future<Output = Result<ImapConnection<S>>>,
 {
     let fence = account_fence(core, account)?;
-    let (host, port) = account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
-    let stream = connect(ImapServer { host, port }).await?;
-    let mut session = login_with(stream, account.login_name(), credential).await?;
+    let connection = connect(ImapServer::of(account)?).await?;
+    let mut session = login_with(connection, account.login_name(), credential).await?;
     let report = sync_fenced(core, &fence, &mut session, on_progress).await?;
     // A failed LOGOUT loses nothing: the sync is already stored.
     let _ = session.logout().await;
@@ -321,6 +321,11 @@ where
 #[path = "../tests/fake_imap/mod.rs"]
 mod fake_imap;
 
+/// Its TLS side: a front that asks for STARTTLS first.
+#[cfg(test)]
+#[path = "../tests/fake_tls/mod.rs"]
+mod fake_tls;
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -328,10 +333,12 @@ mod tests {
 
     use rimu_core::Draft;
     use rimu_model::Address;
-    use rimu_store::{Flags, OutboxState};
+    use rimu_store::{Flags, ImapSecurity, OutboxState};
 
     use super::fake_imap::{self, FakeMailbox, FakeMessage, Mailboxes};
     use super::*;
+    use crate::connect::connect_trusting;
+    use crate::error::ConnectProblem;
 
     /// Password the fake IMAP server accepts.
     const PASSWORD: &str = "test-password";
@@ -347,9 +354,9 @@ mod tests {
 
     /// Open a plain TCP connection: the fake server speaks no TLS.
     ///
-    /// Input: the server address. Returns the stream.
-    async fn connect_plain(server: ImapServer) -> Result<tokio::net::TcpStream> {
-        Ok(tokio::net::TcpStream::connect((server.host.as_str(), server.port)).await?)
+    /// Input: the server address. Returns the connection.
+    async fn connect_plain(server: ImapServer) -> Result<ImapConnection<tokio::net::TcpStream>> {
+        Ok(ImapConnection::new(tokio::net::TcpStream::connect((server.host.as_str(), server.port)).await?))
     }
 
     /// A local port nothing listens on, so SMTP connections to it are refused.
@@ -486,5 +493,42 @@ mod tests {
         assert!(state.lock().unwrap()["Drafts"].messages.is_empty(), "gone from the server");
         assert!(core.store().draft_tombstones(id).unwrap().is_empty());
         assert_eq!(core.store().mailbox_counts(drafts_box).unwrap().0, 0, "and its copy here is forgotten");
+    }
+
+    /// A whole round over STARTTLS: only the request for TLS goes in clear,
+    /// and queued changes, mail and login go through the encrypted session.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_round_over_starttls_says_nothing_else_in_clear() {
+        let mut inbox = FakeMailbox { uidvalidity: 1, ..Default::default() };
+        inbox.messages.insert(1, message("1@x", "First"));
+        let state: Mailboxes = Arc::new(Mutex::new(BTreeMap::from([("INBOX".to_string(), inbox)])));
+        let imap = fake_imap::start(state.clone(), PASSWORD).await;
+        let front = fake_tls::start(imap, fake_tls::Manner::Offers).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path()).unwrap();
+        let id = core.store().add_account("me@example.com", "Me").unwrap();
+        core.store().set_secured_imap_server(id, "localhost", front.port, ImapSecurity::StartTls).unwrap();
+        let account = core.store().account(id).unwrap();
+        let password = Credential::Password(PASSWORD.into());
+        let connect = |server: ImapServer| async move { connect_trusting(&server, fake_tls::connector()).await };
+
+        let report = run_over(&core, &account, &password, &|_| {}, &connect).await.unwrap();
+        assert_eq!(report.sync.new_messages, 1);
+        let inbox = core.store().mailboxes(id).unwrap()[0].id;
+        let first = core.store().list_mailbox(inbox, 0, 10).unwrap()[0].doc_id;
+        core.store().enqueue_set_flags(inbox, first, Flags::SEEN, Flags::default(), 0, 0).unwrap();
+        let delivered = deliver_over(&core, &account, &password, &connect).await.unwrap();
+        assert_eq!(delivered.actions.applied, 1);
+        assert!(state.lock().unwrap()["INBOX"].messages[&1].flags.contains("\\Seen"));
+
+        let clear = front.clear_lines.lock().unwrap().clone();
+        assert_eq!(clear, ["T1 CAPABILITY", "T2 STARTTLS", "T1 CAPABILITY", "T2 STARTTLS"]);
+
+        // Without STARTTLS nothing is synced, whatever certificate would be trusted.
+        let front = fake_tls::start(imap, fake_tls::Manner::DoesNotOffer).await;
+        core.store().set_secured_imap_server(id, "localhost", front.port, ImapSecurity::StartTls).unwrap();
+        let account = core.store().account(id).unwrap();
+        let refused = run_over(&core, &account, &password, &|_| {}, &connect).await.unwrap_err();
+        assert!(matches!(refused, SyncError::Connect { problem: ConnectProblem::NotSecure, .. }), "{refused:?}");
     }
 }

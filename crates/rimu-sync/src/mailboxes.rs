@@ -61,9 +61,8 @@ pub(crate) async fn open_session(
     account: &Account,
     credential: &Credential,
 ) -> Result<Session<TlsStream<tokio::net::TcpStream>>> {
-    let (host, port) = account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
-    let stream = connect_tls(&ImapServer { host, port }).await?;
-    login_with(stream, account.login_name(), credential).await
+    let connection = connect_tls(&ImapServer::of(account)?).await?;
+    login_with(connection, account.login_name(), credential).await
 }
 
 /// What a server's NO to a folder command means for the user.

@@ -61,6 +61,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0053_plain_names.sql"),
     include_str!("../migrations/0054_action_refused.sql"),
     include_str!("../migrations/0055_invite_version.sql"),
+    include_str!("../migrations/0059_imap_security.sql"),
 ];
 
 /// Bring the database up to the newest schema version.
@@ -798,5 +799,31 @@ mod tests {
             })
             .unwrap();
         assert_eq!((filename.as_str(), reduce), ("a.png", false));
+    }
+
+    /// Every account stored before the column that says how its IMAP server
+    /// is encrypted keeps TLS from the first byte, whatever its port.
+    #[test]
+    fn accounts_saved_before_starttls_keep_tls() {
+        let dir = tempfile::tempdir().unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("ADD COLUMN imap_security")).unwrap();
+        {
+            let mut conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+            for script in &MIGRATIONS[..version] {
+                conn.execute_batch(script).unwrap();
+            }
+            conn.pragma_update(None, "user_version", version as u32).unwrap();
+            conn.execute_batch(
+                "INSERT INTO account (id, email, imap_host, imap_port) VALUES
+                     (1, 'a@example.com', 'imap.example.com', 993), (2, 'b@example.com', 'imap.example.com', 143),
+                     (3, 'c@example.com', NULL, NULL);",
+            )
+            .unwrap();
+            assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        }
+        let store = crate::Store::open(dir.path()).unwrap();
+        for account in store.accounts().unwrap() {
+            assert_eq!(account.imap_security, crate::ImapSecurity::Tls, "{}", account.email);
+        }
     }
 }

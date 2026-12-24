@@ -90,17 +90,15 @@ pub async fn push_inbox(
             // Taken first, so a removed account whose id was given out again
             // is not watched under the new one.
             let fence = account_fence(&core, &account)?;
-            let (host, port) =
-                account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
-            let server = ImapServer { host, port };
+            let server = ImapServer::of(&account)?;
             // A fresh credential for every connection: OAuth tokens expire.
             // One the server refuses is replaced and the login tried once more.
             let session = with_credential(credentials.as_ref(), |credential| {
                 let server = &server;
                 let account = &account;
                 async move {
-                    let stream = connect_tls(server).await?;
-                    login_with(stream, account.login_name(), &credential).await
+                    let connection = connect_tls(server).await?;
+                    login_with(connection, account.login_name(), &credential).await
                 }
             })
             .await?;

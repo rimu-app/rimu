@@ -4,6 +4,7 @@ use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 use crate::db::Store;
 use crate::error::{Result, StoreError};
+use crate::imap_security::ImapSecurity;
 use crate::ingest::delete_orphans;
 use crate::types::{
     Account, AccountId, AuthKind, Mailbox, MailboxId, MailboxRole, SignatureOptions, SignaturePlacement, SyncCursor,
@@ -11,7 +12,7 @@ use crate::types::{
 
 /// Columns selected for an [`Account`], in the order [`account_from_row`] reads them.
 const ACCOUNT_COLUMNS: &str = "id, email, display_name, imap_host, imap_port, smtp_host, smtp_port, signature, auth, \
-     username, signature_on_new, signature_on_replies, signature_on_forwards, signature_at_end, label";
+     username, signature_on_new, signature_on_replies, signature_on_forwards, signature_at_end, label, imap_security";
 
 /// Columns selected for a [`Mailbox`], in the order [`mailbox_from_row`] reads them.
 pub(crate) const MAILBOX_COLUMNS: &str = "id, account_id, name, role, uidvalidity, uidnext, highestmodseq, delimiter";
@@ -74,15 +75,31 @@ impl Store {
         })
     }
 
-    /// Set the IMAP server of an account.
+    /// Set the IMAP server of an account, encrypted as its port says.
     ///
-    /// Inputs: the account, the host name and the port. Returns
+    /// Inputs: the account, the host name and the port, which also decides
+    /// how the connection is encrypted ([`ImapSecurity::for_port`]). Returns
     /// [`StoreError::NotFound`] if the account does not exist.
     pub fn set_imap_server(&self, account: AccountId, host: &str, port: u16) -> Result<()> {
+        self.set_secured_imap_server(account, host, port, ImapSecurity::for_port(port))
+    }
+
+    /// Set the IMAP server of an account and how its connection is encrypted.
+    ///
+    /// Inputs: the account, the host name, the port and the kind of
+    /// encryption. Returns [`StoreError::NotFound`] if the account does not
+    /// exist.
+    pub fn set_secured_imap_server(
+        &self,
+        account: AccountId,
+        host: &str,
+        port: u16,
+        security: ImapSecurity,
+    ) -> Result<()> {
         self.write(|tx| {
             let changed = tx.execute(
-                "UPDATE account SET imap_host = ?2, imap_port = ?3 WHERE id = ?1",
-                params![account.0, host, port],
+                "UPDATE account SET imap_host = ?2, imap_port = ?3, imap_security = ?4 WHERE id = ?1",
+                params![account.0, host, port, security.as_str()],
             )?;
             if changed == 0 {
                 return Err(StoreError::NotFound("account"));
@@ -610,6 +627,8 @@ fn account_from_row(row: &Row<'_>) -> rusqlite::Result<Account> {
         display_name: row.get(2)?,
         label: row.get(14)?,
         imap: host.zip(port),
+        // An unknown kind (written by a newer build) falls back to TLS from the first byte.
+        imap_security: ImapSecurity::parse(&row.get::<_, String>(15)?).unwrap_or_default(),
         smtp: smtp_host.zip(smtp_port),
         signature: row.get(7)?,
         signature_options: SignatureOptions {

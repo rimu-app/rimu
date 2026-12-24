@@ -43,8 +43,7 @@ use rimu_store::{
     ThreadId,
 };
 use rimu_sync::{
-    Credential, CredentialSource, ImapServer, OAuthClient, OAuthCredentials, OAuthProvider, PushEvent, ServerSettings,
-    SmtpServer,
+    Credential, CredentialSource, OAuthClient, OAuthCredentials, OAuthProvider, PushEvent, ServerSettings, SmtpServer,
 };
 use tokio::sync::Notify;
 
@@ -72,7 +71,7 @@ pub use translation::{
 };
 pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
-    DraftInfo, EmbedProgress, InlineImage, ListFilter, MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo,
+    DraftInfo, EmbedProgress, ImapSecurity, InlineImage, ListFilter, MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo,
     MessageLayout, MessageRow, OutboxEntry, OutboxStatus, OutgoingMessage, Person, QuotedDocument, QuotedKind, RenderedBody,
     SearchCorrection, SearchResults, SearchSort, SenderAddressInfo, SenderTrust, ServerInfo, SignatureChoices,
     SignaturePosition, SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
@@ -258,6 +257,7 @@ fn server_info(settings: rimu_sync::ServerSettings) -> ServerInfo {
         imap_port: settings.imap.port,
         smtp_host: settings.smtp.host,
         smtp_port: settings.smtp.port,
+        imap_security: Some(settings.imap.security.into()),
     }
 }
 
@@ -409,7 +409,8 @@ impl Rimu {
         let id = store.add_account(email.trim(), display_name.trim())?;
         store.set_username(id, Some(&username))?;
         store.set_account_auth(id, auth.into())?;
-        store.set_imap_server(id, servers.imap_host.trim(), servers.imap_port)?;
+        let imap = servers.imap_server();
+        store.set_secured_imap_server(id, &imap.host, imap.port, imap.security)?;
         store.set_smtp_server(id, servers.smtp_host.trim(), servers.smtp_port)?;
         Ok(id.0)
     }
@@ -422,7 +423,7 @@ impl Rimu {
     /// refused credentials and a `Network` error when a server cannot be reached.
     pub fn check_login(&self, servers: ServerInfo, username: String, secret: String, auth: AuthMethod) -> Result<()> {
         let settings = ServerSettings {
-            imap: ImapServer { host: servers.imap_host.trim().to_string(), port: servers.imap_port },
+            imap: servers.imap_server(),
             smtp: SmtpServer { host: servers.smtp_host.trim().to_string(), port: servers.smtp_port },
         };
         // For Google and Microsoft the secret is a refresh token: trade it for an access token first.
@@ -684,9 +685,10 @@ impl Rimu {
     /// configured; a missing SMTP server falls back to the IMAP host.
     pub fn account_servers(&self, account_id: i64) -> Result<Option<ServerInfo>> {
         let account = self.core.store().account(AccountId(account_id))?;
+        let imap_security = Some(account.imap_security.into());
         Ok(account.imap.map(|(imap_host, imap_port)| {
             let (smtp_host, smtp_port) = account.smtp.unwrap_or_else(|| (imap_host.clone(), 465));
-            ServerInfo { imap_host, imap_port, smtp_host, smtp_port }
+            ServerInfo { imap_host, imap_port, smtp_host, smtp_port, imap_security }
         }))
     }
 
@@ -2501,6 +2503,36 @@ mod tests {
         assert_eq!(flags(&rimu.load_draft(saved).unwrap()), [false, true]);
     }
 
+    /// The port says how IMAP is encrypted unless the caller does, and the
+    /// core always says it.
+    #[test]
+    fn an_account_keeps_how_its_imap_server_is_encrypted() {
+        let dir = tempfile::tempdir().unwrap();
+        let rimu = Rimu::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let cases = [
+            (993, None, ImapSecurity::Tls),
+            (143, None, ImapSecurity::StartTls),
+            (1143, None, ImapSecurity::Tls),
+            (1143, Some(ImapSecurity::StartTls), ImapSecurity::StartTls),
+            (143, Some(ImapSecurity::Tls), ImapSecurity::Tls),
+        ];
+        for (imap_port, imap_security, expected) in cases {
+            let servers = ServerInfo {
+                imap_host: " imap.example.org ".into(),
+                imap_port,
+                smtp_host: "smtp.example.org".into(),
+                smtp_port: 465,
+                imap_security,
+            };
+            let email = "me@example.org".to_string();
+            let id = rimu.add_account(email, String::new(), "Me".into(), servers, AuthMethod::Password).unwrap();
+            let stored = rimu.account_servers(id).unwrap().unwrap();
+            assert_eq!((stored.imap_host.as_str(), stored.imap_port), ("imap.example.org", imap_port));
+            assert_eq!(stored.imap_security, Some(expected), "{imap_port} {imap_security:?}");
+        }
+        assert_eq!(google_servers().imap_security, Some(ImapSecurity::Tls));
+    }
+
     #[test]
     fn accounts_are_added_with_guessed_servers_and_push_reports_failures() {
         struct Collect(std::sync::mpsc::Sender<CoreEvent>);
@@ -2515,8 +2547,13 @@ mod tests {
         assert_eq!((guess.imap_host.as_str(), guess.smtp_port), ("imap.gmail.com", 465));
 
         // A closed local port stands in for an unreachable server.
-        let unreachable =
-            ServerInfo { imap_host: "127.0.0.1".into(), imap_port: 1, smtp_host: "127.0.0.1".into(), smtp_port: 1 };
+        let unreachable = ServerInfo {
+            imap_host: "127.0.0.1".into(),
+            imap_port: 1,
+            smtp_host: "127.0.0.1".into(),
+            smtp_port: 1,
+            imap_security: None,
+        };
         let id = rimu
             .add_account(
                 " me@example.com ".into(),

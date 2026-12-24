@@ -4,6 +4,7 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use async_imap::{Client, Session};
+use rimu_store::{Account, ImapSecurity};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, SignatureScheme};
@@ -16,20 +17,62 @@ use tokio_rustls::TlsConnector;
 use crate::credential::{xoauth2_response, Credential};
 use crate::error::{ConnectProblem, Result, SyncError};
 use crate::refusals::is_temporary;
+use crate::starttls::ask_for_tls;
 use crate::timeout::{self, within};
 
-/// Address of an IMAP server that speaks implicit TLS.
+/// Address of an IMAP server and how the connection to it is encrypted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImapServer {
     /// Host name, also used to verify the certificate.
     pub host: String,
-    /// TCP port, normally 993.
+    /// TCP port, normally 993, or 143 with STARTTLS.
     pub port: u16,
+    /// Whether TLS starts with the first byte or after STARTTLS.
+    pub security: ImapSecurity,
+}
+
+impl ImapServer {
+    /// The IMAP server an account is configured with.
+    ///
+    /// Input: the account. Returns its server, or [`SyncError::Protocol`]
+    /// when it has none.
+    pub fn of(account: &Account) -> Result<Self> {
+        let (host, port) =
+            account.imap.clone().ok_or_else(|| SyncError::Protocol("no IMAP server configured".into()))?;
+        Ok(Self { host, port, security: account.imap_security })
+    }
 }
 
 /// Any byte stream an IMAP session can run over.
 pub trait ImapStream: AsyncRead + AsyncWrite + Unpin + Debug + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Debug + Send> ImapStream for T {}
+
+/// Whether the server's greeting is still to be read from a connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Greeting {
+    /// The server sends it first.
+    Awaited,
+    /// It came in clear, before STARTTLS; the server sends no other.
+    Gone,
+}
+
+/// An open connection to an IMAP server on which nobody has logged in yet.
+#[derive(Debug)]
+pub struct ImapConnection<S> {
+    /// The stream the session will run over.
+    stream: S,
+    /// Whether the greeting is still to come on it.
+    greeting: Greeting,
+}
+
+impl<S: ImapStream> ImapConnection<S> {
+    /// Wrap a fresh stream on which the server's greeting is still to come.
+    ///
+    /// Input: the stream. Returns the connection.
+    pub fn new(stream: S) -> Self {
+        Self { stream, greeting: Greeting::Awaited }
+    }
+}
 
 /// The operating system's certificate check, with a fuller error when the
 /// certificate is for another name.
@@ -125,20 +168,33 @@ pub(crate) fn tls_connector() -> Result<TlsConnector> {
 
 /// Open a TLS connection to an IMAP server.
 ///
-/// Input: the server address. The certificate is checked against the
-/// operating system's trust store; plain-text and STARTTLS connections are
-/// not offered. Returns the encrypted stream, positioned before the server
-/// greeting, or [`SyncError::Connect`] with the host and what went wrong.
-pub async fn connect_tls(server: &ImapServer) -> Result<TlsStream<TcpStream>> {
+/// Input: the server. TLS starts with the first byte, or after STARTTLS when
+/// the server is set so ([`ImapSecurity`]); a connection that stays in clear
+/// is never returned. The certificate is checked against the operating
+/// system's trust store. Returns the encrypted connection, ready for the
+/// login, or [`SyncError::Connect`] with the host and what went wrong (a
+/// server without STARTTLS is [`ConnectProblem::NotSecure`]).
+pub async fn connect_tls(server: &ImapServer) -> Result<ImapConnection<TlsStream<TcpStream>>> {
+    connect_trusting(server, tls_connector()?).await
+}
+
+/// [`connect_tls`] with the TLS configuration passed in.
+///
+/// Inputs: the server and the connector, whose configuration decides which
+/// certificates are trusted (tests trust their own). Returns as
+/// [`connect_tls`].
+pub(crate) async fn connect_trusting(
+    server: &ImapServer,
+    connector: TlsConnector,
+) -> Result<ImapConnection<TlsStream<TcpStream>>> {
     let located = |e: SyncError| e.while_connecting(&server.host, server.port);
-    let connector = tls_connector()?;
     let name = ServerName::try_from(server.host.clone()).map_err(|e| SyncError::Connect {
         host: server.host.clone(),
         port: server.port,
         problem: ConnectProblem::NoSuchHost,
         detail: e.to_string(),
     })?;
-    let tcp = within(
+    let mut tcp = within(
         "connecting to the IMAP server",
         timeout::CONNECT,
         TcpStream::connect((server.host.as_str(), server.port)),
@@ -146,7 +202,15 @@ pub async fn connect_tls(server: &ImapServer) -> Result<TlsStream<TcpStream>> {
     .await
     .map_err(located)?;
     tcp.set_nodelay(true)?;
-    within("setting up TLS", timeout::CONNECT, connector.connect(name, tcp)).await.map_err(located)
+    let greeting = match server.security {
+        ImapSecurity::Tls => Greeting::Awaited,
+        ImapSecurity::StartTls => {
+            within("asking for STARTTLS", timeout::CONNECT, ask_for_tls(&mut tcp)).await.map_err(located)?;
+            Greeting::Gone
+        }
+    };
+    let stream = within("setting up TLS", timeout::CONNECT, connector.connect(name, tcp)).await.map_err(located)?;
+    Ok(ImapConnection { stream, greeting })
 }
 
 /// Read the greeting and log in with a user name and password.
@@ -155,7 +219,7 @@ pub async fn connect_tls(server: &ImapServer) -> Result<TlsStream<TcpStream>> {
 /// similar, an app password). Returns the authenticated session, or
 /// [`SyncError::Login`] with the server's reason.
 pub async fn login<S: ImapStream>(stream: S, username: &str, password: &str) -> Result<Session<S>> {
-    login_with(stream, username, &Credential::Password(password.to_string())).await
+    login_with(ImapConnection::new(stream), username, &Credential::Password(password.to_string())).await
 }
 
 /// Answers the server's XOAUTH2 exchange.
@@ -190,20 +254,30 @@ fn refused_login(e: async_imap::error::Error) -> SyncError {
     }
 }
 
-/// Read the greeting and log in with a password or an OAuth token.
+/// Log in on an open connection with a password or an OAuth token.
 ///
-/// Inputs: a fresh stream, the user name and the credential. A password uses
+/// Inputs: the connection, the user name and the credential. Reads the
+/// greeting first when it is still to come. A password uses
 /// IMAP LOGIN; an OAuth token uses `AUTHENTICATE XOAUTH2`. Returns the
 /// authenticated session, or [`SyncError::Login`] with the server's reason
 /// when the server answers the login with `NO` or `BAD`. A connection that
 /// breaks while logging in is not a refused login: it is returned as the
 /// network or IMAP error it is, so the caller retries instead of asking the
 /// user to sign in again.
-pub async fn login_with<S: ImapStream>(stream: S, username: &str, credential: &Credential) -> Result<Session<S>> {
-    let mut client = Client::new(stream);
-    within("waiting for the server greeting", timeout::CONNECT, client.read_response())
-        .await?
-        .ok_or_else(|| SyncError::Protocol("connection closed before the greeting".into()))?;
+pub async fn login_with<S: ImapStream>(
+    connection: ImapConnection<S>,
+    username: &str,
+    credential: &Credential,
+) -> Result<Session<S>> {
+    let mut client = Client::new(connection.stream);
+    match connection.greeting {
+        Greeting::Awaited => {
+            within("waiting for the server greeting", timeout::CONNECT, client.read_response())
+                .await?
+                .ok_or_else(|| SyncError::Protocol("connection closed before the greeting".into()))?;
+        }
+        Greeting::Gone => {}
+    }
     let login = async {
         match credential {
             Credential::Password(password) => client.login(username, password).await,

@@ -18,7 +18,7 @@ use anyhow::{bail, Context};
 use clap::{Parser, Subcommand};
 use rimu_core::{Core, Draft, OutgoingAttachment};
 use rimu_model::Address;
-use rimu_store::{Account, AuthKind, DraftContent, DraftId, Flags, MailKind, MailboxId, MailboxRole};
+use rimu_store::{Account, AuthKind, DraftContent, DraftId, Flags, ImapSecurity, MailKind, MailboxId, MailboxRole};
 use rimu_sync::{
     connect_smtp_with, connect_tls, login_with, send_due, sync_account, sync_account_with, watch_mailbox, Credential,
     CredentialSource, ImapServer, OAuthClient, OAuthCredentials, OAuthProvider, SmtpServer, SyncProgress, SyncReport,
@@ -178,12 +178,15 @@ enum AccountCommand {
     Add {
         /// E-mail address; also the IMAP user name.
         email: String,
-        /// IMAP server host (implicit TLS).
+        /// IMAP server host.
         #[arg(long)]
         host: String,
-        /// IMAP server port.
+        /// IMAP server port: 993 for implicit TLS, 143 for STARTTLS.
         #[arg(long, default_value_t = 993)]
         port: u16,
+        /// Use STARTTLS on an IMAP port other than 143.
+        #[arg(long)]
+        starttls: bool,
         /// Name to show for the account.
         #[arg(long, default_value = "")]
         name: String,
@@ -275,6 +278,7 @@ fn main() -> anyhow::Result<()> {
             email,
             host,
             port,
+            starttls,
             name,
             smtp_host,
             smtp_port,
@@ -288,7 +292,12 @@ fn main() -> anyhow::Result<()> {
                 (false, true) => AuthKind::Microsoft,
                 (false, false) => AuthKind::Password,
             };
-            add_account(&core, dir, &NewAccount { email, host, port, name, smtp_host, smtp_port, auth, password_file })
+            let security = if starttls { ImapSecurity::StartTls } else { ImapSecurity::for_port(port) };
+            add_account(
+                &core,
+                dir,
+                &NewAccount { email, host, port, security, name, smtp_host, smtp_port, auth, password_file },
+            )
         }
         Command::Account(AccountCommand::List) => list_accounts(&core),
         Command::Sync => tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(sync(&core, dir)),
@@ -331,6 +340,8 @@ struct NewAccount {
     host: String,
     /// IMAP server port.
     port: u16,
+    /// How the connection to the IMAP server is encrypted.
+    security: ImapSecurity,
     /// Display name.
     name: String,
     /// SMTP server host.
@@ -385,7 +396,7 @@ fn add_account(core: &Core, data_dir: &Path, new: &NewAccount) -> anyhow::Result
         "the system keychain".to_string()
     };
     let account = core.store().add_account(email, &new.name)?;
-    core.store().set_imap_server(account, &new.host, new.port)?;
+    core.store().set_secured_imap_server(account, &new.host, new.port, new.security)?;
     core.store().set_account_auth(account, new.auth)?;
     core.store().set_smtp_server(account, &new.smtp_host, new.smtp_port)?;
     let what = match new.auth {
@@ -474,7 +485,10 @@ fn credential_for(data_dir: &Path, account: &Account, secret: String) -> anyhow:
 fn list_accounts(core: &Core) -> anyhow::Result<()> {
     for account in core.store().accounts()? {
         match &account.imap {
-            Some((host, port)) => println!("{}  {host}:{port}", account.email),
+            Some((host, port)) => match account.imap_security {
+                ImapSecurity::Tls => println!("{}  {host}:{port}", account.email),
+                ImapSecurity::StartTls => println!("{}  {host}:{port} (STARTTLS)", account.email),
+            },
             None => println!("{}  (no server configured)", account.email),
         }
     }
@@ -534,14 +548,14 @@ async fn watch(core: &Core, data_dir: &Path, email: Option<&str>) -> anyhow::Res
         }
         None => accounts.into_iter().next().context("no accounts; run `rimu account add` first")?,
     };
-    let Some((host, port)) = account.imap.clone() else { bail!("no IMAP server configured") };
+    let server = ImapServer::of(&account)?;
     let credential = credential_for(data_dir, &account, secrets::load_password(data_dir, &account.email)?)?;
     // Mail that cannot be sent must not keep the mailbox from being watched.
     if let Err(e) = send_outbox(core, &account, &credential).await {
         eprintln!("{}: could not send the waiting mail: {e:#}", account.email);
     }
-    let stream = connect_tls(&ImapServer { host, port }).await?;
-    let mut session = login_with(stream, account.login_name(), &credential).await?;
+    let connection = connect_tls(&server).await?;
+    let mut session = login_with(connection, account.login_name(), &credential).await?;
     let report = sync_account(core, account.id, &mut session).await?;
     index_all(core)?;
     println!("{}: synced ({} downloaded). Watching INBOX; press Ctrl-C to stop.", account.email, report.downloaded);
@@ -581,14 +595,14 @@ async fn watch(core: &Core, data_dir: &Path, email: Option<&str>) -> anyhow::Res
 /// sync fails. Waiting mail that could not be sent does not stop the sync:
 /// that error is returned after the sync has finished.
 async fn sync_one(core: &Core, data_dir: &Path, account: &Account) -> anyhow::Result<()> {
-    let Some((host, port)) = account.imap.clone() else { bail!("no IMAP server configured") };
+    let server = ImapServer::of(account)?;
     let credential = credential_for(data_dir, account, secrets::load_password(data_dir, &account.email)?)?;
     let started = Instant::now();
     // Outgoing mail first: it is what the user is waiting for. A failure
     // to send is reported at the end, so it does not stop the sync itself.
     let sent = send_outbox(core, account, &credential).await;
-    let stream = connect_tls(&ImapServer { host, port }).await?;
-    let mut session = login_with(stream, account.login_name(), &credential).await?;
+    let connection = connect_tls(&server).await?;
+    let mut session = login_with(connection, account.login_name(), &credential).await?;
     let show = std::io::IsTerminal::is_terminal(&std::io::stderr());
     let on_progress = |p: &SyncProgress| {
         if show && p.total > 0 {

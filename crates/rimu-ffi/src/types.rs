@@ -1022,14 +1022,63 @@ pub struct OutgoingMessage {
 /// The servers of an account.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ServerInfo {
-    /// IMAP host (implicit TLS).
+    /// IMAP host.
     pub imap_host: String,
-    /// IMAP port, normally 993.
+    /// IMAP port, normally 993, or 143 with STARTTLS.
     pub imap_port: u16,
     /// SMTP submission host.
     pub smtp_host: String,
     /// SMTP port: 465 for implicit TLS, otherwise STARTTLS is required.
     pub smtp_port: u16,
+    /// How the connection to the IMAP server is encrypted. `None`, for a
+    /// caller that knows only the port, means what the port stands for:
+    /// STARTTLS on 143, implicit TLS on every other. The core always says it.
+    #[uniffi(default = None)]
+    pub imap_security: Option<ImapSecurity>,
+}
+
+/// How the connection to an IMAP server is encrypted. A server without TLS
+/// is never used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ImapSecurity {
+    /// TLS from the first byte, normally on port 993.
+    Tls,
+    /// TLS after STARTTLS, normally on port 143. Nothing is sent before TLS
+    /// is up but the request for it.
+    StartTls,
+}
+
+impl From<rimu_store::ImapSecurity> for ImapSecurity {
+    /// Convert for the bridge.
+    fn from(security: rimu_store::ImapSecurity) -> Self {
+        match security {
+            rimu_store::ImapSecurity::Tls => ImapSecurity::Tls,
+            rimu_store::ImapSecurity::StartTls => ImapSecurity::StartTls,
+        }
+    }
+}
+
+impl From<ImapSecurity> for rimu_store::ImapSecurity {
+    /// Convert from the bridge.
+    fn from(security: ImapSecurity) -> Self {
+        match security {
+            ImapSecurity::Tls => rimu_store::ImapSecurity::Tls,
+            ImapSecurity::StartTls => rimu_store::ImapSecurity::StartTls,
+        }
+    }
+}
+
+impl ServerInfo {
+    /// The IMAP server as the core uses it.
+    ///
+    /// Returns the trimmed host, the port and how the connection is
+    /// encrypted, which the port decides when `imap_security` does not say.
+    pub(crate) fn imap_server(&self) -> rimu_sync::ImapServer {
+        let security = self
+            .imap_security
+            .map_or_else(|| rimu_store::ImapSecurity::for_port(self.imap_port), rimu_store::ImapSecurity::from);
+        rimu_sync::ImapServer { host: self.imap_host.trim().to_string(), port: self.imap_port, security }
+    }
 }
 
 /// Something that changed in the core while the app was not asking.

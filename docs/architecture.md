@@ -696,6 +696,24 @@ books and hands out work; the app moves messages into the system's index.
   again at once: one that stalls (a connection that died while the computer
   slept) would otherwise wait out time limits of up to five minutes, which do
   not count time asleep, with nothing listening for the request.
+- Every IMAP connection is encrypted before anything is said on it.
+  `account.imap_security` (`ImapSecurity`) says how: `tls`, from the first
+  byte, or `starttls`, for a server that offers TLS only so. It is stored,
+  not worked out from the port each time, so a server on an unusual port can
+  use either and accounts from before the column keep TLS whatever their
+  port. Where only a port is known (`Store::set_imap_server`, a `ServerInfo`
+  without `imap_security`, as the app's "host · port" fields give) 143 means
+  STARTTLS and every other port TLS. SMTP has no such setting: 465 is TLS,
+  every other port STARTTLS. All connections (rounds, delivery passes, the
+  inbox watch, folder changes, the sign-in check, the CLI) go through
+  `connect_tls`. With STARTTLS (`rimu-sync/src/starttls.rs`, own code) the
+  client reads the greeting and sends `CAPABILITY` and `STARTTLS`, nothing
+  else. A server that does not offer or refuses it, that greets with
+  `PREAUTH` or `BYE`, or that sends anything after its OK in clear (response
+  injection) is dropped with `ConnectProblem::NotSecure`; injected bytes that
+  arrive later fail the TLS handshake. The certificate check and time limits
+  are those of TLS from the first byte, and nothing said in clear is kept:
+  capabilities are asked for again in the session.
 - First sync is newest-first across all folders, so recent mail is searchable
   within seconds. Full bodies are fetched with `BODY.PEEK[]`.
 - Messages are listed by their `Date`. One without a readable date, or

@@ -20,13 +20,14 @@ mod roles;
 mod run;
 mod setup;
 mod smtp;
+mod starttls;
 mod sync;
 mod timeout;
 mod upload;
 mod watch;
 
 pub use actions::{flush_actions, FlushReport};
-pub use connect::{connect_tls, login, login_with, ImapServer, ImapStream};
+pub use connect::{connect_tls, login, login_with, ImapConnection, ImapServer, ImapStream};
 pub use credential::{with_credential, Credential, CredentialSource};
 pub use drafts::{sync_drafts, DraftsReport};
 pub use error::{ConnectProblem, Result, SyncError};

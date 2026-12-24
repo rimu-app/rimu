@@ -21,6 +21,7 @@ mod fence;
 mod garbled_text;
 mod hosts;
 mod html_previews;
+mod imap_security;
 mod ingest;
 mod invite_answers;
 mod invite_versions;
@@ -62,6 +63,7 @@ pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftSummary, DraftUplo
 pub use error::{Result, StoreError};
 pub use fence::{Fenced, PassFence, Superseded};
 pub use hosts::{host_is_or_under, is_gmail_host};
+pub use imap_security::ImapSecurity;
 pub use invite_answers::{InviteAnswer, InviteKey, StoredInviteAnswer};
 pub use invite_versions::InviteVersion;
 pub use mailbox_admin::{
