@@ -316,7 +316,7 @@ fn index_queues_drain_as_messages_are_marked() {
     let (_dir, store, inbox, _) = fixture();
     let old = store.ingest(&at(inbox, 1), b"1", &parsed("a@x", &[], "Old", 10)).unwrap();
     let new = store.ingest(&at(inbox, 2), b"2", &parsed("b@x", &[], "New", 20)).unwrap();
-    assert_eq!(store.unindexed(10).unwrap(), vec![old.doc_id, new.doc_id]);
+    assert_eq!(store.unindexed(10).unwrap(), vec![new.doc_id, old.doc_id], "the last stored first");
     assert_eq!(store.unembedded(10).unwrap(), vec![new.doc_id, old.doc_id], "newest first");
     assert_eq!(store.unindexed(1).unwrap().len(), 1);
 

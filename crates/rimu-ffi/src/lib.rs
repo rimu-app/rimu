@@ -10,6 +10,7 @@ mod encrypted_mail;
 mod error;
 mod folders;
 mod garbled_text;
+mod index_refill;
 mod invite;
 mod logos;
 mod message_source;
@@ -310,6 +311,8 @@ pub struct Rimu {
     /// Each account's running sync rounds, delivery passes and live
     /// connection, which removing the account stops and waits for.
     work: Arc<account_work::AccountWork>,
+    /// Whether stored mail is still being put into the search index.
+    refill: Arc<index_refill::IndexRefill>,
     /// Access-token sources for accounts that sign in with Google or
     /// Microsoft, by refresh token (memory only).
     oauth_sources: oauth_sources::OAuthSources,
@@ -364,11 +367,13 @@ impl Rimu {
         recount_in_background(Arc::clone(&core));
         compress_in_background(Arc::clone(&core));
         garbled_text::repair_in_background(Arc::clone(&core));
+        let refill = index_refill::IndexRefill::start(Arc::clone(&core));
         Ok(Arc::new(Self {
             core,
             observer: Arc::new(Mutex::new(None)),
             pushes: Mutex::new(HashMap::new()),
             work: Arc::new(account_work::AccountWork::default()),
+            refill,
             oauth_sources: oauth_sources::OAuthSources::default(),
             data_dir: dir.to_path_buf(),
             runtime,
@@ -540,6 +545,7 @@ impl Rimu {
             previous.stop.notify_one();
         }
         let (core, observer, removals) = (self.core.clone(), self.observer.clone(), Arc::clone(&self.work));
+        let refill = Arc::clone(&self.refill);
         let on_event = move |event: PushEvent| {
             let events = match event {
                 PushEvent::Connecting => vec![CoreEvent::PushConnecting { account_id }],
@@ -559,10 +565,9 @@ impl Rimu {
                     if mail_changed {
                         // Make the new mail searchable before announcing it
                         // (a removal of the account waits for this: it stops).
-                        while !removals.is_removing(account_id)
-                            && matches!(tokio::task::block_in_place(|| core.index_pending(INDEX_BATCH)), Ok(n) if n > 0)
-                        {
-                        }
+                        // Mail that could not be indexed is announced all the same.
+                        let removing = || removals.is_removing(account_id);
+                        let _ = tokio::task::block_in_place(|| refill.index_waiting(&core, INDEX_BATCH, &removing));
                     }
                     events
                 }
@@ -1595,13 +1600,11 @@ impl Rimu {
         // is searchable while a long first sync is still running.
         let indexed_during = std::sync::atomic::AtomicUsize::new(0);
         let on_progress = |progress: &rimu_sync::SyncProgress| {
-            while let Ok(n) = tokio::task::block_in_place(|| self.core.index_pending(INDEX_BATCH)) {
-                // A removal waits for this round: leave the rest to later calls.
-                if n == 0 || self.work.is_removing(account_id) {
-                    break;
-                }
-                indexed_during.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
-            }
+            // A removal waits for this round: it leaves the rest to later calls.
+            let removing = || self.work.is_removing(account_id);
+            let indexed =
+                tokio::task::block_in_place(|| self.refill.index_waiting(&self.core, INDEX_BATCH, &removing));
+            indexed_during.fetch_add(indexed.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
             let target = lock(&self.observer).clone();
             if let Some(target) = target {
                 target.on_event(CoreEvent::SyncProgress {
@@ -1617,14 +1620,8 @@ impl Rimu {
             .runtime
             .block_on(self.work.unless_removed(account_id, round))
             .ok_or_else(account_work::being_removed)??;
-        let mut indexed = indexed_during.load(std::sync::atomic::Ordering::Relaxed);
-        loop {
-            let n = self.core.index_pending(INDEX_BATCH)?;
-            if n == 0 {
-                break;
-            }
-            indexed += n;
-        }
+        let indexed = indexed_during.load(std::sync::atomic::Ordering::Relaxed)
+            + self.refill.index_waiting(&self.core, INDEX_BATCH, &|| false)?;
         let rules = rules::rule_runs_for(&self.core, account.id, &report.sync.rules);
         Ok(SyncSummary {
             rules,

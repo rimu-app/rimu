@@ -401,14 +401,15 @@ impl Store {
         })
     }
 
-    /// Messages waiting for keyword indexing, oldest id first.
+    /// Messages waiting for keyword indexing, the last stored first, so that
+    /// new mail does not wait while the whole mailbox is indexed again.
     ///
     /// Input: the maximum number of ids. A message whose file was found
     /// missing or damaged is left out while it is (see `unreadable_files`).
     /// Returns the ids.
     pub fn unindexed(&self, limit: usize) -> Result<Vec<DocId>> {
         self.read(|conn| {
-            let mut stmt = conn.prepare_cached("SELECT id, content_hash FROM message WHERE indexed = 0 ORDER BY id")?;
+            let mut stmt = conn.prepare_cached("SELECT id, content_hash FROM message WHERE indexed = 0 ORDER BY id DESC")?;
             let mut rows = stmt.query([])?;
             let mut ids = Vec::new();
             while ids.len() < limit {

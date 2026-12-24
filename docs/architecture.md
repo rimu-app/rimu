@@ -451,8 +451,14 @@ a mistake in the triggers; it is not part of a sync.
 - The name of the text analyzer (`ANALYZER` in `rimu-search/src/schema.rs`,
   now `words-2`) is the version of the way text is cut into terms. It is
   part of the stored schema, so raising it makes every existing index be
-  built again as above, during the next syncs. Raise it whenever the
-  analyzer gives other terms for the same text.
+  built again as above. Raise it whenever the analyzer gives other terms for
+  the same text.
+- The app indexes what is waiting on a background thread at launch, 100
+  messages at a time (`crates/rimu-ffi/src/index_refill.rs`), so an emptied
+  index fills again without a connection. The queue starts with the mail
+  stored last. While that thread works, a sync round or new mail takes one
+  batch and goes on, instead of waiting for the whole mailbox; a search
+  meanwhile finds what is indexed so far.
 - Words (`rimu-search/src/words.rs`): text is cut at everything that is
   neither a letter nor a digit, lower-cased, Latin diacritics folded and ё
   written as е. Chinese, Japanese, Korean, Thai, Lao, Khmer and Burmese have
