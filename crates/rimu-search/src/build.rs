@@ -18,10 +18,11 @@ use tantivy::query::{
 use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::Term;
 
-use crate::expand::Expander;
+use crate::expand::{Expander, W_PREFIX};
+use crate::prefix::PrefixQuery;
 use crate::query::{Clause, Filters, ParsedQuery, TextField, TextTerm};
 use crate::schema::{tokens, Fields};
-use crate::snippet::Highlighter;
+use crate::snippet::{Highlighter, PREFIX_MARK};
 use crate::typos::names_an_address;
 
 /// Fields and boosts for exact matches of a [`TextField`].
@@ -150,6 +151,9 @@ pub struct HighlightTerms {
     words: usize,
     /// Per targeted field: analyzed term → index of the query word it came from.
     by_field: HashMap<TextField, HashMap<String, usize>>,
+    /// Words being typed all of whose completions were searched, without
+    /// listing each: targeted field, analyzed start, index of the query word.
+    prefixes: Vec<(TextField, String, usize)>,
     /// Quoted phrases of two or more words, as analyzed words, with the field searched.
     phrases: Vec<(TextField, Vec<String>)>,
 }
@@ -194,6 +198,18 @@ impl HighlightTerms {
         out
     }
 
+    /// The starts of words highlighted in `scope`: every word beginning with
+    /// one was searched.
+    ///
+    /// Returns each analyzed start with the index of its query word.
+    pub fn prefixes_for_scope(&self, scope: HighlightScope) -> Vec<(String, usize)> {
+        self.prefixes
+            .iter()
+            .filter(|(field, _, _)| shows_in(*field, scope))
+            .map(|(_, start, word)| (start.clone(), *word))
+            .collect()
+    }
+
     /// The quoted phrases highlighted as a whole in `scope`.
     ///
     /// Returns each phrase as its analyzed words, in query order.
@@ -205,17 +221,21 @@ impl HighlightTerms {
     ///
     /// Returns a highlighter that matches nothing when the scope has no terms.
     pub fn highlighter(&self, scope: HighlightScope) -> Highlighter {
-        Highlighter::from_terms(self.for_scope(scope)).with_phrases(self.phrases_for_scope(scope))
+        Highlighter::from_terms(self.for_scope(scope))
+            .with_prefixes(self.prefixes_for_scope(scope))
+            .with_phrases(self.phrases_for_scope(scope))
     }
 
     /// The terms highlighted in `scope`, as a list that
     /// [`Highlighter::from_term_list`] reads back.
     ///
     /// Returns the analyzed terms in lexicographic order, a phrase as its
-    /// words joined by single spaces.
+    /// words joined by single spaces, the start of a word followed by
+    /// [`PREFIX_MARK`].
     pub fn terms(&self, scope: HighlightScope) -> Vec<String> {
         let mut out: Vec<String> = self.for_scope(scope).into_keys().collect();
         out.extend(self.phrases_for_scope(scope).into_iter().map(|toks| toks.join(" ")));
+        out.extend(self.prefixes_for_scope(scope).into_iter().map(|(start, _)| format!("{start}{PREFIX_MARK}")));
         out.sort();
         out.dedup();
         out
@@ -226,7 +246,8 @@ impl HighlightTerms {
 ///
 /// `token` is expanded with `expander` against `field`'s dictionaries
 /// (completions only when `is_prefix`, typo corrections only when `typos`); every expansion is recorded in `hl`
-/// under the next query-word index. Returns a [`DisjunctionMaxQuery`] over
+/// under the next query-word index. Completions past the expander's limit are
+/// matched by prefix, scored below every listed term. Returns a [`DisjunctionMaxQuery`] over
 /// all (field, expansion) term queries, boosted by field and weight.
 fn token_query(
     f: &Fields,
@@ -239,18 +260,31 @@ fn token_query(
 ) -> Box<dyn Query> {
     let word_idx = hl.next_word();
     let mut alternatives: Vec<Box<dyn Query>> = Vec::new();
-    for exp in expander.expand(&fuzzy_fields(f, field), token, is_prefix, typos) {
+    let expanded = expander.expand(&fuzzy_fields(f, field), token, is_prefix, typos);
+    for exp in expanded.terms {
         for (fld, boost) in exact_fields(f, field) {
             let tq = TermQuery::new(Term::from_field_text(fld, &exp.term), IndexRecordOption::WithFreqs);
             alternatives.push(Box::new(BoostQuery::new(Box::new(tq), boost * exp.weight)));
         }
         hl.record(field, exp.term, word_idx);
     }
+    if expanded.more_completions {
+        for (fld, boost) in exact_fields(f, field) {
+            let rest = Box::new(PrefixQuery::new(fld, token));
+            alternatives.push(Box::new(BoostQuery::new(rest, boost * W_PREFIX * UNLISTED_COMPLETION)));
+        }
+        hl.prefixes.push((field, token.to_string(), word_idx));
+    }
     // Score a word by its best (field, term) match, plus a little for the
     // others, so a variant appearing in many fields cannot outweigh an exact
     // match in the subject.
     Box::new(DisjunctionMaxQuery::with_tie_breaker(alternatives, WORD_TIE_BREAKER))
 }
+
+/// Score of a completion matched only by prefix, before its field's boost and
+/// the weight of a completion. Low, because a completion worth more is among
+/// the most frequent ones, which are scored as terms.
+const UNLISTED_COMPLETION: f32 = 0.1;
 
 /// Share of non-best matches added to a word's score.
 const WORD_TIE_BREAKER: f32 = 0.1;

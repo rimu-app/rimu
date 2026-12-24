@@ -2,6 +2,7 @@
 //!
 //! One Tantivy document per message, written once; mutable state (mailboxes, flags) is not in the index.
 //!
+//! - [`prefix`]: every word that starts as typed.
 //! - [`query`]: parse the user query syntax, including state filters.
 //! - [`build`]: turn a parsed query into Tantivy queries.
 //! - [`expand`]: expand words into index terms (stems, completions, typos).
@@ -18,6 +19,7 @@ pub mod correct;
 mod damage;
 pub mod expand;
 pub mod index;
+pub mod prefix;
 pub mod query;
 pub mod schema;
 pub mod search;

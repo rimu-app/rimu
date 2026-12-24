@@ -30,7 +30,8 @@ pub const W_FUZZY2: f32 = 0.25;
 pub const MAX_EXPANSIONS: usize = 24;
 /// Typo corrections whose same-stem variants are also added.
 const MAX_CORRECTION_STEMS: usize = 3;
-/// Maximum dictionary entries scanned for one prefix.
+/// Maximum dictionary entries scanned for one prefix to find its most
+/// frequent completions.
 const MAX_PREFIX_SCAN: usize = 20_000;
 
 /// One concrete term to search for.
@@ -40,6 +41,25 @@ pub struct Expansion {
     pub term: String,
     /// Score multiplier: one of the `W_*` weights.
     pub weight: f32,
+}
+
+/// What a word is searched as.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Expanded {
+    /// The terms searched and scored one by one, the word itself first.
+    pub terms: Vec<Expansion>,
+    /// The word is being typed and has more completions than are in `terms`:
+    /// the rest must be matched by prefix ([`crate::prefix::PrefixQuery`]).
+    pub more_completions: bool,
+}
+
+/// Terms found in the dictionaries, with their summed document frequency.
+struct Scan {
+    /// Term → number of documents with it.
+    terms: HashMap<String, u64>,
+    /// Every matching term was read; false when a dictionary had more than
+    /// `MAX_PREFIX_SCAN`.
+    complete: bool,
 }
 
 /// Expands words against the term dictionaries of a searcher.
@@ -83,24 +103,45 @@ impl<'a> Expander<'a> {
     /// Terms of `fields` starting with `prefix`, scanning at most
     /// `MAX_PREFIX_SCAN` entries per dictionary.
     ///
-    /// Returns each term with its summed document frequency.
-    fn prefix_terms(&self, fields: &[Field], prefix: &str) -> HashMap<String, u64> {
+    /// Returns each term with its summed document frequency, and whether
+    /// these are all of them.
+    fn prefix_terms(&self, fields: &[Field], prefix: &str) -> Scan {
         let mut out: HashMap<String, u64> = HashMap::new();
+        let mut complete = true;
         self.each_dict(fields, |d| {
             let Ok(mut stream) = d.range().ge(prefix.as_bytes()).into_stream() else { return };
             let mut scanned = 0;
-            while stream.advance() && scanned < MAX_PREFIX_SCAN {
-                scanned += 1;
+            while stream.advance() {
                 let key = stream.key();
                 if !key.starts_with(prefix.as_bytes()) {
                     break;
                 }
+                if scanned == MAX_PREFIX_SCAN {
+                    complete = false;
+                    break;
+                }
+                scanned += 1;
                 if let Ok(s) = std::str::from_utf8(key) {
                     *out.entry(s.to_string()).or_default() += u64::from(stream.value().doc_freq);
                 }
             }
         });
-        out
+        Scan { terms: out, complete }
+    }
+
+    /// Whether any term of `fields` starts with `prefix`.
+    ///
+    /// Returns true at the first one found.
+    fn has_completion(&self, fields: &[Field], prefix: &str) -> bool {
+        let mut found = false;
+        self.each_dict(fields, |d| {
+            if found {
+                return;
+            }
+            let Ok(mut stream) = d.range().ge(prefix.as_bytes()).into_stream() else { return };
+            found = stream.advance() && stream.key().starts_with(prefix.as_bytes());
+        });
+        found
     }
 
     /// Terms of `fields` within `distance` edits of `token` (transpositions
@@ -156,7 +197,7 @@ impl<'a> Expander<'a> {
         if stemmed != token && stemmed.chars().count() >= 3 && self.doc_freq(fields, &stemmed) > 0 {
             return None;
         }
-        if is_prefix && chars >= 2 && !self.prefix_terms(fields, token).is_empty() {
+        if is_prefix && chars >= 2 && self.has_completion(fields, token) {
             return None;
         }
         let distance = typo_distance(token);
@@ -183,8 +224,13 @@ impl<'a> Expander<'a> {
     /// tokens of four or more characters without a digit. At most [`MAX_EXPANSIONS`] extra terms are
     /// kept, preferring higher weight, then higher document frequency.
     ///
-    /// Returns the exact token first, then the extra expansions.
-    pub fn expand(&self, fields: &[Field], token: &str, is_prefix: bool, typos: bool) -> Vec<Expansion> {
+    /// When that leaves completions out, the last ones kept are dropped too
+    /// if they are no more frequent than the first one left out: nothing
+    /// tells them from the rest, so all of those are matched by prefix alike.
+    ///
+    /// Returns the exact token first, then the extra expansions, and whether
+    /// completions were left out.
+    pub fn expand(&self, fields: &[Field], token: &str, is_prefix: bool, typos: bool) -> Expanded {
         let mut best: HashMap<String, (f32, u64)> = HashMap::new();
         let mut offer = |term: String, weight: f32, df: u64| {
             let e = best.entry(term).or_insert((0.0, df));
@@ -199,15 +245,19 @@ impl<'a> Expander<'a> {
         if stemmed.chars().count() >= 3 && stemmed != token {
             let stem_known = token_df > 0 || self.doc_freq(fields, &stemmed) > 0;
             if stem_known {
-                for (term, df) in self.prefix_terms(fields, &stemmed) {
+                for (term, df) in self.prefix_terms(fields, &stemmed).terms {
                     if stem(&term) == stemmed {
                         offer(term, W_STEM, df);
                     }
                 }
             }
         }
-        if is_prefix && chars >= 2 {
-            for (term, df) in self.prefix_terms(fields, token) {
+        let completing = is_prefix && chars >= 2;
+        let mut more_completions = false;
+        if completing {
+            let completions = self.prefix_terms(fields, token);
+            more_completions = !completions.complete;
+            for (term, df) in completions.terms {
                 offer(term, W_PREFIX, df);
             }
         }
@@ -232,7 +282,7 @@ impl<'a> Expander<'a> {
                 if s.chars().count() < 3 {
                     continue;
                 }
-                for (term, df) in self.prefix_terms(fields, &s) {
+                for (term, df) in self.prefix_terms(fields, &s).terms {
                     if stem(&term) == s {
                         offer(term, w * 0.9, df);
                     }
@@ -243,10 +293,15 @@ impl<'a> Expander<'a> {
 
         let mut extra: Vec<(String, f32, u64)> = best.into_iter().map(|(t, (w, df))| (t, w, df)).collect();
         extra.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.cmp(&a.2)).then(a.0.cmp(&b.0)));
+        more_completions |= completing && extra.iter().skip(MAX_EXPANSIONS).any(|e| e.0.starts_with(token));
+        if let Some(first_out) = extra.get(MAX_EXPANSIONS).filter(|e| e.1 == W_PREFIX).map(|e| e.2) {
+            let keep = extra.partition_point(|e| e.1 > W_PREFIX || (e.1 == W_PREFIX && e.2 > first_out));
+            extra.truncate(keep);
+        }
         extra.truncate(MAX_EXPANSIONS);
 
-        let mut out = vec![Expansion { term: token.to_string(), weight: W_EXACT }];
-        out.extend(extra.into_iter().map(|(term, weight, _)| Expansion { term, weight }));
-        out
+        let mut terms = vec![Expansion { term: token.to_string(), weight: W_EXACT }];
+        terms.extend(extra.into_iter().map(|(term, weight, _)| Expansion { term, weight }));
+        Expanded { terms, more_completions }
     }
 }

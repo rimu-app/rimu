@@ -521,9 +521,19 @@ a mistake in the triggers; it is not part of a sync.
   smallest: always one of the searched terms.
   Results return the (typed, used) pairs in query order; a quoted word is
   searched literally and never corrected.
+- The word being typed (the last one, from two characters on) matches every
+  indexed word that starts with it. The 24 best expansions are scored as
+  terms of their own; when completions are left over, a dictionary range
+  query (`rimu-search/src/prefix.rs`) matches all of them with one low score
+  per field, so they are found and counted, newest first among themselves.
+  A completion no more frequent than the ones left over is not singled out
+  either. In 300,000 messages of made-up words a two-letter start takes
+  about 85 ms, three letters under 20 ms, and the start "10" of 300,000
+  different numbers 190 ms.
 - Highlighting: the query builder records every index term it searches
   (`HighlightTerms` in `rimu-search/src/build.rs`: the typed word, its
-  stems, completions and typo corrections; a quoted phrase also as a whole)
+  stems, completions and typo corrections; a quoted phrase also as a whole;
+  `inv*` for a start whose completions were all searched without a list)
   with the field it was searched in. A term is highlighted only where it was
   looked for (`HighlightScope`: a plain word everywhere, `from:` words in
   the sender, `subject:` words in the subject, `attachment:`/`filename:`

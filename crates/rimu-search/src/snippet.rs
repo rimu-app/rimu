@@ -24,9 +24,15 @@ pub struct Fragment {
     pub hl: bool,
 }
 
+/// Ends an entry of a highlight list that stands for every word starting with
+/// it (`inv*`). No analyzed word has this character in it.
+pub const PREFIX_MARK: char = '*';
+
 /// One query word, prepared for matching against text words.
 #[derive(Debug, Clone)]
 struct HlTerm {
+    /// Index of the query word.
+    word: usize,
     /// The analyzed query word.
     token: String,
     /// Allowed edit distance for typo matches.
@@ -67,7 +73,7 @@ impl Highlighter {
                 if s.chars().count() >= 4 && s != token {
                     prefixes.push(s);
                 }
-                HlTerm { distance: typo_distance(&token) as usize, token, prefixes }
+                HlTerm { word: i, distance: typo_distance(&token) as usize, token, prefixes }
             })
             .collect();
         Self { terms, exact: HashMap::new(), phrases: Vec::new() }
@@ -81,6 +87,20 @@ impl Highlighter {
         Self { terms: Vec::new(), exact: terms, phrases: Vec::new() }
     }
 
+    /// Also match every word that starts with one of `prefixes` (analyzed
+    /// starts of words), each mapped to the query word it came from.
+    ///
+    /// Returns the highlighter with the prefixes added.
+    pub fn with_prefixes(mut self, prefixes: Vec<(String, usize)>) -> Self {
+        self.terms.extend(prefixes.into_iter().map(|(start, word)| HlTerm {
+            word,
+            token: start.clone(),
+            distance: 0,
+            prefixes: vec![start],
+        }));
+        self
+    }
+
     /// Also treat each of `phrases` (analyzed words, two or more) as one
     /// match where its words follow each other, so [`Highlighter::ranges`]
     /// returns the phrase as a single range, the gaps included.
@@ -92,13 +112,19 @@ impl Highlighter {
     }
 
     /// Rebuild a highlighter from the list [`crate::HighlightTerms::terms`]
-    /// gave out: one analyzed term per entry, a phrase as words joined by spaces.
+    /// gave out: one analyzed term per entry, a phrase as words joined by
+    /// spaces, a start of words with [`PREFIX_MARK`] after it.
     ///
     /// Returns the highlighter; an empty list matches nothing.
     pub fn from_term_list(terms: &[String]) -> Self {
         let mut exact: HashMap<String, usize> = HashMap::new();
         let mut phrases = Vec::new();
+        let mut prefixes = Vec::new();
         for (i, entry) in terms.iter().enumerate() {
+            if let Some(start) = entry.strip_suffix(PREFIX_MARK).filter(|start| !start.is_empty()) {
+                prefixes.push((start.to_string(), i));
+                continue;
+            }
             let words: Vec<String> = entry.split_whitespace().map(str::to_string).collect();
             for word in &words {
                 exact.entry(word.clone()).or_insert(i);
@@ -107,7 +133,7 @@ impl Highlighter {
                 phrases.push(words);
             }
         }
-        Self::from_terms(exact).with_phrases(phrases)
+        Self::from_terms(exact).with_prefixes(prefixes).with_phrases(phrases)
     }
 
     /// Whether there is nothing to highlight.
@@ -126,13 +152,14 @@ impl Highlighter {
         if let Some(&idx) = self.exact.get(w) {
             return Some(idx);
         }
-        self.terms.iter().position(|t| {
+        let hit = self.terms.iter().find(|t| {
             w == &t.token
                 || t.prefixes.iter().any(|p| w.starts_with(p.as_str()))
                 || (t.distance > 0
                     && w.chars().count().abs_diff(t.token.chars().count()) <= t.distance
                     && strsim::damerau_levenshtein(w, &t.token) <= t.distance)
-        })
+        });
+        hit.map(|t| t.word)
     }
 
     /// Find the matched words of `text`, cut into words the way the index
