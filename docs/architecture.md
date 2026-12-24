@@ -492,9 +492,16 @@ a mistake in the triggers; it is not part of a sync.
   embedded, a message without an embedding has no meaning rank yet and can
   sit below an identical older one that has. A semantic candidate missing from the keyword top list is
   checked against the keyword query, so it is never mislabelled
-  meaning-only. The keyword depth of a relevance search is fixed (2000) and
-  independent of the offset, so pages are stable across the group boundary.
-  Date orders stay one mixed list; every hit carries `meaning_only`. What
+  meaning-only. The first 2000 keyword hits of a relevance search are ranked
+  this way whatever page is asked for, and the hits after them follow in
+  plain keyword order, so pages are stable across the group boundary and
+  reach every match.
+  Date orders stay one mixed list; every hit carries `meaning_only`.
+  Equal dates are ordered by message id inside the index as well, so the
+  pages of a date order (and of a search with only filters, which is newest
+  first) never skip or repeat a message. A page costs one pass over the
+  matches: in 300,000 matching messages about 5 ms for the first and 100 ms
+  for the last (`rimu-search/tests/speed.rs`, an ignored test). What
   narrows a search holds for the hits found by meaning too: the state,
   date, attachment and account filters, exclusions, words behind a text
   operator (`from:`, `to:`, `subject:` and the others) and quoted phrases

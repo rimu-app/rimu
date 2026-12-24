@@ -82,3 +82,9 @@ cargo clippy -p rimu-search --all-targets -- -D warnings
 ```
 
 Semantic tests use the deterministic `HashEmbedder`; no model download.
+
+How long searches take in a synthetic mailbox of 300,000 messages:
+
+```sh
+cargo test --release -p rimu-search --test speed -- --ignored --nocapture
+```

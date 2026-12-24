@@ -8,6 +8,7 @@ use std::time::Instant;
 use anyhow::Result;
 use rimu_embed::{Embedder, VectorStore};
 use rimu_model::{DocId, DocSet};
+use tantivy::collector::sort_key::SortByStaticFastValue;
 use tantivy::collector::{Collector, Count, DocSetCollector, FilterCollector, TopDocs};
 use tantivy::query::{BooleanQuery, Occur, Query, TermSetQuery};
 use tantivy::schema::{Field, Value};
@@ -33,11 +34,13 @@ const SEMANTIC_DROP: f32 = 0.08;
 /// When the allowed set has at most this many messages, the vector scan is
 /// restricted to it; otherwise candidates are post-filtered.
 const ALLOW_LIST_MAX: usize = 200_000;
-/// Keyword hits fetched for a relevance search with text, whatever the page.
+/// Keyword hits of a relevance search that are ranked with everything known
+/// about them: near ties by date, and their closeness in meaning.
 ///
-/// Independent of the offset so that the keyword group, and with it every
-/// page, is stable: a page that ends within the first 2000 keyword hits does
-/// not change with the page size or the offset.
+/// Independent of the offset so that the order, and with it every page, is
+/// stable. The hits after them are fetched only for a page that reaches that
+/// far and follow in plain keyword order, which does not depend on the page
+/// either.
 const LEXICAL_RELEVANCE_K: usize = 2000;
 /// Snippet width in bytes.
 const SNIPPET_WIDTH: usize = 220;
@@ -340,7 +343,9 @@ impl SearchIndex {
             if let Some((q, _)) = &built {
                 let k = match opts.sort {
                     SortOrder::Relevance if pq.has_text() => relevance_k.max(want),
-                    SortOrder::Relevance | SortOrder::Date | SortOrder::DateAscending => (want * 3 + 50).min(2000),
+                    // The first `want` of the merged list are among the first
+                    // `want` of each of its two parts.
+                    SortOrder::Relevance | SortOrder::Date | SortOrder::DateAscending => want,
                 };
                 lexical_ran = true;
                 let order = match opts.sort {
@@ -350,7 +355,8 @@ impl SearchIndex {
                 };
                 lexical = self.top_docs(&searcher, &**q, k, order, allow)?;
                 if order.is_none() {
-                    prefer_recent_among_near_ties(&mut lexical, NearTie::Keyword);
+                    let ranked = lexical.len().min(relevance_k);
+                    prefer_recent_among_near_ties(&mut lexical[..ranked], NearTie::Keyword);
                 }
                 lexical_total = collect(&searcher, &**q, Count, allow)?;
             }
@@ -393,9 +399,17 @@ impl SearchIndex {
 
         // Fuse.
         let mut fused: HashMap<DocId, Candidate> = HashMap::new();
+        // Whether a keyword hit past the ranked depth is in the list depends
+        // on the page, so it must not move the messages found by meaning.
+        let by_meaning: HashSet<DocId> = semantic_hits.iter().map(|r| r.0).collect();
         let mut add = |list: &[Retrieved], kind: MatchKind, rrf: bool| {
             for (rank, &(id, addr, score, date)) in list.iter().enumerate() {
-                let gain = if rrf { 1.0 / (RRF_K + rank as f32) } else { score };
+                let past_depth = kind == MatchKind::Lexical && rank >= relevance_k && by_meaning.contains(&id);
+                let gain = match (past_depth, rrf) {
+                    (true, _) => 0.0,
+                    (false, true) => 1.0 / (RRF_K + rank as f32),
+                    (false, false) => score,
+                };
                 match fused.get_mut(&id) {
                     Some(c) => {
                         c.matched.push(kind);
@@ -465,7 +479,9 @@ impl SearchIndex {
     }
 
     /// Top `k` allowed documents for `q`: by score, or by date in the given
-    /// order (`Desc` newest first, `Asc` oldest first).
+    /// order (`Desc` newest first, `Asc` oldest first), equal dates by id in
+    /// the same order, so that a longer list always starts with the shorter
+    /// one.
     ///
     /// Returns them with their doc ids and dates.
     fn top_docs(
@@ -478,7 +494,9 @@ impl SearchIndex {
     ) -> Result<Vec<Retrieved>> {
         let addrs: Vec<(f32, DocAddress)> = match by_date {
             Some(order) => {
-                collect(searcher, q, TopDocs::with_limit(k).order_by_fast_field::<i64>(DATE_FIELD, order), allow)?
+                let by_date = (SortByStaticFastValue::<i64>::for_field(DATE_FIELD), order);
+                let by_id = (SortByStaticFastValue::<u64>::for_field(DOC_ID_FIELD), order);
+                collect(searcher, q, TopDocs::with_limit(k).order_by((by_date, by_id)), allow)?
                     .into_iter()
                     .map(|(_, a)| (0.0, a))
                     .collect()
