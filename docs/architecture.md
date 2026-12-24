@@ -454,6 +454,11 @@ a mistake in the triggers; it is not part of a sync.
   bitset of message ids, kept in memory per mailbox and updated on change
   events. The Tantivy collector and the vector scan both take that bitset as
   an allow-list. Moving or flagging a million messages never re-indexes.
+  `in:` finds a folder by its role and by its name: a word for a role
+  (`MailboxRole::named`: "spam", "junk", "bin", "archive") finds the folder
+  with that role whatever the server calls it, and any folder with the text
+  in its name matches too. In an account without an archive folder,
+  `in:archive` is All Mail without the inbox (`filters.rs` in `rimu-core`).
 - Indexing runs as mail downloads: sync writes the raw file and rows, then
   queues the message. Keyword indexing is immediate, embedding runs
   newest-first at low priority: `Core::embed_step` embeds a few messages

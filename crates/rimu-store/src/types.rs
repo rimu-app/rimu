@@ -60,6 +60,25 @@ impl MailboxRole {
         }
     }
 
+    /// The role people mean by a folder name, whatever the server calls the
+    /// folder with that role.
+    ///
+    /// Input: the name as typed, in any case. Returns `None` for a name that
+    /// stands for no role; the input is arbitrary user text, so the final arm
+    /// is a deliberate fallback for an open domain.
+    pub fn named(name: &str) -> Option<Self> {
+        match name.trim().to_lowercase().as_str() {
+            "inbox" => Some(MailboxRole::Inbox),
+            "sent" | "sent mail" | "sent items" | "sent messages" => Some(MailboxRole::Sent),
+            "drafts" | "draft" => Some(MailboxRole::Drafts),
+            "trash" | "bin" | "deleted" | "deleted items" | "deleted messages" => Some(MailboxRole::Trash),
+            "junk" | "spam" | "junk email" | "junk e-mail" | "junk mail" | "bulk mail" => Some(MailboxRole::Junk),
+            "archive" | "archives" | "archived" => Some(MailboxRole::Archive),
+            "all" | "all mail" => Some(MailboxRole::All),
+            _ => None,
+        }
+    }
+
     /// Parse a stored role name.
     ///
     /// Input: the database text. Returns the role, or
@@ -359,6 +378,23 @@ pub struct MessageSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every role is found by its stored name; other words for one too, and a
+    /// folder's own name stands for none.
+    #[test]
+    fn roles_are_found_by_the_names_people_use() {
+        for role in MailboxRole::ALL {
+            assert_eq!(MailboxRole::named(role.as_str()), Some(role));
+        }
+        for (name, role) in
+            [("Spam", MailboxRole::Junk), ("Junk Email", MailboxRole::Junk), (" bin ", MailboxRole::Trash)]
+        {
+            assert_eq!(MailboxRole::named(name), Some(role), "{name}");
+        }
+        for name in ["", "Projects", "spam reports", "[Gmail]/Spam"] {
+            assert_eq!(MailboxRole::named(name), None, "{name}");
+        }
+    }
 
     #[test]
     fn every_auth_kind_round_trips() {

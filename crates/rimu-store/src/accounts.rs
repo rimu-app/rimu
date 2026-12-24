@@ -337,12 +337,13 @@ impl Store {
 
     /// Find mailboxes by a name fragment, across all accounts.
     ///
-    /// Input: the text of an `in:` search filter. A mailbox matches when its
-    /// role name equals the fragment or its name contains it, both ignoring
-    /// case. The name is tried as people read it ("Счета") and as the server
+    /// Input: the text of an `in:` search filter. A mailbox matches when the
+    /// fragment names its role ([`MailboxRole::named`]: "spam" finds "Junk
+    /// Email") or its name contains the fragment, both ignoring case. The name is tried as people read it ("Счета") and as the server
     /// lists it (modified UTF-7). Returns the matching mailbox ids.
     pub fn mailboxes_matching(&self, fragment: &str) -> Result<Vec<MailboxId>> {
         let needle = fragment.to_lowercase();
+        let wanted = MailboxRole::named(fragment).map(MailboxRole::as_str);
         self.read(|conn| {
             let mut stmt = conn.prepare_cached("SELECT id, name, role FROM mailbox ORDER BY id")?;
             let rows = stmt
@@ -353,7 +354,7 @@ impl Store {
             Ok(rows
                 .into_iter()
                 .filter(|(_, name, role)| {
-                    role.as_deref() == Some(needle.as_str())
+                    (wanted.is_some() && role.as_deref() == wanted)
                         || name.to_lowercase().contains(&needle)
                         || crate::mailbox_name::decode_mailbox_name(name).to_lowercase().contains(&needle)
                 })

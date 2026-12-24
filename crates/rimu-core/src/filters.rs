@@ -20,7 +20,10 @@ pub(crate) fn allow_list(store: &Store, filters: &[StateFilter]) -> Result<Optio
     for filter in filters {
         match filter {
             StateFilter::InMailbox { mailbox, negated } => {
-                let docs = docs_in(store, &store.mailboxes_matching(mailbox)?)?;
+                let mut docs = docs_in(store, &store.mailboxes_matching(mailbox)?)?;
+                if MailboxRole::named(mailbox) == Some(MailboxRole::Archive) {
+                    docs.union_with(&archived_in_all_mail(store)?);
+                }
                 names_mailbox |= !negated;
                 apply(store, &mut allow, &docs, *negated)?;
             }
@@ -45,6 +48,28 @@ pub(crate) fn allow_list(store: &Store, filters: &[StateFilter]) -> Result<Optio
         }
     }
     Ok(allow)
+}
+
+/// The archived messages of the accounts that have no archive folder but
+/// Gmail's All Mail, where archiving means leaving the inbox.
+///
+/// Input: the store. Returns the messages in those accounts' All Mail that
+/// are not also in their inbox.
+fn archived_in_all_mail(store: &Store) -> Result<DocSet> {
+    let mut archived = DocSet::new();
+    for account in store.accounts()? {
+        let mailboxes = store.mailboxes(account.id)?;
+        let with_role = |role: MailboxRole| -> Vec<MailboxId> {
+            mailboxes.iter().filter(|m| m.role == Some(role)).map(|m| m.id).collect()
+        };
+        if !with_role(MailboxRole::Archive).is_empty() {
+            continue;
+        }
+        let mut docs = docs_in(store, &with_role(MailboxRole::All))?;
+        docs.subtract(&docs_in(store, &with_role(MailboxRole::Inbox))?);
+        archived.union_with(&docs);
+    }
+    Ok(archived)
 }
 
 /// Union of the messages in the given mailboxes.

@@ -505,6 +505,57 @@ fn in_finds_a_mailbox_by_its_readable_name() {
     assert_eq!(subjects(&core, "in:\"&BCEERwQ1BEIEMA-\""), vec!["Electricity"], "the wire name still works");
 }
 
+/// `in:` finds a folder by what it is for, whatever the server calls it; on
+/// Gmail the archive is All Mail without the inbox.
+#[test]
+fn in_finds_a_folder_by_its_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(dir.path()).unwrap();
+    let store = core.store();
+    let gmail = store.add_account("me@gmail.com", "Me").unwrap();
+    let work = store.add_account("me@work.example", "Me").unwrap();
+    let mailbox = |account, name: &str, role| store.upsert_mailbox(account, name, role).unwrap();
+    let gmail_inbox = mailbox(gmail, "INBOX", Some(MailboxRole::Inbox));
+    let all_mail = mailbox(gmail, "[Gmail]/All Mail", Some(MailboxRole::All));
+    let label = mailbox(gmail, "Receipts", None);
+    let work_inbox = mailbox(work, "INBOX", Some(MailboxRole::Inbox));
+    let old = mailbox(work, "Old", Some(MailboxRole::Archive));
+    let junk = mailbox(work, "Junk Email", Some(MailboxRole::Junk));
+    let deleted = mailbox(work, "Deleted Items", Some(MailboxRole::Trash));
+    let project = mailbox(work, "Project archive", None);
+    let places: [(&str, &[MailboxId]); 8] = [
+        ("Kept in the inbox", &[gmail_inbox, all_mail]),
+        ("Archived", &[all_mail]),
+        ("Archived receipt", &[all_mail, label]),
+        ("Work today", &[work_inbox]),
+        ("Work before", &[old]),
+        ("Win a prize", &[junk]),
+        ("Thrown away", &[deleted]),
+        ("Plan", &[project]),
+    ];
+    for (n, (subject, mailboxes)) in places.iter().enumerate() {
+        for mailbox in *mailboxes {
+            let mail = raw(&format!("{n}@x"), "a@x.io", subject, "text");
+            core.ingest(&at(*mailbox, n as u32 + 1, Flags::default()), &mail).unwrap();
+        }
+    }
+    while core.index_pending(10).unwrap() > 0 {}
+
+    let archived = vec!["Archived", "Archived receipt", "Plan", "Work before"];
+    assert_eq!(subject_set(&core, "in:archive"), archived, "by role, and by name");
+    assert_eq!(subject_set(&core, "folder:Archive"), archived);
+    assert_eq!(subject_set(&core, "in:archive in:receipts"), vec!["Archived receipt"]);
+    assert_eq!(subject_set(&core, "-in:archive"), vec!["Kept in the inbox", "Work today"]);
+    for query in ["in:spam", "in:junk", "in:Spam", "in:\"junk email\""] {
+        assert_eq!(subject_set(&core, query), vec!["Win a prize"], "{query}");
+    }
+    for query in ["in:trash", "in:bin", "in:deleted"] {
+        assert_eq!(subject_set(&core, query), vec!["Thrown away"], "{query}");
+    }
+    assert_eq!(subject_set(&core, "in:\"all mail\"").len(), 3);
+    assert!(subjects(&core, "in:nowhere").is_empty());
+}
+
 #[test]
 fn a_conversation_takes_and_loses_labels_without_leaving_its_mailbox() {
     let (_dir, core, inbox, ..) = fixture();

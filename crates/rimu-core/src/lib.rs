@@ -129,9 +129,9 @@ pub struct SearchPage {
 /// Each list holds the index terms the keyword query searched for there: the
 /// typed words with their stems, completions and typo corrections; a quoted
 /// phrase is one entry, its words joined by spaces, and `inv*` stands for
-/// every word starting with "inv". A plain word is in every
-/// list, an operator's word only where it looked (`from:anna` is in `sender`
-/// alone). Pass a list to [`mark_text`] or [`Core::render_message_marked`].
+/// every word starting with "inv". A plain word is in every list, an
+/// operator's word only where it looked (`from:anna` is in `sender` alone).
+/// Pass a list to [`mark_text`] or [`Core::render_message_marked`].
 /// Results found by meaning alone are not highlighted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchHighlight {

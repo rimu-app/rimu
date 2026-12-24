@@ -815,7 +815,9 @@ fn resolve_mailbox(core: &Core, fragment: &str) -> anyhow::Result<MailboxId> {
             // Prefer an exact role or name over fragments ("inbox" also matches "Inbox/Old").
             for id in &matches {
                 let mailbox = core.store().mailbox(*id)?;
-                if mailbox.role.is_some_and(|r| r.as_str() == fragment) || mailbox.name.eq_ignore_ascii_case(fragment) {
+                if (mailbox.role.is_some() && mailbox.role == MailboxRole::named(fragment))
+                    || mailbox.name.eq_ignore_ascii_case(fragment)
+                {
                     return Ok(*id);
                 }
             }

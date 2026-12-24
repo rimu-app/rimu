@@ -57,7 +57,7 @@ restriction.
 | `from:`, `to:` (To+Cc), `cc:`, `subject:`, `body:`, `attachment:`, `filename:` | Field-restricted text. | Tantivy |
 | `has:attachment`, `after:`, `before:`, `date:` (`YYYY[-MM[-DD]]`) | Immutable filters. | Tantivy |
 | `account:gmail` | Account contains this text (case-insensitive). | Tantivy |
-| `in:NAME`, `folder:NAME`, `-in:spam` | `StateFilter::InMailbox { mailbox, negated }` (value as typed). | store |
+| `in:NAME`, `folder:NAME`, `-in:spam` | `StateFilter::InMailbox { mailbox, negated }` (value as typed; the store matches a folder's role or part of its name). | store |
 | `in:all`, `in:anywhere`, `in:*` | `StateFilter::AllMailboxes` (include Trash/Spam). | store |
 | `is:unread`, `is:read`, `is:starred` (`is:flagged`), `-is:…` | `StateFilter::Is { flag, negated }`. | store |
 
