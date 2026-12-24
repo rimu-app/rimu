@@ -513,6 +513,7 @@ public final class AppModel {
         if revealsMailboxTab {
             tabs.selectMailbox()
             cancelTypedQuery()
+            columns.closeSidebarOverList()
         }
         if typedQuery == nil {
             searchText = ""
@@ -768,7 +769,10 @@ public final class AppModel {
             focusRequest = .search
             searchFocusToken += 1
         case .clearSearch:
-            await clearSearch()
+            // Esc closes the sidebar open over the list first.
+            if !columns.closeSidebarOverList() {
+                await clearSearch()
+            }
         case .undo:
             await undoLast()
         case .sync:
@@ -900,7 +904,7 @@ public final class AppModel {
         case .focusSearch:
             return nil
         case .clearSearch:
-            return !searchText.isEmpty || list.isSearch ? nil : "No search to clear"
+            return !searchText.isEmpty || list.isSearch || columns.showsSidebarOverList ? nil : "No search to clear"
         case .undo:
             return undo.newest == nil ? "Nothing to undo" : nil
         case .sync:

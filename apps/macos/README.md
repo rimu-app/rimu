@@ -1682,6 +1682,14 @@ message list's (280 to 560, 380 at first) are kept in the app's preferences
 (`MainColumns`) and are the same at the next launch. A snapshot run has the
 first ones and changes nothing.
 
+In a window narrower than 1100 (Figma "Reading view, small window") the
+sidebar has no column, so the list and the message keep their room. The
+toolbar's sidebar button opens it over the list; the button in the sidebar,
+a click beside it, Esc and choosing a mailbox or saved search close it. The
+choice made in a wider window comes back with the room. The window's
+smallest size is 900×560. For snapshot runs `RIMU_SNAPSHOT_SIDEBAR=over-list`
+with `RIMU_SNAPSHOT_WINDOW_SIZE=900x560` opens it.
+
 The top group holds the unified smart mailboxes. Under "Accounts" each
 account is a disclosure row (chevron, account icon, name, inbox unread count);
 clicking it only expands or collapses it. Accounts start collapsed and the

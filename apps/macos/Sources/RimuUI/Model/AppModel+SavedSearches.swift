@@ -85,6 +85,7 @@ extension AppModel {
         }
         savedSearches.cancelEdit()
         cancelTypedQuery()
+        columns.closeSidebarOverList()
         searchText = saved.query
         searchCaret = saved.query.utf16.count
         searchSelectionLength = 0

@@ -7,7 +7,10 @@ import SwiftUI
 /// (380 wide) and the reading pane. With mail tabs open, a tab bar sits
 /// under the toolbar and a mail tab shows the same reading pane, over its own
 /// reader and without the list. Columns resize by dragging their right
-/// edges and stay as they were left (`MainColumns`). The window's title bar is hidden; the traffic lights sit in the
+/// edges and stay as they were left (`MainColumns`). A window under 1100
+/// has no sidebar column: the toolbar's button opens the sidebar over the
+/// list (Figma "Reading view, small window"), and a click beside it, Esc or
+/// choosing a mailbox closes it. The window's title bar is hidden; the traffic lights sit in the
 /// sidebar's 52 pt title bar row.
 public struct MainWindow: View {
     /// The window model.
@@ -36,7 +39,7 @@ public struct MainWindow: View {
     public var body: some View {
         @Bindable var columns: MainColumns = model.columns
         return HStack(spacing: 0) {
-            if columns.showsSidebar {
+            if columns.showsSidebarColumn {
                 SidebarView(model: model, onCollapse: toggleSidebar)
                     .frame(width: columns.sidebarWidth)
                     .overlay(alignment: .trailing) {
@@ -47,7 +50,7 @@ public struct MainWindow: View {
                     .transition(Motion.transition(.move(edge: .leading), reduce: reduceMotion))
             }
             VStack(spacing: 0) {
-                MainToolbar(model: model, focus: $focus, sidebarHidden: !columns.showsSidebar, onShowSidebar: toggleSidebar)
+                MainToolbar(model: model, focus: $focus, sidebarHidden: !columns.showsSidebarColumn, onShowSidebar: toggleSidebar)
                     // Above the list and pane, which the search hint panel overlaps.
                     .zIndex(1)
                 if model.list.isSearch && model.tabs.active == nil {
@@ -63,6 +66,10 @@ public struct MainWindow: View {
                     mailboxTab
                 }
             }
+        }
+        .overlay(alignment: .topLeading) { sidebarOverList }
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
+            columns.windowResized(to: width)
         }
         .ignoresSafeArea(.container, edges: .top)
         .quickLookPreview(quickLookBinding)
@@ -142,8 +149,8 @@ public struct MainWindow: View {
         }
         .onChange(of: model.sidebarRevealRequest) { _, _ in
             // A search is being saved: its row is named in the sidebar.
-            if !columns.showsSidebar {
-                toggleSidebar()
+            withAnimation(Motion.animation(.easeOut(duration: 0.18), reduce: reduceMotion)) {
+                columns.revealSidebar()
             }
         }
         .onChange(of: model.compose.pendingOpen) { _, _ in
@@ -201,10 +208,28 @@ public struct MainWindow: View {
         Binding(get: { model.quickLookURL }, set: { model.quickLookURL = $0 })
     }
 
-    /// Show or hide the sidebar, also for the next launch.
+    /// The sidebar over the list and pane of a small window, with the shadow
+    /// every floating panel has; a click beside it closes it.
+    @ViewBuilder private var sidebarOverList: some View {
+        if model.columns.showsSidebarOverList {
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: toggleSidebar)
+                    .accessibilityHidden(true)
+                SidebarView(model: model, onCollapse: toggleSidebar)
+                    .frame(width: model.columns.sidebarWidth)
+                    // Only the panel casts it, not each row in it.
+                    .background(Palette.sidebar.popoverShadow())
+                    .transition(Motion.transition(.move(edge: .leading), reduce: reduceMotion))
+            }
+        }
+    }
+
+    /// Show or hide the sidebar.
     private func toggleSidebar() {
         withAnimation(Motion.animation(.easeOut(duration: 0.18), reduce: reduceMotion)) {
-            model.columns.showsSidebar.toggle()
+            model.columns.toggleSidebar()
         }
     }
 

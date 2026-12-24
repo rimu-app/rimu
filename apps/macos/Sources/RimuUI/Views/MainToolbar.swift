@@ -4,7 +4,9 @@ import SwiftUI
 /// a bottom hairline, the title (Headline: the mailbox, or the mail tab's subject) at left, with the quick
 /// filter buttons 10 after a mailbox's title (Figma "43 · Quick filters"), the search field in
 /// the middle and, at right, the palette keycap, Receive mail (Figma
-/// "Receive mail · entry points") and the compose button.
+/// "Receive mail · entry points") and the compose button. In a small window
+/// (Figma "Reading view, small window") the title and the buttons take only
+/// the width they need and the search field, 16 from both, gets the rest.
 struct MainToolbar: View {
     /// The main window model.
     let model: AppModel
@@ -32,12 +34,11 @@ struct MainToolbar: View {
                         .padding(.leading, 4)
                 }
             }
-            .frame(width: Metrics.scaled(200), alignment: .leading)
-            Spacer(minLength: 8)
+            .frame(width: sideWidth, alignment: .leading)
+            Spacer(minLength: isSmall ? 0 : 8)
             SearchField(model: model, focus: focus)
-            Spacer(minLength: 8)
+            Spacer(minLength: isSmall ? 0 : 8)
             HStack(spacing: 4) {
-                Spacer(minLength: 0)
                 Button {
                     Task { await model.perform(.openCommandPalette) }
                 } label: {
@@ -55,7 +56,7 @@ struct MainToolbar: View {
                 }
                 .disabled(!model.canPerform(.compose))
             }
-            .frame(width: Metrics.scaled(200))
+            .frame(width: sideWidth, alignment: .trailing)
         }
         .padding(.leading, sidebarHidden ? 80 : 16)
         .padding(.trailing, 12)
@@ -64,6 +65,17 @@ struct MainToolbar: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
         }
+    }
+
+    /// Whether the window is too small for the sidebar's column.
+    private var isSmall: Bool {
+        model.columns.isSmallWindow
+    }
+
+    /// The width of the title's side and the buttons' side: equal, so the
+    /// search field is centred, or their own in a small window.
+    private var sideWidth: CGFloat? {
+        isSmall ? nil : Metrics.scaled(200)
     }
 
     /// The title: the mail tab's subject, else the mailbox tab's title.

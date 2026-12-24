@@ -3,7 +3,9 @@ import Observation
 
 /// The main window's columns: whether the sidebar shows and how wide the
 /// sidebar and the message list are, kept in the preference store so they
-/// are as the user left them at the next launch.
+/// are as the user left them at the next launch. In a small window the
+/// sidebar has no column: it opens over the list for a moment, and the
+/// user's choice for a wider window stays as it is.
 @MainActor
 @Observable
 public final class MainColumns {
@@ -11,12 +13,14 @@ public final class MainColumns {
     public nonisolated static let sidebarWidths: ClosedRange<CGFloat> = 200...320
     /// Message list width limits; 380 is the design width.
     public nonisolated static let listWidths: ClosedRange<CGFloat> = 280...560
+    /// The window width below which the sidebar has no column of its own.
+    public nonisolated static let sidebarNeeds: CGFloat = 1100
     /// The sidebar's width until it is changed.
     nonisolated static let defaultSidebarWidth: CGFloat = 232
     /// The message list's width until it is changed.
     nonisolated static let defaultListWidth: CGFloat = 380
 
-    /// Whether the sidebar is shown.
+    /// Whether the sidebar is shown in a window wide enough for its column.
     public var showsSidebar: Bool {
         didSet { store.set(showsSidebar, forKey: Keys.showsSidebar) }
     }
@@ -24,6 +28,16 @@ public final class MainColumns {
     public var sidebarWidth: CGFloat
     /// The message list's width; stored by `saveWidths()`, once a drag ends.
     public var listWidth: CGFloat
+
+    /// Whether the window is too small for the sidebar's column.
+    public private(set) var isSmallWindow: Bool = false
+    /// Whether the sidebar was opened over the list of a small window; never stored.
+    public private(set) var showsSidebarOverList: Bool = false
+
+    /// Whether the sidebar has its column beside the list.
+    public var showsSidebarColumn: Bool {
+        showsSidebar && !isSmallWindow
+    }
 
     /// Where the columns are kept.
     @ObservationIgnored private let store: PreferenceStore
@@ -47,6 +61,51 @@ public final class MainColumns {
         showsSidebar = store.object(forKey: Keys.showsSidebar) as? Bool ?? true
         sidebarWidth = Self.width(store.object(forKey: Keys.sidebarWidth), in: Self.sidebarWidths) ?? Self.defaultSidebarWidth
         listWidth = Self.width(store.object(forKey: Keys.listWidth), in: Self.listWidths) ?? Self.defaultListWidth
+    }
+
+    /// The window was opened or resized: below `sidebarNeeds` the sidebar
+    /// gives up its column; one open over the list closes when the window
+    /// has room again.
+    ///
+    /// - Parameter width: The window's width.
+    public func windowResized(to width: CGFloat) {
+        let small: Bool = width < Self.sidebarNeeds
+        guard small != isSmallWindow else {
+            return
+        }
+        isSmallWindow = small
+        showsSidebarOverList = false
+    }
+
+    /// The sidebar button: show or hide the sidebar, also for the next
+    /// launch, or in a small window open or close it over the list.
+    public func toggleSidebar() {
+        if isSmallWindow {
+            showsSidebarOverList.toggle()
+        } else {
+            showsSidebar.toggle()
+        }
+    }
+
+    /// Show the sidebar where it is hidden (a row in it is being named).
+    public func revealSidebar() {
+        if isSmallWindow {
+            showsSidebarOverList = true
+        } else if !showsSidebar {
+            showsSidebar = true
+        }
+    }
+
+    /// Close the sidebar open over the list.
+    ///
+    /// - Returns: Whether it was open.
+    @discardableResult
+    public func closeSidebarOverList() -> Bool {
+        guard showsSidebarOverList else {
+            return false
+        }
+        showsSidebarOverList = false
+        return true
     }
 
     /// Store both widths (a column's drag ended).

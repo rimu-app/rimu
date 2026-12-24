@@ -52,6 +52,8 @@ import WebKit
 /// "Add signature" checkbox.
 /// `RIMU_SNAPSHOT_UNREAD=1` marks the list's first conversation unread in
 /// the data directory before the keys (use it on a copy only).
+/// `RIMU_SNAPSHOT_SIDEBAR=over-list` opens the sidebar over the list of a
+/// small window (`RIMU_SNAPSHOT_WINDOW_SIZE=900x560`) after the keys.
 /// `RIMU_SNAPSHOT_SORT_MENU=1` opens the search results' Sort menu after the keys.
 /// `RIMU_SNAPSHOT_TABS_MENU=1` opens the All tabs menu after the keys.
 /// `RIMU_SNAPSHOT_ALWAYS_SENDER=<address>` stores an always-load rule for
@@ -347,6 +349,9 @@ public enum DevSnapshot {
             for press: KeyPress in keyPresses(from: keys) {
                 send(press)
                 try? await Task.sleep(for: .seconds(0.5))
+            }
+            if environment["RIMU_SNAPSHOT_SIDEBAR"] == "over-list" {
+                model?.columns.revealSidebar()
             }
             if environment["RIMU_SNAPSHOT_TABS_MENU"] == "1" {
                 model?.tabs.openMenu()
