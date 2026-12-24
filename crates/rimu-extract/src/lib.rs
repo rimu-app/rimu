@@ -4,13 +4,18 @@
 //! third-party parsing is wrapped so that corrupt input yields `None` instead
 //! of a panic. See the crate README for the supported formats.
 
+mod cfb;
+mod doc;
 mod html;
+mod legacy;
 mod meta_charset;
 mod odf;
 mod ooxml;
 mod pdf;
+mod ppt;
 mod rtf;
 mod text;
+mod xls;
 mod zipio;
 
 pub use html::{decode_entities, html_to_text};
@@ -60,6 +65,8 @@ enum Format {
     Xlsx,
     Pptx,
     Odf,
+    /// `.doc`, `.xls` and `.ppt`: which one is told by the content.
+    LegacyOffice,
     Html,
     Rtf,
     Calendar,
@@ -96,6 +103,11 @@ impl Format {
             "application/vnd.oasis.opendocument.text"
             | "application/vnd.oasis.opendocument.spreadsheet"
             | "application/vnd.oasis.opendocument.presentation" => Self::Odf,
+            "application/msword"
+            | "application/vnd.ms-excel"
+            | "application/x-msexcel"
+            | "application/vnd.ms-powerpoint"
+            | "application/x-mspowerpoint" => Self::LegacyOffice,
             "text/html" | "application/xhtml+xml" => Self::Html,
             "text/calendar" => Self::Calendar,
             "application/rtf" | "text/rtf" | "text/richtext" => Self::Rtf,
@@ -117,6 +129,7 @@ impl Format {
             "xlsx" | "xlsm" => Self::Xlsx,
             "pptx" | "pptm" => Self::Pptx,
             "odt" | "ods" | "odp" | "ott" | "ots" | "otp" => Self::Odf,
+            "doc" | "dot" | "xls" | "xlt" | "ppt" | "pps" | "pot" => Self::LegacyOffice,
             "html" | "htm" | "xhtml" => Self::Html,
             "ics" | "ical" | "ifb" => Self::Calendar,
             "rtf" => Self::Rtf,
@@ -127,10 +140,10 @@ impl Format {
 
     /// Run the extractor for this format.
     ///
-    /// Inputs: the attachment bytes and limits. Returns the raw (not yet
+    /// Inputs: the attachment bytes, file name and limits. Returns the raw (not yet
     /// normalized) text as [`Extraction::Text`], [`Extraction::NoText`] if
     /// extraction failed, or for a PDF also `TimedOut` or `Busy`.
-    fn extract(self, data: &[u8], limits: &Limits) -> Extraction {
+    fn extract(self, data: &[u8], filename: Option<&str>, limits: &Limits) -> Extraction {
         let found = |text: Option<String>| text.map_or(Extraction::NoText, Extraction::Text);
         match self {
             Self::Pdf => pdf::extract_pdf(data),
@@ -138,10 +151,29 @@ impl Format {
             Self::Xlsx => found(ooxml::extract_xlsx(data, limits)),
             Self::Pptx => found(ooxml::extract_pptx(data, limits)),
             Self::Odf => found(odf::extract_odf(data, limits)),
+            Self::LegacyOffice if data.starts_with(&cfb::MAGIC) => found(legacy::extract(data, limits)),
+            Self::LegacyOffice => Self::extract_mislabelled(data, filename, limits),
             Self::Html => Extraction::Text(html::extract_html(data)),
             Self::Rtf => Extraction::Text(rtf::extract_rtf(data)),
             Self::Calendar => Extraction::Text(text::extract_ics(data)),
             Self::PlainText => Extraction::Text(text::extract_plain(data)),
+        }
+    }
+
+    /// Read a file called a legacy Office document that is not a compound
+    /// file: often RTF saved as `.doc`, or a type some senders misuse (a
+    /// `.csv` sent as `application/vnd.ms-excel`).
+    ///
+    /// Inputs: the bytes, the file name and limits. Returns what the RTF
+    /// reader or the extractor of the name's extension makes of it, or
+    /// [`Extraction::NoText`].
+    fn extract_mislabelled(data: &[u8], filename: Option<&str>, limits: &Limits) -> Extraction {
+        if data.starts_with(b"{\\rtf") {
+            return Self::Rtf.extract(data, filename, limits);
+        }
+        match filename.and_then(Self::from_extension) {
+            Some(Self::LegacyOffice) | None => Extraction::NoText,
+            Some(other) => other.extract(data, filename, limits),
         }
     }
 }
@@ -186,7 +218,7 @@ pub fn extract_attachment(data: &[u8], mime: &str, filename: Option<&str>, limit
         return Extraction::NoText;
     }
     let Some(format) = Format::detect(mime, filename) else { return Extraction::NoText };
-    let raw = match catch_unwind(AssertUnwindSafe(|| format.extract(data, limits))) {
+    let raw = match catch_unwind(AssertUnwindSafe(|| format.extract(data, filename, limits))) {
         Ok(Extraction::Text(raw)) => raw,
         Ok(other @ (Extraction::NoText | Extraction::TimedOut | Extraction::Busy)) => return other,
         Err(_) => return Extraction::NoText,

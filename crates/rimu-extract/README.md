@@ -24,6 +24,7 @@ again once `pdf_parser_busy()` is false).
 | DOCX, XLSX, PPTX | `zip` + `quick-xml` (paragraphs, shared/inline strings, slides + notes) |
 | ODT, ODS, ODP | `content.xml` text |
 | HTML | hand-written converter (drops script/style/head, decodes entities) |
+| DOC, XLS, PPT (Office 97-2003) | hand-written compound-file reader (`cfb.rs`); DOC through the piece table, XLS shared and cell strings and sheet names (BIFF5/8), PPT text records of slides and notes |
 | RTF | control-word stripper (`\'hh` in code page 1251, 932, 936, 949, 950 or 1252, `\uN`) |
 | iCalendar (.ics) | SUMMARY, DESCRIPTION, LOCATION, COMMENT, attendee names |
 | txt, csv, tsv, md, json | decoded text |
@@ -34,7 +35,13 @@ HTML that is not UTF-8 is read in the charset its `<meta>` tag names, if any
 they get here.
 MIME decides first; unknown or generic MIME types (`application/octet-stream`,
 `application/zip`) fall back to the file extension. Images, audio, video,
-archives and legacy `.doc/.xls/.ppt` are unsupported.
+and archives are unsupported.
+
+A file called `.doc`, `.xls` or `.ppt` that is not a compound file is read as RTF if it is one, else by its
+name's extension (a `.csv` sent as `application/vnd.ms-excel`).
+
+Legacy Office misses: encrypted files (no text), Word 95 and older, numbers and dates in cells, cell comments,
+charts, embedded objects. PowerPoint files saved incrementally also give text of earlier versions.
 
 Zip entries are capped at `max_input_bytes * 4` decompressed bytes (zip-bomb guard). A spreadsheet or
 presentation also has that much for all of its parts together and at most 1000 parts; when either runs out,
