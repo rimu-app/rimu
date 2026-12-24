@@ -733,6 +733,12 @@ pub struct DraftInfo {
     /// `None` queues it from whoever the draft resolves to by then.
     #[uniffi(default = None)]
     pub expected_sender: Option<ShownSender>,
+    /// For the editor only: whether the message answered or forwarded is
+    /// encrypted mail that opens. Without [`DraftInfo::quoted`] its
+    /// original was left out ([`crate::Rimu::encrypted_original`] gives
+    /// it); with it, it goes out unencrypted.
+    #[uniffi(default = false)]
+    pub answers_encrypted: bool,
 }
 
 /// The sender an editor shows: the address after "From" and the signed mark.
@@ -749,6 +755,19 @@ impl From<ShownSender> for rimu_core::ExpectedSender {
     /// Convert to the core's record.
     fn from(shown: ShownSender) -> Self {
         Self { email: shown.email, signing: shown.signing.map(Into::into) }
+    }
+}
+
+impl From<rimu_core::OutgoingAttachment> for DraftFile {
+    /// Convert a file the core attached, to be sent as it is.
+    fn from(file: rimu_core::OutgoingAttachment) -> Self {
+        Self {
+            filename: file.filename,
+            mime: file.mime,
+            data: file.data,
+            inline_cid: file.inline_cid,
+            reduce_file_size: false,
+        }
     }
 }
 

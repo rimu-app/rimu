@@ -1023,6 +1023,19 @@ mail"). The core opens it; the app shows what happened
   no key for <account>" with "Add Key…", which opens Settings › Accounts
   on that account; "Encrypted · no certificate for <account>"; or
   "Encrypted · damaged".
+- Answered: Rimu sends unencrypted mail only, so a reply to or a forward
+  of an opened message starts without the original and its files, under
+  "Re: Encrypted message" when its subject was hidden (Figma 650:86234
+  light, 650:87045 dark; `ComposeModel+EncryptedOriginal`,
+  `ComposeDraft.answersEncrypted`). The compose window says "Encrypted ·
+  original left out" where the original's card goes
+  (`ComposeEncryptedOriginalBar`), the quick reply in a row above the
+  recipients (`QuickReplyEncryptedOriginalRow`). "Include unencrypted"
+  puts in the original, its files and, unless another was written, its
+  subject; the card's caption then ends with "not encrypted" and the
+  quick reply says "Original included · not encrypted". "Remove" takes
+  all of that out again, and so does another mode of the quick reply. A
+  signature at the very end is in the text while there is no original.
 - Settings › Accounts has an "ENCRYPTION" block per account
   (`EncryptionBlock`, `AppModel+Encryption`). "PGP key": "Import…" (a key
   file; a locked key asks for its passphrase in `ImportPgpKeyDialog`) and
@@ -1061,6 +1074,9 @@ For snapshots, `RIMU_SNAPSHOT_ENCRYPTION=pgp` (or `smime`, each also with
 `-open`; `pgp-signed`, `no-key`, `no-certificate`, `damaged`) shows a state
 on the open message, and `keys`, `passphrase` or `remove` a state of
 Settings › Accounts, in memory only (`EncryptionSnapshotSample`).
+`RIMU_SNAPSHOT_ENCRYPTED_ORIGINAL=compose` (or `compose-included`, `quick`,
+`quick-included`) shows an answer to encrypted mail
+(`EncryptedOriginalSnapshotSample`).
 
 ### Signing outgoing mail
 
@@ -2362,7 +2378,8 @@ is on screen above it): switching to Forward takes the core's quoted original
 and its inline images (no chips), switching back to Reply or Reply all drops
 them, and a saved quick forward comes back with the pair it was saved with;
 its generated tail is the signature only. Without an open conversation `r`, `a` and `f` still open a
-compose window (a forward started there is not linked).
+compose window (a forward started there is not linked, except one of
+encrypted mail).
 
 In the quick reply, the compose window and Zen, Markdown marker characters
 (heading `#`, emphasis `*`/`_`, backticks, quote `>`, list markers, link and

@@ -6,8 +6,8 @@ import SwiftUI
 /// bg/surface, 1 pt accent/default border and a 3 pt accent ring at 22%;
 /// after a Send held back by the missing attachment warning a 2 pt
 /// status/warning border and a glow, `QuickReplyOutline`)
-/// with the context row (only when answering an earlier message), the
-/// recipients row, the Markdown body, the attachments and the actions row.
+/// with the context row (only when answering an earlier message), the row
+/// about an encrypted original (only when answering one), the recipients row, the Markdown body, the attachments and the actions row.
 struct QuickReplyBox: View {
     /// The main window model.
     let model: AppModel
@@ -29,6 +29,13 @@ struct QuickReplyBox: View {
                 QuickReplyContextRow(text: contextText) {
                     let press: QuickReplyPress = quick.press
                     Task { await model.replyToLatestInstead(of: press) }
+                }
+            }
+            if quick.compose.draft.answersEncrypted {
+                QuickReplyEncryptedOriginalRow(
+                    isIncluded: quick.compose.sendsEncryptedOriginal, isFirst: !quick.isEarlier
+                ) {
+                    Task { await quick.toggleEncryptedOriginal() }
                 }
             }
             QuickReplyRecipientsRow(model: model, quick: quick)

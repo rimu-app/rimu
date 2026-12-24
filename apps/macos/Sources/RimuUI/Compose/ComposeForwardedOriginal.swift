@@ -6,7 +6,8 @@ import SwiftUI
 /// the Markdown source pane, under the text. It shows the draft's quoted
 /// HTML as the core renders it (`ComposeModel.renderQuoted()`) in a message web view whose `rimu-cid:`
 /// images come from the draft's inline images, with the caption and
-/// "Remove" (`ComposeModel.removeQuotedOriginal()`) above it. An original
+/// "Remove" (`ComposeModel.removeQuotedOriginal()`; for one that was
+/// encrypted `removeEncryptedOriginal()`) above it. An original
 /// taller than `maxHeight` allows scrolls inside the card. Nothing is drawn
 /// until the original is rendered; the window asks for the rendering
 /// (`ComposeWindow`), because a view that draws nothing runs no task.
@@ -47,8 +48,8 @@ struct ComposeForwardedOriginal: View {
                     needsLightPaper: rendering.rendered.needsLightPaper,
                     darkening: BodyPaper.darkening(setting: darkensLightEmails))
                 ForwardedOriginalCard(
-                    caption: rendering.caption, style: ForwardedOriginalStyle.compose(treatment: treatment),
-                    onRemove: { model.removeQuotedOriginal() }
+                    caption: model.quotedCaption ?? rendering.caption, style: ForwardedOriginalStyle.compose(treatment: treatment),
+                    onRemove: { remove() }
                 ) {
                     ScrollingOriginal(
                         document: rendering.rendered.document, treatment: treatment, loader: imageLoader,
@@ -58,6 +59,15 @@ struct ComposeForwardedOriginal: View {
                     .id(BodyHeightCache.Key(messageID: Self.bodyKey, document: rendering.rendered.document, treatment: treatment))
                 }
             }
+        }
+    }
+
+    /// Take the original out of the draft.
+    private func remove() {
+        if model.sendsEncryptedOriginal {
+            Task { await model.removeEncryptedOriginal() }
+        } else {
+            model.removeQuotedOriginal()
         }
     }
 

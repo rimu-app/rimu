@@ -77,4 +77,14 @@ extension RimuMailService {
     public func relistEncryptedMail() throws -> UInt64 {
         try core.relistEncryptedMail()
     }
+
+    /// Forwards to `Rimu.encryptedOriginal(messageId:kind:)`.
+    ///
+    /// - Parameters:
+    ///   - messageId: The message.
+    ///   - kind: Whether it is replied to or forwarded.
+    /// - Returns: What the answer leaves out, or `nil`.
+    public func encryptedOriginal(messageId: UInt64, kind: AnswerKind) throws -> EncryptedOriginal? {
+        try core.encryptedOriginal(messageId: messageId, kind: kind)
+    }
 }

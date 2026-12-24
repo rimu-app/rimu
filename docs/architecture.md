@@ -2531,6 +2531,15 @@ Sending encrypted mail is a later slice; signing what is sent is under
   last eight. Everything that reads a message (rendering, details,
   attachments, the signature check) goes through it. A message that
   cannot be opened reads as its outer header over an empty body.
+- Answers (`rimu-core/src/encrypted_original.rs`): what is sent is not
+  encrypted, so `reply_draft` and `forward_draft` of encrypted mail come
+  without `quoted`, without attachments and, when the outer subject
+  differs from the one inside, with "Encrypted message" as the subject.
+  `Core::encrypted_original` gives what was left out, for the user who
+  asks to include it. `DraftInfo.answers_encrypted` tells the app that a
+  draft is such an answer; for a saved draft it follows from the message
+  it answers (`draft_answers_encrypted`) and is not stored. A draft of
+  another mail program that quotes in its text is not called one.
 - Status: `Core::encryption_status` and `MessageDetailsInfo.encryption`
   (`EncryptionStatus`): opened with a PGP key (its id) or a certificate
   (its issuer), no key (which kind, and the account's address), or damaged.
@@ -2562,7 +2571,8 @@ Sending encrypted mail is a later slice; signing what is sent is under
 - Tests: `crates/rimu-crypto/tests/decryption.rs` (samples from
   `fixtures/make.sh`, tampered copies, a test identity made with the
   `rsa` crate) and `crates/rimu-core/tests/encrypted_mail.rs` (end to
-  end, with injected identities). The Keychain identity is tested against
+  end, with injected identities; `encrypted_original.rs` beside it covers
+  answers). The Keychain identity is tested against
   a temporary keychain file; the user's keychains are not touched.
 - Known advisories in rPGP's dependencies that matter once secret keys
   are used: `rsa` (RUSTSEC-2023-0071, a timing side channel in RSA

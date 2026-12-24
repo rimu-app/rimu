@@ -31,7 +31,8 @@ public struct QuotedRendering: Equatable, Sendable {
 /// original", a reply's "Original message"): the draft's quoted HTML
 /// rendered by the core (`MailService.renderQuoted`). The card asks for
 /// a rendering whenever the quoted HTML changes; "Remove" is
-/// `removeQuotedOriginal()`.
+/// `removeQuotedOriginal()`, or `removeEncryptedOriginal()` when the
+/// original was encrypted.
 extension ComposeModel {
     /// The rendering to show: the last one, while it still belongs to the
     /// draft's quoted HTML; `nil` without a quoted original or before it is rendered.
@@ -40,6 +41,14 @@ extension ComposeModel {
             return nil
         }
         return rendering
+    }
+
+    /// The card's caption (`QuotedRendering.caption`), which ends with "not
+    /// encrypted" for an original that was encrypted; `nil` before it is rendered.
+    public var quotedCaption: String? {
+        shownQuotedRendering.map { rendering in
+            sendsEncryptedOriginal ? "\(rendering.caption) · \(EncryptedOriginalText.notEncrypted)" : rendering.caption
+        }
     }
 
     /// Render the draft's quoted HTML off the main thread and keep the

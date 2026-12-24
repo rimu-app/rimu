@@ -11,6 +11,7 @@ mod blocked_senders;
 mod compose;
 mod draft_versions;
 mod encrypted_mail;
+mod encrypted_original;
 mod error;
 mod file_messages;
 mod filters;
@@ -57,6 +58,7 @@ pub use encrypted_mail::{
     generate_pgp_key, import_pgp_key, pgp_key_names_mailbox, CredentialLookup, EncryptionKind, EncryptionStatus,
     OwnPgpKey, OwnSmimeCertificate, SharedSmimeIdentity, ENCRYPTED_PREVIEW,
 };
+pub use encrypted_original::{AnswerKind, EncryptedOriginal};
 pub use error::{CoreError, Result};
 pub use rimu_crypto::{KeyWrap, PgpImportError, SmimeIdentity};
 pub use file_messages::{file_thread_id, FileMessage, FILE_MESSAGE_BASE};

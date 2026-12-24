@@ -150,7 +150,9 @@ struct ComposeWindow: View {
     /// below the editor, 16 above the pane's bottom edge); the editor keeps
     /// at least half of the space. Under the card, 12 below it, the
     /// signature shows as read-only text while the core will add it there
-    /// (`ComposeModel.signatureAfterOriginal`, `ComposeSignatureText`).
+    /// (`ComposeModel.signatureAfterOriginal`, `ComposeSignatureText`). An
+    /// answer that left an encrypted original out has the note about it in
+    /// the card's place (`ComposeEncryptedOriginalBar`).
     private var editorSplit: some View {
         GeometryReader { geometry in
             editorPanes(height: geometry.size.height)
@@ -175,9 +177,10 @@ struct ComposeWindow: View {
     /// - Returns: The panes side by side.
     private func editorPanes(height: CGFloat) -> some View {
         let hasOriginal: Bool = model.draft.quoted != nil
+        let leavesOut: Bool = model.leavesOutEncryptedOriginal
         let signature: String? = model.signatureAfterOriginal
         return HStack(spacing: 0) {
-            ComposePane(title: "MARKDOWN", background: Palette.surface, bottomPadding: hasOriginal ? 16 : 0) {
+            ComposePane(title: "MARKDOWN", background: Palette.surface, bottomPadding: hasOriginal || leavesOut ? 16 : 0) {
                 MarkdownEditor(
                     text: model.draft.markdown,
                     focusAtStart: model.initialFocus == .body,
@@ -197,6 +200,9 @@ struct ComposeWindow: View {
                     acceptsEdits: { model.acceptsEdits }
                 ) {
                     model.setMarkdown($0)
+                }
+                if leavesOut {
+                    ComposeEncryptedOriginalBar { Task { await model.includeEncryptedOriginal() } }
                 }
                 if hasOriginal {
                     ComposeForwardedOriginal(

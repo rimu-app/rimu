@@ -439,7 +439,8 @@ public final class QuickReplyModel {
     /// address and the user's own attachments stay. "Add signature" stays
     /// as it is between Reply and Reply all and from message to message;
     /// between a reply and a forward it starts over with the account's
-    /// choice for the new kind of mail.
+    /// choice for the new kind of mail. An encrypted original the user put
+    /// in is left out again, with its files.
     ///
     /// - Parameters:
     ///   - info: The core's reply or forward draft.
@@ -453,7 +454,10 @@ public final class QuickReplyModel {
         original = info.markdown
         hasTail = true
         let fresh: ComposeDraft = Self.committingRecipients(ComposeDraft(info: info))
-        let own: [ComposeAttachment] = compose.draft.attachments.filter { !coreAttachmentIDs.contains($0.id) }
+        // The files of an encrypted original the user put in go with it.
+        let gone: Set<UUID> = coreAttachmentIDs.union(compose.includedOriginal?.files ?? [])
+        let own: [ComposeAttachment] = compose.draft.attachments.filter { !gone.contains($0.id) }
+        compose.includedOriginal = nil
         coreAttachmentIDs = Set(fresh.attachments.map(\.id))
         // What a new box for this mode and message starts with: switching
         // alone leaves the reply untouched, so it is not saved as a draft.
@@ -497,6 +501,7 @@ public final class QuickReplyModel {
         draft.inReplyTo = fresh.inReplyTo
         draft.forwardOf = fresh.forwardOf
         draft.quoted = fresh.quoted
+        draft.answersEncrypted = fresh.answersEncrypted
         draft.attachments = attachments
         draft.markdown = markdown
         draft.addsSignature = addsSignature
@@ -510,6 +515,28 @@ public final class QuickReplyModel {
         compose.removeAttachment(id)
         if let user = QuickReplyText.userPart(of: compose.draft.markdown, tail: tail) {
             userText = user
+        }
+    }
+
+    /// "Include unencrypted" or "Remove" in the row about an encrypted
+    /// original: the original goes into the draft or out of it, and the
+    /// tail is written again, as the place of the signature may change.
+    /// The text is left alone when the box left its reader meanwhile: a
+    /// compose window may be editing it.
+    public func toggleEncryptedOriginal() async {
+        let opening: Int = closings
+        if compose.sendsEncryptedOriginal {
+            await compose.removeEncryptedOriginal()
+        } else {
+            await compose.includeEncryptedOriginal()
+        }
+        guard closings == opening else {
+            return
+        }
+        if hasTail {
+            rejoin()
+        } else {
+            userText = compose.draft.markdown
         }
     }
 

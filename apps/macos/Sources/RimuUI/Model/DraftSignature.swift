@@ -13,7 +13,9 @@ public enum DraftKind: CaseIterable, Sendable {
     /// The kind whose text a draft's text is laid out as, for writing the
     /// signature into it. A reply that carries its original apart from the
     /// text has no quote in its text, as a forward: its text is laid out as
-    /// a forward's. Any other draft's text is laid out as its own kind's.
+    /// a forward's. A forward without its original (one of encrypted mail, or
+    /// one whose original was removed) has nothing the core could add the
+    /// signature after: its text holds it, as a reply's does.
     ///
     /// - Parameter originalApart: Whether the draft carries a quoted
     ///   original apart from its text (`ComposeDraft.quoted`).
@@ -22,9 +24,7 @@ public enum DraftKind: CaseIterable, Sendable {
         switch self {
         case .new:
             return .new
-        case .forward:
-            return .forward
-        case .reply:
+        case .reply, .forward:
             return originalApart ? .forward : .reply
         }
     }
@@ -135,8 +135,8 @@ extension ComposeDraft {
     }
 
     /// The kind this draft's text is laid out as, for writing the signature
-    /// into it: a reply that carries its original apart from the text is
-    /// laid out as a forward (`DraftKind.layout(originalApart:)`).
+    /// into it: a reply or forward is laid out as a forward while it
+    /// carries its original apart from the text, else as a reply (`DraftKind.layout(originalApart:)`).
     public var textKind: DraftKind {
         kind.layout(originalApart: quoted != nil)
     }

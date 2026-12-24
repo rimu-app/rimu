@@ -916,6 +916,14 @@ extension AppModel {
                 draft: info.to + info.cc, reply: (reply?.to ?? []) + (reply?.cc ?? []), replyAll: (all?.to ?? []) + (all?.cc ?? []))
             fresh = mode == .replyAll ? all : reply
         }
+        // An encrypted original the user put in: its files are not the user's own.
+        let included: EncryptedOriginal?
+        if info.answersEncrypted, info.quoted != nil {
+            let kind: AnswerKind = entry.forwardOf == nil ? .reply : .forward
+            included = try? await Background.run { try service.encryptedOriginal(messageId: target, kind: kind) }
+        } else {
+            included = nil
+        }
         let original: String? = fresh?.markdown
         // The draft's own choice; one saved before the choice existed follows the account.
         let accountSigns: Bool = signsByDefault(info.accountId, mode.kind)
@@ -939,6 +947,9 @@ extension AppModel {
         let model: ComposeModel = makeComposeModel(saved, focus: .body, savedDraftID: draftID)
         model.isCancelledMessage = cancelled
         model.storedForwardLink = ForwardLink(draftID: draftID, messageID: entry.forwardOf)
+        if let included {
+            model.recognizeIncludedOriginal(included)
+        }
         if let fresh, user != nil {
             // Untouched means "as a new box would start", not "as it was saved":
             // a draft restored with nothing of the user's is deleted on close.

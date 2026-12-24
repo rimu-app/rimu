@@ -125,6 +125,9 @@ import WebKit
 /// signature" ticked) and `unsigned` the same with the box unticked; both
 /// set the sending account's signature and its choices in the data
 /// directory (use them on a copy only).
+/// `RIMU_SNAPSHOT_ENCRYPTED_ORIGINAL=compose` (or `compose-included`,
+/// `quick`, `quick-included`) shows an answer to encrypted mail with its
+/// original left out or in, in memory (see `EncryptedOriginalSnapshotSample`).
 /// `RIMU_SNAPSHOT_TEMPLATES` and `RIMU_SNAPSHOT_COMPOSE_TEMPLATES` show the
 /// Templates page, the template editor and the compose window's Templates
 /// menu (see `TemplatesSnapshotSample`).
@@ -358,6 +361,12 @@ public enum DevSnapshot {
             {
                 await ForwardSnapshotSample.openCompose(
                     in: model, signedAtEnd: forward != "1", addsSignature: forward != "unsigned")
+                try? await Task.sleep(for: .seconds(1))
+            }
+            if let model, let name = environment["RIMU_SNAPSHOT_ENCRYPTED_ORIGINAL"],
+                let state = EncryptedOriginalSnapshotSample.State(rawValue: name)
+            {
+                await EncryptedOriginalSnapshotSample.show(state, in: model)
                 try? await Task.sleep(for: .seconds(1))
             }
             if let model, let formatting = environment["RIMU_SNAPSHOT_COMPOSE_FORMATTING"],

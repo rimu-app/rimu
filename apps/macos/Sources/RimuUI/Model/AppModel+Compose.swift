@@ -447,7 +447,14 @@ extension AppModel {
         let service: MailService = self.service
         do {
             let info: DraftInfo = try await Background.run { try service.forwardDraft(messageId: id) }
-            openCompose(ComposeDraft.answering(info, signature: signature(of: info.accountId, for: .forward, originalApart: info.quoted != nil)), focus: .to)
+            let draft: ComposeDraft = ComposeDraft.answering(
+                info, signature: signature(of: info.accountId, for: .forward, originalApart: info.quoted != nil))
+            let model: ComposeModel = makeComposeModel(draft, focus: .to)
+            if info.answersEncrypted {
+                // Saved with its link, the draft is still known to answer encrypted mail.
+                model.forwardOf = id
+            }
+            compose.open(model)
         } catch {
             showErrorToast(.forwardNotStarted) { [weak self] in await self?.forward(id) }
         }

@@ -154,6 +154,9 @@ public final class ComposeModel: Identifiable {
     /// card (`renderQuoted()`), with the HTML it was rendered from; `nil`
     /// before the first render and without a quoted original.
     public internal(set) var quotedRendering: QuotedRendering?
+    /// The decrypted original in the draft and the files that came with it,
+    /// once known (`includeEncryptedOriginal()`).
+    @ObservationIgnored var includedOriginal: IncludedOriginal?
     /// Where the window stands.
     public internal(set) var phase: ComposePhase = .editing
     /// Why the last send failed, shown in the window.
@@ -331,7 +334,9 @@ public final class ComposeModel: Identifiable {
     @ObservationIgnored var onDiscarded: (@MainActor (ComposeModel) -> Void)?
     /// The message a quick-reply forward was started from; saved drafts are
     /// linked to it (`setDraftForwardOf`) so they reopen on its conversation.
-    /// `nil` for everything else (a forward from the full compose window is not linked).
+    /// A forward of encrypted mail from the full compose window is linked
+    /// too, to know what it answers when it is opened again. `nil` for
+    /// everything else (another forward from that window is not linked).
     public internal(set) var forwardOf: UInt64?
     /// The link last stored for the saved draft: (draft, message or `nil`).
     @ObservationIgnored var storedForwardLink: ForwardLink?

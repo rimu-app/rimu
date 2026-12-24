@@ -93,6 +93,10 @@ public struct ComposeDraft: Equatable, Sendable {
     /// a compose model does from the account's switch for the kind of mail
     /// (`ComposeModel.choosingSignature`).
     public var addsSignature: Bool?
+    /// Whether the message answered or forwarded was encrypted: without
+    /// `quoted` its original was left out, with it the original goes out
+    /// unencrypted.
+    public var answersEncrypted: Bool = false
 
     /// Create a draft.
     ///
@@ -140,6 +144,7 @@ public struct ComposeDraft: Equatable, Sendable {
         fromAddress = info.fromAddress
         quoted = info.quoted
         addsSignature = info.addsSignature
+        answersEncrypted = info.answersEncrypted
     }
 
     /// A new, empty message from an account, starting with its signature
@@ -210,7 +215,8 @@ public struct ComposeDraft: Equatable, Sendable {
             forwardOf: forwardOf,
             attachments: attachments.map { $0.file(referencedIn: markdown, quotedHTML: quoted?.html) },
             quoted: quoted,
-            addsSignature: addsSignature
+            addsSignature: addsSignature,
+            answersEncrypted: answersEncrypted
         )
     }
 

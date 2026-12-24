@@ -1148,21 +1148,25 @@ impl Rimu {
     /// Markdown to type in, and the original as the draft's quoted part
     /// ([`DraftInfo::quoted`]): a line saying who wrote it and when, then
     /// the message as it is shown, HTML kept as HTML, which is sent as a
-    /// quote. The inline images its HTML shows are attached again.
+    /// quote. The inline images its HTML shows are attached again. A reply
+    /// to encrypted mail has no quoted part and hides a hidden subject
+    /// ([`DraftInfo::answers_encrypted`]).
     ///
     /// Inputs: the message and whether to reply to everyone. Returns a draft
     /// to edit and pass to [`Rimu::send`].
     pub fn reply_draft(&self, message_id: u64, reply_all: bool) -> Result<DraftInfo> {
-        Ok(draft_info(self.core.reply_draft(message_id, reply_all)?))
+        Ok(self.answering_info(self.core.reply_draft(message_id, reply_all)?))
     }
 
     /// Prepare a forward of a message: no recipients, a `Fwd:` subject, two
     /// empty lines of Markdown to type in, and the original as the draft's
     /// quoted part ([`DraftInfo::quoted`]): a "Forwarded message" block and
     /// the message as it is shown, HTML kept as HTML. Its regular attachments
-    /// and the inline images its HTML shows are attached again.
+    /// and the inline images its HTML shows are attached again. A forward of
+    /// encrypted mail starts without all of that
+    /// ([`DraftInfo::answers_encrypted`]).
     pub fn forward_draft(&self, message_id: u64) -> Result<DraftInfo> {
-        Ok(draft_info(self.core.forward_draft(message_id)?))
+        Ok(self.answering_info(self.core.forward_draft(message_id)?))
     }
 
     /// Render a draft's quoted original as a safe HTML document, to show it
@@ -1412,6 +1416,9 @@ impl Rimu {
     /// `forward_of` name a message file while that file is open.
     pub fn load_draft(&self, draft_id: i64) -> Result<DraftInfo> {
         let d = self.core.draft(DraftId(draft_id))?;
+        let forward_of = self.saved_forward_of(draft_id)?;
+        let answers_encrypted =
+            self.core.draft_answers_encrypted(forward_of.or(d.in_reply_to), d.quoted.is_some(), &d.markdown);
         Ok(DraftInfo {
             account_id: d.account.0,
             from_address: d.from,
@@ -1421,7 +1428,7 @@ impl Rimu {
             subject: d.subject,
             markdown: d.markdown,
             in_reply_to: d.in_reply_to,
-            forward_of: self.saved_forward_of(draft_id)?,
+            forward_of,
             attachments: d
                 .attachments
                 .into_iter()
@@ -1436,6 +1443,7 @@ impl Rimu {
             quoted: d.quoted.map(Into::into),
             adds_signature: d.adds_signature,
             expected_sender: None,
+            answers_encrypted,
         })
     }
 
@@ -1695,6 +1703,16 @@ impl Rimu {
 }
 
 impl Rimu {
+    /// A reply or forward the core prepared, for the app.
+    ///
+    /// Input: the core's draft. Returns its record, which says whether it
+    /// answers encrypted mail.
+    fn answering_info(&self, draft: Draft) -> DraftInfo {
+        let answered = draft.forward_of.or(draft.in_reply_to);
+        let answers_encrypted = self.core.draft_answers_encrypted(answered, draft.quoted.is_some(), &draft.markdown);
+        DraftInfo { answers_encrypted, ..draft_info(draft) }
+    }
+
     /// The message a saved draft forwards, if it is a forward started from one.
     ///
     /// Input: the draft id. Returns the message id, or `None` (also for an unknown draft).
@@ -1907,20 +1925,11 @@ fn draft_info(draft: rimu_core::Draft) -> DraftInfo {
         markdown: draft.markdown,
         in_reply_to: draft.in_reply_to,
         forward_of: draft.forward_of,
-        attachments: draft
-            .attachments
-            .into_iter()
-            .map(|file| DraftFile {
-                filename: file.filename,
-                mime: file.mime,
-                data: file.data,
-                inline_cid: file.inline_cid,
-                reduce_file_size: false,
-            })
-            .collect(),
+        attachments: draft.attachments.into_iter().map(DraftFile::from).collect(),
         quoted: draft.quoted.map(Into::into),
         adds_signature: draft.adds_signature,
         expected_sender: None,
+        answers_encrypted: false,
     }
 }
 
@@ -2436,6 +2445,7 @@ mod tests {
             quoted: None,
             adds_signature: None,
             expected_sender: None,
+            answers_encrypted: false,
         };
         let saved = rimu.save_draft(None, draft.clone()).unwrap();
         assert_eq!(rimu.save_draft(Some(saved), draft.clone()).unwrap(), saved);
@@ -2484,6 +2494,7 @@ mod tests {
             quoted: None,
             adds_signature: None,
             expected_sender: None,
+            answers_encrypted: false,
         };
         let saved = rimu.save_draft(None, draft.clone()).unwrap();
         let flags = |draft: &DraftInfo| draft.attachments.iter().map(|f| f.reduce_file_size).collect::<Vec<_>>();

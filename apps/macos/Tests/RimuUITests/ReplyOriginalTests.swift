@@ -38,11 +38,12 @@ final class ReplyOriginalTests: XCTestCase {
             draft: draft, accounts: accounts, initialFocus: .body, service: service, autosaveDelay: .seconds(3600))
     }
 
-    /// Only a reply that carries its original apart is laid out as a forward.
-    func testAReplyWithItsOriginalApartIsLaidOutAsAForward() {
-        for kind: DraftKind in DraftKind.allCases {
-            XCTAssertEqual(kind.layout(originalApart: false), kind)
-        }
+    /// A reply or forward is laid out as a forward while it carries its
+    /// original apart, else as a reply, whose text holds the signature.
+    func testAnAnswerWithItsOriginalApartIsLaidOutAsAForward() {
+        XCTAssertEqual(DraftKind.new.layout(originalApart: false), .new)
+        XCTAssertEqual(DraftKind.reply.layout(originalApart: false), .reply)
+        XCTAssertEqual(DraftKind.forward.layout(originalApart: false), .reply)
         XCTAssertEqual(DraftKind.reply.layout(originalApart: true), .forward)
         XCTAssertEqual(DraftKind.forward.layout(originalApart: true), .forward)
         XCTAssertEqual(DraftKind.new.layout(originalApart: true), .new)

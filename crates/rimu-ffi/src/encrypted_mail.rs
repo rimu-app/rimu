@@ -5,6 +5,7 @@
 //! keeps them (in the Keychain): the core makes or reads a key and hands
 //! it over, and takes it back at each launch. It writes them nowhere.
 
+use crate::types::{DraftFile, QuotedOriginal};
 use crate::{Result, Rimu};
 
 /// Which kind of encryption a message uses.
@@ -22,6 +23,51 @@ impl From<rimu_core::EncryptionKind> for EncryptionKind {
         match kind {
             rimu_core::EncryptionKind::Pgp => Self::Pgp,
             rimu_core::EncryptionKind::Smime => Self::Smime,
+        }
+    }
+}
+
+/// How a draft answers a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AnswerKind {
+    /// A reply, to the sender or to everyone.
+    Reply,
+    /// A forward.
+    Forward,
+}
+
+impl From<AnswerKind> for rimu_core::AnswerKind {
+    /// Convert to the core's value.
+    fn from(kind: AnswerKind) -> Self {
+        match kind {
+            AnswerKind::Reply => Self::Reply,
+            AnswerKind::Forward => Self::Forward,
+        }
+    }
+}
+
+/// What a reply to or a forward of an encrypted message leaves out.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EncryptedOriginal {
+    /// The draft's subject with the original's own subject in it.
+    pub subject: String,
+    /// The subject the draft has while the original is left out.
+    pub withheld_subject: String,
+    /// The original, decrypted, for [`crate::DraftInfo::quoted`].
+    pub quoted: QuotedOriginal,
+    /// The files that go with it: the images its text shows, and for a
+    /// forward its attachments.
+    pub attachments: Vec<DraftFile>,
+}
+
+impl From<rimu_core::EncryptedOriginal> for EncryptedOriginal {
+    /// Convert the core's record.
+    fn from(original: rimu_core::EncryptedOriginal) -> Self {
+        Self {
+            subject: original.subject,
+            withheld_subject: original.withheld_subject,
+            quoted: original.quoted.into(),
+            attachments: original.attachments.into_iter().map(DraftFile::from).collect(),
         }
     }
 }
@@ -130,6 +176,16 @@ pub struct OwnSmimeCertificate {
 
 #[uniffi::export]
 impl Rimu {
+    /// What was left out of a reply to or a forward of an encrypted
+    /// message, for the user who wants to send it unencrypted.
+    ///
+    /// Inputs: the id of the message and how it is answered. Returns
+    /// `None` when nothing is left out: the message is not encrypted, or
+    /// it does not open.
+    pub fn encrypted_original(&self, message_id: u64, kind: AnswerKind) -> Result<Option<EncryptedOriginal>> {
+        Ok(self.core.encrypted_original(message_id, kind.into())?.map(Into::into))
+    }
+
     /// Make a new OpenPGP key for an account (Ed25519 with a Curve25519
     /// encryption subkey, no expiry, no passphrase).
     ///
@@ -247,4 +303,39 @@ pub fn same_mailbox(one: String, other: String) -> bool {
 #[uniffi::export]
 pub fn pgp_key_names_mailbox(secret: Vec<u8>, address: String) -> bool {
     rimu_core::pgp_key_names_mailbox(&secret, &address)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const READER_KEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-reader.secret.key");
+    const PGP_ENCRYPTED: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-encrypted.eml");
+
+    #[test]
+    fn a_saved_answer_to_encrypted_mail_is_still_known_as_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let rimu = Rimu::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let account = rimu.core.store().add_account("reader@rimu.example", "Reader").unwrap();
+        assert!(rimu.core.set_pgp_secret_key(account, Some(READER_KEY)));
+        let id = rimu.open_message_file(PGP_ENCRYPTED.to_vec()).unwrap().id;
+
+        let mut reply = rimu.reply_draft(id, false).unwrap();
+        assert!(reply.answers_encrypted);
+        assert_eq!(reply.quoted, None);
+        let saved = rimu.save_draft(None, reply.clone()).unwrap();
+        assert!(rimu.load_draft(saved).unwrap().answers_encrypted);
+
+        // With the original included it is saved with it, and still known.
+        let original = rimu.encrypted_original(id, AnswerKind::Reply).unwrap().unwrap();
+        reply.quoted = Some(original.quoted);
+        rimu.save_draft(Some(saved), reply).unwrap();
+        let loaded = rimu.load_draft(saved).unwrap();
+        assert!(loaded.answers_encrypted && loaded.quoted.is_some());
+
+        let forward = rimu.forward_draft(id).unwrap();
+        assert!(forward.answers_encrypted && forward.attachments.is_empty());
+        let left_out = rimu.encrypted_original(id, AnswerKind::Forward).unwrap().unwrap();
+        assert_eq!(left_out.attachments[0].filename, "terms.txt");
+    }
 }

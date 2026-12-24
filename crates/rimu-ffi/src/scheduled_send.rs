@@ -76,6 +76,7 @@ mod tests {
             quoted: None,
             adds_signature: None,
             expected_sender: None,
+            answers_encrypted: false,
         };
         let saved = rimu.save_draft(None, draft.clone()).unwrap();
         let at = unix_now() + 86_400;
@@ -124,6 +125,7 @@ mod tests {
             quoted: None,
             adds_signature: None,
             expected_sender: None,
+            answers_encrypted: false,
         };
         rimu.remove_account(removed.0).unwrap();
         let newer = store.add_account("newer@example.com", "Newer").unwrap();

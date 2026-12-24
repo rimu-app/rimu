@@ -268,7 +268,7 @@ extension ComposeModel {
     ///
     /// - Parameter files: The files to add.
     /// - Returns: `true` when they may be added.
-    private func admit(_ files: [IncomingFile]) -> Bool {
+    func admit(_ files: [IncomingFile]) -> Bool {
         let total: Int = attachmentSendBytes + files.reduce(0) { $0 + $1.data.count }
         guard total <= Self.maxBytes else {
             additionFailed(

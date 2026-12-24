@@ -65,4 +65,14 @@ public protocol EncryptionService: AnyObject, Sendable {
     /// - Returns: How many messages are listed differently now.
     /// - Throws: `RimuError` when the store fails.
     func relistEncryptedMail() throws -> UInt64
+
+    /// What a reply to or a forward of an encrypted message leaves out.
+    ///
+    /// - Parameters:
+    ///   - messageId: The message.
+    ///   - kind: Whether it is replied to or forwarded.
+    /// - Returns: The original, its files and the subjects with and without
+    ///   its own; `nil` when the message is not encrypted or does not open.
+    /// - Throws: `RimuError.NotFound` when the message is gone.
+    func encryptedOriginal(messageId: UInt64, kind: AnswerKind) throws -> EncryptedOriginal?
 }

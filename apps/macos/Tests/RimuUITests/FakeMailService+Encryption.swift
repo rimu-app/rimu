@@ -14,6 +14,8 @@ final class FakeEncryptionStore: @unchecked Sendable {
     private var certificates: [String: OwnSmimeCertificate] = [:]
     /// The search choice.
     private var searches: Bool = false
+    /// The messages that are encrypted and open.
+    private var opened: Set<UInt64> = []
     /// How many times lists were brought in line.
     private var relists: Int = 0
     /// How many times the Keychain's certificates were read.
@@ -50,6 +52,25 @@ final class FakeEncryptionStore: @unchecked Sendable {
     ///   - email: Its address.
     func addCertificate(_ certificate: OwnSmimeCertificate, for email: String) {
         lock.withLock { certificates[email] = certificate }
+    }
+
+    /// Make a message encrypted mail that opens with the user's keys.
+    ///
+    /// - Parameters:
+    ///   - messageID: The message.
+    ///   - opens: Whether it opens; `false` once the key is gone.
+    func setOpens(_ messageID: UInt64, _ opens: Bool = true) {
+        lock.withLock {
+            if opens { opened.insert(messageID) } else { opened.remove(messageID) }
+        }
+    }
+
+    /// Whether a message is encrypted mail that opens.
+    ///
+    /// - Parameter messageID: The message.
+    /// - Returns: What `setOpens` said.
+    func opens(_ messageID: UInt64) -> Bool {
+        lock.withLock { opened.contains(messageID) }
     }
 
     /// Make storing the search choice fail, or stop failing.
@@ -268,5 +289,50 @@ extension FakeMailService {
     /// - Returns: Zero.
     func relistEncryptedMail() throws -> UInt64 {
         encryptionStore.relist()
+    }
+
+    /// An answer as the core gives it: for encrypted mail that opens,
+    /// without the original, its files and its subject.
+    ///
+    /// - Parameters:
+    ///   - whole: The answer with the original.
+    ///   - messageID: The message answered.
+    /// - Returns: The answer to hand out.
+    func withholding(_ whole: DraftInfo, messageID: UInt64) -> DraftInfo {
+        guard encryptionStore.opens(messageID) else {
+            return whole
+        }
+        var draft: DraftInfo = whole
+        draft.subject = whole.forwardOf == nil ? "Re: Encrypted message" : "Fwd: Encrypted message"
+        draft.markdown = "\n\n"
+        draft.quoted = nil
+        draft.attachments = []
+        draft.answersEncrypted = true
+        return draft
+    }
+
+    /// See `EncryptionService.encryptedOriginal(messageId:kind:)`.
+    ///
+    /// - Parameters:
+    ///   - messageId: The message.
+    ///   - kind: How it is answered.
+    /// - Returns: The whole answer's parts, for a message `setOpens` named.
+    func encryptedOriginal(messageId: UInt64, kind: AnswerKind) throws -> EncryptedOriginal? {
+        guard encryptionStore.opens(messageId) else {
+            return nil
+        }
+        let whole: DraftInfo
+        let withheld: String
+        switch kind {
+        case .reply:
+            whole = try wholeReplyDraft(messageId: messageId, replyAll: false)
+            withheld = "Re: Encrypted message"
+        case .forward:
+            whole = try wholeForwardDraft(messageId: messageId)
+            withheld = "Fwd: Encrypted message"
+        }
+        return EncryptedOriginal(
+            subject: whole.subject, withheldSubject: withheld,
+            quoted: whole.quoted ?? Self.replyOriginal(of: messageId), attachments: whole.attachments)
     }
 }

@@ -1690,6 +1690,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   quoting in its Markdown, or carrying its original apart after
     ///   `setRepliesCarryOriginal(true)`.
     func replyDraft(messageId: UInt64, replyAll: Bool) throws -> DraftInfo {
+        withholding(try wholeReplyDraft(messageId: messageId, replyAll: replyAll), messageID: messageId)
+    }
+
+    /// `replyDraft` with the original also of encrypted mail.
+    ///
+    /// - Returns: The reply.
+    func wholeReplyDraft(messageId: UInt64, replyAll: Bool) throws -> DraftInfo {
         let delay: TimeInterval = locked { replyDraftDelay }
         if delay > 0 {
             Thread.sleep(forTimeInterval: delay)
@@ -1721,6 +1728,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   image added by `addForwardInlineImage`), the attachments and those
     ///   images, `forwardOf` the message.
     func forwardDraft(messageId: UInt64) throws -> DraftInfo {
+        withholding(try wholeForwardDraft(messageId: messageId), messageID: messageId)
+    }
+
+    /// `forwardDraft` with the original also of encrypted mail.
+    ///
+    /// - Returns: The forward.
+    func wholeForwardDraft(messageId: UInt64) throws -> DraftInfo {
         try recordThrowing("forwardDraft") {
             if let forwardError {
                 throw forwardError
