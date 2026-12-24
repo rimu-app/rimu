@@ -20,7 +20,8 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use crate::conversations::{Conversation, Listing};
 use crate::db::Store;
 use crate::error::Result;
-use crate::types::{Flags, MailboxId, ThreadId};
+use crate::query::in_mailboxes_with;
+use crate::types::{Flags, MailboxId, MailboxRole, ThreadId};
 
 /// SQL condition over a copy `mm` in mailbox `b` that is false for an Inbox
 /// copy of a message in a snoozed conversation, true otherwise.
@@ -32,11 +33,29 @@ pub(crate) const NOT_SNOOZED_INBOX_COPY: &str = "NOT (b.role IS 'inbox' AND EXIS
      SELECT 1 FROM message zm JOIN snooze z ON z.thread_id = zm.thread_id
      WHERE zm.id = mm.message_id AND z.returned_at IS NULL))";
 
-/// SQL condition over a copy `mm` in mailbox `b` that is true for an Inbox
-/// copy of a message in a snoozed conversation: what the Snoozed list shows.
-pub(crate) const SNOOZED_INBOX_COPY: &str = "(b.role IS 'inbox' AND EXISTS (
-     SELECT 1 FROM message zm JOIN snooze z ON z.thread_id = zm.thread_id
-     WHERE zm.id = mm.message_id AND z.returned_at IS NULL))";
+/// SQL condition over a copy `mm` that is true for an Inbox copy of a
+/// message in a snoozed conversation: what the Snoozed list shows.
+///
+/// Returns the condition text.
+pub(crate) fn snoozed_inbox_copy() -> String {
+    format!(
+        "({} AND EXISTS (SELECT 1 FROM message zm JOIN snooze z ON z.thread_id = zm.thread_id
+                         WHERE zm.id = mm.message_id AND z.returned_at IS NULL))",
+        in_mailboxes_with(&[MailboxRole::Inbox])
+    )
+}
+
+/// SQL condition over a copy `mm` that is true for an Inbox copy of a
+/// message in one of the given conversations.
+///
+/// Input: the thread ids. Returns the condition text.
+pub(crate) fn inbox_copy_in(threads: &[i64]) -> String {
+    let list = threads.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+    format!(
+        "{} AND EXISTS (SELECT 1 FROM message rm WHERE rm.id = mm.message_id AND rm.thread_id IN ({list}))",
+        in_mailboxes_with(&[MailboxRole::Inbox])
+    )
+}
 
 /// Whether a conversation has a copy of any message in an Inbox, the
 /// condition for snoozing it (placeholder copies of moves count).
@@ -117,11 +136,7 @@ impl Store {
         if returned.is_empty() {
             return Ok(Vec::new());
         }
-        let list = returned.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
-        let condition = format!(
-            "b.role IS 'inbox' AND EXISTS (SELECT 1 FROM message rm WHERE rm.id = mm.message_id AND rm.thread_id IN ({list}))"
-        );
-        self.list_with(&Listing::returned(condition), 0, returned.len())
+        self.list_with(&Listing::returned(inbox_copy_in(&returned)), 0, returned.len())
     }
 
     /// The earliest time a snoozed conversation comes back.

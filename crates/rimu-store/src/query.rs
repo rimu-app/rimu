@@ -194,8 +194,7 @@ impl Store {
         offset: usize,
         limit: usize,
     ) -> Result<Vec<(MessageSummary, MailboxId)>> {
-        let role_list = roles.iter().map(|r| format!("'{}'", r.as_str())).collect::<Vec<_>>().join(",");
-        self.list_where(&format!("b.role IN ({role_list}) AND {NOT_SNOOZED_INBOX_COPY}"), offset, limit)
+        self.list_where(&format!("{} AND {NOT_SNOOZED_INBOX_COPY}", in_mailboxes_with(roles)), offset, limit)
     }
 
     /// One window of the messages carrying all of `flags` in any mailbox
@@ -214,14 +213,13 @@ impl Store {
     /// Input: the roles. Returns `(total, unread)`, counting each message
     /// once. Read from a counter when the roles are those of a counted kind
     /// (every smart mailbox is); any other set of roles is counted from the
-    /// copies, which scans them all. The Inbox copies of snoozed
+    /// copies in those mailboxes. The Inbox copies of snoozed
     /// conversations are not counted.
     pub fn role_counts(&self, roles: &[MailboxRole]) -> Result<(u32, u32)> {
         if let Some(counts) = self.read(|conn| crate::counts::role_counter(conn, roles))? {
             return Ok(counts);
         }
-        let role_list = roles.iter().map(|r| format!("'{}'", r.as_str())).collect::<Vec<_>>().join(",");
-        self.count_where(&format!("b.role IN ({role_list}) AND {NOT_SNOOZED_INBOX_COPY}"))
+        self.count_where(&format!("{} AND {NOT_SNOOZED_INBOX_COPY}", in_mailboxes_with(roles)))
     }
 
     /// Total and unread counts of the messages listed by [`Store::list_flagged`].
@@ -246,17 +244,7 @@ impl Store {
     /// mailbox of the newest matching copy.
     fn list_where(&self, condition: &str, offset: usize, limit: usize) -> Result<Vec<(MessageSummary, MailboxId)>> {
         self.read(|conn| {
-            let sql = format!(
-                "SELECT {SUMMARY_COLUMNS}, mm.flags, mm.mailbox_id, max(mm.uid)
-                 FROM mailbox_message mm
-                 JOIN mailbox b ON b.id = mm.mailbox_id
-                 JOIN message m ON m.id = mm.message_id
-                 WHERE {condition}
-                 GROUP BY m.id
-                 ORDER BY m.date DESC, m.id DESC
-                 LIMIT ?1 OFFSET ?2"
-            );
-            let mut stmt = conn.prepare_cached(&sql)?;
+            let mut stmt = conn.prepare_cached(&list_where_sql(condition))?;
             let rows = stmt
                 .query_map(params![limit as i64, offset as i64], |row| {
                     Ok((summary_from_row(row)?, MailboxId(row.get(9)?)))
@@ -272,16 +260,7 @@ impl Store {
     /// `(total, unread)` with each message counted once; a message is unread
     /// when any matching copy lacks the seen flag.
     fn count_where(&self, condition: &str) -> Result<(u32, u32)> {
-        self.read(|conn| {
-            let sql = format!(
-                "SELECT count(*), coalesce(sum(unread), 0) FROM (
-                     SELECT max(mm.flags & {seen} = 0) AS unread
-                     FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
-                     WHERE {condition} GROUP BY mm.message_id)",
-                seen = Flags::SEEN.0
-            );
-            Ok(conn.query_row(&sql, [], |row| Ok((row.get(0)?, row.get(1)?)))?)
-        })
+        self.read(|conn| Ok(conn.query_row(&count_where_sql(condition), [], |row| Ok((row.get(0)?, row.get(1)?)))?))
     }
 
     /// A server-confirmed copy of a message outside one mailbox, All Mail first.
@@ -483,6 +462,49 @@ impl Store {
             Ok(())
         })
     }
+}
+
+/// SQL condition over a copy `mm` that is true in a mailbox with one of the
+/// given roles, in any account.
+///
+/// It names the copy's mailbox by id, looked up from the role, because
+/// copies are found by mailbox id: a condition on the joined mailbox's role
+/// makes SQLite read every copy in the store to find the few in an Inbox.
+/// Input: the roles; none, or roles no mailbox has, match nothing. Returns
+/// the condition text, built from role names only.
+pub(crate) fn in_mailboxes_with(roles: &[MailboxRole]) -> String {
+    let names = roles.iter().map(|role| format!("'{}'", role.as_str())).collect::<Vec<_>>().join(",");
+    format!("mm.mailbox_id IN (SELECT id FROM mailbox WHERE role IN ({names}))")
+}
+
+/// The statement of [`Store::list_where`].
+///
+/// Input: the condition over `mm` (copy) and `b` (mailbox). The parameters
+/// are the limit and the offset. Returns the SQL.
+pub(crate) fn list_where_sql(condition: &str) -> String {
+    format!(
+        "SELECT {SUMMARY_COLUMNS}, mm.flags, mm.mailbox_id, max(mm.uid)
+         FROM mailbox_message mm
+         JOIN mailbox b ON b.id = mm.mailbox_id
+         JOIN message m ON m.id = mm.message_id
+         WHERE {condition}
+         GROUP BY m.id
+         ORDER BY m.date DESC, m.id DESC
+         LIMIT ?1 OFFSET ?2"
+    )
+}
+
+/// The statement of [`Store::count_where`].
+///
+/// Input: the condition over `mm` (copy) and `b` (mailbox). Returns the SQL.
+pub(crate) fn count_where_sql(condition: &str) -> String {
+    format!(
+        "SELECT count(*), coalesce(sum(unread), 0) FROM (
+             SELECT max(mm.flags & {seen} = 0) AS unread
+             FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
+             WHERE {condition} GROUP BY mm.message_id)",
+        seen = Flags::SEEN.0
+    )
 }
 
 /// SQL condition that is true for a message left out of its conversation:

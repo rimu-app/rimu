@@ -7,9 +7,13 @@
 
 use rusqlite::{Connection, ToSql};
 
+use crate::conversations::{size_sql, window_sql, ConversationFilter, Listing, Scope};
 use crate::db::Store;
 use crate::outbox::BLOB_IN_USE;
 use crate::outgoing_threads::FILED_BY_HEADER_ID;
+use crate::query::{count_where_sql, in_mailboxes_with, list_where_sql};
+use crate::snooze::inbox_copy_in;
+use crate::types::MailboxRole;
 
 /// An empty store with the current schema.
 ///
@@ -66,6 +70,47 @@ fn a_files_use_is_checked_without_reading_every_message() {
             let steps = plan(conn, BLOB_IN_USE, &[&&[0u8; 32][..]]);
             assert!(steps.iter().any(|step| step.contains("(account_id=? AND content_hash=?)")), "{steps:#?}");
             assert!(!scans(&steps, "message") && !scans(&steps, "m"), "{steps:#?}");
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// "All inboxes", the other lists of a role, Snoozed and the conversations
+/// back from a snooze look their copies up by mailbox id instead of reading
+/// every copy in the store, and the size of a listed conversation is counted
+/// from its own messages.
+#[test]
+fn lists_of_a_role_read_only_the_mailboxes_with_it() {
+    let (_dir, store) = store();
+    let archive = [MailboxRole::Archive, MailboxRole::All];
+    let listings = [
+        ("All inboxes", Scope::Roles(&[MailboxRole::Inbox]).listing()),
+        ("Archive", Scope::Roles(&archive).listing()),
+        ("Snoozed", Scope::Snoozed.listing()),
+        ("returned", Listing::returned(inbox_copy_in(&[1, 2]))),
+    ];
+    let filters =
+        [ConversationFilter::default(), ConversationFilter { unread: true, starred: true, attachments: true }];
+    store
+        .read(|conn| {
+            let by_mailbox = |name: &str, steps: &[String]| {
+                assert!(
+                    steps.iter().any(|s| s.starts_with("SEARCH mm") && s.contains("(mailbox_id=?")),
+                    "{name} {steps:#?}"
+                );
+                assert!(!scans(steps, "mm") && !scans(steps, "m"), "{name} {steps:#?}");
+            };
+            for (name, listing) in &listings {
+                for filter in filters {
+                    by_mailbox(name, &plan(conn, &window_sql(listing, filter, &[]), &[&100i64, &0i64]));
+                }
+                let size = plan(conn, &size_sql(listing), &[&1i64]);
+                assert!(!scans(&size, "t") && !scans(&size, "mm"), "{name} {size:#?}");
+                assert!(!size.iter().any(|s| s.contains("(mailbox_id=?")), "found by message: {name} {size:#?}");
+            }
+            let condition = in_mailboxes_with(&archive);
+            by_mailbox("messages", &plan(conn, &list_where_sql(&condition), &[&100i64, &0i64]));
+            by_mailbox("counts", &plan(conn, &count_where_sql(&condition), &[]));
             Ok(())
         })
         .unwrap();

@@ -357,11 +357,17 @@ change, so no code that writes copies has to remember them.
   `smart_member`.
 
 `role_counts`, `flagged_counts` and `mailbox_counts` read these; a set of
-roles or flags without a counter still falls back to scanning the copies.
+roles without a counter is counted from the copies in its mailboxes, and
+flags without one from all copies.
 `recursive_triggers` is on for every connection so that a copy replaced with
 `INSERT OR REPLACE` fires its delete trigger. A mailbox's copies are removed
 by a trigger before the mailbox row goes, while its role can still be read;
 a changed role re-derives the kinds of the messages in that mailbox.
+
+The lists of a role ("All inboxes", Archive, Snoozed) name the mailboxes
+with that role by id in their SQL (`in_mailboxes_with`), so SQLite reads
+those mailboxes' copies; a condition on the joined mailbox's role made it
+read every copy in the store.
 
 The counts of Inbox mail leave out snoozed conversations: their copies are
 subtracted when the counters are read, not by the triggers (see "Snooze").

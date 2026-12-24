@@ -5,8 +5,8 @@ use rusqlite::{params, OptionalExtension};
 use crate::db::Store;
 use crate::error::Result;
 use crate::outgoing_threads::OUTBOX_THREAD;
-use crate::query::{hidden_from_threads, leftover_own_draft, summary_from_row, SUMMARY_COLUMNS};
-use crate::snooze::{NOT_SNOOZED_INBOX_COPY, SNOOZED_INBOX_COPY};
+use crate::query::{hidden_from_threads, in_mailboxes_with, leftover_own_draft, summary_from_row, SUMMARY_COLUMNS};
+use crate::snooze::{snoozed_inbox_copy, NOT_SNOOZED_INBOX_COPY};
 use crate::types::{Flags, MailboxId, MailboxRole, MessageSummary, ThreadId};
 
 /// Which messages a conversation list is built from.
@@ -152,14 +152,11 @@ impl Scope<'_> {
                 let list = ids.iter().map(|id| id.0.to_string()).collect::<Vec<_>>().join(",");
                 format!("mm.mailbox_id IN ({list})")
             }
-            Scope::Roles(roles) => {
-                let list = roles.iter().map(|r| format!("'{}'", r.as_str())).collect::<Vec<_>>().join(",");
-                format!("b.role IN ({list})")
-            }
+            Scope::Roles(roles) => in_mailboxes_with(roles),
             Scope::Flagged(flags) => {
                 format!("mm.flags & {0} = {0} AND (b.role IS NULL OR b.role NOT IN ('trash', 'junk'))", flags.0)
             }
-            Scope::Snoozed => SNOOZED_INBOX_COPY.to_string(),
+            Scope::Snoozed => snoozed_inbox_copy(),
         }
     }
 
@@ -181,6 +178,96 @@ impl Scope<'_> {
             Scope::Snoozed => Listing { condition: base, inbox_view: false, order: Order::SoonestBack },
         }
     }
+}
+
+/// The statement for one window of a conversation list, described at
+/// [`Store::list_conversations_filtered`].
+///
+/// Inputs: the listing, the filters and the conversations listed whether
+/// they match or not. The statement's parameters are the limit and the
+/// offset. Returns the SQL, built from fixed text and numbers only.
+pub(crate) fn window_sql(listing: &Listing, filter: ConversationFilter, keep: &[ThreadId]) -> String {
+    let condition = &listing.condition;
+    let keep = filter.condition_keeping(keep);
+    let returned = if listing.inbox_view { "CASE WHEN agg.in_inbox THEN z.returned_at END" } else { "NULL" };
+    let order = match listing.order {
+        Order::Newest => format!(
+            "({returned}) IS NULL, ({returned}) DESC,
+             max(agg.newest, coalesce(og.sent_at, 0), coalesce(st.sent_at, 0)) DESC, agg.thread_id DESC"
+        ),
+        Order::SoonestBack => "z.until, agg.thread_id".to_string(),
+    };
+    format!(
+        "WITH scope AS (
+             SELECT mm.message_id, mm.mailbox_id, mm.flags, m.thread_id, coalesce(m.date, 0) AS date,
+                    b.role IS 'inbox' AS in_inbox, m.has_attachments
+             FROM mailbox_message mm
+             JOIN mailbox b ON b.id = mm.mailbox_id
+             JOIN message m ON m.id = mm.message_id
+             WHERE ({condition})
+               -- The server copies of drafts edited here are shown as local drafts instead.
+               AND m.message_id NOT IN (SELECT message_id FROM draft WHERE message_id IS NOT NULL)
+               AND m.message_id NOT IN (SELECT message_id FROM draft_tombstone)
+               -- Nor is the All Mail copy a sent draft leaves behind for a while.
+               AND NOT {leftover}),
+         agg AS (
+             SELECT thread_id, min(flags & {seen}) AS all_seen,
+                    max(flags & {flagged}) AS any_flagged, max(date) AS newest, max(in_inbox) AS in_inbox,
+                    max(has_attachments) AS any_attachment
+             FROM scope GROUP BY thread_id),
+         waiting AS (
+             SELECT o.id, o.queued_at, o.preview, {OUTBOX_THREAD} AS thread_id
+             FROM outbox o WHERE o.state IN ('queued', 'sending', 'failed') AND o.thread_anchor IS NOT NULL),
+         outgoing AS (
+             SELECT thread_id, count(*) AS n, max(queued_at) AS sent_at FROM waiting
+             WHERE thread_id IS NOT NULL GROUP BY thread_id),
+         -- Mail the user sent in these threads (it lives in a Sent mailbox).
+         sent AS (
+             SELECT t.thread_id, max(coalesce(t.date, 0)) AS sent_at
+             FROM message t
+             JOIN mailbox_message tm ON tm.message_id = t.id
+             JOIN mailbox tb ON tb.id = tm.mailbox_id AND tb.role = 'sent'
+             WHERE t.thread_id IN (SELECT thread_id FROM agg)
+             GROUP BY t.thread_id)
+         SELECT {SUMMARY_COLUMNS}, agg.all_seen | agg.any_flagged, s.mailbox_id,
+                coalesce(og.n, 0),
+                og.sent_at,
+                (SELECT w.preview FROM waiting w WHERE w.thread_id = agg.thread_id
+                 ORDER BY w.queued_at DESC, w.id DESC LIMIT 1),
+                st.sent_at,
+                CASE WHEN z.returned_at IS NULL THEN z.until END,
+                {returned}
+         FROM agg
+         LEFT JOIN outgoing og ON og.thread_id = agg.thread_id
+         LEFT JOIN sent st ON st.thread_id = agg.thread_id
+         LEFT JOIN snooze z ON z.thread_id = agg.thread_id
+         JOIN scope s ON s.thread_id = agg.thread_id AND s.date = agg.newest
+         JOIN message m ON m.id = s.message_id
+         WHERE {keep}
+         GROUP BY agg.thread_id
+         ORDER BY {order}
+         LIMIT ?1 OFFSET ?2",
+        seen = Flags::SEEN.0,
+        flagged = Flags::FLAGGED.0,
+        leftover = leftover_own_draft("m"),
+    )
+}
+
+/// The statement that counts the stored messages of a conversation as it
+/// opens from a list.
+///
+/// Input: the listing. The statement's parameter is the thread. Returns the
+/// SQL, built from fixed text and numbers only.
+pub(crate) fn size_sql(listing: &Listing) -> String {
+    let condition = &listing.condition;
+    format!(
+        "SELECT count(*) FROM message t WHERE t.thread_id = ?1
+           AND (NOT ({hidden})
+                OR EXISTS (SELECT 1 FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
+                           WHERE mm.message_id = t.id AND ({condition})
+                             AND b.role IN ('trash', 'junk', 'drafts')))",
+        hidden = hidden_from_threads("t"),
+    )
 }
 
 impl Store {
@@ -297,82 +384,11 @@ impl Store {
         offset: usize,
         limit: usize,
     ) -> Result<Vec<Conversation>> {
-        let condition = &listing.condition;
-        let keep = filter.condition_keeping(keep);
-        let returned = if listing.inbox_view { "CASE WHEN agg.in_inbox THEN z.returned_at END" } else { "NULL" };
-        let order = match listing.order {
-            Order::Newest => format!(
-                "({returned}) IS NULL, ({returned}) DESC,
-                 max(agg.newest, coalesce(og.sent_at, 0), coalesce(st.sent_at, 0)) DESC, agg.thread_id DESC"
-            ),
-            Order::SoonestBack => "z.until, agg.thread_id".to_string(),
-        };
         self.read(|conn| {
-            let sql = format!(
-                "WITH scope AS (
-                     SELECT mm.message_id, mm.mailbox_id, mm.flags, m.thread_id, coalesce(m.date, 0) AS date,
-                            b.role IS 'inbox' AS in_inbox, m.has_attachments
-                     FROM mailbox_message mm
-                     JOIN mailbox b ON b.id = mm.mailbox_id
-                     JOIN message m ON m.id = mm.message_id
-                     WHERE ({condition})
-                       -- The server copies of drafts edited here are shown as local drafts instead.
-                       AND m.message_id NOT IN (SELECT message_id FROM draft WHERE message_id IS NOT NULL)
-                       AND m.message_id NOT IN (SELECT message_id FROM draft_tombstone)
-                       -- Nor is the All Mail copy a sent draft leaves behind for a while.
-                       AND NOT {leftover}),
-                 agg AS (
-                     SELECT thread_id, min(flags & {seen}) AS all_seen,
-                            max(flags & {flagged}) AS any_flagged, max(date) AS newest, max(in_inbox) AS in_inbox,
-                            max(has_attachments) AS any_attachment
-                     FROM scope GROUP BY thread_id),
-                 waiting AS (
-                     SELECT o.id, o.queued_at, o.preview, {OUTBOX_THREAD} AS thread_id
-                     FROM outbox o WHERE o.state IN ('queued', 'sending', 'failed') AND o.thread_anchor IS NOT NULL),
-                 outgoing AS (
-                     SELECT thread_id, count(*) AS n, max(queued_at) AS sent_at FROM waiting
-                     WHERE thread_id IS NOT NULL GROUP BY thread_id),
-                 -- Mail the user sent in these threads (it lives in a Sent mailbox).
-                 sent AS (
-                     SELECT t.thread_id, max(coalesce(t.date, 0)) AS sent_at
-                     FROM message t
-                     JOIN mailbox_message tm ON tm.message_id = t.id
-                     JOIN mailbox tb ON tb.id = tm.mailbox_id AND tb.role = 'sent'
-                     WHERE t.thread_id IN (SELECT thread_id FROM agg)
-                     GROUP BY t.thread_id)
-                 SELECT {SUMMARY_COLUMNS}, agg.all_seen | agg.any_flagged, s.mailbox_id,
-                        coalesce(og.n, 0),
-                        og.sent_at,
-                        (SELECT w.preview FROM waiting w WHERE w.thread_id = agg.thread_id
-                         ORDER BY w.queued_at DESC, w.id DESC LIMIT 1),
-                        st.sent_at,
-                        CASE WHEN z.returned_at IS NULL THEN z.until END,
-                        {returned}
-                 FROM agg
-                 LEFT JOIN outgoing og ON og.thread_id = agg.thread_id
-                 LEFT JOIN sent st ON st.thread_id = agg.thread_id
-                 LEFT JOIN snooze z ON z.thread_id = agg.thread_id
-                 JOIN scope s ON s.thread_id = agg.thread_id AND s.date = agg.newest
-                 JOIN message m ON m.id = s.message_id
-                 WHERE {keep}
-                 GROUP BY agg.thread_id
-                 ORDER BY {order}
-                 LIMIT ?1 OFFSET ?2",
-                seen = Flags::SEEN.0,
-                flagged = Flags::FLAGGED.0,
-                leftover = leftover_own_draft("m"),
-            );
             // The size of a conversation as it opens from this list: counted
             // only for the rows returned, not for every thread of the scope.
-            let mut size = conn.prepare_cached(&format!(
-                "SELECT count(*) FROM message t WHERE t.thread_id = ?1
-                   AND (NOT ({hidden})
-                        OR EXISTS (SELECT 1 FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
-                                   WHERE mm.message_id = t.id AND ({condition})
-                                     AND b.role IN ('trash', 'junk', 'drafts')))",
-                hidden = hidden_from_threads("t"),
-            ))?;
-            let mut stmt = conn.prepare_cached(&sql)?;
+            let mut size = conn.prepare_cached(&size_sql(listing))?;
+            let mut stmt = conn.prepare_cached(&window_sql(listing, filter, keep))?;
             // The text of the newest delivered mail of a thread; looked up only
             // for the rows returned, and only when that mail is the newest.
             let mut sent_text = conn.prepare_cached(
