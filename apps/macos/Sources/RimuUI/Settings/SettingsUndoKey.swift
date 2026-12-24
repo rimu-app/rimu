@@ -62,7 +62,8 @@ final class SettingsUndoKeyMonitor {
                 guard KeyboardMap.command(characters: event.singleKeyCharacters, hasCommandLikeModifier: commandLike) == .undo else {
                     return false
                 }
-                return undo()
+                // A held key undoes once.
+                return event.isARepeat || undo()
             }
             return handled ? nil : event
         }

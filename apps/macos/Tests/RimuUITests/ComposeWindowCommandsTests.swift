@@ -64,6 +64,14 @@ final class ComposeWindowCommandsTests: XCTestCase {
         XCTAssertEqual(model.compose.models.count, drafts + 1)
     }
 
+    /// A held key equivalent acts once in the menus too.
+    func testAHeldMenuKeyActsOnce() async throws {
+        let (_, model, _) = try await makeRig()
+        XCTAssertNil(model.startFromMenu(.archive, isARepeat: true))
+        XCTAssertNil(model.startFromMenu(.undo, isARepeat: true))
+        XCTAssertNotNil(model.startFromMenu(.next, isARepeat: true))
+    }
+
     /// A message window keeps acting on its own conversation, also after a compose window was in front.
     func testAMessageWindowKeepsItsCommands() async throws {
         let (_, model, draft) = try await makeRig()

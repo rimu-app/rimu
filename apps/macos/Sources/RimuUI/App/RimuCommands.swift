@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The menus, built from `MailCommand` so they match the palette and keys:
@@ -108,7 +109,28 @@ public struct RimuCommands: Commands {
         guard let model = launcher.model else {
             return
         }
-        model.startFromMenu(command)
+        model.startFromMenu(command, isARepeat: MenuKeyRepeat.isHeld)
+    }
+}
+
+/// Tells a held key equivalent from a fresh press or a click on the menu item.
+@MainActor
+enum MenuKeyRepeat {
+    /// Whether the menu item is run by the repeat of a held key.
+    static var isHeld: Bool {
+        isRepeat(NSApp.currentEvent)
+    }
+
+    /// Whether an event is the repeat of a held key.
+    ///
+    /// - Parameter event: The event the app is handling, if any.
+    /// - Returns: `true` for a repeated key press; `false` for every other event.
+    static func isRepeat(_ event: NSEvent?) -> Bool {
+        // AppKit raises when another kind of event is asked for `isARepeat`.
+        guard let event, event.type == .keyDown else {
+            return false
+        }
+        return event.isARepeat
     }
 }
 
@@ -140,7 +162,7 @@ struct MailCommandMenuItem: View {
             guard let model = launcher.model else {
                 return
             }
-            model.startFromMenu(command)
+            model.startFromMenu(command, isARepeat: MenuKeyRepeat.isHeld)
         }
         .disabled(!(launcher.model?.menuEnables(command) ?? false))
         if let shortcut = command.menuShortcut(in: preset) {

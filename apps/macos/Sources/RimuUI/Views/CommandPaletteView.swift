@@ -246,6 +246,15 @@ enum PaletteKey: Equatable {
             return nil
         }
     }
+
+    /// Whether holding the key goes on: Up and Down do. Return chooses once:
+    /// what it chose may open another menu, whose first row it must not take.
+    var repeatsWhileHeld: Bool {
+        switch self {
+        case .up, .down: return true
+        case .run, .close: return false
+        }
+    }
 }
 
 /// Delivers palette keys of the main window while the palette is open.
@@ -256,7 +265,7 @@ final class PaletteKeyMonitor {
     /// The installed monitor.
     private var monitor: Any?
 
-    /// Start listening.
+    /// Start listening. The repeats of a held Return or Esc are taken and do nothing.
     ///
     /// - Parameter handler: Returns `true` when it used the key.
     func start(handler: @escaping @MainActor (PaletteKey) -> Bool) {
@@ -269,6 +278,9 @@ final class PaletteKeyMonitor {
                     let key = PaletteKey.from(keyCode: event.keyCode)
                 else {
                     return false
+                }
+                if event.isARepeat, !key.repeatsWhileHeld {
+                    return true
                 }
                 return handler(key)
             }

@@ -70,6 +70,85 @@ final class KeyCommandMonitorTests: XCTestCase {
         XCTAssertEqual(commands, [])
     }
 
+    /// Holding a key that changes mail acts once; the repeats are swallowed,
+    /// never handed on. Moving through the list goes on.
+    func testHeldKeys() throws {
+        monitor.listArrows = { true }
+        let presses: [(String, Int, NSEvent.ModifierFlags, MailCommand, Bool)] = [
+            ("e", kVK_ANSI_E, [], .archive, false), ("#", kVK_ANSI_3, .shift, .trash, false),
+            ("s", kVK_ANSI_S, [], .toggleStar, false), ("j", kVK_ANSI_J, [], .next, true),
+            ("\u{F701}", kVK_DownArrow, [.function, .numericPad], .next, true),
+            ("J", kVK_ANSI_J, .shift, .extendSelectionDown, true),
+        ]
+        for (characters, keyCode, modifiers, command, repeats) in presses {
+            commands = []
+            for index in 0..<3 {
+                try KeyPresses.press(characters, keyCode: keyCode, modifiers: modifiers, isARepeat: index > 0, in: window)
+            }
+            XCTAssertEqual(commands, repeats ? [command, command, command] : [command], "\(command)")
+        }
+    }
+
+    /// The chords of a preset, Delete among them, act once too.
+    func testHeldKeysInAPreset() throws {
+        monitor.preset = { .appleMail }
+        for index in 0..<3 {
+            try KeyPresses.press("\u{7F}", keyCode: kVK_Delete, isARepeat: index > 0, in: window)
+            try KeyPresses.press("a", keyCode: kVK_ANSI_A, modifiers: [.command, .control], isARepeat: index > 0, in: window)
+        }
+        XCTAssertEqual(commands, [.trash, .archive])
+    }
+
+    /// Only moving about repeats; no command that acts through the mailbox does.
+    func testWhatRepeats() {
+        XCTAssertEqual(
+            Set(MailCommand.allCases.filter(\.repeatsWhileHeld).map { "\($0)" }),
+            [
+                "next", "previous", "nextInThread", "previousInThread", "lastInThread", "firstInThread", "extendSelectionDown",
+                "extendSelectionUp",
+            ])
+        for command in MailCommand.allCases where AppModel.actsThroughMailbox(command) {
+            XCTAssertFalse(command.repeatsWhileHeld, "\(command)")
+        }
+    }
+
+    /// Only the repeat of a held key counts as held, not a click on the menu item.
+    func testHeldMenuKeys() {
+        XCTAssertFalse(MenuKeyRepeat.isRepeat(nil))
+        for (type, isARepeat) in [(NSEvent.EventType.keyDown, true), (.keyDown, false)] {
+            let key: NSEvent? = NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil,
+                characters: "z", charactersIgnoringModifiers: "z", isARepeat: isARepeat, keyCode: UInt16(kVK_ANSI_Z))
+            XCTAssertEqual(MenuKeyRepeat.isRepeat(key), isARepeat)
+        }
+        let click: NSEvent? = NSEvent.mouseEvent(
+            with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+            clickCount: 1, pressure: 0)
+        XCTAssertFalse(MenuKeyRepeat.isRepeat(click))
+    }
+
+    /// In a menu or picker a held Return chooses once and Esc closes once; Up and Down go on.
+    func testHeldKeysInAMenu() throws {
+        let menu: PaletteKeyMonitor = PaletteKeyMonitor()
+        let menuWindow: NSWindow = KeyPresses.makeWindow()
+        defer {
+            menu.stop()
+            menuWindow.close()
+        }
+        var keys: [PaletteKey] = []
+        menu.window = menuWindow
+        menu.start { key in
+            keys.append(key)
+            return true
+        }
+        for (characters, keyCode) in [("\u{F701}", kVK_DownArrow), ("\r", kVK_Return), ("\u{1B}", kVK_Escape)] {
+            for index in 0..<2 {
+                try KeyPresses.press(characters, keyCode: keyCode, isARepeat: index > 0, in: menuWindow)
+            }
+        }
+        XCTAssertEqual(keys, [.down, .down, .run, .close])
+    }
+
     /// The compose keys with a letter act by position.
     func testComposeKeysWithRussianLetters() throws {
         let compose: ComposeKeyMonitor = ComposeKeyMonitor()
@@ -104,6 +183,7 @@ final class KeyCommandMonitorTests: XCTestCase {
             return true
         }
         try KeyPresses.press("я", keyCode: kVK_ANSI_Z, in: settings)
-        XCTAssertEqual(undone, 1)
+        try KeyPresses.press("я", keyCode: kVK_ANSI_Z, isARepeat: true, in: settings)
+        XCTAssertEqual(undone, 1, "a held key undoes once")
     }
 }

@@ -39,7 +39,9 @@ final class KeyCommandMonitor {
     /// Start listening.
     ///
     /// - Parameters:
-    ///   - perform: Called with each command a key press maps to.
+    ///   - perform: Called with each command a key press maps to; for the
+    ///     repeats of a held key only when the command goes on then
+    ///     (`MailCommand.repeatsWhileHeld`).
     ///   - leaveSearch: Called for Arrow Down while the search field is being
     ///     edited (the only text field of the main window outside the palette).
     ///   - searchKey: Called first for Up, Down, Return, Tab and Esc while the
@@ -67,6 +69,12 @@ final class KeyCommandMonitor {
                 }
                 let modifiers: NSEvent.ModifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 let preset: KeymapPreset = self?.preset?() ?? .gmail
+                // A held key that changes mail acts once; its repeats are taken and do nothing.
+                let run: @MainActor (MailCommand) -> Void = { command in
+                    if !event.isARepeat || command.repeatsWhileHeld {
+                        perform(command)
+                    }
+                }
                 // By the key's position under a layout without Latin letters.
                 let chordCharacters: String = event.chordCharacters
                 if let key: TabKey = KeyCommandMonitor.tabKey(characters: chordCharacters, modifiers: modifiers) {
@@ -113,19 +121,19 @@ final class KeyCommandMonitor {
                         ownsArrows: KeyCommandMonitor.ownsArrows(window.firstResponder))
                 {
                     // Wherever the keyboard is in the window (the list, the reading pane, nowhere), like `j` and `k`.
-                    perform(command)
+                    run(command)
                     return true
                 }
                 let typing: Bool = window.firstResponder is NSTextView
                 if KeyCommandMonitor.selectsAll(characters: chordCharacters, modifiers: modifiers, isTyping: typing) {
-                    perform(.selectAll)
+                    run(.selectAll)
                     return true
                 }
                 if let command: MailCommand = Keymap.windowCommand(
                     characters: chordCharacters, flags: modifiers, isTyping: typing, preset: preset)
                 {
                     // A chord of the preset (and Esc with the Apple Mail and Outlook keys).
-                    perform(command)
+                    run(command)
                     return true
                 }
                 switch preset {
@@ -139,7 +147,7 @@ final class KeyCommandMonitor {
                     guard let command: MailCommand = KeyCommandMonitor.command(for: event) else {
                         return false
                     }
-                    perform(command)
+                    run(command)
                     return true
                 }
                 let commandLike: Bool = !modifiers.isDisjoint(with: [.command, .control, .option])
@@ -148,7 +156,7 @@ final class KeyCommandMonitor {
                 }
                 switch monitor.sequence.resolve(characters: event.singleKeyCharacters, hasCommandLikeModifier: commandLike, now: Date()) {
                 case .command(let command):
-                    perform(command)
+                    run(command)
                     return true
                 case .pending:
                     return true

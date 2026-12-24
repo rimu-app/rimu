@@ -201,6 +201,9 @@ final class TextMenuPanel {
                 else {
                     return false
                 }
+                if event.isARepeat, !key.repeatsWhileHeld {
+                    return true
+                }
                 return self.handle(key)
             }
             return handled ? nil : event

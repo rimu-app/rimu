@@ -3111,6 +3111,12 @@ What VoiceOver and the keyboard get, none of it drawn:
 
 These are the Gmail keys, the default preset.
 
+Holding a key repeats only what moves about: next and previous conversation or
+message, the arrows and extending the selection (`MailCommand.repeatsWhileHeld`;
+scrolling is the system's). Every other command acts once per press, however
+long the key is held, also with the preset chords, the menu's key equivalents
+(`Cmd+Z` in a text still repeats) and Return or Esc in a menu or picker.
+
 With a keyboard layout that has no Latin letters (Russian, Greek, Hebrew, …)
 every shortcut works by the key's position: "о" is on the J key, so it is
 `j`, and Shift+3 is `#` where the layout has "№" there. The position is read

@@ -37,11 +37,14 @@ extension AppModel {
     /// made here too, since the menu bar may still show the state from
     /// before the compose window came to the front.
     ///
-    /// - Parameter command: The command.
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - isARepeat: Whether a held key equivalent asks again; only moving
+    ///     about goes on then (`MailCommand.repeatsWhileHeld`).
     /// - Returns: The command's task, or `nil` when it was not run.
     @discardableResult
-    func startFromMenu(_ command: MailCommand) -> Task<Void, Never>? {
-        guard !isBehindComposeWindow(command) else {
+    func startFromMenu(_ command: MailCommand, isARepeat: Bool = false) -> Task<Void, Never>? {
+        guard !isBehindComposeWindow(command), !isARepeat || command.repeatsWhileHeld else {
             return nil
         }
         return start(command)
