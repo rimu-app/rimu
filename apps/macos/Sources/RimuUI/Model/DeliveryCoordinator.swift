@@ -167,6 +167,19 @@ public final class DeliveryCoordinator {
         }
     }
 
+    /// Run a pass for each account now and wait until none of them has a
+    /// pass running or a follow-up left.
+    ///
+    /// - Parameter accountIDs: The accounts.
+    public func deliverAndWait(_ accountIDs: Set<Int64>) async {
+        for accountID in accountIDs.sorted() {
+            deliver(accountID)
+        }
+        while let pass = accountIDs.lazy.compactMap({ self.passes[$0] }).first {
+            await pass.value
+        }
+    }
+
     /// Wait until no timer or pass is left (tests).
     public func waitUntilIdle() async {
         while true {

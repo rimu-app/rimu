@@ -3,11 +3,11 @@ import CoreSpotlight
 
 /// Makes the app a regular foreground app when started with `swift run`
 /// (no bundle), quits when its window closes, and lets open drafts save
-/// before quitting.
+/// and waiting mail go out before quitting.
 public final class RimuAppDelegate: NSObject, NSApplicationDelegate {
     /// The longest a quit waits for drafts to save.
     public static let quitTimeout: Duration = .seconds(3)
-    /// Saves drafts and stops live updates before quitting; set once the core is open.
+    /// Saves drafts, sends waiting mail and stops live updates before quitting; set once the core is open.
     @MainActor public static var prepareForQuit: (@MainActor () async -> Void)?
     /// Opens a result picked in Spotlight, by its identifier; set once the core is open.
     @MainActor public static var openSpotlightItem: (@MainActor (String) -> Void)? {
@@ -33,7 +33,8 @@ public final class RimuAppDelegate: NSObject, NSApplicationDelegate {
     @MainActor private var isReadyToQuit: Bool = false
 
     /// Delay quitting until open drafts are saved (bounded by `quitTimeout`
-    /// inside `prepareForQuit`), so no draft is lost.
+    /// inside `prepareForQuit`) and waiting mail is sent, so nothing is lost
+    /// or left unsent.
     ///
     /// - Parameter sender: The application.
     /// - Returns: `.terminateLater` while saving, else `.terminateNow`.

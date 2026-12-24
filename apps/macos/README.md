@@ -1404,8 +1404,12 @@ refresh that finishes after one started later is dropped
 status line until the core reports the connection up again (with or without
 new mail). Events of an account being removed (or removed) are dropped. On
 quit the app saves every open draft that changed and lets an account
-removal under way finish (waiting at most 3 s), stops live updates and
-detaches the observer.
+removal under way finish (waiting at most 3 s), sends the mail waiting in the
+Outbox, stops live updates and detaches the observer. A message still in its
+undo-send delay goes at once; one scheduled with Send Later keeps its time.
+The quit waits at most 10 s to reach the servers, but never breaks off a
+message being handed over; what could not be sent goes at the next launch
+(`AppModel+Quit`).
 
 For layout checks without a person at the Mac, `RIMU_SNAPSHOT_DIR=/tmp/shots
 RIMU_SNAPSHOT_KEYS=jc swift run Rimu` photographs the window, types the keys

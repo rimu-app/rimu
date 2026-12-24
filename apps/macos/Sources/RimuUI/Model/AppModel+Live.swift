@@ -363,31 +363,4 @@ extension AppModel {
     public func dismissFirstSync() {
         firstSync = nil
     }
-
-    // MARK: Quit
-
-    /// Before quitting: save every open draft worth keeping and let an
-    /// account removal under way finish, waiting at most `timeout`; then
-    /// stop live updates and detach the observer.
-    ///
-    /// - Parameter timeout: The longest the quit may wait for saves.
-    /// - Returns: `true` when every save finished in time.
-    public func prepareForQuit(timeout: Duration) async -> Bool {
-        let drafts: [ComposeModel] = compose.models.values.filter(\.shouldSave)
-        let removals: [Task<Void, Error>] = Array(accountRemovals.values)
-        let saving: Task<Void, Never> = Task { @MainActor in
-            for draft in drafts {
-                await draft.saveNow()
-            }
-            for removal in removals {
-                _ = try? await removal.value
-            }
-        }
-        let finished: Bool = await Deadline.wait(for: saving, timeout: timeout)
-        await push.stopAll()
-        let service: MailService = self.service
-        _ = try? await Background.run { service.setObserver(observer: nil) }
-        eventRelay = nil
-        return finished
-    }
 }
