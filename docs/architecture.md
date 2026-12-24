@@ -642,6 +642,10 @@ books and hands out work; the app moves messages into the system's index.
   not count time asleep, with nothing listening for the request.
 - First sync is newest-first across all folders, so recent mail is searchable
   within seconds. Full bodies are fetched with `BODY.PEEK[]`.
+- Messages are listed by their `Date`. One without a readable date, or
+  dated more than a day ahead, gets the time the server received it
+  instead (INTERNALDATE, asked for these alone; `date_by_arrival`), so it
+  neither sinks to the bottom nor stays on top.
 - A mailbox's UIDVALIDITY is stored before the first copy of a download
   (`Store::begin_mailbox_generation`, with `uidnext` 0 marking the download
   unfinished, `Mailbox::download_finished`); the whole cursor is written

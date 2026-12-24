@@ -335,6 +335,42 @@ async fn an_action_the_server_refuses_is_rolled_back() {
     assert_eq!(found(&core, "lunch in:inbox"), vec!["Lunch"], "back where it was");
 }
 
+/// A message without a readable date, or dated years ahead, is listed by
+/// when the server received it; also one stored before that was asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_without_a_usable_date_gets_the_time_it_arrived() {
+    let state = server_state();
+    let dated = |id: &str, date: &str| {
+        message("", format!("Message-ID: <{id}>\r\n{date}From: a@x.com\r\nSubject: {id}\r\n\r\nHi.\r\n").into_bytes())
+    };
+    {
+        let mut state = state.lock().unwrap();
+        let inbox = state.get_mut("INBOX").unwrap();
+        inbox.messages.insert(3, dated("none@x", ""));
+        inbox.messages.insert(4, dated("odd@x", "Date: yesterday\r\n"));
+        inbox.messages.insert(5, dated("ahead@x", "Date: Mon, 1 Jan 2099 00:00:00 +0000\r\n"));
+        inbox.messages.insert(6, dated("fine@x", "Date: Mon, 5 Jan 2026 10:00:00 +0000\r\n"));
+    }
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (inbox, _, _) = boxes(&core, account);
+    let dates = || {
+        ["none@x", "odd@x", "ahead@x", "fine@x"].map(|subject| {
+            let rows = core.store().list_mailbox(inbox, 0, 50).unwrap();
+            rows.iter().find(|row| row.subject == subject).unwrap().date
+        })
+    };
+    let arrived = Some(1_772_526_600);
+    let expected = [arrived, arrived, arrived, Some(1_767_607_200)];
+    assert_eq!(dates(), expected);
+
+    // As an older version left it, in a mailbox where nothing changed since.
+    core.store().date_by_arrival(inbox, 3, 0, i64::MAX).unwrap();
+    sync(&core, account, addr).await;
+    assert_eq!(dates(), expected);
+}
+
 /// A change the server cannot make just now stays done here and is sent
 /// again after a pause, with later changes to the message after it; a day
 /// of refusals undoes it.

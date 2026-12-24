@@ -2,7 +2,7 @@
 //!
 //! It understands exactly the commands the sync engine sends: LOGIN, LIST,
 //! EXAMINE, SELECT, CAPABILITY, UID SEARCH (see [`matches_search`]), UID FETCH, UID STORE,
-//! CREATE, RENAME, DELETE, UID MOVE, UID COPY (FETCH items: UID, FLAGS, RFC822.SIZE, ENVELOPE
+//! CREATE, RENAME, DELETE, UID MOVE, UID COPY (FETCH items: UID, FLAGS, RFC822.SIZE, INTERNALDATE, ENVELOPE
 //! with only its Message-ID, X-GM-MSGID, BODY.PEEK[]), Gmail's UID STORE -X-GM-LABELS, UID EXPUNGE, STATUS, APPEND, IDLE, NOOP and LOGOUT. Mailbox contents live in a
 //! shared [`Mailboxes`] map that tests change between sync passes; switches
 //! on a mailbox make the server refuse a command or drop the connection, and
@@ -74,6 +74,8 @@ pub struct FakeMailbox {
     pub drop_during_body_fetch: bool,
     /// When set, SELECT of this mailbox is answered NO.
     pub refuse_select: bool,
+    /// The INTERNALDATE of every message here, in place of 3 March 2026.
+    pub received: Option<&'static str>,
     /// When set, SELECT and STORE in this mailbox are answered NO because the
     /// server is busy.
     pub busy: bool,
@@ -539,6 +541,10 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                         out.extend(format!("* {} FETCH (UID {uid} FLAGS ({})", seq + 1, message.flags).as_bytes());
                         if items.contains("RFC822.SIZE") {
                             out.extend(format!(" RFC822.SIZE {}", message.raw.len()).as_bytes());
+                        }
+                        if items.contains("INTERNALDATE") {
+                            let received = mailbox.received.unwrap_or(" 3-Mar-2026 09:30:00 +0100");
+                            out.extend(format!(" INTERNALDATE \"{received}\"").as_bytes());
                         }
                         if items.contains("ENVELOPE") {
                             let id = message_id_of(&message.raw).map_or("NIL".to_string(), |id| format!("\"{id}\""));

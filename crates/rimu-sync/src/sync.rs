@@ -917,6 +917,7 @@ async fn download_mailbox<S: ImapStream>(
     // Stored copies whose message file is missing or damaged: fetched again.
     let mut again = blocking(|| core.store().copies_to_download_again(mailbox))?;
     again.retain(|uid| local.contains_key(uid) && !pending.contains(uid));
+    date_by_arrival(core, &fence, mailbox, name, session).await?;
     if pending.is_empty() && again.is_empty() && is_unchanged(&stored_cursor, &cursor, status.exists, local.len()) {
         return Ok(());
     }
@@ -1051,6 +1052,7 @@ async fn download_mailbox<S: ImapStream>(
         }
         tracker.advance(name, stored_in_batch);
     }
+    date_by_arrival(core, &fence, mailbox, name, session).await?;
 
     if !complete {
         // Mail the server did not hand over is asked for again next time.
@@ -1058,6 +1060,39 @@ async fn download_mailbox<S: ImapStream>(
     }
     blocking(|| core.store().downloaded_again(mailbox, &again))?;
     mailbox_write(core, &fence, name, || core.store().set_sync_cursor(mailbox, cursor))?;
+    Ok(())
+}
+
+/// Date the messages of a mailbox that have no usable date of their own by
+/// the time the server received them.
+///
+/// Inputs: the core, the mailbox's fence, the mailbox and its name, and the
+/// session with it open. Asks for nothing when every message has a date.
+/// Returns an error on a lost connection, a time limit or a store failure;
+/// a message the server gives no time for stays as it is.
+async fn date_by_arrival<S: ImapStream>(
+    core: &Core,
+    fence: &PassFence,
+    mailbox: MailboxId,
+    name: &str,
+    session: &mut Session<S>,
+) -> Result<()> {
+    let now = unix_now();
+    let misdated = blocking(|| core.store().misdated_copies(mailbox, now))?;
+    for uids in misdated.chunks(SIZE_CHUNK) {
+        let set = uid_set(uids);
+        let asking = commands::uid_fetch(session, &set, "(UID INTERNALDATE)");
+        let answer = within("asking when messages arrived", timeout::COMMAND, asking).await?;
+        // A refusal is logged; the next pass asks again.
+        answer.complete(name, "arrival times");
+        for fetch in &answer.fetches {
+            let (Some(uid), Some(received)) = (fetch.uid, fetch.received) else { continue };
+            if mailbox_write(core, fence, name, || core.store().date_by_arrival(mailbox, uid, received, now))?.is_none()
+            {
+                return Ok(());
+            }
+        }
+    }
     Ok(())
 }
 

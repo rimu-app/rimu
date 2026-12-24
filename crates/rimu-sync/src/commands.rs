@@ -49,6 +49,9 @@ pub(crate) struct Fetched {
     /// The raw `Message-ID` of the message's `ENVELOPE`, when the envelope
     /// was asked for and the message has one.
     envelope_message_id: Option<Vec<u8>>,
+    /// When the server received the message (`INTERNALDATE`), in Unix
+    /// seconds, when asked for.
+    pub(crate) received: Option<i64>,
 }
 
 impl Fetched {
@@ -71,6 +74,7 @@ impl Fetched {
                     fetched.body.get_or_insert_with(|| body.to_vec());
                 }
                 AttributeValue::GmailMsgId(id) => fetched.gmail_msg_id = Some(*id),
+                AttributeValue::InternalDate(date) => fetched.received = internal_date(date),
                 AttributeValue::Envelope(envelope) => {
                     fetched.envelope_message_id = envelope.message_id.as_deref().map(<[u8]>::to_vec);
                 }
@@ -111,6 +115,30 @@ impl Fetched {
     pub(crate) fn envelope_message_id(&self) -> Option<&[u8]> {
         self.envelope_message_id.as_deref()
     }
+}
+
+/// Read an `INTERNALDATE`, such as `17-Jul-1996 02:44:25 -0700`.
+///
+/// Input: the text between the quotes; the day may be padded with a space.
+/// Returns Unix seconds, or `None` for any other form.
+fn internal_date(text: &str) -> Option<i64> {
+    const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    let mut words = text.split_whitespace();
+    let (date, time, zone) = (words.next()?, words.next()?, words.next()?);
+    let mut date = date.split('-');
+    let day: i64 = date.next()?.parse().ok().filter(|day| (1..=31).contains(day))?;
+    let name = date.next()?.to_ascii_lowercase();
+    let month = MONTHS.iter().position(|month| *month == name)? as i64 + 1;
+    let year: i64 = date.next()?.parse().ok().filter(|year| (1970..10_000).contains(year))?;
+    let mut time = time.split(':').map(|part| part.parse::<i64>().ok().filter(|part| (0..=60).contains(part)));
+    let seconds = time.next()?? * 3_600 + time.next()?? * 60 + time.next()??;
+    let offset: i64 = zone.parse().ok().filter(|offset: &i64| offset.abs() < 2_400)?;
+    let offset = (offset / 100 * 60 + offset % 100) * 60;
+    // Days since 1970 of a date in the Gregorian calendar, with the year
+    // taken to begin in March so that a leap day is its last.
+    let (year, month) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
+    let days = year * 365 + year / 4 - year / 100 + year / 400 + (month * 153 + 2) / 5 + day - 1 - 719_468;
+    Some(days * 86_400 + seconds - offset)
 }
 
 /// What a `UID FETCH` brought back.
@@ -419,6 +447,16 @@ fn quote(name: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arrival_times_are_read() {
+        assert_eq!(internal_date("17-Jul-1996 02:44:25 -0700"), Some(837_596_665));
+        assert_eq!(internal_date(" 3-Mar-2026 09:30:00 +0100"), Some(1_772_526_600));
+        assert_eq!(internal_date("29-Feb-2024 23:59:59 +0530"), Some(1_709_231_399));
+        for odd in ["", "17-Jul-1996", "x-Jul-1996 02:44:25 -0700", "17-Foo-1996 02:44:25 -0700"] {
+            assert_eq!(internal_date(odd), None, "{odd}");
+        }
+    }
     use std::time::Duration;
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader, DuplexStream};
 

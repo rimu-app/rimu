@@ -7,6 +7,7 @@
 mod accounts;
 mod actions;
 mod addresses;
+mod arrival_dates;
 mod blobs;
 mod blocked_senders;
 mod conversations;

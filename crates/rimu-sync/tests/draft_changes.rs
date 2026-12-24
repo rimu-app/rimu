@@ -206,7 +206,8 @@ fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
 }
 
-/// A date after every save the tests make.
+/// A date after every save the tests make. A message dated this far ahead is
+/// taken to be as new as its arrival; see `received` of [`FakeMailbox`].
 const LATER: &str = "Fri, 01 Jan 2100 10:00:00";
 
 #[tokio::test(flavor = "multi_thread")]
@@ -288,6 +289,7 @@ async fn a_draft_sent_from_another_client_shows_in_sent() {
     setup.sync().await;
     let id = setup.newest_id();
     setup.other_client_clears_drafts();
+    setup.change("Sent", |sent| sent.received = Some("01-Jan-2100 10:00:00 +0000"));
     setup.file("Sent", &id, "sent from the phone", LATER);
     setup.sync().await;
     assert_eq!(setup.listed("Sent"), ["sent from the phone"]);
