@@ -60,72 +60,100 @@ fn leaf(name: &str, delimiter: Option<char>) -> &str {
 }
 
 /// Folder names taken as the archive when the server marks none, in order of preference.
-const ARCHIVE_NAMES: [&str; 2] = ["Archive", "Archives"];
-
-/// Pick an archive mailbox by name for a server that declares none.
-///
-/// Inputs: every selectable mailbox with its declared role, and the
-/// account's hierarchy delimiter when the listing gave one. When no mailbox
-/// has the archive role and none is "All Mail" (where archiving means
-/// leaving the inbox), a mailbox whose name, or last path part (after the
-/// delimiter; after `/` or `.` while it is unknown), is "Archive" is chosen,
-/// then "Archives" (case does not matter; a top-level folder wins over a
-/// nested one). Returns its position, or `None` when the server has an
-/// archive already or no such folder.
-pub(crate) fn archive_by_name(mailboxes: &[(&str, Option<MailboxRole>)], delimiter: Option<char>) -> Option<usize> {
-    let declared = |role: MailboxRole| mailboxes.iter().any(|(_, r)| *r == Some(role));
-    if declared(MailboxRole::Archive) || declared(MailboxRole::All) {
-        return None;
-    }
-    for wanted in ARCHIVE_NAMES {
-        let exact = mailboxes.iter().position(|(name, role)| role.is_none() && name.eq_ignore_ascii_case(wanted));
-        let nested = || {
-            mailboxes
-                .iter()
-                .position(|(name, role)| role.is_none() && leaf(name, delimiter).eq_ignore_ascii_case(wanted))
-        };
-        if let Some(found) = exact.or_else(nested) {
-            return Some(found);
-        }
-    }
-    None
-}
+const ARCHIVE_NAMES: &[&str] = &["Archive", "Archives"];
 
 /// Folder names taken as the spam folder when the server marks none, in order of preference.
-const JUNK_NAMES: [&str; 5] = ["Spam", "Junk", "Junk Email", "Junk E-mail", "Bulk Mail"];
+const JUNK_NAMES: &[&str] = &["Spam", "Junk", "Junk Email", "Junk E-mail", "Bulk Mail"];
 
-/// Pick a spam mailbox by name for a server that declares none.
+/// Folder names taken as Sent when the server marks none, in order of
+/// preference: Apple Mail's, Outlook's and Thunderbird's among them.
+const SENT_NAMES: &[&str] = &["Sent", "Sent Items", "Sent Messages", "Sent Mail", "Sent Email"];
+
+/// Folder names taken as Drafts when the server marks none, in order of preference.
+const DRAFTS_NAMES: &[&str] = &["Drafts", "Draft"];
+
+/// Folder names taken as the trash when the server marks none, in order of preference.
+const TRASH_NAMES: &[&str] = &["Trash", "Deleted Items", "Deleted Messages", "Deleted", "Bin"];
+
+/// Give the folders of a server that does not mark them the roles their
+/// names stand for.
 ///
 /// Inputs: every selectable mailbox with its declared role, and the
-/// account's hierarchy delimiter when the listing gave one. When no mailbox
-/// has the junk role (`\Junk` always wins), a mailbox with no role whose
-/// name, or last path part (after the delimiter; after `/` or `.` while it
-/// is unknown), is "Spam" is chosen, then "Junk", "Junk Email", "Junk
-/// E-mail" and "Bulk Mail" (case does not matter; a top-level folder wins
-/// over a nested one, so "[Gmail]/Spam" is found by its last part). Returns
-/// its position, or `None` when the server has a spam folder already or no
-/// such folder.
-pub(crate) fn junk_by_name(mailboxes: &[(&str, Option<MailboxRole>)], delimiter: Option<char>) -> Option<usize> {
-    if mailboxes.iter().any(|(_, role)| *role == Some(MailboxRole::Junk)) {
-        return None;
-    }
-    for wanted in JUNK_NAMES {
-        let exact = mailboxes.iter().position(|(name, role)| role.is_none() && name.eq_ignore_ascii_case(wanted));
-        let nested = || {
-            mailboxes
-                .iter()
-                .position(|(name, role)| role.is_none() && leaf(name, delimiter).eq_ignore_ascii_case(wanted))
-        };
-        if let Some(found) = exact.or_else(nested) {
-            return Some(found);
+/// account's hierarchy delimiter when the listing gave one. Each of Archive,
+/// Junk, Sent, Drafts and Trash that no mailbox has is given to the one
+/// [`by_name`] finds, if any. No archive is looked for next to an "All Mail"
+/// (there archiving means leaving the inbox).
+pub(crate) fn roles_by_name(mailboxes: &mut [(&str, Option<MailboxRole>)], delimiter: Option<char>) {
+    for (role, names) in [
+        (MailboxRole::Archive, ARCHIVE_NAMES),
+        (MailboxRole::Junk, JUNK_NAMES),
+        (MailboxRole::Sent, SENT_NAMES),
+        (MailboxRole::Drafts, DRAFTS_NAMES),
+        (MailboxRole::Trash, TRASH_NAMES),
+    ] {
+        let has = |role: MailboxRole| mailboxes.iter().any(|(_, r)| *r == Some(role));
+        if has(role) || (role == MailboxRole::Archive && has(MailboxRole::All)) {
+            continue;
+        }
+        if let Some(found) = by_name(mailboxes, names, delimiter) {
+            mailboxes[found].1 = Some(role);
         }
     }
-    None
+}
+
+/// Find a mailbox without a role by name.
+///
+/// Inputs: the mailboxes with their roles, the names looked for in order of
+/// preference and the hierarchy delimiter when known. A mailbox fits whose
+/// name, or last path part (after the delimiter; after `/` or `.` while it
+/// is unknown), is the name looked for; case does not matter, and a
+/// top-level folder wins over a nested one. Returns its position.
+fn by_name(mailboxes: &[(&str, Option<MailboxRole>)], names: &[&str], delimiter: Option<char>) -> Option<usize> {
+    let position = |fits: &dyn Fn(&str) -> bool| mailboxes.iter().position(|(name, role)| role.is_none() && fits(name));
+    names.iter().find_map(|wanted| {
+        position(&|name| name.eq_ignore_ascii_case(wanted))
+            .or_else(|| position(&|name| leaf(name, delimiter).eq_ignore_ascii_case(wanted)))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The position of the mailbox given a role by name; `None` when no
+    /// mailbox was, or one had it already.
+    fn given(role: MailboxRole, mailboxes: &[(&str, Option<MailboxRole>)], delimiter: Option<char>) -> Option<usize> {
+        let mut after = mailboxes.to_vec();
+        roles_by_name(&mut after, delimiter);
+        (0..after.len()).find(|&at| after[at].1 == Some(role) && mailboxes[at].1.is_none())
+    }
+
+    /// [`given`] for the archive.
+    fn archive_by_name(mailboxes: &[(&str, Option<MailboxRole>)], delimiter: Option<char>) -> Option<usize> {
+        given(MailboxRole::Archive, mailboxes, delimiter)
+    }
+
+    /// [`given`] for the spam folder.
+    fn junk_by_name(mailboxes: &[(&str, Option<MailboxRole>)], delimiter: Option<char>) -> Option<usize> {
+        given(MailboxRole::Junk, mailboxes, delimiter)
+    }
+
+    #[test]
+    fn sent_drafts_and_trash_are_found_by_name_only_when_none_is_declared() {
+        let inbox = ("INBOX", Some(MailboxRole::Inbox));
+        for (role, name) in [
+            (MailboxRole::Sent, "Sent"),
+            (MailboxRole::Sent, "Sent Items"),
+            (MailboxRole::Sent, "INBOX.Sent Messages"),
+            (MailboxRole::Drafts, "INBOX.Drafts"),
+            (MailboxRole::Trash, "Deleted Items"),
+            (MailboxRole::Trash, "trash"),
+        ] {
+            assert_eq!(given(role, &[inbox, ("Work", None), (name, None)], None), Some(2), "{name}");
+            assert_eq!(given(role, &[inbox, ("Marked", Some(role)), (name, None)], None), None, "{name}");
+        }
+        assert_eq!(given(MailboxRole::Sent, &[inbox, ("Sent to Anna", None)], None), None, "whole names only");
+    }
 
     #[test]
     fn a_spam_folder_is_found_by_name_only_when_none_is_declared() {

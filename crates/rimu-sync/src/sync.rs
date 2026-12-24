@@ -20,7 +20,7 @@ use crate::commands::{self, refusal, Fetched};
 use crate::connect::ImapStream;
 use crate::drafts::{settle_drafts, sync_drafts_to};
 use crate::error::{Result, SyncError};
-use crate::roles::{archive_by_name, classify, junk_by_name, Listing};
+use crate::roles::{classify, roles_by_name, Listing};
 use crate::timeout::{self, within};
 
 /// Most messages downloaded per FETCH command.
@@ -226,16 +226,9 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
     let delimiters: HashMap<&str, Option<char>> =
         names.iter().map(|(name, listing)| (name.as_str(), listing.delimiter)).collect();
     let delimiter = listing_delimiter(&names);
-    // A server that marks no archive (some iCloud accounts) still gets one
-    // when it has a folder called Archive or Archives.
-    if let Some(found) = archive_by_name(&listed, delimiter) {
-        listed[found].1 = Some(MailboxRole::Archive);
-    }
-    // Likewise for spam: a server that marks no junk folder still gets one
-    // when it has a folder called Spam, Junk, Junk Email or Bulk Mail.
-    if let Some(found) = junk_by_name(&listed, delimiter) {
-        listed[found].1 = Some(MailboxRole::Junk);
-    }
+    // A server that marks no archive (some iCloud accounts), or none of its
+    // folders, still has folders with the usual names.
+    roles_by_name(&mut listed, delimiter);
     // Mailboxes deleted or renamed elsewhere go now, before any mailbox is
     // synced, so this pass's rules already see their folder gone and the
     // purge at the end takes the messages that were only there. Retiring

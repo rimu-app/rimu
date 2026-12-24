@@ -821,9 +821,11 @@ connection of its own while the app is online; nothing is queued for later.
   written on every pass, so rows from before the column get it and a
   changed one is followed. `Store::account_delimiter` is the Inbox's, else
   the most common one. A folder's own delimiter, else the account's, else
-  `/`, splits its path (`delimiter_for`). The role fallbacks by name
-  ("Archive", "Spam") take the last part of the path after the known
-  delimiter, and after `/` or `.` only while it is unknown.
+  `/`, splits its path (`delimiter_for`). A server that marks no archive, spam, Sent, Drafts or
+  trash folder gets each from the usual names (`roles_by_name`: "Sent",
+  "Sent Items", "Deleted Items", ...), which are compared with the last part
+  of the path after the known delimiter, and after `/` or `.` only while it
+  is unknown.
 - Mailbox ids. `mailbox.id` is an `INTEGER PRIMARY KEY` without
   `AUTOINCREMENT`, so SQLite would give a new row the highest stored id plus
   one, and after the folder with the highest id is deleted (by the user, by

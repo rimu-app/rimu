@@ -391,6 +391,28 @@ async fn a_copy_marked_deleted_is_not_shown() {
     assert_eq!(found(&core, "in:inbox"), vec!["Invoice for November"]);
 }
 
+/// A server that marks no folders still gets sent mail filed and deleted
+/// mail moved, by the folders' names.
+#[tokio::test(flavor = "multi_thread")]
+async fn unmarked_folders_get_their_role_from_their_name() {
+    let state = server_state();
+    {
+        let mut state = state.lock().unwrap();
+        state.remove("Trash");
+        for name in ["INBOX/Sent Items", "INBOX/Drafts", "INBOX/Deleted Items"] {
+            state.insert(name.into(), FakeMailbox { uidvalidity: 1, ..Default::default() });
+        }
+    }
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let mailboxes = core.store().mailboxes(account).unwrap();
+    let role = |role: MailboxRole| mailboxes.iter().find(|m| m.role == Some(role)).map(|m| m.name.as_str());
+    assert_eq!(role(MailboxRole::Sent), Some("INBOX/Sent Items"));
+    assert_eq!(role(MailboxRole::Drafts), Some("INBOX/Drafts"));
+    assert_eq!(role(MailboxRole::Trash), Some("INBOX/Deleted Items"));
+}
+
 /// A change the server cannot make just now stays done here and is sent
 /// again after a pause, with later changes to the message after it; a day
 /// of refusals undoes it.
