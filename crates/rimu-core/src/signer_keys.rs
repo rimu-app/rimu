@@ -1,14 +1,15 @@
 //! The OpenPGP public keys a signature is checked with: the ones learned
-//! from mail, and the user's own.
+//! from mail or added from a file for a sender, and the user's own.
 //!
 //! The two answer "whose key is this?" differently. A learned key speaks
-//! only for the addresses that announced it, because the addresses in a
+//! only for the addresses that announced it, and one from a file only for
+//! the sender the user added it for, because the addresses in a
 //! key are its maker's claim. The user's own key, held for an account in
 //! Settings, needs no announcement: the user put it there, so it speaks
 //! for every address it names.
 
 use rimu_crypto::{PgpKey, PgpSecretKey};
-use rimu_store::{AccountId, PgpKeySource, StoredPgpKey};
+use rimu_store::{AccountId, PgpKeyAddress, StoredPgpKey};
 
 use crate::error::Result;
 use crate::Core;
@@ -18,9 +19,9 @@ use crate::Core;
 pub(crate) enum SignerKeyOwner {
     /// The key is the user's own, held for one of their accounts.
     User,
-    /// The key was learned from mail: the addresses that announced it,
-    /// first announcement first.
-    Announced(Vec<String>),
+    /// The key was learned from mail or added from a file: the addresses
+    /// that announced it or that it was added for, the first one first.
+    Announced(Vec<PgpKeyAddress>),
 }
 
 /// A key that signatures are checked with, and whose it is.
@@ -60,16 +61,7 @@ fn together(ids: &[String], own: &[(AccountId, PgpSecretKey)], learned: &[Stored
     }
     for stored in learned.iter().filter(|stored| !own_fingerprints.contains(&stored.fingerprint)) {
         let Some(key) = PgpKey::from_bytes_unnamed(&stored.key) else { continue };
-        let addresses = stored
-            .addresses
-            .iter()
-            .map(|address| match address.source {
-                // Every way of learning a key that exists so far is the
-                // address's own announcement.
-                PgpKeySource::Autocrypt => address.email.clone(),
-            })
-            .collect();
-        keys.push(SignerKey { key, owner: SignerKeyOwner::Announced(addresses) });
+        keys.push(SignerKey { key, owner: SignerKeyOwner::Announced(stored.addresses.clone()) });
     }
     keys
 }
@@ -80,7 +72,7 @@ impl Core {
     /// Input: the key ids the signature names its maker by, 16 upper-case
     /// hex characters each. Returns the keys that have one of them: the
     /// user's own, of accounts that are still here, then the ones learned
-    /// from mail.
+    /// from mail or added from a file.
     pub(crate) fn signer_keys(&self, ids: &[String]) -> Result<Vec<SignerKey>> {
         let learned = self.store().pgp_keys_with_ids(ids)?;
         Ok(together(ids, &self.pgp_credentials().items, &learned))

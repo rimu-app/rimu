@@ -31,12 +31,24 @@ public enum EncryptionNote: Equatable, Sendable {
     public struct Bar: Equatable, Sendable {
         /// The note's text ("Encrypted · no key for gleb@work.example").
         public let summary: String
-        /// The account address whose settings "Add Key…" opens; `nil`
-        /// without the link.
-        public let addKeyAddress: String?
+        /// The link at the end, the next step; `nil` without one.
+        public let link: Link?
+    }
+
+    /// The next step the note of an unopened message offers.
+    public enum Link: Equatable, Sendable {
+        /// "Add Key…": the settings of the account with this address.
+        case addKey(address: String)
+        /// "Open Keychain Access", where certificates are added.
+        case openKeychainAccess
 
         /// The link's title.
-        public static let addKey: String = "Add Key…"
+        public var title: String {
+            switch self {
+            case .addKey: return "Add Key…"
+            case .openKeychainAccess: return "Open Keychain Access"
+            }
+        }
     }
 
     /// Describe an encrypted message.
@@ -60,14 +72,14 @@ public enum EncryptionNote: Equatable, Sendable {
             }
             // A message opened from a file belongs to no account: nothing to name.
             let summary: String = address.isEmpty ? "Encrypted · no \(what)" : "Encrypted · no \(what) for \(address)"
-            let link: String?
+            let link: Link?
             switch kind {
-            case .pgp: link = address.isEmpty ? nil : address
-            case .smime: link = nil
+            case .pgp: link = address.isEmpty ? nil : .addKey(address: address)
+            case .smime: link = .openKeychainAccess
             }
-            self = .unopened(Bar(summary: summary, addKeyAddress: link))
+            self = .unopened(Bar(summary: summary, link: link))
         case .damaged:
-            self = .unopened(Bar(summary: "Encrypted · damaged", addKeyAddress: nil))
+            self = .unopened(Bar(summary: "Encrypted · damaged", link: nil))
         }
     }
 

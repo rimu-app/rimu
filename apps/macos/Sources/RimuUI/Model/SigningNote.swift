@@ -12,8 +12,8 @@ public struct SigningNote: Equatable, Sendable {
         /// S/MIME certificate this Mac trusts, or the user's own PGP key).
         case signed
         /// `icon/seal-check` in text/secondary: the signature holds, by a
-        /// PGP key Rimu learned from the sender's own mail; nobody else
-        /// vouches for whose key it is.
+        /// PGP key Rimu learned from the sender's own mail or read from a
+        /// file; nobody else vouches for whose key it is.
         case signedUnverified
         /// `icon/seal` in text/tertiary: signed, and the signature was not
         /// relied on (no key to check it with, or a reason of its own).
@@ -42,6 +42,12 @@ public struct SigningNote: Equatable, Sendable {
     public let text: String
     /// The rows under the text; empty when something is wrong.
     public let rows: [Row]
+    /// The sender "Add Key…" under the text adds a key for; `nil` without
+    /// the button (only a missing key can be added).
+    public let addKeyAddress: String?
+
+    /// The button's title.
+    public static let addKey: String = "Add Key…"
 
     /// The popover's heading as drawn, in capitals.
     public var heading: String { title.uppercased() }
@@ -53,6 +59,11 @@ public struct SigningNote: Equatable, Sendable {
     ///   - day: Writes a date (Unix seconds) as a day; the system's
     ///     abbreviated date by default ("3 Mar 2027").
     public init(status: SigningStatus, day: (Int64) -> String = SigningNote.day) {
+        if case .noKey(let from) = status {
+            addKeyAddress = from
+        } else {
+            addKeyAddress = nil
+        }
         switch status {
         case .smimeValid(let signer, let issuer, let validUntil):
             mark = .signed
@@ -69,7 +80,7 @@ public struct SigningNote: Equatable, Sendable {
                 Row(id: 1, label: "Key from", value: SigningNote.origin(keyFrom)),
             ]
             switch keyFrom {
-            case .senderMail:
+            case .senderMail, .file:
                 mark = .signedUnverified
                 title = "Valid signature"
                 rows = keyRows + [Row(id: 2, label: "Identity", value: "Not verified")]
@@ -163,6 +174,8 @@ public struct SigningNote: Equatable, Sendable {
         switch origin {
         case .senderMail:
             return "This sender's mail"
+        case .file:
+            return "A file you added"
         case .ownKey:
             return "Your settings"
         }

@@ -179,7 +179,7 @@ extension AppModel {
 
     /// Bring lists and search in line with the keys, off the main thread,
     /// and refresh what is shown when anything is listed differently.
-    private func relistEncryptedMailInBackground() {
+    func relistEncryptedMailInBackground() {
         let service: MailService = self.service
         Task { [weak self] in
             let changed: UInt64 = (try? await Background.run { try service.relistEncryptedMail() }) ?? 0
@@ -292,6 +292,7 @@ extension AppModel {
         }
         await reloadEncryption()
         relistEncryptedMailInBackground()
+        await readUnopenedMailAgain()
     }
 
     /// "Export Public Key…": ask where to save and write the armored public key.

@@ -38,6 +38,8 @@ public struct AppEnvironment {
     public let userFullName: @MainActor () -> String
     /// Shows the Settings window (on the page the settings model has selected).
     public let openSettings: @MainActor () -> Void
+    /// Opens Keychain Access, where the user adds an S/MIME certificate.
+    public let openKeychainAccess: @MainActor () -> Void
 
     /// Create an environment.
     ///
@@ -58,6 +60,7 @@ public struct AppEnvironment {
     ///   - now: The clock.
     ///   - userFullName: The full name of the Mac's user (none, unless given).
     ///   - openSettings: Shows the Settings window (nothing, unless given).
+    ///   - openKeychainAccess: Opens Keychain Access (nothing, unless given).
     public init(
         preferences: PreferenceStore,
         columnPreferences: PreferenceStore? = nil,
@@ -74,11 +77,13 @@ public struct AppEnvironment {
         revealFiles: @escaping @MainActor ([URL]) -> Void = { _ in },
         now: @escaping @MainActor () -> Date = { Date() },
         userFullName: @escaping @MainActor () -> String = { "" },
-        openSettings: @escaping @MainActor () -> Void = {}
+        openSettings: @escaping @MainActor () -> Void = {},
+        openKeychainAccess: @escaping @MainActor () -> Void = {}
     ) {
         self.now = now
         self.userFullName = userFullName
         self.openSettings = openSettings
+        self.openKeychainAccess = openKeychainAccess
         self.urlOpener = urlOpener
         self.systemSearch = systemSearch
         self.power = power
@@ -126,7 +131,8 @@ public struct AppEnvironment {
             folderPanel: SystemFolderPanel(),
             revealFiles: { NSWorkspace.shared.activateFileViewerSelecting($0) },
             userFullName: { NSFullUserName() },
-            openSettings: { SettingsOpener.open() }
+            openSettings: { SettingsOpener.open() },
+            openKeychainAccess: { KeychainAccessApp.open() }
         )
     }
 }

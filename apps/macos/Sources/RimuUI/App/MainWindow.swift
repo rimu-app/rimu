@@ -147,6 +147,9 @@ public struct MainWindow: View {
         .onChange(of: model.focusRequest) { _, request in
             applyFocusRequest(request)
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await model.returnedToApp() }
+        }
         .onChange(of: model.sidebarRevealRequest) { _, _ in
             // A search is being saved: its row is named in the sidebar.
             withAnimation(Motion.animation(.easeOut(duration: 0.18), reduce: reduceMotion)) {

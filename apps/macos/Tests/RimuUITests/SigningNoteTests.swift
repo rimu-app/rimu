@@ -131,6 +131,26 @@ final class SigningNoteTests: XCTestCase {
         XCTAssertEqual(SigningNote.grouped(""), "")
     }
 
+    /// Only a missing key offers "Add Key…", for the sender.
+    func testOnlyAMissingKeyCanBeAdded() {
+        for status in everyStatus {
+            let note: SigningNote = SigningNote(status: status)
+            if case .noKey(let from) = status {
+                XCTAssertEqual(note.addKeyAddress, from)
+            } else {
+                XCTAssertNil(note.addKeyAddress, "\(status)")
+            }
+        }
+    }
+
+    /// A key from a file vouches for nobody's identity, as one from mail.
+    func testAKeyFromAFileIsNotVerified() {
+        let note: SigningNote = SigningNote(
+            status: .pgpValid(signer: "anna@petrova.studio", keyId: "41C7D0B39E158F2A", keyFrom: .file))
+        XCTAssertEqual(note.mark, .signedUnverified)
+        XCTAssertEqual(note.rows.map(\.value), ["41C7 D0B3 9E15 8F2A", "A file you added", "Not verified"])
+    }
+
     /// The default day is the system's abbreviated date, with no time.
     func testTheDefaultDayHasNoTime() {
         let written: String = SigningNote.day(1_804_075_200)

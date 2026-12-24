@@ -16,6 +16,8 @@ struct SigningMark: View {
     let onToggle: @MainActor () -> Void
     /// Closes the popover (Esc, a click away).
     let onClose: @MainActor () -> Void
+    /// Adds a key for the sender ("Add Key…", with the sender's address).
+    let onAddKey: @MainActor (String) -> Void
 
     /// The mark's frame (global), where a click is not "outside" the popover.
     @State private var markFrame: CGRect = .zero
@@ -39,7 +41,7 @@ struct SigningMark: View {
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { markFrame = $0 }
         // Drawn by the card, above its border and the reply bar under it.
         .cardPopover(isOpen: isOpen, offset: CGSize(width: -Metrics.scaled(16), height: Self.edge + Metrics.scaled(6))) {
-            SigningPopover(note: note, anchor: markFrame, onClose: onClose)
+            SigningPopover(note: note, anchor: markFrame, onClose: onClose, onAddKey: onAddKey)
         }
         // Shorter than the icon for layout, so the row keeps its height;
         // the icon hangs below this frame.
@@ -73,7 +75,9 @@ struct SigningMark: View {
 /// 2/10/8/10): the signer's address, or what is wrong. A good signature
 /// adds rows as the trackers popover has them (padding 6/10, 8 apart): the
 /// label (Body, text/primary, filling) and its value (Caption,
-/// text/tertiary). Esc or a click outside it (and outside the mark) closes it.
+/// text/tertiary). When there is no key for the sender, "Add Key…" follows
+/// the text (Figma "Missing key"): a ghost button with a text/accent label
+/// in line with the text, 2 above and below. Esc or a click outside it (and outside the mark) closes it.
 struct SigningPopover: View {
     /// What the popover says.
     let note: SigningNote
@@ -81,6 +85,8 @@ struct SigningPopover: View {
     let anchor: CGRect
     /// Closes the popover.
     let onClose: @MainActor () -> Void
+    /// Adds a key for the sender ("Add Key…", with the sender's address).
+    let onAddKey: @MainActor (String) -> Void
 
     /// The popover card.
     var body: some View {
@@ -100,6 +106,10 @@ struct SigningPopover: View {
                 .padding(.trailing, 10)
                 .padding(.bottom, 8)
                 .padding(.leading, 10)
+            if let address = note.addKeyAddress {
+                RemoteContentLink(title: SigningNote.addKey, leading: 10, trailing: 12) { onAddKey(address) }
+                    .padding(.vertical, 2)
+            }
             ForEach(note.rows) { row in
                 TrackersPopoverRow(row: TrackerRow(id: row.id, title: row.label, host: row.value))
             }

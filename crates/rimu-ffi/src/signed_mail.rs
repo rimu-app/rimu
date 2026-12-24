@@ -3,13 +3,52 @@
 //! cryptographic one, OpenPGP or S/MIME; the text people put under their
 //! mail is `SignatureChoices`.)
 
+use crate::{Result, Rimu};
+
 /// Where the OpenPGP key that checked a signature came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum PgpKeyOrigin {
     /// An `Autocrypt` header of the sender's own mail.
     SenderMail,
+    /// A key file the user added for the sender.
+    File,
     /// The user's own key, held for one of their accounts.
     OwnKey,
+}
+
+/// What became of a key file added for a sender.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SenderKeyImport {
+    /// Signatures of the sender's mail are checked with the key now.
+    Added,
+    /// The file is not an OpenPGP public key that names anybody.
+    NotAKey,
+    /// The key does not name the sender's address; nothing was kept.
+    OtherAddress,
+}
+
+impl From<rimu_core::SenderKeyImport> for SenderKeyImport {
+    /// Convert the core's value.
+    fn from(import: rimu_core::SenderKeyImport) -> Self {
+        match import {
+            rimu_core::SenderKeyImport::Added => Self::Added,
+            rimu_core::SenderKeyImport::NotAKey => Self::NotAKey,
+            rimu_core::SenderKeyImport::OtherAddress => Self::OtherAddress,
+        }
+    }
+}
+
+#[uniffi::export]
+impl Rimu {
+    /// Check a sender's OpenPGP signatures with a key from a file.
+    ///
+    /// Inputs: the file's bytes (one public key, binary or armored) and
+    /// the sender's address, as `SigningStatus::NoKey` gives it. The key
+    /// is kept for that address when it names it. Returns what became of
+    /// the file; read the message's details again after `Added`.
+    pub fn add_sender_pgp_key(&self, bytes: Vec<u8>, address: String) -> Result<SenderKeyImport> {
+        Ok(self.core.add_sender_key(&bytes, &address)?.into())
+    }
 }
 
 impl From<rimu_core::PgpKeyOrigin> for PgpKeyOrigin {
@@ -17,6 +56,7 @@ impl From<rimu_core::PgpKeyOrigin> for PgpKeyOrigin {
     fn from(origin: rimu_core::PgpKeyOrigin) -> Self {
         match origin {
             rimu_core::PgpKeyOrigin::SenderMail => Self::SenderMail,
+            rimu_core::PgpKeyOrigin::File => Self::File,
             rimu_core::PgpKeyOrigin::OwnKey => Self::OwnKey,
         }
     }

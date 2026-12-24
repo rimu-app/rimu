@@ -21,6 +21,15 @@ public protocol EncryptionService: AnyObject, Sendable {
     /// - Returns: The key, or why it could not be read.
     func importPgpKey(bytes: Data, passphrase: String?) -> PgpImport
 
+    /// Check a sender's PGP signatures with a key from a file.
+    ///
+    /// - Parameters:
+    ///   - bytes: The file: a public key, armored or binary.
+    ///   - address: The sender's address, as `SigningStatus.noKey` has it.
+    /// - Returns: What became of the file.
+    /// - Throws: `RimuError` when the store fails.
+    func addSenderPgpKey(bytes: Data, address: String) throws -> SenderKeyImport
+
     /// Give the core an account's secret key for this run, or take it away.
     ///
     /// - Parameters:

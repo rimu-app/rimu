@@ -741,7 +741,7 @@ struct ExpandedMessageView: View {
                 let note: RemoteContentNote = RemoteContentNote(body: rendered)
                 let translation: TranslationNote? = model.translationNote(for: message)
                 if let bar = message.details?.encryption.flatMap({ EncryptionNote(status: $0).bar }) {
-                    EncryptionBar(bar: bar) { address in model.openEncryptionSettings(for: address) }
+                    EncryptionBar(bar: bar) { link in model.follow(link) }
                 }
                 switch note.place {
                 case .banner:

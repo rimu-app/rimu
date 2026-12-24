@@ -54,6 +54,9 @@ public final class EncryptionModel {
     /// How each account that signs its outgoing mail does it, by account
     /// id; an account that is not here signs nothing.
     public internal(set) var signing: [Int64: OutgoingSigning] = [:]
+    /// Whether the user was sent to Keychain Access for a certificate: the
+    /// Keychain is read again when they come back.
+    var awaitsCertificate: Bool = false
     /// The Import PGP key dialog's fields, while it is open.
     public var importForm: PgpImportForm?
     /// The account whose key the Remove dialog asks about, while it is open.

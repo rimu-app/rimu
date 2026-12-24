@@ -42,22 +42,23 @@ final class EncryptionNoteTests: XCTestCase {
         let note: EncryptionNote = EncryptionNote(status: everyStatus[2])
         XCTAssertNil(note.details)
         XCTAssertEqual(note.bar?.summary, "Encrypted · no key for gleb@work.example")
-        XCTAssertEqual(note.bar?.addKeyAddress, "gleb@work.example")
-        XCTAssertEqual(EncryptionNote.Bar.addKey, "Add Key…")
+        XCTAssertEqual(note.bar?.link, .addKey(address: "gleb@work.example"))
+        XCTAssertEqual(note.bar?.link?.title, "Add Key…")
     }
 
-    /// Without a certificate the note names the account and offers nothing: certificates come from the Keychain.
-    func testAMissingCertificateOffersNothing() {
+    /// Without a certificate the note names the account and offers Keychain Access, where certificates come from.
+    func testAMissingCertificateOffersKeychainAccess() {
         let note: EncryptionNote = EncryptionNote(status: everyStatus[3])
         XCTAssertEqual(note.bar?.summary, "Encrypted · no certificate for gleb@work.example")
-        XCTAssertNil(note.bar?.addKeyAddress)
+        XCTAssertEqual(note.bar?.link, .openKeychainAccess)
+        XCTAssertEqual(note.bar?.link?.title, "Open Keychain Access")
     }
 
     /// A message opened from a file belongs to no account: no address, no link.
     func testAMessageOfNoAccountNamesNoAddress() {
         let pgp: EncryptionNote = EncryptionNote(status: .noKey(kind: .pgp, address: ""))
         XCTAssertEqual(pgp.bar?.summary, "Encrypted · no key")
-        XCTAssertNil(pgp.bar?.addKeyAddress)
+        XCTAssertNil(pgp.bar?.link)
         let smime: EncryptionNote = EncryptionNote(status: .noKey(kind: .smime, address: ""))
         XCTAssertEqual(smime.bar?.summary, "Encrypted · no certificate")
     }
@@ -66,7 +67,7 @@ final class EncryptionNoteTests: XCTestCase {
     func testDamagedMailSaysSo() {
         let note: EncryptionNote = EncryptionNote(status: everyStatus[4])
         XCTAssertEqual(note.bar?.summary, "Encrypted · damaged")
-        XCTAssertNil(note.bar?.addKeyAddress)
+        XCTAssertNil(note.bar?.link)
     }
 
     /// Every status gives either the lock or the note, never both and never neither.

@@ -72,7 +72,11 @@ struct MessageFromRow: View {
                         SigningMark(
                             note: SigningNote(status: status), isOpen: reader.signingPopover == row.id,
                             onToggle: { reader.toggleSigning(for: row.id) },
-                            onClose: { reader.closeSigning() })
+                            onClose: { reader.closeSigning() },
+                            onAddKey: { address in
+                                let id: UInt64 = row.id
+                                Task { await model.addSenderKey(for: address, signing: id, in: reader, panels: .live) }
+                            })
                     }
                     if let reader, let state = model.unsubscribe.state(for: row.id) {
                         UnsubscribeLink(

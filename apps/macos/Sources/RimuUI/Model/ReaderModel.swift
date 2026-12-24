@@ -1286,6 +1286,26 @@ public final class ReaderModel {
         publish(result, for: id, withDetails: false)
     }
 
+    /// Read loaded messages again, header details too, keeping what is on
+    /// screen until the new document is there: a key or certificate was
+    /// added, which may open them or check their signature.
+    ///
+    /// - Parameter matches: Which messages, by their details.
+    func readAgain(where matches: (MessageDetailsInfo) -> Bool) async {
+        let affected: [UInt64] = state.messages.filter { message in
+            guard case .loaded = message.body, let details = message.details else {
+                return false
+            }
+            return matches(details)
+        }.map(\.id)
+        for id in affected {
+            guard let result: RenderResult = try? await rendered(id, withDetails: true), loads == result.load else {
+                continue
+            }
+            publish(result, for: id, withDetails: true)
+        }
+    }
+
     /// Show a message translated (the note's "Translate"). The original
     /// stays on screen while the translation is made.
     ///

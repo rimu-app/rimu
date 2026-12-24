@@ -993,7 +993,7 @@ signature holds, is the sender's and the certificate is one this Mac trusts
 (S/MIME) or the PGP key is the user's own, held in Settings › Accounts (one's
 own signed mail; popover "Signed", "Key from · Your settings"); the same seal
 in text/secondary when a PGP signature holds by a
-key Rimu learned from the sender's own mail, which nobody else vouches for
+key Rimu learned from the sender's own mail or read from a file, which nobody else vouches for
 (popover "Valid signature", with the row "Identity · Not verified"; the
 card draws this popover and the lock's above its border and the reply bar,
 and inside its own width, `CardPopover.swift`); a grey seal when a PGP signature was
@@ -1001,7 +1001,9 @@ not relied on (no key to check it with, or a reason of its own: it cannot
 be read, uses an outdated hash, is dated ahead, has expired, or the
 sender's key was not valid then or has no record from that time; the
 popover, "Signed, not verified", says which, and "This message is signed,
-but there is no key for … to verify it." only for a missing key), and a red
+but there is no key for … to verify it." only for a missing key, with
+"Add Key…", which asks for the sender's public key file and checks the
+signature with it; `AppModel+MissingKeys`), and a red
 warning sign when the signature does
 not fit, was made by another address, or its certificate is not trusted or
 has expired. Unsigned mail has no mark. A click opens a popover that says
@@ -1031,7 +1033,8 @@ mail"). The core opens it; the app shows what happened
   outer one (`EncryptionNote.subjectInside`).
 - Not opened: a note above the empty body (`EncryptionBar`): "Encrypted ·
   no key for <account>" with "Add Key…", which opens Settings › Accounts
-  on that account; "Encrypted · no certificate for <account>"; or
+  on that account; "Encrypted · no certificate for <account>" with "Open Keychain Access"
+  (the Keychain is read again when the user comes back to Rimu); or
   "Encrypted · damaged".
 - Answered: Rimu sends unencrypted mail only, so a reply to or a forward
   of an opened message starts without the original and its files, under

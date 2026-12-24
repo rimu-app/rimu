@@ -4,13 +4,14 @@ import SwiftUI
 /// note", 614:78910), between the From row and the empty body, drawn as the
 /// translation note is: 40 high, bg/window, radius 8, padding 6/6/6/12, 4
 /// apart, centred. A 14 pt lock (text/tertiary), a 4 pt gap, the summary
-/// (Callout, text/secondary), flexible space, then "Add Key…" as a ghost
-/// button when a PGP key for one of the user's accounts is what is missing.
+/// (Callout, text/secondary), flexible space, then the next step as a ghost
+/// button: "Add Key…" when a PGP key for one of the user's accounts is
+/// missing, "Open Keychain Access" when a certificate is.
 struct EncryptionBar: View {
     /// What the note says and offers.
     let bar: EncryptionNote.Bar
-    /// Opens the settings of the account with the given address ("Add Key…").
-    let onAddKey: (String) -> Void
+    /// Takes the next step the note offers.
+    let onLink: (EncryptionNote.Link) -> Void
 
     /// The note.
     var body: some View {
@@ -26,8 +27,8 @@ struct EncryptionBar: View {
                 .frame(height: Metrics.scaled(16))
                 .layoutPriority(1)
             Spacer(minLength: 0)
-            if let address = bar.addKeyAddress {
-                RemoteContentLink(title: EncryptionNote.Bar.addKey) { onAddKey(address) }
+            if let link = bar.link {
+                RemoteContentLink(title: link.title) { onLink(link) }
             }
         }
         .padding(.top, 6)

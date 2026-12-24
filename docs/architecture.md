@@ -2558,9 +2558,14 @@ no private key yet.
   megabyte and 64 KiB. A merged key over that is stored all the same and
   cannot be read back, so it signs for nobody from then on, and older
   copies arriving later do not replace it: a key whose history does not
-  fit is not believed in part. There is no key import, key server or WKD lookup
-  yet, so mail from a sender whose provider result Rimu cannot read shows
-  "Signed, not verified".
+  fit is not believed in part. There is no key server or WKD lookup yet, so
+  mail from a sender whose provider result Rimu cannot read shows "Signed,
+  not verified" until the user adds the sender's key from a file
+  (`Core::add_sender_key`, "Add Key…" in the popover): the key is kept for
+  that sender's address alone (`PgpKeySource::File`), and only when it names
+  it. The user's choice of a file says nothing about whose key it is, so a
+  signature it checks reads "Identity · Not verified", as with a key
+  from mail.
 - Certificates (`smime_certificate`): the certificate of a valid S/MIME
   signature by the sender of a stored message is kept, for encrypting to
   them in a later slice. Nothing is added to the Keychain.

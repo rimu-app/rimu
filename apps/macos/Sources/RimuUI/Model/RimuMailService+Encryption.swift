@@ -41,6 +41,16 @@ extension RimuMailService {
         core.pgpKeyInfo(accountId: accountID)
     }
 
+    /// Forwards to `Rimu.addSenderPgpKey(bytes:address:)`.
+    ///
+    /// - Parameters:
+    ///   - bytes: The key file.
+    ///   - address: The sender's address.
+    /// - Returns: What became of the file.
+    public func addSenderPgpKey(bytes: Data, address: String) throws -> SenderKeyImport {
+        try core.addSenderPgpKey(bytes: bytes, address: address)
+    }
+
     /// Forwards to `Rimu.loadKeychainIdentities()`.
     ///
     /// - Returns: How many certificates with keys were found.

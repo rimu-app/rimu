@@ -22,6 +22,8 @@ final class FakeEncryptionStore: @unchecked Sendable {
     private var keychainReads: Int = 0
     /// How many messages a relist reports as changed.
     private var relistChanges: UInt64 = 0
+    /// The senders' keys that were added, by address.
+    private var senderKeys: [String: Data] = [:]
     /// The error `setSearchEncryptedMail` throws, if set.
     private var failure: RimuError?
 
@@ -135,6 +137,27 @@ final class FakeEncryptionStore: @unchecked Sendable {
         return .imported(key: NewPgpKey(secret: secret, info: info))
     }
 
+    /// See `EncryptionService.addSenderPgpKey(bytes:address:)`.
+    ///
+    /// - Parameters:
+    ///   - bytes: `public:<address>`; anything else is not a key.
+    ///   - address: The sender.
+    /// - Returns: The outcome.
+    func addSenderKey(bytes: Data, address: String) -> SenderKeyImport {
+        let parts: [Substring] = String(decoding: bytes, as: UTF8.self).split(separator: ":")
+        guard parts.count == 2, parts[0] == "public" else {
+            return .notAKey
+        }
+        guard parts[1] == address else {
+            return .otherAddress
+        }
+        lock.withLock { senderKeys[address] = bytes }
+        return .added
+    }
+
+    /// The senders a key was added for.
+    var senderKeyAddresses: [String] { lock.withLock { senderKeys.keys.sorted() } }
+
     /// The accounts a key is held for.
     ///
     /// - Returns: Their ids, in no particular order.
@@ -205,6 +228,16 @@ final class FakeEncryptionStore: @unchecked Sendable {
 }
 
 extension FakeMailService {
+    /// See `EncryptionService.addSenderPgpKey(bytes:address:)`.
+    ///
+    /// - Parameters:
+    ///   - bytes: The key file.
+    ///   - address: The sender.
+    /// - Returns: The outcome.
+    func addSenderPgpKey(bytes: Data, address: String) throws -> SenderKeyImport {
+        encryptionStore.addSenderKey(bytes: bytes, address: address)
+    }
+
     /// See `EncryptionService.generatePgpKey(name:email:)`.
     ///
     /// - Parameters:

@@ -164,6 +164,10 @@ struct RemoteContentBar: View {
 struct RemoteContentLink: View {
     /// The label.
     let title: String
+    /// The space before the label.
+    var leading: CGFloat = 8
+    /// The space after the label.
+    var trailing: CGFloat = 8
     /// What the link does.
     let action: () -> Void
 
@@ -180,7 +184,8 @@ struct RemoteContentLink: View {
                 .fixedSize()
                 .frame(height: Metrics.scaled(18))
                 .padding(.vertical, 5)
-                .padding(.horizontal, 8)
+                .padding(.leading, leading)
+                .padding(.trailing, trailing)
                 .frame(height: Metrics.scaled(28))
                 .background(hovering ? Palette.hover : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))

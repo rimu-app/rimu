@@ -12,6 +12,9 @@ pub enum PgpKeySource {
     /// The `Autocrypt` header of the sender's own mail. Nothing but that
     /// mail vouches for the key.
     Autocrypt,
+    /// A key file the user added for the address. Nobody but the user's
+    /// choice vouches for the key.
+    File,
 }
 
 impl PgpKeySource {
@@ -19,6 +22,7 @@ impl PgpKeySource {
     fn as_str(self) -> &'static str {
         match self {
             PgpKeySource::Autocrypt => "autocrypt",
+            PgpKeySource::File => "file",
         }
     }
 
@@ -29,6 +33,7 @@ impl PgpKeySource {
     fn from_str(word: &str) -> Option<Self> {
         match word {
             "autocrypt" => Some(PgpKeySource::Autocrypt),
+            "file" => Some(PgpKeySource::File),
             // A source this build does not know: the caller skips the key.
             _ => None,
         }
@@ -273,6 +278,20 @@ mod tests {
         let found = store.pgp_keys_with_ids(&ids).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(emails(&found[0]), vec!["anna@petrova.example", "mira@petrova.example"]);
+    }
+
+    #[test]
+    fn how_an_address_got_its_key_is_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let ids = vec!["AAAAAAAAAAAAAAAA".to_string()];
+        let from_file = NewPgpKey { source: PgpKeySource::File, ..key("FA", &ids, b"key a") };
+        assert!(store.save_pgp_key(&from_file, 10, &|_| None).unwrap());
+        let for_mira = NewPgpKey { email: "mira@petrova.example", ..key("FA", &ids, b"key a") };
+        assert!(store.save_pgp_key(&for_mira, 20, &|_| None).unwrap());
+        let sources: Vec<PgpKeySource> =
+            store.pgp_keys_with_ids(&ids).unwrap()[0].addresses.iter().map(|address| address.source).collect();
+        assert_eq!(sources, vec![PgpKeySource::File, PgpKeySource::Autocrypt]);
     }
 
     #[test]

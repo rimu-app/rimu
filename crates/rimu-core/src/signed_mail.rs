@@ -39,8 +39,23 @@ pub enum PgpKeyOrigin {
     /// mail, and the provider's word that it came from the sender's
     /// domain, vouches for the key.
     SenderMail,
+    /// A key file the user added for the sender
+    /// ([`Core::add_sender_key`]): nothing but that choice vouches for
+    /// the key.
+    File,
     /// The user's own key, held for one of their accounts.
     OwnKey,
+}
+
+/// What became of a key file added for a sender.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SenderKeyImport {
+    /// Signatures of the sender's mail are checked with the key now.
+    Added,
+    /// The file is not an OpenPGP public key that names anybody.
+    NotAKey,
+    /// The key does not name the sender's address; nothing was kept.
+    OtherAddress,
 }
 
 /// Why an OpenPGP signature was not relied on, when a missing key is not
@@ -168,18 +183,26 @@ fn single_from(raw: &[u8]) -> Option<String> {
 /// [`rimu_store::StoredPgpKey::addresses`]): a user id alone is the key
 /// holder's own claim and proves nothing about the address, and an
 /// announcement of a key that does not name the announcer is not a claim
-/// the key backs. Returns the owners, for a learned key in the order they
-/// announced it, with where the key came from; no owners when there are
-/// none.
-fn key_owners(keys: &[SignerKey], signer: &PgpSigner) -> (Vec<String>, PgpKeyOrigin) {
+/// the key backs. The user adding a key file for a sender counts as the
+/// announcement. Returns the owners, for a learned key in the order they
+/// announced it, each with where the key came from for it; no owners when
+/// there are none.
+fn key_owners(keys: &[SignerKey], signer: &PgpSigner) -> Vec<(String, PgpKeyOrigin)> {
     let made_it = keys.iter().find(|key| key.key.fingerprint() == signer.fingerprint);
     match made_it.map(|key| &key.owner) {
-        Some(SignerKeyOwner::User) => (signer.emails.clone(), PgpKeyOrigin::OwnKey),
-        Some(SignerKeyOwner::Announced(addresses)) => {
-            let owners = addresses.iter().filter(|email| signer.emails.contains(email)).cloned().collect();
-            (owners, PgpKeyOrigin::SenderMail)
-        }
-        None => (Vec::new(), PgpKeyOrigin::SenderMail),
+        Some(SignerKeyOwner::User) => signer.emails.iter().map(|email| (email.clone(), PgpKeyOrigin::OwnKey)).collect(),
+        Some(SignerKeyOwner::Announced(addresses)) => addresses
+            .iter()
+            .filter(|address| signer.emails.contains(&address.email))
+            .map(|address| {
+                let origin = match address.source {
+                    PgpKeySource::Autocrypt => PgpKeyOrigin::SenderMail,
+                    PgpKeySource::File => PgpKeyOrigin::File,
+                };
+                (address.email.clone(), origin)
+            })
+            .collect(),
+        None => Vec::new(),
     }
 }
 
@@ -230,12 +253,12 @@ fn pgp_outcome_status(outcome: PgpOutcome, keys: &[SignerKey], from: &str) -> Si
             PgpUnchecked::KeyNotGood => SigningStatus::NotChecked { reason: SigningUnchecked::KeyNotGood },
         },
         PgpOutcome::Valid(signer) => {
-            let (owners, key_from) = key_owners(keys, &signer);
-            if owners.iter().any(|owner| owner == from) {
+            let owners = key_owners(keys, &signer);
+            if let Some((_, key_from)) = owners.iter().find(|(owner, _)| owner == from) {
                 SigningStatus::PgpValid {
                     signer: from.to_string(),
                     key_id: signer.key_id,
-                    key_from,
+                    key_from: *key_from,
                 }
             } else {
                 // Name an owner of the key; for a key nobody that it
@@ -243,7 +266,7 @@ fn pgp_outcome_status(outcome: PgpOutcome, keys: &[SignerKey], from: &str) -> Si
                 // that is not the sender.
                 let claimed = signer.emails.iter().find(|email| *email != from).or(signer.emails.first());
                 SigningStatus::OtherAddress {
-                    signer: owners.into_iter().next().or(claimed.cloned()).unwrap_or_default(),
+                    signer: owners.into_iter().next().map(|(owner, _)| owner).or(claimed.cloned()).unwrap_or_default(),
                     from: from.to_string(),
                 }
             }
@@ -394,17 +417,43 @@ impl Core {
                 return Ok(false);
             }
         }
+        self.remember_key(&found.key, &found.addr, PgpKeySource::Autocrypt)
+    }
+
+    /// Check a sender's signatures with a key from a file the user chose
+    /// ("Add Key…" on a signed message there is no key for).
+    ///
+    /// Inputs: the file's bytes (one public key, binary or ASCII-armored)
+    /// and the sender's address, as [`SigningStatus::NoKey`] gives it. The
+    /// key is kept for that address alone, whatever others it names, and
+    /// only when it names it. A key Rimu already has is brought up to date
+    /// with what this copy adds. Returns what became of the file.
+    pub fn add_sender_key(&self, bytes: &[u8], address: &str) -> Result<SenderKeyImport> {
+        let Some(key) = PgpKey::from_bytes(bytes) else { return Ok(SenderKeyImport::NotAKey) };
+        let address = address.trim().to_lowercase();
+        if !key.emails().contains(&address) {
+            return Ok(SenderKeyImport::OtherAddress);
+        }
+        self.remember_key(&key, &address, PgpKeySource::File)?;
+        Ok(SenderKeyImport::Added)
+    }
+
+    /// Store a key for an address, merged into the copy Rimu has.
+    ///
+    /// Inputs: the key, the address it is for and how it came to be known.
+    /// Returns whether anything changed.
+    fn remember_key(&self, found: &PgpKey, address: &str, source: PgpKeySource) -> Result<bool> {
         let key = NewPgpKey {
-            fingerprint: &found.key.fingerprint(),
-            key_ids: &found.key.key_ids(),
-            email: &found.addr,
-            key: &found.key.to_bytes(),
-            source: PgpKeySource::Autocrypt,
+            fingerprint: &found.fingerprint(),
+            key_ids: &found.key_ids(),
+            email: address,
+            key: &found.to_bytes(),
+            source,
         };
         // A copy of a key Rimu already has may bring news of it: a
         // revocation, a new subkey, a later expiry.
         let merge = |stored: &[u8]| {
-            let merged = PgpKey::from_bytes_unnamed(stored)?.merged_with(&found.key);
+            let merged = PgpKey::from_bytes_unnamed(stored)?.merged_with(found);
             Some(MergedPgpKey { key: merged.to_bytes(), key_ids: merged.key_ids() })
         };
         let changed = self.store().save_pgp_key(&key, unix_now(), &merge)?;

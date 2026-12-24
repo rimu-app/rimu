@@ -2,7 +2,7 @@
 //! `rimu-crypto` the way sync does and ask what their signatures say.
 
 use base64::Engine;
-use rimu_core::{Core, PgpKeyOrigin, RemoteState, SenderTrust, SigningStatus, SigningUnchecked};
+use rimu_core::{Core, PgpKeyOrigin, RemoteState, SenderKeyImport, SenderTrust, SigningStatus, SigningUnchecked};
 use rimu_model::DocId;
 use rimu_store::{Flags, Location, MailboxId, MailboxRole};
 
@@ -28,6 +28,7 @@ const PGP_NINA: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-nin
 const IVAN_SECOND_SUBKEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-ivan-second-subkey.key");
 const PGP_IVAN_SECOND_SUBKEY: &[u8] =
     include_bytes!("../../rimu-crypto/tests/fixtures/pgp-ivan-second-subkey.eml");
+const READER_SECRET: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-reader.secret.key");
 const SMIME_ENCRYPT_ONLY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-encrypt-only.eml");
 const SMIME_OPAQUE_ATTACHMENT: &[u8] =
     include_bytes!("../../rimu-crypto/tests/fixtures/smime-opaque-attachment.eml");
@@ -134,6 +135,46 @@ fn a_key_learned_from_one_message_checks_the_next() {
     // The key arrives with another message and is learned as it is stored.
     f.inbox(&with_headers(VOUCHED, PGP_AUTOCRYPT));
     assert!(matches!(f.signature(later), Some(SigningStatus::PgpValid { .. })));
+}
+
+#[test]
+fn a_key_file_added_for_the_sender_checks_their_mail() {
+    let mut f = Fixture::new();
+    let doc = f.inbox(PGP_SIGNED);
+    let from = "anna@petrova.example";
+    assert_eq!(f.signature(doc), Some(SigningStatus::NoKey { from: from.into() }));
+
+    assert_eq!(f.core.add_sender_key(ANNA_KEY, "Anna@Petrova.example").unwrap(), SenderKeyImport::Added);
+    let Some(SigningStatus::PgpValid { signer, key_from, .. }) = f.signature(doc) else {
+        panic!("not valid: {:?}", f.signature(doc));
+    };
+    assert_eq!(signer, from);
+    assert_eq!(key_from, PgpKeyOrigin::File);
+    assert_eq!(f.core.add_sender_key(ANNA_KEY, from).unwrap(), SenderKeyImport::Added, "again changes nothing");
+}
+
+#[test]
+fn a_key_file_that_does_not_fit_the_sender_is_not_kept() {
+    let mut f = Fixture::new();
+    let doc = f.inbox(PGP_SIGNED);
+    let from = "anna@petrova.example";
+    assert_eq!(f.core.add_sender_key(b"hello", from).unwrap(), SenderKeyImport::NotAKey);
+    assert_eq!(f.core.add_sender_key(READER_SECRET, from).unwrap(), SenderKeyImport::NotAKey, "a secret key");
+    assert_eq!(f.core.add_sender_key(IVAN_KEY, from).unwrap(), SenderKeyImport::OtherAddress);
+    assert_eq!(f.signature(doc), Some(SigningStatus::NoKey { from: from.into() }));
+}
+
+#[test]
+fn a_key_file_speaks_only_for_the_sender_it_was_added_for() {
+    let mut f = Fixture::new();
+    let doc = f.inbox(PGP_TWO_ADDRESSES);
+    let Some(SigningStatus::NoKey { from }) = f.signature(doc) else { panic!("{:?}", f.signature(doc)) };
+    let key = rimu_crypto::PgpKey::from_bytes(TWO_ADDRESSES_KEY).unwrap();
+    let other = key.emails().iter().find(|email| **email != from).unwrap();
+    assert_eq!(f.core.add_sender_key(TWO_ADDRESSES_KEY, other).unwrap(), SenderKeyImport::Added);
+    assert_eq!(f.signature(doc), Some(SigningStatus::OtherAddress { signer: other.clone(), from: from.clone() }));
+    assert_eq!(f.core.add_sender_key(TWO_ADDRESSES_KEY, &from).unwrap(), SenderKeyImport::Added);
+    assert!(matches!(f.signature(doc), Some(SigningStatus::PgpValid { .. })));
 }
 
 #[test]
