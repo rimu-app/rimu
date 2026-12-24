@@ -18,6 +18,9 @@ public final class RecipientSuggester {
     public private(set) var highlighted: Int = 0
     /// The field the suggestions are for.
     public private(set) var field: AddressField?
+    /// The typed text the suggestions answer. The list stays while the next
+    /// request runs, so it can lag behind what is in the field.
+    @ObservationIgnored private var answeredToken: String = ""
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -44,6 +47,30 @@ public final class RecipientSuggester {
     /// The highlighted person, if the list is showing.
     public var selected: Person? {
         suggestions.indices.contains(highlighted) ? suggestions[highlighted] : nil
+    }
+
+    /// The highlighted person, when a key (Return, Tab, a comma) may take
+    /// them for the text in the field now.
+    ///
+    /// The list can be one or more keystrokes behind the field. A list that
+    /// answers other text gives its highlighted person only when that text
+    /// is not an address of its own and is part of the person's name or address.
+    ///
+    /// - Parameter token: The token in the field now.
+    /// - Returns: The person, or `nil` when the typed text goes first.
+    public func selected(for token: String) -> Person? {
+        let typed: String = token.trimmingCharacters(in: .whitespaces)
+        guard let person = selected else {
+            return nil
+        }
+        guard typed != answeredToken else {
+            return person
+        }
+        guard !typed.isEmpty, AddressList.address(in: typed) == nil else {
+            return nil
+        }
+        let matches: Bool = [person.email, person.name ?? ""].contains { $0.localizedCaseInsensitiveContains(typed) }
+        return matches ? person : nil
     }
 
     /// Ask for suggestions for a token after the debounce; an empty token hides the list.
@@ -77,6 +104,7 @@ public final class RecipientSuggester {
             self.field = field
             self.suggestions = people.filter { !$0.email.isEmpty && !exclude.contains($0.email.lowercased()) }
             self.highlighted = 0
+            self.answeredToken = typed
         }
     }
 
@@ -105,5 +133,6 @@ public final class RecipientSuggester {
         suggestions = []
         highlighted = 0
         field = nil
+        answeredToken = ""
     }
 }

@@ -2568,7 +2568,9 @@ address followed by ", "), Esc hides the list. An address typed by hand
 becomes a chip on Return (the field keeps the keyboard for the next one), on
 Tab (the keyboard then moves on), on a comma or semicolon, and when the
 field loses the keyboard; a highlighted suggestion comes first on Return and
-Tab, and text that is not an address stays as typed
+Tab, unless the list still answers earlier text and no longer fits what is
+typed (`RecipientSuggester.selected(for:)`), and text that is not an address
+stays as typed
 (`ComposeModel.handle(_:typingIn:)`, `leaveAddressField`). The popover is a child window
 of its own (`RecipientSuggestionsPanelController`, placed by
 `PopoverPlacement`), so neither a small compose window nor the reading pane

@@ -530,6 +530,19 @@ public final class ComposeModel: Identifiable {
         return true
     }
 
+    /// Accept the highlighted suggestion with a key (Return, Tab, a comma),
+    /// unless the list is behind what is typed and no longer fits it
+    /// (`RecipientSuggester.selected(for:)`).
+    ///
+    /// - Parameter field: The field being typed in.
+    /// - Returns: `true` when a suggestion was accepted.
+    private func acceptSuggestionForTyping(in field: AddressField) -> Bool {
+        guard suggester.field == field, suggester.selected(for: typing(in: field)) != nil else {
+            return false
+        }
+        return acceptSuggestion()
+    }
+
     /// The finished entries of a field, for its chips.
     ///
     /// - Parameter field: Which field.
@@ -567,7 +580,7 @@ public final class ComposeModel: Identifiable {
     /// - Returns: `true` when a chip was added.
     @discardableResult
     public func commitTyping(in field: AddressField) -> Bool {
-        if suggester.field == field, suggester.isShowing, acceptSuggestion() {
+        if acceptSuggestionForTyping(in: field) {
             return true
         }
         let token: String = typing(in: field).trimmingCharacters(in: .whitespaces)
@@ -722,7 +735,7 @@ public final class ComposeModel: Identifiable {
             guard let field else {
                 return acceptSuggestion() ? .handled : .ignored
             }
-            if suggester.field == field, suggester.isShowing, acceptSuggestion() {
+            if acceptSuggestionForTyping(in: field) {
                 return .handled
             }
             commitTyping(in: field)

@@ -101,6 +101,65 @@ final class ComposeRecipientCommitTests: XCTestCase {
         XCTAssertFalse(compose.suggester.isShowing)
     }
 
+    /// An address typed while the list still answers earlier text is kept:
+    /// the person highlighted for the earlier text does not replace it, on
+    /// Return, on Tab or with a comma.
+    func testAnOldSuggestionDoesNotReplaceATypedAddress() async {
+        let finishes: [(ComposeModel) -> Void] = [
+            { _ = $0.handle(.accept, typingIn: .to) },
+            { _ = $0.handle(.tab, typingIn: .to) },
+            { $0.setTyping("andrew@new.example,", in: .to) },
+        ]
+        for finish in finishes {
+            let compose: ComposeModel = makeCompose(makeService())
+            compose.setTyping("an", in: .to)
+            await compose.suggester.task?.value
+            XCTAssertEqual(compose.suggester.selected?.email, "anna@petrova.studio")
+            compose.setTyping("andrew@new.example", in: .to)
+
+            finish(compose)
+
+            XCTAssertEqual(compose.draft.info().to, ["andrew@new.example"])
+        }
+    }
+
+    /// An address that begins like a known one is kept too, until the list answers it.
+    func testATypedAddressInsideAKnownOneIsKept() async {
+        let compose: ComposeModel = makeCompose(makeService())
+        compose.setTyping("info", in: .to)
+        await compose.suggester.task?.value
+        compose.setTyping("info@re.rt", in: .to)
+
+        XCTAssertEqual(compose.handle(.accept, typingIn: .to), .handled)
+
+        XCTAssertEqual(compose.draft.info().to, ["info@re.rt"])
+    }
+
+    /// Text that is not an address takes no person it does not fit.
+    func testAnOldSuggestionThatNoLongerFitsIsNotTaken() async {
+        let compose: ComposeModel = makeCompose(makeService())
+        compose.setTyping("an", in: .to)
+        await compose.suggester.task?.value
+        compose.setTyping("and", in: .to)
+
+        XCTAssertEqual(compose.handle(.accept, typingIn: .to), .handled)
+
+        XCTAssertTrue(compose.chips(in: .to).isEmpty)
+        XCTAssertEqual(compose.typing(in: .to), "and")
+    }
+
+    /// Typing on towards the highlighted person and pressing Return at once still takes them.
+    func testTypingOnTowardsTheSuggestionTakesIt() async {
+        let compose: ComposeModel = makeCompose(makeService())
+        compose.setTyping("pet", in: .to)
+        await compose.suggester.task?.value
+        compose.setTyping("Petrov", in: .to)
+
+        XCTAssertEqual(compose.handle(.accept, typingIn: .to), .handled)
+
+        XCTAssertEqual(compose.draft.info().to, ["anna@petrova.studio"])
+    }
+
     /// Return outside the address fields (the subject, the text) is as
     /// before: used only by the suggestion list.
     func testReturnElsewhereIsLeftAlone() {
