@@ -11,11 +11,13 @@
 //!   shown in the reader's font and colours.
 //! * [`markdown_to_email`] and [`markdown_preview`] render outgoing Markdown.
 //! * [`pasted_tables_markdown`] turns pasted HTML that holds a table into Markdown.
+//! * [`html_to_markdown`] turns the HTML of a draft written elsewhere into Markdown.
 //! * [`TrackerList`] holds known email trackers ([`trackers`]).
 //! * [`clean_link`] strips tracking parameters from a clicked link.
 
 mod aria;
 mod document;
+mod draft_markdown;
 mod images;
 mod links;
 mod markdown;
@@ -33,6 +35,7 @@ mod url;
 pub use document::{
     csp_for, escape_html, render_plain_text, render_plain_text_marked, BASE_STYLE, CSP_ALLOW, CSP_BLOCK,
 };
+pub use draft_markdown::{html_to_markdown, DraftImage, DraftMarkdown};
 pub use links::{clean_link, CleanedLink, TRACKING_PARAMETERS, TRACKING_PARAMETER_PREFIXES};
 pub use markdown::{markdown_preview, markdown_to_email, EmailBody};
 pub use matches::MatchFinder;

@@ -52,6 +52,13 @@ Pure, I/O-free rendering for the Rimu core.
   one, a body cell that spans is written once, `|` is escaped and a line
   break in a cell is `<br>`. Text outside tables stays plain text. `None`
   without a data table.
+- `html_to_markdown(html) -> DraftMarkdown` turns the HTML of a draft
+  another mail client wrote into Markdown to edit: lines, emphasis, links,
+  headings, lists, quotes, tables, preformatted text and images (inline ones
+  are listed with the content id the Markdown names them by). Colours and
+  fonts are lost, words never: each paragraph is read back as Markdown, and
+  written with everything escaped, then without emphasis, when it says
+  something else.
 
 ## Theming
 

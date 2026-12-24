@@ -1,0 +1,862 @@
+//! HTML of a draft written in another mail client as Markdown to edit here.
+//!
+//! [`html_to_markdown`] keeps what Markdown can say: paragraphs and lines,
+//! bold, italic, struck and code text, links, headings, lists, quotes,
+//! tables, preformatted text and images. Colours, fonts and sizes are lost.
+//!
+//! * The HTML goes through an allow-list of its own first, and what is left
+//!   is read with [`crate::simplify::parse`].
+//! * Text is collected as [`Piece`]s that each know their [`Style`]; the
+//!   marks (`**`, `[…](…)`) are written line by line where the style
+//!   changes, so markup that is badly nested in the HTML stays valid.
+//! * No word may change: every paragraph is read back as Markdown. When it
+//!   does not say what the HTML said, it is written again with every special
+//!   character escaped, and then without emphasis.
+
+use std::collections::{HashMap, HashSet};
+
+use ammonia::Builder;
+use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+
+use crate::markdown::{destination_is_safe, options, MAX_IMAGE_WIDTH};
+use crate::pasted::{grid_of, is_data_table, pipe_table, CELL_BREAK};
+use crate::simplify::{parse, Element, Node};
+use crate::url::{cid_for_sending, is_cid_url};
+
+/// Elements kept from the HTML. Everything else loses its tags and keeps its
+/// text (scripts, styles and titles lose that too).
+const KEPT_TAGS: &[&str] = &[
+    "a", "b", "strong", "i", "em", "s", "strike", "del", "code", "tt", "span", "font", "img", "br", "hr", "p", "div",
+    "center", "section", "article", "ul", "ol", "li", "dl", "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6",
+    "blockquote", "pre", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption",
+];
+
+/// Elements that end the paragraph before them and start a new one after.
+const PARAGRAPHS: &[&str] = &["p", "section", "article", "dl", "table"];
+
+/// Elements whose text is on lines of its own, without a blank line around.
+const LINES: &[&str] =
+    &["div", "center", "li", "dt", "dd", "tr", "td", "th", "caption", "thead", "tbody", "tfoot"];
+
+/// A draft's HTML as Markdown.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DraftMarkdown {
+    /// The Markdown, without a line feed at the end.
+    pub markdown: String,
+    /// The inline images it shows, each once, in order.
+    pub images: Vec<DraftImage>,
+}
+
+/// An inline image of a draft.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftImage {
+    /// The content id the message has the part under.
+    pub content_id: String,
+    /// The id the Markdown names it by, safe inside `![…](cid:…)`.
+    pub written_id: String,
+}
+
+/// How a piece of text is written.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct Style {
+    /// Where it links to.
+    link: Option<String>,
+    /// Bold.
+    strong: bool,
+    /// Italic.
+    emphasis: bool,
+    /// Struck through.
+    strike: bool,
+    /// Code.
+    code: bool,
+}
+
+/// One kind of mark around text, outermost first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Mark {
+    /// A link to an address.
+    Link(String),
+    /// `**`.
+    Strong,
+    /// `*`.
+    Emphasis,
+    /// `~~`.
+    Strike,
+}
+
+impl Style {
+    /// The marks for this style, outermost first.
+    ///
+    /// Input: whether bold, italic and struck text is marked. Code is not
+    /// among them: its text is written by [`code_span`].
+    fn marks(&self, emphasised: bool) -> Vec<Mark> {
+        let mut marks: Vec<Mark> = self.link.iter().cloned().map(Mark::Link).collect();
+        if emphasised {
+            marks.extend(self.strong.then_some(Mark::Strong));
+            marks.extend(self.emphasis.then_some(Mark::Emphasis));
+            marks.extend(self.strike.then_some(Mark::Strike));
+        }
+        marks
+    }
+
+    /// What two styles share, for the space between two pieces of text.
+    fn common(&self, other: &Style) -> Style {
+        Style {
+            link: self.link.clone().filter(|link| other.link.as_ref() == Some(link)),
+            strong: self.strong && other.strong,
+            emphasis: self.emphasis && other.emphasis,
+            strike: self.strike && other.strike,
+            code: false,
+        }
+    }
+}
+
+/// A part of a line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Piece {
+    /// Text in one style.
+    Text(String, Style),
+    /// An image as Markdown, and the style around it.
+    Image(String, Style),
+}
+
+impl Piece {
+    /// The piece's style.
+    fn style(&self) -> &Style {
+        match self {
+            Piece::Text(_, style) | Piece::Image(_, style) => style,
+        }
+    }
+}
+
+/// How much of a paragraph is escaped and marked; each is tried when the one
+/// before it does not read back as the same text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Care {
+    /// Lines that Markdown would read as anything but text are escaped.
+    Usual,
+    /// Every line is escaped.
+    Escaped,
+    /// Every line is escaped, and bold, italic and struck text is not marked.
+    Unmarked,
+}
+
+/// Turn the HTML body of a draft into Markdown.
+///
+/// Input: the HTML as another mail client wrote it; it is not trusted.
+/// Returns the Markdown and the inline images it names. An image that is
+/// neither inline, embedded nor on the web is left out.
+pub fn html_to_markdown(html: &str) -> DraftMarkdown {
+    let clean = sanitizer().clean(html).to_string();
+    let (nodes, _) = parse(&clean);
+    let mut images = Vec::new();
+    let markdown = blocks_of(&nodes, &Style::default(), false, &mut images).join("\n\n");
+    DraftMarkdown { markdown, images }
+}
+
+/// The allow-list a draft's HTML is read through: [`KEPT_TAGS`] with the
+/// attributes that carry links, images, spans and the few styles read here.
+fn sanitizer() -> Builder<'static> {
+    let mut builder = Builder::default();
+    builder.tags(KEPT_TAGS.iter().copied().collect());
+    builder.add_clean_content_tags(["title"]);
+    builder.generic_attributes(HashSet::from(["style"]));
+    let spans: HashSet<&'static str> = HashSet::from(["colspan", "rowspan"]);
+    builder.tag_attributes(HashMap::from([
+        ("a", HashSet::from(["href"])),
+        ("img", HashSet::from(["src", "alt", "width"])),
+        ("ol", HashSet::from(["start"])),
+        ("td", spans.clone()),
+        ("th", spans),
+    ]));
+    builder.url_schemes(HashSet::from(["http", "https", "mailto", "cid", "data"]));
+    builder.link_rel(None);
+    builder
+}
+
+/// Read nodes into Markdown blocks.
+///
+/// Inputs: the nodes, the style around them, whether white space in them is
+/// kept, and the images found so far, which is added to. Returns the blocks,
+/// to be written a blank line apart.
+fn blocks_of(nodes: &[Node], style: &Style, keeps_space: bool, images: &mut Vec<DraftImage>) -> Vec<String> {
+    let mut reader = Reader { blocks: Vec::new(), lines: vec![Vec::new()], images };
+    reader.nodes(nodes, style, keeps_space);
+    reader.end_paragraph();
+    reader.blocks
+}
+
+/// Collects Markdown blocks from nodes in document order.
+struct Reader<'a> {
+    /// The finished blocks.
+    blocks: Vec<String>,
+    /// The lines of the paragraph being read; never empty.
+    lines: Vec<Vec<Piece>>,
+    /// The inline images found.
+    images: &'a mut Vec<DraftImage>,
+}
+
+impl Reader<'_> {
+    /// Reads nodes; see [`blocks_of`].
+    fn nodes(&mut self, nodes: &[Node], style: &Style, keeps_space: bool) {
+        for node in nodes {
+            match node {
+                Node::Text(escaped) => self.text(&unescape(escaped), style, keeps_space),
+                // The placeholder of a blocked image: this allow-list keeps none.
+                Node::Placeholder(_) => {}
+                Node::Element(element) => self.element(element, style, keeps_space),
+            }
+        }
+    }
+
+    /// Reads one element; see [`blocks_of`].
+    fn element(&mut self, element: &Element, around: &Style, keeps_space: bool) {
+        let name = element.name.as_str();
+        let (style, keeps_space) = styled(element, around, keeps_space);
+        if let Some(level) = heading_level(name) {
+            self.end_paragraph();
+            // A heading is one line, and bold without a mark around all of it.
+            let plain = Style { strong: false, ..style };
+            let text = blocks_of(&element.children, &plain, false, self.images).join(" ").replace('\n', " ");
+            if !text.is_empty() {
+                self.blocks.push(format!("{} {text}", "#".repeat(level)));
+            }
+            return;
+        }
+        match name {
+            "br" => self.lines.push(Vec::new()),
+            "hr" => {
+                self.end_paragraph();
+                self.blocks.push("---".to_string());
+            }
+            "img" => self.image(element, &style),
+            "pre" => {
+                self.end_paragraph();
+                self.preformatted(element);
+            }
+            "ul" | "ol" => {
+                self.end_paragraph();
+                let list = self.list(element, &style, keeps_space);
+                self.blocks.extend((!list.is_empty()).then_some(list));
+            }
+            "blockquote" => {
+                self.end_paragraph();
+                let quoted = blocks_of(&element.children, &style, keeps_space, self.images).join("\n\n");
+                if !quoted.is_empty() {
+                    let lines = quoted.lines().map(|line| if line.is_empty() { ">".into() } else { format!("> {line}") });
+                    self.blocks.push(lines.collect::<Vec<String>>().join("\n"));
+                }
+            }
+            "table" if is_data_table(element) => {
+                self.end_paragraph();
+                let mut found = std::mem::take(self.images);
+                let cells = std::cell::RefCell::new(&mut found);
+                let grid = grid_of(element, &|cell| {
+                    let blocks = blocks_of(&cell.children, &Style::default(), false, &mut cells.borrow_mut());
+                    let lines: Vec<&str> = blocks.iter().flat_map(|block| block.lines()).collect();
+                    lines.join(CELL_BREAK).replace('|', "\\|")
+                });
+                self.blocks.push(pipe_table(&grid));
+                *self.images = found;
+            }
+            _ if PARAGRAPHS.contains(&name) => {
+                self.end_paragraph();
+                self.nodes(&element.children, &style, keeps_space);
+                self.end_paragraph();
+            }
+            _ if LINES.contains(&name) => {
+                self.end_line();
+                self.nodes(&element.children, &style, keeps_space);
+                self.end_line();
+            }
+            // Element names are an open set: anything else is inline.
+            _ => self.nodes(&element.children, &style, keeps_space),
+        }
+    }
+
+    /// Adds text to the line being read.
+    ///
+    /// Inputs: the text, its style, and whether its line breaks are lines
+    /// (else white space only separates words).
+    fn text(&mut self, text: &str, style: &Style, keeps_space: bool) {
+        for (index, part) in text.split('\n').enumerate() {
+            if index > 0 && keeps_space {
+                self.lines.push(Vec::new());
+            } else if index > 0 {
+                self.add(Piece::Text(" ".to_string(), style.clone()));
+            }
+            let spaced: String = part.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect();
+            if !spaced.is_empty() {
+                self.add(Piece::Text(spaced, style.clone()));
+            }
+        }
+    }
+
+    /// Adds a piece to the line being read.
+    fn add(&mut self, piece: Piece) {
+        if let Some(line) = self.lines.last_mut() {
+            line.push(piece);
+        }
+    }
+
+    /// Adds an image: inline by its content id, embedded or from the web.
+    fn image(&mut self, element: &Element, style: &Style) {
+        let Some(source) = element.attribute("src").map(str::trim).filter(|source| !source.is_empty()) else {
+            return;
+        };
+        let destination = if is_cid_url(source) {
+            let (_, content_id) = cid_for_sending(source);
+            let written_id: String = content_id
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || ".-_@+$".contains(c) { c } else { '-' })
+                .collect();
+            let written = format!("cid:{written_id}");
+            if !self.images.iter().any(|image| image.content_id == content_id) {
+                self.images.push(DraftImage { content_id, written_id });
+            }
+            written
+        } else if crate::url::scheme_of(source).is_some() && destination_is_safe(source, true) {
+            destination(source)
+        } else {
+            return;
+        };
+        let alt: String = element
+            .attribute("alt")
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| !matches!(c, '[' | ']' | '\\'))
+            .map(|c| if c.is_whitespace() { ' ' } else { c })
+            .collect();
+        let width = element.attribute("width").and_then(|width| width.trim().trim_end_matches("px").parse::<u32>().ok());
+        let size = width.filter(|width| (1..=MAX_IMAGE_WIDTH).contains(width)).map(|width| format!("{{width={width}}}"));
+        let markdown = format!("![{}]({destination}){}", alt.trim(), size.unwrap_or_default());
+        self.add(Piece::Image(markdown, style.clone()));
+    }
+
+    /// Adds a `pre` element as a fenced block, its text as it is.
+    fn preformatted(&mut self, element: &Element) {
+        let mut text = String::new();
+        collect_text(&element.children, &mut text);
+        let text = text.trim_matches('\n');
+        if text.trim().is_empty() {
+            return;
+        }
+        let mut fence = "```".to_string();
+        while text.contains(&fence) {
+            fence.push('`');
+        }
+        self.blocks.push(format!("{fence}\n{text}\n{fence}"));
+    }
+
+    /// A list as Markdown, its items one under another.
+    ///
+    /// Inputs: the `ul` or `ol` element, its style and whether white space is
+    /// kept. A list between the items belongs to the item before it.
+    fn list(&mut self, list: &Element, style: &Style, keeps_space: bool) -> String {
+        let mut number = (list.name == "ol")
+            .then(|| list.attribute("start").and_then(|start| start.trim().parse::<u32>().ok()).unwrap_or(1));
+        let mut items: Vec<String> = Vec::new();
+        for child in &list.children {
+            let Node::Element(child) = child else {
+                continue;
+            };
+            let blocks = blocks_of(&child.children, &styled(child, style, keeps_space).0, keeps_space, self.images);
+            let nested = matches!(child.name.as_str(), "ul" | "ol");
+            if nested {
+                let inner = self.list(child, style, keeps_space);
+                if let Some(last) = items.last_mut() {
+                    last.push('\n');
+                    last.push_str(&indented(&inner, "   "));
+                } else {
+                    items.push(inner);
+                }
+                continue;
+            }
+            let marker = number.map_or("- ".to_string(), |number| format!("{number}. "));
+            number = number.map(|number| number.saturating_add(1));
+            let mut text = String::new();
+            for (index, block) in blocks.iter().enumerate() {
+                if index > 0 {
+                    // A list right under an item's text needs no blank line.
+                    let is_list = block.starts_with("- ") || block.starts_with("1. ");
+                    text.push_str(if is_list { "\n" } else { "\n\n" });
+                }
+                text.push_str(block);
+            }
+            let indent = " ".repeat(marker.len().max(3));
+            items.push(format!("{marker}{}", indented(&text, &indent).trim_start()).trim_end().to_string());
+        }
+        items.join("\n")
+    }
+
+    /// Ends the line being read, unless nothing is on it.
+    fn end_line(&mut self) {
+        if self.lines.last().is_some_and(|line| !is_blank(line)) {
+            self.lines.push(Vec::new());
+        }
+    }
+
+    /// Ends the paragraph being read: its lines become blocks, one for each
+    /// run of lines without an empty line between them.
+    fn end_paragraph(&mut self) {
+        let lines = std::mem::replace(&mut self.lines, vec![Vec::new()]);
+        for paragraph in lines.split(|line| is_blank(line)).filter(|paragraph| !paragraph.is_empty()) {
+            let tidy: Vec<Vec<Piece>> = paragraph.iter().map(|line| tidy_line(line)).collect();
+            self.blocks.push(paragraph_markdown(&tidy));
+        }
+    }
+}
+
+/// The style and white space inside an element.
+///
+/// Inputs: the element, the style around it and whether white space around
+/// it is kept. The element's name and the `style` attribute's weight, slant,
+/// strike and `white-space` count; a link only with an address that may be sent.
+fn styled(element: &Element, around: &Style, keeps_space: bool) -> (Style, bool) {
+    let mut style = around.clone();
+    let mut keeps_space = keeps_space;
+    match element.name.as_str() {
+        "b" | "strong" => style.strong = true,
+        "i" | "em" => style.emphasis = true,
+        "s" | "strike" | "del" => style.strike = true,
+        "code" | "tt" => style.code = true,
+        "a" => {
+            let href = element.attribute("href").map(str::trim).filter(|href| !href.is_empty());
+            style.link = href
+                .filter(|href| crate::url::scheme_of(href).is_some() && destination_is_safe(href, false))
+                .map(String::from);
+        }
+        // Other elements have no style of their own.
+        _ => {}
+    }
+    for declaration in element.attribute("style").unwrap_or_default().split(';') {
+        let Some((property, value)) = declaration.split_once(':') else {
+            continue;
+        };
+        let value = value.trim().to_ascii_lowercase();
+        match property.trim().to_ascii_lowercase().as_str() {
+            "font-weight" => {
+                style.strong = value.starts_with("bold") || value.parse::<u32>().is_ok_and(|weight| weight >= 600);
+            }
+            "font-style" => style.emphasis = value.starts_with("italic") || value.starts_with("oblique"),
+            "text-decoration" | "text-decoration-line" if value.contains("line-through") => style.strike = true,
+            "white-space" => keeps_space = value.starts_with("pre") || value.starts_with("break-spaces"),
+            // Other properties have no place in Markdown.
+            _ => {}
+        }
+    }
+    (style, keeps_space)
+}
+
+/// The level of a heading element, `None` for any other.
+fn heading_level(name: &str) -> Option<usize> {
+    ["h1", "h2", "h3", "h4", "h5", "h6"].iter().position(|heading| *heading == name).map(|index| index + 1)
+}
+
+/// The serializer's escaped text with its character references read.
+fn unescape(escaped: &str) -> String {
+    escaped
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+}
+
+/// Adds the text under nodes as it is, a break as a line feed.
+fn collect_text(nodes: &[Node], text: &mut String) {
+    for node in nodes {
+        match node {
+            Node::Text(escaped) => text.push_str(&unescape(escaped).replace('\u{a0}', " ")),
+            Node::Placeholder(_) => {}
+            Node::Element(element) if element.name == "br" => text.push('\n'),
+            Node::Element(element) => collect_text(&element.children, text),
+        }
+    }
+}
+
+/// Every line of a text after an indent; empty lines stay empty.
+fn indented(text: &str, indent: &str) -> String {
+    let lines = text.lines().map(|line| if line.is_empty() { String::new() } else { format!("{indent}{line}") });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// A URL as the destination of a link or an image, in `<…>` when it holds a
+/// character that would end it.
+fn destination(url: &str) -> String {
+    let encoded = url.replace(' ', "%20").replace('<', "%3C").replace('>', "%3E").replace(['\n', '\r', '\t'], "");
+    if encoded.contains(['(', ')', '\\']) {
+        format!("<{encoded}>")
+    } else {
+        encoded
+    }
+}
+
+/// Whether a line shows nothing.
+fn is_blank(line: &[Piece]) -> bool {
+    line.iter().all(|piece| match piece {
+        Piece::Text(text, _) => text.chars().all(|c| c == ' ' || matches!(c, '\u{200b}' | '\u{feff}')),
+        Piece::Image(..) => false,
+    })
+}
+
+/// A line with single spaces, none at its ends, and neighbours of one style
+/// joined. The space between two styles has what both share, since a mark
+/// next to a space is not read as one.
+fn tidy_line(line: &[Piece]) -> Vec<Piece> {
+    // Words, spaces and images in turn; `None` is a space.
+    let mut parts: Vec<Option<Piece>> = Vec::new();
+    for piece in line {
+        match piece {
+            Piece::Image(..) => parts.push(Some(piece.clone())),
+            Piece::Text(text, style) => {
+                for (index, word) in text.split(' ').enumerate() {
+                    if index > 0 && parts.last().is_some_and(Option::is_some) {
+                        parts.push(None);
+                    }
+                    if !word.is_empty() {
+                        parts.push(Some(Piece::Text(word.to_string(), style.clone())));
+                    }
+                }
+            }
+        }
+    }
+    if parts.last().is_some_and(Option::is_none) {
+        parts.pop();
+    }
+    let mut tidy: Vec<Piece> = Vec::new();
+    for (index, part) in parts.iter().enumerate() {
+        let next = match part {
+            Some(piece) => piece.clone(),
+            None => {
+                let before = index.checked_sub(1).and_then(|at| parts[at].as_ref()).map(Piece::style);
+                let after = parts.get(index + 1).and_then(Option::as_ref).map(Piece::style);
+                let style = before.zip(after).map(|(before, after)| {
+                    // A space between two words of code belongs to it.
+                    if before == after { before.clone() } else { before.common(after) }
+                });
+                Piece::Text(" ".to_string(), style.unwrap_or_default())
+            }
+        };
+        match (tidy.last_mut(), next) {
+            (Some(Piece::Text(text, style)), Piece::Text(more, same)) if *style == same => text.push_str(&more),
+            (_, next) => tidy.push(next),
+        }
+    }
+    tidy
+}
+
+/// A paragraph's lines as Markdown that reads back as the same text.
+fn paragraph_markdown(lines: &[Vec<Piece>]) -> String {
+    let wanted: String = lines
+        .iter()
+        .flatten()
+        .map(|piece| match piece {
+            Piece::Text(text, _) => text.as_str(),
+            Piece::Image(..) => "",
+        })
+        .collect();
+    let written = |care: Care| lines.iter().map(|line| line_markdown(line, care)).collect::<Vec<_>>().join("\n");
+    for care in [Care::Usual, Care::Escaped] {
+        let markdown = written(care);
+        if text_of_paragraph(&markdown).is_some_and(|text| same_text(&text, &wanted)) {
+            return markdown;
+        }
+    }
+    written(Care::Unmarked)
+}
+
+/// Whether two texts are the same but for white space.
+fn same_text(one: &str, other: &str) -> bool {
+    one.chars().filter(|c| !c.is_whitespace()).eq(other.chars().filter(|c| !c.is_whitespace()))
+}
+
+/// The text Markdown shows, images aside, when it is one paragraph of text,
+/// emphasis, code, links and images; `None` when it is anything else.
+fn text_of_paragraph(markdown: &str) -> Option<String> {
+    let mut text = String::new();
+    let mut in_image = 0usize;
+    let mut paragraphs = 0;
+    for event in Parser::new_ext(markdown, options()) {
+        match event {
+            Event::Start(Tag::Paragraph) => paragraphs += 1,
+            Event::Start(Tag::Image { .. }) => in_image += 1,
+            Event::End(TagEnd::Image) => in_image = in_image.saturating_sub(1),
+            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. }) => {}
+            Event::Start(_) => return None,
+            Event::Text(part) | Event::Code(part) if in_image == 0 => text.push_str(&part),
+            Event::Text(_) | Event::Code(_) => {}
+            Event::SoftBreak | Event::HardBreak => text.push('\n'),
+            Event::End(_) => {}
+            // Raw HTML, rules, footnotes, task marks and what a later
+            // version of the parser adds are none of a paragraph's parts.
+            _ => return None,
+        }
+    }
+    (paragraphs == 1).then_some(widthless(&text))
+}
+
+/// A text without the `{width=N}` that sizes an image.
+fn widthless(text: &str) -> String {
+    let mut rest = text;
+    let mut kept = String::with_capacity(text.len());
+    while let Some(start) = rest.find("{width=") {
+        let Some(end) = rest[start..].find('}') else {
+            break;
+        };
+        kept.push_str(&rest[..start]);
+        rest = &rest[start + end + 1..];
+    }
+    kept + rest
+}
+
+/// Whether Markdown reads a line as nothing but its text, first in a
+/// paragraph and further on.
+fn reads_as_text(line: &str) -> bool {
+    let is_plain = |markdown: &str, wanted: &str| {
+        let events: Vec<Event<'_>> = Parser::new_ext(markdown, options()).collect();
+        let mut text = String::new();
+        for event in &events {
+            match event {
+                Event::Start(Tag::Paragraph) | Event::End(TagEnd::Paragraph) => {}
+                Event::Text(part) => text.push_str(part),
+                Event::SoftBreak => text.push('\n'),
+                // Any other event means the line is more than text.
+                _ => return false,
+            }
+        }
+        text == wanted
+    };
+    let line = line.trim();
+    let after = format!("x\n{line}");
+    line.is_empty() || (is_plain(line, line) && is_plain(&after, &after))
+}
+
+/// One tidy line as Markdown.
+///
+/// Inputs: the line and how carefully it is written. Marks open and close
+/// where the style changes; a link whose text is its address is `<address>`.
+fn line_markdown(line: &[Piece], care: Care) -> String {
+    let plain: String = line
+        .iter()
+        .map(|piece| match piece {
+            Piece::Text(text, _) => text.as_str(),
+            Piece::Image(..) => "",
+        })
+        .collect();
+    let escapes = match care {
+        Care::Usual => !reads_as_text(&plain),
+        Care::Escaped | Care::Unmarked => true,
+    };
+    let emphasised = match care {
+        Care::Usual | Care::Escaped => true,
+        Care::Unmarked => false,
+    };
+    let mut out = String::new();
+    let mut open: Vec<Mark> = Vec::new();
+    for (index, piece) in line.iter().enumerate() {
+        let alone = |link: &String| {
+            let same = |at: Option<usize>| {
+                at.and_then(|at| line.get(at)).is_some_and(|other| other.style().link.as_ref() == Some(link))
+            };
+            !same(index.checked_sub(1)) && !same(Some(index + 1))
+        };
+        if let Piece::Text(text, style) = piece {
+            if let Some(address) = style.link.as_ref().filter(|link| alone(link)).and_then(|link| autolink(text, link)) {
+                let marks = Style { link: None, ..style.clone() }.marks(emphasised);
+                switch(&mut out, &mut open, marks);
+                out.push_str(&address);
+                continue;
+            }
+        }
+        switch(&mut out, &mut open, piece.style().marks(emphasised));
+        match piece {
+            Piece::Image(markdown, _) => out.push_str(markdown),
+            Piece::Text(text, style) if style.code => out.push_str(&code_span(text)),
+            Piece::Text(text, _) if escapes => out.push_str(&escaped(text)),
+            Piece::Text(text, _) => out.push_str(text),
+        }
+    }
+    switch(&mut out, &mut open, Vec::new());
+    out
+}
+
+/// Closes the marks that end and opens those that start.
+///
+/// Inputs: the Markdown so far, the open marks, outermost first, and the
+/// marks wanted next.
+fn switch(out: &mut String, open: &mut Vec<Mark>, wanted: Vec<Mark>) {
+    let kept = open.iter().zip(&wanted).take_while(|(one, other)| one == other).count();
+    for mark in open.drain(kept..).rev() {
+        match mark {
+            Mark::Link(url) => out.push_str(&format!("]({})", destination(&url))),
+            Mark::Strong => out.push_str("**"),
+            Mark::Emphasis => out.push('*'),
+            Mark::Strike => out.push_str("~~"),
+        }
+    }
+    for mark in &wanted[kept..] {
+        out.push_str(match mark {
+            Mark::Link(_) => "[",
+            Mark::Strong => "**",
+            Mark::Emphasis => "*",
+            Mark::Strike => "~~",
+        });
+    }
+    *open = wanted;
+}
+
+/// A link that shows its own address, as `<address>`.
+///
+/// Inputs: the link's text and its URL. Returns `None` when the text says
+/// something else, or holds a character that ends such a link.
+fn autolink(text: &str, url: &str) -> Option<String> {
+    let shown = url.strip_prefix("mailto:").unwrap_or(url);
+    (text == shown && !text.contains([' ', '<', '>', '\\'])).then(|| format!("<{text}>"))
+}
+
+/// Text as code, between more backquotes than it holds in a row.
+fn code_span(text: &str) -> String {
+    let mut fence = "`".to_string();
+    while text.contains(&fence) {
+        fence.push('`');
+    }
+    let pad = if text.starts_with('`') || text.ends_with('`') { " " } else { "" };
+    format!("{fence}{pad}{text}{pad}{fence}")
+}
+
+/// Text with every character Markdown gives a meaning escaped.
+fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        if "\\`*_[]<>#+-.!|~&=(){}:".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::markdown_to_email;
+
+    /// The Markdown of a draft's HTML.
+    fn markdown(html: &str) -> String {
+        html_to_markdown(html).markdown
+    }
+
+    #[test]
+    fn a_draft_as_mail_programs_write_it_keeps_its_formatting() {
+        // Gmail, Apple Mail and Outlook in turn.
+        assert_eq!(
+            markdown(
+                "<div dir=\"ltr\">Hi <b>Anna</b>,<div><br></div><div>see <a href=\"https://x.io/a?b=1&amp;c=2\">the \
+                 <i>plan</i></a> and <s>not</s> this.</div><ul><li>one</li><li>two<ul><li>deep</li></ul></li></ul></div>"
+            ),
+            "Hi **Anna**,\n\nsee [the *plan*](https://x.io/a?b=1&c=2) and ~~not~~ this.\n\n- one\n- two\n   - deep"
+        );
+        assert_eq!(
+            markdown(
+                "<html><head><style>p{color:red}</style><title>t</title></head><body>One<div>Two&nbsp; words</div>\
+                 <div><br></div><blockquote type=\"cite\"><div>Old</div><p>older</p></blockquote></body></html>"
+            ),
+            "One\nTwo words\n\n> Old\n>\n> older"
+        );
+        assert_eq!(
+            markdown(
+                "<p class=\"MsoNormal\"><span style=\"font-weight:bold;color:red\">Total: </span>\n5</p>\
+                 <h2>Next <b>steps</b></h2><ol start=\"3\"><li><p>three</p></li><li>four</li></ol><hr>\
+                 <pre>a  b\n  c</pre>"
+            ),
+            "**Total:** 5\n\n## Next **steps**\n\n3. three\n4. four\n\n---\n\n```\na  b\n  c\n```"
+        );
+    }
+
+    #[test]
+    fn pictures_stay_where_they_were() {
+        let draft = html_to_markdown(
+            "<p>See <img src=\"cid:a%20(1)@x\" alt=\"the [map]\" width=\"320\"> and \
+             <a href=\"https://x.io\"><img src=\"https://x.io/a(1).png\"></a><img src=\"file:///etc/x\"></p>",
+        );
+        assert_eq!(
+            draft.markdown,
+            "See ![the map](cid:a--1-@x){width=320} and [![](<https://x.io/a(1).png>)](https://x.io)"
+        );
+        let image = DraftImage { content_id: "a (1)@x".to_string(), written_id: "a--1-@x".to_string() };
+        assert_eq!(draft.images, [image]);
+        assert!(markdown_to_email(&draft.markdown).html.contains("src=\"cid:a--1-@x\" alt=\"the map\" width=\"320\""));
+    }
+
+    #[test]
+    fn a_table_keeps_the_links_in_its_cells() {
+        assert_eq!(
+            markdown(
+                "<table><tr><td>Name</td><td>Site</td></tr><tr><td>A|B</td><td><a href=\"https://x.io\">x</a><br>\
+                 <b>new</b></td></tr></table>"
+            ),
+            "| Name | Site                         |\n| ---- | ---------------------------- |\n\
+             | A\\|B | [x](https://x.io)<br>**new** |"
+        );
+    }
+
+    #[test]
+    fn links_only_go_where_mail_may_link() {
+        assert_eq!(
+            markdown(
+                "<a href=\"https://x.io/\">https://x.io/</a> <a href=\"mailto:a@x.io\">a@x.io</a> \
+                 <a href=\"javascript:x()\">no</a> <a href=\"https://x.io/a_(b)\">b</a>"
+            ),
+            "<https://x.io/> <a@x.io> no [b](<https://x.io/a_(b)>)"
+        );
+    }
+
+    /// What was typed is what is read, whatever characters it has.
+    #[test]
+    fn no_word_changes_on_the_way() {
+        assert_eq!(markdown("<div>snake_case, 5 * 3 and a@x.io [1]</div>"), "snake_case, 5 * 3 and a@x.io [1]");
+        for text in [
+            "*not bold* and _this_",
+            "# no heading",
+            "- no list",
+            "1. no list",
+            "> no quote",
+            "    no code",
+            "a `tick` and &amp;amp; and &amp;lt;b&amp;gt;",
+            "&lt;b&gt;tag&lt;/b&gt;",
+            "[x](y) ~~z~~ \\* http://a_b_c",
+            "| a | b |",
+            "===",
+            "---",
+        ] {
+            for html in [format!("<div>{text}</div>"), format!("<div>x</div><div>{text}</div>"), format!("<li>{text}</li>")]
+            {
+                let written = markdown(&html);
+                let sent = markdown_to_email(&written).html;
+                let shown = markdown(&sent);
+                assert_eq!(shown, written, "{html}");
+                assert!(!sent.contains("<strong>") && !sent.contains("<h1>") && !sent.contains("<ul>"), "{sent}");
+                let wanted = unescape(text).split_whitespace().collect::<String>();
+                let bare: String = parse(&sent).0.iter().map(|node| bare_text(std::slice::from_ref(node))).collect();
+                assert!(bare.split_whitespace().collect::<String>().ends_with(&wanted), "{bare} for {text}");
+            }
+        }
+    }
+
+    /// The text under nodes.
+    fn bare_text(nodes: &[Node]) -> String {
+        let mut text = String::new();
+        collect_text(nodes, &mut text);
+        text
+    }
+
+    /// Marks that Markdown would not read as marks are given up, not shown.
+    #[test]
+    fn emphasis_that_cannot_be_written_is_dropped() {
+        assert_eq!(markdown("<b>Hel</b>lo <b> spaced </b>out <b>a</b><b><i>b</i></b>"), "**Hel**lo **spaced** out **a*b***");
+        assert_eq!(markdown("<p><b>Note:</b>text</p>"), "Note\\:text");
+        assert_eq!(markdown("<b><div>one</div><div>two</div></b>"), "**one**\n**two**");
+    }
+}

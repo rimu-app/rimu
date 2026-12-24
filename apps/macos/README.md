@@ -2720,7 +2720,8 @@ one reopens it. A draft message sitting in a Drafts mailbox reopens in compose
 too (`draftForMessage`): clicking or `o` on a row of an account's Drafts
 mailbox or on a "Draft" child row, or clicking a collapsed draft in a
 conversation. A draft written in another mail client becomes a saved draft
-first (its text becomes the Markdown body); the lists and the conversation
+first (its text becomes the Markdown body, with bold, italics, links, lists,
+tables and inline pictures; colours and fonts are lost); the lists and the conversation
 then refresh. `j`/`k` onto a draft still show it read-only, as any row. If
 the core says the message is not a draft, it opens as a message.
 

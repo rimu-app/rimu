@@ -15,7 +15,7 @@ pub struct EmailBody {
 }
 
 /// Parser extensions: tables, strikethrough, task lists and footnotes.
-fn options() -> Options {
+pub(crate) fn options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_FOOTNOTES
 }
 
@@ -23,7 +23,7 @@ fn options() -> Options {
 ///
 /// Allowed: relative references, `http`, `https`, `mailto`, `cid`, and
 /// `data:image/*` for images only.
-fn destination_is_safe(dest: &str, is_image: bool) -> bool {
+pub(crate) fn destination_is_safe(dest: &str, is_image: bool) -> bool {
     match scheme_of(dest).as_deref() {
         None | Some("http") | Some("https") | Some("mailto") => true,
         Some("cid") => is_cid_url(dest),
@@ -130,7 +130,7 @@ fn style_tables(fragment: String) -> String {
 }
 
 /// The widest image width, in pixels, that `{width=N}` may ask for.
-const MAX_IMAGE_WIDTH: u32 = 4096;
+pub(crate) const MAX_IMAGE_WIDTH: u32 = 4096;
 
 /// A width written after an image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

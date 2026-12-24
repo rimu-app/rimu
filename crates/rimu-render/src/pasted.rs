@@ -42,7 +42,7 @@ const MAX_PADDING: usize = 40;
 const MIN_WIDTH: usize = 3;
 
 /// What a line break inside a cell is written as.
-const CELL_BREAK: &str = "<br>";
+pub(crate) const CELL_BREAK: &str = "<br>";
 
 /// Elements kept from the clipboard's HTML. Everything else loses its tags
 /// and keeps its text (scripts, styles and titles lose that too).
@@ -120,7 +120,7 @@ impl Writer {
             self.open.push('\n');
         } else if name == "table" && is_data_table(element) {
             self.end_paragraph();
-            self.blocks.push(pipe_table(&grid_of(element)));
+            self.blocks.push(pipe_table(&grid_of(element, &cell_text)));
             self.found_table = true;
         } else if PARAGRAPHS.contains(&name) {
             self.end_paragraph();
@@ -183,6 +183,9 @@ fn text_lines(open: &str) -> Vec<String> {
         .collect()
 }
 
+/// Writes a cell's text on one line.
+type CellText<'a> = dyn Fn(&Element) -> String + 'a;
+
 /// One cell of a table as written in its row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Cell {
@@ -219,7 +222,7 @@ struct Slot {
 
 /// A table laid out on a grid, every row with the same number of places.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Grid {
+pub(crate) struct Grid {
     /// The places, row by row.
     slots: Vec<Vec<Slot>>,
     /// How many leading rows are header rows, at least one.
@@ -227,18 +230,20 @@ struct Grid {
 }
 
 /// The rows of a table that have cells: its `tr` children and those of its sections.
-fn rows_of(table: &Element) -> Vec<Row> {
+///
+/// Inputs: the table and what writes a cell's text on one line.
+fn rows_of(table: &Element, text: &CellText<'_>) -> Vec<Row> {
     let mut rows = Vec::new();
     for child in &table.children {
         let Node::Element(child) = child else {
             continue;
         };
         if child.name == "tr" {
-            rows.push(row_of(child, false));
+            rows.push(row_of(child, false, text));
         } else if matches!(child.name.as_str(), "thead" | "tbody" | "tfoot") {
             let in_head = child.name == "thead";
             rows.extend(child.children.iter().filter_map(|row| match row {
-                Node::Element(row) if row.name == "tr" => Some(row_of(row, in_head)),
+                Node::Element(row) if row.name == "tr" => Some(row_of(row, in_head, text)),
                 Node::Element(_) | Node::Text(_) | Node::Placeholder(_) => None,
             }));
         }
@@ -249,8 +254,9 @@ fn rows_of(table: &Element) -> Vec<Row> {
 
 /// One row: its `td` and `th` children.
 ///
-/// Inputs: the `tr` element and whether it is inside `thead`.
-fn row_of(row: &Element, in_head: bool) -> Row {
+/// Inputs: the `tr` element, whether it is inside `thead` and what writes a
+/// cell's text on one line.
+fn row_of(row: &Element, in_head: bool, text: &CellText<'_>) -> Row {
     let span = |cell: &Element, name: &str| {
         cell.attribute(name).and_then(|value| value.trim().parse::<usize>().ok()).unwrap_or(1).max(1)
     };
@@ -259,7 +265,7 @@ fn row_of(row: &Element, in_head: bool) -> Row {
         .iter()
         .filter_map(|cell| match cell {
             Node::Element(cell) if cell.name == "td" || cell.name == "th" => Some(Cell {
-                text: cell_text(cell),
+                text: text(cell),
                 columns: span(cell, "colspan"),
                 rows: span(cell, "rowspan"),
                 header: cell.name == "th",
@@ -312,27 +318,28 @@ fn contains_table(nodes: &[Node]) -> bool {
 ///
 /// Input: the table. It is data when a row covers two or more columns, no
 /// cell holds a table and no cell holds more than [`LONGEST_CELL`] characters.
-fn is_data_table(table: &Element) -> bool {
+pub(crate) fn is_data_table(table: &Element) -> bool {
     if table.children.iter().any(|part| match part {
         Node::Element(part) => contains_table(&part.children),
         Node::Text(_) | Node::Placeholder(_) => false,
     }) {
         return false;
     }
-    let rows = rows_of(table);
+    let rows = rows_of(table, &cell_text);
     let widest = rows.iter().map(|row| row.cells.iter().map(|cell| cell.columns).sum::<usize>()).max().unwrap_or(0);
     widest >= 2 && rows.iter().flat_map(|row| &row.cells).all(|cell| cell.text.chars().count() <= LONGEST_CELL)
 }
 
 /// Lays a table out on a grid.
 ///
-/// Input: a data table. A cell takes the first free places of its row, as
+/// Inputs: a data table and what writes a cell's text on one line, `|`
+/// escaped. A cell takes the first free places of its row, as
 /// many as it covers (at most [`MAX_COLUMNS`] columns in all), and keeps the
 /// places under it for the rows it reaches into; rows are filled up to the
 /// widest. Returns the grid and how many of its rows are header rows (see
 /// [`header_rows`]).
-fn grid_of(table: &Element) -> Grid {
-    let rows = rows_of(table);
+pub(crate) fn grid_of(table: &Element, text: &CellText<'_>) -> Grid {
+    let rows = rows_of(table, text);
     let mut slots: Vec<Vec<Slot>> = vec![Vec::new(); rows.len()];
     for (at, row) in rows.iter().enumerate() {
         let mut column = 0;
@@ -405,7 +412,7 @@ fn header_cells(grid: &Grid) -> Vec<String> {
 /// Input: the grid. Returns the header row, the separator row and one row
 /// for each body row, without a line feed at the end; every column is
 /// padded to its longest cell, at most [`MAX_PADDING`].
-fn pipe_table(grid: &Grid) -> String {
+pub(crate) fn pipe_table(grid: &Grid) -> String {
     let mut lines: Vec<Vec<String>> = vec![header_cells(grid)];
     for line in grid.slots.iter().skip(grid.header_rows) {
         lines.push(line.iter().map(|slot| if slot.first { slot.text.clone() } else { String::new() }).collect());

@@ -1,8 +1,9 @@
 //! Versions of a draft on the server: reading one as a draft, and telling
 //! whether one says what the local draft says.
 
-use rimu_mime::{attachment_data, no_extract, parse_message_uncapped};
+use rimu_mime::{attachment_data, display_body, inline_part, no_extract, parse_message_uncapped, DisplayBody};
 use rimu_model::Address;
+use rimu_render::{html_to_markdown, markdown_to_email};
 use rimu_store::{AccountId, DraftAttachment, DraftContent, MailboxId, UnchangedDraft};
 
 use crate::error::{CoreError, Result};
@@ -13,6 +14,9 @@ use crate::Core;
 pub(crate) struct MessageAsDraft {
     /// Its content.
     pub(crate) content: DraftContent,
+    /// Its plain-text part, which is what drafts were read from before
+    /// their HTML was.
+    plain: String,
     /// The `Message-ID` of the message it answers, if any.
     pub(crate) answers: Option<String>,
 }
@@ -21,13 +25,16 @@ impl Core {
     /// Read a message as a draft that can be edited here.
     ///
     /// Inputs: the account and the raw message. Returns its recipients,
-    /// subject, plain text as the Markdown body and regular attachments, or
-    /// [`CoreError::NotAMessage`].
+    /// subject, text as the Markdown body, regular attachments and the images
+    /// inside the text, or [`CoreError::NotAMessage`]. The Markdown is made
+    /// from the HTML part ([`html_to_markdown`]), so formatting, links and
+    /// pictures stay; the plain-text part is taken when there is no HTML, or
+    /// when the HTML was made from that text as Markdown, by Rimu itself.
     pub(crate) fn message_as_draft(&self, account: AccountId, raw: &[u8]) -> Result<MessageAsDraft> {
         let parsed = parse_message_uncapped(raw, &no_extract).ok_or(CoreError::NotAMessage)?;
         let emails = |list: &[Address]| list.iter().filter_map(|address| address.email.clone()).collect::<Vec<_>>();
         let regular = parsed.attachments.iter().filter(|attachment| !attachment.inline).count();
-        let attachments = (0..regular)
+        let mut attachments: Vec<DraftAttachment> = (0..regular)
             .filter_map(|index| attachment_data(raw, index))
             .map(|file| DraftAttachment {
                 filename: file.filename,
@@ -37,6 +44,31 @@ impl Core {
                 data: file.data,
             })
             .collect();
+        let plain = parsed.body_text.replace("\r\n", "\n");
+        let markdown = match display_body(raw) {
+            Some(DisplayBody::Html(html)) if !is_rendering_of(&html, &plain) => {
+                let written = html_to_markdown(&html);
+                for image in written.images {
+                    let Some(part) = inline_part(raw, &image.content_id) else {
+                        continue;
+                    };
+                    attachments.push(DraftAttachment {
+                        filename: parsed
+                            .attachments
+                            .iter()
+                            .find(|file| file.content_id.as_deref() == Some(image.content_id.as_str()))
+                            .and_then(|file| file.filename.clone())
+                            .unwrap_or(image.content_id),
+                        mime: part.mime,
+                        inline_cid: Some(image.written_id),
+                        reduce_file_size: false,
+                        data: part.data,
+                    });
+                }
+                written.markdown
+            }
+            Some(DisplayBody::Html(_) | DisplayBody::Text(_)) | None => plain.clone(),
+        };
         let mine = self.own_addresses(account)?;
         let content = DraftContent {
             account,
@@ -45,14 +77,14 @@ impl Core {
             cc: emails(&parsed.cc),
             bcc: emails(&parsed.bcc),
             subject: parsed.subject.clone(),
-            markdown: parsed.body_text.replace("\r\n", "\n"),
+            markdown,
             in_reply_to: None,
             quoted: None,
             attachments,
             adds_signature: None,
         };
         let answers = parsed.in_reply_to.first().or(parsed.references.last()).cloned();
-        Ok(MessageAsDraft { content, answers })
+        Ok(MessageAsDraft { content, answers, plain })
     }
 
     /// Find the server copies of drafts from before the store kept them.
@@ -91,7 +123,7 @@ impl Core {
     ///
     /// Inputs: the account, the local draft and the raw server version. The
     /// draft matches as it would be uploaded, or as it was when it was
-    /// taken over from such a message. Returns false also when the draft is
+    /// taken over from such a message, from its HTML or its plain text. Returns false also when the draft is
     /// gone or the message cannot be read.
     fn says_the_same(&self, account: AccountId, draft: &UnchangedDraft, raw: &[u8]) -> Result<bool> {
         let Ok(version) = self.message_as_draft(account, raw) else {
@@ -100,9 +132,22 @@ impl Core {
         let Some((uploaded, _)) = self.saved_draft_message(draft.id, account, &draft.message_id)? else {
             return Ok(false);
         };
+        let local = self.store().draft(draft.id)?;
+        let plain = DraftContent { markdown: version.plain, ..version.content.clone() };
         Ok(same_content(&version.content, &self.message_as_draft(account, &uploaded)?.content)
-            || same_content(&version.content, &self.store().draft(draft.id)?))
+            || same_content(&version.content, &local)
+            || same_content(&plain, &local))
     }
+}
+
+/// Whether an HTML part is what Rimu makes of a text as Markdown.
+///
+/// Inputs: the HTML and the plain-text part. White space aside, since
+/// servers and clients wrap lines. Returns false for an empty text.
+fn is_rendering_of(html: &str, text: &str) -> bool {
+    let bare = |html: &str| html.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let rendered = bare(&markdown_to_email(text).html);
+    !rendered.is_empty() && bare(html) == rendered
 }
 
 /// Whether two drafts say the same to the same people.

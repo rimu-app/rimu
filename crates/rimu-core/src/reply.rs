@@ -78,9 +78,9 @@ impl Core {
     ///
     /// Input: the message. If it is the server copy of a draft written in
     /// Rimu, that local draft is returned. A draft written in another mail
-    /// client is turned into a local draft: recipients, subject, the plain
-    /// text as the Markdown body, its regular attachments, and the message
-    /// it answers when that one is stored. The local draft takes the server
+    /// client is turned into a local draft: recipients, subject, its text with
+    /// formatting, links and pictures as the Markdown body, its regular
+    /// attachments, and the message it answers when that one is stored. The local draft takes the server
     /// copy's place: lists show it instead, and saving it replaces the copy
     /// on the server. A version another client wrote of a draft that is also
     /// here becomes a draft of its own. Returns the draft's id, or `None` when the message is

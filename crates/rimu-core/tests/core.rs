@@ -837,6 +837,39 @@ In-Reply-To: <1@x>\r\nSubject: Re: Invoice for November\r\nContent-Type: text/pl
     assert_eq!(core.edit_draft_message(lunch.doc_id).unwrap(), None, "ordinary mail is not a draft");
 }
 
+/// A draft another client formatted keeps its bold text, links and inline
+/// pictures, and one Rimu uploaded from another computer keeps its Markdown.
+#[test]
+fn a_formatted_draft_from_another_client_keeps_its_formatting() {
+    let (_dir, core, inbox, ..) = fixture();
+    let account = core.store().mailbox(inbox).unwrap().account;
+    let drafts = core.store().upsert_mailbox(account, "Drafts", Some(MailboxRole::Drafts)).unwrap();
+    let mail = b"Message-ID: <formatted@x>\r\nFrom: me@example.com\r\nTo: anna@example.com\r\nSubject: Plan\r\n\
+MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=r\r\n\r\n--r\r\n\
+Content-Type: multipart/alternative; boundary=a\r\n\r\n--a\r\nContent-Type: text/plain\r\n\r\nSee the plan [image: map.png]\r\n\
+--a\r\nContent-Type: text/html\r\n\r\n<div>See <b>the</b> <a href=\"https://x.io/plan\">plan</a></div>\
+<div><img src=\"cid:map@x\" alt=\"map.png\"></div>\r\n--a--\r\n--r\r\nContent-Type: image/png; name=\"map.png\"\r\n\
+Content-ID: <map@x>\r\nContent-Disposition: inline; filename=\"map.png\"\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--r--\r\n";
+    let doc = core.ingest(&at(drafts, 1, Flags::SEEN), mail).unwrap().doc_id;
+    let draft = core.store().draft(core.edit_draft_message(doc).unwrap().expect("a draft")).unwrap();
+    assert_eq!(draft.markdown, "See **the** [plan](https://x.io/plan)\n![map.png](cid:map@x)");
+    assert_eq!(draft.attachments.len(), 1);
+    let picture = &draft.attachments[0];
+    assert_eq!((picture.filename.as_str(), picture.inline_cid.as_deref()), ("map.png", Some("map@x")));
+    assert_eq!(picture.data, b"\x89PNG\r\n\x1a\n");
+
+    let own = rimu_store::DraftContent {
+        markdown: "One *two*\n* a\n* b\n\n| x | y |\n|---|---|\n| 1 | 2 |".to_string(),
+        attachments: Vec::new(),
+        ..draft
+    };
+    let saved = core.store().save_draft(None, &own, 100).unwrap();
+    let (raw, _) = core.saved_draft_message(saved, account, "rimu-draft-own@example.com").unwrap().expect("a draft");
+    let doc = core.ingest(&at(drafts, 2, Flags::SEEN), &raw).unwrap().doc_id;
+    let reopened = core.store().draft(core.edit_draft_message(doc).unwrap().expect("a draft")).unwrap();
+    assert_eq!(reopened.markdown.trim(), own.markdown, "the Markdown as it was typed");
+}
+
 #[test]
 fn bcc_survives_the_server_copy_of_a_draft_but_not_the_sent_message() {
     let (_dir, core, inbox, ..) = fixture();
