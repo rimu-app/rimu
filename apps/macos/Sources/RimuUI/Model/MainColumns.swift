@@ -13,8 +13,12 @@ public final class MainColumns {
     public nonisolated static let sidebarWidths: ClosedRange<CGFloat> = 200...320
     /// Message list width limits; 380 is the design width.
     public nonisolated static let listWidths: ClosedRange<CGFloat> = 280...560
-    /// The window width below which the sidebar has no column of its own.
+    /// The window width below which the sidebar has no column of its own, at
+    /// the Default text size.
     public nonisolated static let sidebarNeeds: CGFloat = 1100
+    /// The narrowest reading pane the list leaves room for, at the Default
+    /// text size: its padding, the message's actions and a readable line.
+    nonisolated static let readerNeeds: CGFloat = 380
     /// The sidebar's width until it is changed.
     nonisolated static let defaultSidebarWidth: CGFloat = 232
     /// The message list's width until it is changed.
@@ -29,14 +33,38 @@ public final class MainColumns {
     /// The message list's width; stored by `saveWidths()`, once a drag ends.
     public var listWidth: CGFloat
 
-    /// Whether the window is too small for the sidebar's column.
-    public private(set) var isSmallWindow: Bool = false
+    /// The width the window offers its columns.
+    private var windowWidth: CGFloat = .infinity
     /// Whether the sidebar was opened over the list of a small window; never stored.
-    public private(set) var showsSidebarOverList: Bool = false
+    private var isSidebarOpenOverList: Bool = false
+
+    /// Whether the window is too small for the sidebar's column at the
+    /// active text size.
+    public var isSmallWindow: Bool {
+        windowWidth < Self.sidebarNeeds(textFactor: Metrics.factor)
+    }
+
+    /// Whether the sidebar is open over the list of a small window.
+    public var showsSidebarOverList: Bool {
+        isSidebarOpenOverList && isSmallWindow
+    }
 
     /// Whether the sidebar has its column beside the list.
     public var showsSidebarColumn: Bool {
         showsSidebar && !isSmallWindow
+    }
+
+    /// The widths the message list can be dragged to in the window as it is:
+    /// `listWidths`, less what the reading pane needs.
+    public var listLimits: ClosedRange<CGFloat> {
+        let room: CGFloat = windowWidth - (showsSidebarColumn ? sidebarWidth : 0) - Metrics.scaled(Self.readerNeeds)
+        return Self.listWidths.lowerBound...min(max(room, Self.listWidths.lowerBound), Self.listWidths.upperBound)
+    }
+
+    /// The width the message list is drawn at: the user's, or less where the
+    /// reading pane would not be usable. The user's comes back with the room.
+    public var shownListWidth: CGFloat {
+        min(listWidth, listLimits.upperBound)
     }
 
     /// Where the columns are kept.
@@ -63,25 +91,36 @@ public final class MainColumns {
         listWidth = Self.width(store.object(forKey: Keys.listWidth), in: Self.listWidths) ?? Self.defaultListWidth
     }
 
-    /// The window was opened or resized: below `sidebarNeeds` the sidebar
+    /// The window width below which the sidebar gives up its column at a
+    /// text size. The columns hold the same at every size, but what the
+    /// reading pane holds grows with the text, so the pane's share of the
+    /// designed width grows too; a smaller text size asks for no less.
+    ///
+    /// - Parameter textFactor: The text size's factor.
+    /// - Returns: The width; `sidebarNeeds` at Default.
+    nonisolated static func sidebarNeeds(textFactor: CGFloat) -> CGFloat {
+        let columns: CGFloat = defaultSidebarWidth + defaultListWidth
+        return max(sidebarNeeds, columns + TextScale.scaled(sidebarNeeds - columns, by: textFactor))
+    }
+
+    /// The window was opened or resized: where it is too small the sidebar
     /// gives up its column; one open over the list closes when the window
     /// has room again.
     ///
-    /// - Parameter width: The window's width.
+    /// - Parameter width: The width the window offers, not the width its content takes.
     public func windowResized(to width: CGFloat) {
-        let small: Bool = width < Self.sidebarNeeds
-        guard small != isSmallWindow else {
-            return
+        let wasSmall: Bool = isSmallWindow
+        windowWidth = width
+        if isSmallWindow != wasSmall {
+            isSidebarOpenOverList = false
         }
-        isSmallWindow = small
-        showsSidebarOverList = false
     }
 
     /// The sidebar button: show or hide the sidebar, also for the next
     /// launch, or in a small window open or close it over the list.
     public func toggleSidebar() {
         if isSmallWindow {
-            showsSidebarOverList.toggle()
+            isSidebarOpenOverList.toggle()
         } else {
             showsSidebar.toggle()
         }
@@ -90,7 +129,7 @@ public final class MainColumns {
     /// Show the sidebar where it is hidden (a row in it is being named).
     public func revealSidebar() {
         if isSmallWindow {
-            showsSidebarOverList = true
+            isSidebarOpenOverList = true
         } else if !showsSidebar {
             showsSidebar = true
         }
@@ -104,7 +143,7 @@ public final class MainColumns {
         guard showsSidebarOverList else {
             return false
         }
-        showsSidebarOverList = false
+        isSidebarOpenOverList = false
         return true
     }
 

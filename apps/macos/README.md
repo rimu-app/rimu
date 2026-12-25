@@ -1822,7 +1822,12 @@ message list's (280 to 560, 380 at first) are kept in the app's preferences
 (`MainColumns`) and are the same at the next launch.
 
 In a window narrower than 1100 (Figma "Reading view, small window") the
-sidebar has no column, so the list and the message keep their room. The
+sidebar has no column, so the list and the message keep their room; at the
+larger text sizes that width grows with what the message needs (about 1246 at
+Larger). A list dragged wide is drawn narrower while the message would not be
+readable beside it. In a narrow message an invitation's actions wrap, the
+Outbox strip's links go under its text, and the reply row drops its keycaps
+before it cuts a title. The
 toolbar's sidebar button opens it over the list; the button in the sidebar,
 a click beside it, Esc and choosing a mailbox or saved search close it. The
 choice made in a wider window comes back with the room. The window's

@@ -107,12 +107,13 @@ struct InviteCardView: View {
         }
     }
 
-    /// The actions in a row 8 apart, centred, 6 below the lines.
+    /// The actions in a row 8 apart, centred, 6 below the lines. Each keeps
+    /// its whole title: what does not fit goes on a line below.
     ///
     /// - Parameter content: The row's items.
     /// - Returns: The row.
     private func row<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        HStack(alignment: .center, spacing: 8) {
+        WrapLayout(spacing: 8, lineSpacing: 8) {
             content()
         }
         .padding(.top, 6)

@@ -12,29 +12,57 @@ struct SendStatusStrip: View {
     /// Carries out a link.
     let onLink: (SendStatusLink) -> Void
 
-    /// The strip.
+    /// The strip: the links beside the text while it keeps a readable part
+    /// of the line, else on a line of their own under it.
     var body: some View {
-        HStack(spacing: 10) {
-            IconView(icon, size: Metrics.scaled(14), color: tint)
-                .frame(width: Metrics.scaled(14), height: Metrics.scaled(14))
-            Text(state.text)
-                .font(Typography.callout)
-                .foregroundStyle(tint)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) {
-                ForEach(state.links, id: \.title) { link in
-                    Button(link.title) { onLink(link) }
-                        .buttonStyle(.plain)
-                        .font(Typography.bodyMedium)
-                        .foregroundStyle(Palette.textAccent)
+                mark
+                text
+                links
+            }
+            HStack(alignment: .top, spacing: 10) {
+                mark
+                VStack(alignment: .leading, spacing: 6) {
+                    text
+                    links
                 }
             }
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 12)
-        .frame(height: Metrics.scaled(34))
+        .frame(minHeight: Metrics.scaled(34))
         .background(fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    /// The icon, on the text's line.
+    private var mark: some View {
+        IconView(icon, size: Metrics.scaled(14), color: tint)
+            .frame(width: Metrics.scaled(14), height: Metrics.scaled(18))
+    }
+
+    /// The text on one line, truncated at its end.
+    private var text: some View {
+        Text(state.text)
+            .font(Typography.callout)
+            .foregroundStyle(tint)
+            .lineLimit(1)
+            .frame(minWidth: 0, idealWidth: Metrics.scaled(200), maxWidth: .infinity, alignment: .leading)
+            .frame(height: Metrics.scaled(18))
+    }
+
+    /// The links, with their whole titles.
+    private var links: some View {
+        HStack(spacing: 10) {
+            ForEach(state.links, id: \.title) { link in
+                Button(link.title) { onLink(link) }
+                    .buttonStyle(.plain)
+                    .font(Typography.bodyMedium)
+                    .foregroundStyle(Palette.textAccent)
+                    .fixedSize()
+            }
+        }
+        .frame(height: Metrics.scaled(18))
     }
 
     /// The icon.
