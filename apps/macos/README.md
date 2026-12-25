@@ -112,7 +112,7 @@ app used last.
 | --- | --- |
 | Data directory | `Application Support/Kitte` (or `Shide`, when there is no `Kitte`) is renamed to `Application Support/Rimu` (one rename, nothing is copied) when Rimu's is absent or empty. If the old and the new one both hold data neither is touched and Rimu's is used. If the rename fails, the old directory is used where it is. While the former app that owns that directory is still running the launch stops with "Kitte is still open. Quit it, then open Rimu again." A directory given with `RIMU_DATA` (or the old `KITTE_DATA` or `SHIDE_DATA`) is used as it is. |
 | Database | `store/kitte.db` (or `store/shide.db`) is renamed to `store/rimu.db` together with its `-wal` file when the store opens. |
-| Sign-ins | Every Keychain item of service `app.kitte.mail`, then of `app.shide.mail`, is copied to `app.rimu.mail`; the old items stay. macOS may ask once per item whether Rimu may read it. A refused item is skipped; it is looked up in the old services again when that account next needs it. Removing an account deletes its item under all three services. |
+| Sign-ins | Every Keychain item of service `app.kitte.mail`, then of `app.shide.mail`, is copied to `app.rimu.mail`; the old items stay. macOS may ask once per item whether Rimu may read it. A refused item is skipped; it is looked up in the old services again when that account next needs it. Removing an account deletes its item under all three services, each whatever became of the others. |
 | Settings | The defaults of `app.kitte.mail`, then those of `app.shide.mail`, are copied into Rimu's before the first window opens (window positions included). Keys Rimu already has are kept; the old files stay. The `migration.*` notes of the earlier takeover are not copied. |
 | Spotlight | Rimu's own index starts empty and is filled in the background. The entries made as Kitte or Shide can only be deleted by a process signed with that name's identifier, so `package.sh` puts one copy of a small tool per former name in the bundle (`Contents/Helpers/rimu-legacy-spotlight-kitte`, `…-shide`), each signed as that name, and the app runs each once. |
 | Notifications | Permission belongs to the bundle identifier: macOS asks again. |
@@ -699,7 +699,11 @@ The label column and the box grow with the text size.
   none is; its other drafts and quick replies go with it. If that fails, "Couldn't remove
   <Account>" with Retry shows on top and the account works as before. Asked
   again meanwhile, Remove waits for the removal under way; quitting waits
-  for it within the quit's time limit.
+  for it within the quit's time limit. A Keychain item that cannot be
+  deleted is an error in the Activity log, with its service name and the
+  Keychain's reason; the address is remembered (`LeftSecrets`) and the
+  deletion tried again, silently, at every launch until it works or the
+  address is added again.
   Removing the last account closes Settings and opens onboarding.
 - Shortcuts: the Preset control (Gmail, Apple Mail, Outlook; Gmail is the
   default, the choice is kept as `shortcuts.preset` and applies at once),

@@ -244,6 +244,8 @@ public final class AppModel {
     @ObservationIgnored let service: MailService
     /// Password lookup and storage.
     @ObservationIgnored let secrets: SecretStore
+    /// Deletes the secrets of removed accounts.
+    @ObservationIgnored let leftSecrets: LeftSecrets
     /// Where the accounts' OpenPGP secret keys are kept between runs.
     @ObservationIgnored let pgpKeys: PgpKeyStore
     /// The user's own keys and certificates and the choice to search encrypted mail.
@@ -409,6 +411,7 @@ public final class AppModel {
         self.push = PushCoordinator(service: service, secrets: secrets)
         self.palette = PaletteModel()
         self.secrets = secrets
+        self.leftSecrets = LeftSecrets(preferences: environment.preferences, secrets: secrets)
         self.notifier = NewMailNotifier(
             service: service, settings: notificationSettings, poster: environment.notifications, now: environment.now)
         sidebar.onLoaded = { [weak self] smart in self?.refreshBadge(smart: smart) }
@@ -462,6 +465,8 @@ public final class AppModel {
         // Before any mail is shown: the keys that open encrypted mail.
         await prepareEncryption()
         await loadInitialState()
+        // In the background: the Keychain may ask or wait.
+        Task { [leftSecrets, service] in await leftSecrets.retry(service: service) }
         startTrackerListSchedule()
         startMeaningIndexing()
         startReadingScans()
