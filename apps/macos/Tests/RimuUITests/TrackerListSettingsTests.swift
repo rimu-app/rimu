@@ -28,7 +28,8 @@ final class TrackerListSettingsTests: XCTestCase {
         TrackerListInfo(
             entries: 1204, patterns: 3000, revision: 1, source: .downloaded,
             updatedAt: Int64(updatedAt.timeIntervalSince1970), checkedAt: nil,
-            lastFailure: failed ? TrackerListFailure(at: Int64(now.timeIntervalSince1970), reason: "HTTP 500") : nil)
+            lastFailure: failed ? TrackerListFailure(at: Int64(now.timeIntervalSince1970), reason: "HTTP 500") : nil,
+            hasAddress: true)
     }
 
     /// The caption for facts and the setting.
@@ -88,28 +89,14 @@ final class TrackerListSettingsTests: XCTestCase {
             "Updated 3 h ago")
     }
 
-    /// Only a check tells whether the list has an update address: unknown
-    /// before one and while updates are off, then as the core answered.
-    func testChecksTellWhetherThereIsAnAddress() async {
+    /// Whether the list can be updated is known without a check, also while updates are off.
+    func testAMissingAddressIsKnownWithoutACheck() async {
         let service: FakeMailService = FakeMailService()
         let model: AppModel = makeModel(service)
-        XCTAssertNil(model.trackerListHasAddress)
         model.privacy.updatesTrackerListAutomatically = false
-        await model.refreshTrackerList()
-        XCTAssertNil(model.trackerListHasAddress, "nothing is asked while updates are off")
+        await model.loadTrackerListInfo()
+        XCTAssertEqual(model.trackerList?.hasAddress, false)
         XCTAssertFalse(service.calls.contains("refreshTrackerList"))
-        model.privacy.updatesTrackerListAutomatically = true
-        await model.refreshTrackerList()
-        XCTAssertEqual(model.trackerListHasAddress, false)
-        let configured: [TrackerListRefresh] = [
-            .notDue(checkedAt: 1), .updated(vendors: 1, patterns: 1, revision: 2), .unchanged(revision: 2),
-            .failed(reason: "HTTP 500"),
-        ]
-        for outcome: TrackerListRefresh in configured {
-            service.setTrackerListRefreshes([outcome])
-            await model.refreshTrackerList()
-            XCTAssertEqual(model.trackerListHasAddress, true, "\(outcome)")
-        }
     }
 
     /// A model over a fake service, with its own preferences.

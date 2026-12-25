@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The tracker list's row in Settings › Remote content: "Update the tracker
 /// list automatically" (Figma "Settings · Remote content, checkbox"), or,
-/// once a check has told that this build has no address to update the list
-/// from, "Tracker list" without a checkbox (`BuiltInTrackerListRow`).
+/// in a build that has no address to update the list from, "Tracker list"
+/// without a checkbox (`BuiltInTrackerListRow`).
 struct TrackerListRow: View {
     /// The window model (the list's facts).
     let model: AppModel
@@ -13,20 +13,14 @@ struct TrackerListRow: View {
     /// The row that fits the build.
     var body: some View {
         Group {
-            if model.trackerListHasAddress == false {
-                BuiltInTrackerListRow(caption: model.trackerList.map { TrackerListText.fixedCaption($0) } ?? "")
+            if let list = model.trackerList, !list.hasAddress {
+                BuiltInTrackerListRow(caption: TrackerListText.fixedCaption(list))
             } else {
                 updatesRow
             }
         }
         .frame(width: 616)
         .task { await model.loadTrackerListInfo() }
-        .onChange(of: privacy.updatesTrackerListAutomatically) { _, isOn in
-            // While updates were off nothing asked the core whether it has an address.
-            if isOn && model.trackerListHasAddress == nil {
-                Task { await model.refreshTrackerList() }
-            }
-        }
     }
 
     /// The checkbox (on by default), 10 before the title (Body) over the

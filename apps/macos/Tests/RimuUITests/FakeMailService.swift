@@ -3422,7 +3422,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
         record("trackerListInfo") {
             TrackerListInfo(
                 entries: 20, patterns: 79, revision: 2_026_120_100, source: .bundled, updatedAt: 1_796_083_200,
-                checkedAt: nil, lastFailure: nil)
+                checkedAt: nil, lastFailure: nil, hasAddress: false)
         }
     }
 

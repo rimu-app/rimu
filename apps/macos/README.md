@@ -806,8 +806,8 @@ The label column and the box grow with the text size.
   banner says so with "Open" (System Settings).
 - Remote content: "Images are blocked by default. Known trackers stay
   blocked.", then the tracker list. While the core has no address to update it
-  from (`TRACKER_LIST_URL` in `rimu-trackers`; the check at launch tells,
-  `trackerListHasAddress`) that is "Tracker list" with "Built in · <the list's
+  from (`TRACKER_LIST_URL` in `rimu-trackers`; the list's facts tell,
+  `TrackerListInfo.hasAddress`) that is "Tracker list" with "Built in · <the list's
   date>" and no checkbox. With an address it is "Update the tracker list automatically" (on by default, the
   `privacy.updatesTrackerList` preference) with the caption "Updated
   <date>" (the list's `updatedAt`, read with `trackerListInfo` when the pane
