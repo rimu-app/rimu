@@ -43,6 +43,10 @@ public final class ComposeCenter {
     @ObservationIgnored private var changedTimes: [Int64: Int] = [:]
     /// The saved drafts that are gone (`noteGone`).
     @ObservationIgnored private var gone: Set<Int64> = []
+    /// The saved drafts the core kept when it deleted their account (`noteLeft`).
+    @ObservationIgnored private var left: Set<Int64> = []
+    /// The drafts without an account that an editor has or had (`noteKept`).
+    @ObservationIgnored private var withoutAccount: Set<Int64> = []
     /// The editors kept after they closed because their last save
     /// failed: registered, with no window and no keyboard.
     @ObservationIgnored private var kept: Set<UUID> = []
@@ -123,6 +127,37 @@ public final class ComposeCenter {
     /// - Returns: `true` once it was deleted, sent or queued.
     public func isGone(_ draftID: Int64) -> Bool {
         gone.contains(draftID)
+    }
+
+    /// Note the saved drafts the core kept without an account as it deleted theirs.
+    ///
+    /// - Parameter draftIDs: Their ids.
+    func noteLeft(_ draftIDs: [Int64]) {
+        left.formUnion(draftIDs)
+    }
+
+    /// Whether the core kept a saved draft as it deleted its account.
+    ///
+    /// - Parameter draftID: The saved draft.
+    /// - Returns: `true` also when it was saved, sent or thrown away since.
+    func isLeft(_ draftID: Int64) -> Bool {
+        left.contains(draftID)
+    }
+
+    /// Note that the core keeps a draft without an account that an editor here has.
+    ///
+    /// - Parameter draftID: Its id.
+    func noteKept(_ draftID: Int64) {
+        withoutAccount.insert(draftID)
+    }
+
+    /// Whether a draft the core keeps, or kept, without an account got an
+    /// editor since the app started. It needs no other, whatever became of it.
+    ///
+    /// - Parameter draftID: Its id.
+    /// - Returns: `true` once `noteKept` was called for it.
+    func hasKept(_ draftID: Int64) -> Bool {
+        withoutAccount.contains(draftID)
     }
 
     /// Wait for every first save that is running: an editor whose

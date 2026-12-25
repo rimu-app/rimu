@@ -192,6 +192,14 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var undoError: Error?
     /// Saved drafts by id.
     private var savedDrafts: [Int64: (draft: DraftInfo, updatedAt: Int64)] = [:]
+    /// The drafts without an account, by id.
+    private var leftDraftsByID: [Int64: DraftInfo] = [:]
+    /// The saved drafts opened since `removeAccount` was called.
+    private var openedDrafts: Set<Int64> = []
+    /// The error `keepLeftDraft` throws, if set.
+    private var keepError: Error?
+    /// Every state of the user's messages there was, while they are noted (`noteStates`).
+    private var states: [StoredState]?
     /// The next draft id.
     private var nextDraftID: Int64 = 500
     /// Forward links set with `setDraftForwardOf`, by draft id.
@@ -936,7 +944,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Parameter accountID: The account.
     private func refuseRemoved(_ accountID: Int64) throws {
-        if removedAccounts.contains(accountID) {
+        if accountID == 0 || removedAccounts.contains(accountID) {
             throw RimuError.NotFound(message: "no account \(accountID)")
         }
     }
@@ -1135,11 +1143,16 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
-    /// See `MailService.removeAccount(accountId:)`.
+    /// See `MailService.removeAccount(accountId:keptDrafts:deletedDrafts:)`.
     ///
-    /// - Returns: The messages deleted (those in the account's mailboxes).
-    func removeAccount(accountId: Int64) throws -> RemovedAccount {
+    /// - Returns: The messages deleted (those in the account's mailboxes) and what stays without an account.
+    func removeAccount(accountId: Int64, keptDrafts: [Int64], deletedDrafts: [Int64]) throws -> RemovedAccount {
         defer { pass("removeAccount", .after) }
+        // As the core: what is saved or opened from here on stays.
+        let seen: [Int64: Int64] = locked {
+            openedDrafts = []
+            return savedDrafts.mapValues(\.updatedAt)
+        }
         // As the bridge: the account's held sync and delivery are let go and
         // fail with `NotFound`, and the removal waits for them first.
         let gate: DispatchSemaphore? = locked {
@@ -1172,9 +1185,73 @@ final class FakeMailService: MailService, @unchecked Sendable {
             accountList.removeAll { $0.id == accountId }
             pushing.remove(accountId)
             removedAccounts.append(accountId)
-            savedDrafts = savedDrafts.filter { $0.value.draft.accountId != accountId }
-            return RemovedAccount(messages: UInt64(ids.count), unsent: takeUnsent(accountId), undelivered: takeUndelivered(accountId))
+            for id in deletedDrafts {
+                leftDraftsByID[id] = nil
+            }
+            let own: [Int64: (draft: DraftInfo, updatedAt: Int64)] = savedDrafts.filter { $0.value.draft.accountId == accountId }
+            var left: [Int64] = []
+            for (id, saved) in own.sorted(by: { $0.key < $1.key }) {
+                savedDrafts[id] = nil
+                if !deletedDrafts.contains(id),
+                    keptDrafts.contains(id) || openedDrafts.contains(id) || seen[id] != saved.updatedAt
+                {
+                    leave(saved.draft, as: id, forwardOf: forwardLinks[id])
+                    left.append(id)
+                }
+                forwardLinks[id] = nil
+            }
+            return RemovedAccount(
+                messages: UInt64(ids.count), drafts: left, unsent: takeUnsent(accountId),
+                undelivered: takeUndelivered(accountId))
         }
+    }
+
+    /// Keep a draft without an account. Called with the lock held.
+    ///
+    /// - Parameters:
+    ///   - draft: What it says.
+    ///   - id: Its id.
+    ///   - forwardOf: The message it forwards. Links to messages that are gone go.
+    private func leave(_ draft: DraftInfo, as id: Int64, forwardOf: UInt64?) {
+        var draft: DraftInfo = draft
+        draft.accountId = 0
+        draft.fromAddress = nil
+        draft.inReplyTo = draft.inReplyTo.flatMap { messagesByID[$0] == nil ? nil : $0 }
+        draft.forwardOf = forwardOf.flatMap { messagesByID[$0] == nil ? nil : $0 }
+        leftDraftsByID[id] = draft
+    }
+
+    /// See `MailService.leftDrafts()`.
+    ///
+    /// - Returns: The drafts without an account, in the order they were made.
+    func leftDrafts() throws -> [LeftDraft] {
+        record("leftDrafts") {
+            leftDraftsByID.sorted { $0.key < $1.key }.map { LeftDraft(draftId: $0.key, draft: $0.value) }
+        }
+    }
+
+    /// See `MailService.keepLeftDraft(draftId:draft:)`.
+    ///
+    /// - Returns: The draft's id.
+    func keepLeftDraft(draftId: Int64?, draft: DraftInfo) throws -> Int64 {
+        try recordThrowing("keepLeftDraft") {
+            if let keepError {
+                throw keepError
+            }
+            if let draftId, leftDraftsByID[draftId] == nil {
+                throw RimuError.NotFound(message: "no draft \(draftId)")
+            }
+            let id: Int64 = draftId ?? { nextDraftID += 1; return nextDraftID }()
+            leave(draft, as: id, forwardOf: draft.forwardOf)
+            return id
+        }
+    }
+
+    /// Make `keepLeftDraft` throw (or succeed again with `nil`).
+    ///
+    /// - Parameter error: The error.
+    func failKeep(with error: Error?) {
+        locked { keepError = error }
     }
 
     /// Take the waiting messages of a removed account that were surely not
@@ -1191,7 +1268,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
             case .queued, .failed: return true
             case .sending, .sent: return false
             }
-        }.compactMap { entry in outboxDrafts[entry.id].map { UnsentMessage(outboxId: entry.id, draft: $0) } }
+        }.compactMap { entry in
+            outboxDrafts[entry.id].map(Self.asAttached).map { draft in
+                nextDraftID += 1
+                leave(draft, as: nextDraftID, forwardOf: nil)
+                return UnsentMessage(outboxId: entry.id, draftId: nextDraftID, draft: draft)
+            }
+        }
         outboxEntries.removeAll { entry in unsent.contains { $0.outboxId == entry.entry.id } }
         return unsent
     }
@@ -1684,7 +1767,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
             if let takeBackError {
                 throw takeBackError
             }
-            guard let index = outboxEntries.firstIndex(where: { $0.entry.id == outboxId }), let draft = outboxDrafts[outboxId] else {
+            guard let index = outboxEntries.firstIndex(where: { $0.entry.id == outboxId }),
+                let draft = outboxDrafts[outboxId].map(Self.asAttached)
+            else {
                 return nil
             }
             switch outboxEntries[index].entry.status {
@@ -1701,6 +1786,24 @@ final class FakeMailService: MailService, @unchecked Sendable {
             cancelledDrafts[nextDraftID] = draft
             return TakenBack(draftId: nextDraftID, draft: draft)
         }
+    }
+
+    /// A message that was queued as the draft it becomes again: like the
+    /// core, with the images it has smaller copies of as they were attached.
+    ///
+    /// - Parameter sent: The draft as it was sent.
+    /// - Returns: The draft with the originals.
+    private static func asAttached(_ sent: DraftInfo) -> DraftInfo {
+        var draft: DraftInfo = sent
+        draft.attachments = sent.attachments.map { file in
+            guard let original = file.original else {
+                return file
+            }
+            return DraftFile(
+                filename: original.filename, mime: original.mime, data: original.data, inlineCid: file.inlineCid,
+                reduceFileSize: file.reduceFileSize)
+        }
+        return draft
     }
 
     /// See `MailService.deliver(accountId:secret:)`: records the call, marks
@@ -2016,6 +2119,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             sentSavedDraftIDs.append(savedDraftId)
             if let savedDraftId {
                 savedDrafts[savedDraftId] = nil
+                leftDraftsByID[savedDraftId] = nil
             }
             let id: Int64 = nextOutboxID
             nextOutboxID += 1
@@ -2320,6 +2424,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 throw sendError
             }
             scheduledSends.append(sendAt)
+            if let savedDraftId {
+                leftDraftsByID[savedDraftId] = nil
+            }
             let id: Int64 = 700 + Int64(scheduledSends.count)
             let entry: OutboxEntry = OutboxEntry(
                 id: id, accountId: draft.accountId, fromAddress: draft.fromAddress ?? "", subject: draft.subject,
@@ -2867,13 +2974,15 @@ final class FakeMailService: MailService, @unchecked Sendable {
         pass("saveDraft", .before)
         let saved: Int64 = try recordThrowing("saveDraft") {
             try refuseRemoved(draft.accountId)
-            if let draftId, !removedAccounts.isEmpty, savedDrafts[draftId] == nil {
+            if let draftId, !removedAccounts.isEmpty, savedDrafts[draftId] == nil, leftDraftsByID[draftId] == nil {
                 throw RimuError.NotFound(message: "no draft \(draftId)")
             }
             if let saveError {
                 throw saveError
             }
-            let id: Int64 = draftId ?? { nextDraftID += 1; return nextDraftID }()
+            // One without an account becomes a new draft of this one.
+            let isLeft: Bool = draftId.map { leftDraftsByID.removeValue(forKey: $0) != nil } ?? false
+            let id: Int64 = (isLeft ? nil : draftId) ?? { nextDraftID += 1; return nextDraftID }()
             draftClock += 60
             savedDrafts[id] = (draft, draftClock)
             return id
@@ -2964,6 +3073,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             guard let saved = savedDrafts[draftId] else {
                 throw RimuError.NotFound(message: "no draft \(draftId)")
             }
+            openedDrafts.insert(draftId)
             return saved.draft
         }
         let delay: TimeInterval = locked { loadDelay }
@@ -3051,7 +3161,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 throw deleteError
             }
             forwardLinks[draftId] = nil
-            return savedDrafts.removeValue(forKey: draftId) != nil
+            let wasLeft: Bool = leftDraftsByID.removeValue(forKey: draftId) != nil
+            return savedDrafts.removeValue(forKey: draftId) != nil || wasLeft
         }
     }
 
@@ -4132,11 +4243,82 @@ final class FakeMailService: MailService, @unchecked Sendable {
             if Thread.isMainThread {
                 mainThreadCalls += 1
             }
+            defer { noteState() }
             if let readError, unreadable.contains(name) {
                 throw readError
             }
             return try body()
         }
+    }
+
+    // MARK: The program ends
+
+    /// What the store holds at one moment.
+    struct StoredState {
+        /// The accounts.
+        fileprivate let accounts: [AccountInfo]
+        /// The mailboxes, by account.
+        fileprivate let mailboxes: [Int64: [MailboxInfo]]
+        /// The saved drafts, by id.
+        fileprivate let saved: [Int64: (draft: DraftInfo, updatedAt: Int64)]
+        /// The Outbox.
+        fileprivate let outbox: [(account: Int64, entry: OutboxEntry)]
+        /// The messages in it, by its ids.
+        fileprivate let outboxDrafts: [Int64: DraftInfo]
+        /// The drafts without an account, by id.
+        fileprivate let left: [Int64: DraftInfo]
+        /// The last draft id given.
+        fileprivate let lastDraftID: Int64
+
+        /// Everything of the user's in it, wherever it is.
+        var messages: [DraftInfo] {
+            saved.values.map(\.draft) + outbox.compactMap { outboxDrafts[$0.entry.id] } + left.values
+        }
+
+        /// The texts of the drafts without an account.
+        var leftTexts: [String] {
+            left.values.map(\.markdown)
+        }
+    }
+
+    /// Note from here on every state the store is in, for programs that end there.
+    func noteStates() {
+        locked { states = [] }
+        locked { noteState() }
+    }
+
+    /// The states noted, oldest first.
+    var notedStates: [StoredState] {
+        locked { states ?? [] }
+    }
+
+    /// Note the state after a call, when states are noted. Called with the lock held.
+    private func noteState() {
+        guard states != nil else {
+            return
+        }
+        states?.append(
+            StoredState(
+                accounts: accountList, mailboxes: mailboxList, saved: savedDrafts, outbox: outboxEntries,
+                outboxDrafts: outboxDrafts, left: leftDraftsByID, lastDraftID: nextDraftID))
+    }
+
+    /// The store as the next start of the app finds it.
+    ///
+    /// - Parameter state: How the program that ended left it.
+    /// - Returns: A service over it.
+    static func restarted(from state: StoredState) -> FakeMailService {
+        let service: FakeMailService = FakeMailService()
+        service.locked {
+            service.accountList = state.accounts
+            service.mailboxList = state.mailboxes
+            service.savedDrafts = state.saved
+            service.outboxEntries = state.outbox
+            service.outboxDrafts = state.outboxDrafts
+            service.leftDraftsByID = state.left
+            service.nextDraftID = state.lastDraftID
+        }
+        return service
     }
 
     /// Change a flag and register its undo. Caller holds the lock.

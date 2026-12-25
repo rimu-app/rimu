@@ -534,6 +534,8 @@ fn keep_incomplete(data: &mut LocalData, salvaged: &LocalData, incomplete: &BTre
     // Rows of an account whose own row is gone were not taken over either.
     let accounts = missing(&[tables::ACCOUNT]);
     let messages = incomplete.contains("message") || incomplete.contains("thread");
+    let waiting: BTreeSet<&str> =
+        salvaged.accounts.iter().flat_map(|account| &account.outbox).map(|message| message.file.as_str()).collect();
     for account in &mut data.accounts {
         if !accounts {
             if !missing(&[tables::ACCOUNT_ADDRESS]) {
@@ -551,8 +553,11 @@ fn keep_incomplete(data: &mut LocalData, salvaged: &LocalData, incomplete: &BTre
             if !missing(&[tables::DRAFT, tables::DRAFT_ATTACHMENT]) {
                 account.drafts.clear();
             }
-            if !missing(&[tables::OUTBOX]) {
+            if !missing(&[tables::OUTBOX, tables::OUTBOX_FILE]) {
                 account.outbox.clear();
+            } else if !missing(&[tables::OUTBOX]) {
+                // For their files only; any other was sent or discarded since.
+                account.outbox.retain(|message| waiting.contains(message.file.as_str()));
             }
         }
     }
@@ -567,6 +572,9 @@ fn keep_incomplete(data: &mut LocalData, salvaged: &LocalData, incomplete: &BTre
             account.display_name.clear();
             account.label.clear();
         }
+    }
+    if !missing(&[tables::LEFT_DRAFT, tables::LEFT_DRAFT_ATTACHMENT]) {
+        data.left_drafts.clear();
     }
     if !missing(&[tables::TEMPLATE, tables::TEMPLATE_FILE]) {
         data.templates.clear();

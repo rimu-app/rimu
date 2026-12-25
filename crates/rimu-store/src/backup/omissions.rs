@@ -6,7 +6,9 @@
 //! ([`OmittedFiles`]); only the export that made it also gives their names
 //! ([`OmittedFile`]). Putting it back then loses the parts that need them
 //! ([`LostFile`]): a draft and a template come back without the file, a
-//! message of the outbox does not come back at all.
+//! message of the outbox does not come back at all. A message that is there
+//! but not the original of a picture it has smaller is whole: it is sent as
+//! it was to be.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -54,12 +56,13 @@ pub enum OmissionReason {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OmittedFile {
     /// What the user knows it by: the filename of a draft's or template's
-    /// file, the subject (which may be empty) of a message of the outbox.
+    /// file or of the original of a picture that is sent smaller, the subject (which may be empty) of a message of the outbox.
     pub name: String,
     /// Why it was left out.
     pub reason: OmissionReason,
     /// What it belongs to: the subject (which may be empty) of a draft or
-    /// the name of a template. Empty for a message of the outbox.
+    /// of the message with such a picture, or the name of a template. Empty
+    /// for a message of the outbox.
     pub owner: String,
 }
 
@@ -106,7 +109,7 @@ impl OmittedFiles {
 pub enum LostFile {
     /// A draft without one of its files.
     DraftAttachment {
-        /// The draft, as it was put back.
+        /// The draft, as it was put back, in an account or without one.
         draft: DraftId,
         /// The file's name.
         filename: String,
@@ -199,11 +202,10 @@ impl LostParts {
     /// Inputs: the data and whether the backup has the file with a hash
     /// (hex). Returns the numbers.
     pub(super) fn missing_from(data: &LocalData, has: impl Fn(&str) -> bool) -> Self {
-        let drafts = data.accounts.iter().flat_map(|account| &account.drafts);
         let outbox = data.accounts.iter().flat_map(|account| &account.outbox);
         let templates = data.templates.iter().flat_map(|template| &template.files);
         Self {
-            draft_attachments: drafts.flat_map(|draft| &draft.attachments).filter(|file| !has(&file.file)).count(),
+            draft_attachments: data.all_drafts().flat_map(|draft| &draft.attachments).filter(|file| !has(&file.file)).count(),
             outgoing_messages: outbox.filter(|message| !has(&message.file)).count(),
             template_files: templates.filter(|file| !has(&file.file)).count(),
         }
@@ -227,6 +229,8 @@ impl Store {
                 let found = match &item {
                     LostFile::DraftAttachment { draft, filename, file } => conn.query_row(
                         "SELECT EXISTS (SELECT 1 FROM draft_attachment
+                                        WHERE draft_id = ?1 AND content_hash = ?2 AND filename = ?3)
+                             OR EXISTS (SELECT 1 FROM left_draft_attachment
                                         WHERE draft_id = ?1 AND content_hash = ?2 AND filename = ?3)",
                         params![draft.0, hex::decode(file), filename],
                         |row| row.get(0),

@@ -113,7 +113,7 @@ impl Core {
     /// Clean the quoted HTML of a file's drafts, which would be sent as it is.
     fn clean_drafts(&self, data: &mut LocalData) {
         let (trackers, _) = self.tracker_lists().current();
-        for draft in data.accounts.iter_mut().flat_map(|account| &mut account.drafts) {
+        for draft in data.all_drafts_mut() {
             draft.quoted_html = draft.quoted_html.take().map(|html| clean_quoted(&html, &trackers));
         }
     }

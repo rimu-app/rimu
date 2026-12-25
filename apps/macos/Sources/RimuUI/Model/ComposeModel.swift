@@ -182,6 +182,14 @@ public final class ComposeModel: Identifiable {
     /// Outbox keeps how it was to be signed, for Undo). `nil` while
     /// nothing is known to be saved.
     @ObservationIgnored var savedContent: ComposeDraft?
+    /// The id under which the core keeps this draft without an account,
+    /// since its account was removed (`ComposeModel+WithoutAccount.swift`).
+    /// Apart from `savedDraftID`, as no account has it and no list shows it.
+    @ObservationIgnored var keptID: Int64?
+    /// What the core keeps under `keptID`, as far as that is known.
+    @ObservationIgnored var keptContent: ComposeDraft?
+    /// Called with `keptID` whenever the core has the draft without an account.
+    @ObservationIgnored var onKept: (@MainActor (Int64) -> Void)?
     /// When the draft was last saved, for "Saved HH:mm".
     public internal(set) var lastSavedAt: Date?
     /// Why the last save failed, if it did.
@@ -1004,7 +1012,7 @@ public final class ComposeModel: Identifiable {
         record.expectedSender = press.sender
         let info: DraftInfo = record
         let service: MailService = self.service
-        let savedID: Int64? = savedDraftID
+        let savedID: Int64? = savedDraftID ?? keptID
         // Read now: a change of the preference applies to the next send only.
         let undoSeconds: Int = max(0, undoSendSeconds())
         // Nothing waited since the record was made: it holds every edit taken.
@@ -1027,6 +1035,7 @@ public final class ComposeModel: Identifiable {
             if let savedID {
                 onDraftGone?(savedID)
             }
+            letGoOfKept()
             savedDraftID = nil
             lastSavedAt = nil
             phase = .sent(outboxID: outboxID)

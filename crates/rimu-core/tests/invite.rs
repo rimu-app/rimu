@@ -601,5 +601,6 @@ fn an_answer_comes_back_from_a_removed_account_as_from_cancel() {
     let (_, cancelled) = fx.core.take_back_outgoing(answer()).unwrap().unwrap();
     let id = answer();
     let removed = fx.core.remove_account_with_outgoing(fx.account).unwrap();
-    assert_eq!(removed.unsent, [(id, cancelled)]);
+    let unsent: Vec<_> = removed.unsent.into_iter().map(|message| (message.outbox, message.content)).collect();
+    assert_eq!(unsent, [(id, cancelled)]);
 }

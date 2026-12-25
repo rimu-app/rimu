@@ -475,6 +475,7 @@ public final class AppModel {
     /// mailbox or a search was chosen meanwhile. A Spotlight result that
     /// started the app stays in front, or comes there once it is found: the
     /// default selection is shown behind it and counts as nobody's choice.
+    /// Drafts whose account was removed before the app ended open in their windows.
     public func loadInitialState() async {
         let before: SidebarSelection? = sidebar.selection
         await sidebar.load()
@@ -489,6 +490,7 @@ public final class AppModel {
         }
         await outbox.refresh()
         await refreshDrafts()
+        await openLeftDrafts()
     }
 
     /// Load the initial state, sync once, and sync again every five minutes;

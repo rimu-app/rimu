@@ -111,15 +111,13 @@ fn change(dir: &Path, statements: &str) {
     rusqlite::Connection::open(dir.join("store").join("rimu.db")).unwrap().execute_batch(statements).unwrap();
 }
 
-/// Take a closed store back to the schema of the version before the one
-/// that knows which rows say nothing of the inside of a message.
-fn downgrade(dir: &Path) {
-    let conn = rusqlite::Connection::open(dir.join("store").join("rimu.db")).unwrap();
-    if conn.prepare("SELECT outside_only FROM message").is_ok() {
-        conn.execute_batch("DROP INDEX message_may_show_inside; ALTER TABLE message DROP COLUMN outside_only").unwrap();
-        let version: u32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-        conn.pragma_update(None, "user_version", version - 1).unwrap();
-    }
+/// The step to the version that knows which rows say nothing of the inside of a message.
+const UPGRADE: &str = include_str!("../../rimu-store/migrations/0079_outside_only.sql");
+
+/// Upgrade a closed store as one of the version before [`UPGRADE`].
+fn upgrade_anew(dir: &Path) {
+    change(dir, "DROP INDEX message_may_show_inside; ALTER TABLE message DROP COLUMN outside_only");
+    change(dir, UPGRADE);
 }
 
 /// Open the core with the reader's key.
@@ -237,6 +235,11 @@ fn shown(core: &Core, encrypted: DocId) -> Vec<(&'static str, String)> {
             shown.push(("search", format!("euros: {page:?}")));
         }
     }
+    // The words a search answers with: what it corrected, completed and marks.
+    for typed in ["euroz", "eur", "studii", "subject:studii", "stu", "subject:stu"] {
+        let page = core.search(typed, 10, 0).unwrap();
+        shown.push(("words of a search", format!("{:?} {:?}", page.corrections, page.highlight)));
+    }
     shown
 }
 
@@ -303,7 +306,7 @@ fn nothing_from_inside_shows_while_search_is_off() {
             if opt_out == OptOut::BeforeTheUpgrade {
                 change(mail.path(), "UPDATE setting SET value = '0' WHERE name = 'search-encrypted-mail'");
             }
-            downgrade(mail.path());
+            upgrade_anew(mail.path());
 
             let mut core = open(mail.path());
             if opt_out != OptOut::BeforeTheUpgrade {
@@ -361,7 +364,7 @@ fn nothing_from_inside_shows_while_search_is_off() {
 #[test]
 fn nothing_is_withheld_from_who_never_turned_search_on() {
     let mail = Mail::new(false);
-    downgrade(mail.path());
+    upgrade_anew(mail.path());
     let messages = mail.path().join("store").join("messages");
     let set_mode = |mode| std::fs::set_permissions(&messages, std::fs::Permissions::from_mode(mode)).unwrap();
     set_mode(0o000);
@@ -404,7 +407,7 @@ fn plain_mail_is_shown_again_newest_first() {
     settle(&core);
     drop(core);
     change(dir.path(), "UPDATE setting SET value = '0' WHERE name = 'search-encrypted-mail'");
-    downgrade(dir.path());
+    upgrade_anew(dir.path());
 
     let core = open(dir.path());
     let subjects = || {
@@ -445,7 +448,7 @@ fn withheld_mail_waits_for_the_rules() {
     );
     let file = file_of(mail.path(), PLAIN);
     std::fs::write(&file, b"damaged").unwrap();
-    downgrade(mail.path());
+    upgrade_anew(mail.path());
     let core = open(mail.path());
     let account = core.store().accounts().unwrap()[0].id;
     let test = RuleCondition { field: RuleField::Subject, test: RuleTest::Contains, text: "Lunch".into() };

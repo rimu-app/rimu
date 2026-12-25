@@ -36,8 +36,8 @@ fn index_of(subjects: &[(u64, &str)]) -> (tempfile::TempDir, SearchIndex) {
 fn the_used_word_is_among_the_expansions_and_ties_break_deterministically() {
     // `tablet` (2 docs) and `tablat` both one edit from `tablut`...: `cable`-like noise too.
     let (_tmp, index) = index_of(&[(1, "tablet"), (2, "tablet"), (3, "tablat"), (4, "tabled"), (5, "tablets")]);
-    let searcher = index.searcher();
-    let expander = Expander::new(&searcher);
+    let (searcher, stale) = (index.searcher(), HashSet::new());
+    let expander = Expander::new(&searcher, &stale);
     let fields = fuzzy_fields(&index.fields, TextField::Any);
     // `tablex`: one edit from tablet(2 docs), tablat(1), tabled(1) -> highest df wins.
     let used = expander.correction(&fields, "tablex", false).unwrap();
@@ -53,4 +53,45 @@ fn the_used_word_is_among_the_expansions_and_ties_break_deterministically() {
     // Same number of edits: a word of the typed length beats a shorter, more common one.
     assert_eq!(expander.correction(&fields, "tabletz", false), Some("tablets".into()));
     assert_eq!(expander.correction(&fields, "qqqqqq", false), None, "no candidate");
+}
+
+/// A word counts only while a message has it that is neither passed over nor
+/// deleted, however many others have it: as a correction, a completion, a
+/// variant, and as the word that needs no correction.
+#[test]
+fn words_of_messages_that_may_not_be_used_do_not_count() {
+    let fields_of = |index: &SearchIndex| fuzzy_fields(&index.fields, TextField::Any);
+    // Many messages passed over say `tablet`; the one after them may be used.
+    let subjects: Vec<(u64, &str)> = (1..=300).map(|id| (id, "tablet tablets")).chain([(301, "tables")]).collect();
+    let (_tmp, index) = index_of(&subjects);
+    let fields = fields_of(&index);
+    let all: HashSet<u64> = (1..=300).collect();
+    let but_one: HashSet<u64> = (1..=299).collect();
+    let deletes = |index: &SearchIndex| {
+        for id in 1..=300 {
+            index.delete(id).unwrap();
+        }
+        index.commit().unwrap();
+    };
+    for (case, stale, is_used) in
+        [("none", HashSet::new(), true), ("all but one", but_one, true), ("all", all, false), ("deleted", HashSet::new(), false)]
+    {
+        if case == "deleted" {
+            deletes(&index);
+        }
+        let searcher = index.searcher();
+        let expander = Expander::new(&searcher, &stale);
+        let terms = |word: &str, is_prefix| {
+            let expanded = expander.expand(&fields, word, is_prefix, true);
+            expanded.terms.into_iter().skip(1).map(|e| e.term).collect::<Vec<_>>()
+        };
+        let names = |terms: Vec<String>| terms.iter().any(|term| term.starts_with("tablet"));
+        assert_eq!(expander.correction(&fields, "tablez", false).as_deref(), Some(if is_used { "tablet" } else { "tables" }), "{case}");
+        assert_eq!(expander.correction(&fields, "tablet", false).is_none(), is_used, "{case}");
+        assert_eq!(expander.correction(&fields, "tablet", true).is_none(), is_used, "{case}");
+        for (word, is_prefix) in [("tablez", false), ("tab", true), ("tablet", false), ("tablett", false)] {
+            assert_eq!(names(terms(word, is_prefix)), is_used, "{case}: {word}");
+        }
+        assert!(terms("tab", true).contains(&"tables".to_string()), "{case}");
+    }
 }

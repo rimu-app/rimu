@@ -85,6 +85,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0078_template_keys.sql"),
     include_str!("../migrations/0079_outside_only.sql"),
     include_str!("../migrations/0080_named_copies_only.sql"),
+    include_str!("../migrations/0081_left_drafts.sql"),
+    include_str!("../migrations/0082_files_as_attached.sql"),
     include_str!("../migrations/0083_found_copies.sql"),
 ];
 

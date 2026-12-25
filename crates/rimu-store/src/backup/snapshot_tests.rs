@@ -9,7 +9,7 @@ use crate::db::Store;
 
 /// Tables with nothing to back up, and why. "Mail" is made again by sync,
 /// "derived" from other tables, "fetched" is on the internet.
-const LEFT_OUT: [(&str, &str); 34] = [
+const LEFT_OUT: [(&str, &str); 35] = [
     ("account_id_floor", "in the header's ids"),
     ("action", "queued changes of mail are not repeated after a restore"),
     ("action_batch", "as `action`"),
@@ -17,6 +17,7 @@ const LEFT_OUT: [(&str, &str); 34] = [
     ("attachment", "mail"),
     ("copied_move", "as `action`"),
     ("draft_dropped", "for windows open right now"),
+    ("draft_sent_copy", "as `cancelled_sign` of `draft`: a backup has the picture as attached"),
     ("draft_tombstone", "a queued deletion on the server, as `action`"),
     ("garbled_text", "a repair of old rows"),
     ("invite_version", "derived from mail"),
@@ -127,12 +128,13 @@ fn everything_local_is_read() {
     assert_eq!(me.rules[0].actions[0].mailbox.as_ref().unwrap().name, "Work/Bills");
     assert_eq!(me.drafts[0].reply_to.as_deref(), Some("two@x.example"));
     assert_eq!(me.outbox[0].thread_anchor.as_deref(), Some("two@x.example"));
+    assert_eq!((me.outbox[0].files[0].filename.as_str(), me.outbox[0].files[0].place), ("photo.heic", 0));
     assert_eq!(me.invite_answers[0].answered_at, NOW - 6);
     assert_eq!(snapshot.data.accounts[1].username.as_deref(), Some("worker"));
     assert_eq!(snapshot.data.pgp_keys[0].emails, ["friend@example.org"]);
     // Every file the data names can be had.
     let hashes = snapshot.data.file_hashes();
-    assert_eq!(hashes.len(), 3);
+    assert_eq!(hashes.len(), 5);
     for hash in hashes {
         let bytes = snapshot.file(hash, &store.blobs, &store.template_files).unwrap();
         assert_eq!(blake3::hash(&bytes).to_hex().as_str(), hash);

@@ -807,11 +807,33 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
 
     /// Remove an account from this Mac: its live connection stops and its
     /// local mail, drafts and outbox are deleted; the server is untouched.
+    /// In the same step the drafts to keep, any saved after the call, and what
+    /// was in the outbox and not sent become drafts without an account.
     ///
-    /// - Parameter accountId: The account.
-    /// - Returns: How many messages were deleted, and what was in the outbox and not sent.
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - keptDrafts: The saved drafts that stay.
+    ///   - deletedDrafts: Those the user chose to delete, also ones without an account.
+    /// - Returns: How many messages were deleted, which saved drafts stay, and what was in the outbox and not sent.
     /// - Throws: `RimuError` when the account is unknown or the store fails.
-    func removeAccount(accountId: Int64) throws -> RemovedAccount
+    func removeAccount(accountId: Int64, keptDrafts: [Int64], deletedDrafts: [Int64]) throws -> RemovedAccount
+
+    /// The drafts without an account. Each leaves in the step that saves
+    /// (`saveDraft`), queues (`send`, `sendScheduled`) or deletes
+    /// (`deleteDraft`) it under its id.
+    ///
+    /// - Returns: The drafts, in the order they were made.
+    /// - Throws: `RimuError` when the store cannot be read.
+    func leftDrafts() throws -> [LeftDraft]
+
+    /// Store what is written in a draft without an account.
+    ///
+    /// - Parameters:
+    ///   - draftId: Its id, or `nil` for one that is stored nowhere.
+    ///   - draft: The draft; its account and sender are not kept.
+    /// - Returns: Its id.
+    /// - Throws: `RimuError` on failure, `NotFound` when it has left.
+    func keepLeftDraft(draftId: Int64?, draft: DraftInfo) throws -> Int64
 
     /// Set or clear who is told about background changes (called on a background thread).
     ///

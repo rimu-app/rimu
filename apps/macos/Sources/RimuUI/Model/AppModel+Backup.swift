@@ -163,6 +163,7 @@ extension AppModel {
         await rereadCredentials()
         await outbox.refresh()
         await refreshDrafts()
+        await openLeftDrafts()
         await refreshLastBackup()
         if sidebar.selection == nil, !list.isSearch, let selection = sidebar.defaultSelection {
             await select(selection, revealsMailboxTab: false)

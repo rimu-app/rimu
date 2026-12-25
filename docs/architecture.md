@@ -375,7 +375,15 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   An image's "Reduce file size" choice is stored per attachment
   (`draft_attachment.reduce_file_size`, migration 0043). The core only
   remembers it: the draft keeps the original bytes, and the macOS app
-  makes the smaller copy (ImageIO) and hands that to `send` in its place.
+  makes the smaller copy (ImageIO) and hands that to `send` in its place,
+  with the original beside it (`DraftFile.original`). A message in the
+  outbox keeps what it does not say about its files itself (`outbox_file`,
+  migration 0082, `attached_files.rs`): the original of such a picture, the
+  choice to reduce one, and the name of a picture in the text. The draft it
+  becomes when it is taken back has the files as they were attached; the
+  rows and their files go when the message was sent or is discarded. The
+  smaller copies stay on that draft (`draft_sent_copy`) while nothing in it
+  changes, for Undo of Cancel.
   A draft is saved only once it differs from what its window or quick
   reply started with (`ComposeModel.isUntouched`; for a quick reply the
   start follows its mode and message, so switching those alone saves
@@ -537,7 +545,24 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   deletes the account reads its outbox first, and `remove_account` returns
   it: a message that was surely not handed to the server as a draft
   (`RemovedAccount.unsent`), one the server may have with its subject and
-  what is known (`undelivered`). One that was sent is not mentioned. A sync of that account still running
+  what is known (`undelivered`). One that was sent is not mentioned.
+  The same transaction keeps those drafts, and the saved ones that do not go
+  with the account, as drafts without an account (`left_draft`,
+  `left_draft_attachment`, migration 0081; `left_drafts.rs`). They have their
+  own tables, which no list, sync, upload or search reads, and keep the id
+  they had in `draft`. One leaves in the transaction that saves it in an
+  account, queues it or throws it away (`Store::save_draft`, the outbox's
+  `enqueue`, `Store::delete_draft`, each called with that id), so after a
+  crash it is in one place. Its files count as used (`BLOB_IN_USE`).
+  `Store::drafts_going_with` says which saved drafts go, before the removal
+  waits for anything: one made or saved again after that stays, and so
+  does one opened meanwhile (`OpenedDrafts` in the bridge). The user can
+  choose to delete one that has no account already with the next account; it
+  goes in that transaction. The app names the drafts that have an editor
+  (`AppModel+LeftDrafts.swift`), stores what is typed in them later
+  (`Rimu::keep_left_draft`), and opens those no editor has had
+  (`Rimu::left_drafts`) at every start and after an import.
+  A sync of that account still running
   meanwhile stores nothing more and fails with `NotFound`. Account ids are
   reused by SQLite (no `AUTOINCREMENT`; mailbox ids were too before
   migration 0035), so this does not rest on the rows being gone: see
@@ -551,7 +576,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   sender or an HTML preview was listed anew. The note is a row written in the
   transaction of the change, one flag for each index, so it cannot be lost.
   From then on every search passes over what that index holds of the message,
-  and the embedding backlog counts it. Relisting, the garbled-text pass and
+  and the embedding backlog counts it. A word that a search gives back (a
+  correction, a word to highlight) counts only when a message the search may
+  use has it in that field: `expand.rs` asks the postings, as the term
+  dictionary also has the words of passed-over and deleted mail. Relisting, the garbled-text pass and
   each `index_pending` remove the old entries and clear the flags; a clear
   names the change it is about, so a later one stays noted. A vector made
   from a text read before such a removal is thrown away. A core without an
@@ -647,7 +675,8 @@ A backup has these tables (all in `snapshot.rs`, `tables`):
 | Snoozes, those waiting for mail too | `snooze`, `waiting_snooze`, `waiting_snooze_message` | |
 | Answers to invitations | `invite_answer` | |
 | Drafts with their files, and the uploaded versions they are known by | `draft`, `draft_attachment`, `draft_copy`, `waiting_draft_link` | revision; what a cancelled message was built with; where a copy is on the server |
-| Outbox, with the raw messages | `outbox` | times and "Send Later": a restored message is held; the message it answers or forwards, so that one gets no mark when it is sent after all |
+| Drafts without an account, with their files | `left_draft`, `left_draft_attachment` | |
+| Outbox, with the raw messages and the originals of pictures they have smaller | `outbox`, `outbox_file` | times and "Send Later": a restored message is held; the message it answers or forwards, so that one gets no mark when it is sent after all |
 | Templates with their files | `template`, `template_file` | |
 | Saved searches | `saved_search` | |
 | Blocked, trusted and unsubscribed senders | `blocked_sender`, `remote_sender`, `unsubscribe_request` | |
@@ -668,6 +697,11 @@ a draft discarded just before the damage may therefore be back.
 The keys of removed templates (`template_removed`) are not in a backup
 either; a recovery reads them from the damaged database and puts them into the
 new one, since the next recovery may read the same backup.
+
+A draft without an account (its account was removed) is put back without one,
+once: not when an account has a draft with the same recipients, subject and
+text by then. It counts as a draft in the summary and the reports. The message
+it answers is linked again only when that is stored already.
 
 `snapshot_tests.rs` compares both lists with the schema: a new table or column
 fails the test until it is backed up or named as left out.
@@ -1369,7 +1403,9 @@ books and hands out work; the app moves messages into the system's index.
   or stalled connection before the end of the data went out, puts it back
   to queued for a retry, since a server never keeps a message whose final
   dot it did not get. A server that hangs up during the data after a 5xx or
-  4xx reply (552, too large) is taken at its word, and so is one that hangs
+  4xx reply (552, too large), or then takes no more of it, is taken at its
+  word (`cut_off`: its reply is read before the upload counts as failed, for
+  at most a second when the upload just stood still), and so is one that hangs
   up right after such a reply or at the RSET that follows it: the message is
   settled by the reply, and the pass connects again for the messages it has
   not tried (`send_connecting`). Every such reply, to MAIL, RCPT, DATA or the
@@ -1694,7 +1730,9 @@ ran only delays them. After every sync of the Inbox (the full pass and the
 IDLE watch alike, also when nothing was downloaded) `Core::run_pending_rules`
 handles what is pending, message by message, and each stops being pending
 once handled. A message a rule must read and whose file is missing or
-damaged is passed over and stays pending until it was downloaded again. Mail the first sync found, mail from before rules existed and
+damaged is passed over, with every rule, and stays pending until it was
+downloaded again; so is one whose row does not know what a rule asks
+(`InboxMessage::is_unknown`, see "Encrypted mail"). Mail the first sync found, mail from before rules existed and
 mail the user moves back into the Inbox are never pending.
 
 On Gmail a new message can be downloaded from All Mail a moment before a
@@ -3432,8 +3470,14 @@ Sending encrypted mail is a later slice; signing what is sent is under
   nobody can check (`withdraw_withheld_from_system_search`). The pass over
   encrypted mail then takes the inside out of the rows themselves; a message
   whose file cannot be read loses its subject too, as nobody can tell which of
-  the two it is (`withhold_unreadable`). The rules look at
-  a withheld message first, and wait when it cannot be read. After the upgrade
+  the two it is (`withhold_unreadable`). What is left is a stand-in
+  (`TextSource::StandIn`, stored as encrypted with `encryption_known` 0): it
+  is read again when the message was downloaded anew and at the next launch.
+  What a rule may go by is a question of its own, also with the setting on:
+  of a row that is withheld or has a stand-in only the sender is known
+  (`InboxMessage::is_unknown`). The rules look at such a message first, and
+  when it cannot be read, a rule that asks for anything else gives no answer:
+  the message waits, and is not counted or acted on. After the upgrade
   that brought the column, all mail of a user who had turned the setting off
   is withheld until it was looked at: the newest 500 messages before the core
   is open, the rest on the background thread, and the app reads its lists
@@ -3847,7 +3891,8 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   of the Outbox leaves what it was queued to be signed with on its draft
   (`draft.cancelled_sign`, migration 0045, from `outbox.sign` or, once
   signed, `outbox.signed_as`); Undo queues it with that, whatever the
-  account and the keys say by then. Any change to the draft clears it,
+  account and the keys say by then, and with the smaller copies of its
+  pictures it had. Any change to the draft clears it,
   and Edit followed by Send decides anew. A message signed by the
   version before migration 0045 and still in the Outbox (the server
   refused it) has neither column filled in; for it Cancel reads the

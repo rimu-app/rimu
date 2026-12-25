@@ -71,6 +71,7 @@ impl Fixture {
             sign: None,
             footer: None,
             marks,
+            files: &[],
         };
         let id = self.store.enqueue_outgoing(&message, 0, 0).unwrap();
         self.store.outgoing(id).unwrap().unwrap()

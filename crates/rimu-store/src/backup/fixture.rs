@@ -42,8 +42,9 @@ pub(super) fn thread_of(store: &Store, message: u64) -> ThreadId {
 ///
 /// Input: the store directory. The account `me@example.com` has mail
 /// (`one`, `two` in the Inbox), an alias, a rule, a snooze on `one`, an
-/// answer to `two` as a draft with a file, and a queued message; there are
-/// also a second account, a template with a file, and an entry in each
+/// answer to `two` as a draft with a file, and a queued message with a
+/// picture that it has smaller; there are
+/// also a second account, a draft without one that has a file, a template with a file, and an entry in each
 /// global list.
 pub(super) fn full_store(dir: &Path) -> Store {
     let store = Store::open(dir).unwrap();
@@ -89,6 +90,20 @@ pub(super) fn full_store(dir: &Path) -> Store {
         adds_signature: Some(false),
     };
     store.save_draft(None, &draft, NOW - 50).unwrap();
+    let left = DraftContent {
+        account: NO_ACCOUNT,
+        subject: "Of a removed account".into(),
+        markdown: "Written before it went".into(),
+        in_reply_to: None,
+        attachments: vec![DraftAttachment {
+            filename: "left.txt".into(),
+            mime: "text/plain".into(),
+            data: b"left behind".to_vec(),
+            ..DraftAttachment::default()
+        }],
+        ..draft
+    };
+    store.keep_left_draft(None, &left, None, NOW - 40).unwrap();
     let outgoing = NewOutgoing {
         account: me,
         raw: &raw("outgoing"),
@@ -100,6 +115,14 @@ pub(super) fn full_store(dir: &Path) -> Store {
         sign: None,
         footer: None,
         marks: None,
+        files: &[AttachedFile {
+            inline_cid: None,
+            place: 0,
+            filename: "photo.heic".into(),
+            mime: "image/heic".into(),
+            reduce_file_size: true,
+            data: Some(b"the whole photo".to_vec()),
+        }],
     };
     store.enqueue_outgoing(&outgoing, NOW - 5, 0).unwrap();
     let file = store.store_template_file("price.pdf", "application/pdf", b"prices").unwrap();

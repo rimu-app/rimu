@@ -321,6 +321,14 @@ enum Stage {
     EndSent,
     /// The server refused it.
     Refused,
+    /// The server refused it or put it off while its data went out, and took
+    /// no more of it without hanging up.
+    Stalled {
+        /// Whether it refused the message for good.
+        for_good: bool,
+        /// Whether an earlier attempt had left the message in doubt.
+        doubted: bool,
+    },
     /// The connection was lost before the server answered.
     InDoubt,
     /// As before, and the user sent it again: it waits for a pass.
@@ -365,6 +373,9 @@ impl Stage {
             Stage::RetriedInDoubt,
             Stage::ClaimedInDoubt,
         ];
+        for for_good in [true, false] {
+            stages.extend([true, false].map(|doubted| Stage::Stalled { for_good, doubted }));
+        }
         for at in [Point::Sender, Point::Recipient, Point::Data, Point::End] {
             for for_good in [true, false] {
                 stages.extend([true, false].map(|doubted| Stage::Answered { at, for_good, doubted }));
@@ -384,6 +395,8 @@ impl Stage {
             Stage::BodyUnderWay => to("anna@halfway.example"),
             Stage::EndSent => to("anna@gated.example"),
             Stage::Refused => to("anna@slammed.example"),
+            Stage::Stalled { for_good: true, doubted: _ } => to("anna@body552.stuck.example"),
+            Stage::Stalled { for_good: false, doubted: _ } => to("anna@body452.stuck.example"),
             Stage::InDoubt => to("anna@drop.example"),
             Stage::Answered { at, for_good, doubted: _ } => {
                 let code = if for_good { 550 } else { 451 };
@@ -407,7 +420,7 @@ impl Stage {
             | Stage::Refused
             | Stage::InDoubt => false,
             Stage::RetriedInDoubt | Stage::ClaimedInDoubt => true,
-            Stage::Answered { at: _, for_good: _, doubted } => doubted,
+            Stage::Answered { at: _, for_good: _, doubted } | Stage::Stalled { for_good: _, doubted } => doubted,
         }
     }
 
@@ -420,7 +433,7 @@ impl Stage {
             | Stage::BodyUnderWay
             | Stage::RetriedInDoubt
             | Stage::ClaimedInDoubt => true,
-            Stage::Answered { at: _, for_good, doubted: _ } => !for_good,
+            Stage::Answered { at: _, for_good, doubted: _ } | Stage::Stalled { for_good, doubted: _ } => !for_good,
         }
     }
 
@@ -431,8 +444,12 @@ impl Stage {
             Stage::Claimed | Stage::BodyUnderWay | Stage::EndSent | Stage::ClaimedInDoubt => OutboxState::Sending,
             Stage::Refused | Stage::InDoubt => OutboxState::Failed,
             // The server's word is stored before anything else is waited for.
-            Stage::Answered { at: _, for_good: true, doubted: _ } => OutboxState::Failed,
-            Stage::Answered { at: _, for_good: false, doubted: _ } => OutboxState::Queued,
+            Stage::Answered { at: _, for_good: true, doubted: _ } | Stage::Stalled { for_good: true, doubted: _ } => {
+                OutboxState::Failed
+            }
+            Stage::Answered { at: _, for_good: false, doubted: _ } | Stage::Stalled { for_good: false, doubted: _ } => {
+                OutboxState::Queued
+            }
         }
     }
 
@@ -441,7 +458,7 @@ impl Stage {
         match self {
             Stage::Queued | Stage::Claimed | Stage::BodyUnderWay | Stage::Refused => false,
             Stage::EndSent | Stage::InDoubt | Stage::RetriedInDoubt | Stage::ClaimedInDoubt => true,
-            Stage::Answered { at: _, for_good: _, doubted } => doubted,
+            Stage::Answered { at: _, for_good: _, doubted } | Stage::Stalled { for_good: _, doubted } => doubted,
         }
     }
 
@@ -453,10 +470,33 @@ impl Stage {
             | Stage::EndSent
             | Stage::ClaimedInDoubt
             | Stage::Answered { .. } => true,
-            Stage::Queued | Stage::Refused | Stage::InDoubt | Stage::RetriedInDoubt => false,
+            Stage::Queued
+            | Stage::Refused
+            | Stage::Stalled { .. }
+            | Stage::InDoubt
+            | Stage::RetriedInDoubt => false,
+        }
+    }
+
+    /// How long the connection may take nothing before the pass gives up.
+    fn patience(self) -> Duration {
+        match self {
+            Stage::Stalled { .. } => Duration::from_millis(200),
+            Stage::Queued
+            | Stage::Claimed
+            | Stage::BodyUnderWay
+            | Stage::EndSent
+            | Stage::Refused
+            | Stage::InDoubt
+            | Stage::RetriedInDoubt
+            | Stage::ClaimedInDoubt
+            | Stage::Answered { .. } => PATIENCE,
         }
     }
 }
+
+/// How long the connection of a test may take nothing where that is not tested.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 /// What happens to a message at some stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -473,11 +513,12 @@ enum Event {
 
 /// Run a pass over a connection that holds only 4 KB.
 ///
-/// Inputs: the core, the account, the server's bag and gate.
-async fn pass_over_a_pipe(core: &Core, account: AccountId, bag: &Mailbag, gate: &Arc<Gate>) {
+/// Inputs: the core, the account, the server's bag and gate, and how long the
+/// connection may take nothing.
+async fn pass_over_a_pipe(core: &Core, account: AccountId, bag: &Mailbag, gate: &Arc<Gate>, patience: Duration) {
     let (near, far) = tokio::io::duplex(4096);
     fake_smtp::serve_on(far, bag.clone(), gate.clone());
-    let mut client = SmtpClient { stream: near, timeout: Duration::from_secs(20) };
+    let mut client = SmtpClient { stream: near, timeout: patience };
     assert_eq!(client.read().await.unwrap().code, 220);
     let _ = send_due(core, account, &mut client, true, unix_now()).await;
 }
@@ -506,13 +547,13 @@ async fn nothing_unsent_is_lost_and_nothing_delivered_looks_unsent() {
                 assert!(core.store().doubt_outgoing(id, "No answer.").unwrap());
                 assert!(core.store().retry_outgoing(id).unwrap());
             }
-            let mut pass = Box::pin(pass_over_a_pipe(&core, account, &bag, &gate));
+            let mut pass = Box::pin(pass_over_a_pipe(&core, account, &bag, &gate, stage.patience()));
             if stage.is_under_way() {
                 tokio::select! {
                     () = &mut pass => panic!("{case}: the pass ended"),
                     () = gate.arrived.notified() => {}
                 }
-            } else if matches!(stage, Stage::Refused | Stage::InDoubt) {
+            } else if matches!(stage, Stage::Refused | Stage::InDoubt | Stage::Stalled { .. }) {
                 pass.as_mut().await;
             }
             let item = core.store().outgoing(id).unwrap().unwrap();
@@ -548,13 +589,13 @@ async fn nothing_unsent_is_lost_and_nothing_delivered_looks_unsent() {
                     core.remove_account_with_outgoing(account).unwrap()
                 }
             };
-            let unsent: Vec<OutboxId> = removed.unsent.iter().map(|(id, _)| *id).collect();
+            let unsent: Vec<OutboxId> = removed.unsent.iter().map(|message| message.outbox).collect();
             let named: Vec<OutboxId> = removed.undelivered.iter().map(|message| message.id).collect();
             if stage.may_be_delivered() {
                 assert_eq!((unsent, named), (vec![], vec![id]), "{case}");
             } else {
                 assert_eq!((unsent, named), (vec![id], vec![]), "{case}");
-                assert_eq!(removed.unsent[0].1.attachments[0].data.len(), 60_000, "{case}");
+                assert_eq!(removed.unsent[0].content.attachments[0].data.len(), 60_000, "{case}");
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
             assert_eq!(bag.lock().unwrap().len(), delivered, "{case}: nothing goes out after the removal");
@@ -570,7 +611,7 @@ async fn a_message_cut_off_before_its_end_is_sent_once_by_the_next_pass() {
     let (dir, core, account) = core();
     core.send(&draft(account, "anna@asked.example", "Cut off"), Duration::ZERO).unwrap();
     tokio::select! {
-        () = pass_over_a_pipe(&core, account, &bag, &gate) => panic!("the pass ended"),
+        () = pass_over_a_pipe(&core, account, &bag, &gate, PATIENCE) => panic!("the pass ended"),
         () = gate.arrived.notified() => {}
     }
     drop(core);
@@ -578,7 +619,7 @@ async fn a_message_cut_off_before_its_end_is_sent_once_by_the_next_pass() {
     assert_eq!(core.store().recover_interrupted_outgoing(account).unwrap(), 0);
     let gate = Arc::new(Gate::default());
     gate.release.notify_one();
-    pass_over_a_pipe(&core, account, &bag, &gate).await;
+    pass_over_a_pipe(&core, account, &bag, &gate, PATIENCE).await;
     assert_eq!(bag.lock().unwrap().len(), 1);
     assert_eq!(core.store().outbox(account).unwrap()[0].state, OutboxState::Sent);
 }
@@ -631,7 +672,7 @@ async fn nothing_more_is_sent_once_an_accounts_sending_is_stopped() {
     drop(stop);
     assert!(!core.sending_stopped(account), "a removal that failed lets it send again");
     let removed = core.remove_account_with_outgoing(account).unwrap();
-    assert_eq!(removed.unsent.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [next], "the first was sent");
+    assert_eq!(removed.unsent.iter().map(|message| message.outbox).collect::<Vec<_>>(), [next], "the first was sent");
     assert!(removed.undelivered.is_empty());
 }
 

@@ -691,6 +691,7 @@ mod tests {
             sign: None::<OutgoingSigning>,
             footer: None,
             marks: None,
+            files: &[],
         };
         core.store().enqueue_outgoing(&message, 1, 0).unwrap();
         drop(core);

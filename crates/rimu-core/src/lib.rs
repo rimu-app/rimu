@@ -701,9 +701,10 @@ impl Core {
     /// Input: the account. Deletes its rows, then the messages no mailbox
     /// holds any more, their raw files and their search index entries, and
     /// forgets its OpenPGP key (which then signs nothing, also not for
-    /// another account that has the address as an alias). Mail
-    /// that waited to go out is deleted too, without a word:
-    /// [`Core::remove_account_with_outgoing`] says what it was. Mail
+    /// another account that has the address as an alias). Its drafts go too;
+    /// mail that waited to go out and surely was not sent becomes drafts
+    /// without an account ([`rimu_store::Store::left_drafts`]), and
+    /// [`Core::remove_account_with_outgoing`] says what else there was. Mail
     /// on the server is untouched. Once the store has deleted the account it
     /// is gone, whatever becomes of the search entries: when they cannot be
     /// deleted that is logged, and [`Core::index_pending`] tries again (see

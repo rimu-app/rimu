@@ -86,22 +86,23 @@ impl Core {
         Ok(())
     }
 
-    /// Read Inbox rows for the rules, after a look at those that are withheld.
+    /// Read Inbox rows for the rules, after a look at those whose subject and
+    /// files are unknown.
     ///
     /// Input: how to read them. A rule must not take a withheld subject for an
     /// empty one: what can be read is known afterwards. Returns the rows,
-    /// where only messages whose file is bad are withheld still.
+    /// of which only messages whose file is bad are unknown still.
     pub(crate) fn inbox_rows(
         &self,
         read: impl Fn() -> rimu_store::Result<Vec<InboxMessage>>,
     ) -> rimu_store::Result<Vec<InboxMessage>> {
         let rows = read()?;
-        let withheld: Vec<DocId> = rows.iter().filter(|row| row.withheld).map(|row| row.doc_id).collect();
-        if withheld.is_empty() {
+        let unknown: Vec<DocId> = rows.iter().filter(|row| row.is_unknown).map(|row| row.doc_id).collect();
+        if unknown.is_empty() {
             return Ok(rows);
         }
-        if let Err(error) = self.look_at(&withheld) {
-            tracing::warn!(%error, "could not look at withheld messages for the rules");
+        if let Err(error) = self.look_at(&unknown) {
+            tracing::warn!(%error, "could not look at messages for the rules");
         }
         read()
     }

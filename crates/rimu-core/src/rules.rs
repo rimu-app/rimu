@@ -53,8 +53,9 @@ struct LazyFacts<'a> {
     facts: MessageFacts,
     /// Whether the raw message has been read into `facts`.
     parsed: bool,
-    /// Whether what the row says is withheld, so that no rule can be tried.
-    withheld: bool,
+    /// Whether the row does not know the subject and the attachments, so that
+    /// only the sender can be asked about.
+    is_unknown: bool,
 }
 
 impl<'a> LazyFacts<'a> {
@@ -74,7 +75,7 @@ impl<'a> LazyFacts<'a> {
             recipients: Vec::new(),
             body: String::new(),
         };
-        Self { core, doc_id: row.doc_id, facts, parsed: false, withheld: row.withheld }
+        Self { core, doc_id: row.doc_id, facts, parsed: false, is_unknown: row.is_unknown }
     }
 
     /// Whether the message meets a rule's conditions.
@@ -84,14 +85,15 @@ impl<'a> LazyFacts<'a> {
     /// not settle it. Stored bytes that do not parse leave the recipients
     /// and the body empty. Returns the answer, or `None` when it takes the
     /// raw message and its file is missing or damaged (or was purged), or when
-    /// the row's text is withheld for that reason.
+    /// it takes what the row does not know for that reason.
     fn meets(&mut self, mode: MatchMode, conditions: &[RuleCondition]) -> Result<Option<bool>> {
-        if self.withheld {
-            return Ok(None);
-        }
         if !self.parsed {
-            if let Some(verdict) = verdict_from_rows(mode, conditions, &self.facts) {
+            if let Some(verdict) = verdict_from_rows(mode, conditions, &self.facts, self.is_unknown) {
                 return Ok(Some(verdict));
+            }
+            // Its file was bad a moment ago: the row is brought up to it before the next run.
+            if self.is_unknown {
+                return Ok(None);
             }
             let raw = match self.core.store().message_file(self.doc_id)? {
                 MessageFile::Read(raw) => raw,

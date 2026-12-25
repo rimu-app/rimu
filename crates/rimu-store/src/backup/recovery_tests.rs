@@ -972,3 +972,74 @@ fn a_locked_database_is_told_apart() {
     conn.execute_batch("BEGIN EXCLUSIVE").unwrap();
     assert_eq!(problem(&places.store), Some(StoreProblem::InUse));
 }
+
+/// Drafts without an account survive a damaged database: read from it, or,
+/// where their table or that of their files cannot be read, from a backup.
+/// One the user threw away since that backup stays away.
+#[test]
+fn drafts_without_an_account_are_recovered() {
+    for spoilt in ["template", "left_draft", "left_draft_attachment"] {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let store = full_store(&places.store);
+        let expected = store.left_drafts().unwrap()[0].content.clone();
+        let thrown_away = crate::DraftContent { subject: "Thrown away".into(), ..expected.clone() };
+        let id = store.keep_left_draft(None, &thrown_away, None, NOW).unwrap();
+        store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+        store.delete_draft(id).unwrap();
+        spoil_table(store, &places.store, spoilt);
+
+        let report = recover(&places, NOW).unwrap();
+        assert!(report.lost.is_empty(), "{spoilt}: {:?}", report.lost);
+        let store = Store::open(&places.store).unwrap();
+        let left: Vec<_> = store.left_drafts().unwrap().into_iter().map(|draft| draft.content).collect();
+        assert!(left.contains(&expected), "{spoilt}: {left:?}");
+        if spoilt == "template" {
+            assert_eq!(left.len(), 1);
+        }
+    }
+}
+
+/// A waiting message has its picture as attached after a recovery too: read
+/// from the damaged database, or from a backup where that table, or the
+/// message, cannot be read.
+#[test]
+fn the_original_of_a_picture_is_recovered_with_its_message() {
+    for spoilt in ["template", "outbox", "outbox_file"] {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let store = full_store(&places.store);
+        let files = |store: &Store| {
+            let me = store.accounts().unwrap()[0].id;
+            let messages = store.outbox(me).unwrap();
+            store.outgoing_files(messages[0].id).unwrap()
+        };
+        let expected = files(&store);
+        assert!(expected[0].data.is_some());
+        let me = store.accounts().unwrap()[0].id;
+        let rcpt_to = ["friend@example.org".to_string()];
+        let discarded = crate::NewOutgoing {
+            account: me,
+            raw: &raw("discarded"),
+            mail_from: "me@example.com",
+            rcpt_to: &rcpt_to,
+            subject: "Discarded",
+            thread_anchor: None,
+            preview: "",
+            sign: None,
+            footer: None,
+            marks: None,
+            files: &[],
+        };
+        let discarded = store.enqueue_outgoing(&discarded, NOW, 0).unwrap();
+        store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+        store.cancel_outgoing(discarded).unwrap();
+        spoil_table(store, &places.store, spoilt);
+        let report = recover(&places, NOW).unwrap();
+        assert!(report.lost.is_empty(), "{spoilt}: {:?}", report.lost);
+        let store = Store::open(&places.store).unwrap();
+        assert_eq!(files(&store), expected, "{spoilt}");
+        // Only where nobody can know that it was discarded it is back, held.
+        assert_eq!(store.outbox(me).unwrap().len(), if spoilt == "outbox" { 2 } else { 1 }, "{spoilt}");
+    }
+}

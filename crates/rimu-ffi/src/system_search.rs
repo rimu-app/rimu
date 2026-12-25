@@ -152,7 +152,7 @@ mod tests {
         );
         assert_eq!(rimu.message_row(999).unwrap(), None);
 
-        rimu.remove_account(account.0).unwrap();
+        rimu.remove_account(account.0, Vec::new(), Vec::new()).unwrap();
         assert_eq!(rimu.system_search_removed(10).unwrap(), vec![message.id]);
         rimu.forget_system_search_removed(vec![message.id]).unwrap();
         assert!(rimu.system_search_removed(10).unwrap().is_empty());

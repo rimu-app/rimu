@@ -626,6 +626,7 @@ fn removing_an_account_deletes_its_outgoing_and_draft_files_but_keeps_shared_one
         sign: None,
         footer: None,
         marks: None,
+        files: &[],
     };
     store.enqueue_outgoing(&outgoing(me, b"queued mail"), 0, 0).unwrap();
     // A synced message with the same bytes as the queued one (its copy in Sent) shares the file.

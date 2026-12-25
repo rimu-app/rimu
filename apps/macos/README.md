@@ -778,7 +778,11 @@ The label column and the box grow with the text size.
   out of the Outbox and no list shows yet (`takenBack`); an invite answer does as the
   plain mail that Cancel in the Outbox makes of it. One the server may have
   already does not come back: Activity shows "Couldn't send 1 message" with
-  its subject. Cancel
+  its subject. The core keeps every draft with "Choose an account" from the
+  step that deletes the account (`ComposeModel.keptID`), and what is typed
+  in it since, until it is saved in an account, sent or thrown away: when the app
+  ends before that, by a crash too, the next start opens its window again
+  (`openLeftDrafts`), so quitting does not ask about it. Cancel
   counts until the core starts deleting. Remove first lets nothing
   new start for the account (a sync round, a delivery pass, a send, live
   updates) and drops what its running work still reports (no failure,
@@ -3265,9 +3269,11 @@ image unless Settings › General › "Reduce file size of new images" is on
 (`ComposeModel.newAttachment` is the one place that decides it), and is
 saved with the draft (`DraftFile.reduceFileSize`, the
 `draft_attachment.reduce_file_size` column). The draft always keeps the
-original file; the copy is what is sent and what the 20 MB and 25 MB size
-guard counts. An image sent reduced says so on its chip ("PNG · 420 KB, was
-1.8 MB · shown in the text"), and its chip in the text gives the sent size.
+original file, also the draft that a message becomes when it is taken back
+(`DraftFile.original` gives it to the core with the copy); the copy is what
+is sent and what the 20 MB and 25 MB size guard counts. An image sent
+reduced says so on its chip ("PNG · 420 KB, was 1.8 MB · shown in the
+text"), and its chip in the text gives the sent size.
 
 The copy (`ImageReducer`, ImageIO) is scaled down, never up: to twice the
 shown width for Small, Medium, Large or a width typed by hand, and to 2000

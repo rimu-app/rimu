@@ -7,6 +7,8 @@ use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::draft_copies::{adopt_copy, copies_of, DraftCopy};
 use crate::error::{Result, StoreError};
+use crate::left_drafts::take_left_draft;
+use crate::attached_files::{drop_sent_copies, sent_copy_rows, CopyRow, SentCopy};
 use crate::types::AccountId;
 
 /// Row id of a saved draft.
@@ -118,7 +120,9 @@ impl Store {
     /// sync dropped because another client replaced, sent or deleted it
     /// ([`Store::drop_unchanged_draft`]) comes back under its id with a
     /// Message-ID of its own, so what a window held is never lost and the
-    /// other client's version stays too. Returns
+    /// other client's version stays too. A draft without an account
+    /// ([`Store::left_drafts`]) becomes a new draft of the account, under
+    /// another id, and is gone from there in the same step. Returns
     /// the draft's id, or [`StoreError::NotFound`] when the given id does
     /// not exist (for example because it was sent).
     pub fn save_draft(&self, id: Option<DraftId>, content: &DraftContent, now: i64) -> Result<DraftId> {
@@ -130,7 +134,14 @@ impl Store {
             for (attachment, hash) in content.attachments.iter().zip(&hashes) {
                 self.blobs.put_hashed(hash, &attachment.data)?;
             }
-            write_draft(tx, id, content, &hashes, now)
+            let left = match id {
+                Some(id) => take_left_draft(tx, id)?,
+                None => None,
+            };
+            // One that had no account is a new draft of this one.
+            let (draft, mut replaced) = write_draft(tx, id.filter(|_| left.is_none()), content, &hashes, now)?;
+            replaced.extend(left.into_iter().flatten());
+            Ok((draft, replaced))
         });
         let (draft, replaced) = match written {
             Ok(written) => written,
@@ -292,9 +303,15 @@ impl Store {
             let Some(snapshot) = self.draft_snapshot(id, None)? else {
                 return Ok(None);
             };
-            let kept = snapshot.kept.clone();
+            let DraftKept { forward_of, cancelled_sign, cancelled_footer, cancelled_anchor, sent_copies } =
+                snapshot.kept.clone();
             if let Some((content, revision)) = self.draft_with_files(snapshot)? {
-                let DraftKept { forward_of, cancelled_sign, cancelled_footer, cancelled_anchor } = kept;
+                let Some(sent_copies) = self.read_sent_copies(sent_copies)? else {
+                    if self.draft_revision_now(id)? == Some(revision) {
+                        return Err(StoreError::NotFound("file"));
+                    }
+                    continue;
+                };
                 return Ok(Some(DraftVersion {
                     content,
                     revision,
@@ -302,6 +319,7 @@ impl Store {
                     cancelled_sign: crate::outgoing_signing::cancelled_requirement(cancelled_sign.as_deref())?,
                     cancelled_footer,
                     cancelled_anchor,
+                    sent_copies,
                 }));
             }
             // A file was gone: a newer version is committed by now, read that one.
@@ -369,14 +387,16 @@ impl Store {
                             cancelled_sign: row.get(13)?,
                             cancelled_footer: row.get(14)?,
                             cancelled_anchor: row.get(15)?,
+                            sent_copies: Vec::new(),
                         };
                         Ok((content, row.get::<_, i64>(10)?, kept))
                     },
                 )
                 .optional()?;
-            let Some((content, revision, kept)) = content else {
+            let Some((content, revision, mut kept)) = content else {
                 return Ok(None);
             };
+            kept.sent_copies = sent_copy_rows(&tx, id)?;
             let mut stmt = tx.prepare_cached(
                 "SELECT filename, mime, inline_cid, reduce_file_size, content_hash FROM draft_attachment WHERE draft_id = ?1 ORDER BY ord",
             )?;
@@ -469,7 +489,8 @@ impl Store {
 
     /// Delete a saved draft and its attachments.
     ///
-    /// Input: the draft id. Its files go too unless something else uses
+    /// Input: the draft id, also of one without an account
+    /// ([`Store::left_drafts`]). Its files go too unless something else uses
     /// them; a failure there is logged, not returned, as the draft is gone
     /// by then. Returns true if it existed.
     pub fn delete_draft(&self, id: DraftId) -> Result<bool> {
@@ -508,6 +529,8 @@ struct DraftKept {
     cancelled_footer: Option<String>,
     /// The Message-ID that message was anchored to in its conversation.
     cancelled_anchor: Option<String>,
+    /// The smaller copies that message had of its pictures.
+    sent_copies: Vec<CopyRow>,
 }
 
 /// One version of a saved draft, with what it keeps of the outbox message
@@ -527,6 +550,9 @@ pub struct DraftVersion {
     /// The Message-ID the cancelled message was anchored to in its
     /// conversation, while the draft is still that message.
     pub cancelled_anchor: Option<String>,
+    /// The smaller copies the cancelled message had of the draft's pictures,
+    /// while the draft is still that message.
+    pub sent_copies: Vec<SentCopy>,
 }
 
 /// One attachment of a draft as read from the table, without its bytes: file
@@ -537,7 +563,7 @@ type DraftPart = (String, String, Option<String>, bool, Vec<u8>);
 /// Whether an error is a stored file that does not exist.
 ///
 /// Input: the error. Returns true for an I/O error of kind "not found".
-fn is_missing_file(error: &StoreError) -> bool {
+pub(crate) fn is_missing_file(error: &StoreError) -> bool {
     matches!(error, StoreError::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound)
 }
 
@@ -671,7 +697,7 @@ pub(crate) fn write_draft(
     };
     let (draft, replaced) = match id.filter(|_| dropped_at.is_none()) {
         Some(id) => {
-            let replaced = attachment_hashes(tx, id)?;
+            let mut replaced = attachment_hashes(tx, id)?;
             // Moved to another account: the old account's copy goes, as for a discarded draft.
             tx.execute(
                 "INSERT OR IGNORE INTO draft_tombstone (account_id, message_id, copies_unrecorded)
@@ -697,10 +723,13 @@ pub(crate) fn write_draft(
             )?;
             // A save that changes nothing (a window opened and closed)
             // leaves the draft what came out of the Outbox: how it was
-            // to be signed, and the signature it had after its original,
-            // stay with it. Any change makes it a draft
+            // to be signed, the signature it had after its original and the
+            // smaller copies of its pictures stay with it. Any change makes it a draft
             // like another, sent as the account says then.
             let unchanged = same_as_stored(tx, id, content, hashes)?;
+            if !unchanged {
+                replaced.extend(drop_sent_copies(tx, id)?);
+            }
             let changed = tx.execute(
                 "UPDATE draft SET account_id = ?1, to_list = ?2, cc_list = ?3, bcc_list = ?4, subject = ?5,
                                       markdown = ?6, in_reply_to = ?7, updated_at = ?8, dirty = 1,
@@ -923,10 +952,15 @@ pub(crate) fn set_forward_target(tx: &Transaction<'_>, draft: DraftId, account: 
 
 /// Delete a draft's rows in a transaction, remembering its server copy.
 ///
-/// Inputs: the transaction and the draft id. Returns whether it existed and
+/// Inputs: the transaction and the draft id, also of one without an account
+/// ([`Store::left_drafts`]), which no server has. Returns whether it existed and
 /// the blob hashes of its attachments (to remove after the commit when unused).
 pub(crate) fn delete_draft_rows(tx: &Transaction<'_>, id: DraftId) -> Result<(bool, Vec<ContentHash>)> {
-    let hashes = attachment_hashes(tx, id)?;
+    if let Some(hashes) = take_left_draft(tx, id)? {
+        return Ok((true, hashes));
+    }
+    let mut hashes = attachment_hashes(tx, id)?;
+    hashes.extend(drop_sent_copies(tx, id)?);
     // The server may hold a copy: remember to remove it.
     tx.execute(
         "INSERT OR IGNORE INTO draft_tombstone (account_id, message_id, copies_unrecorded)
@@ -951,7 +985,7 @@ pub(crate) fn attachment_hashes(tx: &Transaction<'_>, id: DraftId) -> Result<Vec
 /// Split a stored address list into its lines.
 ///
 /// Input: the stored text. Returns the non-empty lines.
-fn lines(text: &str) -> Vec<String> {
+pub(crate) fn lines(text: &str) -> Vec<String> {
     text.lines().filter(|line| !line.is_empty()).map(String::from).collect()
 }
 

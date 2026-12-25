@@ -1,7 +1,8 @@
 //! Integration tests for the outbox.
 
 use rimu_store::{
-    AccountId, DraftAttachment, DraftContent, NewOutgoing, OutboxState, Store, StoreError, MAY_HAVE_BEEN_DELIVERED,
+    AccountId, DraftAttachment, DraftContent, NewOutgoing, OutboxState, Store, StoreError, TakenDraft,
+    MAY_HAVE_BEEN_DELIVERED,
 };
 
 /// A store with one account.
@@ -14,7 +15,7 @@ fn fixture() -> (tempfile::TempDir, Store, AccountId) {
 
 /// An outgoing message from the test account.
 fn mail<'a>(account: AccountId, raw: &'a [u8], rcpt_to: &'a [String], subject: &'a str) -> NewOutgoing<'a> {
-    NewOutgoing { account, raw, mail_from: "me@example.com", rcpt_to, subject, thread_anchor: None, preview: "", sign: None, footer: None, marks: None }
+    NewOutgoing { account, raw, mail_from: "me@example.com", rcpt_to, subject, thread_anchor: None, preview: "", sign: None, footer: None, marks: None, files: &[] }
 }
 
 /// Recipients as owned strings.
@@ -194,6 +195,12 @@ fn a_message_in_doubt_stays_so_until_the_server_accepts_it() {
     assert_eq!((item().in_doubt, item().delivery_doubt()), (false, None));
 }
 
+/// The draft a message becomes. Inputs: its content and the signature the
+/// message had after its original.
+fn taken<'a>(content: &'a DraftContent, footer: Option<&'a str>) -> TakenDraft<'a> {
+    TakenDraft { content, answers: None, signed: None, footer, sent_copies: &[] }
+}
+
 /// A draft with one attachment.
 fn draft_content(account: AccountId) -> DraftContent {
     DraftContent {
@@ -245,15 +252,15 @@ fn a_waiting_message_becomes_a_draft_in_one_step_but_not_while_it_is_sent() {
     let (_dir, store, account) = fixture();
     let id = store.enqueue_outgoing(&mail(account, b"raw", &to(&["a@x.io"]), "Hi"), 0, 0).unwrap();
     assert!(store.claim_outgoing(id).unwrap());
-    assert_eq!(store.take_outgoing_as_draft(id, &draft_content(account), None, None, None, 1).unwrap(), None);
+    assert_eq!(store.take_outgoing_as_draft(id, &taken(&draft_content(account), None), 1).unwrap(), None);
     assert!(store.drafts().unwrap().is_empty(), "no draft is left behind");
     assert_eq!(store.outgoing(id).unwrap().unwrap().state, OutboxState::Sending);
 
     let waiting = store.enqueue_outgoing(&mail(account, b"raw2", &to(&["a@x.io"]), "Hi"), 0, 0).unwrap();
-    let draft = store.take_outgoing_as_draft(waiting, &draft_content(account), None, None, None, 1).unwrap().expect("taken");
+    let draft = store.take_outgoing_as_draft(waiting, &taken(&draft_content(account), None), 1).unwrap().expect("taken");
     assert_eq!(store.draft(draft).unwrap().attachments[0].data, b"attached bytes");
     assert_eq!(store.outgoing(waiting).unwrap(), None);
-    assert_eq!(store.take_outgoing_as_draft(waiting, &draft_content(account), None, None, None, 1).unwrap(), None);
+    assert_eq!(store.take_outgoing_as_draft(waiting, &taken(&draft_content(account), None), 1).unwrap(), None);
     assert_eq!(store.drafts().unwrap().len(), 1);
 }
 
@@ -404,7 +411,7 @@ fn a_scheduled_message_can_be_sent_now_edited_or_cancelled() {
     assert!(!store.send_outgoing_now(now).unwrap(), "being sent");
 
     let edited = schedule(b"two");
-    assert!(store.take_outgoing_as_draft(edited, &draft_content(account), None, None, None, 200).unwrap().is_some());
+    assert!(store.take_outgoing_as_draft(edited, &taken(&draft_content(account), None), 200).unwrap().is_some());
     assert!(store.outgoing(edited).unwrap().is_none());
 
     let cancelled = schedule(b"three");
@@ -485,7 +492,7 @@ fn the_signature_a_message_was_built_with_is_kept_with_it() {
         let message = NewOutgoing { footer, ..mail(account, b"queued", &rcpt, "Hi") };
         let id = store.enqueue_outgoing(&message, 0, 600).unwrap();
         assert_eq!(store.outgoing_footer(id).unwrap().as_deref(), footer);
-        let draft = store.take_outgoing_as_draft(id, &draft_content(account), None, None, footer, 1).unwrap().unwrap();
+        let draft = store.take_outgoing_as_draft(id, &taken(&draft_content(account), footer), 1).unwrap().unwrap();
         let version = store.draft_version(draft).unwrap().expect("the draft");
         assert_eq!(version.cancelled_footer.as_deref(), footer);
         assert_eq!(version.cancelled_sign, Some(None), "queued unsigned");

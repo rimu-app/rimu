@@ -233,12 +233,32 @@ public final class RimuMailService: MailService {
         try core.setSignatureOptions(accountId: accountId, options: options)
     }
 
-    /// Forwards to `Rimu.removeAccount(accountId:)`.
+    /// Forwards to `Rimu.removeAccount(accountId:keptDrafts:deletedDrafts:)`.
     ///
-    /// - Parameter accountId: The account.
-    /// - Returns: Messages deleted, and what was in the outbox and not sent.
-    public func removeAccount(accountId: Int64) throws -> RemovedAccount {
-        try core.removeAccount(accountId: accountId)
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - keptDrafts: The saved drafts that stay.
+    ///   - deletedDrafts: Those the user chose to delete.
+    /// - Returns: Messages deleted, the saved drafts that stay, and what was in the outbox and not sent.
+    public func removeAccount(accountId: Int64, keptDrafts: [Int64], deletedDrafts: [Int64]) throws -> RemovedAccount {
+        try core.removeAccount(accountId: accountId, keptDrafts: keptDrafts, deletedDrafts: deletedDrafts)
+    }
+
+    /// Forwards to `Rimu.leftDrafts`.
+    ///
+    /// - Returns: The drafts without an account.
+    public func leftDrafts() throws -> [LeftDraft] {
+        try core.leftDrafts()
+    }
+
+    /// Forwards to `Rimu.keepLeftDraft`.
+    ///
+    /// - Parameters:
+    ///   - draftId: Its id, or `nil` for a new one.
+    ///   - draft: The draft.
+    /// - Returns: Its id.
+    public func keepLeftDraft(draftId: Int64?, draft: DraftInfo) throws -> Int64 {
+        try core.keepLeftDraft(draftId: draftId, draft: draft)
     }
 
     /// Forwards to `Rimu.mailboxes(accountId:)`.

@@ -27,7 +27,7 @@ use crate::db::Store;
 use crate::error::Result;
 use crate::snooze::end_snooze_of_message;
 use crate::types::{AccountId, MailboxId, MailboxRole, ThreadId};
-use crate::withheld::{shown_has_attachments, shown_subject, withheld};
+use crate::withheld::{shown_has_attachments, shown_subject, unknown_to_rules, withheld};
 
 /// `rules_state` of a message the rules will not run on by themselves.
 const SETTLED: i64 = 0;
@@ -64,13 +64,15 @@ pub struct InboxMessage {
     pub from_name: Option<String>,
     /// Sender address.
     pub from_email: Option<String>,
-    /// Subject; empty when it is withheld.
+    /// Subject; empty when it is unknown.
     pub subject: String,
-    /// Whether the message has attachments; false when that is withheld.
+    /// Whether the message has attachments; false when that is unknown.
     pub has_attachments: bool,
-    /// Whether the subject and the attachments are withheld: they may be from
-    /// inside an encrypted message ([`Store::withheld_messages`]).
-    pub withheld: bool,
+    /// Whether the subject and the attachments are unknown, so that no rule may go
+    /// by them: they may be from inside an encrypted message and are withheld
+    /// ([`Store::withheld_messages`]), or stand in for a header that could not
+    /// be read ([`crate::TextSource::StandIn`]). The sender is always known.
+    pub is_unknown: bool,
 }
 
 /// Record where a just stored copy leaves its message with the rules.
@@ -170,14 +172,14 @@ impl Store {
         self.read(|conn| {
             let sql = format!(
                 "SELECT m.id, m.thread_id, min(mm.mailbox_id), m.from_name, m.from_email, {subject}, {has_attachments},
-                        {withheld}
+                        {unknown}
                  FROM {from}
                  WHERE b.account_id = ?1 AND b.role = 'inbox' AND mm.uid > 0 {extra}
                  GROUP BY m.id
                  ORDER BY m.id",
                 subject = shown_subject!("m"),
                 has_attachments = shown_has_attachments!("m"),
-                withheld = withheld!("m"),
+                unknown = unknown_to_rules!("m"),
             );
             let mut stmt = conn.prepare_cached(&sql)?;
             let rows = stmt
@@ -190,7 +192,7 @@ impl Store {
                         from_email: row.get(4)?,
                         subject: row.get(5)?,
                         has_attachments: row.get(6)?,
-                        withheld: row.get(7)?,
+                        is_unknown: row.get(7)?,
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;

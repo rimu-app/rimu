@@ -8,6 +8,7 @@ mod accounts;
 mod actions;
 mod addresses;
 mod arrival_dates;
+mod attached_files;
 mod backup;
 mod batches;
 mod blobs;
@@ -33,6 +34,7 @@ mod invite_answers;
 mod invite_versions;
 mod kept_files;
 mod labels;
+mod left_drafts;
 mod made_copies;
 mod mailbox_admin;
 mod mailbox_name;
@@ -68,9 +70,10 @@ mod unsubscribe_requests;
 mod waiting;
 mod withheld;
 
+pub use accounts::{RemovedRows, UnsentDraft};
 pub use actions::{Action, ActionId, ActionKind, ActionTarget, Claim, LabelCopy, Refused, ToSend, UndoneActions};
-pub use made_copies::KnownUids;
 pub use addresses::AddressSuggestion;
+pub use attached_files::{AttachedFile, SentCopy};
 pub use backup::{
     automatic_backups, backup_summary, recover, AccountToSignIn, AutomaticBackup, Backup, BackupError, BackupFile,
     BackupKind, BackupSummary, Counts, DraftData, LocalData, LostFile, LostFiles, LostParts, OmissionReason,
@@ -94,12 +97,16 @@ pub use imap_security::ImapSecurity;
 pub use invite_answers::{InviteAnswer, InviteKey, StoredInviteAnswer};
 pub use invite_versions::InviteVersion;
 pub use labels::label_spelling;
+pub use left_drafts::{GoingDrafts, LeftDraft, NO_ACCOUNT};
+pub use made_copies::KnownUids;
 pub use mailbox_admin::{
     delimiter_for, is_below, subtree_of, AppliedListing, ListedMailbox, MailboxAdminEpoch, MailboxAdminGuard,
     MailboxDeleteSummary, MailboxRenamed, FALLBACK_DELIMITER,
 };
 pub use mailbox_name::{decode_mailbox_name, encode_mailbox_name};
-pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState, RemovedOutgoing, MAY_HAVE_BEEN_DELIVERED};
+pub use outbox::{
+    NewOutgoing, OutboxId, OutboxItem, OutboxState, RemovedOutgoing, TakenDraft, MAY_HAVE_BEEN_DELIVERED,
+};
 pub use outgoing_signing::OutgoingSigning;
 pub use private_dir::{create_private_dir, restrict_to_owner};
 pub use reading_order::ReadingStart;

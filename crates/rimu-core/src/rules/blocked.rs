@@ -89,7 +89,7 @@ mod tests {
             from_email: email.map(str::to_string),
             subject: String::new(),
             has_attachments: false,
-            withheld: false,
+            is_unknown: false,
         }
     }
 

@@ -40,6 +40,9 @@ pub(super) fn clean(data: &mut LocalData) -> Result<usize, BackupError> {
     for account in &mut data.accounts {
         clean_account(account);
     }
+    for draft in &mut data.left_drafts {
+        clean_draft(draft);
+    }
     data.templates.retain_mut(|template| {
         clean_line(&mut template.name);
         clean_line(&mut template.subject);
@@ -78,11 +81,10 @@ fn items(data: &LocalData) -> usize {
             + account.rules.len()
             + account.snoozes.len()
             + account.invite_answers.len()
-            + account.drafts.len()
             + account.outbox.len()
-            + account.drafts.iter().map(|draft| draft.attachments.len()).sum::<usize>()
     });
     of_accounts.sum::<usize>()
+        + data.all_drafts().map(|draft| 1 + draft.attachments.len()).sum::<usize>()
         + data.templates.iter().map(|template| 1 + template.files.len()).sum::<usize>()
         + data.saved_searches.len()
         + data.blocked_senders.len()
@@ -105,6 +107,7 @@ fn check_sizes(data: &LocalData) -> Result<(), BackupError> {
         check(account.drafts.len());
         check(account.outbox.len());
     }
+    check(data.left_drafts.len());
     check(data.templates.len());
     check(data.saved_searches.len());
     check(data.blocked_senders.len());
@@ -168,6 +171,12 @@ fn clean_account(account: &mut AccountData) {
         for way in [&mut message.sign, &mut message.signed_as] {
             *way = way.take().filter(|way| OutgoingSigning::parse(way).is_ok());
         }
+        message.files.retain_mut(|file| {
+            clean_file(&mut file.filename, &mut file.mime);
+            file.place >= 0
+                && file.inline_cid.as_deref().is_none_or(is_message_id)
+                && file.file.as_deref().is_none_or(is_hash)
+        });
         is_hash(&message.file) && is_address(&message.mail_from) && !message.rcpt_to.is_empty()
     });
 }

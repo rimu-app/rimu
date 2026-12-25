@@ -102,9 +102,11 @@ extension AppModel {
     ///   - editor: The editor.
     ///   - failures: What `failuresBeforeQuit` holds; an editor not in it was opened later.
     /// - Returns: `true` when it holds something unsaved, or something could
-    ///   not be added to it since the app was asked to quit.
+    ///   not be added to it since the app was asked to quit. A draft without
+    ///   an account that the core keeps is not lost by quitting: the next
+    ///   start opens it again.
     private func isUnfinished(_ editor: ComposeModel, failures: [UUID: Int]) -> Bool {
-        editor.holdsUnsaved || editor.hasFailedAddition(since: failures[editor.id] ?? 0)
+        (editor.holdsUnsaved && !editor.isKeptWithoutAccount) || editor.hasFailedAddition(since: failures[editor.id] ?? 0)
     }
 
     /// The editors a quit looks at.

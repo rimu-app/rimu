@@ -60,6 +60,7 @@ impl Fixture {
             sign: None,
             footer: None,
             marks: None,
+            files: &[],
         };
         self.store.enqueue_outgoing(&outgoing, now, 5).unwrap()
     }

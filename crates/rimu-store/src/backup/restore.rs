@@ -277,6 +277,9 @@ impl Restore<'_> {
         for account in accounts {
             self.account(account)?;
         }
+        for draft in &data.left_drafts {
+            self.left_draft(draft)?;
+        }
         match self.origin {
             Origin::Own => {
                 self.own_pgp_keys(&data.pgp_keys)?;
@@ -408,9 +411,15 @@ impl Restore<'_> {
     /// Note a file that is neither in the backup nor, for Rimu's own, on
     /// this Mac. Inputs: its hash (hex) and what was lost with it.
     fn lose(&mut self, file: &str, lost: LostFile) {
+        self.miss(file);
+        self.report.lost.add(lost);
+    }
+
+    /// Note a file as [`Restore::lose`] does, without which nothing is
+    /// lost that has to be told. Input: its hash (hex).
+    fn miss(&mut self, file: &str) {
         self.missing.insert(file.to_string());
         self.report.missing_files = self.missing.len();
-        self.report.lost.add(lost);
     }
 }
 

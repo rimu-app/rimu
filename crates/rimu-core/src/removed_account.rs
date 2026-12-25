@@ -2,9 +2,14 @@
 //!
 //! The outbox goes with its account, so whoever removes one is told what was
 //! in it: a message that surely was not sent comes back as the draft it was
-//! made from, and one that is not coming back, with the reason.
+//! made from, and one that is not coming back, with the reason. Those drafts,
+//! and the saved ones that do not go with the account, are kept by the store
+//! without an account (`left_drafts.rs` there) until the user gives them one
+//! or throws them away.
 
-use rimu_store::{Account, AccountId, DraftContent, OutboxId, OutboxState, RemovedOutgoing};
+use rimu_store::{
+    Account, AccountId, DraftContent, DraftId, GoingDrafts, OutboxId, OutboxState, RemovedOutgoing, UnsentDraft,
+};
 
 use crate::outbox::draft_of_outgoing;
 use crate::{Core, Result};
@@ -14,9 +19,11 @@ use crate::{Core, Result};
 pub struct RemovedAccount {
     /// How many messages were deleted locally.
     pub messages: usize,
+    /// The saved drafts that did not go with it, now without an account.
+    pub drafts: Vec<DraftId>,
     /// The messages that were not handed to the server, oldest first, as the
-    /// drafts they become again. Nothing is stored: they are the caller's.
-    pub unsent: Vec<(OutboxId, DraftContent)>,
+    /// drafts without an account they are now.
+    pub unsent: Vec<UnsentDraft>,
     /// The other messages not known to be sent, oldest first.
     pub undelivered: Vec<UndeliveredMessage>,
 }
@@ -37,30 +44,49 @@ impl Core {
     /// Remove an account and all mail that belongs only to it, and say what
     /// its outbox held.
     ///
-    /// Input: the account. Deletes as [`Core::remove_account`], and fails as
-    /// it does. The outbox is read in the transaction that deletes it, so no
+    /// Input: the account. Its saved drafts go with it; otherwise as
+    /// [`Core::remove_account_keeping`].
+    pub fn remove_account_with_outgoing(&self, account: AccountId) -> Result<RemovedAccount> {
+        self.remove_account_keeping(account, None)
+    }
+
+    /// Remove an account and all mail that belongs only to it, but not the
+    /// drafts the user keeps, and say what its outbox held.
+    ///
+    /// Inputs: the account and the saved drafts that go with it
+    /// ([`rimu_store::Store::drafts_going_with`]; `None` for all). Deletes as
+    /// [`Core::remove_account`], and fails as it does. The other drafts, and
+    /// what was in the outbox and surely was not sent, are kept without an
+    /// account in the same transaction ([`rimu_store::Store::left_drafts`]). The outbox is read in the transaction that deletes it, so no
     /// message queued meanwhile is missed; one the server accepted is not
     /// named, whether its copy was filed in Sent or not. Returns what was
     /// deleted.
-    pub fn remove_account_with_outgoing(&self, account: AccountId) -> Result<RemovedAccount> {
+    pub fn remove_account_keeping(&self, account: AccountId, going: Option<&GoingDrafts>) -> Result<RemovedAccount> {
         let owner = self.store().account(account)?;
-        let (ids, outgoing) = self.store().remove_account_with_outgoing(account)?;
+        let mut undelivered = Vec::new();
+        let removed = self.store().remove_account_with_outgoing(account, going, &mut |message| {
+            match returned(message, &owner) {
+                Returned::Sent => None,
+                Returned::Unsent(draft) => Some(*draft),
+                Returned::Undelivered(error) => {
+                    let (id, subject) = (message.item.id, message.item.subject.clone());
+                    undelivered.push(UndeliveredMessage { id, subject, error });
+                    None
+                }
+            }
+        })?;
         // Its key signs and opens nothing from now on (the app keeps the
         // stored key, for the day the account is added again).
         self.forget_pgp_account(account);
         if let Err(error) = self.remove_deleted_entries() {
             tracing::warn!(%error, "the messages of a removed account are still in the search index");
         }
-        let mut removed = RemovedAccount { messages: ids.len(), unsent: Vec::new(), undelivered: Vec::new() };
-        for message in outgoing {
-            let (id, subject) = (message.item.id, message.item.subject.clone());
-            match returned(&message, &owner) {
-                Returned::Sent => {}
-                Returned::Unsent(draft) => removed.unsent.push((id, *draft)),
-                Returned::Undelivered(error) => removed.undelivered.push(UndeliveredMessage { id, subject, error }),
-            }
-        }
-        Ok(removed)
+        Ok(RemovedAccount {
+            messages: removed.messages.len(),
+            drafts: removed.drafts,
+            unsent: removed.unsent,
+            undelivered,
+        })
     }
 }
 
@@ -88,7 +114,7 @@ fn returned(message: &RemovedOutgoing, owner: &Account) -> Returned {
     let Some(raw) = &message.raw else {
         return Returned::Undelivered("Could not read the message".into());
     };
-    match draft_of_outgoing(&message.item, raw, message.footer.as_deref(), owner) {
+    match draft_of_outgoing(&message.item, raw, &message.files, message.footer.as_deref(), owner) {
         Ok(draft) => Returned::Unsent(Box::new(draft.content)),
         Err(error) => Returned::Undelivered(format!("Could not read the message: {error}")),
     }

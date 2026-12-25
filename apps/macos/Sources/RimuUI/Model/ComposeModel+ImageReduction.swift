@@ -165,7 +165,9 @@ extension ComposeModel {
     /// size" as its smaller copy (made now when it was not made yet),
     /// under the new type's name and MIME type when the type changed;
     /// every other file as it is. A copy that is not smaller, or cannot be
-    /// made, leaves the original.
+    /// made, leaves the original. A copy names the image it was made of
+    /// (`DraftFile.original`), which the core keeps until the message was
+    /// sent and gives back with the draft when it is taken back.
     ///
     /// - Returns: The files for the record that is sent.
     public func sendingFiles() async -> [DraftFile] {
@@ -177,6 +179,7 @@ extension ComposeModel {
             if attachment.reducesFileSize, offersImageReduction(attachment) {
                 switch await measuredReduction(of: attachment) {
                 case .reduced(let copy):
+                    file.original = OriginalFile(filename: file.filename, mime: file.mime, data: file.data)
                     file.filename = copy.filename(for: attachment.filename)
                     file.mime = copy.format.mime
                     file.data = copy.data

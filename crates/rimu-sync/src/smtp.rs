@@ -35,6 +35,9 @@ const EHLO_NAME: &str = "[127.0.0.1]";
 const REPLY_PATIENCE: u32 = 10;
 /// Longest wait for the reply of a server that hung up on an upload.
 const LAST_WORDS: Duration = Duration::from_secs(5);
+/// Longest wait for the reply of a server that takes no more of an upload and
+/// has not hung up: what it said by then is here already.
+const ALREADY_SAID: Duration = Duration::from_secs(1);
 
 /// A server's reply to a message.
 struct Reply {
@@ -577,11 +580,9 @@ where
 /// connection takes nothing for the client's time limit ([`Upload`]); then
 /// the server has [`REPLY_PATIENCE`] times that limit to answer. Returns the
 /// reply to the whole message, or how the attempt ended when the
-/// conversation cannot go on: `Broken` when it (or `before_end`) failed
-/// before the final dot went out, as the server cannot have the message then;
-/// `Withdrawn` when the end may not follow; `Refused` or
-/// `Deferred` when the server had said so before it hung up on the upload;
-/// and `Uncertain` when it failed after the final dot.
+/// conversation cannot go on: `Withdrawn` when the end may not follow,
+/// `Broken` when `before_end` failed, `Uncertain` when no reply came to the
+/// whole message, and what [`cut_off`] makes of an upload that failed.
 async fn hand_over<T>(
     client: &mut SmtpClient<T>,
     raw: &[u8],
@@ -603,16 +604,35 @@ where
     let whole = upload.took_final_dot();
     match written {
         Ok(()) => reply_within(client, limit * REPLY_PATIENCE).await.map_err(|e| Attempt::Uncertain(smtp_error(&e))),
-        Err(e) if whole => Err(Attempt::Uncertain(smtp_error(&e.into()))),
-        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
-            Err(Attempt::Broken(smtp_error(&mail_send::Error::Timeout)))
-        }
-        Err(e) => Err(match reply_within(client, limit.min(LAST_WORDS)).await {
-            // It says why it hung up, such as 552 for a message too large.
-            Ok(reply) if (500..600).contains(&reply.code) => Attempt::Refused(reply.text),
-            Ok(reply) if (400..500).contains(&reply.code) => Attempt::Deferred(reply.text),
-            Ok(_) | Err(_) => Attempt::Broken(smtp_error(&e.into())),
-        }),
+        Err(e) => Err(cut_off(client, e, whole).await),
+    }
+}
+
+/// How an attempt ended whose upload failed or stood still.
+///
+/// Inputs: the client, the error, and whether the end of the message was
+/// taken. A server that will not have a message often says so in the middle of
+/// it, such as 552 for one that is too large, and then hangs up or just stops
+/// reading. So its reply is asked for first, for a short time that adds little
+/// to the limit the upload ran into ([`LAST_WORDS`], [`ALREADY_SAID`]).
+/// Returns `Refused` or `Deferred` when it said so; `Sent` when it took the
+/// whole message; else `Uncertain` when it has the whole message, and
+/// `Broken` when it cannot have it.
+async fn cut_off<T>(client: &mut SmtpClient<T>, error: std::io::Error, whole: bool) -> Attempt
+where
+    T: AsyncRead + AsyncWrite + Unpin,
+{
+    let (error, patience) = match error.kind() {
+        std::io::ErrorKind::TimedOut => (mail_send::Error::Timeout, ALREADY_SAID),
+        // Any other error means that the connection is gone.
+        _ => (error.into(), LAST_WORDS),
+    };
+    match reply_within(client, client.timeout.min(patience)).await {
+        Ok(reply) if (500..600).contains(&reply.code) => Attempt::Refused(reply.text),
+        Ok(reply) if (400..500).contains(&reply.code) => Attempt::Deferred(reply.text),
+        Ok(reply) if whole && (200..300).contains(&reply.code) => Attempt::Sent,
+        Ok(_) | Err(_) if whole => Attempt::Uncertain(smtp_error(&error)),
+        Ok(_) | Err(_) => Attempt::Broken(smtp_error(&error)),
     }
 }
 
@@ -652,6 +672,91 @@ mod fake_smtp;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A connection that takes some bytes and then no more, without closing.
+    struct Stuck {
+        /// How many bytes it still takes.
+        room: usize,
+        /// What the server has said by then.
+        said: std::io::Cursor<Vec<u8>>,
+    }
+
+    impl AsyncWrite for Stuck {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            let taken = self.room.min(buf.len());
+            self.room -= taken;
+            if taken == 0 { std::task::Poll::Pending } else { std::task::Poll::Ready(Ok(taken)) }
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            // What was taken in full is still on its way when there is no room left.
+            if self.room == 0 { std::task::Poll::Pending } else { std::task::Poll::Ready(Ok(())) }
+        }
+
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    impl AsyncRead for Stuck {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            if self.said.position() == self.said.get_ref().len() as u64 {
+                return std::task::Poll::Pending;
+            }
+            std::pin::Pin::new(&mut self.said).poll_read(cx, buf)
+        }
+    }
+
+    /// Wherever an upload stands still, what the server has said by then is
+    /// its word on the message, and it is not waited for long. Without a word
+    /// the message goes again only when its end surely did not go out.
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_given_while_the_upload_stands_still_counts() {
+        const RAW: &[u8] = b"Subject: Hi\r\n\r\nHello.";
+        const LIMIT: Duration = Duration::from_secs(60);
+        let end = b"\r\n.\r\n".len();
+        // Nothing of the data taken, some, all, a part of the end, all of it.
+        for room in [0, 5, RAW.len(), RAW.len() + 1, RAW.len() + end - 1, RAW.len() + end] {
+            let whole = room == RAW.len() + end;
+            for (said, expected) in [
+                ("552 5.3.4 too big\r\n", "refused"),
+                ("452 4.2.2 full\r\n", "deferred"),
+                ("250 2.0.0 queued\r\n", if whole { "sent" } else { "broken" }),
+                ("", if whole { "uncertain" } else { "broken" }),
+                ("552 half a li", if whole { "uncertain" } else { "broken" }),
+            ] {
+                let stream = Stuck { room, said: std::io::Cursor::new(said.as_bytes().to_vec()) };
+                let mut client = SmtpClient { stream, timeout: LIMIT };
+                let started = tokio::time::Instant::now();
+                let ended = match hand_over(&mut client, RAW, || Ok(true)).await {
+                    Ok(reply) => panic!("the connection cannot be used on: {}", reply.text),
+                    Err(Attempt::Sent) => "sent",
+                    Err(Attempt::Refused(reason)) => reason.contains("5.3.4").then_some("refused").unwrap(),
+                    Err(Attempt::Deferred(reason)) => reason.contains("4.2.2").then_some("deferred").unwrap(),
+                    Err(Attempt::Broken(_)) => "broken",
+                    Err(Attempt::Uncertain(_)) => "uncertain",
+                    Err(Attempt::Withdrawn) => "withdrawn",
+                };
+                assert_eq!(ended, expected, "{room} bytes taken, {said:?}");
+                let waited = started.elapsed();
+                assert!(waited <= LIMIT + Duration::from_secs(1), "{room} bytes taken, {said:?}: {waited:?}");
+            }
+        }
+    }
 
     /// Every recipient can read the EHLO name in the Received headers, so
     /// neither it nor the message names this computer.

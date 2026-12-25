@@ -1162,17 +1162,17 @@ fn a_message_is_queued_only_from_the_sender_shown() {
         let before = queued();
         for later in [false, true] {
             let answer = if later {
-                core.send_at_as_shown(draft, None, NOW + 600, NOW, Some(expected))
+                core.send_at_as_shown(draft, None, NOW + 600, NOW, Some(expected), &[])
             } else {
-                core.send_as_shown(draft, undo, None, Some(expected))
+                core.send_as_shown(draft, undo, None, Some(expected), &[])
             };
             assert!(matches!(answer, Err(CoreError::SenderChanged)), "later: {later}, {answer:?}");
         }
         assert_eq!(queued(), before);
     };
 
-    core.send_as_shown(&draft(account, None), undo, None, Some(&signed)).unwrap();
-    core.send_at_as_shown(&draft(account, None), None, NOW + 600, NOW, Some(&signed)).unwrap();
+    core.send_as_shown(&draft(account, None), undo, None, Some(&signed), &[]).unwrap();
+    core.send_at_as_shown(&draft(account, None), None, NOW + 600, NOW, Some(&signed), &[]).unwrap();
     assert_eq!(queued(), 2);
 
     // Another default address, which has no key.
@@ -1184,9 +1184,9 @@ fn a_message_is_queued_only_from_the_sender_shown() {
     assert!(matches!(core.signs_from(account, None), Err(CoreError::SigningUnavailable(_))));
     refused(&draft(account, None), &signed);
     assert!(core.set_pgp_secret_keys(&[(account, key.secret.to_vec())], true));
-    core.send_as_shown(&draft(account, None), undo, None, Some(&shown(ALIAS, None))).unwrap();
+    core.send_as_shown(&draft(account, None), undo, None, Some(&shown(ALIAS, None)), &[]).unwrap();
     // The address chosen by hand does not follow the default.
-    core.send_as_shown(&draft(account, Some(ME)), undo, None, Some(&signed)).unwrap();
+    core.send_as_shown(&draft(account, Some(ME)), undo, None, Some(&signed), &[]).unwrap();
 
     // The alias chosen by hand is removed: the main address does not stand in for it.
     core.store().remove_sender_address(account, ALIAS).unwrap();
@@ -1195,5 +1195,5 @@ fn a_message_is_queued_only_from_the_sender_shown() {
     // Signing turned off after the mark was shown.
     core.set_sign_outgoing(account, None).unwrap();
     refused(&draft(account, None), &signed);
-    core.send_as_shown(&draft(account, None), undo, None, Some(&shown(ME, None))).unwrap();
+    core.send_as_shown(&draft(account, None), undo, None, Some(&shown(ME, None)), &[]).unwrap();
 }
