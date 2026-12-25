@@ -757,7 +757,10 @@ after 60 days. Rules do not run on this mail, as on any first download.
   search tool the code was ported from. The language is described in the
   README of `rimu-search`; `lexer.rs` turns `NOT` and groups
   (`from:(a OR b)`) into the tokens of the longer spelling where there is
-  one, so the parser and the rewriting of folder names see one form. A date such as 3/4/2023
+  one, so the parser and the rewriting of folder names see one form. The
+  macOS app reads the same grammar for its filter chips and hints
+  (`SearchQueryReader.swift`, `SearchHintWord.swift`); a change to the lexer
+  needs one there. A date such as 3/4/2023
   that could start with the day or the month starts with the month.
 - Ranking by relevance has two strict groups: keyword hits (anything the
   keyword query matches, including typo expansions, also when found by

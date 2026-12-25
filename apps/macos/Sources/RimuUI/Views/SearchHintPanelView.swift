@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The search hint panel (Figma "Search hints" in 156:17971, 156:18540 and
+/// The search hint panel (Figma "Search hints" in 662:96739, 156:18540 and
 /// 156:19008): directly under the focused search field, as wide as it;
 /// radius 10, bg/elevated, a 1 pt border/subtle, the Popover shadow, padding
 /// 6. An optional header (Section style, text/tertiary, padding 6/0/4/10),
@@ -10,6 +10,8 @@ struct SearchHintPanelView: View {
     let model: AppModel
     /// The list shown.
     let list: SearchHintList
+    /// The height of the window, which the panel stays inside.
+    @Environment(\.mainWindowHeight) private var windowHeight: CGFloat
 
     /// The panel.
     var body: some View {
@@ -24,11 +26,7 @@ struct SearchHintPanelView: View {
                     .padding(.bottom, 4)
                     .padding(.leading, 10)
             }
-            ForEach(Array(list.rows.enumerated()), id: \.element.id) { index, row in
-                SearchHintRowView(row: row, isSelected: model.searchHints.selected == index) {
-                    model.chooseSearchHint(index)
-                }
-            }
+            SearchHintRowsView(model: model, rows: list.rows, maxHeight: rowsLimit)
             footer
         }
         .padding(6)
@@ -40,6 +38,14 @@ struct SearchHintPanelView: View {
         .popoverShadow()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Search hints")
+    }
+
+    /// The height the window leaves for the rows: without the toolbar down to
+    /// the panel (48), the panel's padding, header (24) and footer (31), and
+    /// 10 under it.
+    private var rowsLimit: CGFloat {
+        let header: CGFloat = list.header == nil ? 0 : Metrics.scaled(14) + 10
+        return max(Metrics.scaled(32), windowHeight - Metrics.scaled(48) - 12 - header - Metrics.scaled(18.5) - 12 - 10)
     }
 
     /// The keyboard hints for the list's mode.

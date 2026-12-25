@@ -1865,22 +1865,33 @@ the list and opens the first result; the query and results stay, and `j`/`k`
 or the arrow keys move through them.
 
 While the field has the keyboard, a hint panel opens under it (as wide as
-the field, after the Figma "Search, operator hints", "completing a person"
-and "date values" frames). Empty, or after `/`, it lists the operators
-("FILTERS": `from:`, `to:` (To or Cc), `subject:`, `has:attachment`,
-`filename:`, `after:`/`before:`, `in:`, `account:`, `is:unread`/`is:starred`,
-`"exact phrase"`, `-word`, `a OR b`); Enter or a click inserts the operator
-part (`from:`, `has:attachment` whole, the quotes with the caret between
+the field, after the Figma "Search, operator hints with the new filters",
+"completing a person" and "date values" frames). Empty, or after `/`, it
+lists the operators ("FILTERS": `from:`, `to:` (To or Cc), `bcc:`,
+`subject:`, `has:attachment`, `filename:`, `after:`/`before:`,
+`older_than:`/`newer_than:` (by age), `larger:`/`smaller:` (by size), `in:`,
+`account:`, `is:unread`/`is:starred`, `is:answered`/`is:forwarded`,
+`is:snoozed`, `"exact phrase"`, `-word`, `a OR b`, `(a OR b) -c`); Enter or
+a click inserts the operator part (`from:`, `has:attachment` and
+`is:snoozed` whole, the quotes or the parentheses with the caret between
 them, `-`, ` OR `) and keeps the keyboard in the field. Typing the start of
 an operator narrows the list; anything else closes it. After an operator
-the panel lists values: people from mail history for `from:`, `to:` and
-`cc:` ("PEOPLE", ranked as recipient autocomplete, 80 ms after typing; the
+the panel lists values: people from mail history for `from:`, `to:`, `cc:`
+and `bcc:` ("PEOPLE", ranked as recipient autocomplete, 80 ms after typing; the
 address is inserted), `today`, `yesterday`, `7d`, `30d` and the current
-month, day and year for `after:`/`before:`, the folders and labels of all
-accounts (those of an `account:` already typed) plus `all` for `in:`, the
-account addresses for `account:` (the core matches an address fragment),
-`unread`/`read`/`starred` for `is:` and `attachment` for `has:`. Enter, Tab or a
-click completes the highlighted value (quoted when it has a space) and adds a space.
+month, day and year for `after:`/`before:`, a few ages and sizes for
+`older_than:`/`newer_than:` and `larger:`/`smaller:`, the folders and labels
+of all accounts (those of an `account:` already typed and not excluded) for
+`label:`, and the same plus `all` for `in:`, the account addresses for
+`account:` (the core matches an address fragment), the states for `is:` and
+`attachment` for `has:`; an alias (`since:`, `folder:`, `size:`) has the
+values of its operator. Enter, Tab or a click completes the highlighted value
+(quoted when it has a space or a parenthesis) and adds a space.
+In a group the panel works as outside it: it opens after `(` with every
+operator, the parentheses at the edges of a word stay when it is completed,
+and the caret stays inside. Behind a text operator (`from:(anna OR …`) every
+word is a value of that operator (`SearchHintWord`). In a window too low for
+the whole list its rows scroll (`SearchHintRowsView`).
 Up/Down move in the panel; Esc closes it (typing opens it again) and a
 second Esc clears the search as before; with the panel closed Arrow Down
 goes to the results. With no panel open, Enter runs the search at once with the text as typed
@@ -1916,19 +1927,26 @@ opens the menu in a snapshot run.
 The filter bar's chips (Figma "Filter chip", states board "Search · chips,
 groups and footer states") are always derived from the field's text
 (`FilterChips`, pure): on the left one accent chip per operator in order of
-appearance (`from`, `to`, `cc`, `subject`, `body`, `attachment`,
-`filename`, `has:attachment`, `in`, `account`, `after`, `before`, `is`;
-aliases such as `f:`, `folder:` or `since:` show the canonical name; words,
-phrases, exclusions with `-` or `NOT`, groups in parentheses, invalid
-values and anything joined by `OR` get none), then one "typed → used" chip per word the core corrected. The x
+appearance (`from`, `to`, `cc`, `bcc`, `subject`, `body`, `attachment`,
+`filename`, `has:attachment`, `in`, `label`, `account`, `after`, `before`,
+`newer_than`, `older_than`, `larger`, `smaller`, `is`;
+aliases such as `f:`, `folder:`, `since:`, `newer:` or `size:` show the
+canonical name). A chip stands for a filter that holds on its own, so taking
+it out changes nothing else: words, phrases, exclusions with `-` or `NOT`,
+everything in parentheses, values the core does not accept (they are searched
+as text) and anything joined by `OR` get none and stay as typed.
+`SearchQueryReader` reads the text for this as the core's lexer does
+(`crates/rimu-search/src/lexer.rs`; change both together), also with
+parentheses and quotes that do not match. After the operators comes one
+"typed → used" chip per word the core corrected. The x
 removes the operator from the text (a correction's x puts the word back
 quoted, so it is searched as typed); the search runs again as when typing.
 Clicking a chip selects its value in the field and opens its value list
-(people, dates, folders, accounts, flags), or for `has:attachment` and the
+(people, dates, ages, sizes, folders, accounts, flags), or for `has:attachment` and the
 free-text operators selects the token; a correction's body puts the
 corrected word in. After a 1×16 divider come grey chips "has: attachment",
 "in: any folder", "account: all" (two or more accounts) and "after: any
-time", each hidden once its operator is typed: `has` adds `has:attachment`,
+time" (no operator for dates or ages typed), each hidden once its operator is typed: `has` adds `has:attachment`,
 the others add the bare operator and open its list. The bar stays one
 line: grey chips drop from the end first, then the query chips scroll,
 clipped 10 before Sort (`FilterBarLayout`). Chips are mouse-only.

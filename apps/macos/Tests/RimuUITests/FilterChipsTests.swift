@@ -106,6 +106,9 @@ final class FilterChipsTests: XCTestCase {
         XCTAssertEqual(labels(chips("invoice").suggestions), ["has:attachment", "in:any folder", "account:all", "after:any time"])
         XCTAssertEqual(labels(chips("invoice", accounts: 1).suggestions), ["has:attachment", "in:any folder", "after:any time"])
         XCTAssertEqual(labels(chips("-has:attachment folder:x since:7d").suggestions), ["account:all"])
+        for query in ["before:7d", "newer:7d", "older:2026", "newer_than:2d", "older_than:3m", "(after:7d OR x)", "(older_than:"] {
+            XCTAssertEqual(labels(chips(query).suggestions), ["has:attachment", "in:any folder", "account:all"], query)
+        }
         XCTAssertEqual(labels(chips("in: account:").suggestions), ["has:attachment", "after:any time"], "a bare operator hides its chip")
         XCTAssertEqual(labels(chips("on:2026 has:att in:a account:b", accounts: 3).suggestions), [])
     }
@@ -157,6 +160,12 @@ final class FilterChipsTests: XCTestCase {
         XCTAssertEqual(FilterChipEdits.replacing(10..<16, with: "invoice", in: "from:anna invoce"), SearchEdit(text: "from:anna invoice", caret: 17))
     }
 
+    /// A token with no space after it leaves the one before it, so its neighbours stay two words.
+    func testRemovingATokenThatTouchesTheNext() {
+        XCTAssertEqual(
+            FilterChipEdits.removing(8..<19, from: #"invoice from:"anna"budget"#), SearchEdit(text: "invoice budget", caret: 8))
+    }
+
     /// Clicking a chip selects the value for operators with a value list, the token otherwise.
     func testClickSelection() throws {
         let set: FilterChipSet = chips("from:anna subject:plan has:attachment after:7d")
@@ -170,7 +179,9 @@ final class FilterChipsTests: XCTestCase {
             _ = op.opensValueList
             XCTAssertFalse(op.name.isEmpty)
         }
-        XCTAssertEqual(FilterOperator.allCases.filter(\.opensValueList), [.from, .to, .cc, .inFolder, .account, .after, .before, .isFlag])
+        XCTAssertEqual(FilterOperator.allCases.filter(\.opensValueList), [
+            .from, .to, .cc, .bcc, .inFolder, .label, .account, .after, .before, .newerThan, .olderThan, .larger, .smaller, .isFlag,
+        ])
     }
 
     // MARK: Overflow

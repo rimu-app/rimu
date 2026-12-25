@@ -51,7 +51,8 @@ extension AppModel {
             case .has:
                 let edit: SearchEdit = FilterChipEdits.appending("has:attachment", to: searchText)
                 updateSearch(edit.text, caret: edit.caret)
-            case .inFolder, .account, .after, .from, .to, .cc, .subject, .body, .attachment, .filename, .before, .isFlag:
+            case .inFolder, .label, .account, .after, .from, .to, .cc, .bcc, .subject, .body, .attachment, .filename, .before,
+                .newerThan, .olderThan, .larger, .smaller, .isFlag:
                 let edit: SearchEdit = FilterChipEdits.appending(op.name + ":", to: searchText)
                 updateSearch(edit.text, caret: edit.caret)
                 requestSearchSelection(edit.caret..<edit.caret)
