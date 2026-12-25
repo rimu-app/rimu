@@ -122,8 +122,8 @@ public final class ComposeModel: Identifiable {
         }
     }
     /// Counts the changes of `draft`: one that was changed and changed
-    /// back is not the same (`sendingRecord`).
-    @ObservationIgnored private var draftRevision: Int = 0
+    /// back is not the same (`sendingRecord`, `quitVersion`).
+    @ObservationIgnored private(set) var draftRevision: Int = 0
     /// Whether `draft` is being put back after an edit that was not taken.
     @ObservationIgnored private var isRevertingDraft: Bool = false
     /// Whether the message was handed to the core to be queued and its
@@ -207,8 +207,13 @@ public final class ComposeModel: Identifiable {
     /// How many files, images and templates are being read for the draft
     /// (`adding`).
     @ObservationIgnored var additionsUnderWay: Int = 0
+    /// Counts how often something was begun to be added.
+    @ObservationIgnored var additionsBegun: Int = 0
     /// Counts the files, images and templates' files that could not be added.
     @ObservationIgnored var failedAdditions: Int = 0
+    /// What that count was when the editor left the screen for good, until
+    /// its window opens again; `nil` while it is shown.
+    @ObservationIgnored var failuresWhenLeft: Int?
     /// Why the last of them could not.
     @ObservationIgnored var lastFailedAddition: String?
     /// Called with the reason when one could not be added.

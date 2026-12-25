@@ -45,11 +45,27 @@ enum QuitPreparation: Equatable, Sendable {
     }
 }
 
+/// What an editor held when the user chose to quit without it (`ComposeModel.quitVersion`).
+/// Any later edit, file, failure or Send makes another version, which that choice is not about.
+struct QuitVersion: Equatable, Sendable {
+    /// The count of the draft's changes.
+    let revision: Int
+    /// How many files, images and templates were begun to be added.
+    let additions: Int
+    /// How many of them could not be added.
+    let failedAdditions: Int
+    /// Whether it was being written, sent or was sent.
+    let phase: ComposePhase
+}
+
 /// What the app does around a quit, step by step (`QuitCoordinator` decides
 /// which of them happen).
 struct QuitWork {
-    /// Save the open drafts, within a time limit, but for these editors'.
-    let save: @MainActor (_ givenUp: Set<UUID>) async -> QuitPreparation
+    /// Save the open drafts, within a time limit, but for editors that still
+    /// hold just what the user quits without.
+    let save: @MainActor (_ givenUp: [UUID: QuitVersion]) async -> QuitPreparation
+    /// What an editor holds now; `nil` when it is gone.
+    let version: @MainActor (UUID) -> QuitVersion?
     /// Ask about an editor whose draft is not saved.
     let ask: @MainActor (UUID) async -> QuitAnswer
     /// Bring the open question to the front: a quit was asked for again.
@@ -62,8 +78,8 @@ struct QuitWork {
     let stop: @MainActor () async -> Void
     /// Whether something was written since the last save. Asked right before
     /// the app ends, with nothing in between that could change the answer.
-    /// The editors the user quits without do not count.
-    let hasUnsaved: @MainActor (Set<UUID>) -> Bool
+    /// An editor that still holds just what the user quits without does not count.
+    let hasUnsaved: @MainActor (_ givenUp: [UUID: QuitVersion]) -> Bool
     /// The app stays after all: start again what `stop` stopped, without waiting for it.
     let resume: @MainActor () -> Void
     /// The app stays because of these editors: show them.

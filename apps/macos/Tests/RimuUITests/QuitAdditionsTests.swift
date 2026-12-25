@@ -78,6 +78,95 @@ final class QuitAdditionsTests: XCTestCase {
         }
     }
 
+    /// Close an editor and do something while its closing save runs.
+    ///
+    /// - Parameters:
+    ///   - editor: The editor.
+    ///   - isWindow: Whether it is a compose window, else a quick reply whose reader moves on.
+    ///   - model: The app.
+    ///   - service: The fake.
+    ///   - work: What to do.
+    private func close(
+        _ editor: ComposeModel, isWindow: Bool, in model: AppModel, _ service: FakeMailService,
+        during work: @escaping @MainActor () async -> Void
+    ) async throws {
+        service.saveDelay = 0.25
+        let working: Task<Void, Never> = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(75))
+            XCTAssertNil(editor.savedDraftID, "the save still runs")
+            await work()
+        }
+        if isWindow {
+            await model.compose.closeWindow(editor)
+        } else {
+            model.reader.clear()
+            await editor.closeFinished()
+        }
+        await working.value
+        service.saveDelay = 0
+    }
+
+    /// An editor with some text and a file on its way, in a window or in a quick reply's box.
+    ///
+    /// - Parameter isWindow: Whether it is a window.
+    /// - Returns: The fake, the model and the editor.
+    private func makeAdding(isWindow: Bool) async throws -> (FakeMailService, AppModel, ComposeModel) {
+        let (service, model, window) = try await makeEditor(subject: isWindow ? "With a file" : nil)
+        _ = model.compose.takePendingOpen()
+        guard !isWindow else {
+            window.beginAddition()
+            return (service, model, window)
+        }
+        await model.perform(.reply)
+        let editor: ComposeModel = try XCTUnwrap(model.reader.quickReply).compose
+        editor.setMarkdown("With a file")
+        editor.beginAddition()
+        return (service, model, editor)
+    }
+
+    /// A file that is there while the closing save runs, too late for it: it
+    /// is saved too, whether the app is asked to quit at once or not at all.
+    func testAFileAddedDuringTheClosingSave() async throws {
+        for (isWindow, quits) in [(true, true), (true, false), (false, true), (false, false)] {
+            let name: String = "window: \(isWindow), quits: \(quits)"
+            let (service, model, editor) = try await makeAdding(isWindow: isWindow)
+            try await close(editor, isWindow: isWindow, in: model, service) {
+                editor.attach([self.file])
+                editor.endAddition()
+            }
+            if quits {
+                let prepared: QuitPreparation = await model.prepareForQuit(timeout: .seconds(3))
+                XCTAssertEqual(prepared, .saved, name)
+                XCTAssertEqual(savedFiles(editor, service), ["notes.txt"], name)
+            }
+            try await QuickReplyFixtures.waitUntil { self.savedFiles(editor, service) == ["notes.txt"] }
+            try await QuickReplyFixtures.waitUntil { model.compose.model(for: editor.id) == nil }
+            XCTAssertEqual(model.compose.pendingOpen, [], name)
+        }
+    }
+
+    /// A file that cannot be read while the closing save runs: the window
+    /// opens again, and a quit asked for before that asks about the draft.
+    func testAFailureDuringTheClosingSave() async throws {
+        for isWindow in [true, false] {
+            let (service, model, editor) = try await makeAdding(isWindow: isWindow)
+            try await close(editor, isWindow: isWindow, in: model, service) {
+                editor.additionFailed("Could not read the file")
+                editor.endAddition()
+            }
+            let prepared: QuitPreparation = await model.prepareForQuit(timeout: .seconds(3))
+            XCTAssertEqual(prepared, .failed([editor.id]), "window: \(isWindow)")
+            try await QuickReplyFixtures.waitUntil { model.compose.pendingOpen == [editor.id] }
+            XCTAssertEqual(editor.unsavedReason, "Could not read the file.")
+
+            // The user saw it.
+            model.showUnsaved([editor.id])
+            _ = model.compose.takePendingOpen()
+            let next: QuitPreparation = await model.prepareForQuit(timeout: .seconds(3))
+            XCTAssertEqual(next, .saved, "window: \(isWindow)")
+        }
+    }
+
     /// The same when the file is not there in time: the window opens again
     /// and the next quit saves the file.
     func testAClosedWindowWhoseFileTakesTooLong() async throws {
@@ -232,6 +321,9 @@ final class QuitAdditionsTests: XCTestCase {
         let failed: QuitPreparation = await model.prepareForQuit(timeout: .seconds(3))
         XCTAssertEqual(failed, .failed([editor.id]))
         XCTAssertEqual(savedFiles(editor, service), ["notes.txt"])
+        let again: QuitPreparation = await model.prepareForQuit(timeout: .seconds(3))
+        XCTAssertEqual(again, .failed([editor.id]), "the same quit does not forget it")
+        model.showUnsaved([editor.id])
         let prepared: QuitPreparation = await model.prepareForQuit(timeout: .seconds(3))
         XCTAssertEqual(prepared, .saved)
     }

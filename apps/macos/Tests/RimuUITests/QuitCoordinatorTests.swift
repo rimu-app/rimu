@@ -15,6 +15,8 @@ final class QuitCoordinatorTests: XCTestCase {
     private var steps: [String] = []
     /// How often something turns out to be unsaved after the services stopped.
     private var lateEdits: Int = 0
+    /// How many edits each draft got.
+    private var revisions: [UUID: Int] = [:]
     /// The draft those edits are in.
     private let lateDraft: UUID = UUID()
     /// The editors the app stayed for.
@@ -27,6 +29,8 @@ final class QuitCoordinatorTests: XCTestCase {
     private var asked: [UUID] = []
     /// The editors each save left out.
     private var leftOut: [Set<UUID>] = []
+    /// What to do while a question is open.
+    private var whileAsked: (UUID) -> Void = { _ in }
     /// A question nobody answers until the quit does.
     private var open: CheckedContinuation<QuitAnswer, Never>?
     /// Whether questions stay open.
@@ -45,9 +49,19 @@ final class QuitCoordinatorTests: XCTestCase {
         asked = []
         leftOut = []
         holdsQuestions = false
+        revisions = [:]
+        whileAsked = { _ in }
         lateEdits = 0
         return QuitCoordinator(
             allowTermination: { [weak self] in self?.ended.append("reply") }, quitAgain: { [weak self] in self?.ended.append("quit") })
+    }
+
+    /// What a draft holds after its edits so far.
+    ///
+    /// - Parameter editor: The draft's editor.
+    /// - Returns: The version.
+    private func version(_ editor: UUID) -> QuitVersion {
+        QuitVersion(revision: revisions[editor] ?? 0, additions: 0, failedAdditions: 0, phase: .editing)
     }
 
     /// Work that takes a few turns, in the background too, and notes its steps.
@@ -56,14 +70,16 @@ final class QuitCoordinatorTests: XCTestCase {
     private func work() -> QuitWork {
         QuitWork(
             save: { [self] givenUp in
-                leftOut.append(givenUp)
+                leftOut.append(Set(givenUp.filter { $1 == version($0) }.keys))
                 try? await Task.sleep(for: .milliseconds(20))
                 await Task.detached { _ = usleep(10_000) }.value
                 prepared += 1
                 return outcomes.isEmpty ? .saved : outcomes.removeFirst()
             },
+            version: { [self] in version($0) },
             ask: { [self] editor in
                 asked.append(editor)
+                whileAsked(editor)
                 if holdsQuestions {
                     return await withCheckedContinuation { open = $0 }
                 }
@@ -78,7 +94,7 @@ final class QuitCoordinatorTests: XCTestCase {
             send: { [self] in steps.append("send") },
             stop: { [self] in steps.append("stop") },
             hasUnsaved: { [self] givenUp in
-                guard !givenUp.contains(lateDraft) else {
+                guard givenUp[lateDraft] != version(lateDraft) else {
                     return false
                 }
                 lateEdits -= 1
@@ -233,6 +249,24 @@ final class QuitCoordinatorTests: XCTestCase {
         XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work()), .terminateCancel)
         run(in: .default)
         XCTAssertEqual(leftOut.last, [], "the next quit gives nothing up")
+    }
+
+    /// What was typed while the question was open is not given up: it is
+    /// saved, or asked about, and Cancel then shows that draft too.
+    func testAnEditWhileAQuestionIsOpen() {
+        let draft: UUID = UUID()
+        for isSaved in [true, false] {
+            let quit: QuitCoordinator = makeCoordinator()
+            outcomes = isSaved ? [.failed([draft])] : [.failed([draft]), .failed([draft])]
+            answers = [.quitAnyway]
+            whileAsked = { [self] in revisions[$0] = 1 }
+            XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work()), .terminateCancel)
+            run(in: .default)
+            XCTAssertEqual(leftOut[1], [], "it is saved again")
+            XCTAssertEqual(ended, isSaved ? ["quit"] : [])
+            XCTAssertEqual(asked, isSaved ? [draft] : [draft, draft])
+            XCTAssertEqual(stayedFor, isSaved ? [] : [draft])
+        }
     }
 
     /// Try Again saves again: it asks once more while that fails, and goes on with the quit once it works.

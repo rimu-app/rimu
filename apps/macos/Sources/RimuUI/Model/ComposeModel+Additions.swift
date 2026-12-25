@@ -53,6 +53,7 @@ extension ComposeModel {
     /// Something is being read for the draft; `endAddition` ends it.
     func beginAddition() {
         additionsUnderWay += 1
+        additionsBegun += 1
     }
 
     /// What was read is in the draft, waits for the editor, or could not be read.
@@ -90,6 +91,24 @@ extension ComposeModel {
     /// - Returns: `true` when there was another failure.
     func hasFailedAddition(since failures: Int) -> Bool {
         isEditing && failedAdditions > failures
+    }
+
+    /// What the editor holds now, to tell whether it is still what the user chose to quit without.
+    var quitVersion: QuitVersion {
+        QuitVersion(revision: draftRevision, additions: additionsBegun, failedAdditions: failedAdditions, phase: phase)
+    }
+
+    /// How many failed additions the user saw or could see: all while the
+    /// editor is on the screen, else those from before it left.
+    var failuresSeen: Int {
+        failuresWhenLeft ?? failedAdditions
+    }
+
+    /// Whether an editor that left the screen and was written cannot be let
+    /// go of yet: something is still on its way into the draft, could not be
+    /// added, or came while the draft was written. Not one whose save failed.
+    var isUnfinishedAfterClose: Bool {
+        isEditing && saveError == nil && (holdsUnsaved || hasFailedAddition(since: failuresSeen))
     }
 
     /// Make the insertions whose text is known when no editor shows the

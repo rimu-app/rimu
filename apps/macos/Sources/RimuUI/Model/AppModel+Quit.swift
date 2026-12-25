@@ -14,6 +14,7 @@ extension AppModel {
     func quitWork(timeout: Duration) -> QuitWork {
         QuitWork(
             save: { [weak self] in await self?.prepareForQuit(timeout: timeout, without: $0) ?? .saved },
+            version: { [weak self] in self?.quitEditor($0)?.quitVersion },
             ask: { [weak self] in await self?.askAboutUnsaved($0) ?? .quitAnyway },
             showQuestion: { [weak self] in self?.showQuitQuestion() },
             dropQuestion: { [weak self] in self?.quitQuestion.answer(.quitAnyway) },
@@ -30,13 +31,18 @@ extension AppModel {
     /// Nothing else changes, so the app can stay open when a draft is not saved.
     /// A file that could not be added counts from the first of the quit's
     /// saves on, also when that was between two of them: the user has not decided about it.
+    /// In an editor that left the screen it counts from then on. Trying again
+    /// does not read the file again, so it counts until the app stays
+    /// (`showUnsaved`) or the user quits without that draft.
     ///
     /// - Parameters:
     ///   - timeout: The longest the quit may wait for saves.
-    ///   - givenUp: Editors the user quits without; they are not waited for.
+    ///   - givenUp: What the user quits without. An editor that still holds
+    ///     just that is not waited for; one that holds something else by now is
+    ///     saved, and what could not be added to it before is settled.
     /// - Returns: Whether everything is saved now; if not, which editors
     ///   hold something unsaved. An account removal that is not over does not count.
-    func prepareForQuit(timeout: Duration, without givenUp: Set<UUID> = []) async -> QuitPreparation {
+    func prepareForQuit(timeout: Duration, without givenUp: [UUID: QuitVersion] = [:]) async -> QuitPreparation {
         let end: ContinuousClock.Instant = .now + timeout
         let removals: [Task<Void, Error>] = Array(accountRemovals.values)
         let removing: Task<Void, Never> = Task { @MainActor in
@@ -46,9 +52,11 @@ extension AppModel {
         }
         // Held here: nothing else may hold an editor whose box was left.
         let left: [ComposeModel] = compose.leftEditors
-        let failures: [UUID: Int] =
+        var failures: [UUID: Int] =
             failuresBeforeQuit
-            ?? Dictionary(uniqueKeysWithValues: quitEditors(with: left).map { ($0.id, $0.failedAdditions) })
+            ?? Dictionary(uniqueKeysWithValues: quitEditors(with: left).map { ($0.id, $0.failuresSeen) })
+        // The user decided about those: only later ones are asked about.
+        failures.merge(givenUp.mapValues(\.failedAdditions)) { max($0, $1) }
         failuresBeforeQuit = failures
         var editors: [ComposeModel] = quitEditors(with: left, without: givenUp).filter {
             $0.shouldSave || isUnfinished($0, failures: failures)
@@ -64,21 +72,17 @@ extension AppModel {
         where editor.holdsUnsaved && quickReply(composeID: editor.id) == nil && compose.model(for: editor.id) == nil {
             compose.keepUnsaved(editor)
         }
-        if outcome != .saved {
-            // The user sees what is wrong now.
-            failuresBeforeQuit = nil
-        }
         return outcome
     }
 
     /// Whether an editor holds something the quit's saves did not write,
     /// because it came after them.
     ///
-    /// - Parameter givenUp: Editors the user quits without; they do not count.
+    /// - Parameter givenUp: What the user quits without; an editor that still holds just that does not count.
     /// - Returns: `true` when there is such an editor.
-    func hasUnsavedAtQuit(without givenUp: Set<UUID>) -> Bool {
+    func hasUnsavedAtQuit(without givenUp: [UUID: QuitVersion]) -> Bool {
         quitEditors(with: compose.leftEditors, without: givenUp).contains {
-            isUnfinished($0, failures: failuresBeforeQuit ?? [$0.id: $0.failedAdditions])
+            isUnfinished($0, failures: failuresBeforeQuit ?? [$0.id: $0.failuresSeen])
         }
     }
 
@@ -97,11 +101,19 @@ extension AppModel {
     ///
     /// - Parameters:
     ///   - left: Editors whose box was left.
-    ///   - givenUp: Editors the user quits without.
-    /// - Returns: Those left and every open one, each once, but for the given up.
-    private func quitEditors(with left: [ComposeModel], without givenUp: Set<UUID> = []) -> [ComposeModel] {
-        var seen: Set<UUID> = givenUp
-        return (openDrafts + left).filter { seen.insert($0.id).inserted }
+    ///   - givenUp: What the user quits without.
+    /// - Returns: Those left and every open one, each once, but for those that still hold just what was given up.
+    private func quitEditors(with left: [ComposeModel], without givenUp: [UUID: QuitVersion] = [:]) -> [ComposeModel] {
+        var seen: Set<UUID> = []
+        return (openDrafts + left).filter { seen.insert($0.id).inserted && givenUp[$0.id] != $0.quitVersion }
+    }
+
+    /// One of the editors a quit looks at.
+    ///
+    /// - Parameter id: The editor's id.
+    /// - Returns: The editor, or `nil` when it is gone.
+    private func quitEditor(_ id: UUID) -> ComposeModel? {
+        quitEditors(with: compose.leftEditors).first { $0.id == id }
     }
 
     /// Save some editors side by side, so that one that hangs keeps no other from it.
@@ -158,7 +170,7 @@ extension AppModel {
     /// - Parameter id: Its editor.
     /// - Returns: The answer; to try again for an editor that is gone, which has nothing to save any more.
     private func askAboutUnsaved(_ id: UUID) async -> QuitAnswer {
-        guard let editor = quitEditors(with: compose.leftEditors).first(where: { $0.id == id }) else {
+        guard let editor = quitEditor(id) else {
             return .tryAgain
         }
         for overlay in WindowOverlay.allCases {
@@ -180,14 +192,17 @@ extension AppModel {
 
     /// The app stays open because drafts are not saved: bring them to the
     /// front, the first on top, each where it is written and with the error
-    /// it shows there.
+    /// it shows there. The user sees what could not be added to them, so the
+    /// next quit does not ask about that.
     ///
     /// - Parameter ids: The editors.
     func showUnsaved(_ ids: [UUID]) {
+        failuresBeforeQuit = nil
         environment.activateApp()
         // Every other window is opened from the main one, which may be the one just closed.
         environment.showMainWindow()
         for id in ids.reversed() {
+            compose.model(for: id)?.failuresWhenLeft = nil
             guard let quick = quickReply(composeID: id) else {
                 compose.requestWindow(id)
                 continue

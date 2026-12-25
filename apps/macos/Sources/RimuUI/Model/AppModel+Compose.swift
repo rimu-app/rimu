@@ -30,8 +30,8 @@ extension AppModel {
     /// (`CommandTarget`), and so is what Reply, Reply all and Forward answer
     /// (`ReplyOrigin`): it is that also when another tab comes forward, or
     /// another message is focused or selected, before the command's task runs.
-    /// Esc out of a selection moves the cursor at once, so that a command
-    /// right after it acts on what is seen.
+    /// Esc out of a selection and the commands that move the cursor
+    /// (`moveCursorNow`) do so at once, so that a command right after them acts on what is seen.
     ///
     /// - Parameters:
     ///   - command: The command.
@@ -40,12 +40,11 @@ extension AppModel {
     @discardableResult
     public func start(_ command: MailCommand, in reader: ReaderModel? = nil) -> Task<Void, Never> {
         if command == .clearSearch, escapeEndsSelection {
-            let opensCursorRow: Bool = endSelection()
-            return Task {
-                if opensCursorRow {
-                    await show(list.selectedID, markRead: true)
-                }
-            }
+            let move: CursorMove = endSelection()
+            return Task { await finish(move) }
+        }
+        if let move = moveCursorNow(command) {
+            return Task { await finish(move) }
         }
         let origin: ReplyOrigin = replyOrigin(in: reader)
         let target: CommandTarget = commandTarget()

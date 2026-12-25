@@ -193,11 +193,13 @@ public final class ComposeCenter {
 
     /// A compose window closed: its editor leaves the screen, writes
     /// what it holds, and is forgotten or kept (`windowClosed`). One that
-    /// something is still being added to is forgotten after that (`awaitAdditions`).
+    /// something is still being added to, or was while it was written, is
+    /// forgotten after that (`awaitAdditions`).
     ///
     /// - Parameter model: The window's editor.
     public func closeWindow(_ model: ComposeModel) async {
         model.noteLeft()
+        model.failuresWhenLeft = model.failedAdditions
         await model.windowDidClose()
         if !awaitAdditions(of: model) {
             windowClosed(model.id)
@@ -206,37 +208,37 @@ public final class ComposeCenter {
 
     /// Keep an editor nothing shows any more while a file, an image or a
     /// template is still being added to it, so that a quit waits for that
-    /// too, and then write it and forget it. When something could not be
+    /// too, and then write it and forget it. The same for one that changed
+    /// while it was written: its saved draft lacks that. When something could not be
     /// added its window opens again, where the line under the text says so.
     ///
     /// - Parameter model: The editor, which has written what it held.
-    /// - Returns: Whether it is kept; `false` when nothing is on its way,
-    ///   or its text could not be saved, which `windowClosed` deals with.
+    /// - Returns: Whether it is kept; `false` when the saved draft has
+    ///   everything, or its text could not be saved, which `windowClosed` deals with.
     @discardableResult
     func awaitAdditions(of model: ComposeModel) -> Bool {
-        guard model.isAdding, model.isEditing, model.saveError == nil else {
+        guard model.isUnfinishedAfterClose else {
             return false
         }
         let id: UUID = model.id
-        let failures: Int = model.failedAdditions
         keepUnsaved(model)
         Task { @MainActor [weak self] in
             // Its window may open again meanwhile, whose editor then goes on with it.
-            while self?.isKept(id) == true, model.isEditing, model.isAdding {
-                model.insertWithoutEditor()
-                try? await Task.sleep(for: .milliseconds(20))
+            while self?.isKept(id) == true, model.isUnfinishedAfterClose {
+                if model.isAdding {
+                    model.insertWithoutEditor()
+                    try? await Task.sleep(for: .milliseconds(20))
+                } else if model.hasFailedAddition(since: model.failuresSeen) {
+                    self?.requestWindow(id)
+                    return
+                } else {
+                    await model.windowDidClose()
+                }
             }
             guard let self, self.isKept(id) else {
                 return
             }
-            guard model.failedAdditions == failures || !model.isEditing else {
-                self.requestWindow(id)
-                return
-            }
-            await model.windowDidClose()
-            if self.isKept(id) {
-                self.windowClosed(id)
-            }
+            self.windowClosed(id)
         }
         return true
     }
@@ -307,12 +309,16 @@ public final class ComposeCenter {
         pendingOpen.append(id)
     }
 
-    /// Hand the queued window requests to the view and clear them.
+    /// Hand the queued window requests to the view and clear them. The
+    /// windows show what could not be added to their drafts.
     ///
     /// - Returns: The window ids to open, oldest first.
     public func takePendingOpen() -> [UUID] {
         let pending: [UUID] = pendingOpen
         pendingOpen = []
+        for id in pending {
+            models[id]?.failuresWhenLeft = nil
+        }
         return pending
     }
 
