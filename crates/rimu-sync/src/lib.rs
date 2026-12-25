@@ -9,6 +9,7 @@ mod actions;
 mod batches;
 mod commands;
 mod connect;
+mod copied_moves;
 mod credential;
 mod deletions;
 mod discovery;

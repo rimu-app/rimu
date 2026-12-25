@@ -591,7 +591,7 @@ Everything else is left out on purpose: mail and what is derived from it
 counters, index queues), with the marks for answered and forwarded mail that
 only this Mac has when a server cannot keep them;
 what is fetched again (`sender_logo`, `tracker_list`); and queued changes of
-mail (`action`, `action_batch`, `draft_tombstone`), because repeating a delete or a move on
+mail (`action`, `action_batch`, `copied_move`, `draft_tombstone`), because repeating a delete or a move on
 the word of an old file could undo what happened since. A message deleted or
 a draft discarded just before the damage may therefore be back.
 
@@ -1106,6 +1106,16 @@ books and hands out work; the app moves messages into the system's index.
   neither sinks to the bottom nor stays on top.
 - A copy marked `\Deleted` counts as gone (`UID SEARCH UNDELETED`): a server
   without MOVE and UIDPLUS keeps moved mail in its old mailbox that way.
+- Without MOVE a move is a COPY and then a deletion, and may stop in between:
+  the answer is lost and the user undoes the move, or the deletion is refused.
+  Each such COPY is noted before it is sent (`copied_move`, migration 0066)
+  with the destination's UIDVALIDITY and UIDNEXT, then with the UID from
+  `COPYUID`. A COPY without an answer after which UIDNEXT is still the same
+  had no effect, and its note goes. After a sync of every mailbox a noted
+  copy is removed when the message has another copy, nothing is queued for
+  it, and the server shows both now with the same size and date
+  (`copied_moves.rs` in rimu-sync). In any other case it stays: a duplicate
+  is better than lost mail.
 - A mailbox's UIDVALIDITY is stored before the first copy of a download
   (`Store::begin_mailbox_generation`, with `uidnext` 0 marking the download
   unfinished, `Mailbox::download_finished`); the whole cursor is written

@@ -1031,7 +1031,7 @@ fn copy_at(tx: &Transaction<'_>, mailbox: MailboxId, uid: impl Into<i64>) -> Res
 ///
 /// Inputs: the transaction, the mailbox and the UID. Returns whether there
 /// was one.
-fn delete_copy(tx: &Transaction<'_>, mailbox: MailboxId, uid: i64) -> Result<bool> {
+pub(crate) fn delete_copy(tx: &Transaction<'_>, mailbox: MailboxId, uid: i64) -> Result<bool> {
     let sql = "DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2";
     Ok(tx.execute(sql, params![mailbox.0, uid])? > 0)
 }
