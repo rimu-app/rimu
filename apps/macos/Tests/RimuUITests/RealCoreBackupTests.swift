@@ -22,6 +22,24 @@ final class RealCoreBackupTests: XCTestCase {
         try FileManager.default.removeItem(at: folder)
     }
 
+    /// Open the core in a data directory that this test had open before.
+    ///
+    /// The short jobs a core starts when it opens may hold the directory for
+    /// a moment after the service is gone, so one in use is tried again.
+    ///
+    /// - Parameter directory: The directory.
+    /// - Returns: The service.
+    nonisolated private static func open(_ directory: URL) throws -> RimuMailService {
+        let end: Date = Date().addingTimeInterval(10)
+        while true {
+            do {
+                return try RimuMailService.open(dataDirectory: directory, semantic: false)
+            } catch OpenError.InUse where Date() < end {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+        }
+    }
+
     /// Fill a new data directory with an account (unreachable servers), a
     /// template and a saved search, and close it.
     ///
@@ -53,7 +71,7 @@ final class RealCoreBackupTests: XCTestCase {
     func testADamagedDatabaseIsRestored() async throws {
         let directory: URL = try makeDirectory("damaged")
         do {
-            let service: RimuMailService = try RimuMailService.open(dataDirectory: directory, semantic: false)
+            let service: RimuMailService = try Self.open(directory)
             XCTAssertNil(service.lastAutomaticBackup())
             // An import makes an automatic backup first: here of the directory itself.
             let file: String = folder.appendingPathComponent("own.rimubackup").path
@@ -66,14 +84,14 @@ final class RealCoreBackupTests: XCTestCase {
         // The log would put pages right again.
         try Data(repeating: 1, count: 4096).write(to: directory.appendingPathComponent("store/rimu.db-wal"))
 
-        XCTAssertThrowsError(try RimuMailService.open(dataDirectory: directory, semantic: false)) { error in
+        XCTAssertThrowsError(try Self.open(directory)) { error in
             guard case .Damaged? = error as? OpenError else {
                 return XCTFail("\(error)")
             }
         }
         var steps: LaunchSteps = .live
         steps.prepare = { .directory(DataDirectory(url: directory)) }
-        steps.open = { try RimuMailService.open(dataDirectory: $0, semantic: false) }
+        steps.open = { try Self.open($0) }
         steps.makeModel = { [self] service, directory in
             makeModel(service, directory.url)
         }
@@ -101,7 +119,7 @@ final class RealCoreBackupTests: XCTestCase {
         let first: URL = try makeDirectory("first")
         let file: URL = folder.appendingPathComponent("mine.rimubackup")
         let panels: BackupPanels = BackupPanels(chooseFile: { file }, chooseSaveLocation: { _ in file })
-        await makeModel(try RimuMailService.open(dataDirectory: first, semantic: false), first).exportBackup(panels: panels)
+        await makeModel(try Self.open(first), first).exportBackup(panels: panels)
 
         let second: URL = folder.appendingPathComponent("second", isDirectory: true)
         let service: RimuMailService = try RimuMailService.open(dataDirectory: second, semantic: false)
