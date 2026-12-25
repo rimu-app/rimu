@@ -679,11 +679,21 @@ pub(crate) fn write_draft(
                  WHERE id = ?1 AND account_id <> ?2 AND message_id IS NOT NULL",
                 params![id.0, content.account.0],
             )?;
-            // The upload replaces any copy the new account still has.
+            // The upload replaces any copy the new account still has. Which
+            // copies there are the draft's is known of that account alone:
+            // none, or what a move away left.
+            let unrecorded_there: Option<bool> = tx
+                .query_row(
+                    "DELETE FROM draft_tombstone WHERE account_id = ?2 AND message_id =
+                         (SELECT message_id FROM draft WHERE id = ?1 AND account_id <> ?2)
+                     RETURNING copies_unrecorded",
+                    params![id.0, content.account.0],
+                    |row| row.get(0),
+                )
+                .optional()?;
             tx.execute(
-                "DELETE FROM draft_tombstone WHERE account_id = ?2 AND message_id =
-                     (SELECT message_id FROM draft WHERE id = ?1 AND account_id <> ?2)",
-                params![id.0, content.account.0],
+                "UPDATE draft SET copies_unrecorded = ?3 WHERE id = ?1 AND account_id <> ?2",
+                params![id.0, content.account.0, unrecorded_there.unwrap_or(false)],
             )?;
             // A save that changes nothing (a window opened and closed)
             // leaves the draft what came out of the Outbox: how it was

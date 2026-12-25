@@ -402,7 +402,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   no copies known (`copies_unrecorded`, migration 0065, on the draft and its
   tombstone; without that mark "no copies" means that none is its own, and
   nothing is deleted; with it, everything under its Message-ID goes when it is
-  sent or discarded): the next sync compares the server's version with it
+  sent or discarded; it holds for that account only, not for one the draft is
+  moved to): the next sync compares the server's version with it
   (`recognise_draft_copies`), takes one that says the same for its own, and
   otherwise keeps both.
 - `address`: people seen in mail, with how often the user wrote to them and
