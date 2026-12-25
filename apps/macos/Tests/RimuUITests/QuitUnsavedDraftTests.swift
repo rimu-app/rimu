@@ -253,6 +253,62 @@ final class QuitUnsavedDraftTests: XCTestCase {
         }
     }
 
+    /// Files of two drafts that could not be read: Try Again cannot read them
+    /// again, so the question comes back, and the app quits only after a decision about each.
+    func testTryAgainKeepsEveryFailedFile() async throws {
+        let (_, model) = await makeApp()
+        let first: ComposeModel = try await compose("First", in: model)
+        let second: ComposeModel = try await compose("Second", in: model)
+        first.beginAddition()
+        second.beginAddition()
+        var quits: Int = 0
+        let quit: QuitCoordinator = QuitCoordinator(allowTermination: {}, quitAgain: { quits += 1 })
+        let work: QuitWork = model.quitWork(timeout: .seconds(5))
+        XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work), .terminateCancel)
+        // The quit waits for the files by now.
+        try await Task.sleep(for: .milliseconds(50))
+        for editor in [first, second] {
+            editor.additionFailed("Could not read the file")
+            editor.endAddition()
+        }
+        var asked: [String] = []
+        for answer in [QuitAnswer.tryAgain, .quitAnyway, .tryAgain, .quitAnyway] {
+            try await QuickReplyFixtures.waitUntil { model.quitQuestion.question != nil || quits > 0 }
+            XCTAssertEqual(quits, 0)
+            asked.append(model.quitQuestion.question?.subject ?? "")
+            XCTAssertEqual(model.quitQuestion.question?.reason, "Could not read the file.")
+            model.quitQuestion.answer(answer)
+        }
+        // The windows are asked about in no particular order.
+        XCTAssertEqual(asked, asked.first == "First" ? ["First", "First", "Second", "Second"] : ["Second", "Second", "First", "First"])
+        try await QuickReplyFixtures.waitUntil { quits == 1 }
+    }
+
+    /// Cancel shows both drafts, and the next quit, asked for by somebody who saw them, goes through.
+    func testCancelAfterFailedFiles() async throws {
+        let (_, model) = await makeApp()
+        let first: ComposeModel = try await compose("First", in: model)
+        let second: ComposeModel = try await compose("Second", in: model)
+        first.beginAddition()
+        second.beginAddition()
+        var quits: Int = 0
+        let quit: QuitCoordinator = QuitCoordinator(allowTermination: {}, quitAgain: { quits += 1 })
+        let work: QuitWork = model.quitWork(timeout: .seconds(5))
+        XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work), .terminateCancel)
+        // The quit waits for the files by now.
+        try await Task.sleep(for: .milliseconds(50))
+        for editor in [first, second] {
+            editor.additionFailed("Could not read the file")
+            editor.endAddition()
+        }
+        try await QuickReplyFixtures.waitUntil { model.quitQuestion.question != nil }
+        model.quitQuestion.answer(.cancel)
+        try await QuickReplyFixtures.waitUntil { !model.compose.pendingOpen.isEmpty }
+        XCTAssertEqual(Set(model.compose.takePendingOpen()), [first.id, second.id])
+        XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work), .terminateCancel)
+        try await QuickReplyFixtures.waitUntil { quits == 1 }
+    }
+
     /// What is typed or added while the quit stops the services is saved before the app ends.
     func testAnEditWhileTheServicesStop() async throws {
         for adds in [false, true] {

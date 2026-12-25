@@ -321,6 +321,9 @@ final class QuitAdditionsTests: XCTestCase {
         let failed: QuitPreparation = await model.prepareForQuit(timeout: .seconds(3))
         XCTAssertEqual(failed, .failed([editor.id]))
         XCTAssertEqual(savedFiles(editor, service), ["notes.txt"])
+        let again: QuitPreparation = await model.prepareForQuit(timeout: .seconds(3))
+        XCTAssertEqual(again, .failed([editor.id]), "the same quit does not forget it")
+        model.showUnsaved([editor.id])
         let prepared: QuitPreparation = await model.prepareForQuit(timeout: .seconds(3))
         XCTAssertEqual(prepared, .saved)
     }

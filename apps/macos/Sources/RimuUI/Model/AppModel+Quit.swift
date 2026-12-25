@@ -30,7 +30,9 @@ extension AppModel {
     /// Nothing else changes, so the app can stay open when a draft is not saved.
     /// A file that could not be added counts from the first of the quit's
     /// saves on, also when that was between two of them: the user has not decided about it.
-    /// In an editor that left the screen it counts from then on.
+    /// In an editor that left the screen it counts from then on. Trying again
+    /// does not read the file again, so it counts until the app stays
+    /// (`showUnsaved`) or the user quits without that draft.
     ///
     /// - Parameters:
     ///   - timeout: The longest the quit may wait for saves.
@@ -64,10 +66,6 @@ extension AppModel {
         for editor in left
         where editor.holdsUnsaved && quickReply(composeID: editor.id) == nil && compose.model(for: editor.id) == nil {
             compose.keepUnsaved(editor)
-        }
-        if outcome != .saved {
-            // The user sees what is wrong now.
-            failuresBeforeQuit = nil
         }
         return outcome
     }
@@ -181,10 +179,12 @@ extension AppModel {
 
     /// The app stays open because drafts are not saved: bring them to the
     /// front, the first on top, each where it is written and with the error
-    /// it shows there.
+    /// it shows there. The user sees what could not be added to them, so the
+    /// next quit does not ask about that.
     ///
     /// - Parameter ids: The editors.
     func showUnsaved(_ ids: [UUID]) {
+        failuresBeforeQuit = nil
         environment.activateApp()
         // Every other window is opened from the main one, which may be the one just closed.
         environment.showMainWindow()

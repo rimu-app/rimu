@@ -1623,7 +1623,8 @@ When a draft could not be saved, or not in time
 (`QuitPreparation`), the main window comes to the front and asks, "“Q1
 roadmap review” isn't saved" with the reason (`UnsavedReason`; Figma
 680:98375), one draft after another. Try Again (Return) saves again and goes
-on with the quit if that worked; Quit Anyway goes on without the draft;
+on with the quit if that worked (a file that could not be read is not read
+again, so the question comes back); Quit Anyway goes on without the draft;
 Cancel (Esc) keeps the app open: what was stopped by then starts again, the draft's
 window (or the tab with its quick reply) comes to the front with the error it
 shows for any failed save, and the next quit starts anew.
