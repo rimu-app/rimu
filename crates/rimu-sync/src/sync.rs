@@ -78,6 +78,10 @@ pub struct SyncReport {
     /// Copies stored from files that were still on this Mac, after the
     /// database was made anew, instead of being downloaded.
     pub kept: usize,
+    /// The mailboxes, by their names on the server, in which moves without
+    /// `MOVE` left a copy that the server never named, one per message. The
+    /// copies stay: nothing tells them from another client's.
+    pub copies_left: Vec<String>,
     /// Mailboxes deleted from the store because the server no longer lists
     /// them (deleted or renamed elsewhere; see `gone_from_listing`).
     pub mailboxes_retired: usize,
@@ -319,7 +323,7 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
     // New mail stored up to here that this pass does not find in the Inbox
     // (synced first) never was there: rules will not run on it later.
     let stored_before = blocking(|| core.store().latest_message_id())?;
-    let copied_before = blocking(|| core.store().latest_copied_move())?;
+    let mut looked_at: HashSet<MailboxId> = HashSet::new();
     let mut inbox_refused: Option<SyncError> = None;
     let mut last_refused: Option<SyncError> = None;
     for (_, mailbox, name) in selectable {
@@ -327,7 +331,9 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
         let ran_before = report.rules.applied();
         let is_inbox = role_of(mailbox) == Some(MailboxRole::Inbox);
         match sync_mailbox(core, fence, mailbox, name, gmail, session, &mut report, &mut tracker).await? {
-            Visit::Opened => {}
+            Visit::Opened => {
+                looked_at.insert(mailbox);
+            }
             Visit::Refused(e) => {
                 tracing::warn!(mailbox = name, error = %e, "the server refused to open a mailbox; left for the next sync");
                 report.mailboxes_refused += 1;
@@ -364,10 +370,12 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
         report.actions_applied += flushed.applied;
         report.actions_rejected += flushed.rejected;
     }
-    if all_read {
-        // Nor does a copy stay that a move made and did not finish.
-        copied_moves::remove_extra(core, fence, session, account, copied_before).await?;
+    // Nor does a copy stay that a refused move made. A pass that fails below
+    // reports nothing, so what it would tell waits for the next one.
+    if inbox_refused.is_some() {
+        looked_at.clear();
     }
+    report.copies_left = copied_moves::settle(core, fence, session, account, &looked_at).await?;
     report.deleted_messages = account_write(core, fence, || core.purge_deleted(account))?.len();
     // An account whose Inbox (or nothing at all) could be read is not up to
     // date, whatever the other mailboxes brought: the round failed.

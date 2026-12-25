@@ -14,7 +14,7 @@ use rimu_sync::FlushReport;
 use synced_account::{mailbox, message, now, Fixture};
 use tokio::sync::Barrier;
 
-use fake_imap::{FakeMailbox, FakeMessage};
+use fake_imap::{FakeMailbox, FakeMessage, Fault, FaultKind};
 
 /// An account with message 1, flagged, in the Inbox and message 2 in Archive.
 async fn account() -> Fixture {
@@ -302,21 +302,6 @@ async fn an_undo_that_waits_for_a_sync_does_not_expire_before_it() {
     }
 }
 
-/// A server without `MOVE` that answers a move's COPY with a closed
-/// connection, or closes it before it copied.
-///
-/// Inputs: the account, whether the copy is made, and whether the user undoes
-/// the move then. Archives message 1.
-async fn archive_with_lost_copy(f: &Fixture, copied: bool, undo: bool) {
-    f.on_server("INBOX", |m| (m.no_move, m.drop_after_change, m.drop_before_copy) = (true, copied, !copied));
-    let archived = archive(f);
-    f.flush().await.unwrap_err();
-    f.on_server("INBOX", |m| (m.drop_after_change, m.drop_before_copy) = (false, false));
-    if undo {
-        assert!(f.core.undo(archived).unwrap());
-    }
-}
-
 /// The UIDs a mailbox has on the server, without those marked deleted.
 fn uids(f: &Fixture, name: &str) -> Vec<u32> {
     f.on_server(name, |m| {
@@ -324,100 +309,52 @@ fn uids(f: &Fixture, name: &str) -> Vec<u32> {
     })
 }
 
-/// Without `MOVE` a move is a copy and a deletion. When only the copy was
-/// made and the user undid the move, the copy goes: that one, not one that
-/// was in Archive before.
+/// Archive message 1 on a server without `MOVE`, where one command goes wrong.
+///
+/// Inputs: the account, how the command starts and what happens to it. Returns
+/// the action, after a flush that failed.
+async fn archive_with_fault(f: &Fixture, command: &'static str, kind: FaultKind) -> ActionId {
+    f.on_server("INBOX", |m| (m.no_move, m.fault) = (true, Some(Fault { command, kind, pause: None })));
+    let archived = archive(f);
+    f.flush().await.unwrap_err();
+    archived
+}
+
+/// The COPY of a move never arrives, the user undoes the move, and another
+/// client copies the message to where that COPY would have put it. That copy
+/// stays: only one the server named to the move is the move's own.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_copy_left_by_an_undone_move_is_removed() {
-    for (copied, before, refused, uidplus) in [
-        (true, false, true, true),
-        (true, false, true, false),
-        (true, true, true, true),
-        (false, false, true, true),
-        (false, true, true, true),
-        (true, false, false, true),
-    ] {
-        let case = format!("copied: {copied}, one before: {before}, refused: {refused}, UIDPLUS: {uidplus}");
+async fn another_clients_copy_is_not_taken_for_an_undone_moves() {
+    for arrived in [false, true] {
         let f = account().await;
-        f.on_server("INBOX", |m| m.no_uidplus = !uidplus);
-        if before {
-            f.on_server("Archive", |m| m.messages.insert(3, message(1, "")));
-            f.sync().await;
-        }
-        archive_with_lost_copy(&f, copied, true).await;
-        f.on_server("INBOX", |m| m.refuse_next_select = refused);
-        f.flush().await.unwrap();
+        let kind = if arrived { FaultKind::NoAnswer } else { FaultKind::NotArrived };
+        let archived = archive_with_fault(&f, "UID COPY", kind).await;
+        assert!(f.core.undo(archived).unwrap());
+        f.on_server("Archive", |m| m.messages.insert(3, message(1, "\\Seen")));
+        f.on_server("INBOX", |m| m.refuse_next_select = true);
         f.sync().await;
         f.sync().await;
-        if before {
-            assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), (vec![1], vec![2, 3]), "{case}");
-            assert_eq!((here(&f, "INBOX"), here(&f, "Archive")), (own(&["Note 1"]), own(&["Note 1", "Note 2"])), "{case}");
-            assert_nothing_queued(&f, &case);
-        } else {
-            assert_back_in_inbox(&f, &case);
-        }
+        assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), (vec![1], vec![2, 3]), "arrived: {arrived}");
+        assert_eq!((here(&f, "INBOX"), here(&f, "Archive")), (own(&["Note 1"]), own(&["Note 1", "Note 2"])));
+        assert_nothing_queued(&f, "copied by another client");
     }
 }
 
-/// The move is sent again after a lost answer and done: one copy is in Archive.
+/// A copy the server named goes when its move is refused for good, also on
+/// a server that refuses STATUS or has no UIDPLUS.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_move_copied_twice_leaves_one_copy() {
-    let f = account().await;
-    archive_with_lost_copy(&f, true, false).await;
-    assert_eq!(f.flush().await.unwrap().applied, 1);
-    f.sync().await;
-    assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), (vec![], vec![2, 4]));
-    assert_eq!(here(&f, "Archive"), ["Note 1", "Note 2"]);
-    assert_eq!(f.core.store().mailbox_copies(f.id("Archive")).unwrap().len(), 2);
-    assert_nothing_queued(&f, "sent twice");
-}
-
-/// The server copies the message and refuses to delete the original: the
-/// move is rolled back, and the copy goes with it.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_move_refused_after_its_copy_leaves_no_copy() {
-    let f = account().await;
-    f.on_server("INBOX", |m| (m.no_move, m.refuse_store) = (true, true));
-    archive(&f);
-    assert_eq!(f.flush().await.unwrap().rejected, 1);
-    f.sync().await;
-    assert_back_in_inbox(&f, "refused halfway");
-}
-
-/// A copy that may be another client's, or that is the only one left, stays.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_copy_that_is_not_surely_too_many_stays() {
-    // Copied there by another client after the COPY that never arrived.
-    let f = account().await;
-    archive_with_lost_copy(&f, false, true).await;
-    f.on_server("INBOX", |m| m.refuse_next_select = true);
-    f.flush().await.unwrap();
-    f.on_server("Archive", |m| m.messages.insert(3, message(1, "")));
-    f.sync().await;
-    f.sync().await;
-    assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), (vec![1], vec![2, 3]));
-
-    // Another message came first, so the copy has another UID than foreseen.
-    let f = account().await;
-    archive_with_lost_copy(&f, true, true).await;
-    f.on_server("Archive", |m| {
-        let copy = m.messages.remove(&3).unwrap();
-        m.messages.extend([(3, message(3, "")), (4, copy)]);
-    });
-    f.on_server("INBOX", |m| m.refuse_next_select = true);
-    f.flush().await.unwrap();
-    f.sync().await;
-    f.sync().await;
-    assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), (vec![1], vec![2, 3, 4]));
-
-    // Another client deleted the original: the copy is moved back, not removed.
-    let f = account().await;
-    archive_with_lost_copy(&f, true, true).await;
-    f.on_server("INBOX", |m| (m.refuse_next_select, m.messages) = (true, Default::default()));
-    f.flush().await.unwrap();
-    f.sync().await;
-    f.sync().await;
-    assert_back_in_inbox(&f, "original gone");
+async fn the_named_copy_of_a_refused_move_is_removed() {
+    for refuse_status in [false, true] {
+        let f = account().await;
+        f.on_server("Archive", |m| m.refuse_status = refuse_status);
+        f.on_server("INBOX", |m| (m.no_move, m.refuse_store) = (true, true));
+        archive(&f);
+        assert_eq!(f.flush().await.unwrap().rejected, 1);
+        f.on_server("Archive", |m| m.refuse_status = false);
+        f.on_server("INBOX", |m| m.refuse_store = false);
+        f.sync().await;
+        assert_back_in_inbox(&f, &format!("STATUS refused: {refuse_status}"));
+    }
 }
 
 /// Texts as strings.

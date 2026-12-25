@@ -1117,14 +1117,15 @@ books and hands out work; the app moves messages into the system's index.
   without MOVE and UIDPLUS keeps moved mail in its old mailbox that way.
 - Without MOVE a move is a COPY and then a deletion, and may stop in between:
   the answer is lost and the user undoes the move, or the deletion is refused.
-  Each such COPY is noted before it is sent (`copied_move`, migration 0066)
-  with the destination's UIDVALIDITY and UIDNEXT, then with the UID from
-  `COPYUID`. A COPY without an answer after which UIDNEXT is still the same
-  had no effect, and its note goes. After a sync of every mailbox a noted
-  copy is removed when the message has another copy, nothing is queued for
-  it, and the server shows both now with the same size and date
-  (`copied_moves.rs` in rimu-sync). In any other case it stays: a duplicate
-  is better than lost mail.
+  Each such COPY is noted before it is sent (`copied_move`, migration 0067),
+  with the original's place, then with the UID the server names in the
+  answer to it (`COPYUID`); the note goes when the move is done
+  (`copied_moves.rs` in rimu-sync). Sent again, a move whose copy has a name
+  goes on after the COPY. When it was refused for good, the next sync removes
+  that copy. A copy
+  the server did not name is never removed, since nothing tells it from
+  another client's: a duplicate is better than lost mail. The sync reports
+  its mailbox once (`SyncReport::copies_left`).
 - A mailbox's UIDVALIDITY is stored before the first copy of a download
   (`Store::begin_mailbox_generation`, with `uidnext` 0 marking the download
   unfinished, `Mailbox::download_finished`); the whole cursor is written

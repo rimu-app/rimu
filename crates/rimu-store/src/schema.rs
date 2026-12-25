@@ -71,6 +71,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0064_files_in_the_text.sql"),
     include_str!("../migrations/0065_draft_copies_unrecorded.sql"),
     include_str!("../migrations/0066_copied_moves.sql"),
+    include_str!("../migrations/0067_copies_of_moves.sql"),
 ];
 
 /// The newest schema version this build knows.

@@ -183,7 +183,6 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
     let lock = flush_lock(account);
     let _flushing = lock.lock().await;
     let mut report = FlushReport::default();
-    copied_moves::check_unanswered(core, fence, session).await?;
     let actions = blocking(|| {
         core.store().queue_waiting_marks(account, now)?;
         core.store().settle_undone_actions(account, now, false)?;
@@ -373,6 +372,19 @@ async fn send<S: ImapStream>(
         }
     };
     let (mailbox, uid) = (target.mailbox, target.uid);
+    let made = match action.kind {
+        ActionKind::Move { .. } if !server.can_move => {
+            match copied_moves::copy_still_there(core, fence, session, selected, action).await? {
+                Ok(made) => made,
+                Err(refused) => return Ok(refused),
+            }
+        }
+        ActionKind::Move { .. }
+        | ActionKind::SetFlags { .. }
+        | ActionKind::AddLabel { .. }
+        | ActionKind::RemoveLabel
+        | ActionKind::Delete => None,
+    };
     let opened = match open_to_change(session, selected, mailbox, &target.mailbox_name).await? {
         Ok(opened) => opened,
         Err(refused) => return Ok(refused),
@@ -388,14 +400,6 @@ async fn send<S: ImapStream>(
         Some(_) => {}
         None => return Ok(Sent::Held(NUMBERING_UNKNOWN)),
     }
-    let next = match action.kind {
-        ActionKind::Move { .. } if !server.can_move => copied_moves::next_place(session, &other_name(&target)?).await?,
-        ActionKind::Move { .. }
-        | ActionKind::SetFlags { .. }
-        | ActionKind::AddLabel { .. }
-        | ActionKind::RemoveLabel
-        | ActionKind::Delete => None,
-    };
     if under_fence(core, fence, || core.store().claim_action(action.id).map(Some))? != Some(true) {
         return Ok(Sent::Gone);
     }
@@ -423,7 +427,8 @@ async fn send<S: ImapStream>(
             if server.can_move {
                 return copy_command(session, format!("UID MOVE {uid} {dest_name}")).await;
             }
-            let moved = CopyMove { action, uid, dest, dest_name: &dest_name, next, has_uidplus: server.has_uidplus };
+            let (made, has_uidplus) = (made.as_ref(), server.has_uidplus);
+            let moved = CopyMove { action, opened, uid, dest, dest_name: &dest_name, made, has_uidplus };
             copied_moves::copy_and_delete(core, fence, session, moved).await
         }
         ActionKind::AddLabel { .. } => {

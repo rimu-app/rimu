@@ -76,7 +76,7 @@ pub use batches::{BatchId, BatchKind, BatchStatus, BatchTarget, BatchUndo, Queue
 pub use blobs::{CompressionPass, ContentHash};
 pub use blocked_senders::BlockedSender;
 pub use conversations::{Conversation, ConversationFilter, Scope};
-pub use copied_moves::{CopiedMoveId, ExtraCopy, ServerPlace};
+pub use copied_moves::{CopiedMove, CopiedMoveId, ServerPlace};
 pub use damage::StoreProblem;
 pub use db::Store;
 pub use deletions::{may_delete_for_good, DeletionPart, DeletionPlan, DeletionScope, OtherCopy};

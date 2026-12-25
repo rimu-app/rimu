@@ -1,19 +1,20 @@
 //! Copies made for a move on a server without `MOVE`.
 //!
-//! Such a move is a `UID COPY` and then the deletion of the original. When it
-//! stops in between (the answer is lost, the deletion is refused) and the move
-//! is undone or sent again, the first copy is one too many. Each COPY is
-//! therefore noted in `copied_move` with the UID its copy gets, so that this
-//! copy, and no other, can be removed once a complete sync has shown where
-//! the message is.
+//! Such a move is a `UID COPY` and then the deletion of the original, and may
+//! stop in between. Each COPY is noted in `copied_move` until the move is
+//! done. Only a copy the server named in the answer to that very command
+//! (`COPYUID`) is known to be the move's own. With it the move goes on where
+//! it stopped, or, when it was refused for good, the copy is removed again.
+//! Any other copy stays: a duplicate is better than lost mail.
 
-use rimu_model::DocId;
-use rusqlite::{params, OptionalExtension, Row, Transaction};
+use std::collections::HashSet;
 
-use crate::actions::delete_copy;
+use rusqlite::{params, OptionalExtension, Transaction};
+
+use crate::actions::{delete_copy, Action, ActionId};
 use crate::db::Store;
 use crate::error::Result;
-use crate::types::{AccountId, Flags, MailboxId};
+use crate::types::{AccountId, MailboxId};
 
 /// Id of a noted copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -32,49 +33,59 @@ pub struct ServerPlace {
     pub uid: u32,
 }
 
-/// A copy a move left behind, of a message that is somewhere else too.
+/// A copy the server named, of a move that is not done.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExtraCopy {
+pub struct CopiedMove {
     /// The note about it.
     pub id: CopiedMoveId,
-    /// The copy to remove.
-    pub extra: ServerPlace,
-    /// Another copy of the message, which stays.
-    pub other: ServerPlace,
+    /// The message the move was to take away.
+    pub original: ServerPlace,
+    /// The copy it made.
+    pub copy: ServerPlace,
 }
+
+/// The columns [`copied_from_row`] reads, with their tables.
+const NAMED_COPIES: &str = "
+    SELECT c.id, s.id, s.name, c.source_uidvalidity, c.source_uid, d.id, d.name, c.uidvalidity, c.uid
+    FROM copied_move c JOIN mailbox s ON s.id = c.source_mailbox_id JOIN mailbox d ON d.id = c.mailbox_id
+    WHERE c.uidvalidity IS NOT NULL AND c.uid IS NOT NULL";
+
+/// Holds for a note `c` whose message has nothing queued: the move was
+/// refused for good, or sent again to its end.
+const NOTHING_QUEUED: &str =
+    "NOT EXISTS (SELECT 1 FROM action a WHERE a.message_id = c.message_id AND a.state = 'pending')";
 
 impl Store {
     /// Note a COPY that is about to be sent for a move.
     ///
-    /// Inputs: the message, the destination, and its UIDVALIDITY and UIDNEXT
-    /// as the server just gave them. Returns the note's id.
+    /// Inputs: the move, the UID and the UIDVALIDITY its original has on the
+    /// server, and the destination. Returns the note's id.
     pub fn note_copied_move(
         &self,
-        doc_id: DocId,
-        dest: MailboxId,
+        action: &Action,
+        uid: u32,
         uidvalidity: u32,
-        uid_next: u32,
+        dest: MailboxId,
     ) -> Result<CopiedMoveId> {
         self.write(|tx| {
             tx.execute(
-                "INSERT INTO copied_move (message_id, mailbox_id, uidvalidity, uid) VALUES (?1, ?2, ?3, ?4)",
-                params![doc_id as i64, dest.0, uidvalidity, uid_next],
+                "INSERT INTO copied_move
+                     (action_id, message_id, source_mailbox_id, source_uidvalidity, source_uid, mailbox_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![action.id.0, action.doc_id as i64, action.mailbox.0, uidvalidity, uid, dest.0],
             )?;
             Ok(CopiedMoveId(tx.last_insert_rowid()))
         })
     }
 
-    /// Record that a noted copy was made, or that it may have been.
+    /// Record which copy a noted COPY made.
     ///
-    /// Inputs: the note, and the copy's UIDVALIDITY and UID when the server
-    /// named them (`COPYUID`); the noted ones stay otherwise. Nothing happens
-    /// for a note that is gone.
-    pub fn copied_move_made(&self, id: CopiedMoveId, copied: Option<(u32, u32)>) -> Result<()> {
-        let (uidvalidity, uid) = copied.unzip();
+    /// Inputs: the note, and the copy's UIDVALIDITY and UID as the answer to
+    /// that command named them. Nothing happens for a note that is gone.
+    pub fn name_copied_move(&self, id: CopiedMoveId, uidvalidity: u32, uid: u32) -> Result<()> {
         self.write(|tx| {
             tx.execute(
-                "UPDATE copied_move SET made = 1, uidvalidity = coalesce(?2, uidvalidity), uid = coalesce(?3, uid)
-                 WHERE id = ?1",
+                "UPDATE copied_move SET uidvalidity = ?2, uid = ?3 WHERE id = ?1",
                 params![id.0, uidvalidity, uid],
             )?;
             Ok(())
@@ -88,70 +99,91 @@ impl Store {
         self.write(|tx| forget(tx, id))
     }
 
-    /// The noted copies of which nobody knows whether they were made.
+    /// The copy an earlier attempt at a move made, as far as the server
+    /// named it.
     ///
-    /// Input: the account. Returns each note with the place its copy would
-    /// have: that UID was the mailbox's next one before the COPY.
-    pub fn unanswered_copied_moves(&self, account: AccountId) -> Result<Vec<(CopiedMoveId, ServerPlace)>> {
+    /// Input: the move. Returns the newest, or `None`.
+    pub fn copy_made_for(&self, action: ActionId) -> Result<Option<CopiedMove>> {
         self.read(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT c.mailbox_id, b.name, c.uidvalidity, c.uid, c.id
-                 FROM copied_move c JOIN mailbox b ON b.id = c.mailbox_id
-                 WHERE b.account_id = ?1 AND c.made = 0 ORDER BY c.id",
-            )?;
-            let rows = stmt.query_map([account.0], |row| Ok((CopiedMoveId(row.get(4)?), place(row)?)))?;
+            let sql = format!("{NAMED_COPIES} AND c.action_id = ?1 ORDER BY c.id DESC LIMIT 1");
+            Ok(conn.prepare_cached(&sql)?.query_row([action.0], copied_from_row).optional()?)
+        })
+    }
+
+    /// Whether an earlier attempt at a move sent a COPY that may have made a
+    /// copy the server did not name.
+    ///
+    /// Input: the move.
+    pub fn was_copied_unnamed(&self, action: ActionId) -> Result<bool> {
+        const UNNAMED: &str = "SELECT 1 FROM copied_move WHERE action_id = ?1 AND uid IS NULL";
+        self.read(|conn| Ok(conn.prepare_cached(UNNAMED)?.exists([action.0])?))
+    }
+
+    /// The copies the server named whose move was refused for good.
+    ///
+    /// Input: the account. A message with a queued action waits. Returns
+    /// them; whether a copy is wanted depends on its original, which only
+    /// the server can tell about.
+    pub fn copies_of_refused_moves(&self, account: AccountId) -> Result<Vec<CopiedMove>> {
+        self.read(|conn| {
+            let sql = format!("{NAMED_COPIES} AND d.account_id = ?1 AND {NOTHING_QUEUED} ORDER BY c.id");
+            let mut stmt = conn.prepare_cached(&sql)?;
+            let rows = stmt.query_map([account.0], copied_from_row)?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
     }
 
-    /// The newest note there is.
+    /// Settle the copies the server did not name, once their moves are over.
     ///
-    /// Returns its id, zero without any. A sync takes it before it looks at
-    /// the mailboxes: only what was noted up to then can be judged by it.
-    pub fn latest_copied_move(&self) -> Result<CopiedMoveId> {
-        self.read(|conn| {
-            Ok(conn.query_row("SELECT coalesce(max(id), 0) FROM copied_move", [], |row| row.get(0).map(CopiedMoveId))?)
-        })
-    }
-
-    /// The copies moves left behind that can go, after a complete sync.
-    ///
-    /// Inputs: the account and [`Store::latest_copied_move`] from before the
-    /// sync. A message with a queued action waits. Of the others, a note is
-    /// forgotten when its copy is not there (never made, moved on, the
-    /// mailbox renumbered) or is the only one the message has. Returns the
-    /// rest, each with a copy that stays.
-    pub fn extra_copies(&self, account: AccountId, up_to: CopiedMoveId) -> Result<Vec<ExtraCopy>> {
+    /// Inputs: the account and the mailboxes the server just listed whole. A
+    /// message with a queued action waits, and so does one whose old or new
+    /// mailbox is not among those. The others are forgotten; nothing is
+    /// removed. Returns the names of the mailboxes that hold a message twice
+    /// because of it, or that hold it beside its original, one per message.
+    pub fn settle_unnamed_copies(&self, account: AccountId, listed: &HashSet<MailboxId>) -> Result<Vec<String>> {
         self.write(|tx| {
-            let notes: Vec<CopiedMoveId> = tx
-                .prepare_cached(
-                    "SELECT c.id FROM copied_move c JOIN mailbox b ON b.id = c.mailbox_id
-                     WHERE b.account_id = ?1 AND c.made = 1 AND c.id <= ?2
-                       AND NOT EXISTS (SELECT 1 FROM action a
-                                       WHERE a.message_id = c.message_id AND a.state = 'pending')
-                     ORDER BY c.id",
-                )?
-                .query_map(params![account.0, up_to.0], |row| row.get(0).map(CopiedMoveId))?
+            let sql = format!(
+                "SELECT c.id, c.message_id, c.source_mailbox_id, c.source_uid, d.id, d.name
+                 FROM copied_move c JOIN mailbox d ON d.id = c.mailbox_id
+                 WHERE d.account_id = ?1 AND c.uid IS NULL AND {NOTHING_QUEUED} ORDER BY c.id"
+            );
+            let notes: Vec<(CopiedMoveId, i64, MailboxId, u32, MailboxId, String)> = tx
+                .prepare_cached(&sql)?
+                .query_map([account.0], |row| {
+                    let (source, dest) = (MailboxId(row.get(2)?), MailboxId(row.get(4)?));
+                    Ok((CopiedMoveId(row.get(0)?), row.get(1)?, source, row.get(3)?, dest, row.get(5)?))
+                })?
                 .collect::<rusqlite::Result<_>>()?;
-            let mut extra = Vec::new();
-            for id in notes {
-                match find_extra(tx, id)? {
-                    Some(copy) => extra.push(copy),
-                    None => forget(tx, id)?,
+            let mut twice = Vec::new();
+            let mut told = HashSet::new();
+            for (id, message, source, source_uid, dest, name) in notes {
+                if !listed.contains(&source) || !listed.contains(&dest) {
+                    continue;
+                }
+                forget(tx, id)?;
+                let has_two: bool = tx.query_row(
+                    "SELECT count(*) + (count(*) > 0 AND EXISTS (SELECT 1 FROM mailbox_message
+                                                                 WHERE mailbox_id = ?3 AND uid = ?4 AND message_id = ?1))
+                            > 1
+                     FROM mailbox_message WHERE message_id = ?1 AND mailbox_id = ?2 AND uid > 0",
+                    params![message, dest.0, source.0, source_uid],
+                    |row| row.get(0),
+                )?;
+                if has_two && told.insert((message, dest)) {
+                    twice.push(name);
                 }
             }
-            Ok(extra)
+            Ok(twice)
         })
     }
 
-    /// Record that a copy a move left behind was removed on the server.
+    /// Record that the copy of a refused move was removed on the server.
     ///
-    /// Input: the copy. Its row goes with the note; the message stays, since
-    /// it has another copy.
-    pub fn extra_copy_removed(&self, copy: &ExtraCopy) -> Result<()> {
+    /// Input: the copy. Its row goes with the note; the original stays.
+    pub fn copied_move_removed(&self, copied: &CopiedMove) -> Result<()> {
         self.write(|tx| {
-            delete_copy(tx, copy.extra.mailbox, copy.extra.uid.into())?;
-            forget(tx, copy.id)
+            delete_copy(tx, copied.copy.mailbox, copied.copy.uid.into())?;
+            forget(tx, copied.id)
         })
     }
 }
@@ -164,46 +196,27 @@ fn forget(tx: &Transaction<'_>, id: CopiedMoveId) -> Result<()> {
     Ok(())
 }
 
-/// Read a place from a row that starts with mailbox, name, UIDVALIDITY and UID.
+/// Forget the copies the server named to a move that is done.
 ///
-/// Input: the row. Returns the place.
-fn place(row: &Row<'_>) -> rusqlite::Result<ServerPlace> {
-    Ok(ServerPlace {
-        mailbox: MailboxId(row.get(0)?),
-        name: row.get(1)?,
-        uidvalidity: row.get(2)?,
-        uid: row.get(3)?,
-    })
+/// Inputs: the transaction and the move. One it did not name may be there
+/// still beside the one of a later attempt, and stays noted. Returns an error
+/// if the statement fails.
+pub(crate) fn forget_named(tx: &Transaction<'_>, action: ActionId) -> Result<()> {
+    tx.execute("DELETE FROM copied_move WHERE action_id = ?1 AND uid IS NOT NULL", [action.0])?;
+    Ok(())
 }
 
-/// The copy a note is about, if it is there and not the message's only one.
+/// Read a row of [`NAMED_COPIES`].
 ///
-/// Inputs: the transaction and the note. Copies marked deleted do not count,
-/// on either side. Returns it with the copy that stays: one in another
-/// mailbox before one in the same, and the newest of those.
-fn find_extra(tx: &Transaction<'_>, id: CopiedMoveId) -> Result<Option<ExtraCopy>> {
-    let extra = tx
-        .query_row(
-            "SELECT c.mailbox_id, b.name, c.uidvalidity, c.uid, c.message_id
-             FROM copied_move c JOIN mailbox b ON b.id = c.mailbox_id AND b.uidvalidity = c.uidvalidity
-             JOIN mailbox_message mm ON mm.mailbox_id = c.mailbox_id AND mm.uid = c.uid AND mm.message_id = c.message_id
-             WHERE c.id = ?1 AND mm.flags & ?2 = 0",
-            params![id.0, Flags::DELETED.0],
-            |row| Ok((place(row)?, row.get::<_, i64>(4)?)),
-        )
-        .optional()?;
-    let Some((extra, message)) = extra else { return Ok(None) };
-    let other = tx
-        .query_row(
-            "SELECT mm.mailbox_id, b.name, b.uidvalidity, mm.uid
-             FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
-             WHERE mm.message_id = ?1 AND mm.uid > 0 AND mm.flags & ?2 = 0 AND b.uidvalidity IS NOT NULL
-               AND NOT (mm.mailbox_id = ?3 AND mm.uid = ?4)
-               AND b.account_id = (SELECT account_id FROM mailbox WHERE id = ?3)
-             ORDER BY mm.mailbox_id = ?3, mm.uid DESC LIMIT 1",
-            params![message, Flags::DELETED.0, extra.mailbox.0, extra.uid],
-            place,
-        )
-        .optional()?;
-    Ok(other.map(|other| ExtraCopy { id, extra, other }))
+/// Input: the row. Returns the copy with its original.
+fn copied_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CopiedMove> {
+    let place = |at: usize| -> rusqlite::Result<ServerPlace> {
+        Ok(ServerPlace {
+            mailbox: MailboxId(row.get(at)?),
+            name: row.get(at + 1)?,
+            uidvalidity: row.get(at + 2)?,
+            uid: row.get(at + 3)?,
+        })
+    };
+    Ok(CopiedMove { id: CopiedMoveId(row.get(0)?), original: place(1)?, copy: place(5)? })
 }

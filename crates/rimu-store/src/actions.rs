@@ -34,6 +34,7 @@ use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 use crate::accounts::begin_generation;
 use crate::batches::{BatchId, RENUMBERED};
+use crate::copied_moves;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::query::copy_elsewhere_in;
@@ -575,6 +576,8 @@ fn complete(tx: &Transaction<'_>, action: &Action, prev_flags: u32, new_uid: Opt
             if let Some(uid) = new_uid {
                 insert_copy(tx, dest, i64::from(uid), action.doc_id, prev_flags)?;
             }
+            // The copy it made is where it belongs.
+            copied_moves::forget_named(tx, action.id)?;
         }
     }
     let undone = waiting_opposite(tx, action)?;

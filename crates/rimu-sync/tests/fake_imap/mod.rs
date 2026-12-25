@@ -82,7 +82,8 @@ pub struct FakeMailbox {
     /// server is busy.
     pub busy: bool,
     /// When set on any mailbox, the server has no UIDPLUS: it does not name
-    /// the capability, refuses `UID EXPUNGE` and gives no `APPENDUID`.
+    /// the capability, refuses `UID EXPUNGE` and gives no `APPENDUID` and, for
+    /// `UID COPY`, no `COPYUID`.
     pub no_uidplus: bool,
     /// When set, APPEND into this mailbox stores the message with a header
     /// of the server's own in front, as Exchange does.
@@ -103,9 +104,6 @@ pub struct FakeMailbox {
     pub busy_for: Option<&'static str>,
     /// When set on any mailbox, the server does not have `MOVE`.
     pub no_move: bool,
-    /// When set, the connection drops when `UID COPY` from this mailbox
-    /// arrives, before anything is copied.
-    pub drop_before_copy: bool,
     /// The same as `busy_for`, but refused for good.
     pub refuse_for: Option<&'static str>,
     /// When set, a `UID FETCH` of `ENVELOPE` in this mailbox (the check of
@@ -148,14 +146,43 @@ pub struct FakeMailbox {
     /// When set, such a command is carried out, then the connection drops
     /// before the answer.
     pub drop_after_change: bool,
+    /// When set, what goes wrong with the next command of a kind while this
+    /// mailbox is selected; it happens once.
+    pub fault: Option<Fault>,
     /// When set, `UID MOVE` out of this mailbox is given this tagged answer
     /// and moves nothing.
     pub refuse_move: Option<&'static str>,
-    /// When set, `UID MOVE` out of this mailbox does not name the new copy.
+    /// When set, `UID MOVE` and `UID COPY` out of this mailbox do not name the
+    /// new copy.
     pub no_copyuid: bool,
     /// When set, SELECT of this mailbox names these PERMANENTFLAGS, as IMAP
     /// text, and a flag change with any other keyword is answered NO.
     pub permanent_flags: Option<&'static str>,
+}
+
+/// What goes wrong with one command.
+#[derive(Debug, Clone)]
+pub struct Fault {
+    /// How the command starts, such as `UID COPY`.
+    pub command: &'static str,
+    /// What happens to it.
+    pub kind: FaultKind,
+    /// When set, the server waits at this barrier twice before that shows, as
+    /// `list_pause` does.
+    pub pause: Option<Arc<tokio::sync::Barrier>>,
+}
+
+/// The ways a command can go wrong.
+// Every test program has this module, and few use all of them.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaultKind {
+    /// The connection drops and the command is not carried out.
+    NotArrived,
+    /// The command is carried out, then the connection drops.
+    NoAnswer,
+    /// It is answered NO for good and not carried out.
+    Refused,
 }
 
 /// When the fake server refuses an APPEND.
@@ -233,6 +260,22 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             if upper.starts_with("UID STORE ") && mailbox.drop_after_stores == Some(0) {
                 return;
             }
+        }
+        let fault = {
+            let mut state = mailboxes.lock().unwrap();
+            let mailbox = selected.as_ref().and_then(|name| state.get_mut(name));
+            mailbox.and_then(|m| m.fault.take_if(|fault| upper.starts_with(fault.command)))
+        };
+        if let Some(Fault { kind: kind @ (FaultKind::NotArrived | FaultKind::Refused), pause, .. }) = &fault {
+            if let Some(pause) = pause {
+                pause.wait().await;
+                pause.wait().await;
+            }
+            if *kind == FaultKind::NotArrived {
+                return;
+            }
+            write.write_all(format!("{tag} NO [CANNOT] not possible\r\n").as_bytes()).await.unwrap();
+            continue;
         }
         let status = if upper.starts_with("AUTHENTICATE XOAUTH2") {
             // The client sends the base64 response on the next line; accept the token "good-token".
@@ -419,9 +462,8 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let (uid, dest) = rest[9..].split_once(' ').unwrap();
             let (uid, dest) = (uid.parse::<u32>().unwrap(), dest.trim_matches('"').to_string());
             let mut state = mailboxes.lock().unwrap();
-            if state[selected.as_ref().unwrap()].drop_before_copy {
-                return;
-            }
+            let names_copies =
+                !state[selected.as_ref().unwrap()].no_copyuid && !state.values().any(|mailbox| mailbox.no_uidplus);
             if !state.contains_key(&dest) {
                 "NO [TRYCREATE] no such destination".to_string()
             } else {
@@ -430,9 +472,12 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                         let target = state.get_mut(&dest).unwrap();
                         let new_uid = target.messages.keys().next_back().map_or(1, |last| last + 1);
                         target.messages.insert(new_uid, message);
-                        out.extend(
-                            format!("* OK [COPYUID {} {uid} {new_uid}] copied\r\n", target.uidvalidity).as_bytes(),
-                        );
+                        if names_copies {
+                            out.extend(
+                                format!("* OK [COPYUID {} {uid} {new_uid}] copied\r\n", target.uidvalidity)
+                                    .as_bytes(),
+                            );
+                        }
                         "OK COPY done".to_string()
                     }
                     None => "NO no such message".to_string(),
@@ -705,6 +750,13 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             if dropped {
                 return;
             }
+        }
+        if let Some(Fault { pause, .. }) = fault {
+            if let Some(pause) = pause {
+                pause.wait().await;
+                pause.wait().await;
+            }
+            return;
         }
         out.extend(format!("{tag} {status}\r\n").as_bytes());
         if write.write_all(&out).await.is_err() || upper == "LOGOUT" {
