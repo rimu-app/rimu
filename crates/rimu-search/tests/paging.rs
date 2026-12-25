@@ -59,7 +59,7 @@ fn read_all(
     let query = parse_query(query);
     let mut out = Vec::new();
     loop {
-        let opts = SearchOptions { mode: SearchMode::Hybrid, sort, limit: PAGE, offset: out.len() };
+        let opts = SearchOptions { mode: SearchMode::Hybrid, sort, limit: PAGE, offset: out.len(), ..SearchOptions::default() };
         let page = index.search_with(&query, None, semantic, &opts).unwrap();
         assert_eq!(page.total, MATCHES as usize, "{sort:?} at {}", out.len());
         out.extend(page.hits.iter().map(|hit| (hit.doc_id, hit.date.unwrap_or(0))));

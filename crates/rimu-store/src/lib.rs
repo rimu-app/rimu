@@ -57,6 +57,7 @@ mod senders;
 mod sent_marks;
 mod signing_keys;
 mod snooze;
+mod stale_index;
 mod system_search;
 mod templates;
 mod threading;
@@ -96,7 +97,7 @@ pub use mailbox_admin::{
     MailboxDeleteSummary, MailboxRenamed, FALLBACK_DELIMITER,
 };
 pub use mailbox_name::{decode_mailbox_name, encode_mailbox_name};
-pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState, MAY_HAVE_BEEN_DELIVERED};
+pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState, RemovedOutgoing, MAY_HAVE_BEEN_DELIVERED};
 pub use outgoing_signing::OutgoingSigning;
 pub use private_dir::{create_private_dir, restrict_to_owner};
 pub use reading_order::ReadingStart;
@@ -105,6 +106,7 @@ pub use rules::{
     MatchMode, Rule, RuleAction, RuleActionKind, RuleCondition, RuleDraft, RuleError, RuleField, RuleId, RuleProblem,
     RuleTest,
 };
+pub use stale_index::{IndexKind, StaleEntry};
 pub use saved_searches::{SavedSearch, SavedSearchId, SavedSearchSort};
 pub use scans::{QueuedScan, ScanStart, WaitingScan, MAX_ATTEMPTS};
 pub use templates::{SaveTemplate, Template, TemplateFile, TemplateId, TEMPLATE_FILES_LIMIT};

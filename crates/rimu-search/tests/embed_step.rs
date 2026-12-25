@@ -1,15 +1,28 @@
 //! Background embedding in small steps: newest first, resumable, yielding to
 //! searches, and never embedding a query when there are no vectors.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use rimu_embed::{Embedder, HashEmbedder, VectorStore};
 use rimu_model::{DocId, IndexDoc};
-use rimu_search::{embed_missing, embed_step, parse_query, EmbedStep, SearchIndex, SearchOptions};
+use rimu_search::{embed_missing, parse_query, EmbedLimits, EmbedStep, SearchIndex, SearchOptions};
 
 /// 2024-10-14T10:00:00Z.
 const BASE_DATE: i64 = 1_728_900_000;
+
+/// [`rimu_search::embed_step`] where no message's text changed.
+fn embed_step(
+    index: &SearchIndex,
+    embedder: &dyn Embedder,
+    store: &Mutex<VectorStore>,
+    max_messages: usize,
+    yield_now: &dyn Fn() -> bool,
+) -> anyhow::Result<EmbedStep> {
+    let limits = EmbedLimits { stale: &HashSet::new(), is_current: &|| true };
+    Ok(rimu_search::embed_step(index, embedder, store, max_messages, yield_now, &limits)?.0)
+}
 
 /// Build a message of account `work@example.com` dated `day` days after [`BASE_DATE`].
 fn msg(id: DocId, subject: &str, day: i64, body: &str) -> IndexDoc {
@@ -216,4 +229,36 @@ fn a_message_purged_during_its_step_gets_no_vector() {
     let store = store.lock().unwrap();
     assert!(!store.contains(5), "the purged message has no vector");
     assert!(store.contains(4));
+}
+
+/// A message the index holds an old text of waits, and one whose vectors are
+/// of an old text gets new ones; neither is found until then. Nothing is
+/// written once a text changed while the model ran.
+#[test]
+fn an_old_text_is_neither_embedded_nor_found() {
+    let (tmp, index) = index_of(&five());
+    let embedder = HashEmbedder::new(64);
+    let store = vectors(&tmp);
+    embed_step(&index, &embedder, &store, 100, &|| false).unwrap();
+    store.lock().unwrap().set_stale([1, 2]);
+    let stale = HashSet::from([1]);
+    let find = || {
+        let options = SearchOptions { stale: std::sync::Arc::new(stale.clone()), ..SearchOptions::default() };
+        let store = store.lock().unwrap();
+        index.search_with(&parse_query("figures"), None, Some((&embedder, &store)), &options).unwrap()
+    };
+    assert_eq!(find().total, 4, "not the one the index is behind with");
+    let by_meaning = |query: &str| {
+        let query = embedder.embed_query(query).unwrap();
+        store.lock().unwrap().search(&query, 10, None).into_iter().map(|hit| hit.0).collect::<HashSet<_>>()
+    };
+    assert_eq!(by_meaning("figures"), HashSet::from([3, 4, 5]));
+
+    for (is_current, embedded) in [(false, 0), (true, 1)] {
+        let limits = EmbedLimits { stale: &stale, is_current: &|| is_current };
+        let (step, written) = rimu_search::embed_step(&index, &embedder, &store, 100, &|| false, &limits).unwrap();
+        assert_eq!((step.embedded, step.remaining), (embedded, 1 - embedded));
+        assert_eq!(written, if is_current { vec![2] } else { vec![] });
+    }
+    assert_eq!(by_meaning("figures"), HashSet::from([2, 3, 4, 5]));
 }

@@ -1040,6 +1040,33 @@ fn a_queued_message_with_a_very_long_text_reopens_in_full() {
     assert_eq!(core.store().draft(draft).unwrap().markdown.trim_end().chars().count(), text.chars().count());
 }
 
+/// Taking a waiting message back also says what was saved, so the caller has
+/// it whatever becomes of the draft.
+#[test]
+fn a_message_taken_back_comes_with_its_draft() {
+    let (_dir, core, ..) = fixture();
+    let account = core.store().accounts().unwrap()[0].id;
+    let message = rimu_core::Draft {
+        account,
+        from: None,
+        to: vec![rimu_model::Address { name: None, email: Some("bob@example.com".into()) }],
+        cc: Vec::new(),
+        bcc: vec![rimu_model::Address { name: None, email: Some("eve@example.com".into()) }],
+        subject: "Taken back".into(),
+        markdown: "Hello".into(),
+        in_reply_to: None,
+        forward_of: None,
+        quoted: None,
+        attachments: Vec::new(),
+        adds_signature: None,
+    };
+    let id = core.send(&message, std::time::Duration::from_secs(60)).unwrap();
+    let (draft, content) = core.take_back_outgoing(id).unwrap().expect("still waiting");
+    assert_eq!(content, core.store().draft(draft).unwrap());
+    assert_eq!((content.subject.as_str(), content.bcc.len()), ("Taken back", 1));
+    assert!(core.take_back_outgoing(id).unwrap().is_none());
+}
+
 #[test]
 fn a_message_being_sent_cannot_be_taken_back_and_leaves_no_draft() {
     let (_dir, core, ..) = fixture();

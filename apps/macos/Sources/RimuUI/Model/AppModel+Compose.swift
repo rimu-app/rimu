@@ -242,6 +242,8 @@ extension AppModel {
     ///
     /// - Parameter id: The draft id.
     public func openSavedDraft(_ id: Int64) async {
+        let reading: UUID = workUnderWay.begin(drafts.first { $0.id == id }?.accountId)
+        defer { workUnderWay.end(reading) }
         // An editor whose first save made this draft may not have its
         // id yet: it is that draft's editor, or the send that owns it.
         await compose.firstSavesFinished()
@@ -374,6 +376,11 @@ extension AppModel {
         model.onDraftTouched = { [weak self, weak model] id in
             self?.draftChanged(id)
             if let model {
+                self?.noteWritten(model)
+            }
+        }
+        model.onWorkBegun = { [weak self] model in
+            if model.isStoring {
                 self?.noteWritten(model)
             }
         }

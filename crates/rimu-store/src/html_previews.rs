@@ -49,6 +49,8 @@ impl Store {
                 "UPDATE message SET preview = ?2, indexed = 0, system_search = 0 WHERE id = ?1",
                 params![id, preview],
             )?;
+            // The text it was read as changed with it.
+            crate::stale_index::note_stale(tx, id)?;
             Ok(true)
         })
     }

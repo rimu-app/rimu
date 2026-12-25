@@ -75,6 +75,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0068_flags_compared.sql"),
     include_str!("../migrations/0069_reading_order.sql"),
     include_str!("../migrations/0070_undone_copies.sql"),
+    include_str!("../migrations/0071_stale_index.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -801,6 +802,8 @@ mod tests {
                 "waiting_snooze_message_by_snooze",
                 "waiting_draft_link_by_message",
                 "kept_file_by_size",
+                "stale_index_keywords",
+                "stale_index_message_deleted",
             ];
             after.retain(|(name, _)| !added.contains(&name.as_str()));
             assert_eq!(after, triggers_before, "every trigger and index as it was");

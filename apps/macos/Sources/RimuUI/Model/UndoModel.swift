@@ -119,6 +119,18 @@ public struct UndoOffer: Equatable, Sendable {
         }
     }
 
+    /// The entry in the Outbox that undoing takes back; `nil` for anything but a message that was queued.
+    var outboxID: Int64? {
+        switch kind {
+        case .send(let id, _), .unsubscribeEmail(let id, _), .inviteAnswer(let id, _, _), .scheduledSend(let id):
+            return id
+        case .move, .flag, .markedAllRead, .deletedForGood, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled,
+            .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .snooze, .unsnooze, .done,
+            .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
+            return nil
+        }
+    }
+
     /// Whether it can be taken back only until a moment that comes by itself:
     /// mail leaves, or the server hears of a deletion. Such an Undo is asked of the core at once.
     var hasTimeLimit: Bool {

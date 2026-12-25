@@ -236,8 +236,8 @@ public final class RimuMailService: MailService {
     /// Forwards to `Rimu.removeAccount(accountId:)`.
     ///
     /// - Parameter accountId: The account.
-    /// - Returns: Messages deleted.
-    public func removeAccount(accountId: Int64) throws -> UInt64 {
+    /// - Returns: Messages deleted, and what was in the outbox and not sent.
+    public func removeAccount(accountId: Int64) throws -> RemovedAccount {
         try core.removeAccount(accountId: accountId)
     }
 
@@ -902,8 +902,8 @@ public final class RimuMailService: MailService {
 
     /// Forwards to `Rimu.outgoingToDraft(outboxId:)`.
     ///
-    /// - Returns: The saved draft id, or `nil`.
-    public func outgoingToDraft(outboxId: Int64) throws -> Int64? {
+    /// - Returns: The saved draft, or `nil`.
+    public func outgoingToDraft(outboxId: Int64) throws -> TakenBack? {
         try core.outgoingToDraft(outboxId: outboxId)
     }
 

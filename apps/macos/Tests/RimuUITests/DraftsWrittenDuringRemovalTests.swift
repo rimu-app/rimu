@@ -9,12 +9,13 @@ import XCTest
 /// were closed before the account was gone. The removal is held in the fake.
 @MainActor
 final class DraftsWrittenDuringRemovalTests: XCTestCase {
-    /// Accounts 1 "Work" (inbox 10 with the open conversation 1 to 3 and the
-    /// waiting message 30) and 2 "Personal", with the removal of the first
+    /// Accounts 1 "Work" (inbox 10 with the open conversation 1 to 3, and
+    /// perhaps the waiting message 30) and 2 "Personal", with the removal of the first
     /// confirmed and held.
     ///
+    /// - Parameter waits: Whether that message is in the Outbox.
     /// - Returns: The fake, a model over it and the removal.
-    private func startRemoval() async throws -> (FakeMailService, AppModel, Task<RemovalOutcome, Never>) {
+    private func startRemoval(waits: Bool = false) async throws -> (FakeMailService, AppModel, Task<RemovalOutcome, Never>) {
         let service: FakeMailService = FakeMailService()
         service.addAccount(id: 1, email: "work@example.com", displayName: "Work", signature: "-- Work")
         service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
@@ -22,9 +23,11 @@ final class DraftsWrittenDuringRemovalTests: XCTestCase {
         service.setThread([1, 2, 3], threadId: 100)
         service.addAccount(id: 2, email: "personal@example.com", displayName: "Personal", signature: "-- Personal")
         service.addMailbox(id: 20, accountID: 2, name: "INBOX", kind: .inbox)
-        service.addOutboxEntry(
-            id: 30, accountID: 1, subject: "Waiting", to: [Person(name: "Ann", email: "ann@example.com")],
-            notBefore: Int64(Date().timeIntervalSince1970) + 3600, attachments: ["notes.txt"])
+        if waits {
+            service.addOutboxEntry(
+                id: 30, accountID: 1, subject: "Waiting", to: [Person(name: "Ann", email: "ann@example.com")],
+                notBefore: Int64(Date().timeIntervalSince1970) + 3600, attachments: ["notes.txt"])
+        }
         let model: AppModel = await QuickReplyFixtures.makeModel(service)
         await model.outbox.refresh()
         model.askToRemove(1)
@@ -162,7 +165,7 @@ final class DraftsWrittenDuringRemovalTests: XCTestCase {
     /// opened from there and closed.
     func testAMessageTakenBack() async throws {
         for opens in [false, true] {
-            let (service, model, removal) = try await startRemoval()
+            let (service, model, removal) = try await startRemoval(waits: true)
             if opens {
                 await model.editOutgoing(30)
                 await model.compose.closeWindow(try XCTUnwrap(model.compose.models.values.first))

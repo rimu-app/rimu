@@ -49,8 +49,9 @@ struct NamedDrafts {
         answered[accountID] = named(for: accountID).filter { ids.contains($0.id) }
     }
 
-    /// The drafts written for an account since its removal began: nobody was
-    /// asked about them, unless they were named before.
+    /// The drafts written for an account since its removal began, or being
+    /// written, and not settled yet: nobody was asked about them, unless they
+    /// were named before.
     ///
     /// - Parameter accountID: The account being removed.
     /// - Returns: Their editors, also those that have closed.
@@ -58,14 +59,23 @@ struct NamedDrafts {
         written[accountID] ?? []
     }
 
-    /// A draft was written for an account that is being removed: its saved
-    /// version may go with the account, so the editor is held.
+    /// A draft is or was written for an account that is being removed: its
+    /// saved version may go with the account, so the editor is held.
     ///
     /// - Parameters:
     ///   - editor: The editor.
     ///   - accountID: The account.
     mutating func noteWritten(_ editor: ComposeModel, of accountID: Int64) {
         written[accountID] = Self.union(written[accountID] ?? [], [editor])
+    }
+
+    /// Drafts written meanwhile are settled; one that is written again is noted again.
+    ///
+    /// - Parameters:
+    ///   - editors: Their editors.
+    ///   - accountID: The account being removed.
+    mutating func settled(_ editors: [ComposeModel], of accountID: Int64) {
+        written[accountID]?.removeAll { editor in editors.contains { $0 === editor } }
     }
 
     /// No removal of the account runs any more: what was written meanwhile

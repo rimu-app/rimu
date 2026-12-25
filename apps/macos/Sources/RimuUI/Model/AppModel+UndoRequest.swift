@@ -8,7 +8,7 @@ enum TimedUndoAnswer: Sendable {
     /// Whether a queued message was still there to be cancelled.
     case cancelled(Bool)
     /// The saved draft a scheduled message became; `nil` when it had left the Outbox.
-    case draft(Int64?)
+    case draft(TakenBack?)
     /// What came back of a deletion.
     case batch(BatchUndoResult)
     /// It could not be asked, and why.
@@ -43,6 +43,9 @@ struct UndoRequest {
     /// What was chosen last when it was asked for: the cursor goes back only
     /// while that is so.
     var choice: LastChoice
+    /// Notes that a queued message is being taken back, which the removal of
+    /// its account waits for (`workUnderWay`); `nil` for anything else.
+    let work: UUID?
 }
 
 /// Undo: what it is about, and when it is done. Something with a time limit
@@ -205,7 +208,8 @@ extension AppModel {
     /// - Returns: The request.
     private func undoRequest(for offer: UndoOffer) -> UndoRequest {
         undo.take(offer)
-        return UndoRequest(offer: offer, answer: askToTakeBack(offer), choice: lastChoice)
+        let work: UUID? = offer.outboxID.map { workUnderWay.begin(offer.accountID ?? accountOfOutgoing($0)) }
+        return UndoRequest(offer: offer, answer: askToTakeBack(offer), choice: lastChoice, work: work)
     }
 
     /// Ask the core to take something back before it is too late.
@@ -283,6 +287,17 @@ extension AppModel {
             } catch {
                 return .failed(ErrorText.describe(error))
             }
+        }
+    }
+
+    /// Remove the notice that Undo came too late for a message that did not
+    /// leave: the removal of its account took it out of the Outbox first,
+    /// and it is a draft again (`takeIn`).
+    ///
+    /// - Parameter returned: The outbox ids of the messages that came back.
+    func forgetTooLate(for returned: [Int64]) {
+        if let late = tooLateToUndo, returned.contains(late), notice == Self.alreadyOnItsWay {
+            notice = nil
         }
     }
 

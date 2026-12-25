@@ -356,6 +356,12 @@ public final class ComposeModel: Identifiable {
     @ObservationIgnored public internal(set) var autosaveTask: Task<Void, Never>?
     /// The running or last save, so saves never overlap.
     @ObservationIgnored var saveChain: Task<Void, Never>?
+    /// The saves, closes and discards that have not ended (`beginWork`).
+    @ObservationIgnored var savesUnderWay: Int = 0
+    /// The sends that have not ended (`beginWork`).
+    @ObservationIgnored var sendsUnderWay: Int = 0
+    /// Called when the editor begins to save, close, discard or send, before it waits for anything.
+    @ObservationIgnored var onWorkBegun: (@MainActor (ComposeModel) -> Void)?
     /// The mail core, for the extensions.
     @ObservationIgnored var mailService: MailService { service }
 
@@ -963,6 +969,8 @@ public final class ComposeModel: Identifiable {
             return nil
         }
         sendError = nil
+        beginWork(.sending)
+        defer { endWork(.sending) }
         guard case .send(let sendAt) = await attachmentDecision(scheduled: scheduled), phase == .editing, !isDiscarding,
             !isDiscarded, sendEnvelope == pressed
         else {

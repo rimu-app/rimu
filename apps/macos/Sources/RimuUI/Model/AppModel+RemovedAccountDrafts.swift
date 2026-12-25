@@ -60,21 +60,57 @@ extension AppModel {
     /// that stays after its conversation went moves to a compose window; one
     /// of another account is saved there as a draft. An editor with nothing
     /// in it closes. Drafts of other accounts that answer a deleted message
-    /// no longer name it.
+    /// no longer name it. What is under way is waited for first.
     ///
     /// - Parameters:
     ///   - accountID: The removed account.
     ///   - mailboxes: The mailboxes it had.
     ///   - chosen: The user's choice for the drafts the dialog named.
     func settleDrafts(ofRemoved accountID: Int64, mailboxes: Set<Int64>, chosen: RemovedDrafts) async {
+        await workFinished(of: accountID)
         let open: [ComposeModel] = openDrafts
-        for editor in settings.namedDrafts.answered(for: accountID) + settings.namedDrafts.written(for: accountID)
-        where editor.draft.accountID == accountID && isDraftLeft(editor) && !open.contains(where: { $0 === editor }) {
+        let written: [ComposeModel] = settings.namedDrafts.written(for: accountID)
+        for editor in settings.namedDrafts.answered(for: accountID) + written
+        where (editor.draft.accountID == accountID || editor.isStored(inAccount: accountID)) && isDraftLeft(editor)
+            && !open.contains(where: { $0 === editor })
+        {
             // Closed: whoever opens the draft from here on gets this editor.
             compose.keepUnsaved(editor)
         }
         for editor in compose.inOrderMade(openDrafts) where !editor.isDiscarded {
             await settle(editor, ofRemoved: accountID, mailboxes: mailboxes, chosen: chosen)
+        }
+        settings.namedDrafts.settled(written, of: accountID)
+    }
+
+    /// Take in the messages that were in the Outbox of an account when the
+    /// core removed it. One that was not handed to the server is a draft
+    /// again, in the editor it was sent from while there is one, and is
+    /// settled as a draft written during the removal (`settleDrafts`). One
+    /// the server may have does not come back, as that would read as unsent:
+    /// the Activity log says so.
+    ///
+    /// - Parameters:
+    ///   - removed: What the core deleted.
+    ///   - account: The account.
+    func takeIn(_ removed: RemovedAccount, of account: AccountInfo) async {
+        // An editor that has not heard yet that its message was queued is that message's.
+        await workFinished(of: account.id)
+        for message in removed.unsent {
+            let editor: ComposeModel =
+                compose.editor(sentAs: message.outboxId) ?? makeComposeModel(ComposeDraft(info: message.draft), focus: .body)
+            editor.returnUnsent()
+            readerWithBox(of: editor)?.quickReply = nil
+            compose.keepUnsaved(editor)
+            noteWritten(editor)
+        }
+        forgetTooLate(for: removed.unsent.map(\.outboxId))
+        let gone: Set<Int64> = Set(removed.unsent.map(\.outboxId) + removed.undelivered.map(\.outboxId))
+        undo.forget { $0.outboxID.map(gone.contains) ?? false }
+        if !removed.undelivered.isEmpty {
+            activity.record(
+                ActivityEvents.undelivered(
+                    removed.undelivered, accountName: AccountText.name(of: account), now: Date()))
         }
     }
 
@@ -93,9 +129,7 @@ extension AppModel {
         _ editor: ComposeModel, ofRemoved accountID: Int64, mailboxes: Set<Int64>, chosen: RemovedDrafts
     ) async {
         let deleted: Set<UInt64> = await deletedMessages(of: editor)
-        await compose.windowClosingFinished(editor.id)
-        await editor.closeFinished()
-        await editor.saveFinished()
+        await editor.workFinished()
         guard !editor.isDiscarded else {
             return
         }
@@ -147,10 +181,11 @@ extension AppModel {
             if editor.saveError != nil {
                 compose.keepUnsaved(editor)
             }
-        } else if destination != nil, editor.saveError != nil,
+        }
+        if editor.saveError != nil, editor.savedDraftID == nil,
             compose.isKept(editor.id) || (compose.model(for: editor.id) == nil && readerWithBox(of: editor) == nil)
         {
-            // Saved nowhere now: its window says why.
+            // Saved nowhere now, whoever chose its account: its window says why.
             showInWindow(editor)
         }
     }
@@ -234,6 +269,14 @@ extension ComposeModel {
         isDiscarded = true
     }
 
+    /// Edit a message again that was queued and not sent: all of it counts
+    /// as the user's and as unsaved.
+    func returnUnsent() {
+        reopenAfterUndo()
+        isCancelledMessage = true
+        initialDraft = ComposeDraft(accountID: draft.accountID, to: "", subject: "", markdown: "")
+    }
+
     /// Go on without a removed account: links to deleted messages go. A
     /// draft stored in it has no saved draft any more, so all of its text
     /// counts as unsaved, also in one opened and not changed. A draft of it becomes
@@ -280,6 +323,8 @@ extension ComposeModel {
         savedContent = nil
         lastSavedAt = nil
         saveError = nil
+        // A send that failed did so since the account was going.
+        sendError = nil
         storedForwardLink = nil
     }
 }

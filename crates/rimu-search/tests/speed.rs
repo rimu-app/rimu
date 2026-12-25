@@ -53,7 +53,7 @@ fn body(state: &mut u64) -> String {
 /// The fastest of five runs of a search, and how many messages it counted.
 fn time(index: &SearchIndex, query: &str, sort: SortOrder, offset: usize) -> (Duration, usize) {
     let parsed = parse_query(query);
-    let opts = SearchOptions { mode: SearchMode::Lexical, sort, limit: 100, offset };
+    let opts = SearchOptions { mode: SearchMode::Lexical, sort, limit: 100, offset, ..SearchOptions::default() };
     (0..5)
         .map(|_| {
             let started = Instant::now();

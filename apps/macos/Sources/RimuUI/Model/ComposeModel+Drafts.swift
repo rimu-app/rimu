@@ -65,6 +65,8 @@ extension ComposeModel {
     /// - Parameter force: Save even when `shouldSave` is false (after an undone
     ///   send, whose saved draft the core deleted).
     public func saveNow(force: Bool = false) async {
+        beginWork(.saving)
+        defer { endWork(.saving) }
         let previous: Task<Void, Never>? = saveChain
         let chain: Task<Void, Never> = Task { @MainActor [weak self] in
             await previous?.value
@@ -165,9 +167,11 @@ extension ComposeModel {
             return
         }
         isDiscarding = true
+        beginWork(.saving)
         defer {
             isDiscarding = false
             disownDraft()
+            endWork(.saving)
         }
         autosaveTask?.cancel()
         await saveChain?.value
@@ -496,11 +500,13 @@ extension ComposeModel {
     public func beginClose() {
         noteLeft()
         failuresWhenLeft = failedAdditions
+        beginWork(.saving)
         let previous: Task<Void, Never>? = closing
         closing = Task { @MainActor in
             await previous?.value
             await self.windowDidClose()
             self.onClosed?(self)
+            self.endWork(.saving)
         }
     }
 

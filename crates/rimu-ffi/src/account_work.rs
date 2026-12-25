@@ -5,17 +5,27 @@
 //! and raced against the account's removal ([`AccountWork::unless_removed`]):
 //! when the removal starts, the future is dropped at its next wait (a
 //! network read or write; the store writes in between are synchronous, so
-//! none is cut in half), and new work for the account is refused.
+//! none is cut in half), and new work for the account is refused. Work that
+//! is handing a message to the server is let go on until that is over, for a
+//! limited time ([`AccountWork::unless_removed_or_sending`]), so that it is
+//! known whether the message went out.
 //! [`AccountWork::quiesce`] returns once nothing is left running, so the
 //! account's rows are deleted with no writer of that account still going.
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Duration;
 
 use tokio::sync::Notify;
 
 use crate::error::RimuError;
+
+/// How often a waiting removal looks whether the message is through.
+const SENDING_CHECK: Duration = Duration::from_millis(20);
+
+/// How long a removal waits for a message that is being handed to the server.
+pub(crate) const SENDING_LIMIT: Duration = Duration::from_secs(10);
 
 /// What runs and what is being removed, by account id.
 #[derive(Default)]
@@ -110,6 +120,33 @@ impl AccountWork {
         }
     }
 
+    /// [`AccountWork::unless_removed`] for work that sends mail.
+    ///
+    /// Inputs: the account, the work, a function that says whether a message
+    /// of the account is being handed to the server right now, and for how
+    /// long at most a removal waits for that to end. No further message may
+    /// be begun once the removal starts
+    /// ([`rimu_core::Core::stop_sending`]). Returns as
+    /// [`AccountWork::unless_removed`].
+    pub(crate) async fn unless_removed_or_sending<T>(
+        &self,
+        account: i64,
+        work: impl Future<Output = T>,
+        is_sending: impl Fn() -> bool,
+        limit: Duration,
+    ) -> Option<T> {
+        tokio::select! {
+            output = work => Some(output),
+            () = async {
+                self.removal_of(account).await;
+                let end = tokio::time::Instant::now() + limit;
+                while is_sending() && tokio::time::Instant::now() < end {
+                    tokio::time::sleep(SENDING_CHECK).await;
+                }
+            } => None,
+        }
+    }
+
     /// Start removing an account: refuse its new work, stop the running
     /// work and wait until it has ended.
     ///
@@ -165,7 +202,8 @@ pub(crate) fn being_removed() -> RimuError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
 
     /// A removal stops running work at its next wait, waits for it to end,
     /// refuses new work meanwhile and allows it again afterwards; other
@@ -199,5 +237,35 @@ mod tests {
         assert!(work.begin(1).is_err(), "still refused while the second removal is under way");
         drop(again);
         assert!(work.begin(1).is_ok(), "the account may work again once no removal is under way");
+    }
+
+    /// A removal lets a message that is being sent end, and then stops the
+    /// work; one that takes too long is not waited for.
+    #[test]
+    fn a_removal_waits_for_the_message_being_sent() {
+        for (sending, limit, ends) in [(100, 10_000, true), (60_000, 100, false)] {
+            let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+            let work = Arc::new(AccountWork::default());
+            let is_sending = Arc::new(AtomicBool::new(true));
+            let running = work.begin(1).unwrap();
+            let pass = {
+                let (work, state) = (Arc::clone(&work), Arc::clone(&is_sending));
+                runtime.spawn(async move {
+                    let _running = running;
+                    let sends = async {
+                        tokio::time::sleep(Duration::from_millis(sending)).await;
+                        state.store(false, Ordering::SeqCst);
+                        std::future::pending::<()>().await;
+                    };
+                    let is_sending = || state.load(Ordering::SeqCst);
+                    work.unless_removed_or_sending(1, sends, is_sending, Duration::from_millis(limit)).await
+                })
+            };
+            let begun = Instant::now();
+            drop(work.quiesce(1));
+            assert_eq!(!is_sending.load(Ordering::SeqCst), ends);
+            assert!(begun.elapsed() < Duration::from_secs(9), "{:?}", begun.elapsed());
+            assert_eq!(runtime.block_on(pass).unwrap(), None, "the pass ends there");
+        }
     }
 }

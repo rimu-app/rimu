@@ -590,3 +590,16 @@ fn an_outlook_card_hides_its_calendar_alternative() {
     assert!(fx.core.message_details(doc).unwrap().attachments.is_empty());
     assert_eq!(fx.core.attachment(doc, 0).unwrap(), None);
 }
+
+/// The answer in the outbox of a removed account becomes the draft that
+/// Cancel in the Outbox makes of it.
+#[test]
+fn an_answer_comes_back_from_a_removed_account_as_from_cancel() {
+    let mut fx = Fixture::new();
+    let doc = fx.google(GOOGLE);
+    let answer = || fx.core.answer_invite(doc, InviteAnswer::Accepted, Duration::from_secs(60), NOW).unwrap().outbox_id;
+    let (_, cancelled) = fx.core.take_back_outgoing(answer()).unwrap().unwrap();
+    let id = answer();
+    let removed = fx.core.remove_account_with_outgoing(fx.account).unwrap();
+    assert_eq!(removed.unsent, [(id, cancelled)]);
+}

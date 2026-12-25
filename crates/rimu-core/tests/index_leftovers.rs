@@ -56,7 +56,7 @@ fn an_account_is_removed_when_the_index_cannot_be_written() {
         assert_eq!(removed.expect("the account is gone"), 2);
         assert!(core.store().account(gone).is_err());
         assert!(core.remove_account(gone).is_err(), "there is no such account any more");
-        assert_eq!(entries(&core, "subject:parcel"), 2, "the index could not be written");
+        assert_eq!(entries(&core, "subject:parcel"), 0, "not counted, though the index could not be written");
         assert_eq!(core.index_pending(10).unwrap(), 0, "still not writable: not an error");
         set_writable(dir.path(), "index", true);
 
@@ -91,9 +91,13 @@ fn vectors_wait_for_a_core_that_can_open_them() {
         let gone = add_account(&core, "gone@example.com", "parcel");
         add_account(&core, "kept@example.com", "letter");
         if !removes_without_embedder {
-            set_writable(dir.path(), "index", false);
+            for part in ["index", "vectors"] {
+                set_writable(dir.path(), part, false);
+            }
             core.remove_account(gone).unwrap();
-            set_writable(dir.path(), "index", true);
+            for part in ["index", "vectors"] {
+                set_writable(dir.path(), part, true);
+            }
         }
         drop(core);
         assert_eq!(vectors(dir.path()), 4);
@@ -128,56 +132,48 @@ fn vectors_that_could_not_be_written_are_written_later() {
     set_writable(dir.path(), "vectors", false);
     assert_eq!(core.remove_account(gone).unwrap(), 2);
     core.index_pending(10).unwrap();
-    assert_eq!(core.store().setting("index-leftovers").unwrap().as_deref(), Some("1"), "still not writable");
+    assert_eq!(core.store().stale_entries().unwrap().len(), 2, "still not writable");
     set_writable(dir.path(), "vectors", true);
     core.index_pending(10).unwrap();
-    assert_eq!(core.store().setting("index-leftovers").unwrap().as_deref(), Some("0"));
+    assert!(core.store().stale_entries().unwrap().is_empty());
     drop(core);
     assert_eq!(vectors(dir.path()), 2);
 }
 
-/// Refuse to store the note, or allow it again.
-fn set_note_refused(dir: &Path, refused: bool) {
-    let db = rusqlite::Connection::open(dir.join("store").join("rimu.db")).unwrap();
-    db.execute_batch(if refused {
-        "CREATE TRIGGER no_note BEFORE INSERT ON setting WHEN NEW.name = 'index-leftovers'
-         BEGIN SELECT RAISE(ABORT, 'refused'); END;"
-    } else {
-        "DROP TRIGGER no_note;"
-    })
-    .unwrap();
-}
-
-/// A note that could not be stored is stored on the next occasion: the next
-/// indexing, or the next removal, which needs the same note.
+/// The note of what is left over is stored with the deletion itself: a
+/// program that ends right after a removal the indexes did not follow, or
+/// that cannot store anything but the deletion, still finds it.
 #[test]
-fn a_note_that_could_not_be_stored_is_stored_later() {
-    for indexes in [false, true] {
+fn what_is_left_over_is_found_after_a_restart() {
+    for refuses_settings in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let core = open(dir.path());
-        let first = add_account(&core, "first@example.com", "parcel");
-        let second = add_account(&core, "second@example.com", "invoice");
+        let gone = add_account(&core, "gone@example.com", "parcel");
         add_account(&core, "kept@example.com", "letter");
         drop(core);
 
         let core = Core::open(dir.path()).unwrap();
-        set_note_refused(dir.path(), true);
-        core.remove_account(first).unwrap();
-        core.index_pending(10).unwrap();
-        assert_eq!(core.store().setting("index-leftovers").unwrap(), None);
-        set_note_refused(dir.path(), false);
-        if indexes {
-            core.index_pending(10).unwrap();
-        } else {
-            core.remove_account(second).unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("store").join("rimu.db")).unwrap();
+        if refuses_settings {
+            db.execute_batch(
+                "CREATE TRIGGER no_note BEFORE INSERT ON setting BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
         }
-        assert_eq!(core.store().setting("index-leftovers").unwrap().as_deref(), Some("vectors"));
+        set_writable(dir.path(), "index", false);
+        core.remove_account(gone).unwrap();
+        set_writable(dir.path(), "index", true);
+        if refuses_settings {
+            db.execute_batch("DROP TRIGGER no_note").unwrap();
+        }
         drop(core);
+        assert_eq!(vectors(dir.path()), 4);
 
         let core = open(dir.path());
+        assert_eq!(entries(&core, "subject:parcel"), 0, "not counted meanwhile either");
         core.index_pending(10).unwrap();
-        assert_eq!(core.store().setting("index-leftovers").unwrap().as_deref(), Some("0"));
+        assert_eq!(entries(&core, "subject:letter"), 2);
         drop(core);
-        assert_eq!(vectors(dir.path()), if indexes { 4 } else { 2 });
+        assert_eq!(vectors(dir.path()), 2, "refuses settings: {refuses_settings}");
     }
 }

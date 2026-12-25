@@ -18,7 +18,6 @@ mod error;
 mod file_messages;
 mod filters;
 mod garbled_text_repair;
-mod index_leftovers;
 mod invite;
 mod invite_versions;
 pub mod legacy;
@@ -29,12 +28,15 @@ mod quoted;
 mod read;
 mod recipient_name;
 mod reply;
+mod removed_account;
 mod rules;
 mod scans;
 mod sender_trust;
+mod sending_stop;
 mod signed_mail;
 mod signer_keys;
 mod snooze;
+mod stale_index;
 mod stored_html_preview_repair;
 mod stored_sender_repair;
 mod system_search;
@@ -43,18 +45,21 @@ mod unsubscribe;
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use rimu_embed::{Embedder, VectorStore};
 use rimu_extract::{extract_attachment, pdf_parser_busy, Extraction, Limits};
 use rimu_model::{DocId, IndexDoc};
 use rimu_search::{
-    embed_step, parse_query_at, Fragment, HighlightScope, HighlightTerms, Highlighter, SearchIndex, SearchOptions,
+    embed_step, parse_query_at, EmbedLimits, Fragment, HighlightScope, HighlightTerms, Highlighter, SearchIndex,
+    SearchOptions,
 };
 pub use rimu_search::{DayClock, EmbedStep, SortOrder};
-use rimu_store::{AddressSuggestion, Arrival, Ingested, Location, MessageFile, MessageSummary, Store};
+use rimu_store::{
+    AddressSuggestion, Arrival, IndexKind, Ingested, Location, MessageFile, MessageSummary, StaleEntry, Store,
+};
 
 pub use actions::DEFAULT_UNDO_WINDOW;
 pub use backup::{recover, ImportReport};
@@ -84,6 +89,7 @@ pub use rimu_store::{
 pub use quoted::{QuotedDocument, QuotedKind};
 pub use read::{DarkModeBody, MessageDetails, MessageText, RemoteState, RenderedMessage, SenderTrust};
 pub use recipient_name::{recipient_name, RecipientName};
+pub use removed_account::{RemovedAccount, UndeliveredMessage};
 pub use rimu_mime::HeaderField;
 pub use rimu_mime::OutgoingAttachment;
 pub use rimu_mime::{AttachmentData, InlinePart};
@@ -92,6 +98,7 @@ pub use rimu_render::Layout;
 pub use signed_mail::{PgpKeyOrigin, SenderKeyImport, SigningStatus, SigningUnchecked};
 pub use rules::{ActionActivity, RuleActivity, RuleSkip, RulesReport};
 pub use scans::{RecognizeStep, RecognizedText, ScannedFile, TextRecognizer};
+pub use sending_stop::SendingStop;
 pub use system_search::SystemSearchDoc;
 pub use unsubscribe::{UnsubscribeMethod, UnsubscribeOffer, DEFAULT_UNSUBSCRIBE_SUBJECT};
 
@@ -206,15 +213,17 @@ pub struct Core {
     /// rows of encrypted messages are replaced, so that no message is
     /// indexed in a form that is being replaced.
     index_gate: Mutex<()>,
-    /// Which search indexes hold entries of deleted messages (see
-    /// `index_leftovers`).
-    index_leftovers: Mutex<index_leftovers::LeftoversNote>,
+    /// Whether there are vectors on disk that this core, which has no
+    /// embedder, cannot open.
+    has_unopened_vectors: bool,
     /// Held for the whole of a [`Core::recognize_step`], so that one file at
     /// a time is recognized. Nothing else waits for it.
     recognizing: Mutex<()>,
     /// Encrypted messages whose scans are passed over for now; in memory
     /// only.
     closed_scans: Mutex<scans::ClosedMessages>,
+    /// The accounts that hand no further message to their server.
+    sending_stops: sending_stop::SendingStops,
 }
 
 /// The semantic half of search.
@@ -230,6 +239,10 @@ struct SemanticIndex {
     /// Whether semantic search is in use. While false nothing is embedded
     /// and searches match by words only; the vectors are kept.
     active: AtomicBool,
+    /// Counts the removals of messages that changed or were deleted. A
+    /// vector made from what was read before one is not written after it;
+    /// it changes under the lock of `vectors`.
+    changes: AtomicU64,
 }
 
 /// Counts a search in [`SemanticIndex::searches`] for as long as it lives.
@@ -279,7 +292,6 @@ impl Core {
         }
         let trackers = trackers::load_tracker_list(&store)?;
         let encryption = encrypted_mail::EncryptionState::new(encrypted_mail::stored_search_setting(&store)?);
-        let index_leftovers = Mutex::new(index_leftovers::LeftoversNote::read(&store)?);
         let core = Self {
             store,
             index,
@@ -289,9 +301,10 @@ impl Core {
             files: file_messages::FileMessages::default(),
             encryption,
             index_gate: Mutex::new(()),
-            index_leftovers,
+            has_unopened_vectors: stale_index::has_vectors(&dir.join(VECTORS_DIR)),
             recognizing: Mutex::new(()),
             closed_scans: Mutex::new(scans::ClosedMessages::default()),
+            sending_stops: sending_stop::SendingStops::default(),
         };
         core.build_address_book_if_missing()?;
         core.repair_stored_senders()?;
@@ -343,7 +356,9 @@ impl Core {
             vectors: Mutex::new(vectors),
             searches: AtomicUsize::new(0),
             active: AtomicBool::new(true),
+            changes: AtomicU64::new(0),
         });
+        core.has_unopened_vectors = false;
         Ok(core)
     }
 
@@ -405,13 +420,39 @@ impl Core {
     /// again and again from a low-priority background loop: the vectors are
     /// saved before it returns, so the work continues where it stopped after
     /// a restart, and a search that starts meanwhile goes first (the step
-    /// stops after the message it is on). Returns what was embedded and what
+    /// stops after the message it is on). A message whose text changed since
+    /// its vector was made counts as without one, once the keyword index has
+    /// the new text. Returns what was embedded and what
     /// is left; all zeros when semantic search is off.
     pub fn embed_step(&self, max_messages: usize) -> Result<EmbedStep> {
         let Some(semantic) = self.active_semantic() else { return Ok(EmbedStep::default()) };
         let search_waiting = || semantic.searches.load(Ordering::SeqCst) > 0;
-        embed_step(&self.index, semantic.embedder.as_ref(), &semantic.vectors, max_messages, &search_waiting)
-            .map_err(CoreError::Search)
+        // In this order: what changes after the count is not written, and
+        // what changes after the notes were read stays noted.
+        let changes = semantic.changes.load(Ordering::SeqCst);
+        let entries = self.store.stale_entries()?;
+        let stale = entries.iter().filter(|entry| entry.keywords).map(|entry| entry.doc).collect();
+        semantic
+            .vectors
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .set_stale(entries.iter().filter(|entry| entry.vectors).map(|entry| entry.doc));
+        let limits =
+            EmbedLimits { stale: &stale, is_current: &|| semantic.changes.load(Ordering::SeqCst) == changes };
+        let (step, written) = embed_step(
+            &self.index,
+            semantic.embedder.as_ref(),
+            &semantic.vectors,
+            max_messages,
+            &search_waiting,
+            &limits,
+        )
+        .map_err(CoreError::Search)?;
+        let written: HashSet<DocId> = written.into_iter().collect();
+        let replaced: Vec<StaleEntry> =
+            entries.into_iter().filter(|entry| entry.vectors && written.contains(&entry.doc)).collect();
+        self.store.stale_removed(IndexKind::Vectors, &replaced)?;
+        Ok(step)
     }
 
     /// The local store, for account, mailbox and list queries.
@@ -486,8 +527,9 @@ impl Core {
     /// (see [`Store::message_file`]). Text recognized in a message's scans
     /// earlier is indexed with it; attachments that may be scans and were
     /// not read yet are queued for [`Core::recognize_step`], which this
-    /// never waits for. Entries of deleted messages that could not be
-    /// removed earlier are removed first. Returns the number of messages taken in by this call,
+    /// never waits for. What the indexes hold of messages that changed or
+    /// were deleted, and could not be removed earlier, is removed first
+    /// (see `stale_index`). Returns the number of messages taken in by this call,
     /// deferred and skipped ones included; zero means nothing is left that
     /// can be indexed now.
     pub fn index_pending(&self, batch: usize) -> Result<usize> {
@@ -507,7 +549,7 @@ impl Core {
     /// so a hostile file is not parsed again).
     ///
     /// Why a purged message cannot come back: the purge deletes the row,
-    /// then queues the index deletion and commits ([`Core::forget_indexed`]).
+    /// then queues the index deletion and commits (`remove_deleted_entries`).
     /// Index writes are ordered by the one writer behind its mutex, and a
     /// deletion removes only documents added before it. This call adds the
     /// batch, then looks up which rows still exist, and queues a deletion
@@ -524,7 +566,10 @@ impl Core {
         parser_busy: &dyn Fn() -> bool,
     ) -> Result<usize> {
         let _gate = self.index_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.clear_index_leftovers();
+        if let Err(error) = self.note_old_leftovers().and_then(|()| self.remove_stale_entries()) {
+            // They stay noted, and must not stop new mail from being indexed.
+            tracing::warn!(%error, "could not remove what the search indexes hold of changed messages");
+        }
         let skip: HashSet<DocId> = {
             let mut deferred = self.deferred_index.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if !deferred.is_empty() && !parser_busy() {
@@ -585,7 +630,7 @@ impl Core {
         };
         let outcome = add_all();
         let gone = self.vanished(&added)?;
-        self.forget_indexed(&gone)?;
+        self.delete_words(&gone)?;
         outcome?;
         self.index.commit().map_err(CoreError::Search)?;
         // Before the mark: cut short in between, the message is indexed again.
@@ -640,21 +685,16 @@ impl Core {
     /// holds any more, their raw files and their search index entries, and
     /// forgets its OpenPGP key (which then signs nothing, also not for
     /// another account that has the address as an alias). Mail
+    /// that waited to go out is deleted too, without a word:
+    /// [`Core::remove_account_with_outgoing`] says what it was. Mail
     /// on the server is untouched. Once the store has deleted the account it
     /// is gone, whatever becomes of the search entries: when they cannot be
     /// deleted that is logged, and [`Core::index_pending`] tries again (see
-    /// `index_leftovers`). Returns how many messages were deleted
+    /// `stale_index`). Returns how many messages were deleted
     /// locally, or an error, with nothing deleted, if the account does not
     /// exist or the store fails.
     pub fn remove_account(&self, account: rimu_store::AccountId) -> Result<usize> {
-        // Its key signs and opens nothing from now on (the app keeps the
-        // stored key, for the day the account is added again).
-        let ids = self.store.remove_account(account)?;
-        self.forget_pgp_account(account);
-        if let Err(error) = self.forget_indexed(&ids) {
-            tracing::warn!(%error, "the messages of a removed account are still in the search index");
-        }
-        Ok(ids.len())
+        Ok(self.remove_account_with_outgoing(account)?.messages)
     }
 
     /// Delete an account's messages that no longer exist on the server.
@@ -665,7 +705,9 @@ impl Core {
     /// ids removed.
     pub fn purge_deleted(&self, account: rimu_store::AccountId) -> Result<Vec<DocId>> {
         let ids = self.store.purge_orphans(account)?;
-        self.forget_indexed(&ids)?;
+        if !ids.is_empty() {
+            self.remove_deleted_entries()?;
+        }
         Ok(ids)
     }
 
@@ -676,61 +718,10 @@ impl Core {
     /// Input: the account. Returns the ids removed.
     pub fn purge_deleted_so_far(&self, account: rimu_store::AccountId) -> Result<Vec<DocId>> {
         let ids = self.store.purge_orphans_so_far(account)?;
-        self.forget_indexed(&ids)?;
+        if !ids.is_empty() {
+            self.remove_deleted_entries()?;
+        }
         Ok(ids)
-    }
-
-    /// Remove deleted messages from the keyword and semantic indexes.
-    ///
-    /// Input: the ids of messages the store no longer has; call it after
-    /// their rows are deleted. Entries that cannot be deleted are noted for
-    /// another try (`index_leftovers`), and the error is returned. Without an
-    /// embedder the vectors are out of reach, which is noted too.
-    fn forget_indexed(&self, ids: &[DocId]) -> Result<()> {
-        use index_leftovers::Leftovers;
-        let deleted = self.delete_indexed(ids);
-        if deleted.is_err() {
-            self.note_index_leftovers(Leftovers::Everywhere);
-        } else if self.semantic.is_none() && !ids.is_empty() {
-            self.note_index_leftovers(Leftovers::Vectors);
-        }
-        deleted
-    }
-
-    /// The body of [`Core::forget_indexed`].
-    ///
-    /// Input: the ids. Does nothing for an empty list. The index
-    /// deletion is committed before the vectors are removed: background
-    /// embedding writes a vector only for a message still in the committed
-    /// index, under the vector store's lock, so a vector written before the
-    /// removal is removed by it and none is written after it. Without an
-    /// embedder only the keyword index is changed. Returns the first error.
-    fn delete_indexed(&self, ids: &[DocId]) -> Result<()> {
-        if ids.is_empty() {
-            return Ok(());
-        }
-        for id in ids {
-            self.index.delete(*id).map_err(CoreError::Search)?;
-        }
-        self.index.commit().map_err(CoreError::Search)?;
-        if let Some(semantic) = &self.semantic {
-            let mut vectors = semantic.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            for id in ids {
-                vectors.remove(*id).map_err(CoreError::Search)?;
-            }
-        }
-        self.flush_vectors()
-    }
-
-    /// Write what was changed in the vector store to disk, also what an
-    /// earlier call could not write. Does nothing without an embedder.
-    /// Returns the store's error; the changes then still wait to be written.
-    fn flush_vectors(&self) -> Result<()> {
-        let Some(semantic) = &self.semantic else {
-            return Ok(());
-        };
-        let mut vectors = semantic.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        vectors.flush().map_err(CoreError::Search)
     }
 
     /// Search mail.
@@ -740,7 +731,9 @@ impl Core {
     /// resolved by the store; Trash and Junk are hidden unless the query
     /// names a mailbox or says `in:all` (in alternatives, only that one shows
     /// them). With semantic search on, messages that match by
-    /// meaning are fused into the ranking. Returns one page of results, best
+    /// meaning are fused into the ranking. A message whose text changed is
+    /// not found by the old one: until an index has the new text, it does
+    /// not find the message at all. Returns one page of results, best
     /// first.
     pub fn search(&self, query: &str, limit: usize, offset: usize) -> Result<SearchPage> {
         self.search_sorted(query, SortOrder::Relevance, DayClock::utc_now(), limit, offset)
@@ -765,9 +758,13 @@ impl Core {
         // Announce the search first, so background embedding gets out of the way.
         let active = self.active_semantic();
         let _in_flight = active.map(|s| SearchInFlight::begin(&s.searches));
-        let vectors = active.map(|s| (s, s.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner())));
+        let mut vectors = active.map(|s| (s, s.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner())));
+        if let Some((_, vectors)) = &mut vectors {
+            vectors.set_stale(self.store.stale_messages(IndexKind::Vectors)?);
+        }
+        let stale = Arc::new(self.store.stale_messages(IndexKind::Keywords)?.into_iter().collect());
         let semantic = vectors.as_ref().map(|(s, guard)| (s.embedder.as_ref(), &**guard));
-        let options = SearchOptions { sort, limit, offset, ..SearchOptions::default() };
+        let options = SearchOptions { sort, limit, offset, stale, ..SearchOptions::default() };
         let results = self
             .index
             .search_grouped(&parsed, scope.allow.as_ref(), &scope.groups, semantic, &options)

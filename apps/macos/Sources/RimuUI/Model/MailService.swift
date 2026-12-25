@@ -439,9 +439,9 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// Take a waiting message out of the queue as a saved draft with everything it had.
     ///
     /// - Parameter outboxId: The message.
-    /// - Returns: The saved draft's id, or `nil` when it was already sent or cancelled.
+    /// - Returns: The saved draft, or `nil` when it was already sent or cancelled.
     /// - Throws: `RimuError` when the store fails.
-    func outgoingToDraft(outboxId: Int64) throws -> Int64?
+    func outgoingToDraft(outboxId: Int64) throws -> TakenBack?
 
     /// The unified smart mailboxes (All inboxes, Starred, Drafts, Sent, Archive,
     /// Spam, Trash) with counts across accounts, in sidebar order.
@@ -808,9 +808,9 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// local mail, drafts and outbox are deleted; the server is untouched.
     ///
     /// - Parameter accountId: The account.
-    /// - Returns: How many messages were deleted.
+    /// - Returns: How many messages were deleted, and what was in the outbox and not sent.
     /// - Throws: `RimuError` when the account is unknown or the store fails.
-    func removeAccount(accountId: Int64) throws -> UInt64
+    func removeAccount(accountId: Int64) throws -> RemovedAccount
 
     /// Set or clear who is told about background changes (called on a background thread).
     ///

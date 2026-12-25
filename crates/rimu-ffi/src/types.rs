@@ -931,6 +931,47 @@ pub enum OutboxStatus {
     Failed,
 }
 
+/// What was deleted with an account ([`crate::Rimu::remove_account`]).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RemovedAccount {
+    /// How many messages were deleted locally.
+    pub messages: u64,
+    /// The messages in its outbox that were not handed to the server, oldest first.
+    pub unsent: Vec<UnsentMessage>,
+    /// Those that do not come back, oldest first: the server may have them,
+    /// or they could not be read. One the server accepted is not named.
+    pub undelivered: Vec<UndeliveredMessage>,
+}
+
+/// A message that was not sent when its account was removed.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct UnsentMessage {
+    /// The entry it had in the outbox.
+    pub outbox_id: i64,
+    /// The draft it becomes. It is saved nowhere, and its account is gone.
+    pub draft: DraftInfo,
+}
+
+/// A message of a removed account that may have been sent.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct UndeliveredMessage {
+    /// The entry it had in the outbox.
+    pub outbox_id: i64,
+    /// Its subject.
+    pub subject: String,
+    /// What is known about it, as [`OutboxEntry::error`].
+    pub error: String,
+}
+
+/// A waiting message that was taken out of the outbox and saved as a draft.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TakenBack {
+    /// The saved draft, for [`crate::Rimu::load_draft`].
+    pub draft_id: i64,
+    /// What was saved, as [`crate::Rimu::load_draft`] gives it.
+    pub draft: DraftInfo,
+}
+
 /// One outbox entry.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct OutboxEntry {

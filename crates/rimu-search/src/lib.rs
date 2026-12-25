@@ -49,7 +49,7 @@ pub use query::{
     parse_query, parse_query_at, rewrite_label_terms, rewrite_mailbox_terms, DayClock, Flag, ParsedQuery, StateFilter,
 };
 pub use search::{Hit, MatchKind, SearchMode, SearchOptions, SearchResults, Semantic, SortOrder};
-pub use semantic::{embed_missing, embed_step, EmbedStep};
+pub use semantic::{embed_missing, embed_step, EmbedLimits, EmbedStep};
 pub use snippet::{Fragment, Highlighter};
 pub use tree::Node;
 /// Re-exported so dependents use the same Tantivy version.

@@ -291,6 +291,33 @@ async fn a_message_cancelled_during_the_pass_is_skipped_and_the_next_one_goes() 
     assert!(core.store().outbox(account).unwrap().is_empty());
 }
 
+/// An account that is being removed while a message goes out: that one ends
+/// as any, and the next is not begun but comes back with the removal.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_more_is_sent_once_an_accounts_sending_is_stopped() {
+    let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+    let gate = Arc::new(Gate::default());
+    let addr = fake_smtp::start_gated(bag.clone(), gate.clone()).await;
+    let (_dir, core, account) = core();
+    core.send(&draft(account, "anna@gated.example", "First"), Duration::ZERO).unwrap();
+    let next = core.send(&draft(account, "bob@example.com", "Next"), Duration::ZERO).unwrap();
+
+    let removal = async {
+        gate.arrived.notified().await;
+        let stop = core.stop_sending(account);
+        gate.release.notify_one();
+        stop
+    };
+    let (report, stop) = tokio::join!(send(&core, account, addr, true, unix_now()), removal);
+    assert_eq!(report, SendReport { sent: 1, ..Default::default() });
+    assert_eq!(bag.lock().unwrap().len(), 1);
+    drop(stop);
+    assert!(!core.sending_stopped(account), "a removal that failed lets it send again");
+    let removed = core.remove_account_with_outgoing(account).unwrap();
+    assert_eq!(removed.unsent.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [next], "the first was sent");
+    assert!(removed.undelivered.is_empty());
+}
+
 /// A message whose stored file is missing fails on its own, with the reason
 /// shown on it; the pass goes on and sends the next one.
 #[tokio::test(flavor = "multi_thread")]

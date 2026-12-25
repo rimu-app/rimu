@@ -323,6 +323,10 @@ public final class AppModel {
     /// Account removals under way, by account (`removeAccount`): a second
     /// request waits for the first, and quitting waits for them.
     @ObservationIgnored var accountRemovals: [Int64: Task<Void, Error>] = [:]
+    /// Drafts and waiting messages being read, taken back or queued, which a removal waits for.
+    @ObservationIgnored var workUnderWay: WorkUnderWay = WorkUnderWay()
+    /// The message of the last notice that Undo came too late (`forgetTooLate`).
+    @ObservationIgnored var tooLateToUndo: Int64?
 
     /// Create the model.
     ///
@@ -1461,6 +1465,7 @@ public final class AppModel {
     ///   when that has a time limit.
     func takeBack(_ request: UndoRequest) async {
         let offer: UndoOffer = request.offer
+        defer { request.work.map { workUnderWay.end($0) } }
         if waitsForServer(offer) {
             CommandTurn.Scope.current?.arrive()
         }
@@ -1473,7 +1478,11 @@ public final class AppModel {
             } else {
                 CommandTurn.Scope.current?.arrive()
             }
-        case .refused, .failed:
+        case .refused:
+            if offer.outboxID != nil, notice == Self.alreadyOnItsWay {
+                tooLateToUndo = offer.outboxID
+            }
+        case .failed:
             break
         }
     }
