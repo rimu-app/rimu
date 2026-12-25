@@ -12,6 +12,7 @@ use rusqlite::{params, Transaction};
 
 use crate::db::Store;
 use crate::error::Result;
+use crate::withheld::withheld;
 
 /// A message whose text changed after it was indexed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,12 +85,20 @@ impl Store {
         })
     }
 
-    /// The messages one index may hold an old text of.
+    /// The messages of which a search may not use what one index holds: it may
+    /// hold an old text of them, or they are withheld
+    /// ([`Store::withheld_messages`]) and the text may be from inside.
     ///
-    /// Input: the index. Returns their ids, for a search to pass over.
+    /// Input: the index. Returns their ids, for a search to pass over. A
+    /// withheld one is found again as soon as it is known what may be shown,
+    /// without being indexed anew.
     pub fn stale_messages(&self, index: IndexKind) -> Result<Vec<DocId>> {
         self.read(|conn| {
-            let sql = format!("SELECT message_id FROM stale_index WHERE {} = 1", index.column());
+            let sql = format!(
+                "SELECT message_id FROM stale_index WHERE {} = 1 UNION SELECT m.id FROM message m WHERE {}",
+                index.column(),
+                withheld!("m")
+            );
             let ids = conn
                 .prepare_cached(&sql)?
                 .query_map([], |row| row.get::<_, i64>(0).map(|id| id as DocId))?
@@ -135,9 +144,11 @@ impl Store {
         self.write(|tx| ids.iter().try_for_each(|id| note_stale(tx, *id as i64)))
     }
 
-    /// Store a setting that forbids what the indexes may hold of encrypted
+    /// Store a setting that forbids what is stored of the inside of encrypted
     /// mail, and note every encrypted message, and every message nobody
-    /// looked at yet to tell, in one transaction.
+    /// looked at yet to tell, in one transaction. The indexes count as stale
+    /// for them, and the system's search is to drop those that are withheld
+    /// from now on; it gets them again once it is known what may be shown.
     ///
     /// Inputs: the setting's name and value, as [`Store::set_setting`].
     pub fn set_setting_against_encrypted_text(&self, name: &str, value: &str) -> Result<()> {
@@ -149,6 +160,11 @@ impl Store {
                  WHERE encrypted = 1 OR encryption_known = 0",
                 [],
             )?;
+            let withheld: Vec<i64> = tx
+                .prepare(concat!("SELECT m.id FROM message m WHERE ", withheld!("m")))?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            withheld.into_iter().try_for_each(|id| crate::encrypted_mail::leave_system_search(tx, id))?;
             Ok(())
         })
     }
@@ -157,7 +173,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Flags, Location, MailboxRole};
+    use crate::{Flags, Location, MailboxRole, TextSource};
 
     /// A store with two messages. Returns it, its directory and the ids.
     fn two_messages() -> (Store, tempfile::TempDir, Vec<DocId>) {
@@ -188,7 +204,7 @@ mod tests {
         assert_eq!(store.stale_entries().unwrap(), vec![]);
         let relist = |subject: &str| {
             let parsed = rimu_model::ParsedMessage { subject: subject.into(), ..Default::default() };
-            assert!(store.relist_message(ids[0], &parsed).unwrap());
+            assert!(store.relist_message(ids[0], &parsed, TextSource::Plain).unwrap());
         };
         relist("After");
         let first = store.stale_entries().unwrap();

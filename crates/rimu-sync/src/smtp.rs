@@ -126,6 +126,17 @@ pub(crate) enum Line {
     Closed,
 }
 
+/// What the connection needs after one attempt to send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Next {
+    /// Nothing: the next message can follow.
+    Ready,
+    /// A RSET, which ends the mail transaction the server refused.
+    Reset,
+    /// It cannot be used any more.
+    Closed,
+}
+
 /// Connect to an SMTP server and log in.
 ///
 /// Inputs: the server, the user name and the password. The connection is
@@ -215,7 +226,9 @@ fn submission<'a>(
 /// outbox as failed, and so does one that was to be signed and cannot be
 /// (nothing of it is sent); a temporary refusal leaves it queued. Either
 /// stands whatever becomes of the connection: when the server hangs up after
-/// it, the pass ends there and the messages not tried yet stay queued. An
+/// it, the pass ends there and the messages not tried yet stay queued. What
+/// the server answered is stored before anything more is said to it, so a
+/// pass that is cut off while it waits for the next reply loses no answer. An
 /// error comes without the counts so far. A connection that breaks
 /// before the end of the message data went out ends the pass with an error
 /// and leaves the message queued; one that breaks after that ends the pass with an
@@ -332,7 +345,7 @@ where
             }
         }
         let hand_over_begins = || blocking(|| core.store().note_handed_over(item.id, item.attempts));
-        let (outcome, line) = attempt(client, &item, &raw, hand_over_begins).await;
+        let (outcome, next) = attempt(client, &item, &raw, hand_over_begins).await;
         match outcome {
             Attempt::Sent => {
                 // The conversation shows it as delivered at once; a failure here only delays that until sync.
@@ -365,6 +378,13 @@ where
             }
             Attempt::Withdrawn => tracing::info!(outbox = item.id.0, "a message was withdrawn while it was sent"),
         }
+        // The outcome is stored: whatever happens to the connection from here
+        // on, or to the program, says nothing about this message.
+        let line = match next {
+            Next::Ready => Line::Open,
+            Next::Reset => reset(client).await,
+            Next::Closed => Line::Closed,
+        };
         match line {
             Line::Open => {}
             Line::Closed => {
@@ -485,16 +505,16 @@ fn settled(id: OutboxId, changed: bool) {
 /// before the end of the message goes out (see [`hand_over`]). The envelope
 /// (MAIL FROM, RCPT TO, DATA) is sent first: a failure there happens before
 /// any message data went out. Then the data and its final reply
-/// ([`hand_over`]). Returns how the attempt ended, and whether the
-/// connection can carry the next message. After a refusal the mail
-/// transaction is reset so the next message starts clean; a reset that fails
-/// says nothing about this message, whose refusal stands.
+/// ([`hand_over`]). Returns how the attempt ended, and what the connection
+/// needs before the next message. After a refusal that is a reset, which is
+/// left to the caller: the refusal is to be recorded before the server is
+/// waited for again.
 async fn attempt<T>(
     client: &mut SmtpClient<T>,
     item: &OutboxItem,
     raw: &[u8],
     before_end: impl FnOnce() -> rimu_store::Result<bool>,
-) -> (Attempt, Line)
+) -> (Attempt, Next)
 where
     T: AsyncRead + AsyncWrite + Unpin,
 {
@@ -506,33 +526,44 @@ where
         }
         client.cmd(b"DATA\r\n").await?.assert_code(354)
     };
-    let outcome = match envelope.await {
+    match envelope.await {
         Ok(()) => match hand_over(client, raw, before_end).await {
-            Ok(reply) if (200..300).contains(&reply.code) => return (Attempt::Sent, Line::Open),
-            Ok(reply) if (500..600).contains(&reply.code) => Attempt::Refused(reply.text),
-            Ok(reply) if (400..500).contains(&reply.code) => Attempt::Deferred(reply.text),
+            Ok(reply) if (200..300).contains(&reply.code) => (Attempt::Sent, Next::Ready),
+            Ok(reply) if (500..600).contains(&reply.code) => (Attempt::Refused(reply.text), Next::Reset),
+            Ok(reply) if (400..500).contains(&reply.code) => (Attempt::Deferred(reply.text), Next::Reset),
             // A 3xx reply makes no sense here.
             Ok(reply) => {
                 let unclear = SyncError::Smtp(format!("Unexpected reply: {}", reply.text));
-                return (Attempt::Uncertain(unclear), Line::Closed);
+                (Attempt::Uncertain(unclear), Next::Closed)
             }
-            Err(ended) => return (ended, Line::Closed),
+            Err(ended) => (ended, Next::Closed),
         },
         Err(mail_send::Error::UnexpectedReply(reply)) if (500..600).contains(&reply.code) => {
-            Attempt::Refused(reply.to_string())
+            (Attempt::Refused(reply.to_string()), Next::Reset)
         }
         Err(mail_send::Error::UnexpectedReply(reply)) if (400..500).contains(&reply.code) => {
-            Attempt::Deferred(reply.to_string())
+            (Attempt::Deferred(reply.to_string()), Next::Reset)
         }
         // Everything else (I/O, timeout, unparseable or out-of-range replies)
         // means the conversation is broken, not that this message is bad.
-        Err(other) => return (Attempt::Broken(SyncError::Smtp(other.to_string())), Line::Closed),
-    };
+        Err(other) => (Attempt::Broken(SyncError::Smtp(other.to_string())), Next::Closed),
+    }
+}
+
+/// End the mail transaction of a refused message, so that the next one
+/// starts clean.
+///
+/// Input: the client. Returns whether the connection can be used on: not
+/// when the server hung up or does not take the reset.
+async fn reset<T>(client: &mut SmtpClient<T>) -> Line
+where
+    T: AsyncRead + AsyncWrite + Unpin,
+{
     match client.rset().await {
-        Ok(()) => (outcome, Line::Open),
+        Ok(()) => Line::Open,
         Err(e) => {
-            tracing::info!(outbox = item.id.0, error = %e, "the connection ended after a refusal");
-            (outcome, Line::Closed)
+            tracing::info!(error = %e, "the connection ended after a refusal");
+            Line::Closed
         }
     }
 }

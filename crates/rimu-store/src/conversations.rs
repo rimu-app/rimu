@@ -11,6 +11,7 @@ use crate::query::{hidden_from_threads, in_mailboxes_with, leftover_own_draft, s
 use crate::sent_marks::with_marks;
 use crate::snooze::{snoozed_inbox_copy, NOT_SNOOZED_INBOX_COPY};
 use crate::types::{Flags, MailboxId, MailboxRole, MessageSummary, ThreadId};
+use crate::withheld::{shown_has_attachments, shown_preview};
 
 /// Which messages a conversation list is built from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,7 +205,7 @@ pub(crate) fn window_sql(listing: &Listing, filter: ConversationFilter, keep: &[
     format!(
         "WITH scope AS (
              SELECT mm.message_id, mm.mailbox_id, mm.flags, m.thread_id, coalesce(m.date, 0) AS date,
-                    b.role IS 'inbox' AS in_inbox, m.has_attachments
+                    b.role IS 'inbox' AS in_inbox, {has_attachments} AS has_attachments
              FROM mailbox_message mm
              JOIN mailbox b ON b.id = mm.mailbox_id
              JOIN message m ON m.id = mm.message_id
@@ -250,6 +251,7 @@ pub(crate) fn window_sql(listing: &Listing, filter: ConversationFilter, keep: &[
          GROUP BY agg.thread_id
          ORDER BY {order}
          LIMIT ?1 OFFSET ?2",
+        has_attachments = shown_has_attachments!("m"),
         seen = Flags::SEEN.0,
         flagged = Flags::FLAGGED.0,
         local_draft = shown_as_local_draft("m", "b"),
@@ -436,13 +438,15 @@ impl Store {
             let mut stmt = conn.prepare_cached(&window_sql(listing, filter, keep))?;
             // The text of the newest delivered mail of a thread; looked up only
             // for the rows returned, and only when that mail is the newest.
-            let mut sent_text = conn.prepare_cached(
-                "SELECT t.preview FROM message t
+            let mut sent_text = conn.prepare_cached(concat!(
+                "SELECT ",
+                shown_preview!("t"),
+                " FROM message t
                  JOIN mailbox_message tm ON tm.message_id = t.id
                  JOIN mailbox tb ON tb.id = tm.mailbox_id AND tb.role = 'sent'
                  WHERE t.thread_id = ?1
-                 ORDER BY coalesce(t.date, 0) DESC, t.id DESC LIMIT 1",
-            )?;
+                 ORDER BY coalesce(t.date, 0) DESC, t.id DESC LIMIT 1"
+            ))?;
             let found = stmt
                 .query_map(params![limit as i64, offset as i64], |row| {
                     let newest = summary_from_row(row)?;

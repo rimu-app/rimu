@@ -1505,14 +1505,14 @@ impl Rimu {
         Ok(self.core.store().delete_draft(DraftId(draft_id))?)
     }
 
-    /// Queue a message for sending. Returns the outbox id for [`Rimu::cancel_send`].
+    /// Queue a message for sending. Returns the outbox id for [`Rimu::outgoing_to_draft`].
     ///
     /// Inputs: the draft, its draft id if it was saved, and how many seconds
     /// the message waits in the outbox before it may be sent (the undo-send
     /// delay; 0 sends at the next delivery). The message is queued and the
-    /// saved draft deleted in one step: on an error neither happened. If the
-    /// send is undone with [`Rimu::cancel_send`], save the draft again. A
-    /// draft that names the sender its editor showed
+    /// saved draft deleted in one step: on an error neither happened. Undo the
+    /// send with [`Rimu::outgoing_to_draft`], which makes it a saved draft
+    /// again in one step too. A draft that names the sender its editor showed
     /// ([`DraftInfo::expected_sender`]) is queued from that one or not at all.
     pub fn send(&self, draft: DraftInfo, saved_draft_id: Option<i64>, undo_seconds: u32) -> Result<i64> {
         let expected = draft.expected_sender.clone().map(Into::into);
@@ -1521,7 +1521,10 @@ impl Rimu {
         Ok(self.core.send_as_shown(&draft, undo, saved_draft_id.map(DraftId), expected.as_ref())?.0)
     }
 
-    /// Take a message back out of the outbox. Returns false if it was already sent.
+    /// Take a message back out of the outbox and keep nothing of it: for one
+    /// the user did not write (an unsubscribe message). Text of the user's is
+    /// taken back with [`Rimu::outgoing_to_draft`]. Returns false if it was
+    /// already sent.
     pub fn cancel_send(&self, outbox_id: i64) -> Result<bool> {
         Ok(self.core.cancel_send(OutboxId(outbox_id))?)
     }
@@ -1599,7 +1602,8 @@ impl Rimu {
     }
 
     /// Take a waiting message out of the outbox and turn it back into a saved
-    /// draft (the Outbox "Edit", and "Cancel", which moves it to Drafts).
+    /// draft (Undo Send, the Outbox "Edit", and "Cancel", which moves it to
+    /// Drafts), in one step: at no moment is it stored nowhere.
     /// Returns the draft as it was saved, or `None` when the
     /// message has already been sent or cancelled. Fails, leaving no draft,
     /// while the message is being sent.

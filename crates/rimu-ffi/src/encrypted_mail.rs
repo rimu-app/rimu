@@ -6,6 +6,7 @@
 //! it over, and takes it back at each launch. It writes them nowhere.
 
 use crate::types::{DraftFile, QuotedOriginal};
+use crate::unmarked_encrypted_mail::until_shown;
 use crate::{Result, Rimu};
 
 /// Which kind of encryption a message uses.
@@ -263,18 +264,23 @@ impl Rimu {
     /// this returns (each encrypted message is opened again), so call it
     /// off the main thread.
     ///
-    /// Input: the new choice. Returns how many stored messages changed,
-    /// or a storage error.
+    /// Input: the new choice. Returns how many stored messages are listed
+    /// differently, or a storage error.
     pub fn set_search_encrypted_mail(&self, on: bool) -> Result<u64> {
-        Ok(self.core.set_search_encrypted_mail(on)? as u64)
+        let changed = self.core.set_search_encrypted_mail(on)? as u64;
+        Ok(changed + until_shown(&self.core)?)
     }
 
     /// Bring stored encrypted mail in line with the keys of the moment:
-    /// call it after a key was added or removed, off the main thread.
+    /// call it at launch and after a key was added or removed, off the main
+    /// thread. After an upgrade it also waits until the messages whose text
+    /// is withheld were looked at.
     ///
-    /// Returns how many stored messages changed, or a storage error.
+    /// Returns how many stored messages are listed differently, or a storage
+    /// error.
     pub fn relist_encrypted_mail(&self) -> Result<u64> {
-        Ok(self.core.relist_encrypted_mail()? as u64)
+        let changed = self.core.relist_encrypted_mail()? as u64;
+        Ok(changed + until_shown(&self.core)?)
     }
 }
 

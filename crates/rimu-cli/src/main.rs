@@ -289,6 +289,10 @@ fn main() -> anyhow::Result<()> {
         Core::open(dir)
     }
     .with_context(|| format!("could not open the data directory {}", dir.display()))?;
+    if !core.store().withheld_messages(1)?.is_empty() {
+        // Nothing looks at the rest of the mail in the background here.
+        core.look_through_stored_mail(std::time::Duration::ZERO)?;
+    }
     match cli.command {
         Command::Account(AccountCommand::Add {
             email,

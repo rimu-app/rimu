@@ -1358,7 +1358,10 @@ books and hands out work; the app moves messages into the system's index.
   4xx reply (552, too large) is taken at its word, and so is one that hangs
   up right after such a reply or at the RSET that follows it: the message is
   settled by the reply, and the pass connects again for the messages it has
-  not tried (`send_connecting`). Messages tried less often
+  not tried (`send_connecting`). Every such reply, to MAIL, RCPT, DATA or the
+  final dot, is stored before the RSET goes out: a program that ends while it
+  waits for that answer does not forget a refusal and send the message again.
+  Messages tried less often
   go first, so one that breaks the connection every time does not hold up
   the others.
   A broken connection, time-out or senseless reply after the final dot
@@ -3379,7 +3382,8 @@ Sending encrypted mail is a later slice; signing what is sent is under
   index entries"), and every message it is not known of yet whether it is
   encrypted: from then on no search uses what the index or the vectors
   hold of it, also when the program ends there, an index cannot be written or
-  no embedder is loaded. Changing the setting or the
+  no embedder is loaded. What rows show follows at the same moment (see the
+  next point). Changing the setting or the
   keys runs `relist_encrypted_mail`, which rewrites the rows, removes the
   index documents and vectors, has the system's search drop its entries
   (see "System search") and queues the messages again; a mutex
@@ -3389,13 +3393,39 @@ Sending encrypted mail is a later slice; signing what is sent is under
   (`relist_if_changed`). Whether a message is encrypted is stored in the
   transaction that stores the message (`message.encrypted`,
   `message.encryption_known`, migration 0072). For mail stored before that a
-  missing mark can be a lost one: a background thread looks once at the
-  header of each such message (`look_for_encrypted_mail`), marks and relists
-  the encrypted ones, and tries unreadable files again at the next launch.
+  missing mark can be a lost one: a background thread reads each such message
+  once, the newest first (`look_through_stored_mail`), and marks and relists
+  the encrypted ones.
+  A file counts only when its content is that of its message
+  (`Store::message_file`): one that is missing, damaged or holds something
+  else leaves the message unknown until sync has downloaded it again or the
+  next launch.
   Tantivy keeps deleted
   documents on disk until their segments merge, so turning the setting
   off stops finding the text at once but does not wipe it from the index
   files at once.
+- What rows show (`rimu-store/src/withheld.rs`): each row records whether its
+  subject, preview and attachments are known to hold nothing from inside an
+  encrypted message (`message.outside_only`, migration 0079; written with the
+  text, `TextSource`). While the setting is off, a row that is not is
+  *withheld*, by one SQL condition (`withheld!`) that every query handing out
+  such text uses: the lists, conversations, search results, notifications and
+  the rules see an empty subject, no attachments and an empty preview
+  ("Encrypted message" when it is known to be encrypted). Both searches pass
+  the message over, and the system's search is not fed it. So the setting
+  holds for all of them from its own transaction on, also for a message whose
+  file cannot be read; the system's search drops what it has of one that
+  nobody can check (`withdraw_withheld_from_system_search`). The pass over
+  encrypted mail then takes the inside out of the rows themselves; a message
+  whose file cannot be read loses its subject too, as nobody can tell which of
+  the two it is (`withhold_unreadable`). The rules look at
+  a withheld message first, and wait when it cannot be read. After the upgrade
+  that brought the column, all mail of a user who had turned the setting off
+  is withheld until it was looked at: the newest 500 messages before the core
+  is open, the rest on the background thread, and the app reads its lists
+  again when that is over (`Rimu::relist_encrypted_mail` waits for it). Who
+  never touched the setting has nothing stored from inside, and nothing is
+  withheld. The command line tool looks at everything before its command.
 - Remote content (`remote_limit`): mail that was decrypted never loads
   remote content by a sender's "always" rule. OpenPGP mail and S/MIME
   mail with AES-GCM load it when the user asks for that message. S/MIME
@@ -4062,8 +4092,13 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   send's. What clears up after a send (`ComposeCenter.forget(sentAs:)`) lets go
   of an editor only while that send is its newest, and never while its Undo is
   asked; that Undo opens the editor unless it was sent again or thrown away
-  since, so the newest text is there once, in the Outbox or in an editor. When
-  no editor has the text any more the core makes the message a saved draft.
+  since, so the newest text is there once, in the Outbox or in an editor. The
+  core makes the message a saved draft in the transaction that takes it out of
+  the Outbox (`outgoing_to_draft`), so it is stored at every moment, also when
+  the disk is full or the app ends right then; the editor takes that draft over
+  and saves its own text into it (`ComposeModel.goOn(asDraft:)`). `cancel_send`,
+  which keeps nothing, is only for mail the user did not write: an unsubscribe
+  message.
   Which action `z` is about is told from the order in
   which the actions and the commands under way came.
   An action goes into the history by when its command was given, not by when

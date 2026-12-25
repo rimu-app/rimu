@@ -25,7 +25,7 @@ public struct UndoOffer: Equatable, Sendable {
         /// accounts; like a send, it can only be taken back until the server
         /// hears of it. `messageID` is the row to open again, if one was deleted.
         case deletedForGood(batchID: Int64, messageID: UInt64?, accountIDs: Set<Int64>)
-        /// A message was queued for sending; undone with `cancelSend(outboxId:)`.
+        /// A message was queued for sending; undone with `outgoingToDraft(outboxId:)`.
         case send(outboxID: Int64)
         /// A sender's always-load rule was removed (Settings › Remote content);
         /// undone by setting it again.

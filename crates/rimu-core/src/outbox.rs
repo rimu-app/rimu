@@ -261,7 +261,7 @@ impl Core {
     }
 
     /// Take a waiting message out of the outbox and turn it back into a saved
-    /// draft (Edit, and Cancel which "moves it to Drafts").
+    /// draft (Undo Send, Edit, and Cancel which "moves it to Drafts").
     ///
     /// Input: the outbox id. The draft gets the message's sender address,
     /// recipients (Bcc from the envelope), subject, the Markdown it was

@@ -505,7 +505,7 @@ extension AppModel {
     ///
     /// - Parameters:
     ///   - model: The sent draft (its window closes itself).
-    ///   - outboxID: The outbox id for `cancelSend`.
+    ///   - outboxID: The outbox id for `outgoingToDraft`.
     func handleSent(_ model: ComposeModel, outboxID: Int64) {
         if let scheduled = model.sentScheduledFor {
             handleScheduled(model, outboxID: outboxID, for: scheduled)

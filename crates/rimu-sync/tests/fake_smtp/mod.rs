@@ -16,6 +16,10 @@
 //! `silent.example` never. A recipient at `slammed.example` is refused with
 //! 550 and one at `busyslam.example` deferred with 451, both followed by a hang-up; at
 //! `toobig.example` it takes the data, answers 552 and hangs up at the RSET.
+//! An address at `mail550.held.example` (a sender), `rcpt451.held.example`,
+//! `data554.held.example` or `end552.held.example` (a recipient), with any
+//! 4xx or 5xx code, gets that code at that point, and the RSET after it is
+//! answered only once the [`Gate`] opens.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -41,12 +45,12 @@ pub struct Delivered {
 /// Messages accepted so far.
 pub type Mailbag = Arc<Mutex<Vec<Delivered>>>;
 
-/// Holds the final reply to a message for a `gated.example` recipient.
+/// Holds one of the server's replies until the test lets it go.
 #[derive(Debug, Default)]
 pub struct Gate {
-    /// Signalled once the message data has arrived.
+    /// Signalled once the client waits for that reply.
     pub arrived: Notify,
-    /// Signal it to let the server send its final reply.
+    /// Signal it to let the server send that reply.
     pub release: Notify,
 }
 
@@ -90,6 +94,15 @@ fn address_of(line: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The refusal scripted by an address at `held.example`.
+///
+/// Inputs: the address and the point the conversation is at: `mail`, `rcpt`,
+/// `data` or `end`. Returns the reply line when the address asks for one there.
+fn refusal_at(address: &str, point: &str) -> Option<String> {
+    let code = address.split_once('@')?.1.strip_suffix(".held.example")?.strip_prefix(point)?;
+    Some(format!("{code} {}.0.0 not now\r\n", &code[..1]))
+}
+
 /// Serve one connection until QUIT or disconnect.
 ///
 /// Inputs: the connection, the bag for accepted messages and the gate for
@@ -99,6 +112,7 @@ async fn serve<S: AsyncRead + AsyncWrite>(connection: S, bag: Mailbag, gate: Arc
     let mut lines = BufReader::new(read).lines();
     write.write_all(b"220 fake ESMTP ready\r\n").await.unwrap();
     let (mut helo, mut mail_from, mut rcpt_to) = (String::new(), String::new(), Vec::new());
+    let mut holds_reset = false;
     while let Ok(Some(line)) = lines.next_line().await {
         let upper = line.to_ascii_uppercase();
         let reply: String = if upper.starts_with("EHLO") {
@@ -109,7 +123,9 @@ async fn serve<S: AsyncRead + AsyncWrite>(connection: S, bag: Mailbag, gate: Arc
         } else if upper.starts_with("MAIL FROM") {
             mail_from = address_of(&line);
             rcpt_to.clear();
-            "250 2.1.0 ok\r\n".into()
+            let refusal = refusal_at(&mail_from, "mail");
+            holds_reset = refusal.is_some();
+            refusal.unwrap_or_else(|| "250 2.1.0 ok\r\n".into())
         } else if upper.starts_with("RCPT TO") {
             let addr = address_of(&line);
             if addr.ends_with("@cut.example") {
@@ -126,7 +142,10 @@ async fn serve<S: AsyncRead + AsyncWrite>(connection: S, bag: Mailbag, gate: Arc
                 let _ = write.write_all(reply).await;
                 break;
             }
-            if addr.ends_with("@refused.example") {
+            if let Some(refusal) = refusal_at(&addr, "rcpt") {
+                holds_reset = true;
+                refusal
+            } else if addr.ends_with("@refused.example") {
                 "550 5.1.1 no such user\r\n".into()
             } else if addr.ends_with("@busy.example") {
                 "451 4.3.0 try again later\r\n".into()
@@ -134,6 +153,11 @@ async fn serve<S: AsyncRead + AsyncWrite>(connection: S, bag: Mailbag, gate: Arc
                 rcpt_to.push(addr);
                 "250 2.1.5 ok\r\n".into()
             }
+        } else if let Some(refusal) =
+            rcpt_to.iter().find_map(|rcpt| refusal_at(rcpt, "data")).filter(|_| upper == "DATA")
+        {
+            holds_reset = true;
+            refusal
         } else if upper == "DATA" {
             let is_at = |domain: &str| rcpt_to.iter().any(|rcpt| rcpt.ends_with(domain));
             if is_at("@asked.example") {
@@ -179,6 +203,13 @@ async fn serve<S: AsyncRead + AsyncWrite>(connection: S, bag: Mailbag, gate: Arc
                 let _ = lines.next_line().await;
                 break;
             }
+            if let Some(refusal) = rcpt_to.iter().find_map(|rcpt| refusal_at(rcpt, "end")) {
+                holds_reset = true;
+                if write.write_all(refusal.as_bytes()).await.is_err() {
+                    break;
+                }
+                continue;
+            }
             bag.lock().unwrap().push(Delivered {
                 helo: helo.clone(),
                 mail_from: mail_from.clone(),
@@ -200,6 +231,10 @@ async fn serve<S: AsyncRead + AsyncWrite>(connection: S, bag: Mailbag, gate: Arc
             }
             "250 2.0.0 queued\r\n".into()
         } else if upper == "RSET" {
+            if std::mem::take(&mut holds_reset) {
+                gate.arrived.notify_one();
+                gate.release.notified().await;
+            }
             rcpt_to.clear();
             "250 2.0.0 reset\r\n".into()
         } else if upper == "QUIT" {

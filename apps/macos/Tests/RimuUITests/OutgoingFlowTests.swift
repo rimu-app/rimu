@@ -67,7 +67,8 @@ final class OutgoingFlowTests: XCTestCase {
 
         await model.outgoingLink(.undo, for: id)
 
-        XCTAssertEqual(service.cancelledSends, [id])
+        XCTAssertFalse(try service.waitingOutbox().contains { $0.id == id })
+        XCTAssertEqual(try service.drafts().count, 1)
         XCTAssertTrue(model.reader.outgoing.isEmpty, "the row is gone")
         XCTAssertNil(model.undo.offer, "the undo bar goes too")
         XCTAssertNil(model.undo.newest, "and its history entry")
@@ -91,7 +92,8 @@ final class OutgoingFlowTests: XCTestCase {
 
         await model.outgoingLink(.undo, for: id)
 
-        XCTAssertEqual(service.cancelledSends, [id])
+        XCTAssertFalse(try service.waitingOutbox().contains { $0.id == id })
+        XCTAssertEqual(try service.drafts().count, 1)
         XCTAssertTrue(model.reader.outgoing.isEmpty)
         XCTAssertEqual(compose.phase, .editing)
         XCTAssertEqual(model.compose.pendingOpen, [compose.id], "its window opens again")

@@ -45,8 +45,7 @@ final class RemovalTableTests: XCTestCase {
         var call: String {
             switch self {
             case .window, .closedWindow, .savedDraft, .quickReply, .leftQuickReply, .mailto: return "saveDraft"
-            case .edit, .cancel, .undoScheduled: return "outgoingToDraft"
-            case .undoSend, .undoInRow: return "cancelSend"
+            case .edit, .cancel, .undoSend, .undoInRow, .undoScheduled: return "outgoingToDraft"
             case .send, .sendQuickReply: return "send"
             case .schedule: return "sendScheduled"
             }

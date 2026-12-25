@@ -66,9 +66,9 @@ final class UndoInTimeTests: XCTestCase {
     /// - Returns: `true` when nothing leaves any more.
     private func isTakenBack(_ kind: Timed, _ service: FakeMailService) -> Bool {
         switch kind {
-        case .send, .unsubscribeEmail:
+        case .unsubscribeEmail:
             return service.calls.contains("cancelSend")
-        case .scheduledSend:
+        case .send, .scheduledSend:
             return service.calls.contains("outgoingToDraft")
         case .inviteAnswer:
             return service.calls.contains("undoInviteAnswer")

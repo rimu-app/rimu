@@ -346,7 +346,7 @@ mod tests {
     use rimu_model::{ParsedAttachment, ParsedMessage};
 
     use super::*;
-    use crate::{AccountId, Flags, Location, MailboxId, MailboxRole};
+    use crate::{AccountId, Flags, Location, MailboxId, MailboxRole, TextSource};
 
     /// A store with an account and an Inbox.
     struct Fixture {
@@ -566,7 +566,7 @@ mod tests {
         let id = f.message(1, f.inbox, 1);
         f.store.start_scan(id, 0, &file("a")).unwrap();
         f.store.finish_scan(&file("a"), "zebra").unwrap();
-        assert!(f.store.relist_message(id, &with_pictures(1, 0)).unwrap());
+        assert!(f.store.relist_message(id, &with_pictures(1, 0), TextSource::Plain).unwrap());
         assert_eq!((f.count("scan"), f.count("recognized_text")), (0, 0));
     }
 

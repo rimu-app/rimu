@@ -14,6 +14,7 @@
 
 use rimu_mime::no_extract;
 use rimu_model::{DocId, ParsedMessage};
+use rimu_store::{MessageFile, TextSource};
 
 use crate::encrypted_mail::is_encrypted;
 use crate::error::Result;
@@ -48,18 +49,18 @@ impl Core {
         // A batch being indexed would mark a message read with its old text.
         let _gate = self.index_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let ids = self.store.garbled_messages(max_messages)?;
-        let mut wrong: Vec<(DocId, ParsedMessage)> = Vec::new();
+        let mut wrong: Vec<(DocId, ParsedMessage, TextSource)> = Vec::new();
         let mut fine: Vec<DocId> = Vec::new();
         for &id in &ids {
             match self.reread(id) {
-                Some(parsed) if self.store.text_differs(id, &parsed)? => wrong.push((id, parsed)),
+                Some((parsed, source)) if self.store.text_differs(id, &parsed)? => wrong.push((id, parsed, source)),
                 Some(_) | None => fine.push(id),
             }
         }
         self.store.forget_garbled(&fine)?;
         let mut corrected = 0;
-        for (id, parsed) in &wrong {
-            if self.store.repair_garbled(*id, parsed)? {
+        for (id, parsed, source) in &wrong {
+            if self.store.repair_garbled(*id, parsed, *source)? {
                 corrected += 1;
             }
         }
@@ -74,12 +75,14 @@ impl Core {
     /// Input: the message. An encrypted one is listed by its outer header
     /// and the fixed preview while "Search encrypted mail" is off; while it
     /// is on, its row depends on keys that may not be loaded yet, so it is
-    /// left to [`Core::relist_encrypted_mail`]. Returns `None` for such a
+    /// left to [`Core::relist_encrypted_mail`]. Returns it with where its text
+    /// is from, or `None` for such a
     /// message, for one that was purged, and for one whose file cannot be
     /// read (which is logged) or is not a message.
-    fn reread(&self, id: DocId) -> Option<ParsedMessage> {
-        let raw = match self.store.raw_message(id) {
-            Ok(raw) => raw,
+    fn reread(&self, id: DocId) -> Option<(ParsedMessage, TextSource)> {
+        let raw = match self.store.message_file(id) {
+            Ok(MessageFile::Read(raw)) => raw,
+            Ok(MessageFile::Purged | MessageFile::Unreadable) => return None,
             Err(error) => {
                 tracing::warn!(%error, id, "could not read a message to correct its text");
                 return None;
@@ -88,6 +91,6 @@ impl Core {
         if is_encrypted(&raw) && self.search_encrypted_mail() {
             return None;
         }
-        self.listed(&raw, &no_extract)
+        self.listed_from(&raw, &no_extract)
     }
 }

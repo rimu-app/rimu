@@ -9,7 +9,7 @@ use std::path::Path;
 use rimu_core::Core;
 use rimu_embed::{Embedder, HashEmbedder, VectorStore};
 use rimu_model::DocId;
-use rimu_store::{Flags, Location, MailboxId, MailboxRole};
+use rimu_store::{ContentHash, Flags, Location, MailboxId, MailboxRole};
 
 const READER: &str = "reader@rimu.example";
 const READER_KEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-reader.secret.key");
@@ -271,16 +271,11 @@ fn behind_the_back(dir: &Path, statements: &str) {
     rusqlite::Connection::open(dir.join("store").join("rimu.db")).unwrap().execute_batch(statements).unwrap();
 }
 
-/// Look at every message of which it is not known whether it is encrypted.
+/// Look at every message of which it is not known what may be shown.
 /// Returns how many were found encrypted and how many could not be read.
 fn look(core: &Core) -> (usize, usize) {
-    let (mut after, mut found, mut unreadable) = (0, 0, 0);
-    while let Some(step) = core.look_for_encrypted_mail(after, 1).unwrap() {
-        after = step.last;
-        found += step.found;
-        unreadable += step.unreadable;
-    }
-    (found, unreadable)
+    let look = core.look_through_stored_mail(std::time::Duration::ZERO).unwrap();
+    (look.found, look.unreadable)
 }
 
 /// Nothing that is written after a message was stored can leave it without
@@ -362,9 +357,65 @@ fn an_unmarked_message_of_an_earlier_version_is_found_and_put_right() {
     behind_the_back(dir.path(), unmark);
     behind_the_back(dir.path(), "UPDATE setting SET value = '0' WHERE name = 'search-encrypted-mail'");
     let core = open(dir.path(), true);
-    assert_eq!(look(&core), (1, 0));
+    assert_eq!(core.store().encrypted_messages().unwrap(), [doc], "looked at when the core was opened");
     assert_eq!(found(&core), 0);
     settle(&core);
     drop(core);
     assert!(closeness(dir.path(), doc) < 0.05);
+}
+
+/// The file of an unmarked encrypted message is missing, damaged or holds
+/// another message, which is not encrypted: that says nothing about the
+/// message, which is looked at again once its file is good, downloaded by
+/// sync or put back by other means.
+#[test]
+fn a_bad_file_does_not_tell_whether_its_message_is_encrypted() {
+    const PLAIN: &[u8] = b"Message-ID: <plain@x>\r\nSubject: Lunch\r\n\r\nSoup\r\n";
+    let file_of = |dir: &Path, raw: &[u8]| {
+        let hex = ContentHash::of(raw).to_hex();
+        dir.join("store/messages").join(&hex[0..2]).join(&hex[2..4]).join(format!("{hex}.eml.zst"))
+    };
+    for bad in ["missing", "damaged", "another message"] {
+        for downloaded in [true, false] {
+            let case = format!("{bad}, downloaded: {downloaded}");
+            let (dir, doc) = searchable();
+            let core = open(dir.path(), true);
+            let account = core.store().accounts().unwrap()[0].id;
+            let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+            store(&core, inbox, 2, PLAIN);
+            settle(&core);
+            drop(core);
+            behind_the_back(dir.path(), "UPDATE message SET encrypted = 0, encryption_known = 0");
+            let file = file_of(dir.path(), PGP_ENCRYPTED);
+            let good = std::fs::read(&file).unwrap();
+            match bad {
+                "missing" => std::fs::remove_file(&file).unwrap(),
+                "damaged" => std::fs::write(&file, b"damaged").unwrap(),
+                _ => std::fs::write(&file, std::fs::read(file_of(dir.path(), PLAIN)).unwrap()).unwrap(),
+            }
+
+            let mut core = open(dir.path(), true);
+            assert_eq!(look(&core), (0, 1), "{case}");
+            assert!(core.store().encrypted_messages().unwrap().is_empty(), "{case}");
+            assert_eq!(core.store().copies_to_download_again(inbox).unwrap(), [1], "{case}");
+            if downloaded {
+                assert_eq!(store(&core, inbox, 1, PGP_ENCRYPTED), doc, "{case}");
+            } else {
+                drop(core);
+                std::fs::write(&file, good).unwrap();
+                core = open(dir.path(), true);
+                assert_eq!(look(&core), (1, 0), "{case}");
+            }
+            assert_eq!(core.store().encrypted_messages().unwrap(), [doc], "{case}");
+            settle(&core);
+            assert_eq!(found(&core), 1, "{case}: search is still on");
+            core.set_search_encrypted_mail(false).unwrap();
+            settle(&core);
+            assert_eq!(core.search("subject:studio", 10, 0).unwrap().total, 0, "{case}");
+            let row = core.store().summaries(&[doc]).unwrap().remove(0);
+            assert_eq!((row.subject.as_str(), row.preview.as_str()), ("...", rimu_core::ENCRYPTED_PREVIEW), "{case}");
+            drop(core);
+            assert!(closeness(dir.path(), doc) < 0.05, "{case}");
+        }
+    }
 }
