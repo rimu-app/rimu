@@ -15,9 +15,21 @@ final class KeyCommandMonitor {
     /// The installed mouse monitor, if any.
     private var mouseMonitor: Any?
     /// The window whose key presses are handled; other windows (compose) are left alone.
-    weak var window: NSWindow?
+    weak var window: NSWindow? {
+        didSet { delivery.window = window }
+    }
     /// While this returns `true` (the command palette is open) keys are left alone.
     var isSuspended: (@MainActor () -> Bool)?
+    /// Whether the keys are meant for an editor that a command is opening.
+    var keepsKeys: (@MainActor () -> Bool)?
+    /// Called with each key while they are.
+    var keepKey: (@MainActor (HeldKey) -> Void)?
+    /// Called when the reply box has the keyboard; returns what was typed for it before.
+    var boxTookKeyboard: (@MainActor () -> [HeldKey])?
+    /// Called for a mouse button pressed anywhere in the window.
+    var clicked: (@MainActor () -> Void)?
+    /// Types the kept keys into the reply box.
+    private let delivery: HeldKeyDelivery = HeldKeyDelivery()
     /// Whether the open quick-reply box takes typing keys (it is open and the
     /// search field does not have the keyboard).
     var quickReplyOwnsTyping: (@MainActor () -> Bool)?
@@ -68,7 +80,13 @@ final class KeyCommandMonitor {
             // AppKit calls local monitors on the main thread; NSEvent is just not marked Sendable.
             nonisolated(unsafe) let event: NSEvent = event
             let handled: Bool = MainActor.assumeIsolated {
-                guard self?.isSuspended?() != true, let window = self?.window, event.window === window else {
+                guard let window = self?.window, event.window === window else {
+                    return false
+                }
+                if let isTaken: Bool = self?.keep(event) {
+                    return isTaken
+                }
+                guard self?.isSuspended?() != true else {
                     return false
                 }
                 let modifiers: NSEvent.ModifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -178,19 +196,63 @@ final class KeyCommandMonitor {
             return handled ? nil : event
         }
         startMouseMonitor()
+        delivery.isInEditor = { [weak self] in self?.quickReplyOwnsTyping?() ?? false }
+        delivery.take = { [weak self] in
+            // Another key's turn may come first: then nothing is kept any more.
+            self?.keepsKeys?() == true ? self?.boxTookKeyboard?() ?? [] : []
+        }
+    }
+
+    /// Keep the keys pressed while a command opens an editor for that.
+    ///
+    /// - Parameters:
+    ///   - model: The app.
+    ///   - messageWindow: The message window the keys are read in; `nil` for the main window.
+    func keepKeys(of model: AppModel, inMessageWindow messageWindow: UUID?) {
+        keepsKeys = { [weak model] in model?.keepsKeys(ofMessageWindow: messageWindow) ?? false }
+        keepKey = { [weak model] in model?.editors.hold($0, in: messageWindow) }
+        boxTookKeyboard = { [weak model] in model?.editors.boxTookKeyboard(in: messageWindow) ?? [] }
+        clicked = { [weak model] in model?.editors.giveUp() }
+    }
+
+    /// Keep a key for the editor that a command is opening, if one is. A
+    /// chord with Command or Control goes on to the menus, which leave the
+    /// mail behind the editor alone; the window's own tab keys do nothing.
+    ///
+    /// - Parameter event: The key press.
+    /// - Returns: Whether the key is dealt with; `nil` when it is the
+    ///   window's, also when the reply box has the keyboard by now.
+    private func keep(_ event: NSEvent) -> Bool? {
+        guard keepsKeys?() == true else {
+            return nil
+        }
+        if delivery.hasKeyboard {
+            delivery.deliver()
+            return nil
+        }
+        let modifiers: NSEvent.ModifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard modifiers.isDisjoint(with: [.command, .control]) else {
+            return Self.tabKey(characters: event.chordCharacters, modifiers: modifiers) != nil
+        }
+        keepKey?(HeldKey(event))
+        return true
     }
 
     /// Start watching clicks, so a text field gives up the keyboard when the
-    /// user clicks elsewhere in the window.
+    /// user clicks elsewhere in the window, and an editor to come the keys.
     ///
     /// Nothing else in the main window takes keyboard focus, so without this
     /// the search field would keep it invisibly after a click on the list,
     /// and single-key shortcuts (including `/`) would be typed into it.
     private func startMouseMonitor() {
-        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             nonisolated(unsafe) let event: NSEvent = event
             MainActor.assumeIsolated {
                 guard let window = self?.window, event.window === window else {
+                    return
+                }
+                self?.clicked?()
+                guard event.type == .leftMouseDown else {
                     return
                 }
                 let target: NSView? = window.contentView?.superview?.hitTest(event.locationInWindow)
@@ -452,6 +514,9 @@ struct KeyCommands: ViewModifier {
     var listArrows: (@MainActor () -> Bool)?
     /// While this returns `true`, shortcuts are off (the palette handles keys).
     var isSuspended: (@MainActor () -> Bool)?
+    /// The app and the message window the keys are read in (`nil` for the
+    /// main window), for the keys pressed while a command opens an editor (`EditorsAhead`).
+    var editors: (model: AppModel, messageWindow: UUID?)?
     /// Whether the open quick-reply box takes typing keys.
     var quickReplyOwnsTyping: (@MainActor () -> Bool)?
     /// Called for the quick-reply box's keys; returns whether the key was used.
@@ -472,6 +537,9 @@ struct KeyCommands: ViewModifier {
             .background(WindowReader { window in monitor.window = window })
             .onAppear {
                 monitor.isSuspended = isSuspended
+                if let (model, messageWindow) = editors {
+                    monitor.keepKeys(of: model, inMessageWindow: messageWindow)
+                }
                 monitor.preset = preset
                 monitor.listArrows = listArrows
                 monitor.quickReplyOwnsTyping = quickReplyOwnsTyping

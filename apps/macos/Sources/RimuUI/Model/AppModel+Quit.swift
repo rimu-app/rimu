@@ -183,7 +183,8 @@ extension AppModel {
         guard let editor = quitEditor(id) else {
             return .tryAgain
         }
-        for overlay in WindowOverlay.allCases {
+        // Another question stays for later, behind this one.
+        for overlay in WindowOverlay.allCases where !overlay.isQuestion {
             overlay.close(in: self)
         }
         environment.activateApp()

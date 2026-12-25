@@ -46,13 +46,13 @@ extension AppModel {
         case .conversation(let id):
             if let row = list.rows.first(where: { $0.id == id }), isDraft(row) {
                 list.select(id)
-                return .draft(row, at: item)
+                return .draft(row, at: item, editor: editors.begin(in: nil))
             }
             return beginShow(id, markRead: true)
         case .child(let id, let messageID):
             if let message = list.children(of: id).first(where: { $0.id == messageID }), isDraft(message) {
                 list.selectChild(row: id, message: messageID)
-                return .draft(message, at: item)
+                return .draft(message, at: item, editor: editors.begin(in: nil))
             }
             return beginShow(id, markRead: true, child: messageID)
         }
@@ -105,6 +105,14 @@ extension AppModel {
     /// - Parameter message: The draft message.
     /// - Returns: `true` when compose opened; `false` to show the message as before.
     func reopenDraft(_ message: MessageRow) async -> Bool {
+        await openingEditor { await readDraft(of: message) }
+    }
+
+    /// Carry out `reopenDraft`.
+    ///
+    /// - Parameter message: The draft message.
+    /// - Returns: What `reopenDraft` returns.
+    private func readDraft(of message: MessageRow) async -> Bool {
         let service: MailService = self.service
         let messageID: UInt64 = message.id
         let draftID: Int64?

@@ -25,7 +25,7 @@ extension AppModel {
             return
         }
         guard tabs.active == nil, !palette.isOpen, !tabs.isMenuOpen, movePicker == nil, sortMenu == nil,
-            deletion.request == nil, let (target, entries) = rowMenuContent(for: subject)
+            acceptsClick(inMessageWindow: nil), let (target, entries) = rowMenuContent(for: subject)
         else {
             rowMenu = nil
             return
@@ -208,7 +208,7 @@ extension AppModel {
     @discardableResult
     func startRowMenu(_ press: RowMenuPress?) -> Task<Void, Never> {
         guard let press, let menu = rowMenu, menu.id == press.menuID,
-            menu.entries.contains(.item(press.item, enabled: true))
+            menu.entries.contains(.item(press.item, enabled: true)), acceptsClick(inMessageWindow: nil)
         else {
             return Task {}
         }

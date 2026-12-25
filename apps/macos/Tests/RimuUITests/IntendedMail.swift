@@ -12,8 +12,12 @@ enum GivenStep: CustomStringConvertible {
     case tab(UInt64?)
     /// "Empty Trash…" of the unified Trash's menu, which counts before it asks.
     case emptyTrash
+    /// The same, and its question is on screen before anything else happens.
+    case emptyTrashQuestion
     /// Undo of a send, which opens the text in a window.
     case undoSend
+    /// Undo of a reply sent from the box under the conversation in front, which opens there.
+    case undoReply
 
     /// The name in a failure.
     var description: String {
@@ -22,7 +26,9 @@ enum GivenStep: CustomStringConvertible {
         case .click(let row, let action): return "\(action) \(row)"
         case .tab(let conversation): return conversation.map { "tab \($0)" } ?? "mailbox tab"
         case .emptyTrash: return "Empty Trash"
+        case .emptyTrashQuestion: return "Empty Trash, asked"
         case .undoSend: return "Undo Send"
+        case .undoReply: return "Undo Send of a reply"
         }
     }
 }
@@ -54,8 +60,9 @@ struct IntendedMail {
     private(set) var front: UInt64?
     /// Whether the keys belong to something over the list: a picker, a question, another window.
     private(set) var isCovered: Bool = false
-    /// Whether that is a window, which a click in this one takes the keys from.
-    private var isWindowComing: Bool = false
+    /// Whether that is an editor, in a window or under the conversation,
+    /// which a click elsewhere takes the keys from.
+    private var isEditorComing: Bool = false
     /// The list that is still on screen when another one was asked for, and its cursor.
     private var leaving: (rows: [UInt64], cursor: UInt64?)?
     /// Whether rows are about to leave.
@@ -104,16 +111,16 @@ struct IntendedMail {
                 follow(command, isInSearch: isInSearch)
             }
         case .click(let row, let action):
-            isCovered = isCovered && !isWindowComing
+            isCovered = isCovered && !isEditorComing
             follow(row, action)
         case .tab(let conversation):
-            isCovered = isCovered && !isWindowComing
+            isCovered = isCovered && !isEditorComing
             front = conversation
-        case .emptyTrash:
+        case .emptyTrash, .emptyTrashQuestion:
             isCovered = true
-        case .undoSend:
+        case .undoSend, .undoReply:
             isCovered = true
-            isWindowComing = true
+            isEditorComing = true
         }
     }
 
@@ -185,6 +192,13 @@ struct IntendedMail {
             isCovered = front != nil || cursor != nil
         case .openCommandPalette:
             isCovered = true
+        case .compose:
+            isCovered = true
+            isEditorComing = true
+        case .reply, .replyAll, .forward:
+            // What answers the conversation in front has the keys.
+            isCovered = front != nil || cursor != nil
+            isEditorComing = isCovered
         case .saveSearch:
             isCovered = isInSearch && front == nil
         case .next, .previous:
@@ -235,8 +249,7 @@ struct IntendedMail {
             // What was removed last comes back; before that there was a star.
             gone.subtract(removedLast)
             removedLast = []
-        case .label, .toggleStar, .markUnread, .markRead, .toggleRead, .focusSearch, .sync, .compose, .reply,
-            .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .addAccount,
+        case .label, .toggleStar, .markUnread, .markRead, .toggleRead, .focusSearch, .sync, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .addAccount,
             .openInNewWindow, .openConversation, .showActivity, .print, .printConversation, .saveMessage, .showHeaders,
             .showRawMessage, .saveAllAttachments, .findInMessage, .findNextMatch, .findPreviousMatch:
             // Nothing else is chosen by it. The account has no labels.

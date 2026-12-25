@@ -57,7 +57,7 @@ final class UndoRefusedTests: XCTestCase {
         case .sendTooLate:
             await model.start(.compose).value
             let draft: ComposeModel = try XCTUnwrap(model.compose.models.values.first)
-            _ = model.compose.takePendingOpen()
+            CommandOrderFixtures.returnFromWindows(in: model)
             draft.setAddresses(.to, "anna@example.com")
             draft.setSubject("Hi")
             let sent: Int64? = await draft.send()

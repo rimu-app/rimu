@@ -34,7 +34,7 @@ final class UndoInTimeTests: XCTestCase {
         case .send, .scheduledSend:
             await model.start(.compose).value
             let draft: ComposeModel = try XCTUnwrap(model.compose.models.values.first)
-            _ = model.compose.takePendingOpen()
+            CommandOrderFixtures.returnFromWindows(in: model)
             draft.setAddresses(.to, "anna@example.com")
             draft.setSubject("Hi")
             _ = await draft.send(at: kind == .send ? nil : Date(timeIntervalSince1970: 1_900_000_000))

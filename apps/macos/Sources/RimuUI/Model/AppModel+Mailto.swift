@@ -18,7 +18,7 @@ extension AppModel {
             return
         }
         let draft: ComposeDraft = ComposeDraft.new(from: account, mailto: link)
-        openCompose(draft, focus: link.to.isEmpty ? .to : .body)
+        openNow { openCompose(draft, focus: link.to.isEmpty ? .to : .body) }
     }
 
     /// Open the links that arrived while there was no account (the app was

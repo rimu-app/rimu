@@ -88,6 +88,15 @@ enum CommandOrderFixtures {
         return (service, model)
     }
 
+    /// The compose windows asked for are on screen, and the user is back in
+    /// the main window with a click.
+    ///
+    /// - Parameter model: The app.
+    static func returnFromWindows(in model: AppModel) {
+        _ = model.compose.takePendingOpen()
+        model.editors.giveUp()
+    }
+
     /// Give a message a body as the core writes it, or it is not printed.
     ///
     /// - Parameters:

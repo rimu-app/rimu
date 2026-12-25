@@ -189,7 +189,13 @@ extension AppModel {
 
     /// Open the Sort menu (the current order highlighted), or close it.
     public func toggleSortMenu() {
-        sortMenu = sortMenu == nil ? SortMenuState(highlighted: searchSort) : nil
+        guard sortMenu == nil else {
+            closeSortMenu()
+            return
+        }
+        if acceptsClick(inMessageWindow: nil) {
+            sortMenu = SortMenuState(highlighted: searchSort)
+        }
     }
 
     /// Close the Sort menu without changing the order.

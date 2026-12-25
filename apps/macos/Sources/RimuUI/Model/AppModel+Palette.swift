@@ -63,6 +63,9 @@ extension AppModel {
     /// - Returns: The entry's task.
     @discardableResult
     func startPaletteEntry(_ entry: PaletteEntry) -> Task<Void, Never> {
+        guard acceptsClick(inMessageWindow: nil) else {
+            return Task {}
+        }
         if entry.disabledReason == nil {
             switch entry.action {
             case .command(let command):
@@ -91,6 +94,11 @@ extension AppModel {
         var insertion: Task<Void, Never>?
         if case .insertTemplate(let template) = entry.action, entry.disabledReason == nil {
             insertion = text?.startInserting(template)
+            if let quick = activeReader.quickReply, quick.isOpen, quick.compose === text {
+                // The palette had the keyboard: the reply goes on with the text put in.
+                quick.requestBodyFocus()
+                openNow { expectKeyboard(of: quick) }
+            }
         }
         return Task { [insertion] in
             await runPaletteEntry(entry, from: origin, on: target, for: text, inserting: insertion)

@@ -38,6 +38,9 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     func startOutgoingLink(_ link: OutgoingRowLink, for id: Int64) -> Task<Void, Never> {
+        guard acceptsClickInFront() else {
+            return Task {}
+        }
         switch link {
         case .undo:
             return startUndoOutgoing(id)
@@ -69,9 +72,11 @@ extension AppModel {
     /// - Returns: The task.
     func startUndoOutgoing(_ id: Int64) -> Task<Void, Never> {
         guard let offer = undo.sendOffer(outboxID: id) else {
-            return Task {
-                await editOutgoing(id)
-                await refreshLive()
+            return startOpeningEditor {
+                Task {
+                    await editOutgoing(id)
+                    await refreshLive()
+                }
             }
         }
         return startUndo(of: offer)

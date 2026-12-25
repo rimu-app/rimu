@@ -85,6 +85,18 @@ extension AppModel {
         }
     }
 
+    /// Carry out `retryErrorToast` from a click, unless the mail it is about
+    /// is out of reach. A toast of Settings is shown there, where nothing is over it.
+    ///
+    /// - Returns: The task.
+    @discardableResult
+    func startRetryingError() -> Task<Void, Never> {
+        guard errorToast?.showsInSettings == true || acceptsClickInFront() else {
+            return Task {}
+        }
+        return Task { await retryErrorToast() }
+    }
+
     /// Retry the failed change (the toast's action). The toast goes; a new
     /// failure shows it again.
     public func retryErrorToast() async {

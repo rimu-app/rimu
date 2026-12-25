@@ -44,7 +44,7 @@ enum MailboxActionSnapshotSample {
         case .deleted:
             await openTrash(in: model)
             await model.perform(.trash)
-            if let request = model.deletion.request {
+            if let request = model.deletionRequest(inMessageWindow: nil) {
                 await model.confirmDeletion(request)
             }
         }

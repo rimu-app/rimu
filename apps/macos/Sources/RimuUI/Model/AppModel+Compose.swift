@@ -42,14 +42,24 @@ extension AppModel {
     /// - Returns: The command's task.
     @discardableResult
     public func start(_ command: MailCommand, in reader: ReaderModel? = nil) -> Task<Void, Never> {
-        guard Self.runsInComposeWindow(command) || !isAboutToBeCovered(messageWindows.focused?.id) else {
-            // It is meant for what is about to come in front.
+        guard accepts(command) else {
+            // It is meant for the question or the editor in front, or for what is about to be there.
             return Task {}
         }
         if command == .undo, messageFileUnavailableReason(.undo) == nil {
-            return startUndo()
+            let opensText: Bool = undoTarget(in: messageWindows.focused?.commandOrder ?? commandOrder)?.opensText ?? false
+            return opensText ? startOpeningEditor { startUndo() } : startUndo()
         }
-        return startInOrder(as: command) { [self] order, turn in begin(command, in: reader, order: order, as: turn) }
+        guard Self.opensEditor(command) else {
+            return startInOrder(as: command) { [self] order, turn in begin(command, in: reader, order: order, as: turn) }
+        }
+        return startOpeningEditor {
+            let editor: UUID? = EditorsAhead.asked
+            return startInOrder(as: command) { [self] order, turn in
+                // Also when it begins later, in its turn.
+                EditorsAhead.$asked.withValue(editor) { begin(command, in: reader, order: order, as: turn) }
+            }
+        }
     }
 
     /// Begin a command that waits for no other: move the cursor, or take
@@ -261,6 +271,14 @@ extension AppModel {
     ///   under way.
     @discardableResult
     public func openSavedDraft(_ id: Int64) async -> Bool {
+        await openingEditor { await readSavedDraft(id) }
+    }
+
+    /// Carry out `openSavedDraft`.
+    ///
+    /// - Parameter id: The draft id.
+    /// - Returns: What `openSavedDraft` returns.
+    private func readSavedDraft(_ id: Int64) async -> Bool {
         let reading: UUID = workUnderWay.begin(drafts.first { $0.id == id }?.accountId)
         defer { workUnderWay.end(reading) }
         // An editor whose first save made this draft may not have its
@@ -555,7 +573,7 @@ extension AppModel {
         if let quick = quickReply(composeID: editor.id) {
             // A quick reply comes back in its box, not in a window.
             compose.remove(editor.id)
-            quick.open()
+            showBox(quick)
         } else {
             compose.open(editor)
         }

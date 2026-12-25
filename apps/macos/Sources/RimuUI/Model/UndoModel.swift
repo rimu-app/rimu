@@ -144,6 +144,18 @@ public struct UndoOffer: Equatable, Sendable {
         }
     }
 
+    /// Whether taking it back opens the text it was written in: the next keys are typed there.
+    var opensText: Bool {
+        switch kind {
+        case .send, .scheduledSend, .draftDiscarded:
+            return true
+        case .unsubscribeEmail, .inviteAnswer, .deletedForGood, .move, .flag, .markedAllRead, .remoteSender, .senderBlock,
+            .senderAddress, .outgoingCancelled, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved,
+            .snooze, .unsnooze, .done, .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
+            return false
+        }
+    }
+
     /// The message a move or flag changed; `nil` for a send.
     public var messageID: UInt64? {
         switch kind {

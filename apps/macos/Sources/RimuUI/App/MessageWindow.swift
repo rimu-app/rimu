@@ -31,8 +31,12 @@ struct MessageWindow: View {
             UndoBar(model: model)
         }
         .overlay {
-            if let request = model.deletionRequest(inMessageWindow: tab.id) {
+            switch model.question(inMessageWindow: tab.id) {
+            case .deletion(let request):
                 DeletionDialog(model: model, request: request)
+            case .quit, .folderDelete, nil:
+                // The first two are the main window's.
+                EmptyView()
             }
         }
         .background(WindowReader { window in
@@ -56,6 +60,7 @@ struct MessageWindow: View {
             threadKey: { _ in false },
             preset: { [model] in model.keymap.preset },
             isSuspended: { [model, tab] in model.suspendsShortcuts(inMessageWindow: tab.id) },
+            editors: (model, tab.id),
             quickReplyOwnsTyping: { [model] in model.quickReplyOwnsTyping },
             quickReplyKey: { [model] key in model.handleQuickReplyKey(key) },
             findOwnsTyping: { [model] in model.findOwnsTyping },
@@ -64,9 +69,7 @@ struct MessageWindow: View {
         .onDisappear {
             trafficLights.detach()
             keyObserver.detach()
-            if model.deletionRequest(inMessageWindow: tab.id) != nil {
-                model.cancelDeletion()
-            }
+            model.leaveQuestions(ofMessageWindow: tab.id)
             model.messageWindows.windowClosed(tab.id)
         }
     }

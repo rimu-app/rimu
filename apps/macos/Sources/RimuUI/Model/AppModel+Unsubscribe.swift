@@ -130,6 +130,9 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     func startUnsubscribing(from row: MessageRow, in reader: ReaderModel) -> Task<Void, Never> {
+        guard acceptsClick(in: reader) else {
+            return Task {}
+        }
         var change: TargetChange?
         if case .link(let offer)? = unsubscribe.state(for: row.id), case .email = offer.method {
             change = .flags

@@ -24,18 +24,18 @@ extension AppModel {
     }
 
     /// Whether a command's menu item is enabled: it can run, does not reach
-    /// past a compose window in front, and has one account to pick a mailbox
-    /// or label of.
+    /// past a compose window or a question in front (`menuAccepts`), and has
+    /// one account to pick a mailbox or label of.
     ///
     /// - Parameter command: The command.
     /// - Returns: `true` when choosing it does something.
     public func menuEnables(_ command: MailCommand) -> Bool {
-        !isBehindComposeWindow(command) && !needsOneAccount(command) && canPerform(command)
+        menuAccepts(command) && !needsOneAccount(command) && canPerform(command)
     }
 
     /// Run a command chosen in a menu or by its key equivalent. The check is
     /// made here too, since the menu bar may still show the state from
-    /// before the compose window came to the front.
+    /// before the compose window or the question came to the front.
     ///
     /// - Parameters:
     ///   - command: The command.
@@ -44,7 +44,7 @@ extension AppModel {
     /// - Returns: The command's task, or `nil` when it was not run.
     @discardableResult
     func startFromMenu(_ command: MailCommand, isARepeat: Bool = false) -> Task<Void, Never>? {
-        guard !isBehindComposeWindow(command), !isARepeat || command.repeatsWhileHeld else {
+        guard menuAccepts(command), !isARepeat || command.repeatsWhileHeld else {
             return nil
         }
         return start(command)
@@ -66,7 +66,7 @@ extension AppModel {
     ///
     /// - Parameter command: The command.
     /// - Returns: `true` when it must not run.
-    private func isBehindComposeWindow(_ command: MailCommand) -> Bool {
+    func isBehindComposeWindow(_ command: MailCommand) -> Bool {
         compose.hasKeyboard && !Self.runsInComposeWindow(command)
     }
 }

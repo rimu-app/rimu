@@ -99,7 +99,7 @@ final class UndoNotShownTests: XCTestCase {
     ) async throws {
         await model.start(.compose).value
         let written: ComposeModel = try XCTUnwrap(model.compose.models.values.first)
-        _ = model.compose.takePendingOpen()
+        CommandOrderFixtures.returnFromWindows(in: model)
         written.setAddresses(.to, "anna@example.com")
         written.setSubject("Later")
         _ = await written.send(at: Date(timeIntervalSince1970: 1_900_000_000))
@@ -114,7 +114,7 @@ final class UndoNotShownTests: XCTestCase {
         try await QuickReplyFixtures.waitUntil { (try? service.drafts().count) == 1 }
         let draftID: Int64 = try XCTUnwrap(try service.drafts().first).id
         await model.openSavedDraft(draftID)
-        _ = model.compose.takePendingOpen()
+        CommandOrderFixtures.returnFromWindows(in: model)
         let opened: ComposeModel = try XCTUnwrap(model.editor(ofDraft: draftID))
         try await meanwhile(opened, draftID)
         tasks.append(model.start(.trash))

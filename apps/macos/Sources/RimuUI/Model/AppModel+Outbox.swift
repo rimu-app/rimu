@@ -162,10 +162,34 @@ extension AppModel {
     public func editOutgoing(_ id: Int64) async {
         let taking: UUID = workUnderWay.begin(accountOfOutgoing(id))
         defer { workUnderWay.end(taking) }
-        guard await takeOutOfQueue(id, opens: true) != nil else {
-            return
+        await openingEditor {
+            if await takeOutOfQueue(id, opens: true) != nil {
+                await refreshDrafts()
+            }
         }
-        await refreshDrafts()
+    }
+
+    /// Carry out a link of the strip over a waiting message.
+    ///
+    /// - Parameters:
+    ///   - link: The link.
+    ///   - id: The outbox id.
+    /// - Returns: The task.
+    @discardableResult
+    func startStatusLink(_ link: SendStatusLink, for id: Int64) -> Task<Void, Never> {
+        guard acceptsClick(inMessageWindow: nil) else {
+            return Task {}
+        }
+        switch link {
+        case .retry:
+            return Task { await retryOutgoing(id) }
+        case .sendNow:
+            return Task { await sendOutgoingNow(id) }
+        case .edit:
+            return startOpeningEditor { Task { await editOutgoing(id) } }
+        case .cancel:
+            return startCancellingOutgoing(id)
+        }
     }
 
     /// Cancel: take the message back to Drafts, with the undo bar "Moved to Drafts".

@@ -1480,6 +1480,17 @@ public final class AppModel {
     /// - Parameter request: What to take back, asked of the core already
     ///   when that has a time limit.
     func takeBack(_ request: UndoRequest) async {
+        guard request.offer.opensText else {
+            await showTakenBack(request)
+            return
+        }
+        await openingEditor { await showTakenBack(request) }
+    }
+
+    /// Carry out `takeBack`.
+    ///
+    /// - Parameter request: What to take back.
+    private func showTakenBack(_ request: UndoRequest) async {
         let offer: UndoOffer = request.offer
         defer { request.work.map { workUnderWay.end($0) } }
         if waitsForServer(offer) {
@@ -1491,10 +1502,8 @@ public final class AppModel {
         undo.undoEnded(offer, failed: outcome == .failed)
         switch outcome {
         case .takenBack:
-            if compose.windowRequests != windowRequests {
-                compose.expectKeyboard()
-            } else if let opened = openQuickReplyBox, opened !== box {
-                // The keys after it are the text's.
+            if compose.windowRequests != windowRequests || openQuickReplyBox.map({ $0 !== box }) ?? false {
+                // The keys after it are the text's (`EditorsAhead`).
                 break
             } else if movesCursorBack(offer) {
                 undoArrived()

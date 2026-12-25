@@ -149,7 +149,7 @@ final class QuestionsAheadTests: XCTestCase {
         await asking.value
         XCTAssertNotNil(model.deletionRequest(inMessageWindow: window.id))
         XCTAssertTrue(model.suspendsShortcuts(inMessageWindow: window.id))
-        model.cancelDeletion()
+        model.cancelDeletion(inMessageWindow: window.id)
         XCTAssertFalse(model.suspendsShortcuts(inMessageWindow: window.id))
     }
 

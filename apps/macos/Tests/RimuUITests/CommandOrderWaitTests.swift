@@ -237,6 +237,7 @@ final class CommandOrderWaitTests: XCTestCase {
         let waiting: Task<Void, Never> = model.start(.archive)
         await model.start(.compose).value
         XCTAssertEqual(model.compose.models.count, 1)
+        CommandOrderFixtures.returnFromWindows(in: model)
         let searches: Int = model.searchFocusToken
         await model.start(.focusSearch).value
         XCTAssertEqual(model.searchFocusToken, searches + 1)
@@ -478,7 +479,7 @@ final class CommandOrderWaitTests: XCTestCase {
             for task in tasks {
                 await task.value
             }
-            XCTAssertEqual(model.deletion.request?.rows.map(\.id), [31], "yields: \(yields)")
+            XCTAssertEqual(model.deletionRequest(inMessageWindow: nil)?.rows.map(\.id), [31], "yields: \(yields)")
             XCTAssertEqual(service.ids(in: 12), [31, 32])
             XCTAssertNil(model.commandOrder.running)
 

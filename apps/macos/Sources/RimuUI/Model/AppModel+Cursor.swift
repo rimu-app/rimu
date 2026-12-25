@@ -11,8 +11,9 @@ enum CursorMove {
     case row(RowOpening)
     /// Show the message the focus is on now, in this reader.
     case message(FocusMove, in: ReaderModel)
-    /// Open this draft, of the row or child row the cursor is on now, in compose.
-    case draft(MessageRow, at: ListItem)
+    /// Open this draft, of the row or child row the cursor is on now, in
+    /// compose; the keys from now on are for that (`EditorsAhead.begin`).
+    case draft(MessageRow, at: ListItem, editor: UUID)
 }
 
 /// A list row that began to open (`AppModel.beginShow`).
@@ -147,8 +148,9 @@ extension AppModel {
             await finishShow(opening)
         case .message(let arrival, let shown):
             await markExpandedRead(await shown.finishFocus(arrival), in: shown)
-        case .draft(let message, let item):
-            await finishDraft(message, at: item)
+        case .draft(let message, let item, let editor):
+            await EditorsAhead.$asked.withValue(editor) { await finishDraft(message, at: item) }
+            editors.finish(editor)
         }
     }
 
