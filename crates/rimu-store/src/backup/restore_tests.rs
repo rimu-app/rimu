@@ -446,6 +446,54 @@ fn a_templates_missing_files_are_told() {
     assert_eq!(report.lost, LostFiles::from_iter([missing("broken.txt"), missing("gone.txt")]));
 }
 
+/// A template of the same name and text whose file has another name or other
+/// bytes is not the one in the backup: that one is added beside it. The bytes
+/// the backup lacks are missing unless they are certainly here.
+#[test]
+fn a_template_with_another_file_is_not_taken_for_the_backups() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Store::open(&dir.path().join("source")).unwrap();
+    let file = source.store_template_file("rates.txt", "text/plain", b"rates").unwrap();
+    source.save_template(None, "Quote", "", "Our rates", &[file]).unwrap();
+    let whole = Backup::read(&export(&source, dir.path())).unwrap().data;
+    let mut unknown = whole.clone();
+    unknown.templates[0].files[0].file = TemplateFileData::missing(1);
+
+    let hash = ContentHash::of(b"rates").to_hex();
+    // The backup, whether it has the bytes, the file here, and then how many
+    // templates there are and how many files are missing.
+    for (data, has_bytes, name, bytes, templates, missing) in [
+        (&whole, true, "rates.txt", b"rates", 1, 0),
+        (&whole, false, "rates.txt", b"rates", 1, 0),
+        (&whole, true, "rates.txt", b"other", 2, 0),
+        (&whole, false, "rates.txt", b"other", 2, 1),
+        (&whole, true, "invoice.txt", b"rates", 2, 0),
+        (&whole, false, "invoice.txt", b"rates", 2, 1),
+        // Nobody knows what the bytes were.
+        (&unknown, false, "rates.txt", b"other", 1, 1),
+    ] {
+        let case = format!("hash known: {}, bytes: {has_bytes}, here: {name}", std::ptr::eq(data, &whole));
+        let here = tempfile::tempdir().unwrap();
+        let store = Store::open(&here.path().join("store")).unwrap();
+        let mine = store.store_template_file(name, "text/plain", bytes).unwrap();
+        store.save_template(None, "Quote", "", "Our rates", &[mine]).unwrap();
+        let mut backup = made_up(here.path(), data);
+        if has_bytes {
+            backup = Backup::read(&export(&source, here.path())).unwrap();
+            assert!(backup.files.contains_key(&hash));
+        }
+        for time in ["first", "second"] {
+            let report = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+            assert_eq!(store.templates().unwrap().len(), templates, "{case}: {time}");
+            assert_eq!((report.missing_files, LostParts::of(&report.lost).template_files), (missing, missing), "{case}: {time}");
+        }
+        let names: Vec<String> =
+            store.templates().unwrap().iter().flat_map(|template| &template.files).map(|file| file.filename.clone()).collect();
+        let both = has_bytes && templates == 2;
+        assert_eq!(names, if both { vec![name, "rates.txt"] } else { vec![name] }, "{case}");
+    }
+}
+
 /// Of what one restore lost, a later one that has the files makes good the
 /// drafts and the outbox.
 #[test]

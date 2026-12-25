@@ -247,16 +247,23 @@ fn clean_line(text: &mut String) {
     *text = line.trim().chars().take(MAX_LINE).collect::<String>();
 }
 
-/// Make a file name a name: only the part after the last path separator,
-/// without control characters, and never `.`, `..` or nothing. A media type
-/// that is none becomes [`PLAIN_BYTES`].
-fn clean_file(name: &mut String, mime: &mut String) {
+/// Make a file name a name.
+///
+/// Input: the name. Returns only the part after the last path separator,
+/// without control characters, and never `.`, `..` or nothing.
+pub(super) fn clean_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let mut last: String = last.chars().filter(|c| !c.is_control()).take(255).collect();
     if last.trim_matches(['.', ' ']).is_empty() {
         last = "file".into();
     }
-    *name = last;
+    last
+}
+
+/// Make a file name a name ([`clean_name`]), and a media type that is none
+/// [`PLAIN_BYTES`].
+fn clean_file(name: &mut String, mime: &mut String) {
+    *name = clean_name(name);
     let token = |part: &str| {
         !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&b))
     };

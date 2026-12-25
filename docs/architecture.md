@@ -670,7 +670,9 @@ automatic backup of the present state. What is there always wins: only empty
 names and signatures are filled, equal entries are skipped, a template whose
 name is taken becomes "Name (2)", a rule whose name is taken by a different one
 is added switched off. Importing a file twice adds nothing; files of templates
-that neither the store nor the file has are reported each time.
+that neither the store nor the file has are reported each time. Templates are
+equal only when their files are, by name and by hash; a backup may know the hash
+of bytes it lacks.
 
 An imported file is untrusted. Besides the limits: addresses, host names,
 message ids, file names and MIME types are checked or cleaned, and rules are
