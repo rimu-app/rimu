@@ -37,7 +37,7 @@ fn everything_comes_back_in_an_empty_store() {
     let backup = Backup::read(&export(&source, old.path())).unwrap();
     let summary = backup.summary().unwrap();
     assert_eq!(summary.accounts, ["me@example.com", "me@work.example"]);
-    assert_eq!((summary.created_at, summary.files, summary.missing_files), (NOW, 4, 0));
+    assert_eq!((summary.created_at, summary.files, summary.missing_files), (NOW, 5, 0));
 
     let store = Store::open(new.path()).unwrap();
     let report = store.restore_backup(&backup, Origin::Own, NOW).unwrap();
@@ -677,12 +677,12 @@ fn each_thing_lost_with_a_shared_file_is_counted() {
     let backup = made_up(dir.path(), &data);
     let summary = backup.summary().unwrap();
     let lost = LostParts { draft_attachments: 4, outgoing_messages: 3, template_files: 2 };
-    assert_eq!((summary.missing_files, summary.without), (5, lost));
+    assert_eq!((summary.missing_files, summary.without), (6, lost));
     for origin in [Origin::Own, Origin::ChosenFile] {
         let new = tempfile::tempdir().unwrap();
         let store = Store::open(new.path()).unwrap();
         let report = store.restore_backup(&backup, origin, NOW).unwrap();
-        assert_eq!((report.missing_files, LostParts::of(&report.lost)), (5, lost), "{origin:?}");
+        assert_eq!((report.missing_files, LostParts::of(&report.lost)), (6, lost), "{origin:?}");
         assert_eq!(LostParts::of(&store.still_lost(report.lost).unwrap()), lost, "{origin:?}");
     }
 }
@@ -761,7 +761,28 @@ fn a_backup_of_the_first_format_version_is_still_read() {
     expected.accounts[0].imap_security = Some("tls".into());
     // It is older than drafts without an account, too.
     expected.left_drafts.clear();
+    // And than the files as they were attached.
+    expected.accounts[0].outbox[0].files.clear();
     assert_eq!(found, expected);
+}
+
+/// A message whose picture as attached is not in the backup comes back with
+/// the smaller copy it has: the file is counted, and nothing is called lost.
+#[test]
+fn a_message_comes_back_without_the_original_of_its_picture() {
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let source = full_store(old.path());
+    source.blobs.remove(&ContentHash::of(b"the whole photo")).unwrap();
+    let backup = Backup::read(&export(&source, old.path())).unwrap();
+    let summary = backup.summary().unwrap();
+    assert_eq!((summary.missing_files, summary.without), (1, LostParts::default()));
+    let store = Store::open(new.path()).unwrap();
+    let report = store.restore_backup(&backup, Origin::Own, NOW).unwrap();
+    assert_eq!((report.added.outbox, report.missing_files, report.lost.is_empty()), (1, 1, true));
+    let me = store.accounts().unwrap()[0].id;
+    let message = store.outbox(me).unwrap()[0].id;
+    assert_eq!(store.outgoing_raw(message).unwrap(), raw("outgoing"));
+    assert!(store.outgoing_files(message).unwrap().is_empty());
 }
 
 /// Writes the file above. Not to be run again.

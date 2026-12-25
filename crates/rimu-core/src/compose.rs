@@ -9,8 +9,8 @@ use rimu_mime::{
 use rimu_model::{Address, DocId, QuotedOriginal};
 use rimu_render::markdown_to_email;
 use rimu_store::{
-    AccountId, DraftId, InviteKey, MailKind, NewOutgoing, OriginalMark, OutboxId, SentMark, SignaturePlacement,
-    StoredInviteAnswer,
+    AccountId, AttachedFile, DraftAttachment, DraftId, InviteKey, MailKind, NewOutgoing, OriginalMark, OutboxId, SentCopy,
+    SentMark, SignaturePlacement, StoredInviteAnswer,
 };
 
 use crate::actions::unix_now;
@@ -95,6 +95,9 @@ struct QueueSource<'a> {
     conversation: Option<&'a str>,
     /// The sender the message must have, if the user was shown one.
     expected: Option<&'a ExpectedSender>,
+    /// The draft's files as the user attached them, where they are sent
+    /// otherwise.
+    attached: &'a [AttachedFile],
 }
 
 /// A message built from a draft, ready for the outbox.
@@ -120,8 +123,9 @@ struct BuiltOutgoing {
 impl BuiltOutgoing {
     /// The message as the store queues it.
     ///
-    /// Input: the draft it was built from. Returns the outbox entry to add.
-    fn outgoing<'a>(&'a self, draft: &'a Draft) -> NewOutgoing<'a> {
+    /// Inputs: the draft it was built from and its files as they were
+    /// attached, where they are sent otherwise. Returns the outbox entry to add.
+    fn outgoing<'a>(&'a self, draft: &'a Draft, attached: &'a [AttachedFile]) -> NewOutgoing<'a> {
         NewOutgoing {
             account: draft.account,
             raw: &self.raw,
@@ -133,6 +137,7 @@ impl BuiltOutgoing {
             sign: self.sign,
             footer: Some(&self.footer),
             marks: self.marks,
+            files: attached,
         }
     }
 }
@@ -146,6 +151,32 @@ enum Footer {
     /// What the message had when it was queued before it was cancelled:
     /// the block as written, or `None` for no signature there.
     AsBefore(Option<String>),
+}
+
+/// Put the smaller copies a cancelled message had back into its files.
+///
+/// Inputs: the files of the draft it became, changed in place, and the copies.
+/// Returns the files as they are attached, for the message to keep.
+fn as_it_was_sent(files: &mut [DraftAttachment], copies: Vec<SentCopy>) -> Vec<AttachedFile> {
+    let mut regular = 0usize;
+    let mut attached: Vec<AttachedFile> = Vec::with_capacity(files.len());
+    for file in files.iter() {
+        attached.push(AttachedFile {
+            inline_cid: file.inline_cid.clone(),
+            place: regular,
+            filename: file.filename.clone(),
+            mime: file.mime.clone(),
+            reduce_file_size: file.reduce_file_size,
+            data: None,
+        });
+        regular += usize::from(file.inline_cid.is_none());
+    }
+    for copy in copies {
+        let Some(file) = files.get_mut(copy.attachment) else { continue };
+        attached[copy.attachment].data = Some(std::mem::replace(&mut file.data, copy.data));
+        (file.filename, file.mime) = (copy.filename, copy.mime);
+    }
+    attached
 }
 
 /// When a queued message may be sent.
@@ -185,13 +216,16 @@ impl Core {
     /// `None`; one that no longer exists is not an error). Otherwise as
     /// [`Core::send`]. Returns the outbox id, or [`CoreError::NoRecipients`].
     pub fn send_replacing(&self, draft: &Draft, undo_window: Duration, saved: Option<DraftId>) -> Result<OutboxId> {
-        self.queue(draft, saved, SendTime::AfterUndo(undo_window), unix_now(), None)
+        self.queue(draft, saved, SendTime::AfterUndo(undo_window), unix_now(), None, &[])
     }
 
     /// As [`Core::send_replacing`], only from the sender the user saw.
     ///
-    /// Inputs: as [`Core::send_replacing`], and that sender (`None` for
-    /// whoever the draft resolves to). Returns the outbox id, or
+    /// Inputs: as [`Core::send_replacing`], that sender (`None` for
+    /// whoever the draft resolves to), and the draft's files as the user
+    /// attached them, where it holds what is sent instead: they come back
+    /// when the message is taken back ([`Core::outgoing_to_draft`]). Returns
+    /// the outbox id, or
     /// [`CoreError::SenderChanged`], with nothing queued and the saved
     /// draft as it is, when the message would go out from another
     /// address or without the signature that was shown.
@@ -201,8 +235,9 @@ impl Core {
         undo_window: Duration,
         saved: Option<DraftId>,
         expected: Option<&ExpectedSender>,
+        attached: &[AttachedFile],
     ) -> Result<OutboxId> {
-        self.queue(draft, saved, SendTime::AfterUndo(undo_window), unix_now(), expected)
+        self.queue(draft, saved, SendTime::AfterUndo(undo_window), unix_now(), expected, attached)
     }
 
     /// Put a draft in the outbox to be sent at a time the user chose ("Send
@@ -217,12 +252,13 @@ impl Core {
     /// and the copy in Sent are as for [`Core::send`]. Returns the outbox id,
     /// or [`CoreError::NoRecipients`].
     pub fn send_at(&self, draft: &Draft, saved: Option<DraftId>, send_at: i64, now: i64) -> Result<OutboxId> {
-        self.queue(draft, saved, SendTime::At(send_at), now, None)
+        self.queue(draft, saved, SendTime::At(send_at), now, None, &[])
     }
 
     /// As [`Core::send_at`], only from the sender the user saw.
     ///
-    /// Inputs: as [`Core::send_at`], and that sender. Returns as
+    /// Inputs: as [`Core::send_at`], that sender and the files as attached
+    /// (see [`Core::send_as_shown`]). Returns as
     /// [`Core::send_as_shown`].
     pub fn send_at_as_shown(
         &self,
@@ -231,8 +267,9 @@ impl Core {
         send_at: i64,
         now: i64,
         expected: Option<&ExpectedSender>,
+        attached: &[AttachedFile],
     ) -> Result<OutboxId> {
-        self.queue(draft, saved, SendTime::At(send_at), now, expected)
+        self.queue(draft, saved, SendTime::At(send_at), now, expected, attached)
     }
 
     /// Make a queued message due at once ("Send now"), scheduled or inside
@@ -288,7 +325,7 @@ impl Core {
         answer: &StoredInviteAnswer,
     ) -> Result<(OutboxId, Option<StoredInviteAnswer>)> {
         let now = answer.answered_at;
-        let source = QueueSource { saved: None, conversation: None, expected: None };
+        let source = QueueSource { saved: None, conversation: None, expected: None, attached: &[] };
         let built = self.build_to_queue(
             draft,
             &source,
@@ -297,15 +334,16 @@ impl Core {
             Signing::AsTheAccountSays,
             &Footer::AsTheAccountSays,
         )?;
-        Ok(self.store().enqueue_invite_answer(&built.outgoing(draft), event, answer, now, undo_window.as_secs() as i64)?)
+        let undo = undo_window.as_secs() as i64;
+        Ok(self.store().enqueue_invite_answer(&built.outgoing(draft, &[]), event, answer, now, undo)?)
     }
 
     /// The body of [`Core::send_replacing`] and [`Core::send_at`]: queue a
     /// draft without a calendar.
     ///
     /// Inputs: the draft, the saved draft to delete (or `None`), when to send
-    /// it, the current time, Unix seconds, and the sender the user saw, if
-    /// any. Returns the outbox id, [`CoreError::NoRecipients`] or
+    /// it, the current time, Unix seconds, the sender the user saw, if
+    /// any, and the files as attached, where others are sent. Returns the outbox id, [`CoreError::NoRecipients`] or
     /// [`CoreError::SenderChanged`].
     fn queue(
         &self,
@@ -314,8 +352,9 @@ impl Core {
         when: SendTime,
         now: i64,
         expected: Option<&ExpectedSender>,
+        attached: &[AttachedFile],
     ) -> Result<OutboxId> {
-        self.queue_message(draft, saved, when, now, expected)
+        self.queue_message(draft, saved, when, now, expected, attached)
     }
 
     /// Queue again a message that was taken back out of the Outbox with
@@ -335,7 +374,8 @@ impl Core {
     /// stops in the Outbox with the reason if it cannot be), one that
     /// was not still is not; and the signature after its quoted original
     /// is the text it had then, or none, not the account's signature by
-    /// now. A draft that was changed since, or never came out of the
+    /// now; and a picture it had as a smaller copy goes out as that copy.
+    /// A draft that was changed since, or never came out of the
     /// Outbox, is queued as [`Core::send_replacing`] does. Returns the
     /// outbox id, [`CoreError::NoRecipients`], or a store error saying
     /// the draft is not found when it is gone.
@@ -382,9 +422,16 @@ impl Core {
             // answered or forwarded is no longer stored.
             let conversation = version.cancelled_anchor.filter(|_| version.cancelled_sign.is_some());
             let read_at = (version.revision, version.forward_of);
-            let draft = self.draft_to_queue(saved, version.content, version.forward_of);
+            let mut content = version.content;
+            let attached = as_it_was_sent(&mut content.attachments, version.sent_copies);
+            let draft = self.draft_to_queue(saved, content, version.forward_of);
             let when = SendTime::AfterUndo(undo_window);
-            let source = QueueSource { saved: Some((saved, Some(read_at))), conversation: conversation.as_deref(), expected: None };
+            let source = QueueSource {
+                saved: Some((saved, Some(read_at))),
+                conversation: conversation.as_deref(),
+                expected: None,
+                attached: &attached,
+            };
             let queued = self.queue_message_with(&draft, source, when, unix_now(), signing, &footer)?;
             if let Some(id) = queued {
                 return Ok(id);
@@ -430,8 +477,8 @@ impl Core {
     /// Build a draft's message and queue it.
     ///
     /// Inputs: the draft, the saved draft to delete (or `None`), when to
-    /// send it, the current time, Unix seconds, and the sender the user
-    /// saw, if any. It is signed as the account says. The
+    /// send it, the current time, Unix seconds, the sender the user
+    /// saw, if any, and the files as attached. It is signed as the account says. The
     /// sending address is resolved once: the `From` field, the envelope
     /// sender and the signing decision all use it. Returns the outbox id,
     /// [`CoreError::NoRecipients`], [`CoreError::SenderChanged`], or
@@ -444,8 +491,10 @@ impl Core {
         when: SendTime,
         now: i64,
         expected: Option<&ExpectedSender>,
+        attached: &[AttachedFile],
     ) -> Result<OutboxId> {
-        let source = QueueSource { saved: saved.map(|saved| (saved, None)), conversation: None, expected };
+        let saved = saved.map(|saved| (saved, None));
+        let source = QueueSource { saved, conversation: None, expected, attached };
         let queued = self.queue_message_with(
             draft,
             source,
@@ -483,7 +532,7 @@ impl Core {
             SendTime::At(at) => at.max(now),
         };
         let built = self.build_to_queue(draft, &source, date, None, signing, footer)?;
-        let outgoing = built.outgoing(draft);
+        let outgoing = built.outgoing(draft, source.attached);
         let queued = match (when, source.saved) {
             (SendTime::AfterUndo(undo_window), Some((saved, Some(read_at)))) => self
                 .store()
@@ -519,7 +568,7 @@ impl Core {
         signing: Signing,
         footer: &Footer,
     ) -> Result<BuiltOutgoing> {
-        let QueueSource { saved, conversation, expected } = *source;
+        let QueueSource { saved, conversation, expected, attached: _ } = *source;
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
         // What is compared here is what is queued below: the address and
         // the way of signing are not looked up again. The address comes

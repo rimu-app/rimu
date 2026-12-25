@@ -114,7 +114,7 @@ fn returned(message: &RemovedOutgoing, owner: &Account) -> Returned {
     let Some(raw) = &message.raw else {
         return Returned::Undelivered("Could not read the message".into());
     };
-    match draft_of_outgoing(&message.item, raw, message.footer.as_deref(), owner) {
+    match draft_of_outgoing(&message.item, raw, &message.files, message.footer.as_deref(), owner) {
         Ok(draft) => Returned::Unsent(Box::new(draft.content)),
         Err(error) => Returned::Undelivered(format!("Could not read the message: {error}")),
     }

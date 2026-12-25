@@ -42,7 +42,8 @@ pub(super) fn thread_of(store: &Store, message: u64) -> ThreadId {
 ///
 /// Input: the store directory. The account `me@example.com` has mail
 /// (`one`, `two` in the Inbox), an alias, a rule, a snooze on `one`, an
-/// answer to `two` as a draft with a file, and a queued message; there are
+/// answer to `two` as a draft with a file, and a queued message with a
+/// picture that it has smaller; there are
 /// also a second account, a draft without one that has a file, a template with a file, and an entry in each
 /// global list.
 pub(super) fn full_store(dir: &Path) -> Store {
@@ -114,6 +115,14 @@ pub(super) fn full_store(dir: &Path) -> Store {
         sign: None,
         footer: None,
         marks: None,
+        files: &[AttachedFile {
+            inline_cid: None,
+            place: 0,
+            filename: "photo.heic".into(),
+            mime: "image/heic".into(),
+            reduce_file_size: true,
+            data: Some(b"the whole photo".to_vec()),
+        }],
     };
     store.enqueue_outgoing(&outgoing, NOW - 5, 0).unwrap();
     let file = store.store_template_file("price.pdf", "application/pdf", b"prices").unwrap();

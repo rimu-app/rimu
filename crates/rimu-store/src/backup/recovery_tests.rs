@@ -896,3 +896,47 @@ fn drafts_without_an_account_are_recovered() {
         }
     }
 }
+
+/// A waiting message has its picture as attached after a recovery too: read
+/// from the damaged database, or from a backup where that table, or the
+/// message, cannot be read.
+#[test]
+fn the_original_of_a_picture_is_recovered_with_its_message() {
+    for spoilt in ["template", "outbox", "outbox_file"] {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let store = full_store(&places.store);
+        let files = |store: &Store| {
+            let me = store.accounts().unwrap()[0].id;
+            let messages = store.outbox(me).unwrap();
+            store.outgoing_files(messages[0].id).unwrap()
+        };
+        let expected = files(&store);
+        assert!(expected[0].data.is_some());
+        let me = store.accounts().unwrap()[0].id;
+        let rcpt_to = ["friend@example.org".to_string()];
+        let discarded = crate::NewOutgoing {
+            account: me,
+            raw: &raw("discarded"),
+            mail_from: "me@example.com",
+            rcpt_to: &rcpt_to,
+            subject: "Discarded",
+            thread_anchor: None,
+            preview: "",
+            sign: None,
+            footer: None,
+            marks: None,
+            files: &[],
+        };
+        let discarded = store.enqueue_outgoing(&discarded, NOW, 0).unwrap();
+        store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+        store.cancel_outgoing(discarded).unwrap();
+        spoil_table(store, &places.store, spoilt);
+        let report = recover(&places, NOW).unwrap();
+        assert!(report.lost.is_empty(), "{spoilt}: {:?}", report.lost);
+        let store = Store::open(&places.store).unwrap();
+        assert_eq!(files(&store), expected, "{spoilt}");
+        // Only where nobody can know that it was discarded it is back, held.
+        assert_eq!(store.outbox(me).unwrap().len(), if spoilt == "outbox" { 2 } else { 1 }, "{spoilt}");
+    }
+}

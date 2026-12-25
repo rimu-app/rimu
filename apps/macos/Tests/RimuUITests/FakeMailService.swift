@@ -1269,7 +1269,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             case .sending, .sent: return false
             }
         }.compactMap { entry in
-            outboxDrafts[entry.id].map { draft in
+            outboxDrafts[entry.id].map(Self.asAttached).map { draft in
                 nextDraftID += 1
                 leave(draft, as: nextDraftID, forwardOf: nil)
                 return UnsentMessage(outboxId: entry.id, draftId: nextDraftID, draft: draft)
@@ -1767,7 +1767,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
             if let takeBackError {
                 throw takeBackError
             }
-            guard let index = outboxEntries.firstIndex(where: { $0.entry.id == outboxId }), let draft = outboxDrafts[outboxId] else {
+            guard let index = outboxEntries.firstIndex(where: { $0.entry.id == outboxId }),
+                let draft = outboxDrafts[outboxId].map(Self.asAttached)
+            else {
                 return nil
             }
             switch outboxEntries[index].entry.status {
@@ -1784,6 +1786,24 @@ final class FakeMailService: MailService, @unchecked Sendable {
             cancelledDrafts[nextDraftID] = draft
             return TakenBack(draftId: nextDraftID, draft: draft)
         }
+    }
+
+    /// A message that was queued as the draft it becomes again: like the
+    /// core, with the images it has smaller copies of as they were attached.
+    ///
+    /// - Parameter sent: The draft as it was sent.
+    /// - Returns: The draft with the originals.
+    private static func asAttached(_ sent: DraftInfo) -> DraftInfo {
+        var draft: DraftInfo = sent
+        draft.attachments = sent.attachments.map { file in
+            guard let original = file.original else {
+                return file
+            }
+            return DraftFile(
+                filename: original.filename, mime: original.mime, data: original.data, inlineCid: file.inlineCid,
+                reduceFileSize: file.reduceFileSize)
+        }
+        return draft
     }
 
     /// See `MailService.deliver(accountId:secret:)`: records the call, marks

@@ -8,6 +8,7 @@ mod accounts;
 mod actions;
 mod addresses;
 mod arrival_dates;
+mod attached_files;
 mod backup;
 mod batches;
 mod blobs;
@@ -72,6 +73,7 @@ mod withheld;
 pub use accounts::{RemovedRows, UnsentDraft};
 pub use actions::{Action, ActionId, ActionKind, ActionTarget, Claim, Refused, ToSend, UndoneActions};
 pub use addresses::AddressSuggestion;
+pub use attached_files::{AttachedFile, SentCopy};
 pub use backup::{
     automatic_backups, backup_summary, recover, AccountToSignIn, AutomaticBackup, Backup, BackupError, BackupFile,
     BackupKind, BackupSummary, Counts, DraftData, LocalData, LostFile, LostFiles, LostParts, OmissionReason,
@@ -102,7 +104,9 @@ pub use mailbox_admin::{
     MailboxDeleteSummary, MailboxRenamed, FALLBACK_DELIMITER,
 };
 pub use mailbox_name::{decode_mailbox_name, encode_mailbox_name};
-pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState, RemovedOutgoing, MAY_HAVE_BEEN_DELIVERED};
+pub use outbox::{
+    NewOutgoing, OutboxId, OutboxItem, OutboxState, RemovedOutgoing, TakenDraft, MAY_HAVE_BEEN_DELIVERED,
+};
 pub use outgoing_signing::OutgoingSigning;
 pub use private_dir::{create_private_dir, restrict_to_owner};
 pub use reading_order::ReadingStart;

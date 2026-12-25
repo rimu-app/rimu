@@ -9,6 +9,7 @@
 
 use rusqlite::{params, OptionalExtension, Transaction};
 
+use crate::attached_files::drop_sent_copies;
 use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::drafts::{attachment_hashes, new_draft_message_id, DraftId};
@@ -493,7 +494,7 @@ fn separate(tx: &Transaction<'_>, draft: DraftId, account: AccountId, message_id
 /// it leaves (to remove after the commit when unused), or `None` when it
 /// was saved or deleted meanwhile.
 fn drop_draft(tx: &Transaction<'_>, draft: &UnchangedDraft) -> Result<Option<Vec<ContentHash>>> {
-    let files = attachment_hashes(tx, draft.id)?;
+    let mut files = attachment_hashes(tx, draft.id)?;
     let kept = tx.execute(
         "INSERT OR REPLACE INTO draft_dropped (draft_id, revision)
          SELECT id, revision FROM draft WHERE id = ?1 AND revision = ?2 AND dirty = 0",
@@ -502,6 +503,7 @@ fn drop_draft(tx: &Transaction<'_>, draft: &UnchangedDraft) -> Result<Option<Vec
     if kept == 0 {
         return Ok(None);
     }
+    files.extend(drop_sent_copies(tx, draft.id)?);
     tx.execute(
         "DELETE FROM draft_copy WHERE (account_id, message_id) = (SELECT account_id, message_id FROM draft WHERE id = ?1)",
         [draft.id.0],

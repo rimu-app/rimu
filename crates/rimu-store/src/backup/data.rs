@@ -290,6 +290,27 @@ pub struct OutboxData {
     pub signed_as: Option<String>,
     /// The signature text after its quoted original.
     pub footer: Option<String>,
+    /// Its files as the user attached them, where it does not say so itself.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<OutboxFileData>,
+}
+
+/// A file of a message in the outbox as the user attached it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OutboxFileData {
+    /// The content id of a picture that the text of the message shows.
+    pub inline_cid: Option<String>,
+    /// The place of any other among the regular attachments, from 0.
+    pub place: i64,
+    /// Its name.
+    pub filename: String,
+    /// Its media type.
+    pub mime: String,
+    /// Whether it was to be made smaller when sent.
+    pub reduce_file_size: bool,
+    /// The hash of its bytes, hex; `None` when the message has the same.
+    pub file: Option<String>,
 }
 
 /// A template.
@@ -444,7 +465,13 @@ impl LocalData {
             draft.attachments.iter().map(move |file| NamedFile { hash: &file.file, name: &file.filename, owner })
         });
         let outbox = self.accounts.iter().flat_map(|account| &account.outbox);
-        let outbox = outbox.map(|message| NamedFile { hash: &message.file, name: &message.subject, owner: "" });
+        let outbox = outbox.flat_map(|message| {
+            let owner = &*message.subject;
+            let attached = message.files.iter().filter_map(move |file| {
+                Some(NamedFile { hash: file.file.as_deref()?, name: &file.filename, owner })
+            });
+            std::iter::once(NamedFile { hash: &message.file, name: owner, owner: "" }).chain(attached)
+        });
         let templates = self.templates.iter().flat_map(|template| {
             let owner = &*template.name;
             template.files.iter().map(move |file| NamedFile { hash: &file.file, name: &file.filename, owner })
@@ -458,10 +485,11 @@ impl LocalData {
 pub(crate) struct NamedFile<'a> {
     /// Its hash, hex; of a template's file it may be the mark of a missing one.
     pub(crate) hash: &'a str,
-    /// The filename of a draft's or template's file; the subject of a
-    /// message of the outbox, which is the file.
+    /// The filename of a draft's or template's file or of a picture a message
+    /// of the outbox has smaller; the subject of such a message, which is the
+    /// file.
     pub(crate) name: &'a str,
-    /// The subject of the draft or the name of the template; empty for a
-    /// message of the outbox.
+    /// The subject of the draft or message or the name of the template; empty
+    /// for a message of the outbox itself.
     pub(crate) owner: &'a str,
 }

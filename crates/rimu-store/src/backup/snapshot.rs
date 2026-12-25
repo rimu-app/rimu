@@ -129,6 +129,11 @@ pub(super) mod tables {
         ],
         key: &["id"],
     };
+    pub const OUTBOX_FILE: Table = Table {
+        name: "outbox_file",
+        columns: &["outbox_id", "ord", "inline_cid", "place", "filename", "mime", "reduce_file_size", "content_hash"],
+        key: &["outbox_id", "ord"],
+    };
     pub const TEMPLATE: Table = Table {
         name: "template",
         columns: &["id", "name", "subject", "markdown", "key"],
@@ -166,7 +171,7 @@ pub(super) mod tables {
 }
 
 /// Every table a backup is read from.
-pub(super) const LOCAL_TABLES: [Table; 27] = [
+pub(super) const LOCAL_TABLES: [Table; 28] = [
     tables::ACCOUNT,
     tables::ACCOUNT_ADDRESS,
     tables::MAILBOX,
@@ -184,6 +189,7 @@ pub(super) const LOCAL_TABLES: [Table; 27] = [
     tables::DRAFT_COPY,
     tables::WAITING_DRAFT_LINK,
     tables::OUTBOX,
+    tables::OUTBOX_FILE,
     tables::TEMPLATE,
     tables::TEMPLATE_FILE,
     tables::SAVED_SEARCH,
@@ -355,6 +361,7 @@ fn accounts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) 
     let mut answers = reader.rows_by(&tables::INVITE_ANSWER, "account_id");
     let mut drafts = drafts(reader, sources);
     let mut outbox = reader.rows_by(&tables::OUTBOX, "account_id");
+    let mut outbox_files = reader.rows_by(&tables::OUTBOX_FILE, "outbox_id");
     let mut accounts = Vec::new();
     for row in rows {
         let (Some(id), Some(email)) = (row.int("id"), row.text("email")) else { continue };
@@ -373,7 +380,10 @@ fn accounts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) 
             answer: answer.int("answer").unwrap_or(-1),
             answered_at: answer.int("answered_at").unwrap_or(0),
         });
-        let outbox = outbox.remove(&id).unwrap_or_default();
+        let outbox = outbox.remove(&id).unwrap_or_default().into_iter().filter_map(|message| {
+            let files = message.int("id").and_then(|id| outbox_files.remove(&id)).unwrap_or_default();
+            outbox_message(&message, files, sources)
+        });
         accounts.push(AccountData {
             id,
             email,
@@ -397,7 +407,7 @@ fn accounts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) 
             snoozes: snoozes.remove(&id).unwrap_or_default(),
             invite_answers: answers.collect(),
             drafts: drafts.remove(&id).unwrap_or_default(),
-            outbox: outbox.iter().filter_map(|message| outbox_message(message, sources)).collect(),
+            outbox: outbox.collect(),
         });
     }
     accounts
@@ -585,8 +595,27 @@ fn written_draft(
     }
 }
 
-/// An outbox message. Returns `None` for a row without a usable file hash.
-fn outbox_message(row: &RawRow, sources: &mut HashMap<String, FileSource>) -> Option<OutboxData> {
+/// An outbox message.
+///
+/// Inputs: its row, those of its files as they were attached, and the files
+/// so far. Returns `None` for a row without a usable file hash.
+fn outbox_message(
+    row: &RawRow,
+    files: Vec<RawRow>,
+    sources: &mut HashMap<String, FileSource>,
+) -> Option<OutboxData> {
+    let mut attached = Vec::with_capacity(files.len());
+    for file in &files {
+        let hash = file.bytes("content_hash").and_then(|hash| message_file(hash, sources));
+        attached.push(OutboxFileData {
+            inline_cid: file.text("inline_cid"),
+            place: file.int("place").unwrap_or(-1),
+            filename: file.text_or_empty("filename"),
+            mime: file.text_or_empty("mime"),
+            reduce_file_size: file.flag("reduce_file_size", false),
+            file: hash,
+        });
+    }
     Some(OutboxData {
         file: message_file(row.bytes("content_hash")?, sources)?,
         mail_from: row.text_or_empty("mail_from"),
@@ -602,6 +631,7 @@ fn outbox_message(row: &RawRow, sources: &mut HashMap<String, FileSource>) -> Op
         sign: row.text("sign"),
         signed_as: row.text("signed_as"),
         footer: row.text("footer"),
+        files: attached,
     })
 }
 

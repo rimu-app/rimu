@@ -171,17 +171,15 @@ impl Store {
         key: &InviteKey<'_>,
         previous: Option<&StoredInviteAnswer>,
     ) -> Result<bool> {
-        let hash = self.write(|tx| {
-            let hash = take_waiting(tx, id)?;
-            if hash.is_some() {
+        let files = self.write(|tx| {
+            let files = take_waiting(tx, id)?;
+            if files.is_some() {
                 put_back(tx, key, previous)?;
             }
-            Ok(hash)
+            Ok(files)
         })?;
-        if let Some(hash) = &hash {
-            self.discard_stored_hash(hash);
-        }
-        Ok(hash.is_some())
+        files.iter().flatten().for_each(|hash| self.discard_stored_hash(hash));
+        Ok(files.is_some())
     }
 
     /// The answer the user gave to an event.

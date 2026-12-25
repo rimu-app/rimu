@@ -5,6 +5,7 @@
 //! sockets: it asks for rows and bodies, issues actions, and triggers sync.
 
 mod account_work;
+mod attached_files;
 mod attachment_mention;
 mod backup;
 mod batches;
@@ -84,10 +85,11 @@ pub use trackers::{
 pub use translation::{
     InstalledTranslationModel, TranslatedBody, TranslationDownload, TranslationDownloadListener, TranslationNeed,
 };
+use attached_files::attached_files;
 pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
     DraftInfo, EmbedProgress, ImapSecurity, InlineImage, ListFilter, MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo,
-    MessageLayout, MessageRow, OutboxEntry, OutboxStatus, OutgoingMessage, Person, QuotedDocument, QuotedKind, RenderedBody,
+    MessageLayout, MessageRow, OriginalFile, OutboxEntry, OutboxStatus, OutgoingMessage, Person, QuotedDocument, QuotedKind, RenderedBody,
     SearchCorrection, SearchResults, SearchSort, SenderAddressInfo, SenderTrust, ServerInfo, SignatureChoices,
     SignaturePosition, SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
     RemovedAccount, TakenBack, UndeliveredMessage, UnsentMessage,
@@ -1523,9 +1525,11 @@ impl Rimu {
     /// ([`DraftInfo::expected_sender`]) is queued from that one or not at all.
     pub fn send(&self, draft: DraftInfo, saved_draft_id: Option<i64>, undo_seconds: u32) -> Result<i64> {
         let expected = draft.expected_sender.clone().map(Into::into);
+        let attached = attached_files(&draft.attachments);
         let draft = self.core_draft(draft, saved_draft_id)?;
         let undo = Duration::from_secs(u64::from(undo_seconds));
-        Ok(self.core.send_as_shown(&draft, undo, saved_draft_id.map(DraftId), expected.as_ref())?.0)
+        let saved = saved_draft_id.map(DraftId);
+        Ok(self.core.send_as_shown(&draft, undo, saved, expected.as_ref(), &attached)?.0)
     }
 
     /// Take a message back out of the outbox and keep nothing of it: for one
@@ -2039,6 +2043,7 @@ fn stored_draft_info(content: rimu_store::DraftContent) -> DraftInfo {
                 data: a.data,
                 inline_cid: a.inline_cid,
                 reduce_file_size: a.reduce_file_size,
+                original: None,
             })
             .collect(),
         quoted: content.quoted.map(Into::into),
@@ -2579,6 +2584,7 @@ mod tests {
                 data: b"hi".to_vec(),
                 inline_cid: None,
                 reduce_file_size: false,
+                original: None,
             }],
             quoted: None,
             adds_signature: None,
@@ -2617,6 +2623,7 @@ mod tests {
             data: name.as_bytes().to_vec(),
             inline_cid: None,
             reduce_file_size,
+            original: None,
         };
         let mut draft = DraftInfo {
             account_id: account.0,

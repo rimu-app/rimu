@@ -726,6 +726,7 @@ async fn sent_mail_is_copied_to_the_sent_mailbox_and_comes_back_as_one_message()
         sign: None,
         footer: None,
         marks: None,
+        files: &[],
     };
     let id = core.store().enqueue_outgoing(&outgoing, 0, 0).unwrap();
     assert!(core.store().claim_outgoing(id).unwrap());
@@ -759,6 +760,7 @@ fn sent_and_waiting_for_its_copy(core: &Core, account: AccountId, raw: &[u8]) ->
         sign: None,
         footer: None,
         marks: None,
+        files: &[],
     };
     let id = core.store().enqueue_outgoing(&outgoing, 0, 0).unwrap();
     assert!(core.store().claim_outgoing(id).unwrap());

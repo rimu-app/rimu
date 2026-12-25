@@ -291,7 +291,13 @@ impl Store {
             let mut stmt = tx.prepare(
                 "SELECT content_hash FROM outbox WHERE account_id = ?1
                  UNION
+                 SELECT f.content_hash FROM outbox_file f JOIN outbox o ON o.id = f.outbox_id
+                 WHERE o.account_id = ?1 AND f.content_hash IS NOT NULL
+                 UNION
                  SELECT a.content_hash FROM draft_attachment a JOIN draft d ON d.id = a.draft_id
+                 WHERE d.account_id = ?1
+                 UNION
+                 SELECT c.content_hash FROM draft_sent_copy c JOIN draft d ON d.id = c.draft_id
                  WHERE d.account_id = ?1
                  UNION
                  SELECT content_hash FROM kept_file WHERE account_id = ?1",

@@ -786,6 +786,7 @@ impl From<rimu_core::OutgoingAttachment> for DraftFile {
             data: file.data,
             inline_cid: file.inline_cid,
             reduce_file_size: false,
+            original: None,
         }
     }
 }
@@ -890,6 +891,22 @@ pub struct DraftFile {
     /// before it sends; the core only remembers the choice with the draft.
     #[uniffi(default = false)]
     pub reduce_file_size: bool,
+    /// For sending only: the file as the user attached it, when the above is
+    /// a smaller copy of it. The draft that a message taken back becomes
+    /// ([`crate::Rimu::outgoing_to_draft`]) has this one again.
+    #[uniffi(default = None)]
+    pub original: Option<OriginalFile>,
+}
+
+/// A picture as the user attached it, of which a smaller copy is sent.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OriginalFile {
+    /// File name.
+    pub filename: String,
+    /// MIME type.
+    pub mime: String,
+    /// The file's bytes.
+    pub data: Vec<u8>,
 }
 
 /// A saved draft in the drafts list.

@@ -367,7 +367,15 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   An image's "Reduce file size" choice is stored per attachment
   (`draft_attachment.reduce_file_size`, migration 0043). The core only
   remembers it: the draft keeps the original bytes, and the macOS app
-  makes the smaller copy (ImageIO) and hands that to `send` in its place.
+  makes the smaller copy (ImageIO) and hands that to `send` in its place,
+  with the original beside it (`DraftFile.original`). A message in the
+  outbox keeps what it does not say about its files itself (`outbox_file`,
+  migration 0082, `attached_files.rs`): the original of such a picture, the
+  choice to reduce one, and the name of a picture in the text. The draft it
+  becomes when it is taken back has the files as they were attached; the
+  rows and their files go when the message was sent or is discarded. The
+  smaller copies stay on that draft (`draft_sent_copy`) while nothing in it
+  changes, for Undo of Cancel.
   A draft is saved only once it differs from what its window or quick
   reply started with (`ComposeModel.isUntouched`; for a quick reply the
   start follows its mode and message, so switching those alone saves
@@ -660,7 +668,7 @@ A backup has these tables (all in `snapshot.rs`, `tables`):
 | Answers to invitations | `invite_answer` | |
 | Drafts with their files, and the uploaded versions they are known by | `draft`, `draft_attachment`, `draft_copy`, `waiting_draft_link` | revision; what a cancelled message was built with; where a copy is on the server |
 | Drafts without an account, with their files | `left_draft`, `left_draft_attachment` | |
-| Outbox, with the raw messages | `outbox` | times and "Send Later": a restored message is held; the message it answers or forwards, so that one gets no mark when it is sent after all |
+| Outbox, with the raw messages and the originals of pictures they have smaller | `outbox`, `outbox_file` | times and "Send Later": a restored message is held; the message it answers or forwards, so that one gets no mark when it is sent after all |
 | Templates with their files | `template`, `template_file` | |
 | Saved searches | `saved_search` | |
 | Blocked, trusted and unsubscribed senders | `blocked_sender`, `remote_sender`, `unsubscribe_request` | |
@@ -3873,7 +3881,8 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   of the Outbox leaves what it was queued to be signed with on its draft
   (`draft.cancelled_sign`, migration 0045, from `outbox.sign` or, once
   signed, `outbox.signed_as`); Undo queues it with that, whatever the
-  account and the keys say by then. Any change to the draft clears it,
+  account and the keys say by then, and with the smaller copies of its
+  pictures it had. Any change to the draft clears it,
   and Edit followed by Send decides anew. A message signed by the
   version before migration 0045 and still in the Outbox (the server
   refused it) has neither column filled in; for it Cancel reads the

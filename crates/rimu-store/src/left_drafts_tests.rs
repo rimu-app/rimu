@@ -103,6 +103,7 @@ fn outgoing(account: AccountId) -> NewOutgoing<'static> {
         sign: None,
         footer: None,
         marks: None,
+        files: &[],
     }
 }
 

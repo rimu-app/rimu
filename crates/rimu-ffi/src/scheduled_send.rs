@@ -3,6 +3,7 @@
 
 use rimu_store::{DraftId, OutboxId};
 
+use crate::attached_files::attached_files;
 use crate::types::DraftInfo;
 use crate::{unix_now, Result, Rimu};
 
@@ -21,9 +22,10 @@ impl Rimu {
     /// as for [`Rimu::send`].
     pub fn send_scheduled(&self, draft: DraftInfo, saved_draft_id: Option<i64>, send_at: i64) -> Result<i64> {
         let expected = draft.expected_sender.clone().map(Into::into);
+        let attached = attached_files(&draft.attachments);
         let draft = self.core_draft(draft, saved_draft_id)?;
         let saved = saved_draft_id.map(DraftId);
-        Ok(self.core.send_at_as_shown(&draft, saved, send_at, unix_now(), expected.as_ref())?.0)
+        Ok(self.core.send_at_as_shown(&draft, saved, send_at, unix_now(), expected.as_ref(), &attached)?.0)
     }
 
     /// Make a queued message due at once (a scheduled one, or one inside its

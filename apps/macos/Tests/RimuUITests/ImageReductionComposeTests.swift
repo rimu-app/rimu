@@ -267,6 +267,7 @@ final class ImageReductionComposeTests: XCTestCase {
         }
         let sent: [DraftFile] = await compose.sendingFiles()
         XCTAssertEqual(sent.map(\.data), compose.draft.attachments.map(\.data), "sent byte for byte")
+        XCTAssertTrue(sent.allSatisfy { $0.original == nil })
         XCTAssertEqual(sent.map(\.filename), ["timesheet.pdf", "spin.gif", "logo.svg", "raw.bin"])
     }
 
@@ -348,12 +349,19 @@ final class ImageReductionComposeTests: XCTestCase {
         XCTAssertEqual(sent.map(\.filename), ["scan.jpg", "IMG_2.jpg", "Fjord.jpg"])
         XCTAssertEqual(sent.map(\.mime), ["image/jpeg", "image/jpeg", "image/jpeg"])
         XCTAssertEqual(sent.map(\.inlineCid), [nil, nil, cid])
+        XCTAssertEqual(sent.map(\.original), [
+            OriginalFile(filename: "scan.tiff", mime: "image/tiff", data: scan), nil,
+            OriginalFile(filename: "Fjord.jpg", mime: "image/jpeg", data: photo),
+        ], "the core keeps what was attached until the message was sent")
         XCTAssertEqual(sent[1].data, photo, "left at Original: byte for byte")
         XCTAssertLessThan(sent[0].data.count, scan.count)
         XCTAssertEqual(try Images.type(of: sent[0].data), .jpeg)
         XCTAssertEqual([try Images.decoded(sent[0].data).width, try Images.decoded(sent[0].data).height], [2000, 1500])
         XCTAssertLessThan(sent[2].data.count, photo.count)
         XCTAssertEqual(try Images.decoded(sent[2].data).width, 480, "twice the shown width")
+        let taken: DraftInfo = try XCTUnwrap(service.outgoingToDraft(outboxId: try XCTUnwrap(outbox))).draft
+        XCTAssertEqual(taken.attachments.map(\.data), [scan, photo, photo], "and gives it back with the draft")
+        XCTAssertEqual(taken.attachments.map(\.reduceFileSize), [true, false, true])
         XCTAssertEqual(compose.draft.attachments.map(\.data), [scan, photo, photo], "the draft still holds the originals")
     }
 
@@ -368,6 +376,7 @@ final class ImageReductionComposeTests: XCTestCase {
         let sent: [DraftFile] = await compose.sendingFiles()
         XCTAssertEqual(sent.first?.data, small)
         XCTAssertEqual(sent.first?.filename, "thumb.jpg")
+        XCTAssertEqual(sent.map(\.original), [nil], "the message has it")
         let choice: ImageReductionChoice = try XCTUnwrap(compose.imageReductionChoice(for: attachment))
         XCTAssertEqual(choice.measure, .noSaving)
         XCTAssertFalse(choice.isOn)

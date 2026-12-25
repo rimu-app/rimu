@@ -6,7 +6,9 @@
 //! ([`OmittedFiles`]); only the export that made it also gives their names
 //! ([`OmittedFile`]). Putting it back then loses the parts that need them
 //! ([`LostFile`]): a draft and a template come back without the file, a
-//! message of the outbox does not come back at all.
+//! message of the outbox does not come back at all. A message that is there
+//! but not the original of a picture it has smaller is whole: it is sent as
+//! it was to be.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -54,12 +56,13 @@ pub enum OmissionReason {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OmittedFile {
     /// What the user knows it by: the filename of a draft's or template's
-    /// file, the subject (which may be empty) of a message of the outbox.
+    /// file or of the original of a picture that is sent smaller, the subject (which may be empty) of a message of the outbox.
     pub name: String,
     /// Why it was left out.
     pub reason: OmissionReason,
     /// What it belongs to: the subject (which may be empty) of a draft or
-    /// the name of a template. Empty for a message of the outbox.
+    /// of the message with such a picture, or the name of a template. Empty
+    /// for a message of the outbox.
     pub owner: String,
 }
 

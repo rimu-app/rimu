@@ -124,6 +124,7 @@ mod tests {
                 data: markdown.as_bytes().to_vec(),
                 inline_cid: None,
                 reduce_file_size: false,
+                original: None,
             }],
             quoted: None,
             adds_signature: None,

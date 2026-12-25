@@ -13,6 +13,7 @@ use crate::drafts::{delete_draft_rows, set_forward_target, set_reply_target, wri
 use crate::error::{Result, StoreError};
 use crate::outgoing_signing::OutgoingSigning;
 use crate::sent_marks::{OriginalMark, SentMark};
+use crate::attached_files::{drop_attached, keep_attached, keep_sent_copies, AttachedFile, SentCopy};
 use crate::types::AccountId;
 use rimu_model::DocId;
 
@@ -44,7 +45,9 @@ pub(crate) const BLOB_IN_USE: &str = "SELECT EXISTS (SELECT 1 FROM account a CRO
                                                           ON m.account_id = a.id AND m.content_hash = ?1)
          OR EXISTS (SELECT 1 FROM outbox WHERE content_hash = ?1)
          OR EXISTS (SELECT 1 FROM draft_attachment WHERE content_hash = ?1)
-         OR EXISTS (SELECT 1 FROM left_draft_attachment WHERE content_hash = ?1)";
+         OR EXISTS (SELECT 1 FROM left_draft_attachment WHERE content_hash = ?1)
+         OR EXISTS (SELECT 1 FROM outbox_file WHERE content_hash = ?1)
+         OR EXISTS (SELECT 1 FROM draft_sent_copy WHERE content_hash = ?1)";
 
 /// Row id of an outbox entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -166,6 +169,28 @@ pub struct RemovedOutgoing {
     pub raw: Option<Vec<u8>>,
     /// The signature it was built with ([`Store::outgoing_footer`]).
     pub footer: Option<String>,
+    /// Its files as they were attached ([`Store::outgoing_files`]).
+    pub files: Vec<AttachedFile>,
+}
+
+/// The draft a message of the outbox becomes, for [`Store::take_outgoing_as_draft`].
+#[derive(Debug, Clone, Copy)]
+pub struct TakenDraft<'a> {
+    /// Its content.
+    pub content: &'a DraftContent,
+    /// The `Message-ID` of the message it answers, if any; linked when that
+    /// message is stored.
+    pub answers: Option<&'a str>,
+    /// How the stored message is signed as its bytes show (`None` when it is
+    /// not); kept on the draft with what it was queued to be signed with,
+    /// see [`Store::draft_cancelled_sign`].
+    pub signed: Option<OutgoingSigning>,
+    /// The signature the core had put after the message's quoted original:
+    /// the block as written, empty for none, `None` when the message does
+    /// not say; see [`Store::draft_cancelled_footer`].
+    pub footer: Option<&'a str>,
+    /// The smaller copies the message had of the draft's pictures.
+    pub sent_copies: &'a [SentCopy],
 }
 
 /// What a saved draft was read at: its revision and its forward link.
@@ -200,6 +225,9 @@ pub struct NewOutgoing<'a> {
     /// The message to mark as answered or forwarded once this one was
     /// sent; `None` for mail that marks nothing.
     pub marks: Option<OriginalMark>,
+    /// Its files as they were attached, where the message does not say it:
+    /// kept until it was sent, for the draft it becomes when it is taken back.
+    pub files: &'a [AttachedFile],
 }
 
 /// Columns selected for an [`OutboxItem`], in the order [`item_from_row`] reads them.
@@ -316,12 +344,17 @@ impl Store {
         scheduled: bool,
         also: impl FnOnce(&Transaction<'_>) -> Result<T>,
     ) -> Result<Option<(OutboxId, T)>> {
-        let NewOutgoing { account, raw, mail_from, rcpt_to, subject, thread_anchor, preview, sign, footer, marks } =
+        let NewOutgoing { account, raw, mail_from, rcpt_to, subject, thread_anchor, preview, sign, footer, marks, files } =
             *message;
         if rcpt_to.is_empty() {
             return Err(StoreError::NotFound("recipient"));
         }
-        let hash = self.blobs.put(raw)?;
+        let mut hashes = vec![self.blobs.put(raw)?];
+        let attached: Vec<&Vec<u8>> = files.iter().filter_map(|file| file.data.as_ref()).collect();
+        for data in &attached {
+            hashes.push(self.blobs.put(data)?);
+        }
+        let hash = hashes[0];
         let queued = self.write(|tx| {
             if let Some((draft, Some(version))) = draft {
                 // The message was built from that version: a draft saved
@@ -336,6 +369,9 @@ impl Store {
                 }
             }
             self.blobs.put_hashed(&hash, raw)?;
+            for (data, hash) in attached.iter().zip(&hashes[1..]) {
+                self.blobs.put_hashed(hash, data)?;
+            }
             tx.execute(
                 "INSERT INTO outbox (account_id, content_hash, mail_from, rcpt_to, subject, not_before, queued_at,
                                      thread_anchor, preview, scheduled, date_on_send, sign, footer,
@@ -361,6 +397,7 @@ impl Store {
                 ],
             )?;
             let id = OutboxId(tx.last_insert_rowid());
+            keep_attached(tx, id, files)?;
             let replaced = match draft {
                 Some((draft, _)) => delete_draft_rows(tx, draft)?.1,
                 None => Vec::new(),
@@ -369,14 +406,13 @@ impl Store {
         });
         let (id, replaced, also) = match queued {
             Ok(Some(queued)) => queued,
+            // Nothing was queued: its files go unless something else uses them.
             Ok(None) => {
-                // Nothing was queued: the message file goes unless something else uses it.
-                self.discard_blob_if_unused(&hash);
+                hashes.iter().for_each(|hash| self.discard_blob_if_unused(hash));
                 return Ok(None);
             }
             Err(e) => {
-                // Nothing was queued: the message file goes unless something else uses it.
-                self.discard_blob_if_unused(&hash);
+                hashes.iter().for_each(|hash| self.discard_blob_if_unused(hash));
                 return Err(e);
             }
         };
@@ -402,17 +438,12 @@ impl Store {
     ///
     /// Input: the outbox id. Returns true when the message was still queued
     /// (or failed) and is now gone, false when it is being sent or has
-    /// already been sent. Its file goes too unless something else uses it; a
+    /// already been sent. Its files go too unless something else uses them; a
     /// failure there is logged, since the message is gone by then.
     pub fn cancel_outgoing(&self, id: OutboxId) -> Result<bool> {
-        let hash = self.write(|tx| take_waiting(tx, id))?;
-        match hash {
-            Some(hash) => {
-                self.discard_stored_hash(&hash);
-                Ok(true)
-            }
-            None => Ok(false),
-        }
+        let files = self.write(|tx| take_waiting(tx, id))?;
+        files.iter().flatten().for_each(|hash| self.discard_stored_hash(hash));
+        Ok(files.is_some())
     }
 
     /// One outbox entry.
@@ -426,15 +457,8 @@ impl Store {
     /// Take a waiting message out of the outbox and save it as a draft, in
     /// one transaction (Edit, and Cancel which moves it to Drafts).
     ///
-    /// Inputs: the outbox id, the draft's content, the `Message-ID` of the
-    /// message it answers (if any; linked when that message is stored),
-    /// how the stored message is signed as its bytes show (`None` when it
-    /// is not; kept on the draft with what it was queued to be signed
-    /// with, see [`Store::draft_cancelled_sign`]), the signature the core
-    /// had put after the message's quoted original (the block as written,
-    /// empty for none, `None` when the message does not say; kept on the
-    /// draft, see [`Store::draft_cancelled_footer`]) and
-    /// the current time in Unix seconds. Returns the new draft's id, or
+    /// Inputs: the outbox id, the draft and the current time in Unix seconds.
+    /// Returns the new draft's id, or
     /// `None` when the message is no longer queued or failed (being sent,
     /// sent or gone), in which case nothing is changed and no draft is left.
     /// Files left unused afterwards are deleted; a failure there is logged,
@@ -442,20 +466,21 @@ impl Store {
     pub fn take_outgoing_as_draft(
         &self,
         id: OutboxId,
-        content: &DraftContent,
-        answers: Option<&str>,
-        signed: Option<crate::OutgoingSigning>,
-        footer: Option<&str>,
+        taken: &TakenDraft<'_>,
         now: i64,
     ) -> Result<Option<DraftId>> {
-        let mut hashes = Vec::with_capacity(content.attachments.len());
-        for attachment in &content.attachments {
-            hashes.push(self.blobs.put(&attachment.data)?);
+        let TakenDraft { content, answers, signed, footer, sent_copies } = *taken;
+        let files = content.attachments.iter().map(|file| &file.data);
+        let files: Vec<&Vec<u8>> = files.chain(sent_copies.iter().map(|copy| &copy.data)).collect();
+        let mut hashes = Vec::with_capacity(files.len());
+        for data in &files {
+            hashes.push(self.blobs.put(data)?);
         }
         let taken = self.write(|tx| {
-            for (attachment, hash) in content.attachments.iter().zip(&hashes) {
-                self.blobs.put_hashed(hash, &attachment.data)?;
+            for (data, hash) in files.iter().zip(&hashes) {
+                self.blobs.put_hashed(hash, data)?;
             }
+            let (attached, copied) = hashes.split_at(content.attachments.len());
             let waiting: bool = tx.query_row(
                 "SELECT EXISTS (SELECT 1 FROM outbox WHERE id = ?1 AND state IN ('queued', 'failed'))",
                 [id.0],
@@ -464,7 +489,8 @@ impl Store {
             if !waiting {
                 return Ok(None);
             }
-            let (draft, _) = write_draft(tx, None, content, &hashes, now)?;
+            let (draft, _) = write_draft(tx, None, content, attached, now)?;
+            keep_sent_copies(tx, draft, sent_copies, copied)?;
             // Before the row goes: the conversation it was queued in.
             let anchor: Option<String> =
                 tx.query_row("SELECT thread_anchor FROM outbox WHERE id = ?1", [id.0], |row| row.get(0))?;
@@ -472,7 +498,7 @@ impl Store {
             // it was to be signed, whatever the account says by then.
             crate::outgoing_signing::remember_cancelled_sign(tx, id, draft, signed)?;
             crate::outgoing_signing::remember_cancelled_footer(tx, draft, footer)?;
-            let Some(raw) = take_waiting(tx, id)? else {
+            let Some(sent) = take_waiting(tx, id)? else {
                 return Ok(None);
             };
             match (answers, &anchor) {
@@ -485,11 +511,11 @@ impl Store {
             // more, and then neither link is set: the conversation
             // itself is kept for Undo.
             tx.execute("UPDATE draft SET cancelled_anchor = ?2 WHERE id = ?1", params![draft.0, anchor])?;
-            Ok(Some((draft, raw)))
+            Ok(Some((draft, sent)))
         });
         match taken {
-            Ok(Some((draft, raw))) => {
-                self.discard_stored_hash(&raw);
+            Ok(Some((draft, sent))) => {
+                sent.iter().for_each(|hash| self.discard_stored_hash(hash));
                 Ok(Some(draft))
             }
             Ok(None) => {
@@ -740,31 +766,20 @@ impl Store {
     /// nothing, when the message is not being sent (it was never claimed, or
     /// was parked by [`Store::recover_interrupted_outgoing`] meanwhile).
     pub fn mark_outgoing_sent(&self, id: OutboxId, needs_copy: bool) -> Result<bool> {
-        if needs_copy {
-            return self.write(|tx| {
-                Ok(tx.execute(
+        let files = self.write(|tx| {
+            if needs_copy {
+                let sent = tx.execute(
                     "UPDATE outbox SET state = 'sent', last_error = NULL, delivery_doubt = 0, handed_over = 0
                      WHERE id = ?1 AND state = 'sending'",
                     [id.0],
-                )? > 0)
-            });
-        }
-        let hash: Option<Vec<u8>> = self.write(|tx| {
-            Ok(tx
-                .query_row(
-                    "DELETE FROM outbox WHERE id = ?1 AND state = 'sending' RETURNING content_hash",
-                    [id.0],
-                    |row| row.get(0),
-                )
-                .optional()?)
-        })?;
-        match hash {
-            Some(hash) => {
-                self.discard_stored_hash(&hash);
-                Ok(true)
+                )? > 0;
+                // It does not become a draft any more.
+                return if sent { drop_attached(tx, id).map(Some) } else { Ok(None) };
             }
-            None => Ok(false),
-        }
+            delete_in_states(tx, id, &[OutboxState::Sending])
+        })?;
+        files.iter().flatten().for_each(|hash| self.discard_stored_hash(hash));
+        Ok(files.is_some())
     }
 
     /// Remove an outbox entry whose work is done.
@@ -773,14 +788,8 @@ impl Store {
     /// uses the same bytes; a failure to delete it is logged, not returned,
     /// as the entry is gone by then. An unknown id is not an error.
     pub fn finish_outgoing(&self, id: OutboxId) -> Result<()> {
-        let hash: Option<Vec<u8>> = self.write(|tx| {
-            Ok(tx
-                .query_row("DELETE FROM outbox WHERE id = ?1 RETURNING content_hash", [id.0], |row| row.get(0))
-                .optional()?)
-        })?;
-        if let Some(hash) = hash {
-            self.discard_stored_hash(&hash);
-        }
+        let files = self.write(|tx| delete_in_states(tx, id, &OutboxState::ALL))?;
+        files.iter().flatten().for_each(|hash| self.discard_stored_hash(hash));
         Ok(())
     }
 
@@ -921,7 +930,8 @@ impl Store {
                         None
                     }
                 };
-                Ok(RemovedOutgoing { item, raw, footer })
+                let files = self.outgoing_files_in(tx, item.id)?;
+                Ok(RemovedOutgoing { item, raw, footer, files })
             })
             .collect()
     }
@@ -943,17 +953,29 @@ impl Store {
 /// Delete an outbox entry that is still waiting (queued or failed), in a
 /// transaction.
 ///
-/// Inputs: the transaction and the outbox id. Returns the content hash of
-/// its raw message (to remove after the commit when unused), or `None` when
+/// Inputs: the transaction and the outbox id. Returns the content hashes of
+/// its files (to remove after the commit when unused), or `None` when
 /// it is not waiting (being sent, sent or gone) and nothing was deleted.
-pub(crate) fn take_waiting(tx: &Transaction<'_>, id: OutboxId) -> Result<Option<Vec<u8>>> {
-    Ok(tx
-        .query_row(
-            "DELETE FROM outbox WHERE id = ?1 AND state IN ('queued', 'failed') RETURNING content_hash",
-            [id.0],
-            |row| row.get(0),
-        )
-        .optional()?)
+pub(crate) fn take_waiting(tx: &Transaction<'_>, id: OutboxId) -> Result<Option<Vec<Vec<u8>>>> {
+    delete_in_states(tx, id, &[OutboxState::Queued, OutboxState::Failed])
+}
+
+/// Delete an outbox entry that is in one of some states, in a transaction.
+///
+/// Inputs: the transaction, the outbox id and the states. Returns the content
+/// hashes of its raw message and of its files as attached, or `None`
+/// when it is in another state or gone, and nothing was deleted.
+fn delete_in_states(tx: &Transaction<'_>, id: OutboxId, states: &[OutboxState]) -> Result<Option<Vec<Vec<u8>>>> {
+    let entry: Option<(Vec<u8>, String)> = tx
+        .query_row("SELECT content_hash, state FROM outbox WHERE id = ?1", [id.0], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    let Some((message, _)) = entry.filter(|(_, state)| states.iter().any(|one| one.as_str() == state)) else {
+        return Ok(None);
+    };
+    let mut files = vec![message];
+    files.extend(drop_attached(tx, id)?);
+    tx.execute("DELETE FROM outbox WHERE id = ?1", [id.0])?;
+    Ok(Some(files))
 }
 
 /// Build an [`OutboxItem`] from a row selected with [`ITEM_COLUMNS`].
@@ -1039,6 +1061,7 @@ mod tests {
             sign: None,
             footer: None,
             marks: None,
+            files: &[],
         };
         assert!(store.enqueue_outgoing_replacing(&message, Some(draft), 0, 0).is_err());
         assert!(store.outbox(account).unwrap().is_empty(), "nothing is queued");

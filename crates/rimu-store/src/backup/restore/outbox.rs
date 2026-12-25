@@ -1,9 +1,10 @@
 //! Putting messages into the outbox, held.
 
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 
 use super::super::data::OutboxData;
 use super::super::omissions::LostFile;
+use super::super::snapshot::tables;
 use super::{message_file, Restore};
 use crate::error::Result;
 use crate::kept_files::header_message_id;
@@ -24,6 +25,11 @@ impl Restore<'_> {
             } else {
                 let (queued_at, file) = (source.queued_at, source.file.clone());
                 self.lose(&source.file, LostFile::OutgoingMessage { account, queued_at, file });
+                for file in source.files.iter().filter_map(|file| file.file.as_ref()) {
+                    if !self.files.contains(file) {
+                        self.miss(file);
+                    }
+                }
             }
             return Ok(());
         };
@@ -38,6 +44,14 @@ impl Restore<'_> {
         )?;
         if there {
             self.report.already_there.outbox += 1;
+            if self.incomplete.contains(tables::OUTBOX_FILE.name) {
+                let sql = "SELECT id FROM outbox WHERE account_id = ?1 AND content_hash = ?2 ORDER BY id LIMIT 1";
+                let held: Option<i64> =
+                    self.tx.query_row(sql, params![account.0, &hash.0[..]], |row| row.get(0)).optional()?;
+                if let Some(message) = held {
+                    self.outbox_files(message, source)?;
+                }
+            }
             return Ok(());
         }
         self.tx.execute(
@@ -65,6 +79,36 @@ impl Restore<'_> {
             ],
         )?;
         self.report.added.outbox += 1;
+        self.outbox_files(self.tx.last_insert_rowid(), source)
+    }
+
+    /// Give a message its files as the user attached them.
+    ///
+    /// Inputs: its row id and the message in the backup. Those it has stay.
+    /// Of a picture whose original is not there it has the smaller copy only.
+    fn outbox_files(&mut self, message: i64, source: &OutboxData) -> Result<()> {
+        for (ord, file) in source.files.iter().enumerate() {
+            let hash = file.file.as_ref().filter(|name| self.files.contains(*name)).and_then(|name| message_file(name));
+            if let (Some(name), None) = (&file.file, &hash) {
+                self.miss(name);
+                continue;
+            }
+            self.tx.execute(
+                "INSERT OR IGNORE INTO outbox_file (outbox_id, ord, inline_cid, place, filename, mime,
+                                                    reduce_file_size, content_hash)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    message,
+                    ord as i64,
+                    file.inline_cid,
+                    file.place,
+                    file.filename,
+                    file.mime,
+                    file.reduce_file_size,
+                    hash.as_ref().map(|hash| &hash.0[..])
+                ],
+            )?;
+        }
         Ok(())
     }
 
