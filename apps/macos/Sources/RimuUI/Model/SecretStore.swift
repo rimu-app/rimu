@@ -38,18 +38,27 @@ public struct SecretStore: Sendable {
     /// The Keychain remover; injected for the same reason.
     private let remover: KeychainRemover
 
-    /// Create a store.
+    /// The app's store, in the system Keychain.
+    ///
+    /// - Parameter dataDirectory: The Rimu data directory.
+    /// - Returns: The store.
+    public static func system(dataDirectory: URL) -> SecretStore {
+        SecretStore(
+            dataDirectory: dataDirectory, writer: SystemKeychain.setGenericPassword,
+            remover: SystemKeychain.deleteGenericPassword, keychain: SystemKeychain.genericPasswordIfPresent)
+    }
+
+    /// Create a store. Each operation is named, so that none reaches the
+    /// system Keychain because it was left out (`system(dataDirectory:)`).
     ///
     /// - Parameters:
     ///   - dataDirectory: The Rimu data directory.
-    ///   - writer: The Keychain writer; defaults to the system Keychain.
-    ///   - remover: The Keychain remover; defaults to the system Keychain.
-    ///   - keychain: The Keychain lookup; defaults to the system Keychain.
+    ///   - writer: The Keychain writer.
+    ///   - remover: The Keychain remover.
+    ///   - keychain: The Keychain lookup.
     public init(
-        dataDirectory: URL,
-        writer: @escaping KeychainWriter = SystemKeychain.setGenericPassword,
-        remover: @escaping KeychainRemover = SystemKeychain.deleteGenericPassword,
-        keychain: @escaping KeychainLookup = SystemKeychain.genericPasswordIfPresent
+        dataDirectory: URL, writer: @escaping KeychainWriter, remover: @escaping KeychainRemover,
+        keychain: @escaping KeychainLookup
     ) {
         self.dataDirectory = dataDirectory
         self.writer = writer

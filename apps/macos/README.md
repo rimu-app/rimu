@@ -77,6 +77,10 @@ swift build
 swift test
 ```
 
+A test never uses the system Keychain: `SecretStore` takes each of its
+operations by name (`SecretStore+Tests.swift` fills in ones that do nothing),
+and in a debug build `SystemKeychain` ends a test run that calls it.
+
 ```bash
 swift run Rimu
 ```

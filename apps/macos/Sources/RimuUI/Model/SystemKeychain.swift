@@ -2,7 +2,19 @@ import Foundation
 import Security
 
 /// Reads and writes generic secrets in the macOS Keychain.
+///
+/// In a debug build every operation ends a test run that calls it: a test
+/// must not read, change or delete the sign-ins of whoever runs it.
 public enum SystemKeychain {
+    /// End the process if tests run in it; nothing in a release build.
+    private static func refuseInTests() {
+        #if DEBUG
+            precondition(
+                NSClassFromString("XCTestCase") == nil,
+                "a test reached the system Keychain; give its store fake operations")
+        #endif
+    }
+
     /// A Keychain item that could not be read, carrying only the status code.
     public struct ReadError: Error, Equatable {
         /// The `OSStatus`.
@@ -26,6 +38,7 @@ public enum SystemKeychain {
     /// - Throws: `ReadError` for any other outcome, an item that is not text included.
     @Sendable
     public static func genericPasswordIfPresent(service: String, account: String) throws -> String? {
+        refuseInTests()
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -62,6 +75,7 @@ public enum SystemKeychain {
     /// - Returns: The account names; empty when there are none or the query fails.
     @Sendable
     public static func genericPasswordAccounts(service: String) -> [String] {
+        refuseInTests()
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -102,6 +116,7 @@ public enum SystemKeychain {
     /// - Throws: `WriteError` with the Security status.
     @Sendable
     public static func setGenericPassword(service: String, account: String, password: String) throws {
+        refuseInTests()
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -132,6 +147,7 @@ public enum SystemKeychain {
     /// - Throws: `WriteError` with the Security status; a missing item is not an error.
     @Sendable
     public static func deleteGenericPassword(service: String, account: String) throws {
+        refuseInTests()
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
