@@ -991,6 +991,70 @@ async fn an_unanswered_flag_change_that_is_refused_then_is_taken_back_whole() {
     }
 }
 
+/// The user archives the message while a flag change before that waits, and
+/// the server refuses the change halfway: the second half, or the attempt
+/// after one without an answer. The message arrives with the flags it had at
+/// first, except those changed since, whether or not the server names it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flag_change_refused_halfway_is_changed_back_on_a_message_moved_since() {
+    for halfway in ["refused", "unanswered", "busy first"] {
+        for (answered, named) in [(false, true), (true, true), (false, false)] {
+            for undone in [false, true] {
+                let case = format!("{halfway}, answered since: {answered}, named: {named}, undone: {undone}");
+                let f = account_with_another().await;
+                let inbox = f.id("INBOX");
+                let note = doc(&f, inbox, "Note 1");
+                f.on_server("INBOX", |m| m.no_copyuid = !named);
+                f.core.set_flags(inbox, note, Flags::SEEN, Flags::FLAGGED, Duration::ZERO).unwrap().unwrap();
+                match halfway {
+                    "refused" => {}
+                    "unanswered" => {
+                        let fault = Fault { command: "UID STORE 1 -FLAGS", kind: FaultKind::NoAnswer, pause: None };
+                        f.on_server("INBOX", |m| m.fault = Some(fault));
+                        f.flush().await.unwrap_err();
+                    }
+                    _ => {
+                        f.on_server("INBOX", |m| m.busy_for = Some("-FLAGS"));
+                        assert_eq!(f.flush().await.unwrap(), FlushReport::default(), "{case}");
+                        f.on_server("INBOX", |m| m.busy_for = None);
+                    }
+                }
+                if answered {
+                    f.core.set_flags(inbox, note, Flags::ANSWERED, Flags::default(), Duration::ZERO).unwrap().unwrap();
+                }
+                let archived = archive(&f);
+                f.on_server("INBOX", |m| match halfway {
+                    "unanswered" => m.refuse_next_select = true,
+                    _ => m.refuse_for = Some("-FLAGS.SILENT (\\Flagged)"),
+                });
+                let flushed = f.flush_at(now() + 100).await.unwrap();
+                assert_eq!(flushed.rejected, 1, "{case}");
+                f.on_server("INBOX", |m| m.refuse_for = None);
+                let expected = if answered { Flags::FLAGGED.with(Flags::ANSWERED) } else { Flags::FLAGGED };
+                if named {
+                    let at_once = f.core.store().mailbox_copies(f.id("Archive")).unwrap();
+                    assert!(at_once.contains(&(3, expected)), "{case}: at once {at_once:?}");
+                }
+                f.sync().await;
+                if undone {
+                    assert!(f.core.undo(archived).unwrap(), "{case}");
+                    f.sync().await;
+                }
+                f.sync().await;
+                let (name, uid) = if undone { ("INBOX", 8) } else { ("Archive", 3) };
+                let text = flags_of(&f, name, uid);
+                for (flag, word) in
+                    [(Flags::FLAGGED, "\\Flagged"), (Flags::SEEN, "\\Seen"), (Flags::ANSWERED, "\\Answered")]
+                {
+                    assert_eq!(text.contains(word), expected.contains(flag), "{case}: {text}");
+                }
+                assert!(f.core.store().mailbox_copies(f.id(name)).unwrap().contains(&(uid, expected)), "{case}");
+                assert_nothing_queued(&f, &case);
+            }
+        }
+    }
+}
+
 /// What the user did to the message since is left alone when a change before
 /// it is refused halfway: they undid it, or marked the message themselves.
 #[tokio::test(flavor = "multi_thread")]

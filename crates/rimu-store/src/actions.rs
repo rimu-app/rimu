@@ -111,9 +111,9 @@ pub struct Action {
     /// are sent and undone together (see `batches.rs`); `None` for an action
     /// on one message.
     pub batch: Option<BatchId>,
-    /// Whether it is a flag change that takes back one the server may have
-    /// carried out or not (migration 0068). Its flags are compared with the
-    /// server's before anything is sent.
+    /// Whether it is a flag change that takes back one the server refused
+    /// and may have carried out in part (migration 0068). It has that one's
+    /// id. Its flags are compared with the server's before anything is sent.
     pub takes_back: bool,
 }
 
@@ -857,8 +857,9 @@ pub(crate) fn queue_add_label(
 /// [`Store::undo_action`]; false with nothing changed.
 fn undo_queued(tx: &Transaction<'_>, id: ActionId) -> Result<bool> {
     let Some(queued) = load_action(tx, id)? else { return Ok(false) };
-    // An opposite still without its copy's UID is not undone itself.
-    if queued.action.batch.is_some() || queued.action.uid == 0 {
+    // An opposite still without its copy's UID is not undone itself, nor is
+    // a change that takes back this one after a refusal.
+    if queued.action.batch.is_some() || queued.action.uid == 0 || queued.action.takes_back {
         return Ok(false);
     }
     if queued.claimed {
@@ -874,15 +875,17 @@ fn undo_queued(tx: &Transaction<'_>, id: ActionId) -> Result<bool> {
 
 /// Queue changing back on the server what a refused flag change did there.
 ///
-/// Inputs: the transaction, the action, whose change is undone here
-/// already, its copy's flags before it, and whether its second half may have
-/// been carried out as well as its first. If not, the flags it added are
-/// taken off. If so, those it removed are also put back, and the new action
-/// compares first ([`Action::takes_back`]). A change with one half was
-/// refused whole, and one that takes back another is not taken back itself;
-/// every other kind of action has its own way back. Flags that a later queued
-/// change sets anyhow are left to that one. Returns the new action, or `None`
-/// when there is nothing to change.
+/// Inputs: the transaction, the action, whose change is undone here and which
+/// is out of the queue already, its copy's flags before it, and whether its
+/// second half may have been carried out as well as its first. If not, the
+/// flags it added are taken off. If so, those it removed are also put back.
+/// Either way the server's flags are compared first ([`Action::takes_back`]).
+/// A change with one half was refused whole, and one that takes back another
+/// is not taken back itself; every other kind of action has its own way back.
+/// Flags that a later queued change sets anyhow are left to that one. The new
+/// action takes the id and so the turn of the refused one: a move queued
+/// since takes the message away only after it. Returns it, or `None` when
+/// there is nothing to change.
 fn change_back(tx: &Transaction<'_>, action: &Action, prev_flags: u32, both: bool) -> Result<Option<Action>> {
     let (added, removed) = match action.kind {
         ActionKind::SetFlags { .. } if action.takes_back => return Ok(None),
@@ -896,23 +899,24 @@ fn change_back(tx: &Transaction<'_>, action: &Action, prev_flags: u32, both: boo
         | ActionKind::RemoveLabel
         | ActionKind::Delete => return Ok(None),
     };
-    let later: Vec<u32> = tx
-        .prepare_cached(
-            "SELECT add_flags | remove_flags FROM action
-             WHERE mailbox_id = ?1 AND uid = ?2 AND kind = 'set_flags' AND state = 'pending' AND id > ?3",
-        )?
-        .query_map(params![action.mailbox.0, action.uid, action.id.0], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let set_later = Flags(later.into_iter().fold(0, |all, flags| all | flags));
+    let later = later_actions(tx, action)?;
+    let set_later = later.iter().fold(Flags::default(), |all, (_, sets)| all.with(*sets));
     let (added, removed) = (added.without(set_later), removed.without(set_later));
-    if (added == Flags::default() && removed == Flags::default()) || copy_at(tx, action.mailbox, action.uid)?.is_none() {
+    // A queued move, removed label or deletion has taken the row, not the message.
+    let is_there = copy_at(tx, action.mailbox, action.uid)?.is_some()
+        || later.iter().any(|(later, _)| match later.kind {
+            ActionKind::Move { .. } | ActionKind::RemoveLabel | ActionKind::Delete => true,
+            ActionKind::SetFlags { .. } | ActionKind::AddLabel { .. } => false,
+        });
+    if (added == Flags::default() && removed == Flags::default()) || !is_there {
         return Ok(None);
     }
     tx.execute(
-        "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, add_flags, remove_flags,
+        "INSERT INTO action (id, account_id, kind, mailbox_id, uid, message_id, prev_flags, add_flags, remove_flags,
                              not_before, uidvalidity, takes_back)
-         VALUES (?1, 'set_flags', ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9)",
+         VALUES (?1, ?2, 'set_flags', ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, 1)",
         params![
+            action.id.0,
             action.account.0,
             action.mailbox.0,
             action.uid,
@@ -922,10 +926,67 @@ fn change_back(tx: &Transaction<'_>, action: &Action, prev_flags: u32, both: boo
             removed.0,
             added.0,
             action.uidvalidity,
-            both
         ],
     )?;
-    Ok(load_action(tx, ActionId(tx.last_insert_rowid()))?.map(|queued| queued.action))
+    Ok(load_action(tx, action.id)?.map(|queued| queued.action))
+}
+
+/// The queued actions on the same copy that come after an action, in order,
+/// each with the flags it sets or takes off.
+///
+/// Inputs: the transaction and the action.
+fn later_actions(tx: &Transaction<'_>, action: &Action) -> Result<Vec<(Action, Flags)>> {
+    let sql = format!(
+        "SELECT {ACTION_COLUMNS} FROM action
+         WHERE mailbox_id = ?1 AND uid = ?2 AND state = 'pending' AND id > ?3 ORDER BY id"
+    );
+    let rows = tx
+        .prepare_cached(&sql)?
+        .query_map(params![action.mailbox.0, action.uid, action.id.0], action_from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter()
+        .map(|later| {
+            let later = later?;
+            let sets = match later.kind {
+                ActionKind::SetFlags { add, remove } => add.with(remove),
+                ActionKind::Move { .. }
+                | ActionKind::AddLabel { .. }
+                | ActionKind::RemoveLabel
+                | ActionKind::Delete => Flags::default(),
+            };
+            Ok((later, sets))
+        })
+        .collect()
+}
+
+/// Take back here what a flag change did, wherever the message shows by now.
+///
+/// Inputs: the transaction, the action, the flags it added and removed, and
+/// its copy's flags before it. Flags that a later queued change sets stay as
+/// that leaves them. A move or an added label queued since shows the message
+/// with the flags it had then, and gives them to the copy it makes, so both
+/// are put right, as are those of an opposite that waits for that copy.
+fn take_back_flags(tx: &Transaction<'_>, action: &Action, add: Flags, remove: Flags, prev_flags: u32) -> Result<()> {
+    let before = Flags(prev_flags);
+    let (mut restored, mut taken) = (Flags(remove.0 & before.0), add.without(before));
+    let mut remember = tx.prepare_cached("UPDATE action SET prev_flags = (prev_flags | ?2) & ~?3 WHERE id = ?1")?;
+    let mut show = tx.prepare_cached(
+        "UPDATE mailbox_message SET flags = (flags | ?3) & ~?4 WHERE mailbox_id = ?1 AND uid = ?2",
+    )?;
+    for (later, sets) in later_actions(tx, action)? {
+        remember.execute(params![later.id.0, restored.0, taken.0])?;
+        (restored, taken) = (restored.without(sets), taken.without(sets));
+        if let Some(dest) = later.kind.copies_to() {
+            show.execute(params![dest.0, -later.id.0, restored.0, taken.0])?;
+        }
+        if let Some(opposite) = waiting_opposite(tx, &later)? {
+            remember.execute(params![opposite.0, restored.0, taken.0])?;
+            show.execute(params![later.mailbox.0, -opposite.0, restored.0, taken.0])?;
+        }
+    }
+    change_gmail_copies(tx, action.doc_id, restored, taken)?;
+    show.execute(params![action.mailbox.0, action.uid, restored.0, taken.0])?;
+    Ok(())
 }
 
 /// Drop a flag change that waits after a passing refusal, once its opposite
@@ -956,6 +1017,10 @@ fn reverse_done(tx: &Transaction<'_>, id: ActionId, now: i64) -> Result<Option<A
     let sql = format!("SELECT {ACTION_COLUMNS} FROM action WHERE id = ?1 AND state = 'done' AND batch_id IS NULL");
     let Some(action) = tx.query_row(&sql, [id.0], action_from_row).optional()? else { return Ok(None) };
     let action = action?;
+    if action.takes_back {
+        // The server refused the change that had this id.
+        return Ok(None);
+    }
     let doc_id = action.doc_id;
     let queued = match action.kind {
         ActionKind::SetFlags { add, remove } => find_copy(tx, action.mailbox, doc_id)
@@ -1393,13 +1458,7 @@ fn revert(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<()> 
     let had_copy = action.uid > 0 && is_numbered(tx, action.mailbox, action.uidvalidity)?;
     match action.kind {
         ActionKind::SetFlags { add, remove } => {
-            // What the action changed, the other way round.
-            let before = Flags(prev_flags);
-            change_gmail_copies(tx, action.doc_id, Flags(remove.0 & before.0), add.without(before))?;
-            tx.execute(
-                "UPDATE mailbox_message SET flags = ?3 WHERE mailbox_id = ?1 AND uid = ?2",
-                params![action.mailbox.0, action.uid, prev_flags],
-            )?;
+            take_back_flags(tx, action, add, remove, prev_flags)?;
         }
         ActionKind::Move { dest } => {
             tx.execute(

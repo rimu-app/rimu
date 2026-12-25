@@ -238,7 +238,8 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
             Ok(Sent::Rejected { reason, refused }) => {
                 tracing::warn!(action = action.id.0, reason, "server refused an action; rolling it back");
                 let half = under_fence(core, fence, || core.store().reject_sent_action(action.id, refused))?;
-                works.extend(half.map(Work::One));
+                // Next, before a later move takes the message away.
+                half.into_iter().for_each(|half| works.push_front(Work::One(half)));
                 report.rejected += 1;
             }
             Ok(Sent::Postponed { reason, refused }) => {
@@ -248,7 +249,7 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
                 if waits == Some(false) {
                     tracing::warn!(action = action.id.0, reason, "server kept refusing an action; rolling it back");
                     let half = under_fence(core, fence, || core.store().reject_sent_action(action.id, refused))?;
-                    works.extend(half.map(Work::One));
+                    half.into_iter().for_each(|half| works.push_front(Work::One(half)));
                     report.rejected += 1;
                 } else {
                     waiting.insert(action.doc_id);

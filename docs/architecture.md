@@ -196,8 +196,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   server refuses the other half for good, the half it may have taken is
   changed back there in the same flush (`reject_sent_action`). After an
   attempt without an answer it may have taken both: the message's flags are
-  read first then, and both are changed back as far as they show that
-  (`Action::takes_back`, migration 0068). A moved
+  read first, and both are changed back as far as they show that
+  (`Action::takes_back`, migration 0068). That change takes the id of the
+  refused one, so it is sent before a move queued since, and the copy that
+  move makes gets the right flags; flags changed later stay. A moved
   message shows in its destination at once
   through a placeholder copy with a negative UID, replaced by the real UID
   from `COPYUID` when the UIDVALIDITY `COPYUID` names is the one stored for
