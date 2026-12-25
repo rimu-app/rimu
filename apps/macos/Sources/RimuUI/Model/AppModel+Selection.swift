@@ -86,16 +86,34 @@ extension AppModel {
     /// anything, and the next command has to act on what is seen. When that
     /// row left the list the cursor's row opens.
     func leaveSelection() async {
+        if endSelection() {
+            await show(list.selectedID, markRead: true)
+        }
+    }
+
+    /// The part of `leaveSelection` that waits for nothing: the selection is
+    /// cleared and the cursor is where the next command finds it.
+    ///
+    /// - Returns: Whether the cursor's row is still to be opened, since what
+    ///   the reading pane shows left the list.
+    func endSelection() -> Bool {
         clearSelection()
         let shown: MessageRow? = reader.state.row
         guard list.selectedID != shown?.id else {
-            return
+            return false
         }
-        if let shown, let row = listRow(showing: shown) {
-            list.select(row.id)
-        } else {
-            await show(list.selectedID, markRead: true)
+        guard let shown, let row = listRow(showing: shown) else {
+            return true
         }
+        list.select(row.id)
+        return false
+    }
+
+    /// Whether Esc given now clears the selection: there is one, and nothing
+    /// `perform` lets Esc act on first (a message file's or another message window, the find bar).
+    var escapeEndsSelection: Bool {
+        !list.multi.isEmpty && findToLeave == nil && messageFileUnavailableReason(.clearSearch) == nil
+            && (messageWindows.focused == nil || Self.runsInMessageWindow(.clearSearch))
     }
 
     /// The list row of what the reading pane shows.

@@ -35,13 +35,17 @@ final class LeaveSelectionTests: XCTestCase {
     /// - Parameters:
     ///   - id: The message.
     ///   - model: The app.
+    ///   - replies: Whether a reply answers it too.
     ///   - line: The caller's line.
-    private func assertAgrees(on id: UInt64, _ model: AppModel, line: UInt = #line) {
+    private func assertAgrees(on id: UInt64, _ model: AppModel, replies: Bool = true, line: UInt = #line) {
         XCTAssertTrue(model.list.multi.isEmpty, line: line)
         XCTAssertEqual(model.list.selectedID, id, "the highlight", line: line)
         XCTAssertEqual(model.reader.state.row?.id, id, "the reading pane", line: line)
         XCTAssertEqual(model.commandTarget().row?.id, id, "the next command", line: line)
         XCTAssertNil(model.commandTarget().selection, line: line)
+        guard replies else {
+            return
+        }
         guard case .conversation(let place) = model.replyOrigin() else {
             return XCTFail("a reply has a conversation to answer", line: line)
         }
@@ -75,6 +79,48 @@ final class LeaveSelectionTests: XCTestCase {
         await escape.value
         await delete.value
         XCTAssertEqual(service.ids(in: 10), [8, 9])
+    }
+
+    /// The same with the second key pressed before the first one's task ran,
+    /// for a command, a reply and a second Esc, which does not end the search.
+    func testAnActionBeforeEscapeRan() async {
+        let (service, model) = await makeApp(opened: 7)
+        await model.perform(.extendSelectionDown)
+        let escape: Task<Void, Never> = model.start(.clearSearch)
+        let delete: Task<Void, Never> = model.start(.trash)
+        await escape.value
+        await delete.value
+        XCTAssertEqual(service.ids(in: 10), [8, 9])
+
+        let (_, answering) = await makeApp(opened: 7)
+        await answering.perform(.extendSelectionDown)
+        let left: Task<Void, Never> = answering.start(.clearSearch)
+        assertAgrees(on: 7, answering)
+        await left.value
+        assertAgrees(on: 7, answering)
+
+        let (found, searching) = await makeApp(opened: 7)
+        found.setSearchHits("mail", [7, 8, 9])
+        await searching.applySearch("mail")
+        await searching.open(7)
+        await searching.perform(.extendSelectionDown)
+        await searching.start(.clearSearch).value
+        XCTAssertTrue(searching.list.isSearch, "Esc only left the selection")
+        assertAgrees(on: 7, searching, replies: false)
+    }
+
+    /// The same when the open conversation left the list: the command takes the cursor's row, which opens.
+    func testAnActionBeforeEscapeRanWithTheOpenRowGone() async {
+        let (service, model) = await makeApp(opened: 7)
+        await model.perform(.extendSelectionDown)
+        await model.perform(.extendSelectionDown)
+        _ = try? service.archive(mailboxId: 10, messageId: 7)
+        await model.list.reload()
+        let escape: Task<Void, Never> = model.start(.clearSearch)
+        let delete: Task<Void, Never> = model.start(.trash)
+        await escape.value
+        await delete.value
+        XCTAssertEqual(service.ids(in: 10), [8])
     }
 
     /// Esc while the conversation opened before the selection still loads.
