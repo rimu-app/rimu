@@ -443,15 +443,12 @@ extension AppModel {
             UndoOffer(
                 kind: .scheduledSend(outboxID: outboxID),
                 label: "Scheduled for \(LaterTimes.label(scheduled, now: environment.now()))"))
-        let draftID: UUID = model.id
         queuedRefreshTask = Task { @MainActor [weak self] in
             await self?.showQueuedMessage()
             guard let self else {
                 return
             }
-            if let sent = self.compose.model(for: draftID), sent.phase != .editing {
-                self.compose.remove(draftID)
-            }
+            self.compose.forget(sentAs: outboxID)
             await self.outbox.refresh()
             await self.armDueTimer()
         }
@@ -476,7 +473,7 @@ extension AppModel {
         if undoSeconds > 0 {
             undo.present(
                 UndoOffer(
-                    kind: .send(outboxID: outboxID, draftID: model.id), label: "Sending…", accountID: model.draft.accountID),
+                    kind: .send(outboxID: outboxID), label: "Sending…", accountID: model.draft.accountID),
                 lifetime: .seconds(undoSeconds))
         }
         delivery.schedule(
@@ -486,7 +483,6 @@ extension AppModel {
             await self?.showQueuedMessage()
         }
         let delay: Duration = sendFollowUpDelay(undoSeconds: undoSeconds)
-        let draftID: UUID = model.id
         sendFollowUpTask = Task { @MainActor [weak self] in
             do {
                 try await Task.sleep(for: delay)
@@ -496,9 +492,7 @@ extension AppModel {
             guard let self else {
                 return
             }
-            if let sent = self.compose.model(for: draftID), sent.phase != .editing {
-                self.compose.remove(draftID)
-            }
+            self.compose.forget(sentAs: outboxID)
             await self.outbox.refresh()
         }
     }
@@ -506,27 +500,40 @@ extension AppModel {
     /// Show that a send was taken back, or that it was too late
     /// (`askToTakeBack` did it): its row leaves the conversation and the list
     /// row goes back to where it was, and its draft opens where it was written.
+    /// It is left alone when it was sent again or thrown away meanwhile.
     ///
-    /// - Parameters:
-    ///   - draftID: The compose window id.
-    ///   - answer: What the core said.
+    /// - Parameter answer: What the core said.
     /// - Returns: Whether it was taken back; a notice says why not.
-    func showSendUndone(draftID: UUID, answer: TimedUndoAnswer) async -> Bool {
+    func showSendUndone(answer: TimedUndoAnswer) async -> Bool {
+        let editor: ComposeModel
+        switch answer {
+        case .reopened(let reopened):
+            editor = reopened
+        case .draft:
+            return await showScheduledSendUndone(answer: answer)
+        case .cancelled, .batch, .failed, .notAsked:
+            await outbox.refresh()
+            await refreshLive()
+            return tellWhetherCancelled(answer)
+        }
         await outbox.refresh()
         await refreshLive()
-        guard tellWhetherCancelled(answer) else {
-            return false
+        switch editor.phase {
+        case .sending, .sent:
+            // The text belongs to the newer send.
+            return true
+        case .editing:
+            break
         }
-        guard compose.model(for: draftID) != nil else {
-            notice = "The send was cancelled, but its draft is gone."
-            return false
+        guard !editor.isDiscarded else {
+            return true
         }
-        if let quick = quickReply(composeID: draftID) {
+        if let quick = quickReply(composeID: editor.id) {
             // A quick reply comes back in its box, not in a window.
-            compose.remove(draftID)
+            compose.remove(editor.id)
             quick.open()
         } else {
-            compose.requestWindow(draftID)
+            compose.open(editor)
         }
         return true
     }

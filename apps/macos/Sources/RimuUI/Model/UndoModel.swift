@@ -26,7 +26,7 @@ public struct UndoOffer: Equatable, Sendable {
         /// hears of it. `messageID` is the row to open again, if one was deleted.
         case deletedForGood(batchID: Int64, messageID: UInt64?, accountIDs: Set<Int64>)
         /// A message was queued for sending; undone with `cancelSend(outboxId:)`.
-        case send(outboxID: Int64, draftID: UUID)
+        case send(outboxID: Int64)
         /// A sender's always-load rule was removed (Settings › Remote content);
         /// undone by setting it again.
         case remoteSender(address: String)
@@ -122,7 +122,7 @@ public struct UndoOffer: Equatable, Sendable {
     /// The entry in the Outbox that undoing takes back; `nil` for anything but a message that was queued.
     var outboxID: Int64? {
         switch kind {
-        case .send(let id, _), .unsubscribeEmail(let id, _), .inviteAnswer(let id, _, _), .scheduledSend(let id):
+        case .send(let id), .unsubscribeEmail(let id, _), .inviteAnswer(let id, _, _), .scheduledSend(let id):
             return id
         case .move, .flag, .markedAllRead, .deletedForGood, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled,
             .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .snooze, .unsnooze, .done,
@@ -426,7 +426,7 @@ public final class UndoModel {
     /// - Returns: The offer, or `nil` when none of that send is left.
     func sendOffer(outboxID: Int64) -> UndoOffer? {
         usableEntries().map(\.offer).first { offer in
-            if case .send(outboxID, _) = offer.kind { true } else { false }
+            if case .send(outboxID) = offer.kind { true } else { false }
         }
     }
 

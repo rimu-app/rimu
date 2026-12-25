@@ -7,6 +7,8 @@ enum TimedUndoAnswer: Sendable {
     case notAsked
     /// Whether a queued message was still there to be cancelled.
     case cancelled(Bool)
+    /// A send was cancelled: its text is saved again, in the editor it was sent from.
+    case reopened(ComposeModel)
     /// The saved draft a scheduled message became; `nil` when it had left the Outbox.
     case draft(TakenBack?)
     /// What came back of a deletion.
@@ -219,25 +221,13 @@ extension AppModel {
     private func askToTakeBack(_ offer: UndoOffer) -> Task<TimedUndoAnswer, Never>? {
         let service: MailService = self.service
         switch offer.kind {
-        case .send(let outboxID, let draftID):
-            let cancelling: Task<TimedUndoAnswer, Never> = askToCancel(outboxID, of: offer.accountID) {
-                try service.cancelSend(outboxId: outboxID)
-            }
-            return Task {
-                let answer: TimedUndoAnswer = await cancelling.value
-                if case .cancelled(true) = answer, let model = compose.model(for: draftID) {
-                    // The core deleted the saved draft when the message was
-                    // queued: save it again, before anything that takes longer.
-                    model.reopenAfterUndo()
-                    await model.saveNow(force: true)
-                }
-                return answer
-            }
+        case .send(let outboxID):
+            return askToTakeBackSend(outboxID, of: offer.accountID)
         case .unsubscribeEmail(let outboxID, _):
-            return askToCancel(outboxID, of: offer.accountID) { try service.cancelSend(outboxId: outboxID) }
+            return askToCancel(outboxID, of: offer.accountID) { .cancelled(try service.cancelSend(outboxId: outboxID)) }
         case .inviteAnswer(let outboxID, let messageID, let previous):
             return askToCancel(outboxID, of: offer.accountID) {
-                try service.undoInviteAnswer(messageID: messageID, outboxID: outboxID, previous: previous)
+                .cancelled(try service.undoInviteAnswer(messageID: messageID, outboxID: outboxID, previous: previous))
             }
         case .deletedForGood(let batchID, _, _):
             return Self.answer { .batch(try service.undoBatch(batchId: batchID)) }
@@ -250,19 +240,56 @@ extension AppModel {
         }
     }
 
+    /// Take a send back. A message belongs to its number in the Outbox, not
+    /// to the editor it was sent from, which may send again: its editor is
+    /// the one whose newest send it is, it stays until the answer is here
+    /// (`ComposeCenter.forget(sentAs:)`), and only while it is still about
+    /// this message is it written in again. The core deleted the saved draft
+    /// when the message was queued, so it is saved again at once, before
+    /// anything that takes longer. Without an editor the core makes the
+    /// message a saved draft itself.
+    ///
+    /// - Parameters:
+    ///   - outboxID: The message.
+    ///   - accountID: Its account.
+    /// - Returns: The answer.
+    private func askToTakeBackSend(_ outboxID: Int64, of accountID: Int64?) -> Task<TimedUndoAnswer, Never> {
+        let service: MailService = self.service
+        guard let editor = compose.editor(sentAs: outboxID) else {
+            return askToCancel(outboxID, of: accountID) { .draft(try service.outgoingToDraft(outboxId: outboxID)) }
+        }
+        compose.beginTakingBack(outboxID)
+        let cancelling: Task<TimedUndoAnswer, Never> = askToCancel(outboxID, of: accountID) {
+            .cancelled(try service.cancelSend(outboxId: outboxID))
+        }
+        return Task {
+            let answer: TimedUndoAnswer = await cancelling.value
+            guard case .cancelled(true) = answer else {
+                compose.endTakingBack(outboxID, isTakenBack: false)
+                return answer
+            }
+            compose.endTakingBack(outboxID, isTakenBack: true)
+            if editor.phase == .sent(outboxID: outboxID) {
+                editor.reopenAfterUndo()
+                await editor.saveNow(force: true)
+            }
+            return .reopened(editor)
+        }
+    }
+
     /// Stop the timer of a queued message and ask the core to cancel it.
     /// When that fails the message is still queued, and its timer runs again.
     ///
     /// - Parameters:
     ///   - outboxID: The message.
     ///   - accountID: Its account.
-    ///   - cancel: The core's call; returns whether the message was still there to be cancelled.
+    ///   - cancel: The core's call; returns its answer.
     /// - Returns: The answer.
     private func askToCancel(
-        _ outboxID: Int64, of accountID: Int64?, _ cancel: @escaping @Sendable () throws -> Bool
+        _ outboxID: Int64, of accountID: Int64?, _ cancel: @escaping @Sendable () throws -> TimedUndoAnswer
     ) -> Task<TimedUndoAnswer, Never> {
         delivery.cancelSend(outboxID: outboxID)
-        let asking: Task<TimedUndoAnswer, Never> = Self.answer { .cancelled(try cancel()) }
+        let asking: Task<TimedUndoAnswer, Never> = Self.answer(cancel)
         return Task {
             let answer: TimedUndoAnswer = await asking.value
             if case .failed = answer, let accountID {
@@ -307,7 +334,7 @@ extension AppModel {
     /// - Returns: `false` when it was too late or could not be asked.
     func tellWhetherCancelled(_ answer: TimedUndoAnswer) -> Bool {
         switch answer {
-        case .cancelled(true):
+        case .cancelled(true), .reopened:
             return true
         case .cancelled(false), .draft, .batch, .notAsked:
             notice = Self.alreadyOnItsWay

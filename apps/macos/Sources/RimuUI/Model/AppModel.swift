@@ -1521,8 +1521,8 @@ public final class AppModel {
             return await undoBatch(batchID, accountIDs: accountIDs)
         case .deletedForGood(_, let messageID, let accountIDs):
             return await showBatchUndone(answer, accountIDs: accountIDs, reselecting: messageID, since: request.choice)
-        case .send(_, let draftID):
-            return .of(await showSendUndone(draftID: draftID, answer: answer))
+        case .send:
+            return .of(await showSendUndone(answer: answer))
         case .remoteSender(let address):
             return .of(await restoreRemoteSender(address))
         case .senderBlock(let address, let wasBlocked, _):

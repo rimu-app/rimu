@@ -233,7 +233,7 @@ extension AppModel {
         case .failed(let reason):
             notice = "Undo failed: \(reason)"
             return .failed
-        case .cancelled, .draft, .notAsked:
+        case .cancelled, .reopened, .draft, .notAsked:
             return .failed
         }
         guard result.undone > 0 else {

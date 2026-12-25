@@ -144,7 +144,7 @@ extension AppModel {
             await openTakenBack(taken)
             await refreshDrafts()
             isTakenBack = true
-        case .draft(nil), .cancelled, .batch, .notAsked:
+        case .draft(nil), .cancelled, .reopened, .batch, .notAsked:
             notice = Self.alreadyOnItsWay
             isTakenBack = false
         case .failed(let reason):

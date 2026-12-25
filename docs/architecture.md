@@ -3980,7 +3980,14 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   an unsubscribe one, an answer to an invitation, a deletion for good) is
   asked of the core at the click or key, before any of that is waited for
   (`UndoRequest`); only what it changes on screen comes in its turn, also when
-  that turn is dropped. Which action `z` is about is told from the order in
+  that turn is dropped. A send belongs to its number in the Outbox, not to the
+  editor it was written in: an editor sent again after an Undo is the newer
+  send's. What clears up after a send (`ComposeCenter.forget(sentAs:)`) lets go
+  of an editor only while that send is its newest, and never while its Undo is
+  asked; that Undo opens the editor unless it was sent again or thrown away
+  since, so the newest text is there once, in the Outbox or in an editor. When
+  no editor has the text any more the core makes the message a saved draft.
+  Which action `z` is about is told from the order in
   which the actions and the commands under way came.
   An action goes into the history by when its command was given, not by when
   the core was done with it, and `z` after a click is still about an action

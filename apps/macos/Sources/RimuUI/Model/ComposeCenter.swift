@@ -42,6 +42,9 @@ public final class ComposeCenter {
     /// The editors kept after they closed because their last save
     /// failed: registered, with no window and no keyboard.
     @ObservationIgnored private var kept: Set<UUID> = []
+    /// The sent messages that are being taken back (`beginTakingBack`), and
+    /// whether their editor was to be let go of meanwhile.
+    @ObservationIgnored private var takenBack: [Int64: Bool] = [:]
 
     /// A weak reference to an editor.
     private struct WeakEditor {
@@ -181,6 +184,42 @@ public final class ComposeCenter {
     /// - Returns: The editor, while something still holds it.
     func editor(sentAs outboxID: Int64) -> ComposeModel? {
         made.compactMap(\.model).first { $0.phase == .sent(outboxID: outboxID) }
+    }
+
+    /// Note that a sent message is being taken back: its editor stays,
+    /// however long the answer takes, as the text is nowhere else once the
+    /// core has cancelled the message.
+    ///
+    /// - Parameter outboxID: The message.
+    func beginTakingBack(_ outboxID: Int64) {
+        takenBack[outboxID] = false
+    }
+
+    /// Note the answer to `beginTakingBack`. When the message was not taken
+    /// back, its editor goes now if it was to go meanwhile.
+    ///
+    /// - Parameters:
+    ///   - outboxID: The message.
+    ///   - isTakenBack: Whether it was taken back: its editor stays.
+    func endTakingBack(_ outboxID: Int64, isTakenBack: Bool) {
+        if takenBack.removeValue(forKey: outboxID) == true, !isTakenBack {
+            forget(sentAs: outboxID)
+        }
+    }
+
+    /// Let go of the editor of a sent message that needs it no more. It
+    /// belongs to the message it was sent as last: one that is written again,
+    /// was sent again since or whose message is being taken back stays.
+    ///
+    /// - Parameter outboxID: The message.
+    func forget(sentAs outboxID: Int64) {
+        guard takenBack[outboxID] == nil else {
+            takenBack[outboxID] = true
+            return
+        }
+        if let editor = editor(sentAs: outboxID) {
+            remove(editor.id)
+        }
     }
 
     /// Some editors in the order the app made them.

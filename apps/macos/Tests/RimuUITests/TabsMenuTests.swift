@@ -166,7 +166,7 @@ final class TabsMenuTests: XCTestCase {
         XCTAssertEqual(UndoToastStyle(offer: offer).iconColor, Palette.success)
         XCTAssertEqual(UndoToastStyle.key, "z")
         XCTAssertEqual(UndoToastStyle(offer: UndoOffer(kind: .move(.single(1), messageID: 1), label: "Archived")).icon, nil)
-        XCTAssertEqual(UndoToastStyle(offer: UndoOffer(kind: .send(outboxID: 1, draftID: UUID()), label: "Sending…")).icon, .send)
+        XCTAssertEqual(UndoToastStyle(offer: UndoOffer(kind: .send(outboxID: 1), label: "Sending…")).icon, .send)
         XCTAssertEqual(RemoteSenderText.removed("hello@northside.example"), "Removed hello@northside.example")
         XCTAssertTrue(UndoToastStyle.showsInSettings(offer))
         XCTAssertFalse(UndoToastStyle.showsInSettings(UndoOffer(kind: .move(.single(1), messageID: 1), label: "Archived")))

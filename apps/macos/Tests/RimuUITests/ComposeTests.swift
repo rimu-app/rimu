@@ -207,7 +207,7 @@ final class ComposeTests: XCTestCase {
         XCTAssertEqual(draft.phase, .sent(outboxID: 100))
         XCTAssertEqual(service.sentDrafts.first?.to, ["anna@example.com", "bob@example.com"])
         XCTAssertEqual(service.sentDrafts.first?.subject, "Hello")
-        XCTAssertEqual(model.undo.offer?.kind, .send(outboxID: 100, draftID: draft.id))
+        XCTAssertEqual(model.undo.offer?.kind, .send(outboxID: 100))
         XCTAssertEqual(model.undo.offer?.label, "Sending…")
 
         await model.perform(.undo)
