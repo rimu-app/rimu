@@ -85,6 +85,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0078_template_keys.sql"),
     include_str!("../migrations/0079_outside_only.sql"),
     include_str!("../migrations/0080_named_copies_only.sql"),
+    include_str!("../migrations/0084_found_copies.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -1225,6 +1226,59 @@ mod tests {
                 assert_eq!(store.due_actions(account, i64::MAX).unwrap(), [], "{case}");
                 let copies = |mailbox| store.mailbox_copies(crate::MailboxId(mailbox)).unwrap();
                 assert_eq!((copies(1).len(), copies(2).len()), (0, 2), "{case}");
+            }
+        }
+    }
+
+    /// Earlier versions queued an undo on a copy they had found, which may be
+    /// another client's. Whether or not it was sent before, it is given up and
+    /// told, and the copy is listed where it is. What the user queued, and an
+    /// undo that needs no found copy, is sent as it is.
+    #[test]
+    fn an_undo_given_a_copy_before_the_upgrade_is_given_up() {
+        let after = |change: &str| MIGRATIONS.iter().position(|script| script.contains(change)).unwrap() as u32 + 1;
+        for version in ["ADD COLUMN reverses", "ADD COLUMN via_uid ", "DROP COLUMN made"].map(after) {
+            for claimed in [0, 1] {
+                let case = format!("version {version}, claimed: {claimed}");
+                let dir = tempfile::tempdir().unwrap();
+                let conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+                migrate_to(&conn, version);
+                // Undos of a move (1) and of a label (2), and besides them the
+                // user's own move (3), a flag change (4) and a label (5) back.
+                conn.execute_batch(&format!(
+                    "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
+                     INSERT INTO mailbox (id, account_id, name, uidvalidity, read_at) VALUES
+                         (1, 1, 'INBOX', 1, 10), (2, 1, 'Archive', 1, 10);
+                     INSERT INTO thread (id, account_id) VALUES (1, 1);
+                     INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size, date) VALUES
+                         (1, 1, x'01', '1@x', 1, 1, 7), (2, 1, x'02', '2@x', 1, 1, 7), (3, 1, x'03', '3@x', 1, 1, 7),
+                         (4, 1, x'04', '4@x', 1, 1, 7), (5, 1, x'05', '5@x', 1, 1, 7);
+                     INSERT INTO mailbox_message (mailbox_id, uid, message_id, flags, date) VALUES
+                         (1, -11, 1, 1, 7), (1, -13, 3, 0, 7), (2, 6, 4, 0, 7), (1, 9, 5, 0, 7), (2, -15, 5, 0, 7);
+                     INSERT INTO action (id, account_id, kind, mailbox_id, uid, message_id, prev_flags, dest_mailbox_id,
+                                         not_before, uidvalidity, claimed, reverses, remove_flags) VALUES
+                         (11, 1, 'move', 2, 3, 1, 1, 1, 0, 1, {claimed}, 1, 0),
+                         (12, 1, 'remove_label', 2, 4, 2, 0, NULL, 0, 1, {claimed}, 2, 0),
+                         (13, 1, 'move', 2, 5, 3, 0, 1, 0, 1, {claimed}, NULL, 0),
+                         (14, 1, 'set_flags', 2, 6, 4, 1, NULL, 0, 1, {claimed}, 4, 1),
+                         (15, 1, 'add_label', 1, 9, 5, 0, 2, 0, 1, {claimed}, 5, 0);"
+                ))
+                .unwrap();
+                drop(conn);
+                let store = crate::Store::open(dir.path()).unwrap();
+                let account = crate::AccountId(1);
+                let settled = store.settle_undone_actions(account).unwrap();
+                assert_eq!((settled.ready, settled.given_up), (0, 2), "{case}");
+                let left: Vec<_> = store.due_actions(account, i64::MAX).unwrap().iter().map(|action| action.id.0).collect();
+                assert_eq!(left, [13, 14, 15], "{case}");
+                let copies = |mailbox| {
+                    let mut all = store.mailbox_copies(crate::MailboxId(mailbox)).unwrap();
+                    all.sort_by_key(|(uid, _)| *uid);
+                    all.into_iter().map(|(uid, flags)| (uid, flags.0)).collect::<Vec<_>>()
+                };
+                assert_eq!((copies(1), copies(2)), (vec![(9, 0)], vec![(3, 1), (4, 0), (6, 0)]), "{case}");
+                let listed = "SELECT count(*) FROM mailbox_message WHERE uid < 0 AND message_id = 1";
+                assert_eq!(store.read(|conn| Ok(conn.query_row(listed, [], |row| row.get::<_, i64>(0))?)).unwrap(), 0, "{case}");
             }
         }
     }
