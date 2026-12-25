@@ -319,6 +319,11 @@ impl VectorStore {
         self.index.contains_key(&doc)
     }
 
+    /// The ids of the docs stored, in no set order.
+    pub fn doc_ids(&self) -> impl Iterator<Item = DocId> + '_ {
+        self.index.keys().copied()
+    }
+
     /// Number of docs stored.
     pub fn len(&self) -> usize {
         self.index.len()

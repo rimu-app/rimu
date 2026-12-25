@@ -174,6 +174,18 @@ impl SearchIndex {
         Ok(self.searcher().search(&q, &Count)? > 0)
     }
 
+    /// The ids of the messages in the committed index, in no set order.
+    ///
+    /// Returns an error if the id column cannot be read.
+    pub fn doc_ids(&self) -> Result<Vec<DocId>> {
+        let mut found = Vec::new();
+        for segment in self.searcher().segment_readers() {
+            let ids = segment.fast_fields().u64(schema::DOC_ID_FIELD)?;
+            found.extend(segment.doc_ids_alive().filter_map(|doc| ids.first(doc)));
+        }
+        Ok(found)
+    }
+
     /// Number of messages in the committed index.
     ///
     /// Returns the count of live documents.
