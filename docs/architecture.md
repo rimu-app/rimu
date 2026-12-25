@@ -1947,7 +1947,8 @@ really sent; the marks of other mail programs are read as well. The code is
   where nothing was received, the row shows whether the sent message itself
   was answered or forwarded.
 - **Bridge.** `MessageRow.is_answered` and `is_forwarded`, in every list,
-  conversation, thread and search row.
+  conversation, thread and search row. The app draws them in its message
+  rows (`RowMark`).
 - **Search.** `is:answered` and `is:forwarded` find the same messages
   (`Store::marked_docs`).
 

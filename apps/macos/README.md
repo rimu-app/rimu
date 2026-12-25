@@ -2104,6 +2104,16 @@ On Gmail the thread header shows a chip per label after the meta line
 line names). `AppModel.loadLabels(for:)` reads them when a conversation
 opens and after every change.
 
+### Answered and forwarded marks
+
+A row whose message was answered or forwarded shows a 12 pt arrow for each
+between the chevron and the paperclip (Figma "Message row", Answered and
+Forwarded; `RowMark`, `RowMarkView`), in every list that has message rows,
+search results included. A conversation row has the marks of its newest
+received message; the core decides that (see "Answered and forwarded marks"
+in the architecture notes). The child rows of an expanded conversation have
+none.
+
 ### Right-click menu
 
 A right-click (or Control-click) on a list row opens the app's own menu at
@@ -3030,7 +3040,8 @@ What VoiceOver and the keyboard get, none of it drawn:
 - **Lists.** The message list is the group "Messages" (the Outbox:
   "Outbox"). A row is one element with one label: "Unread", the sender, the
   subject, "3 messages", the preview, the date as the row shows it ("Until …"
-  or "Returned …" for a snoozed conversation), "Starred", "Has attachments"
+  or "Returned …" for a snoozed conversation), "Starred", "Answered",
+  "Forwarded", "Has attachments"
   and the account where its icon is shown (`RowAccessibility`). Its default
   action opens it; its actions are the enabled lines of its right-click menu
   (Archive, Move to Trash, Move to Spam or Not Spam, Star, Snooze, Mark as
