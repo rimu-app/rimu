@@ -250,7 +250,7 @@ extension AppModel {
         let window: MailTab? = messageWindows.focused
         let order: CommandOrder = window?.commandOrder ?? commandOrder
         guard mustWait(command, in: order) else {
-            return beginning(order, nil)
+            return beginOnceLoaded(command, in: order, beginning)
         }
         let turn: CommandTurn = order.enqueue(historyEffect: Self.historyEffect(of: command)) { [self] turn in
             // It was meant for the window it was given in.
@@ -258,9 +258,59 @@ extension AppModel {
                 order.end(turn, arrived: false)
                 return Task {}
             }
-            return beginning(order, turn)
+            return beginOnceLoaded(command, in: order, as: turn, beginning)
         }
         return Task { await turn.finished() }
+    }
+
+    /// Begin a command now, or, when it is about the messages of a
+    /// conversation that is still being read, once they are there. What is
+    /// given meanwhile waits for it, and a click drops it.
+    ///
+    /// - Parameters:
+    ///   - command: The command it goes as.
+    ///   - order: The order it is in.
+    ///   - given: Its turn, when it waited.
+    ///   - beginning: How it begins (`startInOrder`).
+    /// - Returns: The task.
+    private func beginOnceLoaded(
+        _ command: MailCommand, in order: CommandOrder, as given: CommandTurn? = nil,
+        _ beginning: @escaping @MainActor (CommandOrder, CommandTurn?) -> Task<Void, Never>
+    ) -> Task<Void, Never> {
+        let shown: ReaderModel = commandTarget().place.tab?.reader ?? reader
+        guard Self.needsMessages(command), dependsOnOrder(command), shown.isLoading else {
+            return beginning(order, given)
+        }
+        let turn: CommandTurn = given ?? order.begin(.cursor)
+        order.note(turn, changes: .cursor)
+        let rowID: UInt64? = shown.state.row?.id
+        return Task {
+            await shown.finishedLoading()
+            guard turn.isRunning, shown.state.row?.id == rowID, commandTarget().place.tab?.reader ?? reader === shown else {
+                order.end(turn, arrived: false)
+                return
+            }
+            await beginning(order, turn).value
+        }
+    }
+
+    /// Whether a command is about the messages of the open conversation, not
+    /// only its row.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: `true` for one that finds nothing to do while they are read.
+    private static func needsMessages(_ command: MailCommand) -> Bool {
+        switch command {
+        case .nextInThread, .previousInThread, .lastInThread, .firstInThread, .print, .printConversation, .saveMessage,
+            .showHeaders, .showRawMessage, .saveAllAttachments, .findInMessage:
+            return true
+        case .next, .previous, .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .markUnread, .markRead,
+            .toggleRead, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
+            .openCommandPalette, .addAccount, .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox,
+            .showActivity, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .saveSearch,
+            .filterUnread, .filterStarred, .filterAttachments, .findNextMatch, .findPreviousMatch:
+            return false
+        }
     }
 
     /// Begin something other than a command that changes what the next
