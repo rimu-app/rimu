@@ -76,7 +76,7 @@ pub(crate) async fn watch_fenced<S: ImapStream>(
         let mut report = SyncReport { mailboxes: 1, ..Default::default() };
         let mut tracker = Tracker::new(&silent, 0, 0, true);
         match sync_mailbox(core, fence, mailbox, mailbox_name, gmail, &mut session, &mut report, &mut tracker).await? {
-            Visit::Opened => {}
+            Visit::Searched | Visit::Cut => {}
             // No mailbox is open to watch.
             Visit::Refused(e) => return Err(e),
         }

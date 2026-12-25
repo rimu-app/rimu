@@ -229,6 +229,45 @@ async fn a_label_undone_after_its_answer_was_lost_goes_although_the_retry_is_ref
     }
 }
 
+/// A mailbox the server opens but does not list was not looked into: a label
+/// and a move whose answers were lost are still undone once it is listed, and
+/// nothing is given up before that, whichever of the two mailboxes it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undo_waits_until_its_mailboxes_were_listed() {
+    for (label, not_listed) in [(true, "Work"), (false, "Archive"), (false, "INBOX")] {
+        let case = format!("label: {label}, not listed: {not_listed}");
+        let f = if label { gmail().await } else { account().await };
+        let inbox = f.id("INBOX");
+        let (dest, action) = if label {
+            let note = doc(&f, inbox, "Note 1");
+            ("Work", f.core.store().enqueue_add_label(inbox, note, f.id("Work"), 0, 0).unwrap().unwrap())
+        } else {
+            ("Archive", archive(&f))
+        };
+        f.on_server("INBOX", |m| m.drop_after_change = true);
+        f.flush().await.unwrap_err();
+        f.on_server("INBOX", |m| m.drop_after_change = false);
+        assert_eq!(on_server(&f, dest)[0], "Note 1", "{case}: carried out");
+        assert!(f.core.undo(action).unwrap(), "{case}");
+        f.on_server("INBOX", |m| m.refuse_next_select = true);
+        assert_eq!(f.flush().await.unwrap(), FlushReport { applied: 0, rejected: 1 }, "{case}");
+
+        f.on_server(not_listed, |m| m.refuse_search = true);
+        f.sync().await;
+        assert_eq!(on_server(&f, dest)[0], "Note 1", "{case}: not known yet");
+        f.on_server(not_listed, |m| m.refuse_search = false);
+        f.sync().await;
+        f.sync().await;
+        if label {
+            assert_eq!((on_server(&f, "Work"), here(&f, "Work")), (own(&[]), own(&[])), "{case}");
+            assert_eq!((on_server(&f, "INBOX"), here(&f, "INBOX")), (own(&["Note 1"]), own(&["Note 1"])), "{case}");
+            assert_nothing_queued(&f, &case);
+        } else {
+            assert_back_in_inbox(&f, &case);
+        }
+    }
+}
+
 /// The same with every other action: its answer is lost, it is undone, and
 /// the attempt after that is refused for good. The message is back as it was
 /// on both sides after one sync, with nothing left to send.

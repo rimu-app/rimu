@@ -323,7 +323,11 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
     // New mail stored up to here that this pass does not find in the Inbox
     // (synced first) never was there: rules will not run on it later.
     let stored_before = blocking(|| core.store().latest_message_id())?;
-    let mut looked_at: HashSet<MailboxId> = HashSet::new();
+    // The mailboxes read to the end. What is in none of the others is not
+    // known, so nothing is given up for not being there. Those the server
+    // no longer lists hold nothing.
+    let mut searched: HashSet<MailboxId> = if applied.stale { HashSet::new() } else { gone.into_iter().collect() };
+    let mut all_searched = true;
     let mut inbox_refused: Option<SyncError> = None;
     let mut last_refused: Option<SyncError> = None;
     for (_, mailbox, name) in selectable {
@@ -331,12 +335,14 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
         let ran_before = report.rules.applied();
         let is_inbox = role_of(mailbox) == Some(MailboxRole::Inbox);
         match sync_mailbox(core, fence, mailbox, name, gmail, session, &mut report, &mut tracker).await? {
-            Visit::Opened => {
-                looked_at.insert(mailbox);
+            Visit::Searched => {
+                searched.insert(mailbox);
             }
+            Visit::Cut => all_searched = false,
             Visit::Refused(e) => {
                 tracing::warn!(mailbox = name, error = %e, "the server refused to open a mailbox; left for the next sync");
                 report.mailboxes_refused += 1;
+                all_searched = false;
                 if is_inbox {
                     inbox_refused = Some(e);
                 } else {
@@ -350,7 +356,9 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
             report.drafts_settled += settle_drafts(core, account, session, mailbox, name).await?;
         }
         if is_inbox {
-            account_write(core, fence, || core.store().settle_fresh_arrivals(account, stored_before))?;
+            if searched.contains(&mailbox) {
+                account_write(core, fence, || core.store().settle_fresh_arrivals(account, stored_before))?;
+            }
             if report.rules.applied() > ran_before {
                 // What the rules queued goes up now, so the server (and the
                 // other mailboxes of this pass) see the labels and moves.
@@ -364,8 +372,7 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
         report.mailboxes += 1;
     }
     // A move undone while it was sent goes back once its new place is known.
-    let all_read = report.mailboxes_refused == 0;
-    if account_write(core, fence, || core.store().settle_undone_actions(account, unix_now(), all_read))? > 0 {
+    if account_write(core, fence, || core.store().settle_undone_actions(account, unix_now(), &searched))? > 0 {
         let flushed = flush_fenced(core, fence, session, unix_now()).await?;
         report.actions_applied += flushed.applied;
         report.actions_rejected += flushed.rejected;
@@ -373,10 +380,11 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
     // Nor does a copy stay that a refused move made. A pass that fails below
     // reports nothing, so what it would tell waits for the next one.
     if inbox_refused.is_some() {
-        looked_at.clear();
+        searched.clear();
     }
-    report.copies_left = copied_moves::settle(core, fence, session, account, &looked_at).await?;
-    report.deleted_messages = account_write(core, fence, || core.purge_deleted(account))?.len();
+    report.copies_left = copied_moves::settle(core, fence, session, account, &searched).await?;
+    let purge = || if all_searched { core.purge_deleted(account) } else { core.purge_deleted_so_far(account) };
+    report.deleted_messages = account_write(core, fence, purge)?.len();
     // An account whose Inbox (or nothing at all) could be read is not up to
     // date, whatever the other mailboxes brought: the round failed.
     match (inbox_refused, last_refused) {
@@ -633,8 +641,9 @@ async fn file_sent_mail<S: ImapStream>(
 /// another pass renumbered or retired meanwhile is left to that pass. The
 /// rules step ([`Core::run_pending_rules`]) runs after every sync of the
 /// Inbox, also one that found nothing, so mail left waiting by a crash is
-/// picked up; it is left out when the server refused to open the Inbox.
-/// Returns whether the mailbox was opened, or an error on a lost
+/// picked up; it is left out when the server refused to open the Inbox, and
+/// mail not found there waits on when the Inbox was not read to the end.
+/// Returns how far it got, or an error on a lost
 /// connection, a time limit or a store failure (a search or fetch the
 /// server refuses is logged instead, see [`download_mailbox`]), and
 /// [`account_removed`] once the account was removed; work done before the
@@ -652,26 +661,33 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
 ) -> Result<Visit> {
     let (mailbox_fence, stored) = match blocking(|| core.store().fence_mailbox(fence, mailbox, name))? {
         Fenced::Done(taken) => taken,
-        Fenced::Superseded(reason) => return superseded(reason, name).map(|()| Visit::Opened),
+        Fenced::Superseded(reason) => return superseded(reason, name).map(|()| Visit::Cut),
     };
     let status = match open_mailbox(core, &mailbox_fence, name, session).await? {
         Opening::Open(status) => status,
-        Opening::Left => return Ok(Visit::Opened),
+        Opening::Left => return Ok(Visit::Cut),
         Opening::Refused(e) => return Ok(Visit::Refused(e)),
     };
-    download_mailbox(core, &mailbox_fence, &stored, name, status, gmail, session, report, tracker).await?;
+    let visit = download_mailbox(core, &mailbox_fence, &stored, name, status, gmail, session, report, tracker).await?;
     if stored.role == Some(MailboxRole::Inbox) {
-        report.rules.absorb(account_write(core, fence, || core.run_pending_rules(stored.account))?);
+        let run = || match visit {
+            Visit::Searched => core.run_pending_rules(stored.account),
+            Visit::Cut | Visit::Refused(_) => core.run_pending_rules_so_far(stored.account),
+        };
+        report.rules.absorb(account_write(core, fence, run)?);
     }
-    Ok(Visit::Opened)
+    Ok(visit)
 }
 
 /// Whether a pass got to read a mailbox.
 #[derive(Debug)]
 pub(crate) enum Visit {
-    /// It was opened and synced as far as the server answered, or left alone
-    /// because it was renamed, deleted or renumbered meanwhile.
-    Opened,
+    /// To the end: what the server has there is here now, and nothing else is.
+    Searched,
+    /// Only a part, because the server refused a search or a fetch, or not at
+    /// all, because the mailbox was renamed, deleted or renumbered meanwhile.
+    /// What is not here may be there.
+    Cut,
     /// The server refused to open it, with this answer (NO or BAD). Nothing
     /// stored of it was touched.
     Refused(SyncError),
@@ -906,7 +922,8 @@ fn renamed_or_deleted(core: &Core, fence: &PassFence) -> Result<bool> {
 /// with the next one. A stored copy whose message file is missing or damaged
 /// is downloaded once more, which writes the file again and leaves the
 /// message as it is ([`rimu_store::Store::copies_to_download_again`]).
-/// Returns an error on a lost connection, a time limit or a store failure.
+/// Returns [`Visit::Searched`] when the server listed the mailbox and handed
+/// over all of it, else [`Visit::Cut`]; or an error on a lost connection, a time limit or a store failure.
 #[allow(clippy::too_many_arguments)]
 async fn download_mailbox<S: ImapStream>(
     core: &Core,
@@ -918,7 +935,7 @@ async fn download_mailbox<S: ImapStream>(
     session: &mut Session<S>,
     report: &mut SyncReport,
     tracker: &mut Tracker<'_>,
-) -> Result<()> {
+) -> Result<Visit> {
     let mailbox = stored.id;
     let arrival = arrival_for(stored.uidvalidity, stored.download_finished(), status.uid_validity);
     let mut local: HashMap<u32, Flags> = blocking(|| core.store().mailbox_copies(mailbox))?.into_iter().collect();
@@ -932,7 +949,7 @@ async fn download_mailbox<S: ImapStream>(
             CopiesCheck::Unverified => {
                 // Nothing is adopted or dropped on a partial answer.
                 tracing::warn!(mailbox = name, "stored copies could not be checked; left for the next sync");
-                return Ok(());
+                return Ok(Visit::Cut);
             }
         }
     }
@@ -941,7 +958,7 @@ async fn download_mailbox<S: ImapStream>(
         // The server renumbered the mailbox: every stored UID is meaningless.
         tracing::info!(mailbox = name, "UIDVALIDITY changed, resyncing mailbox");
         if mailbox_write(core, &fence, name, || core.store().reset_mailbox(mailbox))?.is_none() {
-            return Ok(());
+            return Ok(Visit::Cut);
         }
         fence = fence.with_uidvalidity(None);
         local.clear();
@@ -951,8 +968,8 @@ async fn download_mailbox<S: ImapStream>(
         // were checked above: they are taken as this numbering's.
         match mailbox_write(core, &fence, name, || core.store().begin_mailbox_generation(mailbox, uidvalidity, true))? {
             Some(true) => fence = fence.with_uidvalidity(Some(uidvalidity)),
-            Some(false) => return superseded(Superseded::MailboxChanged, name),
-            None => return Ok(()),
+            Some(false) => return superseded(Superseded::MailboxChanged, name).map(|()| Visit::Cut),
+            None => return Ok(Visit::Cut),
         }
     }
 
@@ -967,7 +984,7 @@ async fn download_mailbox<S: ImapStream>(
     again.retain(|uid| local.contains_key(uid) && !pending.contains(uid));
     date_by_arrival(core, &fence, mailbox, name, session).await?;
     if pending.is_empty() && again.is_empty() && is_unchanged(&stored_cursor, &cursor, status.exists, local.len()) {
-        return Ok(());
+        return Ok(Visit::Searched);
     }
     // A copy marked `\Deleted` counts as gone: a server that can neither
     // move nor expunge one message keeps it that way, and so do some clients.
@@ -978,14 +995,14 @@ async fn download_mailbox<S: ImapStream>(
         Ok(uids) => uids,
         Err(reason) => {
             tracing::warn!(mailbox = name, reason, "the server refused to list the mailbox; left as it is");
-            return Ok(());
+            return Ok(Visit::Cut);
         }
     };
     let mut complete = true;
 
     for uid in local.keys().filter(|uid| !server.contains(uid) && !pending.contains(uid)) {
         if mailbox_write(core, &fence, name, || core.store().remove_copy(mailbox, *uid))?.is_none() {
-            return Ok(());
+            return Ok(Visit::Cut);
         }
         report.removed_copies += 1;
     }
@@ -1002,7 +1019,7 @@ async fn download_mailbox<S: ImapStream>(
                 if mailbox_write(core, &fence, name, || core.store().set_flags(mailbox, uid, flags, fetch.modseq))?
                     .is_none()
                 {
-                    return Ok(());
+                    return Ok(Visit::Cut);
                 }
                 report.flag_changes += 1;
             }
@@ -1018,6 +1035,8 @@ async fn download_mailbox<S: ImapStream>(
     let sizes = message_sizes(session, &missing).await?;
     // Empty except after the database was made anew.
     let kept = blocking(|| core.store().kept_file_sizes(account))?;
+    // Messages the server lists but did not send when asked.
+    let mut without_body: HashSet<u32> = HashSet::new();
     for batch in batches(&missing, &sizes) {
         let batch = batch.as_slice();
         // On Gmail the same message sits in several label folders. Ask for
@@ -1040,7 +1059,7 @@ async fn download_mailbox<S: ImapStream>(
                     if mailbox_write(core, &fence, name, || core.store().link_copy_as(&location, doc_id, arrival))?
                         .is_none()
                     {
-                        return Ok(());
+                        return Ok(Visit::Cut);
                     }
                     to_download.retain(|u| *u != uid);
                     report.linked += 1;
@@ -1055,7 +1074,7 @@ async fn download_mailbox<S: ImapStream>(
         let fresh: Vec<u32> = to_download.iter().copied().filter(|uid| !again.contains(uid)).collect();
         let place = kept_files::Place { account, mailbox, name, fence: &fence, arrival, gmail };
         let Some(taken) = kept_files::take(core, &place, session, &fresh, &sizes, &kept).await? else {
-            return Ok(());
+            return Ok(Visit::Cut);
         };
         to_download.retain(|uid| !taken.uids.contains(uid));
         report.kept += taken.uids.len();
@@ -1070,6 +1089,7 @@ async fn download_mailbox<S: ImapStream>(
         let answer =
             within("downloading messages", timeout::TRANSFER, commands::uid_fetch(session, &set, items)).await?;
         complete &= answer.complete(name, "messages");
+        without_body.extend(&to_download);
         for fetch in &answer.fetches {
             // A server may mix in FETCH responses nobody asked for (Gmail
             // reports flag changes this way, without UID or body). They are
@@ -1077,6 +1097,7 @@ async fn download_mailbox<S: ImapStream>(
             // without its body stays missing and is asked for again on the
             // next sync.
             let (Some(uid), Some(raw)) = (fetch.uid, fetch.body()) else { continue };
+            without_body.remove(&uid);
             let location = Location { mailbox, uid, flags: flags_of(fetch), modseq: fetch.modseq };
             // Only the file of a message fetched again is new: not the mail.
             let arrival = if again.contains(&uid) { Arrival::Existing } else { arrival };
@@ -1089,11 +1110,11 @@ async fn download_mailbox<S: ImapStream>(
                         if mailbox_write(core, &fence, name, || core.store().set_gmail_id(ingested.doc_id, gmail_id))?
                             .is_none()
                         {
-                            return Ok(());
+                            return Ok(Visit::Cut);
                         }
                     }
                 }
-                Ok(Fenced::Superseded(reason)) => return superseded(reason, name),
+                Ok(Fenced::Superseded(reason)) => return superseded(reason, name).map(|()| Visit::Cut),
                 Err(rimu_core::CoreError::NotAMessage) => {
                     tracing::warn!(mailbox = name, uid, "skipping unparseable message");
                     report.unparseable += 1;
@@ -1121,11 +1142,11 @@ async fn download_mailbox<S: ImapStream>(
 
     if !complete {
         // Mail the server did not hand over is asked for again next time.
-        return Ok(());
+        return Ok(Visit::Cut);
     }
     blocking(|| core.store().downloaded_again(mailbox, &again))?;
-    mailbox_write(core, &fence, name, || core.store().set_sync_cursor(mailbox, cursor))?;
-    Ok(())
+    let written = mailbox_write(core, &fence, name, || core.store().set_sync_cursor(mailbox, cursor))?;
+    Ok(if written.is_some() && without_body.is_empty() { Visit::Searched } else { Visit::Cut })
 }
 
 /// Date the messages of a mailbox that have no usable date of their own by

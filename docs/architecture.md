@@ -172,8 +172,9 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   app quit, is due as before and sent again, then its opposite. The opposite
   of a move or an added label acts on a copy whose UID is not known yet: it
   is queued with UID 0, is not due, and gets the UID from `COPYUID` or from
-  the next sync that finds the copy (`settle_undone_actions`). Only a complete
-  sync can say that there is none: one that finds none gives it up a day after
+  the next sync that finds the copy (`settle_undone_actions`). Only a sync
+  that read the mailbox to the end (`Visit::Searched`; for a move, both
+  mailboxes) can say that there is none: one that finds none gives it up a day after
   the undo, or at once when the server refused the action, since an attempt
   without an answer may have made the copy all the same. A refusal that may pass (`refusals.rs`: a
   response code such as `UNAVAILABLE` or `INUSE`, or words like "try again")
@@ -454,8 +455,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   account's sync pass (`purge_orphans(account)`, which looks at that
   account's messages only, since other accounts sync at the same time), so
   a move seen as "expunge here, appear there" never re-downloads or
-  re-indexes. A message row and its first copy are written in one
-  transaction, so the purge never takes a message being stored.
+  re-indexes. A message with a queued action stays until that is settled,
+  and after a pass that could not read every mailbox to the end so does one
+  that waits for the rules or a mark (`purge_orphans_so_far`). A message row
+  and its first copy are written in one transaction, so the purge never
+  takes a message being stored.
 - A content-addressed file is deleted only when no message, outbox entry or
   draft attachment uses it, checked and deleted under the write lock
   (`remove_blob_if_unused`). The launch conversion of plain `.eml` files
@@ -1583,9 +1587,9 @@ mail the user moves back into the Inbox are never pending.
 On Gmail a new message can be downloaded from All Mail a moment before a
 sync sees its Inbox copy (it arrived while a pass was between the two). A
 new message stored outside the Inbox is therefore "fresh" (`rules_state` 1)
-and becomes pending if its Inbox copy turns up; a full pass settles the
-fresh messages that existed before it looked at the Inbox and were not
-there, so an old message moved into the Inbox later is not taken for new
+and becomes pending if its Inbox copy turns up; a full pass that read the
+Inbox to the end settles the fresh messages that existed before it looked
+and were not there, so an old message moved into the Inbox later is not taken for new
 mail.
 
 Mail sent to oneself is stored before the server shows it: the copy filed

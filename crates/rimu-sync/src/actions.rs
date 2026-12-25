@@ -1,5 +1,7 @@
 //! Replaying the offline action queue to the server.
 
+use std::collections::HashSet;
+
 use async_imap::imap_proto::rfc4315::UidSetMember;
 use async_imap::imap_proto::{Response, ResponseCode, Status};
 use async_imap::Session;
@@ -185,7 +187,7 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
     let mut report = FlushReport::default();
     let actions = blocking(|| {
         core.store().queue_waiting_marks(account, now)?;
-        core.store().settle_undone_actions(account, now, false)?;
+        core.store().settle_undone_actions(account, now, &HashSet::new())?;
         core.store().due_actions(account, now)
     })?;
     if actions.is_empty() {
@@ -195,7 +197,7 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
     let capabilities = commands::refusal(asking)?.unwrap_or_else(|reason| {
         // Without the list, nothing optional is used and labels are not removed.
         tracing::warn!(reason, "the server refused CAPABILITY; sending actions without extensions");
-        std::collections::HashSet::new()
+        HashSet::new()
     });
     let server = Server {
         can_move: capabilities.contains("MOVE"),
@@ -204,7 +206,7 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
     };
     let mut selected: Option<Opened> = None;
     // Messages with a change that waits: later changes to them wait too.
-    let mut waiting = std::collections::HashSet::new();
+    let mut waiting = HashSet::new();
 
     let mut works = std::collections::VecDeque::from(works(actions));
     while let Some(work) = works.pop_front() {

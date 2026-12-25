@@ -301,11 +301,16 @@ impl Store {
     /// Give the opposites of undone moves and added labels the copy they act
     /// on, where it is known by now.
     ///
-    /// Inputs: the account, the current time in Unix seconds, and whether
-    /// every mailbox was just synced. Called before the due actions are read
-    /// and at the end of a sync; see `settle`. Returns how many can be sent
-    /// now that could not before.
-    pub fn settle_undone_actions(&self, account: AccountId, now: i64, synced: bool) -> Result<usize> {
+    /// Inputs: the account, the current time in Unix seconds, and the
+    /// mailboxes the server just listed whole, none when nothing was synced.
+    /// Called before the due actions are read and at the end of a sync; see
+    /// `settle`. Returns how many can be sent now that could not before.
+    pub fn settle_undone_actions(
+        &self,
+        account: AccountId,
+        now: i64,
+        searched: &HashSet<MailboxId>,
+    ) -> Result<usize> {
         const WAITING: &str = "SELECT id FROM action WHERE account_id = ?1 AND state = 'pending' AND uid = 0 ORDER BY id";
         if !self.read(|conn| Ok(conn.prepare_cached(WAITING)?.exists([account.0])?))? {
             return Ok(0);
@@ -315,7 +320,7 @@ impl Store {
                 tx.prepare_cached(WAITING)?.query_map([account.0], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
             let mut ready = 0;
             for id in waiting {
-                ready += usize::from(settle(tx, ActionId(id), now, synced)?);
+                ready += usize::from(settle(tx, ActionId(id), now, searched)?);
             }
             Ok(ready)
         })
@@ -588,7 +593,7 @@ fn complete(tx: &Transaction<'_>, action: &Action, prev_flags: u32, new_uid: Opt
         params![action.id.0, new_uid],
     )?;
     if let (Some(opposite), Some(_)) = (undone, new_uid) {
-        settle(tx, opposite, 0, false)?;
+        settle(tx, opposite, 0, &HashSet::new())?;
     }
     forget_old_done(tx)
 }
@@ -935,16 +940,17 @@ fn waiting_opposite(tx: &Transaction<'_>, action: &Action) -> Result<Option<Acti
 /// Give an opposite that waits for its copy the copy's UID, or give it up.
 ///
 /// Inputs: the transaction, the opposite (UID 0, see [`queue_opposite`]),
-/// the current time in Unix seconds and whether every mailbox was just
-/// synced. It waits as long as the action it reverses is queued. Then, with
+/// the current time in Unix seconds and the mailboxes the server just listed
+/// whole. It waits as long as the action it reverses is queued. Then, with
 /// a server copy where that action put one, it becomes an ordinary action on
 /// that copy, which leaves the list there. It is given up when the user did
-/// the same again since, and when a complete sync found no copy, a day after
+/// the same again since, and when a sync found no copy in a mailbox it could
+/// read to the end (for a move, in either of the two), a day after
 /// the undo or as soon as the server refused the action: that one may still
 /// have been carried out by an attempt without an answer. Until such a sync
 /// it waits, however long the device is offline. Returns whether the
 /// opposite can be sent now.
-fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<bool> {
+fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, searched: &HashSet<MailboxId>) -> Result<bool> {
     let Some(Queued { action, prev_flags, not_before, .. }) = load_action(tx, id)? else { return Ok(false) };
     let back_to = match action.kind {
         ActionKind::Move { dest } => Some(dest),
@@ -960,6 +966,7 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<
     {
         return Ok(false);
     }
+    let synced = searched.contains(&action.mailbox) && back_to.is_none_or(|home| searched.contains(&home));
     // How `revert` leaves the opposite of an action the server refused.
     let refused = match back_to {
         Some(home) => copy_at(tx, home, -id.0)?.is_none(),
@@ -970,7 +977,7 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<
     if refused && !synced {
         return Ok(false);
     }
-    // Without a sync of every mailbox, no copy only means that nobody looked.
+    // Without a look at the mailbox, no copy only means that nobody looked.
     let expired = synced && not_before < now - DONE_RETENTION_SECS;
     let done_again = tx.prepare_cached(&format!("{made_by} AND id > ?3"))?.exists(params![doc, mailbox, id.0])?;
     let back_already = match back_to {

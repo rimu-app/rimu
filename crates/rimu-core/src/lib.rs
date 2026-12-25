@@ -669,6 +669,17 @@ impl Core {
         Ok(ids)
     }
 
+    /// [`Core::purge_deleted`] after a sync pass that could not read every
+    /// mailbox: messages that wait for something stay
+    /// ([`rimu_store::Store::purge_orphans_so_far`]).
+    ///
+    /// Input: the account. Returns the ids removed.
+    pub fn purge_deleted_so_far(&self, account: rimu_store::AccountId) -> Result<Vec<DocId>> {
+        let ids = self.store.purge_orphans_so_far(account)?;
+        self.forget_indexed(&ids)?;
+        Ok(ids)
+    }
+
     /// Remove deleted messages from the keyword and semantic indexes.
     ///
     /// Input: the ids of messages the store no longer has; call it after
