@@ -384,8 +384,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var inviteOrganizer: String = "Anna Petrova"
     /// The calls to `answerInvite`, in order.
     private var inviteAnswerLog: [(messageID: UInt64, answer: RimuUI.InviteAnswer, undoSeconds: UInt32)] = []
-    /// The calls to `restoreInviteAnswer`, in order.
+    /// The calls to `undoInviteAnswer` that worked, in order.
     private var inviteRestoreLog: [(messageID: UInt64, previous: RimuUI.StoredInviteAnswer?)] = []
+    /// The error `undoInviteAnswer` throws, if set.
+    private var inviteUndoError: Error?
     /// The error `forwardDraft` throws, if set.
     private var forwardError: Error?
     /// The error `removeAccount` throws, if set.
@@ -740,7 +742,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
         locked { inviteAnswerLog }
     }
 
-    /// The calls to `restoreInviteAnswer`, in order.
+    /// The calls to `undoInviteAnswer` that worked, in order.
     var inviteRestores: [(messageID: UInt64, previous: RimuUI.StoredInviteAnswer?)] {
         locked { inviteRestoreLog }
     }
@@ -2283,16 +2285,35 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
-    /// See `MailService.restoreInviteAnswer(messageID:previous:)`: records the
-    /// call and puts the card back as answered before, or unanswered.
+    /// Make `undoInviteAnswer` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to succeed again.
+    func failInviteUndo(with error: Error?) {
+        locked { inviteUndoError = error }
+    }
+
+    /// See `MailService.undoInviteAnswer(messageID:outboxID:previous:)`:
+    /// takes the reply out of the Outbox and puts the card back as answered
+    /// before, or unanswered.
     ///
     /// - Parameters:
     ///   - messageID: The message.
+    ///   - outboxID: The reply.
     ///   - previous: The answer to put back.
-    func restoreInviteAnswer(messageID: UInt64, previous: RimuUI.StoredInviteAnswer?) throws {
-        record("restoreInviteAnswer") {
+    /// - Returns: `false`, with nothing changed, once the reply is not queued any more.
+    func undoInviteAnswer(messageID: UInt64, outboxID: Int64, previous: RimuUI.StoredInviteAnswer?) throws -> Bool {
+        try recordThrowing("undoInviteAnswer") {
+            if let inviteUndoError {
+                throw inviteUndoError
+            }
+            guard let index = outboxEntries.firstIndex(where: { $0.entry.id == outboxID && $0.entry.status == .queued }) else {
+                return false
+            }
+            outboxEntries.remove(at: index)
+            cancelledSends.append(outboxID)
             inviteRestoreLog.append((messageID, previous))
             inviteCards[messageID]?.state = previous.map { .answered($0.answer) } ?? .unanswered
+            return true
         }
     }
 

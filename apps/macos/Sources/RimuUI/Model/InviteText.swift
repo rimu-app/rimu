@@ -43,17 +43,17 @@ public enum InviteText {
         }
     }
 
-    /// The bar after an answer was queued.
+    /// The bar after an answer was queued; nothing has been sent yet (Figma 680:98422).
     ///
     /// - Parameters:
     ///   - answer: The answer.
     ///   - organizer: The organizer the reply goes to.
-    /// - Returns: "Accepted, reply sent to Anna Petrova" and so on.
+    /// - Returns: "Accepted, reply to Anna Petrova queued" and so on.
     public static func toast(_ answer: InviteAnswer, organizer: String) -> String {
         switch answer {
-        case .accepted: return "Accepted, reply sent to \(organizer)"
-        case .maybe: return "Answered maybe, reply sent to \(organizer)"
-        case .declined: return "Declined, reply sent to \(organizer)"
+        case .accepted: return "Accepted, reply to \(organizer) queued"
+        case .maybe: return "Answered maybe, reply to \(organizer) queued"
+        case .declined: return "Declined, reply to \(organizer) queued"
         }
     }
 

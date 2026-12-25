@@ -1069,10 +1069,10 @@ named people). Then, by state:
 
 Answering (a button, or a row of the menu "Change" opens) has the core
 queue the reply to the organizer through the Outbox with the undo-send
-delay and store the answer; the bar reads "Accepted, reply sent to
-<organizer>" ("Answered maybe, …", "Declined, …") with Undo while the delay
-runs. Undo (the bar or `z`) cancels the reply, puts back the answer stored
-before and the card's buttons. A reply that cannot be queued changes
+delay and store the answer; the bar reads "Accepted, reply to
+<organizer> queued" ("Answered maybe, …", "Declined, …") with Undo while the
+delay runs. Undo (the bar or `z`) cancels the reply and puts back the answer
+stored before, both or neither, and the card's buttons. A reply that cannot be queued changes
 nothing and shows "Reply failed: …".
 
 "Add to Calendar" writes the invitation to `<title>.ics` in a new

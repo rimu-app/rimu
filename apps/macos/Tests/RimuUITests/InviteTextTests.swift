@@ -158,9 +158,9 @@ final class InviteTextTests: XCTestCase {
     /// Every answer has its button, answered text, first line and bar.
     func testEveryAnswerIsWorded() {
         let expected: [RimuUI.InviteAnswer: (button: String, answered: String, toast: String)] = [
-            .accepted: ("Accept", "You accepted", "Accepted, reply sent to Anna Petrova"),
-            .maybe: ("Maybe", "You answered maybe", "Answered maybe, reply sent to Anna Petrova"),
-            .declined: ("Decline", "You declined", "Declined, reply sent to Anna Petrova"),
+            .accepted: ("Accept", "You accepted", "Accepted, reply to Anna Petrova queued"),
+            .maybe: ("Maybe", "You answered maybe", "Answered maybe, reply to Anna Petrova queued"),
+            .declined: ("Decline", "You declined", "Declined, reply to Anna Petrova queued"),
         ]
         for answer in RimuUI.InviteAnswer.allCases {
             XCTAssertEqual(InviteText.button(answer), expected[answer]?.button)

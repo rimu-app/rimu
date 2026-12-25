@@ -140,6 +140,31 @@ final class InviteTests: XCTestCase {
         XCTAssertNil(model.undo.offer)
     }
 
+    /// An Undo that is too late, or fails, changes nothing: the answer stays
+    /// and its reply keeps its delivery.
+    func testAnUndoThatDoesNotWork() async {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
+        model.general.undoSendSeconds = 10
+        await model.invites.loadCard(for: 1)
+        await model.answerInvite(.accepted, for: row, in: model.reader)
+        let send: DeliveryCoordinator.Timer = .send(outboxID: 951, accountID: 1)
+        XCTAssertTrue(model.delivery.pending.contains(send))
+
+        service.failInviteUndo(with: RimuError.Storage(message: "database is locked"))
+        await model.undoInviteAnswer(outboxID: 951, messageID: 1, previous: nil)
+        XCTAssertEqual(model.notice, "Undo failed: database is locked")
+        XCTAssertTrue(model.delivery.pending.contains(send), "the reply is still queued, so it still goes out")
+        XCTAssertEqual(model.invites.card(for: 1)?.state, .answered(.accepted))
+
+        service.failInviteUndo(with: nil)
+        _ = try? service.cancelSend(outboxId: 951)
+        await model.undoInviteAnswer(outboxID: 951, messageID: 1, previous: nil)
+        XCTAssertEqual(model.notice, "Too late to undo: the message is already on its way.")
+        XCTAssertEqual(model.invites.card(for: 1)?.state, .answered(.accepted))
+        XCTAssertTrue(service.inviteRestores.isEmpty)
+    }
+
     /// With no undo-send delay the bar has no Undo.
     func testWithoutADelayTheBarHasNoUndo() async {
         let service: FakeMailService = makeService()
@@ -150,7 +175,7 @@ final class InviteTests: XCTestCase {
         await model.answerInvite(.declined, for: row, in: model.reader)
 
         XCTAssertEqual(service.inviteAnswers.map(\.undoSeconds), [0])
-        XCTAssertEqual(model.undo.offer?.label, "Declined, reply sent to Anna Petrova")
+        XCTAssertEqual(model.undo.offer?.label, "Declined, reply to Anna Petrova queued")
         XCTAssertEqual(model.undo.offer.map(UndoToastStyle.offersUndo), false)
     }
 

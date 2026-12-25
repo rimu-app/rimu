@@ -8,8 +8,8 @@ import RimuCore
 extension AppModel {
     /// Answer a message's invitation: the core queues the reply to the
     /// organizer through the Outbox with the undo-send delay and stores
-    /// the answer; the bar says "Accepted, reply sent to <organizer>" (and
-    /// so on) with Undo while the delay runs, and the card is read again.
+    /// the answer; the bar says "Accepted, reply to <organizer> queued"
+    /// (and so on) with Undo while the delay runs, and the card is read again.
     /// A failure changes nothing and shows "Reply failed: …".
     ///
     /// - Parameters:
@@ -57,28 +57,30 @@ extension AppModel {
         await outbox.refresh()
     }
 
-    /// Undo an answer: take the reply out of the Outbox, put back the
-    /// answer stored before it and read the card again, so its buttons
-    /// come back. Too late, and the notice says so and the answer stays.
+    /// Undo an answer: the core takes the reply out of the Outbox and puts
+    /// back the answer stored before it, both or neither, and the card is
+    /// read again, so its buttons come back. Too late, and the notice says
+    /// so; then, and after a failure, the answer stays and its reply goes out.
     ///
     /// - Parameters:
     ///   - outboxID: The queued reply.
     ///   - messageID: The message carrying the invitation.
     ///   - previous: The answer stored before (`nil`: none).
     func undoInviteAnswer(outboxID: Int64, messageID: UInt64, previous: StoredInviteAnswer?) async {
-        delivery.cancelSend(outboxID: outboxID)
         let service: MailService = self.service
         do {
-            let cancelled: Bool = try await Background.run { try service.cancelSend(outboxId: outboxID) }
-            await outbox.refresh()
-            guard cancelled else {
-                notice = "Too late to undo: the message is already on its way."
-                return
+            let undone: Bool = try await Background.run {
+                try service.undoInviteAnswer(messageID: messageID, outboxID: outboxID, previous: previous)
             }
-            try await Background.run { try service.restoreInviteAnswer(messageID: messageID, previous: previous) }
+            if undone {
+                delivery.cancelSend(outboxID: outboxID)
+            } else {
+                notice = "Too late to undo: the message is already on its way."
+            }
         } catch {
             notice = "Undo failed: \(ErrorText.describe(error))"
         }
+        await outbox.refresh()
         await invites.loadCard(for: messageID, reload: true)
     }
 
