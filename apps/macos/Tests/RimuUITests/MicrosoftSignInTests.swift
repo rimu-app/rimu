@@ -110,6 +110,29 @@ final class MicrosoftSignInTests: XCTestCase {
         return texts
     }
 
+    /// The welcome screen offers Outlook only in a build with a Microsoft
+    /// client, whether or not it has a Google one, and knows that before a
+    /// provider is chosen or anything is typed; Gmail always needs an app password.
+    func testWelcomeButtonsFollowTheBuild() async throws {
+        for google: Bool in [true, false] {
+            for microsoft: Bool in [true, false] {
+                let rig: Rig = await makeRig { service, _ in
+                    service.scriptGoogle([], available: google)
+                    service.scriptMicrosoft([], available: microsoft)
+                }
+                rig.model.beginOnboarding()
+                let onboarding: OnboardingModel = try XCTUnwrap(rig.model.onboarding)
+                await onboarding.availabilityTask?.value
+                XCTAssertEqual(onboarding.step, .welcome)
+                XCTAssertEqual(onboarding.microsoftAvailable, microsoft)
+                XCTAssertEqual(onboarding.offersOutlook, microsoft)
+                XCTAssertEqual(
+                    onboarding.outlookButtonTitle, microsoft ? "Sign in with Outlook" : "Outlook, not in this build")
+                XCTAssertEqual(GmailSetup.buttonTitle, "Gmail with an app password")
+            }
+        }
+    }
+
     /// "Sign in with Outlook" opens the Microsoft step with the frame's
     /// words; Back returns to the welcome screen.
     func testOutlookButtonOpensTheMicrosoftStep() async throws {

@@ -132,7 +132,7 @@ those ids are stored and thread the mail already there.
 ### Adding an account
 
 The "Add Account" window follows the Figma "Onboarding" frames: a welcome
-screen (Sign in with Gmail, Sign in with Outlook, Other IMAP account…), then
+screen (Gmail with an app password, Sign in with Outlook, Other IMAP account…), then
 one form with the account (name, address, password) beside the servers,
 which are filled in from the address until you edit them (see "Finding the
 servers" below), and the user name, which follows the address, or is the one
@@ -148,7 +148,7 @@ removed as they are set, a pasted password loses whitespace at both ends,
 ports keep digits only, and every value is trimmed when it is used.
 "Sign in again" and "Edit servers…" start with the servers the account has
 (`accountServers`), not with a guess.
-"Sign in with Gmail" is an app-password form (Figma "Onboarding · Gmail app
+"Gmail with an app password" is a form (Figma "Onboarding · Gmail app
 password"): name, Gmail address and app password on the left, and on the
 right, in place of the servers, a guide: three steps, "Open App passwords"
 and "2-Step Verification" (they open Google's pages in the browser), and the
@@ -204,7 +204,10 @@ step uses Outlook's servers (`microsoftServers`: `outlook.office365.com:993`,
 `smtp-mail.outlook.com:587` with STARTTLS), whatever the address's domain, and
 the address as the user name. A sign-in that was cancelled or refused says
 "Microsoft sign-in did not complete: it was cancelled, or Microsoft refused
-it. Try again."; a build without a Microsoft client id says "Sign in with
+it. Try again.". In a build without a Microsoft client id the welcome screen's
+button reads "Outlook, not in this build" and is disabled (`offersOutlook`,
+asked as the window opens); where the sign-in is still reached, from the "Other
+IMAP account…" form or "Sign in again", it says "Sign in with
 Microsoft isn’t available in this build of Rimu." and opens no page.
 
 The "Other IMAP account…" form offers the same sign-in while its IMAP server

@@ -164,6 +164,8 @@ public final class OnboardingModel {
     public internal(set) var keepsSavedPassword: Bool = false
     /// Whether this build can sign in with Google; `nil` until known.
     public private(set) var googleAvailable: Bool?
+    /// Whether this build can sign in with Microsoft; `nil` until known.
+    public private(set) var microsoftAvailable: Bool?
     /// Whether the typed address's domain gets its mail through Google (its
     /// MX records or the servers found say so), although the form is not Gmail's.
     public internal(set) var googleHosted: Bool = false
@@ -226,7 +228,7 @@ public final class OnboardingModel {
         self.proposed = nil
         self.editsServers = false
         self.step = .welcome
-        checkGoogleAvailability()
+        checkSignInAvailability()
     }
 
     /// Start fixing an account's sign-in, with its address fixed: the Google
@@ -282,7 +284,7 @@ public final class OnboardingModel {
             checkFixedHosting()
         }
         updateGuess()
-        checkGoogleAvailability()
+        checkSignInAvailability()
     }
 
     // MARK: Steps
@@ -305,12 +307,16 @@ public final class OnboardingModel {
         updateGuess()
     }
 
-    /// Ask the core off the main thread whether Google sign-in is configured.
-    private func checkGoogleAvailability() {
+    /// Ask the core off the main thread whether Google and Microsoft sign-in
+    /// are configured, so the welcome screen knows before anything is typed.
+    private func checkSignInAvailability() {
         let service: MailService = self.service
         availabilityTask = Task { @MainActor [weak self] in
-            let available: Bool = (try? await Background.run { service.googleSignInAvailable() }) ?? false
-            self?.googleAvailable = available
+            let available: (google: Bool, microsoft: Bool) = await Background.value {
+                (service.googleSignInAvailable(), service.microsoftSignInAvailable())
+            }
+            self?.googleAvailable = available.google
+            self?.microsoftAvailable = available.microsoft
         }
     }
 
@@ -776,11 +782,10 @@ public enum OnboardingError: Equatable, Sendable {
         case .login:
             return "The server refused the address or password. Check them."
         case .googlePassword(looksLikeAppPassword: false):
-            return "Google refused this password. Gmail accepts only an app password here, not your normal Google password. "
-                + "Create one with Open App passwords and paste it."
+            return "Google refused this password. It is not an app password."
         case .googlePassword(looksLikeAppPassword: true):
-            return "Google refused this app password. Check the address and that all 16 letters were copied, "
-                + "or create a new one: app passwords stop working when the Google password changes."
+            return "Google refused this app password. Check the address; "
+                + "app passwords stop working when the Google password changes."
         case .googleRefused:
             return "Google sign-in did not complete: it was cancelled, or Google refused it. Try again."
         case .googleUnavailable:

@@ -5,7 +5,7 @@ import XCTest
 @testable import RimuUI
 
 /// Google sign-in, reached only by signing in again to an account that
-/// signs in with Google ("Sign in with Gmail" is the app-password form):
+/// signs in with Google ("Gmail with an app password" is the app-password form):
 /// order, secrecy of the refresh token, cancelling, error messages and the
 /// Fix… flow. All fakes: no browser, no Google, no Keychain.
 @MainActor
@@ -106,7 +106,7 @@ final class GoogleSignInTests: XCTestCase {
         return texts
     }
 
-    /// "Sign in with Gmail" is the app-password form even when this build can
+    /// "Gmail with an app password" is the app-password form even when this build can
     /// sign in with Google; nothing says Google sign-in is missing.
     func testGmailButtonOpensTheAppPasswordForm() async throws {
         for available: Bool in [true, false] {
