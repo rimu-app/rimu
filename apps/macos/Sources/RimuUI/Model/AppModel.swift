@@ -141,6 +141,8 @@ public final class AppModel {
     public internal(set) var folderDelete: FolderDeleteRequest?
     /// Deleting for good: the open confirmation and what the shown Trash holds (see `AppModel+Deletion`).
     let deletion: DeletionModel = DeletionModel()
+    /// The questions that are counted for and not on screen yet.
+    @ObservationIgnored let questions: QuestionsAhead = QuestionsAhead()
     /// What a quit asks about a draft that is not saved (see `AppModel+Quit`).
     let quitQuestion: QuitQuestionModel = QuitQuestionModel()
     /// Development snapshots only: whether folder menus are enabled, whatever the connection.
@@ -151,10 +153,8 @@ public final class AppModel {
     @ObservationIgnored public let notifier: NewMailNotifier
     /// The system pieces (dock, notifications, activation).
     @ObservationIgnored let environment: AppEnvironment
-    /// Counts the conversations opened in tabs and windows, and the queries
-    /// typed: a Spotlight result whose row is found late does not come in
-    /// front of a later one.
-    @ObservationIgnored var openings: Int = 0
+    /// What the user chose in the main window so far.
+    @ObservationIgnored var choices: UserChoices = UserChoices()
 
     /// The search field's text.
     public internal(set) var searchText: String = ""
@@ -277,9 +277,9 @@ public final class AppModel {
     @ObservationIgnored private let searchDebounce: Duration
     /// The pending debounced search; exposed so tests can await it.
     @ObservationIgnored public private(set) var searchTask: Task<Void, Never>?
-    /// What was chosen last when the query that waits for the debounce was
+    /// `UserChoices.all` when the query that waits for the debounce was
     /// typed; `nil` when none waits.
-    @ObservationIgnored private var typedQuery: OpeningMark?
+    @ObservationIgnored private var typedQuery: Int?
     /// The sidebar row to return to when the search is cleared.
     @ObservationIgnored var selectionBeforeSearch: SidebarSelection?
     /// Wait after a send before the sync that sends it.
@@ -446,7 +446,7 @@ public final class AppModel {
         tabs.onChoice = { [weak self] in
             // Not when a command brought the tab in front itself.
             if CommandTurn.Scope.current == nil {
-                self?.commandOrder.dropWaiting()
+                self?.placeChosen()
             }
         }
         sidebar.onLoaded = { [weak self] smart in self?.refreshBadge(smart: smart) }
@@ -561,6 +561,9 @@ public final class AppModel {
     ///     (the folder it showed went away, or the app starts), which counts as nobody's
     ///     choice.
     public func select(_ selection: SidebarSelection, revealsMailboxTab: Bool = true) async {
+        if revealsMailboxTab {
+            noteChoice(.list)
+        }
         await changing(.list) { await showMailbox(selection, revealsMailboxTab: revealsMailboxTab) }
     }
 
@@ -652,7 +655,8 @@ public final class AppModel {
         }
         refreshSearchHints(textChanged: true, readsCaret: caret == nil)
         searchTask?.cancel()
-        let typed: OpeningMark = markOpening()
+        noteChoice(.list)
+        let typed: Int = choices.all
         typedQuery = typed
         let debounce: Duration = searchDebounce
         searchTask = Task { @MainActor [weak self] in
@@ -665,7 +669,7 @@ public final class AppModel {
                 return
             }
             typedQuery = nil
-            await applySearch(text, revealsMailboxTab: isLatestChoice(typed))
+            await applySearch(text, revealsMailboxTab: typed == choices.all)
         }
     }
 
@@ -705,11 +709,13 @@ public final class AppModel {
     func startClearingSearch() -> Task<Void, Never> {
         cancelTypedQuery()
         searchText = ""
+        noteChoice(.list)
         return startChanging(.list) { await self.clearSearch() }
     }
 
     /// Clear the search immediately and return to the mailbox.
     public func clearSearch() async {
+        noteChoice(.list)
         cancelTypedQuery()
         searchText = ""
         await applySearch("")
@@ -836,8 +842,8 @@ public final class AppModel {
         if target.isInOutbox, await performInOutbox(command, on: target.outgoingID) {
             return
         }
-        if command == .clearSearch, !list.multi.isEmpty {
-            // Esc clears the selection first.
+        if command == .clearSearch, !list.multi.isEmpty, mayComeInFront {
+            // Esc clears the selection first, but not one made after the key.
             await leaveSelection()
             return
         }
@@ -851,7 +857,7 @@ public final class AppModel {
         switch command {
         case .next, .previous, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .openConversation, .findInMessage:
-            guard CommandTurn.Scope.current?.isRunning ?? true else {
+            guard CommandTurn.Scope.current?.goesOn ?? true else {
                 // The user went somewhere else before this began: it is not about that.
                 return
             }
@@ -860,7 +866,11 @@ public final class AppModel {
                     return
                 }
             }
-            if let move = moveCursor(command, in: target.place.tab?.reader ?? reader) {
+            let place: WindowPlace? = CommandTurn.Scope.current?.isLeft == true ? WindowPlace(tab: target.place.tab) : nil
+            let moved: CursorMove? = WindowPlace.$left.withValue(place) {
+                moveCursor(command, in: target.place.tab?.reader ?? reader)
+            }
+            if let move = moved {
                 runningTurn?.arrive()
                 await finish(move)
             }
@@ -1185,6 +1195,7 @@ public final class AppModel {
     /// - Returns: The task that does the rest.
     private func startTurning(to id: UInt64, _ turn: @escaping @MainActor (ReaderModel) -> FocusMove?) -> Task<Void, Never> {
         let shown: ReaderModel = activeReader
+        noteChoice(in: shown)
         if shown.state.messages.contains(where: { $0.id == id && !$0.isExpanded && isDraft($0.message) }) {
             return Task {
                 if await !reopenIfDraft(id), let arrival = turn(shown) {
@@ -1463,7 +1474,8 @@ public final class AppModel {
     /// batch that an error kept from being undone stays there for another try.
     /// The next command can begin when the list and the cursor are where this
     /// puts them, and not at all when what was to come back did not: it would
-    /// act on something else, and hide why.
+    /// act on something else, and hide why. Nor when a text came back in a
+    /// window or in the reply box: the keys belong to that, and not to the mail behind it.
     ///
     /// - Parameter request: What to take back, asked of the core already
     ///   when that has a time limit.
@@ -1473,11 +1485,18 @@ public final class AppModel {
         if waitsForServer(offer) {
             CommandTurn.Scope.current?.arrive()
         }
+        let windowRequests: Int = compose.windowRequests
+        let box: QuickReplyModel? = openQuickReplyBox
         let outcome: UndoOutcome = await outcome(of: request, answer: await request.answer?.value ?? .notAsked)
         undo.undoEnded(offer, failed: outcome == .failed)
         switch outcome {
         case .takenBack:
-            if movesCursorBack(offer) {
+            if compose.windowRequests != windowRequests {
+                compose.expectKeyboard()
+            } else if let opened = openQuickReplyBox, opened !== box {
+                // The keys after it are the text's.
+                break
+            } else if movesCursorBack(offer) {
                 undoArrived()
             } else {
                 CommandTurn.Scope.current?.arrive()
@@ -1489,6 +1508,11 @@ public final class AppModel {
         case .failed:
             break
         }
+    }
+
+    /// The reply box that is open and written in in the conversation in front, if one is.
+    private var openQuickReplyBox: QuickReplyModel? {
+        activeReader.quickReply.flatMap { $0.isOpen && $0.compose.isEditing ? $0 : nil }
     }
 
     /// Whether Undo of an action is a call to the mail server that changes
@@ -1525,8 +1549,8 @@ public final class AppModel {
             return await undoBatch(batchID, accountIDs: accountIDs)
         case .deletedForGood(_, let messageID, let accountIDs):
             return await showBatchUndone(answer, accountIDs: accountIDs, reselecting: messageID, since: request.choice)
-        case .send(_, let draftID):
-            return .of(await showSendUndone(draftID: draftID, answer: answer))
+        case .send:
+            return .of(await showSendUndone(answer: answer))
         case .remoteSender(let address):
             return .of(await restoreRemoteSender(address))
         case .senderBlock(let address, let wasBlocked, _):
@@ -1576,12 +1600,12 @@ public final class AppModel {
     /// - Parameters:
     ///   - actions: The core's actions.
     ///   - messageID: The row it changed.
-    ///   - choice: What was chosen last when Undo was asked for: the row is
+    ///   - choice: `UserChoices.inList` when Undo was asked for: the row is
     ///     opened again (it came back to the list) unless something else was
     ///     chosen since; `nil` leaves the cursor alone.
     /// - Returns: What became of it: `.failed` when an error changed
     ///   nothing, `.refused` when some or all of it came too late.
-    private func undoAction(_ actions: UndoOffer.Actions, messageID: UInt64, since choice: LastChoice?) async -> UndoOutcome {
+    private func undoAction(_ actions: UndoOffer.Actions, messageID: UInt64, since choice: Int?) async -> UndoOutcome {
         let service: MailService = self.service
         do {
             let undone: Bool = try await Background.run {
@@ -1599,7 +1623,7 @@ public final class AppModel {
             // Of a conversation the rest may have come back.
             await refreshAfterChange()
             var opening: CursorMove = .nothing
-            if let choice, choice == lastChoice, list.rows.contains(where: { $0.id == messageID }) {
+            if let choice, choice == choices.inList, list.rows.contains(where: { $0.id == messageID }) {
                 opening = beginShow(messageID, markRead: false, isChoice: false)
             } else if list.selectedID == messageID, let row = list.selectedRow {
                 reader.refresh(row)

@@ -63,7 +63,7 @@ extension AppModel {
     /// - Parameter command: The command.
     /// - Returns: `false` for every other command, and at the end of the list.
     func stepNeedsMoreRows(_ command: MailCommand) -> Bool {
-        guard command == .next || command == .extendSelectionDown, tabs.active == nil, messageWindows.focused == nil,
+        guard command == .next || command == .extendSelectionDown, frontTab == nil, messageWindows.focused == nil,
             list.source != .outbox, !list.reachedEnd, let selection = list.selection
         else {
             return false
@@ -77,7 +77,7 @@ extension AppModel {
     ///   read, or the user went somewhere else meanwhile.
     func readRowsForStep() async -> Bool {
         let turn: CommandTurn? = CommandTurn.Scope.current
-        return await list.readOn() && turn?.isRunning ?? true
+        return await list.readOn() && turn?.goesOn ?? true
     }
 
     /// Move the cursor in the list, the focus in a conversation, the end of
@@ -88,6 +88,17 @@ extension AppModel {
     ///   - shown: The reader whose messages `n` and `p` go through.
     /// - Returns: What is left to do (`finish`); `nil` when the command moves nothing.
     func moveCursor(_ command: MailCommand, in shown: ReaderModel) -> CursorMove? {
+        switch command {
+        case .nextInThread, .previousInThread, .firstInThread, .lastInThread:
+            noteChoice(in: shown)
+        case .next, .previous, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .openConversation, .findInMessage,
+            .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .markUnread, .markRead, .toggleRead, .focusSearch,
+            .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward, .openCommandPalette, .addAccount,
+            .openInNewTab, .openInNewWindow, .closeTab, .goToInbox, .showActivity, .selectAll, .print,
+            .printConversation, .saveSearch, .filterUnread, .filterStarred, .filterAttachments, .saveMessage,
+            .saveAllAttachments, .showHeaders, .showRawMessage, .findNextMatch, .findPreviousMatch:
+            break
+        }
         switch command {
         case .next:
             return step(by: 1)
@@ -151,6 +162,9 @@ extension AppModel {
     ///   - isChoice: Whether somebody chose the row.
     /// - Returns: What is left to do.
     func beginShow(_ id: UInt64?, markRead: Bool, child: UInt64? = nil, isChoice: Bool = true) -> CursorMove {
+        if isChoice {
+            noteChoice(.list)
+        }
         if let id, let child {
             list.selectChild(row: id, message: child)
         } else {
@@ -189,9 +203,10 @@ extension AppModel {
     /// - Parameter delta: Steps; positive moves down.
     /// - Returns: What is left to do.
     private func step(by delta: Int) -> CursorMove {
-        guard tabs.active == nil else {
+        guard frontTab == nil else {
             return .nothing
         }
+        noteChoice(.list)
         clearSelection()
         guard let target = list.neighbour(by: delta), target != list.selection else {
             return .nothing

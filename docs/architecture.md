@@ -3953,20 +3953,26 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   the conversation than are shown. An opening that waits for a read leaves
   alone what was opened or chosen after it (`ReaderModel.choices`), and a
   Spotlight result whose message is still looked up does not come in front of
-  a later opening, tab or message (`OpeningMark`). An opening that ends after
-  a later one was asked for does not count as chosen after it, and neither
-  does what comes in front when a conversation goes: its folder was deleted,
+  a later opening, tab or message (`UserChoices`). An opening counts when it
+  is asked for, not when it ends, and what comes in front when a conversation
+  goes does not count: its folder was deleted,
   or it was archived, moved or snoozed. The mailbox the app starts with does
   not count either, and a result that started the app stays in front of it.
   A command acts on what was open or selected when it was given, also when
   another tab comes forward before its task begins (`CommandTarget`, taken in
   `AppModel.start`), and so do those that print, save or show the source of
-  what is open (`OpenTarget`). What was chosen last is noted with the key or
-  click too, not once its task begins or a wait is over: Undo puts the cursor
-  back only while nothing was opened or selected since (`LastChoice`), and a
-  command that shows the mailbox tab or a new one does not come in front of a
-  tab chosen after it, nor in front of the mailbox tab when Go to Inbox, a
-  mailbox or a filter was chosen after it. A key or a click that moves the cursor, the focus in a
+  what is open (`OpenTarget`). What the user chose in the main window is
+  counted in one place (`UserChoices`): a row, a step of the cursor, a change
+  of the selection, a mailbox, a filter, a search, a tab, a message of a
+  conversation. It counts with the key or click, or when a key that waited in line
+  begins, and never for what a command does by itself. Whatever moves the
+  cursor, the reading pane or the tab in front after a wait compares: Undo puts the
+  cursor back only while nothing was chosen in the list since, and a
+  command that shows the mailbox tab or a new one does not come in front of
+  a tab, a row or a mailbox chosen after it. Two counts are left beside it: a
+  conversation's own (`ReaderModel.choices`), as what is chosen elsewhere takes nothing from
+  one that was opened, and a tab's (`MailTab.choices`), as only choosing that
+  tab again keeps a command from closing it. A key or a click that moves the cursor, the focus in a
   conversation or the selection therefore does so at once, and its task only
   loads what is shown (`CursorMove`): `j` and `e` in quick succession archive
   the row `j` went to. What a command changes only once the core or the list
@@ -3983,21 +3989,36 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   that wait are dropped. The palette, the Move picker, the Snooze menu and the
   field for a saved search's name open within the key press, so the next key is
   theirs; the label picker, which reads the labels first, stays closed when
-  something else was opened meanwhile. A command that does nothing where it is
+  something else was opened meanwhile. What counts or reads before it asks
+  (Empty Trash, Delete for Good, the deletion of a folder, the label picker)
+  has the window's keys from the click on (`QuestionsAhead`): a shortcut acts
+  on nothing until the question is there, or it is known that none comes.
+  A command that does nothing where it is
   given holds nothing back. Compose, the search field, the palette and Sync wait
   for nothing; Go to Inbox only follows what already waits, and Undo what
   is being moved or marked, which it is to take back. The next command waits
   until the list and the cursor are where Undo puts them, also when Undo was
   given in a message window, and is dropped when Undo, of whatever kind, fails
-  or comes too late, also for a part (`UndoOutcome`): it would act on something
-  else, and take the reason off the screen. Only Undo of a folder's renaming
+  or comes too late, also for a part (`UndoOutcome`), or when what came back
+  cannot be opened or shown again: it would act on something
+  else, and take the reason off the screen. A text that Undo opens in a compose
+  window or the reply box has the next key too: what waits is dropped, and
+  shortcuts act on nothing until that window has the keyboard
+  (`ComposeCenter.expectKeyboard`) or something is clicked. Only Undo of a folder's renaming
   or deletion, and of the making of one that is not on screen, holds nothing
   back: the server takes its time for it.
   What can be taken back for a limited time only (a send, also a scheduled or
   an unsubscribe one, an answer to an invitation, a deletion for good) is
   asked of the core at the click or key, before any of that is waited for
   (`UndoRequest`); only what it changes on screen comes in its turn, also when
-  that turn is dropped. Which action `z` is about is told from the order in
+  that turn is dropped. A send belongs to its number in the Outbox, not to the
+  editor it was written in: an editor sent again after an Undo is the newer
+  send's. What clears up after a send (`ComposeCenter.forget(sentAs:)`) lets go
+  of an editor only while that send is its newest, and never while its Undo is
+  asked; that Undo opens the editor unless it was sent again or thrown away
+  since, so the newest text is there once, in the Outbox or in an editor. When
+  no editor has the text any more the core makes the message a saved draft.
+  Which action `z` is about is told from the order in
   which the actions and the commands under way came.
   An action goes into the history by when its command was given, not by when
   the core was done with it, and `z` after a click is still about an action
@@ -4008,7 +4029,7 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   A conversation opened marks what it expands read by itself; a mark given
   after that wins, however late the other is stored (`AppModel.noteMarks`).
   What is about the messages of the open conversation (`n`, `p`, Find, Print,
-  Save, the source) waits while they are read, and a click drops it.
+  Save, the source) waits while they are read, and a click on a row drops it.
   So does whatever else can be undone but leaves the cursor alone (a row menu's
   item on another row, a blocked sender, an answer to an invitation, an
   unsubscribe mail): `z` right after it is about it.
@@ -4019,7 +4040,12 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   one of these into a task of its own, which begins later than the next key.
   A click on a row or a tab and a mailbox chosen in
   the sidebar are never held back: they drop what waits, and the commands
-  after them are about what was clicked. One chosen in an open row menu acts on the menu's row in
+  after them are about what was clicked. A tab chosen, the mailbox tab too, leaves what is
+  under way where it was given (`CommandOrder.chose`, `WindowPlace`): a Print that waits for its
+  conversation or a step to a row still to be read goes on there, commands in the
+  tab wait only when it changes mail the tab shows, and none of them is
+  dropped when it fails. Back at its own place it is waited for again.
+  One chosen in an open row menu acts on the menu's row in
   the mailbox tab, whichever tab is in front by then. An entry of the command
   palette takes it, and the text a template goes into, when it is chosen
   (`startPaletteEntry`). The list of templates does not come up when another

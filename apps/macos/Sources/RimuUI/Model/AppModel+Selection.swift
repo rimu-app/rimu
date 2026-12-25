@@ -9,7 +9,7 @@ extension AppModel {
     /// Whether the shown list takes multiple selection: the mailbox tab, and
     /// not the Outbox or a Drafts list (no design there).
     public var selectionAllowed: Bool {
-        guard tabs.active == nil else {
+        guard frontTab == nil else {
             return false
         }
         switch list.source {
@@ -45,6 +45,7 @@ extension AppModel {
         guard selectionAllowed else {
             return .nothing
         }
+        noteChoice(.list)
         list.multi.toggle(rowID, cursor: list.selectedID)
         return selectionChanged()
     }
@@ -64,6 +65,7 @@ extension AppModel {
         guard selectionAllowed else {
             return .nothing
         }
+        noteChoice(.list)
         list.multi.selectRange(from: list.selectedID, to: rowID, rows: rowIDs)
         return selectionChanged()
     }
@@ -76,6 +78,7 @@ extension AppModel {
         guard selectionAllowed else {
             return .nothing
         }
+        noteChoice(.list)
         let cursor: UInt64? = list.multi.extend(cursor: list.selectedID, by: delta, rows: rowIDs)
         list.select(cursor)
         return selectionChanged()
@@ -89,7 +92,7 @@ extension AppModel {
             return
         }
         let turn: CommandTurn? = CommandTurn.Scope.current
-        if await list.selectAll(while: { turn?.isRunning ?? true }) {
+        if await list.selectAll(while: { turn?.goesOn ?? true }) {
             let move: CursorMove = selectionChanged()
             turn?.arrive()
             await finish(move)
@@ -116,6 +119,7 @@ extension AppModel {
     /// - Returns: What is left to do: load the cursor's row when what the
     ///   reading pane showed left the list.
     func endSelection() -> CursorMove {
+        noteChoice(.list)
         clearSelection()
         let shown: MessageRow? = reader.state.row
         guard list.selectedID != shown?.id else {
@@ -532,6 +536,8 @@ extension AppModel {
         let threadIDs: [Int64] = rows.map(\.threadId)
         let place: CommandPlace = given ?? commandPlace(for: rows)
         let checked: Set<Int64>
+        let question: UUID = questions.begin(in: nil)
+        defer { questions.end(question) }
         do {
             checked = try await Background.run { () throws -> Set<Int64> in
                 var common: Set<Int64>?
@@ -545,7 +551,7 @@ extension AppModel {
             notice = "\(MailCommand.label.title) failed: \(ErrorText.describe(error))"
             return
         }
-        guard !suspendsWindowShortcuts else {
+        guard !isCovered else {
             // Something else was opened meanwhile.
             return
         }

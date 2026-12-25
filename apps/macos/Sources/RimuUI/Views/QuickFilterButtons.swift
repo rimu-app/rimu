@@ -14,7 +14,7 @@ struct QuickFilterButtons: View {
             ForEach(QuickFilter.allCases, id: \.self) { filter in
                 let isOn: Bool = model.list.filters.contains(filter)
                 IconButton(icon: filter.icon, title: filter.title, isActive: isOn) {
-                    model.startChanging(.list) { await model.toggleQuickFilter(filter) }
+                    model.startTogglingFilter(filter)
                 }
                 .accessibilityAddTraits(isOn ? .isSelected : [])
             }

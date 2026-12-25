@@ -188,4 +188,84 @@ final class ChosenLastTests: XCTestCase {
             XCTAssertNil(model.commandOrder.running, name)
         }
     }
+
+    /// A conversation is on its way to a tab, new or there already, when a
+    /// row is clicked: the tab stays behind the list, and Delete is about the row.
+    func testARowClickedWhileATabOpensIsWhatDeleteIsAbout() async throws {
+        let open: [(String, @MainActor (AppModel) -> Task<Void, Never>)] = [
+            ("click", { $0.startClick(8, .openInTab) }),
+            (
+                "menu",
+                {
+                    $0.openRowMenu(.conversation(8), at: .zero)
+                    return $0.startRowMenu($0.rowMenuPress(.openInNewTab))
+                }
+            ),
+        ]
+        for (name, command) in open {
+            for isThere in [false, true] {
+                for click in [RowClick.Action.activate, .toggleSelection] {
+                    let label: String = "\(name), there: \(isThere), \(click)"
+                    let (service, model) = await CommandOrderFixtures.makeApp()
+                    if isThere {
+                        await model.openInNewTab(8)
+                        model.tabs.selectMailbox()
+                    }
+                    let tasks: [Task<Void, Never>] = [command(model), model.startClick(9, click), model.start(.trash)]
+                    for task in tasks {
+                        await task.value
+                    }
+                    XCTAssertEqual(service.ids(in: 10), click == .activate ? [7, 8] : [8], label)
+                    XCTAssertNil(model.tabs.active, label)
+                    XCTAssertEqual(model.tabs.tabs.map(\.reader.state.row?.id), [8], label)
+                }
+            }
+        }
+    }
+
+    /// The end of a selection moves while Undo runs, with the same rows
+    /// selected: the cursor and the conversation behind the selection stay.
+    func testACursorMovedInTheSelectionWhileUndoRunsStays() async throws {
+        let (service, model) = await CommandOrderFixtures.makeApp()
+        await model.start(.archive).value
+        await model.startClick(9, .selectRange).value
+        let hold: HeldCall = HeldCall()
+        service.undoAllHook = { hold.wait() }
+        let undoing: Task<Void, Never> = model.startUndoFromBar()
+        try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+        let tasks: [Task<Void, Never>] = [
+            undoing, model.startClick(9, .selectRange), model.start(.extendSelectionDown),
+        ]
+        hold.release()
+        for task in tasks {
+            await task.value
+        }
+        XCTAssertEqual(service.ids(in: 10), [7, 8, 9])
+        XCTAssertEqual(model.list.multi.ids, [8, 9])
+        XCTAssertEqual(model.list.selectedID, 9)
+        XCTAssertEqual(model.reader.state.row?.id, 8)
+        await model.start(.clearSearch).value
+        XCTAssertEqual(model.list.selectedID, 8)
+        await model.start(.trash).value
+        XCTAssertEqual(service.ids(in: 10), [7, 9])
+    }
+
+    /// A tab chosen while Undo runs is no choice in the list behind it: the
+    /// cursor is on what came back, and the tab stays in front.
+    func testATabChosenWhileUndoRunsStaysAndTheListFollows() async throws {
+        let (service, model) = await CommandOrderFixtures.makeApp()
+        await model.openInNewTab(9)
+        model.tabs.selectMailbox()
+        await model.start(.archive).value
+        let hold: HeldCall = HeldCall()
+        service.undoAllHook = { hold.wait() }
+        let undoing: Task<Void, Never> = model.startUndoFromBar()
+        try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+        model.tabs.activate(try XCTUnwrap(model.tabs.tabs.first))
+        hold.release()
+        await undoing.value
+        XCTAssertEqual(model.tabs.active?.reader.state.row?.id, 9)
+        XCTAssertEqual(model.list.selectedID, 7)
+        XCTAssertEqual(service.ids(in: 10), [7, 8, 9])
+    }
 }

@@ -42,6 +42,10 @@ extension AppModel {
     /// - Returns: The command's task.
     @discardableResult
     public func start(_ command: MailCommand, in reader: ReaderModel? = nil) -> Task<Void, Never> {
+        guard Self.runsInComposeWindow(command) || !isAboutToBeCovered(messageWindows.focused?.id) else {
+            // It is meant for what is about to come in front.
+            return Task {}
+        }
         if command == .undo, messageFileUnavailableReason(.undo) == nil {
             return startUndo()
         }
@@ -75,7 +79,9 @@ extension AppModel {
             return Task {}
         }
         noteAtPress(command, on: target)
-        guard let change = change(by: command, on: target), let turn = takeTurn(change, in: order, as: given) else {
+        guard let change = change(by: command, on: target), let turn = takeTurn(
+            change, in: order, as: given, messages: Set(target.rows.map(\.id)))
+        else {
             return beginning(as: given) { await self.perform(command, from: origin, on: target) }
         }
         turn.historyEffect = Self.historyEffect(of: command)
@@ -125,15 +131,24 @@ extension AppModel {
         switch command {
         case .markUnread, .markRead, .toggleRead:
             noteMarks(target.rows)
-        case .goToInbox, .filterUnread, .filterStarred, .filterAttachments:
-            // They bring the mailbox tab in front.
+        case .goToInbox, .filterUnread, .filterStarred, .filterAttachments, .selectAll,
+            .next, .extendSelectionDown:
+            // A step counts here when its row is still to be read, else with the move.
             if change(by: command, on: target) != nil {
-                tabs.noteChoice()
+                noteChoice(.list)
             }
-        case .next, .previous, .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .focusSearch, .clearSearch,
+        case .clearSearch:
+            if list.isSearch || !searchText.isEmpty {
+                noteChoice(.list)
+            }
+        case .openInNewTab, .openInNewWindow, .closeTab:
+            if change(by: command, on: target) != nil {
+                noteChoice(.front)
+            }
+        case .previous, .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .focusSearch,
             .undo, .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread,
-            .firstInThread, .openCommandPalette, .addAccount, .openInNewTab, .openInNewWindow, .closeTab,
-            .openConversation, .showActivity, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll,
+            .firstInThread, .openCommandPalette, .addAccount,
+            .openConversation, .showActivity, .toggleSelection, .extendSelectionUp,
             .print, .printConversation, .saveSearch, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
             .findInMessage, .findNextMatch, .findPreviousMatch:
             break
@@ -241,27 +256,31 @@ extension AppModel {
     /// A draft that Undo of Cancel is queuing is not opened.
     ///
     /// - Parameter id: The draft id.
-    public func openSavedDraft(_ id: Int64) async {
+    /// - Returns: `false` when it could not be read, and a notice says why;
+    ///   `true` when it is open, or belongs to an Undo, a send or a discard
+    ///   under way.
+    @discardableResult
+    public func openSavedDraft(_ id: Int64) async -> Bool {
         let reading: UUID = workUnderWay.begin(drafts.first { $0.id == id }?.accountId)
         defer { workUnderWay.end(reading) }
         // An editor whose first save made this draft may not have its
         // id yet: it is that draft's editor, or the send that owns it.
         await compose.firstSavesFinished()
         guard !compose.isQueueing(id) else {
-            return
+            return true
         }
         if let editor = editor(ofDraft: id) {
             showInWindow(editor)
-            return
+            return true
         }
         // A quick reply that is closing writes its last text first.
         await compose.closingFinished(ofDraft: id)
         guard !compose.isQueueing(id) else {
-            return
+            return true
         }
         if let editor = editor(ofDraft: id) {
             showInWindow(editor)
-            return
+            return true
         }
         let service: MailService = self.service
         do {
@@ -282,18 +301,20 @@ extension AppModel {
             }
             // While it was read: Undo began to queue it, or it was opened elsewhere.
             guard let info = read, !compose.isQueueing(id) else {
-                return
+                return compose.isQueueing(id)
             }
             if let editor = editor(ofDraft: id) {
                 showInWindow(editor)
-                return
+                return true
             }
             let model: ComposeModel = makeComposeModel(ComposeDraft(info: info), focus: .body, savedDraftID: id)
             model.isCancelledMessage = cancelled
             compose.open(model)
+            return true
         } catch {
             notice = "Could not open the draft: \(ErrorText.describe(error))"
             await refreshDrafts()
+            return false
         }
     }
 
@@ -446,15 +467,12 @@ extension AppModel {
             UndoOffer(
                 kind: .scheduledSend(outboxID: outboxID),
                 label: "Scheduled for \(LaterTimes.label(scheduled, now: environment.now()))"))
-        let draftID: UUID = model.id
         queuedRefreshTask = Task { @MainActor [weak self] in
             await self?.showQueuedMessage()
             guard let self else {
                 return
             }
-            if let sent = self.compose.model(for: draftID), sent.phase != .editing {
-                self.compose.remove(draftID)
-            }
+            self.compose.forget(sentAs: outboxID)
             await self.outbox.refresh()
             await self.armDueTimer()
         }
@@ -479,7 +497,7 @@ extension AppModel {
         if undoSeconds > 0 {
             undo.present(
                 UndoOffer(
-                    kind: .send(outboxID: outboxID, draftID: model.id), label: "Sending…", accountID: model.draft.accountID),
+                    kind: .send(outboxID: outboxID), label: "Sending…", accountID: model.draft.accountID),
                 lifetime: .seconds(undoSeconds))
         }
         delivery.schedule(
@@ -489,7 +507,6 @@ extension AppModel {
             await self?.showQueuedMessage()
         }
         let delay: Duration = sendFollowUpDelay(undoSeconds: undoSeconds)
-        let draftID: UUID = model.id
         sendFollowUpTask = Task { @MainActor [weak self] in
             do {
                 try await Task.sleep(for: delay)
@@ -499,9 +516,7 @@ extension AppModel {
             guard let self else {
                 return
             }
-            if let sent = self.compose.model(for: draftID), sent.phase != .editing {
-                self.compose.remove(draftID)
-            }
+            self.compose.forget(sentAs: outboxID)
             await self.outbox.refresh()
         }
     }
@@ -509,27 +524,40 @@ extension AppModel {
     /// Show that a send was taken back, or that it was too late
     /// (`askToTakeBack` did it): its row leaves the conversation and the list
     /// row goes back to where it was, and its draft opens where it was written.
+    /// It is left alone when it was sent again or thrown away meanwhile.
     ///
-    /// - Parameters:
-    ///   - draftID: The compose window id.
-    ///   - answer: What the core said.
+    /// - Parameter answer: What the core said.
     /// - Returns: Whether it was taken back; a notice says why not.
-    func showSendUndone(draftID: UUID, answer: TimedUndoAnswer) async -> Bool {
+    func showSendUndone(answer: TimedUndoAnswer) async -> Bool {
+        let editor: ComposeModel
+        switch answer {
+        case .reopened(let reopened):
+            editor = reopened
+        case .draft:
+            return await showScheduledSendUndone(answer: answer)
+        case .cancelled, .batch, .failed, .notAsked:
+            await outbox.refresh()
+            await refreshLive()
+            return tellWhetherCancelled(answer)
+        }
         await outbox.refresh()
         await refreshLive()
-        guard tellWhetherCancelled(answer) else {
-            return false
+        switch editor.phase {
+        case .sending, .sent:
+            // The text belongs to the newer send.
+            return true
+        case .editing:
+            break
         }
-        guard compose.model(for: draftID) != nil else {
-            notice = "The send was cancelled, but its draft is gone."
-            return false
+        guard !editor.isDiscarded else {
+            return true
         }
-        if let quick = quickReply(composeID: draftID) {
+        if let quick = quickReply(composeID: editor.id) {
             // A quick reply comes back in its box, not in a window.
-            compose.remove(draftID)
+            compose.remove(editor.id)
             quick.open()
         } else {
-            compose.requestWindow(draftID)
+            compose.open(editor)
         }
         return true
     }
@@ -581,7 +609,7 @@ extension AppModel {
     ///
     /// - Returns: What is left to do.
     func beginOpeningSelected() -> CursorMove {
-        guard tabs.active == nil, let item = list.selection ?? list.rows.first.map({ .conversation($0.id) }) else {
+        guard frontTab == nil, let item = list.selection ?? list.rows.first.map({ .conversation($0.id) }) else {
             return .nothing
         }
         let move: CursorMove = beginActivating(item)

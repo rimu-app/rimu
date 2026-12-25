@@ -23,6 +23,7 @@ extension AppModel {
         guard list.isExpanded(rowID) else {
             return Task { await list.expand(rowID) }
         }
+        noteChoice(.list)
         list.collapse(rowID)
         return Task {}
     }

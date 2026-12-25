@@ -13,7 +13,7 @@ extension AppModel {
     /// the message window with the keyboard, else the shown mail tab; `nil`
     /// when the mailbox tab's list and reading pane are in charge.
     var detached: MailTab? {
-        messageWindows.focused ?? tabs.active
+        WindowPlace.left == nil ? messageWindows.focused ?? tabs.active : frontTab
     }
 
     /// Every conversation open in its own reader: the mail tabs, then the message windows.
@@ -22,7 +22,7 @@ extension AppModel {
     }
 
     /// Close a conversation's tab or window (it was archived, trashed, or its account removed).
-    /// What comes in front then was not chosen (`TabsModel.choices`).
+    /// What comes in front then was not chosen (`UserChoices`).
     ///
     /// - Parameter tab: The conversation.
     func closeDetached(_ tab: MailTab) {
@@ -41,13 +41,21 @@ extension AppModel {
     ///
     /// - Parameter rowID: The list row.
     public func openInWindow(_ rowID: UInt64) async {
-        guard let row = list.rows.first(where: { $0.id == rowID }) else {
-            return
+        if let opened = rowToOpen(rowID) {
+            await openInWindow(opened)
         }
-        openings += 1
+    }
+
+    /// Carry out `openInWindow` for a row taken with the click, which can
+    /// have left the list by now.
+    ///
+    /// - Parameter opened: The row.
+    func openInWindow(_ opened: OpenedRow) async {
+        let row: MessageRow = opened.row
+        noteChoice(.front)
         if let existing = messageWindows.window(forThread: row.threadId) {
             messageWindows.requestWindow(existing.id)
-            await openAgain(existing, from: row, expanding: list.showsConversations ? nil : row.id, highlight: searchHighlight(for: row))
+            await openAgain(existing, from: row, expanding: opened.hit, highlight: highlight(of: opened))
             runningTurn?.arrive()
             return
         }
@@ -58,8 +66,8 @@ extension AppModel {
             alwaysTranslated: { [translation] in translation.settings.alwaysLanguages },
             simplifies: { [simplified] in simplified.isSimplified($0) })
         messageWindows.open(window)
-        let hit: UInt64? = list.showsConversations ? nil : row.id
-        await markExpandedRead(await window.load(row, expanding: hit, highlight: searchHighlight(for: row)), in: window.reader)
+        await markExpandedRead(
+            await window.load(row, expanding: opened.hit, highlight: highlight(of: opened)), in: window.reader)
         // A mark given right after comes after the one it got by being opened.
         runningTurn?.arrive()
     }

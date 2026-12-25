@@ -25,7 +25,7 @@ final class UndoHistoryTests: XCTestCase {
     ///
     /// - Returns: The offer.
     private func send() -> UndoOffer {
-        UndoOffer(kind: .send(outboxID: 7, draftID: UUID()), label: "Sending…", accountID: 1)
+        UndoOffer(kind: .send(outboxID: 7), label: "Sending…", accountID: 1)
     }
 
     /// Take the newest action that can be undone, as Undo does.

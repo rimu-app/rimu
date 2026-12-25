@@ -6,6 +6,8 @@ import XCTest
 
 /// Two commands given at once come to the same as one after the other, for
 /// every two of them. Where they do not, on purpose, the reason is here (`Exception`).
+/// The mail that goes is also compared with what was seen and chosen at
+/// each press (`IntendedMail`): the app can be wrong at both speeds.
 @MainActor
 class CommandPairTestCase: XCTestCase {
     /// How the first command goes, and what comes between the two.
@@ -112,7 +114,7 @@ class CommandPairTestCase: XCTestCase {
     ///   - place: The place.
     ///   - desk: What records the printing and saving.
     /// - Returns: The fake and the app.
-    private func makeApp(at place: Place, desk: RecordingDesk) async throws -> (FakeMailService, AppModel) {
+    func makeApp(at place: Place, desk: RecordingDesk) async throws -> (FakeMailService, AppModel) {
         let (service, model) = await CommandOrderFixtures.makeApp(desk: desk)
         service.addMailbox(id: 13, accountID: 1, name: "Spam", kind: .junk)
         service.addMessages([1, 2, 3, 4], to: 10, read: true)
@@ -139,7 +141,41 @@ class CommandPairTestCase: XCTestCase {
         return (service, model)
     }
 
+    /// What somebody means who looks at the app now.
+    ///
+    /// - Parameter model: The app.
+    /// - Returns: The start of what they do.
+    func intention(in model: AppModel) -> IntendedMail {
+        IntendedMail(
+            rows: model.list.rows.map(\.id), cursor: model.list.selectedID,
+            // All are read, 9 has a star, and none has an attachment.
+            lists: [.goToInbox: [7, 8, 9, 4], .filterStarred: [9]],
+            conversations: model.list.isSearch ? [:] : [7: [1, 2, 7]],
+            tabs: model.tabs.tabs.compactMap(\.reader.state.row?.id), front: model.tabs.active?.reader.state.row?.id)
+    }
+
+    /// Check the mail that is gone from the Inbox.
+    ///
+    /// - Parameters:
+    ///   - before: What was there.
+    ///   - service: The fake.
+    ///   - intended: What was meant.
+    ///   - name: What was done.
+    ///   - isRefused: Whether the core moved nothing.
+    func check(
+        _ before: [UInt64], _ service: FakeMailService, _ intended: IntendedMail, _ name: String, isRefused: Bool = false
+    ) {
+        let gone: Set<UInt64> = Set(before).subtracting(service.ids(in: 10))
+        let extra: [UInt64] = gone.subtracting(intended.gone).subtracting(intended.perhapsGone).sorted()
+        XCTAssertEqual(extra, [], "gone, but not meant: \(name)")
+        if !isRefused {
+            XCTAssertEqual(intended.gone.subtracting(gone).sorted(), [], "meant to go, but left: \(name)")
+        }
+    }
+
     /// Click somewhere else: a row, or the mailbox tab while a mail tab is in front of it.
+    /// A row is clicked where it can be seen: a tab that the first command
+    /// brought in front of the list by now is left before that.
     ///
     /// - Parameters:
     ///   - model: The app.
@@ -148,6 +184,9 @@ class CommandPairTestCase: XCTestCase {
     private func click(in model: AppModel, at place: Place) -> Task<Void, Never> {
         switch place {
         case .inbox, .search:
+            if model.tabs.active != nil {
+                model.tabs.selectMailbox()
+            }
             return model.startClick(4, .activate)
         case .tab:
             model.tabs.selectMailbox()
@@ -210,6 +249,14 @@ class CommandPairTestCase: XCTestCase {
     ) async throws -> Result? {
         let desk: RecordingDesk = RecordingDesk()
         let (service, model) = try await makeApp(at: place, desk: desk)
+        let before: [UInt64] = service.ids(in: 10)
+        let isInSearch: Bool = model.list.isSearch
+        var intended: IntendedMail = intention(in: model)
+        intended.follow(.key(first), isInSearch: isInSearch)
+        if course == .click {
+            intended.follow(place == .tab ? .tab(nil) : .click(4, .activate), isInSearch: isInSearch)
+        }
+        let name: String = "\(place), \(course): \(first), \(second)"
         var tasks: [Task<Void, Never>] = []
         switch course {
         case .fast:
@@ -237,8 +284,10 @@ class CommandPairTestCase: XCTestCase {
             for task in tasks {
                 await task.value
             }
+            check(before, service, intended, name, isRefused: course == .failing)
             return nil
         }
+        intended.follow(.key(second), isInSearch: isInSearch)
         let hasWaited: Bool = model.mustWait(second, in: model.commandOrder)
         tasks.append(model.start(second))
         if course == .slow {
@@ -248,17 +297,18 @@ class CommandPairTestCase: XCTestCase {
         for task in tasks {
             await task.value
         }
+        check(before, service, intended, name, isRefused: course == .failing)
         return Result(state: CommandOrderFixtures.state(service, model, desk), hasWaited: hasWaited)
     }
 
     /// Whether commands with a twin are given too, which takes three times as long: `RIMU_ALL_PAIRS=1`.
-    private static let comparesAll: Bool = ProcessInfo.processInfo.environment["RIMU_ALL_PAIRS"] == "1"
+    static let comparesAll: Bool = ProcessInfo.processInfo.environment["RIMU_ALL_PAIRS"] == "1"
 
     /// A command that begins, waits and ends as this one does.
     ///
     /// - Parameter command: The command.
     /// - Returns: `nil` for one that is always given here.
-    private static func twin(of command: MailCommand) -> MailCommand? {
+    static func twin(of command: MailCommand) -> MailCommand? {
         switch command {
         case .spam:
             return .trash

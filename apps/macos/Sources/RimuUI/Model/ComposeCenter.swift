@@ -19,6 +19,12 @@ public final class ComposeCenter {
     public private(set) var activeID: UUID?
     /// The compose window that has the keyboard now, if one has.
     private var keyboardID: UUID?
+    /// How often a window was asked for.
+    @ObservationIgnored private(set) var windowRequests: Int = 0
+    /// The window asked for last that has not had the keyboard since.
+    @ObservationIgnored private var comingID: UUID?
+    /// Until when the keys belong to that window (`expectKeyboard`).
+    @ObservationIgnored private var expectedUntil: ContinuousClock.Instant?
 
     /// Every editor the app made, held weakly: compose windows, quick
     /// replies, and editors that closed and are still saving (their
@@ -42,6 +48,9 @@ public final class ComposeCenter {
     /// The editors kept after they closed because their last save
     /// failed: registered, with no window and no keyboard.
     @ObservationIgnored private var kept: Set<UUID> = []
+    /// The sent messages that are being taken back (`beginTakingBack`), and
+    /// whether their editor was to be let go of meanwhile.
+    @ObservationIgnored private var takenBack: [Int64: Bool] = [:]
 
     /// A weak reference to an editor.
     private struct WeakEditor {
@@ -181,6 +190,42 @@ public final class ComposeCenter {
     /// - Returns: The editor, while something still holds it.
     func editor(sentAs outboxID: Int64) -> ComposeModel? {
         made.compactMap(\.model).first { $0.phase == .sent(outboxID: outboxID) }
+    }
+
+    /// Note that a sent message is being taken back: its editor stays,
+    /// however long the answer takes, as the text is nowhere else once the
+    /// core has cancelled the message.
+    ///
+    /// - Parameter outboxID: The message.
+    func beginTakingBack(_ outboxID: Int64) {
+        takenBack[outboxID] = false
+    }
+
+    /// Note the answer to `beginTakingBack`. When the message was not taken
+    /// back, its editor goes now if it was to go meanwhile.
+    ///
+    /// - Parameters:
+    ///   - outboxID: The message.
+    ///   - isTakenBack: Whether it was taken back: its editor stays.
+    func endTakingBack(_ outboxID: Int64, isTakenBack: Bool) {
+        if takenBack.removeValue(forKey: outboxID) == true, !isTakenBack {
+            forget(sentAs: outboxID)
+        }
+    }
+
+    /// Let go of the editor of a sent message that needs it no more. It
+    /// belongs to the message it was sent as last: one that is written again,
+    /// was sent again since or whose message is being taken back stays.
+    ///
+    /// - Parameter outboxID: The message.
+    func forget(sentAs outboxID: Int64) {
+        guard takenBack[outboxID] == nil else {
+            takenBack[outboxID] = true
+            return
+        }
+        if let editor = editor(sentAs: outboxID) {
+            remove(editor.id)
+        }
     }
 
     /// Some editors in the order the app made them.
@@ -352,6 +397,8 @@ public final class ComposeCenter {
             return
         }
         kept.remove(id)
+        windowRequests += 1
+        comingID = id == keyboardID ? nil : id
         if !pendingOpen.contains(id) {
             pendingOpen.append(id)
         }
@@ -377,6 +424,7 @@ public final class ComposeCenter {
         if models[id] != nil {
             activeID = id
             keyboardID = id
+            comingID = nil
         }
     }
 
@@ -396,6 +444,22 @@ public final class ComposeCenter {
     /// mail behind it alone (`AppModel.menuEnables`).
     public var hasKeyboard: Bool {
         keyboardID != nil
+    }
+
+    /// Whether the keys belong to a compose window that is about to open.
+    var awaitsKeyboard: Bool {
+        comingID != nil && expectedUntil.map { .now < $0 } ?? false
+    }
+
+    /// Keep the keys for the window asked for last until it has the
+    /// keyboard: at most two seconds, should the system not give it that.
+    func expectKeyboard() {
+        expectedUntil = .now + .seconds(2)
+    }
+
+    /// The user chose something in another window: the keys are for that.
+    func stopExpectingKeyboard() {
+        expectedUntil = nil
     }
 
     /// The draft of the compose window that had the keyboard last, while it
@@ -422,6 +486,9 @@ public final class ComposeCenter {
             activeID = nil
         }
         windowLostKeyboard(id)
+        if comingID == id {
+            comingID = nil
+        }
         pendingOpen.removeAll { $0 == id }
     }
 

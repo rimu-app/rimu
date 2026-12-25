@@ -372,7 +372,8 @@ extension AppModel {
             await list.show(.none)
             beginOnboarding()
         } else if let selected = sidebar.selectedMailboxID, mailboxes.contains(selected), let fallback = sidebar.defaultSelection {
-            await select(fallback)
+            // Nobody chose it: a mail tab stays in front.
+            await select(fallback, revealsMailboxTab: false)
         } else {
             await refreshAfterChange()
         }

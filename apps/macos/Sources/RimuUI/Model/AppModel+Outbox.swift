@@ -134,17 +134,17 @@ extension AppModel {
     /// again (`askToTakeBack`), which opens in a compose window.
     ///
     /// - Parameter answer: What the core said.
-    /// - Returns: Whether it was taken back; a notice says why not.
+    /// - Returns: Whether it was taken back and its draft could be opened;
+    ///   a notice says why not.
     func showScheduledSendUndone(answer: TimedUndoAnswer) async -> Bool {
         await outbox.refresh()
         await refreshLive()
         let isTakenBack: Bool
         switch answer {
         case .draft(let taken?):
-            await openTakenBack(taken)
+            isTakenBack = await openTakenBack(taken)
             await refreshDrafts()
-            isTakenBack = true
-        case .draft(nil), .cancelled, .batch, .notAsked:
+        case .draft(nil), .cancelled, .reopened, .batch, .notAsked:
             notice = Self.alreadyOnItsWay
             isTakenBack = false
         case .failed(let reason):
@@ -233,16 +233,21 @@ extension AppModel {
     }
 
     /// Open the compose window of a waiting message that was taken back,
-    /// from what the core returned: it is not read again.
+    /// from what the core returned: it is not read again. One that was sent
+    /// again or thrown away since has nothing to open.
     ///
     /// - Parameter taken: The saved draft.
-    private func openTakenBack(_ taken: TakenBack) async {
+    /// - Returns: `false` when it could not be opened; a notice says why.
+    private func openTakenBack(_ taken: TakenBack) async -> Bool {
+        guard !compose.isGone(taken.draftId) else {
+            return true
+        }
         guard let editor = makeEditor(of: taken) else {
-            await openSavedDraft(taken.draftId)
-            return
+            return await openSavedDraft(taken.draftId)
         }
         noteWritten(editor)
         compose.open(editor)
+        return true
     }
 
     /// Turn a waiting message into a saved draft (off the main thread) and
@@ -261,7 +266,7 @@ extension AppModel {
         do {
             let taken: TakenBack? = try await Background.run { try service.outgoingToDraft(outboxId: id) }
             if let taken, opens {
-                await openTakenBack(taken)
+                _ = await openTakenBack(taken)
             } else if let taken {
                 takenBack[taken.draftId] = taken
                 holdTakenBack(of: taken.draft.accountId)

@@ -80,9 +80,15 @@ extension AppModel {
     /// Whether the main window's single-key shortcuts are off: while any
     /// menu or popover of the main window is open (`WindowOverlay`: they
     /// take the keys, and a key meant for one must never act on the
-    /// conversation behind it), and while a saved search or a folder is
-    /// being named in the sidebar (Return and Esc are the field's).
+    /// conversation behind it), while a saved search or a folder is
+    /// being named in the sidebar (Return and Esc are the field's), and
+    /// while a question or a window is about to come in front.
     public var suspendsWindowShortcuts: Bool {
+        isCovered || isAboutToBeCovered(nil)
+    }
+
+    /// Whether something that takes the keys is open over the main window.
+    var isCovered: Bool {
         WindowOverlay.allCases.contains { $0.isOpen(in: self) } || savedSearches.edit != nil || folderEdit.edit != nil
     }
 }

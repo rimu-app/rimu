@@ -80,6 +80,10 @@ swift test
 `CommandPair…Tests` give every two commands at once and compare the result
 with the same two given one after another. Of commands that work alike they
 take one; `RIMU_ALL_PAIRS=1 swift test --filter CommandPair` takes them all.
+Both also compare the mail that is gone with `IntendedMail`, which knows only
+what was seen and chosen at each press; `CommandTripleTests` do that for a
+command, a click or a step, and a command that removes mail
+(`RIMU_ALL_PAIRS=1` takes all of these too).
 
 A test never uses the system Keychain: `SecretStore` takes each of its
 operations by name (`SecretStore+Tests.swift` fills in ones that do nothing),

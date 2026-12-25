@@ -200,12 +200,11 @@ final class OutgoingFlowTests: XCTestCase {
     /// row's Undo takes it; other offers stay.
     func testTakeSendRemovesOnlyThatSend() {
         let undo: UndoModel = UndoModel(window: .seconds(60))
-        let draft: UUID = UUID()
         undo.present(UndoOffer(kind: .flag(.single(1), messageID: 1), label: "Starred"))
-        undo.present(UndoOffer(kind: .send(outboxID: 5, draftID: draft), label: "Sending…"))
+        undo.present(UndoOffer(kind: .send(outboxID: 5), label: "Sending…"))
         XCTAssertNil(undo.sendOffer(outboxID: 6))
         let offer: UndoOffer? = undo.sendOffer(outboxID: 5)
-        XCTAssertEqual(offer?.kind, .send(outboxID: 5, draftID: draft))
+        XCTAssertEqual(offer?.kind, .send(outboxID: 5))
         offer.map(undo.take)
         XCTAssertNil(undo.offer)
         XCTAssertEqual(undo.newest?.label, "Starred")

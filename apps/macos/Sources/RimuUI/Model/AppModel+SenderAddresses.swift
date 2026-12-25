@@ -115,6 +115,10 @@ extension AppModel {
             }
             await sidebar.load()
             refreshSendersOfOpenDrafts()
+            if let error = sidebar.loadError {
+                notice = error
+                return false
+            }
             return true
         } catch {
             notice = "Undo failed: \(ErrorText.describe(error))"

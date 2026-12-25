@@ -211,7 +211,10 @@ extension FakeMailService {
     ///
     /// - Returns: The rules in running order.
     func rules(accountId: Int64?) throws -> [RuleInfo] {
-        ruleStore.rules(accountId: accountId)
+        if accountId == nil {
+            try refuseRead("rules")
+        }
+        return ruleStore.rules(accountId: accountId)
     }
 
     /// See `RulesService.createRule(draft:)`.

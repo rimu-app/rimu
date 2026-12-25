@@ -216,7 +216,37 @@ extension AppModel {
         if press.item == .markRead || press.item == .markUnread {
             noteMarks(rows(of: menu.target))
         }
-        return startChanging(change(by: press.item, on: menu.target)) { await self.carryOut(press, of: menu) }
+        if press.item == .openInNewTab || press.item == .openInWindow {
+            noteChoice(.front)
+        }
+        let messages: Set<UInt64> = Set(rows(of: menu.target).map(\.id))
+        let opened: OpenedRow? = rows(of: menu.target).first.flatMap { rowToOpen($0.id) }
+        // Taken before the menu's rows can change.
+        let question: UUID? = opensQuestion(press.item, on: menu.target) ? questions.begin(in: nil) : nil
+        return startChanging(change(by: press.item, on: menu.target), messages: messages.isEmpty ? nil : messages) {
+            await self.ask(question) { await self.carryOut(press, of: menu, opening: opened) }
+        }
+    }
+
+    /// Whether an item ends with a question, a picker or a name field on
+    /// screen: the keys after it are meant for that.
+    ///
+    /// - Parameters:
+    ///   - item: The item.
+    ///   - target: What the menu was for.
+    /// - Returns: `false` for one that acts at once.
+    private func opensQuestion(_ item: RowMenuItem, on target: RowMenuTarget) -> Bool {
+        switch item {
+        case .emptyTrash, .deleteFolder, .label, .move, .snooze, .renameSavedSearch, .newLabelInside, .newFolderInside,
+            .newLabel, .newFolder, .renameFolder:
+            return true
+        case .trash, .deleteForGood:
+            return rows(of: target).allSatisfy(isInTrash)
+        case .reply, .replyAll, .forward, .openInNewTab, .openInWindow, .markRead, .markUnread, .star, .unstar, .archive,
+            .spam, .notSpam, .unsnooze, .cancelSend, .print, .saveMessage, .showHeaders, .showRawMessage, .markAllRead,
+            .removeSavedSearch, .blockSender, .unblockSender:
+            return false
+        }
     }
 
     /// What an item changes for the commands given after it.
@@ -248,7 +278,8 @@ extension AppModel {
     /// - Parameters:
     ///   - press: The item and what it acts on.
     ///   - menu: The menu, closed by now.
-    private func carryOut(_ press: RowMenuPress, of menu: RowMenuState) async {
+    ///   - opened: Its row at the click, to open in a tab or a window.
+    private func carryOut(_ press: RowMenuPress, of menu: RowMenuState, opening opened: OpenedRow?) async {
         let origin: ReplyOrigin = press.origin
         let target: RowMenuTarget = menu.target
         // The menu hangs from the mailbox tab's list, whichever tab is in front.
@@ -261,12 +292,12 @@ extension AppModel {
         case .forward:
             await answer(origin, with: .forward)
         case .openInNewTab:
-            if let row = rows(of: target).first {
-                await openInNewTab(row.id)
+            if let opened {
+                await openInNewTab(opened)
             }
         case .openInWindow:
-            if let row = rows(of: target).first {
-                await openInWindow(row.id)
+            if let opened {
+                await openInWindow(opened)
             }
         case .markRead:
             await act(.markRead, command: .markRead, on: target)

@@ -63,7 +63,7 @@ enum OutgoingSnapshotSample {
             let ends: Int64 = now + 5 + Int64(settleSeconds.rounded(.up))
             reader.showOutgoingForSnapshot([entry(status: .queued, notBefore: ends)])
             model.undo.present(
-                UndoOffer(kind: .send(outboxID: sampleID, draftID: UUID()), label: "Sending…", accountID: accountID))
+                UndoOffer(kind: .send(outboxID: sampleID), label: "Sending…", accountID: accountID))
         case .sending:
             model.outbox.snapshot = (phases: [sampleID: .sending], offline: false, messages: [:])
             reader.showOutgoingForSnapshot([entry(status: .queued, notBefore: now - 1)])

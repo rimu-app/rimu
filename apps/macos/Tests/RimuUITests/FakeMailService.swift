@@ -146,6 +146,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var defaultSenders: [Int64: String] = [:]
     /// The error message actions (archive, trash, star, read) throw, if set.
     private var actionError: Error?
+    /// Thrown by `archiveThread` alone (`failArchive`).
+    private var archiveError: Error?
     /// Saved drafts `draftForMessage` answers, by message id.
     private var draftsForMessages: [UInt64: Int64] = [:]
     /// Messages passed to `draftForMessage`, in order.
@@ -205,6 +207,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// How long `saveDraft` blocks after it stored the draft, before it
     /// returns the id.
     var saveReturnDelay: TimeInterval = 0
+    /// The reads that fail (`failReads`).
+    private var unreadable: Set<String> = []
+    /// What they throw.
+    private var readError: Error?
     /// The error `draftIsCancelledMessage` throws, if set.
     var cancelledLookupError: Error?
     /// How long `replyDraft` blocks.
@@ -1013,7 +1019,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The accounts.
     func accounts() throws -> [AccountInfo] {
-        record("accounts") {
+        try refuseRead("accounts")
+        return record("accounts") {
             accountList.map { account in
                 var filled: AccountInfo = account
                 filled.addresses = senderAddresses(of: account)
@@ -1383,14 +1390,24 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: An action id.
     func archive(mailboxId: Int64, messageId: UInt64) throws -> Int64 {
-        try recordThrowing("archive") { try moveOut(mailboxId: mailboxId, messageId: messageId) }
+        try recordThrowing("archive") {
+            if let actionError {
+                throw actionError
+            }
+            return try moveOut(mailboxId: mailboxId, messageId: messageId)
+        }
     }
 
     /// See `MailService.trash(mailboxId:messageId:)`.
     ///
     /// - Returns: An action id.
     func trash(mailboxId: Int64, messageId: UInt64) throws -> Int64 {
-        try recordThrowing("trash") { try moveOut(mailboxId: mailboxId, messageId: messageId) }
+        try recordThrowing("trash") {
+            if let actionError {
+                throw actionError
+            }
+            return try moveOut(mailboxId: mailboxId, messageId: messageId)
+        }
     }
 
     /// See `MailService.undo(actionId:)`.
@@ -1959,7 +1976,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The always-allowed senders, sorted.
     func remoteSenders() throws -> [String] {
-        record("remoteSenders") { alwaysSenders.sorted() }
+        try refuseRead("remoteSenders")
+        return record("remoteSenders") { alwaysSenders.sorted() }
     }
 
     /// See `MailService.previewMarkdown(markdown:)`.
@@ -2224,8 +2242,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     func archiveThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
         locked { archiveThreadHook }?()
         return try recordThrowing("archiveThread") {
-            if let actionError {
-                throw actionError
+            if let error = archiveError ?? actionError {
+                throw error
             }
             return try moveThread(mailboxId: mailboxId, threadId: threadId)
         }
@@ -2407,7 +2425,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameter messageID: The message.
     /// - Returns: The card set with `setInviteCard`, if any.
     func inviteCard(messageID: UInt64) throws -> RimuUI.InviteCard? {
-        record("inviteCard") { inviteCards[messageID] }
+        try refuseRead("inviteCard")
+        return record("inviteCard") { inviteCards[messageID] }
     }
 
     /// See `MailService.answerInvite(messageID:answer:undoSeconds:)`: queues an
@@ -2481,7 +2500,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The blocked addresses, A to Z.
     func blockedSenders() throws -> [String] {
-        try recordThrowing("blockedSenders") {
+        try refuseRead("blockedSenders")
+        return try recordThrowing("blockedSenders") {
             if let blockedSenderError {
                 throw blockedSenderError
             }
@@ -2608,7 +2628,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: Their ids, lowest first.
     func threadLabels(threadId: Int64) throws -> [Int64] {
-        try recordThrowing("threadLabels") {
+        callHold.passThrough()
+        try refuseRead("threadLabels")
+        return try recordThrowing("threadLabels") {
             mailboxList.values.joined()
                 .filter { $0.kind == .folder && !threadIDs(in: $0.id, threadId: threadId).isEmpty }
                 .map(\.id).sorted()
@@ -2754,7 +2776,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The summary.
     func mailboxDeleteSummary(mailboxId: Int64) throws -> FolderDeleteSummary {
-        try recordThrowing("mailboxDeleteSummary") {
+        callHold.passThrough()
+        try refuseRead("mailboxDeleteSummary")
+        return try recordThrowing("mailboxDeleteSummary") {
             if let summary = deleteSummaries[mailboxId] {
                 return summary
             }
@@ -2903,6 +2927,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameter error: The error.
     func failActions(with error: Error?) {
         locked { actionError = error }
+    }
+
+    /// Make only `archiveThread` throw, or stop that.
+    ///
+    /// - Parameter error: The error; `nil` to archive again.
+    func failArchive(with error: Error?) {
+        locked { archiveError = error }
     }
 
     /// See `MailService.draftForMessage(messageId:)`.
@@ -4008,6 +4039,31 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
         body.document = "[\(from)>\(to)]" + body.document
         return TranslatedBody(body: body, subject: "Translated subject")
+    }
+
+    /// Make some reads fail, or none.
+    ///
+    /// - Parameters:
+    ///   - calls: The methods: `rules`, `templates`, `savedSearches`,
+    ///     `remoteSenders`, `blockedSenders`, `inviteCard`, `accounts`,
+    ///     `threadLabels`, `mailboxDeleteSummary`, or `plan` for the count of a deletion.
+    ///   - error: What they throw.
+    func failReads(of calls: Set<String>, with error: Error?) {
+        locked {
+            unreadable = calls
+            readError = error
+        }
+    }
+
+    /// Throw when a read is to fail (`failReads`).
+    ///
+    /// - Parameter call: The method.
+    func refuseRead(_ call: String) throws {
+        try locked {
+            if let readError, unreadable.contains(call) {
+                throw readError
+            }
+        }
     }
 
     /// Run `body` under the lock.

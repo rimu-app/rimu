@@ -122,13 +122,20 @@ public final class TemplatesModel {
     }
 
     /// Read the templates off the main thread; a failure keeps the old list.
-    public func load() async {
+    ///
+    /// - Returns: Why it could not be read; `nil` when it was.
+    @discardableResult
+    public func load() async -> Error? {
         guard !snapshotKeepsList else {
-            return
+            return nil
         }
         let service: MailService = self.service
-        if let loaded = try? await Background.run({ try service.templates() }) {
+        do {
+            let loaded: [TemplateInfo] = try await Background.run { try service.templates() }
             templates = TemplateText.sorted(loaded)
+            return nil
+        } catch {
+            return error
         }
     }
 }

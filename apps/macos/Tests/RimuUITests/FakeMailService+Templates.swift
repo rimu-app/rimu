@@ -217,7 +217,8 @@ extension FakeMailService {
     ///
     /// - Returns: The templates by name.
     func templates() throws -> [TemplateInfo] {
-        try templateStore.templates()
+        try refuseRead("templates")
+        return try templateStore.templates()
     }
 
     /// See `TemplatesService.saveTemplate(id:name:subject:markdown:files:)`.
