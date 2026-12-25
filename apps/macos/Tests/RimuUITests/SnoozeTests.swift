@@ -65,7 +65,8 @@ final class SnoozeTests: XCTestCase {
         XCTAssertEqual(model.snoozePicker?.place, .window, "no button on screen in a test")
         XCTAssertTrue(service.snoozedThreads.isEmpty, "nothing before a time is chosen")
 
-        let until: Date = now.addingTimeInterval(86_400)
+        // The model's timer goes by the real clock.
+        let until: Date = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 + 86_400).rounded())
         await model.chooseSnooze(until: until)
 
         XCTAssertNil(model.snoozePicker)
@@ -106,7 +107,7 @@ final class SnoozeTests: XCTestCase {
         await model.perform(.snooze)
         XCTAssertEqual(model.snoozePicker?.rows.map(\.id), [1, 2])
 
-        await model.chooseSnooze(until: now.addingTimeInterval(3600))
+        await model.chooseSnooze(until: Date().addingTimeInterval(3600))
 
         XCTAssertEqual(Set(service.snoozedThreads.keys), [1, 2])
         XCTAssertEqual(model.list.rows.map(\.id), [3, 4])
