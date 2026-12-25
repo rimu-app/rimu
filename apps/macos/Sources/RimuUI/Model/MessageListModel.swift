@@ -70,6 +70,8 @@ public final class MessageListModel {
     @ObservationIgnored public let pageSize: UInt32
     /// The mail core.
     @ObservationIgnored private let service: MailService
+    /// The window being fetched, while `isLoading`.
+    @ObservationIgnored private var pageLoad: Task<PageLoad, Never>?
     /// Bumped whenever the source changes, so late results of an old source are dropped.
     @ObservationIgnored private var generation: Int = 0
     /// Bumped on every local change of the rows (a row removed or changed in
@@ -297,6 +299,7 @@ public final class MessageListModel {
         searchHighlight = nil
         loadError = nil
         isLoading = false
+        pageLoad = nil
         await loadMore()
     }
 
@@ -307,9 +310,41 @@ public final class MessageListModel {
         guard !isLoading, !reachedEnd else {
             return
         }
-        let generation: Int = self.generation
-        let source: ListSource = self.source
+        _ = await beginPageLoad().value
+    }
+
+    /// How the fetch of a window ended.
+    private enum PageLoad: Sendable {
+        /// Its rows are in the list, this many of them new.
+        case loaded(added: Int)
+        /// It could not be read (`loadError`).
+        case failed
+        /// The list shows something else by now.
+        case dropped
+    }
+
+    /// Start to fetch the next window. Only while none is being fetched.
+    ///
+    /// - Returns: The fetch, for everybody who waits for it.
+    private func beginPageLoad() -> Task<PageLoad, Never> {
         isLoading = true
+        let load: Task<PageLoad, Never> = Task { [generation, source] in
+            await loadPage(of: source, generation: generation)
+        }
+        pageLoad = load
+        return load
+    }
+
+    /// Fetch the next window and append it (`loadMore`).
+    ///
+    /// - Parameters:
+    ///   - source: What the list showed when it was asked for.
+    ///   - generation: `generation` then.
+    /// - Returns: How it ended.
+    private func loadPage(of source: ListSource, generation: Int) async -> PageLoad {
+        guard generation == self.generation else {
+            return .dropped
+        }
         do {
             var offset: UInt32
             var page: Page
@@ -319,12 +354,15 @@ public final class MessageListModel {
                 offset = UInt32(rows.count)
                 page = try await fetch(source: source, offset: offset, limit: pageSize)
                 guard generation == self.generation else {
-                    return
+                    return .dropped
                 }
             } while edits != self.edits
             isLoading = false
+            pageLoad = nil
+            loadError = nil
             let known: Set<UInt64> = Set(rows.map(\.id))
-            rows.append(contentsOf: page.rows.filter { !known.contains($0.id) })
+            let new: [MessageRow] = page.rows.filter { !known.contains($0.id) }
+            rows.append(contentsOf: new)
             reachedEnd = page.rows.count < Int(pageSize)
             if let total = page.total {
                 searchTotal = total
@@ -333,12 +371,15 @@ public final class MessageListModel {
                 searchCorrections = page.corrections
                 searchHighlight = page.highlight
             }
+            return .loaded(added: new.count)
         } catch {
             guard generation == self.generation else {
-                return
+                return .dropped
             }
             isLoading = false
+            pageLoad = nil
             loadError = ErrorText.describe(error)
+            return .failed
         }
     }
 
@@ -424,15 +465,32 @@ public final class MessageListModel {
         rows.filter { multi.contains($0.id) }
     }
 
-    /// Load every remaining window (⌘A selects the whole list).
-    public func loadAll() async {
-        while !reachedEnd && loadError == nil {
-            let before: Int = rows.count
-            await loadMore()
-            if rows.count == before && !reachedEnd {
-                return
+    /// Select every row (⌘A): load the remaining windows first, going on
+    /// with the one being fetched, then select. The selection stays as it is
+    /// when a window cannot be read, or when the list shows something else
+    /// before all of them are there: part of a list, or another one, is
+    /// never taken for all of it.
+    ///
+    /// - Returns: Whether every row is selected now.
+    func selectAll() async -> Bool {
+        let generation: Int = self.generation
+        while !reachedEnd {
+            let load: PageLoad = await (pageLoad ?? beginPageLoad()).value
+            guard generation == self.generation else {
+                return false
+            }
+            switch load {
+            case .loaded(let added):
+                // Nothing new and not the end: the list shifted under the read.
+                guard added > 0 || reachedEnd else {
+                    return false
+                }
+            case .failed, .dropped:
+                return false
             }
         }
+        multi.selectAll(rows.map(\.id))
+        return true
     }
 
     /// Select a list row by id.

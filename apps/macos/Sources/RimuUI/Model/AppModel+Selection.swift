@@ -64,14 +64,15 @@ extension AppModel {
         await selectionChanged()
     }
 
-    /// ⌘A: select every conversation of the list, loading the rest of it first.
+    /// ⌘A: select every row of the list, loading the rest of it first. Nothing
+    /// new is selected when that fails or another list is chosen meanwhile.
     public func selectAllConversations() async {
         guard selectionAllowed else {
             return
         }
-        await list.loadAll()
-        list.multi.selectAll(rowIDs)
-        await selectionChanged()
+        if await list.selectAll() {
+            await selectionChanged()
+        }
     }
 
     /// A plain click, `j` / `k`: clear the selection; the cursor stays, and
