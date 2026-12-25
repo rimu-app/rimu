@@ -510,7 +510,7 @@ pub(crate) fn is_restriction(term: &TextTerm) -> bool {
 /// Alternatives joined with `OR` count only when each of them is such a
 /// restriction: `from:anna OR budget` is also met by a message about the
 /// budget. The groups are not among them ([`crate::group_query`]). `opts` and
-/// `expander` are those of [`build_lexical`]. Returns one clause per
+/// `expander` are those of `build_lexical`. Returns one clause per
 /// restriction with indexable words.
 pub fn restriction_clauses(
     f: &Fields,

@@ -22,7 +22,7 @@ impl Core {
     /// keeps the other `To` and `Cc` recipients, minus the user's own
     /// addresses (every account's address and aliases). A reply to a
     /// message the user sent goes to the people it was sent to instead of
-    /// back to the user (see [`recipients::reply_recipients`]). It is sent from
+    /// back to the user (see `recipients::reply_recipients`). It is sent from
     /// the address the original was sent to when that is one of the
     /// answering account's, otherwise from the account's default. The subject gets one `Re: ` prefix, and the
     /// Markdown body is two empty lines to type in. The original travels

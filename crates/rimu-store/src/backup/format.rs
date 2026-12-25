@@ -334,7 +334,7 @@ pub(super) type TakeFile<'a> = dyn FnMut(&str, Vec<u8>) -> Result<(), BackupErro
 impl Backup {
     /// Read a backup file and check all of it.
     ///
-    /// Input: its path. No file's bytes are kept; [`Backup::for_each_file`]
+    /// Input: its path. No file's bytes are kept; `Backup::for_each_file`
     /// reads them again. Returns the backup, or why it cannot be used: no
     /// backup at all, one of a newer Rimu, damaged, or past the limits.
     pub fn read(path: &Path) -> Result<Self, BackupError> {

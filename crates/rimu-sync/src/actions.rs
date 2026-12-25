@@ -92,19 +92,19 @@ fn flush_lock(account: AccountId) -> std::sync::Arc<tokio::sync::Mutex<()>> {
 /// after a pause, for up to a day ([`rimu_store::Store::postpone_action`]).
 /// Rolled back is also one whose mailbox the server renumbered (a new UIDVALIDITY) since its
 /// copy was downloaded, without any command being sent for it. One whose
-/// mailbox has no UIDVALIDITY stored stays queued, unsent (see [`send`]).
+/// mailbox has no UIDVALIDITY stored stays queued, unsent (see `send`).
 /// A destination UID from `COPYUID` is recorded only under the UIDVALIDITY
 /// stored for that mailbox, checked in the transaction that records it
 /// ([`rimu_store::Store::complete_copied_action`]). A connection failure
 /// (also a STORE, EXPUNGE or SELECT answer cut off by a closed connection,
-/// see [`send`]) leaves the action queued and ends the flush with that
+/// see `send`) leaves the action queued and ends the flush with that
 /// error; a server that refuses `CAPABILITY` is sent actions without the
 /// extensions (MOVE, UIDPLUS, Gmail labels).
 /// Actions of a batch ("mark all as read") on one mailbox are sent together,
 /// some hundreds of UIDs in a command (see `batches.rs`).
 /// The due actions are read after the account's flush lock is taken, and
 /// the account is the one with this id when the flush starts (see
-/// [`flush_fenced`]). Returns how many actions were applied and rejected.
+/// `flush_fenced`). Returns how many actions were applied and rejected.
 pub async fn flush_actions<S: ImapStream>(
     core: &Core,
     account: AccountId,

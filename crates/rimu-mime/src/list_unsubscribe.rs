@@ -48,7 +48,7 @@ pub struct UnsubscribeMail {
     /// (percent-decoded, trimmed). `to`, `cc` and `bcc` fields and further
     /// addresses are ignored.
     pub address: String,
-    /// The link's first `subject` field, cleaned (see [`clean_text`]); empty
+    /// The link's first `subject` field, cleaned (see `clean_text`); empty
     /// when it has none.
     pub subject: String,
     /// The link's first `body` field, cleaned (line breaks kept as `\n`);

@@ -73,7 +73,7 @@ pub struct SyncReport {
     /// database was made anew, instead of being downloaded.
     pub kept: usize,
     /// Mailboxes deleted from the store because the server no longer lists
-    /// them (deleted or renamed elsewhere; see [`gone_from_listing`]).
+    /// them (deleted or renamed elsewhere; see `gone_from_listing`).
     pub mailboxes_retired: usize,
     /// What the account's mail rules did with the new mail in the Inbox:
     /// per rule, how many messages it matched and acted on. The rules have
@@ -88,7 +88,7 @@ pub struct SyncReport {
 /// Inputs: the core to write into, the account the session belongs to and an
 /// authenticated session. Queued user actions that are due are sent first;
 /// the download itself opens mailboxes read-only. New mail in the Inbox goes
-/// through the account's rules (see [`sync_mailbox`]) and what they queued
+/// through the account's rules (see `sync_mailbox`) and what they queued
 /// is sent before the other mailboxes are looked at. Messages that lost their last copy are deleted at the end
 /// of the pass, which lets a move between mailboxes keep the stored message.
 /// A mailbox the server refuses to open is logged and left as it is, and the
@@ -180,7 +180,7 @@ fn sync_rank(role: Option<MailboxRole>) -> u8 {
 /// of downloaded messages and after every mailbox. The inbox is synced first
 /// and each mailbox newest first, so the caller can index and show mail
 /// while the pass is still running. The pass is for the account that has
-/// this id when it starts (see [`sync_fenced`]).
+/// this id when it starts (see `sync_fenced`).
 pub async fn sync_account_with<S: ImapStream>(
     core: &Core,
     account: AccountId,

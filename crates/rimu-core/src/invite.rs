@@ -232,7 +232,7 @@ impl Core {
     /// account's address and aliases, ignoring case), the organizer has no
     /// address, the message has a copy in Junk, or the provider did not
     /// vouch for the sender; cancelled or read-only again when a later
-    /// message cancelled or changed the event ([`Core::overtaken`]); else
+    /// message cancelled or changed the event (`Core::overtaken`); else
     /// unanswered, answered or updated by the
     /// answer remembered for the event. Returns a store error on failure.
     pub fn invite_card(&self, doc_id: DocId) -> Result<Option<InviteCard>> {
@@ -258,7 +258,7 @@ impl Core {
     /// address exactly as the account stores it, with that address's
     /// display name; `DTSTAMP` now), sent from that address of the holding
     /// account to the organizer only, with the subject and plain text
-    /// "Accepted: <title>" ("Tentative: …", "Declined: …") and the calendar
+    /// `Accepted: <title>` ("Tentative: …", "Declined: …") and the calendar
     /// as the last alternative of the body. It threads under the invitation
     /// and goes through the outbox with the undo-send delay, as any reply.
     /// In the same store transaction the answer is remembered for the event

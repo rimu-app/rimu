@@ -11,7 +11,7 @@
 //! on; see [`is_public`]), so a hostile record cannot point the app at the
 //! local network. Only `https:` URLs on the default port with a host name
 //! (not an IP literal) are allowed. `ureq` resolves the name again when it
-//! connects; that lookup goes through [`PublicOnlyResolver`], which drops
+//! connects; that lookup goes through `PublicOnlyResolver`, which drops
 //! every non-public address and fails when none is left, so the address
 //! connected to is always one that passed [`is_public`], even when a DNS
 //! server answers differently the second time (DNS rebinding). TLS still

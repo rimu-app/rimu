@@ -25,7 +25,7 @@ pub enum BackupError {
     /// The file is cut off or was changed; nothing in it is used.
     #[error("this backup is damaged: {0}")]
     Damaged(String),
-    /// The file holds more than a backup may ([`super::format`] has the limits).
+    /// The file holds more than a backup may (`super::format` has the limits).
     #[error("this backup is too large")]
     TooLarge,
     /// There is nothing to back up: no account, template or list.

@@ -183,7 +183,7 @@ pub trait CoreObserver: Send + Sync {
 /// Cut a text the app draws into matched and unmatched pieces.
 ///
 /// Inputs: the text as shown (a subject, a sender name, a preview, a file
-/// name) and the matching list of the search's [`SearchHighlight`]. A word is
+/// name) and the matching list of the search's `SearchHighlight`. A word is
 /// matched whole, whatever its case or accents. Returns the pieces in order,
 /// the text unchanged when joined; empty when nothing matches, so the caller
 /// draws the plain text.
@@ -829,7 +829,7 @@ impl Rimu {
     }
 
     /// One window of a mailbox's conversations under quick filters; otherwise
-    /// as [`MailCore::mailbox_conversations`].
+    /// as [`Rimu::mailbox_conversations`].
     ///
     /// Inputs: the mailbox, the filters, the threads listed whether they match
     /// or not (the ones the user opened under these filters), the number of
@@ -846,7 +846,7 @@ impl Rimu {
     }
 
     /// One window of the conversations of several mailboxes together under
-    /// quick filters; otherwise as [`MailCore::mailboxes_conversations`].
+    /// quick filters; otherwise as [`Rimu::mailboxes_conversations`].
     ///
     /// Inputs: the mailboxes, the filters, the threads listed whether they
     /// match or not, the number of listed rows to skip and the number to return.
@@ -863,7 +863,7 @@ impl Rimu {
     }
 
     /// One window of a smart mailbox's conversations under quick filters;
-    /// otherwise as [`MailCore::smart_conversations`].
+    /// otherwise as [`Rimu::smart_conversations`].
     ///
     /// Inputs: the smart mailbox, the filters, the threads listed whether
     /// they match or not, the number of listed rows to skip and the number
@@ -988,7 +988,7 @@ impl Rimu {
     /// the body.
     ///
     /// Inputs: as [`Rimu::render_message`], plus the words to mark
-    /// ([`SearchHighlight::body`] of the search being browsed; empty marks
+    /// (`SearchHighlight::body` of the search being browsed; empty marks
     /// nothing). Each matched word is wrapped whole in
     /// `<mark class="rimu-match">`, drawn by the document's base style with
     /// the `--rimu-highlight-match` background. Returns the document and
@@ -1086,7 +1086,7 @@ impl Rimu {
     /// Undo an unblock: block the sender again with its original time.
     ///
     /// Inputs: the address and the `added_at` of the
-    /// [`types::BlockedSenderInfo`] that was removed. Returns a storage
+    /// `BlockedSenderInfo` that was removed. Returns a storage
     /// error on failure.
     pub fn restore_blocked_sender(&self, address: String, added_at: i64) -> Result<()> {
         Ok(self.core.restore_blocked_sender(&address, added_at)?)
@@ -1211,7 +1211,7 @@ impl Rimu {
     /// Render a draft's quoted original as a safe HTML document, to show it
     /// while the draft is written.
     ///
-    /// Inputs: the quoted HTML ([`QuotedOriginal::html`]) and, as
+    /// Inputs: the quoted HTML (`QuotedOriginal::html`) and, as
     /// `forward_of`, the message the draft forwards or answers, if known.
     /// Inline images get the `rimu-cid:` scheme; the app serves them from
     /// the draft's inline attachments. Remote content is blocked unless

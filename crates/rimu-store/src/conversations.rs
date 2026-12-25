@@ -35,7 +35,7 @@ pub struct Conversation {
     /// The newest message of the thread inside the scope; its `flags` are
     /// combined for the thread: seen only if every message in scope is seen,
     /// flagged if any is, and answered or forwarded if the newest message
-    /// received is (see [`marks_sql`]).
+    /// received is (see `marks_sql`).
     pub newest: MessageSummary,
     /// Mailbox of that newest message's copy, to act on.
     pub mailbox: MailboxId,
@@ -375,7 +375,7 @@ impl Store {
     /// Returns the rows.
     ///
     /// Snoozed conversations are left out of lists of Inbox mail (see
-    /// [`Scope::listing`]), and in those lists a conversation back from a
+    /// `Scope::listing`), and in those lists a conversation back from a
     /// snooze comes first, latest back first. [`Scope::Snoozed`] lists the
     /// snoozed conversations soonest back first.
     pub fn list_conversations(&self, scope: Scope<'_>, offset: usize, limit: usize) -> Result<Vec<Conversation>> {

@@ -160,7 +160,7 @@ fn text_as_html(text: &str) -> String {
 /// name the part that way and give it no `Content-ID`). Returns the part's
 /// type and bytes, or `None` if no part matches. The type is the declared
 /// one, except that a part declared as something other than an image whose
-/// bytes are an image is reported as that image (see [`sniff_image`]).
+/// bytes are an image is reported as that image (see `sniff_image`).
 pub fn inline_part(raw: &[u8], content_id: &str) -> Option<InlinePart> {
     let wanted = normalize_message_id(content_id);
     with_message(raw, |msg| {
