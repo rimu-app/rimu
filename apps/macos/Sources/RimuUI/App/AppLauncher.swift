@@ -200,7 +200,7 @@ public final class AppLauncher {
     private func start(_ model: AppModel) async {
         RimuAppDelegate.quitWork = model.quitWork(timeout: RimuAppDelegate.quitTimeout)
         RimuAppDelegate.openSpotlightItem = { [weak model] identifier in
-            Task { await model?.openSpotlightItem(identifier) }
+            model?.startOpeningSpotlightItem(identifier)
         }
         RimuAppDelegate.openMessageFile = { [weak model] url in
             Task { await model?.openMessageFile(url) }

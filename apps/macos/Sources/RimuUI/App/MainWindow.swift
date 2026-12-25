@@ -136,7 +136,7 @@ public struct MainWindow: View {
         }
         .modifier(KeyCommands(
             perform: { command in model.start(command) },
-            leaveSearch: { Task { await model.moveFromSearchToResults() } },
+            leaveSearch: { model.startOnSearchResults() },
             searchKey: { key in model.handleSearchKey(key) },
             tabKey: { key in model.handleTabKey(key) },
             threadKey: { key in
@@ -145,7 +145,7 @@ public struct MainWindow: View {
                 guard model.usesThreadKey(key) else {
                     return false
                 }
-                Task { _ = await model.handleThreadKey(key) }
+                model.startThreadKey(key)
                 return true
             },
             resultInTab: { [model] in model.openSelectedResultInTab() },

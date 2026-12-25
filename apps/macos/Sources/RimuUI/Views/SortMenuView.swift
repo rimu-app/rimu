@@ -36,7 +36,7 @@ struct SortMenuView: View {
         VStack(spacing: 0) {
             ForEach(SearchResultsSort.allCases, id: \.self) { sort in
                 Button {
-                    Task { await model.chooseSort(sort) }
+                    model.startSorting(by: sort)
                 } label: {
                     HStack(spacing: 8) {
                         Text(sort.title)
@@ -89,7 +89,7 @@ struct SortMenuView: View {
             model.moveSortHighlight(by: 1)
         case .run:
             if let sort = model.sortMenu?.highlighted {
-                Task { await model.chooseSort(sort) }
+                model.startSorting(by: sort)
             }
         case .close:
             model.closeSortMenu()

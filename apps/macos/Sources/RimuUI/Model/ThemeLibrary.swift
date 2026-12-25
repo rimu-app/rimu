@@ -175,9 +175,10 @@ public final class ThemeLibrary {
     /// too when it was selected.
     ///
     /// - Parameter removed: What `remove` returned.
-    public func restore(_ removed: RemovedTheme) {
+    /// - Throws: Why the file could not be written; nothing changed then.
+    public func restore(_ removed: RemovedTheme) throws {
         guard let file = Self.fileName(of: removed.theme) else { return }
-        try? write(removed.data, to: file)
+        try write(removed.data, to: file)
         reload()
         if removed.wasSelected {
             select(removed.theme.name)

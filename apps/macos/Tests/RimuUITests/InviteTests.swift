@@ -151,15 +151,17 @@ final class InviteTests: XCTestCase {
         let send: DeliveryCoordinator.Timer = .send(outboxID: 951, accountID: 1)
         XCTAssertTrue(model.delivery.pending.contains(send))
 
+        let offer: UndoOffer = UndoOffer(
+            kind: .inviteAnswer(outboxID: 951, messageID: 1, previous: nil), label: "", accountID: 1)
         service.failInviteUndo(with: RimuError.Storage(message: "database is locked"))
-        await model.undoInviteAnswer(outboxID: 951, messageID: 1, previous: nil)
+        await model.startUndo(of: offer).value
         XCTAssertEqual(model.notice, "Undo failed: database is locked")
         XCTAssertTrue(model.delivery.pending.contains(send), "the reply is still queued, so it still goes out")
         XCTAssertEqual(model.invites.card(for: 1)?.state, .answered(.accepted))
 
         service.failInviteUndo(with: nil)
         _ = try? service.cancelSend(outboxId: 951)
-        await model.undoInviteAnswer(outboxID: 951, messageID: 1, previous: nil)
+        await model.startUndo(of: offer).value
         XCTAssertEqual(model.notice, "Too late to undo: the message is already on its way.")
         XCTAssertEqual(model.invites.card(for: 1)?.state, .answered(.accepted))
         XCTAssertTrue(service.inviteRestores.isEmpty)

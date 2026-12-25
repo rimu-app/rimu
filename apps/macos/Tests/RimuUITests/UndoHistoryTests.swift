@@ -28,6 +28,21 @@ final class UndoHistoryTests: XCTestCase {
         UndoOffer(kind: .send(outboxID: 7, draftID: UUID()), label: "Sending…", accountID: 1)
     }
 
+    /// Take the newest action that can be undone, as Undo does.
+    ///
+    /// - Parameters:
+    ///   - history: The history.
+    ///   - time: The current time.
+    /// - Returns: The action, if there is one.
+    private func pop(from history: inout UndoHistory, at time: Date) -> UndoOffer? {
+        history.dropExpired(now: time)
+        let newest: UndoOffer? = history.newest(now: time)
+        if let newest {
+            history.remove(newest.id)
+        }
+        return newest
+    }
+
     // MARK: The pure history
 
     /// Pushed entries come back newest first, one per pop.
@@ -38,10 +53,10 @@ final class UndoHistoryTests: XCTestCase {
             history.push(offer, at: start)
         }
         XCTAssertEqual(history.newest(now: start), offers[2])
-        XCTAssertEqual(history.popNewest(now: start), offers[2])
-        XCTAssertEqual(history.popNewest(now: start), offers[1])
-        XCTAssertEqual(history.popNewest(now: start), offers[0])
-        XCTAssertNil(history.popNewest(now: start))
+        XCTAssertEqual(pop(from: &history, at: start), offers[2])
+        XCTAssertEqual(pop(from: &history, at: start), offers[1])
+        XCTAssertEqual(pop(from: &history, at: start), offers[0])
+        XCTAssertNil(pop(from: &history, at: start))
         XCTAssertNil(history.newest(now: start))
     }
 
@@ -66,7 +81,7 @@ final class UndoHistoryTests: XCTestCase {
         history.push(sending, at: start.addingTimeInterval(1))
         XCTAssertEqual(history.newest(now: start.addingTimeInterval(5)), sending, "still within its window")
         XCTAssertEqual(history.newest(now: start.addingTimeInterval(6)), older)
-        XCTAssertEqual(history.popNewest(now: start.addingTimeInterval(6)), older)
+        XCTAssertEqual(pop(from: &history, at: start.addingTimeInterval(6)), older)
         XCTAssertTrue(history.entries.isEmpty, "the expired send was dropped too")
     }
 

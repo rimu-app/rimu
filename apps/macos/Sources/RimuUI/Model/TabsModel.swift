@@ -17,6 +17,12 @@ public final class TabsModel {
     /// the one shown was closed by hand: what was asked for before does not come in
     /// front of it (`OpeningMark`).
     @ObservationIgnored private(set) var choices: Int = 0
+
+    /// Count a choice that brings the mailbox tab in front once its list is
+    /// there: a tab still to be opened then stays behind it.
+    func noteChoice() {
+        choices += 1
+    }
     /// Called when that happens.
     @ObservationIgnored var onChoice: (@MainActor () -> Void)?
     /// Whether the All tabs menu is open.
@@ -42,10 +48,14 @@ public final class TabsModel {
 
     /// Add a tab after the others and show it.
     ///
-    /// - Parameter tab: The new tab.
-    public func append(_ tab: MailTab) {
+    /// - Parameters:
+    ///   - tab: The new tab.
+    ///   - inFront: Whether to show it; `false` when another was chosen meanwhile.
+    public func append(_ tab: MailTab, inFront: Bool = true) {
         tabs.append(tab)
-        choose(tab)
+        if inFront {
+            choose(tab)
+        }
     }
 
     /// Show a mail tab.

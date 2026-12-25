@@ -30,20 +30,32 @@ extension AppModel {
         return AvatarSender(name: name.isEmpty ? nil : name, email: address.email, isOwn: true)
     }
 
+    /// Carry out a link of an outgoing row from a click: "Undo" is asked of the core with it.
+    ///
+    /// - Parameters:
+    ///   - link: The link.
+    ///   - id: The outbox id.
+    /// - Returns: The task.
+    @discardableResult
+    func startOutgoingLink(_ link: OutgoingRowLink, for id: Int64) -> Task<Void, Never> {
+        switch link {
+        case .undo:
+            return startUndoOutgoing(id)
+        case .openInOutbox:
+            tabs.noteChoice()
+            return startChanging(.list) { await self.openInOutbox(id) }
+        case .retry:
+            return Task { await retryOutgoingRow(id) }
+        }
+    }
+
     /// Carry out a link of an outgoing row.
     ///
     /// - Parameters:
     ///   - link: The link.
     ///   - id: The outbox id.
     public func outgoingLink(_ link: OutgoingRowLink, for id: Int64) async {
-        switch link {
-        case .undo:
-            await undoOutgoing(id)
-        case .retry:
-            await retryOutgoingRow(id)
-        case .openInOutbox:
-            await openInOutbox(id)
-        }
+        await startOutgoingLink(link, for: id).value
     }
 
     /// "Undo" on a row in its undo window: exactly the undo bar's undo of
@@ -54,15 +66,15 @@ extension AppModel {
     /// the queue into compose, as the Outbox's Edit.
     ///
     /// - Parameter id: The outbox id.
-    public func undoOutgoing(_ id: Int64) async {
-        let taking: UUID = workUnderWay.begin(accountOfOutgoing(id))
-        defer { workUnderWay.end(taking) }
-        guard let draftID = undo.takeSend(outboxID: id) else {
-            await editOutgoing(id)
-            await refreshLive()
-            return
+    /// - Returns: The task.
+    func startUndoOutgoing(_ id: Int64) -> Task<Void, Never> {
+        guard let offer = undo.sendOffer(outboxID: id) else {
+            return Task {
+                await editOutgoing(id)
+                await refreshLive()
+            }
         }
-        await undoSend(outboxID: id, draftID: draftID)
+        return startUndo(of: offer)
     }
 
     /// "Retry" on a failed row: the Outbox's Retry (due at once, its account
@@ -81,11 +93,13 @@ extension AppModel {
     ///
     /// - Parameter id: The outbox id.
     public func openInOutbox(_ id: Int64) async {
-        await select(.outbox)
         if !outbox.entries.contains(where: { $0.id == id }) {
             await outbox.refresh()
         }
+        // Before the Outbox shows: a command that waited for it begins then,
+        // and a row clicked there from then on stays selected.
         outbox.select(id)
+        await select(.outbox)
     }
 
     /// Read the outgoing rows of every open conversation again (the

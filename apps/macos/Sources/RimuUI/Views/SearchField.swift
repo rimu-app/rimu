@@ -31,7 +31,7 @@ struct SearchField: View {
                     onCaret: { model.searchCaretMoved(to: $0, length: $1) },
                     installReader: { model.searchCaretReader = $0 }))
                 .onExitCommand {
-                    Task { await model.clearSearch() }
+                    model.startClearingSearch()
                 }
                 .accessibilityLabel("Search mail")
             if isFocused {
@@ -41,7 +41,7 @@ struct SearchField: View {
                     .help("Press \(style.keycap) to search")
             } else {
                 Button {
-                    Task { await model.clearSearch() }
+                    model.startClearingSearch()
                 } label: {
                     IconView(.x, size: Metrics.scaled(16), color: Palette.textTertiary)
                 }

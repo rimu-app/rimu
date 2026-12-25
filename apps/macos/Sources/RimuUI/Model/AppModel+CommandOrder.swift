@@ -37,7 +37,7 @@ extension AppModel {
         case .always:
             switch running.change {
             case .flags:
-                return order.hasWaiting || Self.marksRows(command)
+                return order.hasWaiting || Self.dependsOnMarks(command)
             case .rows, .selection, .list, .place, .cursor, .undone, nil:
                 return true
             }
@@ -48,21 +48,45 @@ extension AppModel {
         }
     }
 
-    /// Whether a command stars or marks rows: `s` twice does so and takes it back.
+    /// Whether a command comes out otherwise when a star or a read mark given
+    /// before it is not stored yet: `s` twice takes it back, a mark finds no
+    /// message that has left its mailbox, a conversation opens on its first
+    /// unread message.
     ///
     /// - Parameter command: The command.
-    /// - Returns: `true` for Star, Mark Read and their opposites.
-    private static func marksRows(_ command: MailCommand) -> Bool {
+    /// - Returns: `false` for one that can go ahead.
+    private static func dependsOnMarks(_ command: MailCommand) -> Bool {
         switch command {
-        case .toggleStar, .markUnread, .markRead, .toggleRead:
+        case .toggleStar, .markUnread, .markRead, .toggleRead, .archive, .trash, .spam, .openInNewTab, .openInNewWindow,
+            .openConversation, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .filterUnread,
+            .filterStarred:
             return true
-        case .next, .previous, .archive, .trash, .spam, .snooze, .move, .label, .focusSearch, .clearSearch, .undo, .sync,
-            .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
-            .openCommandPalette, .addAccount, .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox,
-            .showActivity, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .print,
-            .printConversation, .saveSearch, .filterUnread, .filterStarred, .filterAttachments, .saveMessage,
-            .showHeaders, .showRawMessage, .saveAllAttachments, .findInMessage, .findNextMatch, .findPreviousMatch:
+        case .next, .previous, .snooze, .move, .label, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply,
+            .replyAll, .forward, .openCommandPalette, .addAccount, .closeTab, .goToInbox, .showActivity, .toggleSelection,
+            .extendSelectionDown, .extendSelectionUp, .selectAll, .print, .printConversation, .saveSearch,
+            .filterAttachments, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments, .findInMessage,
+            .findNextMatch, .findPreviousMatch:
             return false
+        }
+    }
+
+    /// What a command that waits is to do to the undo history.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: `.adds` also for one that may find nothing to do: that is not known yet.
+    static func historyEffect(of command: MailCommand) -> HistoryEffect {
+        switch command {
+        case .archive, .trash, .spam, .snooze, .toggleStar, .markUnread, .markRead, .toggleRead:
+            return .adds
+        case .undo:
+            return .takes
+        case .next, .previous, .move, .label, .focusSearch, .clearSearch, .sync, .compose, .reply, .replyAll, .forward,
+            .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
+            .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
+            .extendSelectionDown, .extendSelectionUp, .selectAll, .print, .printConversation, .saveSearch, .filterUnread,
+            .filterStarred, .filterAttachments, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
+            .findInMessage, .findNextMatch, .findPreviousMatch:
+            return .none
         }
     }
 
@@ -112,17 +136,26 @@ extension AppModel {
             return nil
         }
         switch command {
+        case .label where !target.rows.allSatisfy(usesLabels):
+            // It does nothing there.
+            return nil
         case .archive, .trash, .spam, .snooze, .move, .label:
             // In the Outbox only Delete does something: it cancels.
             return target.isInOutbox && command != .trash ? nil : .rows(Set(target.rows.map(\.id)))
         case .selectAll:
-            return .selection
-        case .goToInbox, .clearSearch, .filterUnread, .filterStarred, .filterAttachments:
+            // A mail tab has no list.
+            return target.place.tab == nil ? .selection : nil
+        case .goToInbox, .clearSearch:
             return .list
-        case .closeTab, .openConversation:
+        case .filterUnread, .filterStarred, .filterAttachments:
+            return showsQuickFilters ? .list : nil
+        case .closeTab:
             return .place
         case .openInNewTab:
             return target.place.tab == nil && target.row != nil ? .place : nil
+        case .openInNewWindow:
+            // Opened there, its message is marked read: the next mark comes after that.
+            return target.place.tab == nil && target.row != nil ? .flags : nil
         case .undo:
             return .undone
         case .toggleStar, .markUnread, .markRead, .toggleRead:
@@ -130,9 +163,9 @@ extension AppModel {
         case .next, .extendSelectionDown:
             return stepNeedsMoreRows(command) ? .cursor : nil
         case .previous, .focusSearch, .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread,
-            .lastInThread, .firstInThread, .openCommandPalette, .addAccount, .openInNewWindow, .showActivity,
+            .lastInThread, .firstInThread, .openCommandPalette, .addAccount, .showActivity,
             .toggleSelection, .extendSelectionUp, .print, .printConversation, .saveSearch, .saveMessage, .showHeaders,
-            .showRawMessage, .saveAllAttachments, .findInMessage, .findNextMatch, .findPreviousMatch:
+            .showRawMessage, .saveAllAttachments, .findInMessage, .findNextMatch, .findPreviousMatch, .openConversation:
             return nil
         }
     }
@@ -154,6 +187,7 @@ extension AppModel {
         }
         let turn: CommandTurn = given ?? order.begin(change)
         order.note(turn, changes: change)
+        turn.tabChoices = tabs.choices
         if change == .undone, order !== commandOrder {
             turn.pair(with: commandOrder.begin(change))
         }
@@ -215,18 +249,104 @@ extension AppModel {
         return tab.commandOrder
     }
 
+    /// Begin something that is no command but goes with those given before it
+    /// as one does: now, or once they are over.
+    ///
+    /// - Parameters:
+    ///   - command: The command it goes as.
+    ///   - beginning: How it begins, with its turn when it waited; that ends then or with its task.
+    /// - Returns: The task.
+    @discardableResult
+    func startInOrder(
+        as command: MailCommand, _ beginning: @escaping @MainActor (CommandOrder, CommandTurn?) -> Task<Void, Never>
+    ) -> Task<Void, Never> {
+        let window: MailTab? = messageWindows.focused
+        let order: CommandOrder = window?.commandOrder ?? commandOrder
+        guard mustWait(command, in: order) else {
+            return beginOnceLoaded(command, in: order, beginning)
+        }
+        let turn: CommandTurn = order.enqueue(historyEffect: Self.historyEffect(of: command)) { [self] turn in
+            // It was meant for the window it was given in.
+            guard messageWindows.focused === window else {
+                order.end(turn, arrived: false)
+                return Task {}
+            }
+            return beginOnceLoaded(command, in: order, as: turn, beginning)
+        }
+        return Task { await turn.finished() }
+    }
+
+    /// Begin a command now, or, when it is about the messages of a
+    /// conversation that is still being read, once they are there. What is
+    /// given meanwhile waits for it, and a click drops it.
+    ///
+    /// - Parameters:
+    ///   - command: The command it goes as.
+    ///   - order: The order it is in.
+    ///   - given: Its turn, when it waited.
+    ///   - beginning: How it begins (`startInOrder`).
+    /// - Returns: The task.
+    private func beginOnceLoaded(
+        _ command: MailCommand, in order: CommandOrder, as given: CommandTurn? = nil,
+        _ beginning: @escaping @MainActor (CommandOrder, CommandTurn?) -> Task<Void, Never>
+    ) -> Task<Void, Never> {
+        let shown: ReaderModel = commandTarget().place.tab?.reader ?? reader
+        guard Self.needsMessages(command), dependsOnOrder(command), shown.isLoading else {
+            return beginning(order, given)
+        }
+        let turn: CommandTurn = given ?? order.begin(.cursor)
+        order.note(turn, changes: .cursor)
+        let rowID: UInt64? = shown.state.row?.id
+        return Task {
+            await shown.finishedLoading()
+            guard turn.isRunning, shown.state.row?.id == rowID, commandTarget().place.tab?.reader ?? reader === shown else {
+                order.end(turn, arrived: false)
+                return
+            }
+            await beginning(order, turn).value
+        }
+    }
+
+    /// Whether a command is about the messages of the open conversation, not
+    /// only its row.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: `true` for one that finds nothing to do while they are read.
+    private static func needsMessages(_ command: MailCommand) -> Bool {
+        switch command {
+        case .nextInThread, .previousInThread, .lastInThread, .firstInThread, .print, .printConversation, .saveMessage,
+            .showHeaders, .showRawMessage, .saveAllAttachments, .findInMessage:
+            return true
+        case .next, .previous, .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .markUnread, .markRead,
+            .toggleRead, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
+            .openCommandPalette, .addAccount, .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox,
+            .showActivity, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .saveSearch,
+            .filterUnread, .filterStarred, .filterAttachments, .findNextMatch, .findPreviousMatch:
+            return false
+        }
+    }
+
     /// Begin something other than a command that changes what the next
     /// command acts on, such as a click in the sidebar: commands given from
     /// now on wait for it, also before its task runs.
     ///
     /// - Parameters:
-    ///   - change: What it changes.
+    ///   - change: What it changes; `nil` for nothing anybody waits for.
+    ///   - order: The order of the window it was given in; `nil` for the main window's.
+    ///   - given: Its turn, when it waited.
     ///   - work: What to do; it says when it has arrived (`runningTurn`).
     /// - Returns: The task.
     @discardableResult
-    func startChanging(_ change: TargetChange, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
-        let order: CommandOrder = commandOrder
-        let turn: CommandTurn = order.begin(change)
+    func startChanging(
+        _ change: TargetChange?, in order: CommandOrder? = nil, as given: CommandTurn? = nil,
+        _ work: @escaping @MainActor () async -> Void
+    ) -> Task<Void, Never> {
+        let order: CommandOrder = order ?? commandOrder
+        guard let change, let turn = takeTurn(change, in: order, as: given) else {
+            let task: Task<Void, Never> = Task { await work() }
+            given?.arrive()
+            return task
+        }
         return Task {
             await CommandTurn.Scope.$current.withValue(turn) { await work() }
             order.end(turn, arrived: false)
@@ -246,8 +366,26 @@ extension AppModel {
         }
         let order: CommandOrder = commandOrder
         let turn: CommandTurn = order.begin(change)
+        turn.tabChoices = tabs.choices
         await CommandTurn.Scope.$current.withValue(turn) { await work() }
         order.end(turn, arrived: false)
+    }
+
+    /// Whether what the current task is to bring in front may come there: not
+    /// when a tab was chosen after that was asked for.
+    var mayComeInFront: Bool {
+        guard let before = CommandTurn.Scope.current?.tabChoices else {
+            return true
+        }
+        return before == tabs.choices
+    }
+
+    /// Show the mailbox tab for a command that changes the list, unless a
+    /// tab was chosen after it was given.
+    func revealMailboxTab() {
+        if mayComeInFront {
+            tabs.selectMailbox()
+        }
     }
 
     /// Show a mailbox somebody chose in the sidebar. A command given right
@@ -257,7 +395,8 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     func startSelecting(_ selection: SidebarSelection) -> Task<Void, Never> {
-        startChanging(.list) { await self.select(selection) }
+        tabs.noteChoice()
+        return startChanging(.list) { await self.select(selection) }
     }
 
     /// Show the results of a saved search chosen in the sidebar, as `startSelecting` does a mailbox.
@@ -266,6 +405,7 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     func startSavedSearch(_ id: Int64) -> Task<Void, Never> {
-        startChanging(.list) { await self.openSavedSearch(id) }
+        tabs.noteChoice()
+        return startChanging(.list) { await self.openSavedSearch(id) }
     }
 }

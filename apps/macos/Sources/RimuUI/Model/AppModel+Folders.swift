@@ -393,7 +393,8 @@ extension AppModel {
     ///   - mailboxID: The folder that was created.
     ///   - name: Its own name.
     ///   - isLabel: Whether the account has labels (Gmail).
-    func undoFolderCreated(accountID: Int64, mailboxID: Int64, name: String, isLabel: Bool) async {
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func undoFolderCreated(accountID: Int64, mailboxID: Int64, name: String, isLabel: Bool) async -> Bool {
         do {
             try requireFolder(mailboxID, accountID: accountID)
             try await withFolderSecret(accountID) { service, secret in
@@ -401,10 +402,11 @@ extension AppModel {
             }
         } catch {
             showFailure(FolderDeleteText.failed(.delete, reason: ErrorText.describe(error)))
-            return
+            return false
         }
         await leaveDeletedFolders()
         undoArrived()
+        return true
     }
 
     /// Undo a rename: give the folder its old own name back; refused

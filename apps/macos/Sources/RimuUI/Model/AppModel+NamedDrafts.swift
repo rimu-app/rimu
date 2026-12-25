@@ -84,7 +84,7 @@ extension AppModel {
     ///
     /// - Parameter accountID: The account.
     func workFinished(of accountID: Int64) async {
-        while workUnderWay.mayConcern(accountID) || undo.isUndoingSend(from: accountID)
+        while workUnderWay.mayConcern(accountID)
             || settings.namedDrafts.written(for: accountID).contains(where: \.hasWorkUnderWay)
         {
             try? await Task.sleep(for: .milliseconds(5))

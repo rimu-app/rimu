@@ -104,6 +104,7 @@ extension AppModel {
             compose.keepUnsaved(editor)
             noteWritten(editor)
         }
+        forgetTooLate(for: removed.unsent.map(\.outboxId))
         let gone: Set<Int64> = Set(removed.unsent.map(\.outboxId) + removed.undelivered.map(\.outboxId))
         undo.forget { $0.outboxID.map(gone.contains) ?? false }
         if !removed.undelivered.isEmpty {

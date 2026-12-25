@@ -13,6 +13,12 @@ struct CommandTarget {
     let inMessageWindow: Bool
     /// The message selected in the Outbox, for a command given there.
     let outgoingID: Int64?
+    /// What is open there, to print or to save.
+    var open: OpenTarget?
+    /// The find bar shown there, if any.
+    var openFind: FindInMessageModel?
+    /// The source window that has the keyboard, if one does.
+    var sourceWindow: MessageSourceModel?
 
     /// Whether the command was given in the Outbox, which has its own
     /// meaning for some: not when a mail tab or a window was in front of it.
@@ -44,6 +50,8 @@ extension AppModel {
         CommandTarget(
             row: actionRow, selection: bulkTargets,
             place: CommandPlace(tab: detached, source: list.source), inMessageWindow: messageWindows.focused != nil,
-            outgoingID: outbox.selectedID)
+            outgoingID: outbox.selectedID, open: openTarget,
+            openFind: openFind,
+            sourceWindow: sources.focused)
     }
 }

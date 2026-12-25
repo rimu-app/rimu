@@ -3937,7 +3937,13 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   not count either, and a result that started the app stays in front of it.
   A command acts on what was open or selected when it was given, also when
   another tab comes forward before its task begins (`CommandTarget`, taken in
-  `AppModel.start`). A key or a click that moves the cursor, the focus in a
+  `AppModel.start`), and so do those that print, save or show the source of
+  what is open (`OpenTarget`). What was chosen last is noted with the key or
+  click too, not once its task begins or a wait is over: Undo puts the cursor
+  back only while nothing was opened or selected since (`LastChoice`), and a
+  command that shows the mailbox tab or a new one does not come in front of a
+  tab chosen after it, nor in front of the mailbox tab when Go to Inbox, a
+  mailbox or a filter was chosen after it. A key or a click that moves the cursor, the focus in a
   conversation or the selection therefore does so at once, and its task only
   loads what is shown (`CursorMove`): `j` and `e` in quick succession archive
   the row `j` went to. What a command changes only once the core or the list
@@ -3951,12 +3957,43 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   waiting, and drops it, or with its target. It waits until the
   cursor is there, not until the next conversation has loaded. When the first
   one fails or does not get there, or opens a question or a picker, those
-  that wait are dropped. Compose, the search field, the palette and Sync wait
+  that wait are dropped. The palette, the Move picker, the Snooze menu and the
+  field for a saved search's name open within the key press, so the next key is
+  theirs; the label picker, which reads the labels first, stays closed when
+  something else was opened meanwhile. A command that does nothing where it is
+  given holds nothing back. Compose, the search field, the palette and Sync wait
   for nothing; Go to Inbox only follows what already waits, and Undo what
   is being moved or marked, which it is to take back. The next command waits
   until the list and the cursor are where Undo puts them, also when Undo was
-  given in a message window, and is dropped when Undo fails or comes too late.
-  A star or a read mark holds back only Undo and the next star or read mark.
+  given in a message window, and is dropped when Undo, of whatever kind, fails
+  or comes too late, also for a part (`UndoOutcome`): it would act on something
+  else, and take the reason off the screen. Only Undo of a folder's renaming
+  or deletion, and of the making of one that is not on screen, holds nothing
+  back: the server takes its time for it.
+  What can be taken back for a limited time only (a send, also a scheduled or
+  an unsubscribe one, an answer to an invitation, a deletion for good) is
+  asked of the core at the click or key, before any of that is waited for
+  (`UndoRequest`); only what it changes on screen comes in its turn, also when
+  that turn is dropped. Which action `z` is about is told from the order in
+  which the actions and the commands under way came.
+  An action goes into the history by when its command was given, not by when
+  the core was done with it, and `z` after a click is still about an action
+  that was under way at the click.
+  A star or a read mark holds back only Undo, the next star or read mark, and
+  what comes out otherwise without it: Archive, Delete and Spam, the Unread
+  and Starred filters, and what opens or steps through the conversation.
+  A conversation opened marks what it expands read by itself; a mark given
+  after that wins, however late the other is stored (`AppModel.noteMarks`).
+  What is about the messages of the open conversation (`n`, `p`, Find, Print,
+  Save, the source) waits while they are read, and a click drops it.
+  So does whatever else can be undone but leaves the cursor alone (a row menu's
+  item on another row, a blocked sender, an answer to an invitation, an
+  unsubscribe mail): `z` right after it is about it.
+  All of this counts from the key or click, whatever its way: an item of a
+  row's menu or of VoiceOver's actions, a folder or a time picked, the button of
+  a question, ⌘Return on a search result, a Spotlight pick. A view therefore
+  calls a `start…` function (`startChanging`, `startInOrder`) and never puts
+  one of these into a task of its own, which begins later than the next key.
   A click on a row or a tab and a mailbox chosen in
   the sidebar are never held back: they drop what waits, and the commands
   after them are about what was clicked. One chosen in an open row menu acts on the menu's row in

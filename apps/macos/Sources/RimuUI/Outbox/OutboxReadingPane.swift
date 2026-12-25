@@ -125,7 +125,7 @@ struct OutboxReadingPane: View {
         case .edit:
             Task { await model.editOutgoing(id) }
         case .cancel:
-            Task { await model.cancelOutgoing(id) }
+            model.startCancellingOutgoing(id)
         }
     }
 

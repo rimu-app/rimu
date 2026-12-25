@@ -202,7 +202,7 @@ final class RemovalTableTests: XCTestCase {
         case .undoSend, .undoScheduled:
             await model.undoFromBar()
         case .undoInRow:
-            await model.undoOutgoing(try XCTUnwrap(rig.model.outbox.entries.first?.id))
+            await model.startUndoOutgoing(try XCTUnwrap(rig.model.outbox.entries.first?.id)).value
         case .send:
             await write(in: model).send()
         case .sendQuickReply:
@@ -312,6 +312,7 @@ final class RemovalTableTests: XCTestCase {
                     XCTAssertTrue(editor.holdsUnsaved, name)
                     XCTAssertNil(model.undo.offer, name)
                     XCTAssertFalse(model.notice?.contains("no draft") ?? false, "\(name): \(model.notice ?? "")")
+                    XCTAssertNotEqual(model.notice, AppModel.alreadyOnItsWay, name)
                     // It goes on as any draft.
                     editor.chooseFrom(accountID: 2, email: "personal@example.com")
                     await model.compose.closeWindow(editor)

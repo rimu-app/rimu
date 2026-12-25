@@ -132,6 +132,7 @@ extension AppModel {
                 return
             }
             undo.present(UndoOffer(kind: .savedSearchRemoved(removed), label: SavedSearchText.removed(removed.name)))
+            runningTurn?.arrive()
         } catch {
             notice = "Could not remove the saved search: \(ErrorText.describe(error))"
         }
@@ -141,11 +142,15 @@ extension AppModel {
     /// shows as a notice.
     ///
     /// - Parameter removed: The removed saved search.
-    func restoreSavedSearch(_ removed: SavedSearchInfo) async {
+    /// - Returns: Whether it is in the sidebar, also when the same search
+    ///   was saved again meanwhile; a notice says why not.
+    func restoreSavedSearch(_ removed: SavedSearchInfo) async -> Bool {
         do {
             try await savedSearches.restore(removed)
+            return true
         } catch {
             notice = "Could not bring the saved search back: \(ErrorText.describe(error))"
+            return false
         }
     }
 }

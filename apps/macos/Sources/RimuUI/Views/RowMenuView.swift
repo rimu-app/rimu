@@ -88,7 +88,7 @@ struct RowMenuView: View {
         return Button {
             // Taken at the click: another tab may come forward before the task runs.
             let press: RowMenuPress? = model.rowMenuPress(item)
-            Task { await model.chooseRowMenu(press) }
+            model.startRowMenu(press)
         } label: {
             HStack(spacing: 6) {
                 Text(item.title)
@@ -132,7 +132,7 @@ struct RowMenuView: View {
             model.moveRowMenuHighlight(by: 1)
         case .run:
             let press: RowMenuPress? = model.highlightedRowMenuPress()
-            Task { await model.chooseRowMenu(press) }
+            model.startRowMenu(press)
         case .close:
             model.closeRowMenu()
         }

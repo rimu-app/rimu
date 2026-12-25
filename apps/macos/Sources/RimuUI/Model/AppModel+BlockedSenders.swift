@@ -48,6 +48,7 @@ extension AppModel {
             UndoOffer(
                 kind: .senderBlock(address: address, wasBlocked: !blocked, inSettings: false),
                 label: blocked ? BlockedSenderText.blocked(address) : BlockedSenderText.unblocked(address)))
+        runningTurn?.arrive()
     }
 
     /// Remove a sender from the blocked list (Settings › Rules): applies at
@@ -82,11 +83,14 @@ extension AppModel {
     /// - Parameters:
     ///   - address: The sender's address.
     ///   - blocked: Whether it was blocked before.
-    func restoreSenderBlock(_ address: String, blocked: Bool) async {
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func restoreSenderBlock(_ address: String, blocked: Bool) async -> Bool {
         do {
             try await storeSenderBlocked(address, blocked: blocked)
+            return true
         } catch {
             notice = "Could not change the blocked sender: \(ErrorText.describe(error))"
+            return false
         }
     }
 

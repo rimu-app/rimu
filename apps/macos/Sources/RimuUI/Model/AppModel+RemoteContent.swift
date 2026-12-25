@@ -52,11 +52,14 @@ extension AppModel {
     /// Undo a removal: set the sender's rule again. A failure shows as a notice.
     ///
     /// - Parameter address: The sender's lower-cased address.
-    func restoreRemoteSender(_ address: String) async {
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func restoreRemoteSender(_ address: String) async -> Bool {
         do {
             try await setRemoteSenderRule(address, always: true)
+            return true
         } catch {
             notice = "Could not change the rule: \(ErrorText.describe(error))"
+            return false
         }
     }
 

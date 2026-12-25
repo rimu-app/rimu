@@ -554,9 +554,9 @@ final class QuitAdditionsTests: XCTestCase {
                 XCTAssertEqual(editor.savedDraftID.flatMap { service.savedDraft($0) }?.subject, isSaved ? "Original" : nil, name)
                 XCTAssertNotNil(ComposeBottomBar.errorText(sendError: editor.sendError, saveError: editor.saveError), name)
                 XCTAssertEqual(
-                    ComposeTitleBar.statusText(
+                    ComposeStatus(
                         sendError: editor.sendError, saveError: editor.saveError, attachmentNotice: editor.attachmentNotice,
-                        savedText: editor.savedText, isZen: false), "Could not read the file", name)
+                        savedText: editor.savedText, isZen: false).text, "Could not read the file", name)
                 XCTAssertEqual(
                     editor.unsavedReason(since: 0), "Not enough disk space.\nCould not read the file.", name)
 

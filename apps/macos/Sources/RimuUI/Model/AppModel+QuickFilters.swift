@@ -55,7 +55,7 @@ extension AppModel {
             filters.insert(filter)
         }
         await changing(.list) {
-            tabs.selectMailbox()
+            revealMailboxTab()
             reader.clear()
             await list.setFilters(filters)
             if list.filters == filters, list.loadError == nil {

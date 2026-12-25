@@ -129,6 +129,8 @@ public final class ReaderModel {
             }
         }
     }
+    /// When a message was last expanded here, or a conversation opened.
+    @ObservationIgnored private(set) var expandedAt: ContinuousClock.Instant = .now
     /// Those who wait until nothing is being loaded (`finishedLoading`).
     @ObservationIgnored private var waitingForLoad: [CheckedContinuation<Void, Never>] = []
     /// The thread's focused message: where `n`/`p` move from (and, once they
@@ -520,6 +522,7 @@ public final class ReaderModel {
         _ row: MessageRow, conversation: Bool, expanding target: UInt64? = nil, highlight: SearchHighlight? = nil,
         opening: ReaderOpening = .ofRow, isChoice: Bool = true
     ) -> ReaderLoad {
+        expandedAt = .now
         loadingMailbox = row.mailboxId
         switch opening {
         case .ofRow:
@@ -675,13 +678,26 @@ public final class ReaderModel {
     /// - Returns: The message if it was newly expanded, else nothing.
     @discardableResult
     public func expand(_ id: UInt64, isChoice: Bool = true) async -> [MessageRow] {
+        guard let arrival = beginExpand(id, isChoice: isChoice) else {
+            return []
+        }
+        return await finishFocus(arrival)
+    }
+
+    /// The part of `expand` that waits for nothing: the message has the focus.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - isChoice: Whether it counts in `choices`.
+    /// - Returns: The message, for `finishFocus`; `nil` when it is not shown.
+    func beginExpand(_ id: UInt64, isChoice: Bool = true) -> FocusMove? {
         choices += isChoice ? 1 : 0
         expandedOnArrival = nil
         if missingID != nil {
             // The user turned to a message that is shown.
             askedID = nil
         }
-        return await open(id, focusing: true)
+        return beginOpen(id, focusing: true)
     }
 
     /// Expand a message, rendering it if needed.
@@ -710,6 +726,9 @@ public final class ReaderModel {
         if focusing {
             focusedID = id
         }
+        if focusing {
+            expandedAt = .now
+        }
         update(id) { $0.isExpanded = true }
         return FocusMove(id: id, wasExpanded: message.isExpanded)
     }
@@ -734,8 +753,19 @@ public final class ReaderModel {
     /// - Returns: The message if it was newly expanded.
     @discardableResult
     public func toggle(_ id: UInt64) async -> [MessageRow] {
-        guard let message = state.messages.first(where: { $0.id == id }) else {
+        guard let arrival = beginToggle(id) else {
             return []
+        }
+        return await finishFocus(arrival)
+    }
+
+    /// The part of `toggle` that waits for nothing.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The message when it expands, for `finishFocus`; else `nil`.
+    func beginToggle(_ id: UInt64) -> FocusMove? {
+        guard let message = state.messages.first(where: { $0.id == id }) else {
+            return nil
         }
         if message.isExpanded {
             choices += 1
@@ -746,9 +776,9 @@ public final class ReaderModel {
             if focusedID == id {
                 focusedID = state.messages.last { $0.isExpanded }?.id
             }
-            return []
+            return nil
         }
-        return await expand(id)
+        return beginExpand(id)
     }
 
     /// Move the focus to the next or previous message of the thread (`n`/`p`);
