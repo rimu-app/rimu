@@ -74,15 +74,19 @@ public final class PushCoordinator {
     @ObservationIgnored private let service: MailService
     /// Where secrets come from.
     @ObservationIgnored private let secrets: SecretStore
+    /// Whether connections start at all (off in a snapshot run).
+    @ObservationIgnored private let isOn: Bool
 
     /// Create a coordinator.
     ///
     /// - Parameters:
     ///   - service: The mail core.
     ///   - secrets: Where secrets come from.
-    public init(service: MailService, secrets: SecretStore) {
+    ///   - isOn: Whether it runs at all; a snapshot run has it off.
+    public init(service: MailService, secrets: SecretStore, isOn: Bool = true) {
         self.service = service
         self.secrets = secrets
+        self.isOn = isOn
     }
 
     /// Start live updates for an account unless they already run (or it is
@@ -102,7 +106,7 @@ public final class PushCoordinator {
     ///
     /// - Parameter account: The account.
     public func start(_ account: AccountInfo) async {
-        guard !removing.contains(account.id) else {
+        guard isOn, !removing.contains(account.id) else {
             return
         }
         let service: MailService = self.service

@@ -100,7 +100,7 @@ public final class UpdatesModel {
     private static func makeShared() -> UpdatesModel {
         let info: [String: Any] = Bundle.main.infoDictionary ?? [:]
         let environment: [String: String] = ProcessInfo.processInfo.environment
-        if environment["RIMU_SNAPSHOT_DIR"] != nil {
+        if SnapshotMode.isOn(environment: environment) {
             return UpdatesModel(service: SampleUpdateService(), version: "1.0", build: "160")
         }
         let service: (any UpdateService)? =

@@ -38,7 +38,7 @@ enum UpdateFeed {
     ///   A development run (`swift run`, the tests) and a build packaged
     ///   before the key exists get `false` and never check.
     static func isConfigured(info: [String: Any], bundleURL: URL, environment: [String: String]) -> Bool {
-        guard bundleURL.pathExtension == "app", environment["RIMU_SNAPSHOT_DIR"] == nil else {
+        guard bundleURL.pathExtension == "app", !SnapshotMode.isOn(environment: environment) else {
             return false
         }
         let feed: String = (info[feedKey] as? String) ?? ""

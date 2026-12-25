@@ -114,20 +114,6 @@ public final class MainColumns {
         store.set(Double(listWidth), forKey: Keys.listWidth)
     }
 
-    /// The store for a run of the app: a snapshot run
-    /// (`RIMU_SNAPSHOT_DIR`) has one of its own in memory, so its pictures
-    /// show the design's columns and the user's stay as they are.
-    ///
-    /// - Parameters:
-    ///   - preferences: The app's preferences.
-    ///   - environment: The process environment.
-    /// - Returns: `preferences`, or an empty store in a snapshot run.
-    static func preferences(
-        _ preferences: PreferenceStore, environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> PreferenceStore {
-        environment["RIMU_SNAPSHOT_DIR"].map { !$0.isEmpty } ?? false ? MemoryPreferences() : preferences
-    }
-
     /// A stored width.
     ///
     /// - Parameters:

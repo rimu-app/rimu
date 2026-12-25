@@ -79,7 +79,7 @@ final class DefaultMailApp {
     /// - Returns: The sample in a snapshot run, else the live model.
     private static func makeShared() -> DefaultMailApp {
         let environment: [String: String] = ProcessInfo.processInfo.environment
-        guard environment["RIMU_SNAPSHOT_DIR"] != nil else {
+        guard SnapshotMode.isOn(environment: environment) else {
             return DefaultMailApp(registry: SystemMailHandlerRegistry(), bundleURL: Bundle.main.bundleURL)
         }
         let rimu: URL = URL(fileURLWithPath: "/Applications/Rimu.app")

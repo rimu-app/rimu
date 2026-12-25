@@ -77,6 +77,9 @@ extension AppModel {
     /// - Parameter pauses: The rest after each kind of round.
     func startMeaningIndexing(pauses: MeaningPauses = .standard) {
         meaningTask?.cancel()
+        guard environment.startsServices else {
+            return
+        }
         meaningTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let round = await self?.meaningIndexRound() else {
