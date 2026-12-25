@@ -4,6 +4,8 @@ import SwiftUI
 /// 9/10/9/12, 10 apart, top-aligned, radius 8; a 16 pt icon, the title (Body
 /// Medium) over the detail (Caption, text/secondary) 2 apart and filling,
 /// then the action (12 Semibold; none when the content has no action text).
+/// Both texts take one line; a longer detail, such as a list of files, is cut
+/// and shows whole as the detail's tooltip.
 /// Colours and icon come from its kind; a banner may name its own icon.
 struct StatusBanner: View {
     /// What it says.
@@ -29,6 +31,7 @@ struct StatusBanner: View {
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textSecondary)
                     .frame(height: Metrics.scaled(14))
+                    .help(content.detail)
             }
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
