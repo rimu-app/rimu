@@ -135,17 +135,17 @@ impl Store {
 
     /// Settle the copies the server did not name, once their moves are over.
     ///
-    /// Inputs: the account and the mailboxes the server just listed whole. A
-    /// message with a queued action waits, and so does one whose old or new
-    /// mailbox is not among those. The others are forgotten; nothing is
-    /// removed. Returns the mailboxes that hold a message twice
+    /// Input: the account. A message with a queued action waits, and so does
+    /// one whose old or new mailbox was not read to its end since the server's
+    /// last word on it. The others are forgotten; nothing is removed. Returns the mailboxes that hold a message twice
     /// because of it, or that hold it beside its original, one per message.
-    pub fn settle_unnamed_copies(&self, account: AccountId, listed: &HashSet<MailboxId>) -> Result<Vec<MailboxId>> {
+    pub fn settle_unnamed_copies(&self, account: AccountId) -> Result<Vec<MailboxId>> {
         self.write(|tx| {
             let sql = format!(
                 "SELECT c.id, c.message_id, c.source_mailbox_id, c.source_uid, d.id
-                 FROM copied_move c JOIN mailbox d ON d.id = c.mailbox_id
-                 WHERE d.account_id = ?1 AND c.uid IS NULL AND {NOTHING_QUEUED} ORDER BY c.id"
+                 FROM copied_move c JOIN mailbox d ON d.id = c.mailbox_id JOIN mailbox s ON s.id = c.source_mailbox_id
+                 WHERE d.account_id = ?1 AND c.uid IS NULL AND {NOTHING_QUEUED}
+                   AND d.read_at > c.answered_at AND s.read_at > c.answered_at ORDER BY c.id"
             );
             let notes: Vec<(CopiedMoveId, i64, MailboxId, u32, MailboxId)> = tx
                 .prepare_cached(&sql)?
@@ -157,16 +157,14 @@ impl Store {
             let mut twice = Vec::new();
             let mut told = HashSet::new();
             for (id, message, source, source_uid, dest) in notes {
-                if !listed.contains(&source) || !listed.contains(&dest) {
-                    continue;
-                }
                 forget(tx, id)?;
+                let anywhere = source_uid == CAME_BACK;
                 let has_two: bool = tx.query_row(
                     "SELECT count(*) + (count(*) > 0 AND EXISTS (SELECT 1 FROM mailbox_message
-                                                                 WHERE mailbox_id = ?3 AND uid = ?4 AND message_id = ?1))
+                                                                 WHERE mailbox_id = ?3 AND (uid = ?4 OR ?5) AND message_id = ?1))
                             > 1
                      FROM mailbox_message WHERE message_id = ?1 AND mailbox_id = ?2 AND uid > 0",
-                    params![message, dest.0, source.0, source_uid],
+                    params![message, dest.0, source.0, source_uid, anywhere],
                     |row| row.get(0),
                 )?;
                 if has_two && told.insert((message, dest)) {
@@ -188,11 +186,42 @@ impl Store {
     }
 }
 
+/// In place of the original's UID in the note of a copy without a name: the
+/// message was moved back ([`came_back`]) under a UID that may not be known.
+const CAME_BACK: u32 = 0;
+
 /// Delete a note.
 ///
 /// Inputs: the transaction and the note. Returns an error if the statement fails.
 fn forget(tx: &Transaction<'_>, id: CopiedMoveId) -> Result<()> {
     tx.execute("DELETE FROM copied_move WHERE id = ?1", [id.0])?;
+    Ok(())
+}
+
+/// The newest copy the server named to a move, as its UID and UIDVALIDITY.
+///
+/// Inputs: the transaction and the move.
+pub(crate) fn named_copy(tx: &Transaction<'_>, action: ActionId) -> Result<Option<(u32, u32)>> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT uid, uidvalidity FROM copied_move
+             WHERE action_id = ?1 AND uid IS NOT NULL AND uidvalidity IS NOT NULL ORDER BY id DESC LIMIT 1",
+        )?
+        .query_row([action.0], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?)
+}
+
+/// Note that a message is back where it was moved from, by an undo or by hand.
+///
+/// Inputs: the transaction, the message, the mailbox it was moved back from
+/// and the one it is in again. It has another UID there. A copy without a
+/// name that is left in the first is beside its original again.
+pub(crate) fn came_back(tx: &Transaction<'_>, message: i64, from: MailboxId, to: MailboxId) -> Result<()> {
+    tx.execute(
+        "UPDATE copied_move SET source_uid = ?4
+         WHERE message_id = ?1 AND mailbox_id = ?2 AND source_mailbox_id = ?3 AND uid IS NULL",
+        params![message, from.0, to.0, CAME_BACK],
+    )?;
     Ok(())
 }
 

@@ -33,6 +33,7 @@ mod invite_answers;
 mod invite_versions;
 mod kept_files;
 mod labels;
+mod made_copies;
 mod mailbox_admin;
 mod mailbox_name;
 mod outbox;
@@ -43,6 +44,7 @@ mod private_file;
 mod query;
 #[cfg(test)]
 mod query_plans;
+mod reading_order;
 mod remote_senders;
 mod rule_queue;
 mod rules;
@@ -65,7 +67,7 @@ mod unreadable_files;
 mod unsubscribe_requests;
 mod waiting;
 
-pub use actions::{Action, ActionId, ActionKind, ActionTarget, Refused, ToSend};
+pub use actions::{Action, ActionId, ActionKind, ActionTarget, Refused, ToSend, UndoneActions};
 pub use addresses::AddressSuggestion;
 pub use backup::{
     automatic_backups, backup_summary, recover, AccountToSignIn, AutomaticBackup, Backup, BackupError, BackupFile,
@@ -98,6 +100,7 @@ pub use mailbox_name::{decode_mailbox_name, encode_mailbox_name};
 pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState, MAY_HAVE_BEEN_DELIVERED};
 pub use outgoing_signing::OutgoingSigning;
 pub use private_dir::{create_private_dir, restrict_to_owner};
+pub use reading_order::ReadingStart;
 pub use rule_queue::{Arrival, InboxMessage};
 pub use rules::{
     MatchMode, Rule, RuleAction, RuleActionKind, RuleCondition, RuleDraft, RuleError, RuleField, RuleId, RuleProblem,

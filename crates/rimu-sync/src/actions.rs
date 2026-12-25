@@ -183,7 +183,7 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
     let mut report = FlushReport::default();
     let actions = blocking(|| {
         core.store().queue_waiting_marks(account, now)?;
-        core.store().settle_undone_actions(account, now, &HashSet::new())?;
+        report.rejected += core.store().settle_undone_actions(account, now)?.given_up;
         core.store().due_actions(account, now)
     })?;
     if actions.is_empty() {
@@ -238,7 +238,8 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
             Ok(Sent::Rejected { reason, refused }) => {
                 tracing::warn!(action = action.id.0, reason, "server refused an action; rolling it back");
                 let half = under_fence(core, fence, || core.store().reject_sent_action(action.id, refused))?;
-                works.extend(half.map(Work::One));
+                // Next, before a later move takes the message away.
+                half.into_iter().for_each(|half| works.push_front(Work::One(half)));
                 report.rejected += 1;
             }
             Ok(Sent::Postponed { reason, refused }) => {
@@ -248,7 +249,7 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
                 if waits == Some(false) {
                     tracing::warn!(action = action.id.0, reason, "server kept refusing an action; rolling it back");
                     let half = under_fence(core, fence, || core.store().reject_sent_action(action.id, refused))?;
-                    works.extend(half.map(Work::One));
+                    half.into_iter().for_each(|half| works.push_front(Work::One(half)));
                     report.rejected += 1;
                 } else {
                     waiting.insert(action.doc_id);
@@ -371,17 +372,13 @@ async fn send<S: ImapStream>(
     };
     let (mailbox, uid) = (target.mailbox, target.uid);
     let made = match action.kind {
-        ActionKind::Move { .. } if !server.can_move => {
+        ActionKind::Move { .. } => {
             match copied_moves::copy_still_there(core, fence, session, selected, action).await? {
                 Ok(made) => made,
                 Err(refused) => return Ok(refused),
             }
         }
-        ActionKind::Move { .. }
-        | ActionKind::SetFlags { .. }
-        | ActionKind::AddLabel { .. }
-        | ActionKind::RemoveLabel
-        | ActionKind::Delete => None,
+        ActionKind::SetFlags { .. } | ActionKind::AddLabel { .. } | ActionKind::RemoveLabel | ActionKind::Delete => None,
     };
     let opened = match open_to_change(session, selected, mailbox, &target.mailbox_name).await? {
         Ok(opened) => opened,
@@ -430,7 +427,12 @@ async fn send<S: ImapStream>(
         }
         ActionKind::Move { dest } => {
             let dest_name = quote(&other_name(&target)?);
-            if server.can_move {
+            if made.is_none() && copied_moves::was_done(core, session, action.id, uid).await? {
+                return Ok(Sent::Applied(None));
+            }
+            // A move that has a copy already goes on from it: MOVE would make
+            // another one.
+            if server.can_move && made.is_none() {
                 return copy_command(session, format!("UID MOVE {uid} {dest_name}")).await;
             }
             let (made, has_uidplus) = (made.as_ref(), server.has_uidplus);

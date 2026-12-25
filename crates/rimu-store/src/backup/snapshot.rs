@@ -9,7 +9,7 @@
 //! "Backup and recovery" in `docs/architecture.md`, and in [`tests`], which
 //! fail when a table or column is added that neither list has.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
@@ -196,6 +196,9 @@ pub(super) struct Snapshot {
     pub ids: HighestIds,
     /// The tables some of whose rows could not be read.
     pub incomplete: BTreeSet<&'static str>,
+    /// The files listed for templates whose own row could not be read, a list
+    /// for each. No backup is made of such a database; recovery needs them.
+    pub stray_template_files: Vec<Vec<TemplateFileData>>,
     /// Where the files are, by hash (hex).
     sources: HashMap<String, FileSource>,
 }
@@ -264,9 +267,10 @@ impl Snapshot {
     pub fn read(conn: &Connection, template_files: &Path) -> Self {
         let mut reader = Reader { conn, incomplete: BTreeSet::new() };
         let mut sources = HashMap::new();
+        let (templates, stray_template_files) = templates(&mut reader, template_files, &mut sources);
         let data = LocalData {
             accounts: accounts(&mut reader, &mut sources),
-            templates: templates(&mut reader, template_files, &mut sources),
+            templates,
             saved_searches: saved_searches(&mut reader),
             blocked_senders: senders(&mut reader, &tables::BLOCKED_SENDER),
             trusted_senders: senders(&mut reader, &tables::REMOTE_SENDER),
@@ -274,7 +278,7 @@ impl Snapshot {
             settings: settings(&mut reader),
             pgp_keys: pgp_keys(&mut reader),
         };
-        Self { data, ids: highest_ids(conn), incomplete: reader.incomplete, sources }
+        Self { data, ids: highest_ids(conn), incomplete: reader.incomplete, stray_template_files, sources }
     }
 
     /// Read a file the data names.
@@ -565,20 +569,18 @@ fn message_file(stored: &[u8], sources: &mut HashMap<String, FileSource>) -> Opt
 
 /// The templates, by id. Their files are hashed here: the store names them
 /// by random keys. A file that is gone or cannot be read is still named, by
-/// a mark in place of its hash ([`TemplateFileData::missing`]).
+/// a mark in place of its hash ([`TemplateFileData::missing`]). Returns them
+/// and the files left over, by the template they are listed for.
 fn templates(
     reader: &mut Reader<'_>,
     template_files: &Path,
     sources: &mut HashMap<String, FileSource>,
-) -> Vec<TemplateData> {
+) -> (Vec<TemplateData>, Vec<Vec<TemplateFileData>>) {
     let rows = reader.rows(&tables::TEMPLATE);
     let mut files = reader.rows_by(&tables::TEMPLATE_FILE, "template_id");
-    let mut templates = Vec::new();
-    for row in rows {
-        let (Some(id), Some(name)) = (row.int("id"), row.text("name")) else { continue };
-        let mut files = files.remove(&id).unwrap_or_default();
+    let mut described = |mut files: Vec<RawRow>| -> Vec<TemplateFileData> {
         files.sort_by_key(|file| (file.int("position"), file.int("id")));
-        let files = files.iter().filter_map(|file| {
+        let described = files.iter().filter_map(|file| {
             let missing = TemplateFileData::missing(file.int("id")?);
             let key = file.text_or_empty("key");
             let hash = match crate::templates::file_path(template_files, &key).and_then(|path| hash_file(&path)) {
@@ -591,14 +593,20 @@ fn templates(
             let (filename, mime) = (file.text_or_empty("filename"), file.text_or_empty("mime"));
             Some(TemplateFileData { filename, mime, file: hash, key })
         });
+        described.collect()
+    };
+    let mut templates = Vec::new();
+    for row in rows {
+        let (Some(id), Some(name)) = (row.int("id"), row.text("name")) else { continue };
         templates.push(TemplateData {
             name,
             subject: row.text_or_empty("subject"),
             markdown: row.text_or_empty("markdown"),
-            files: files.collect(),
+            files: described(files.remove(&id).unwrap_or_default()),
         });
     }
-    templates
+    let strays: BTreeMap<i64, Vec<RawRow>> = files.into_iter().collect();
+    (templates, strays.into_values().map(described).collect())
 }
 
 /// The hash of a file's bytes as hex, or `None` when it cannot be read.

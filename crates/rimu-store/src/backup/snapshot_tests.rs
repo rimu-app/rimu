@@ -9,7 +9,7 @@ use crate::db::Store;
 
 /// Tables with nothing to back up, and why. "Mail" is made again by sync,
 /// "derived" from other tables, "fetched" is on the internet.
-const LEFT_OUT: [(&str, &str); 32] = [
+const LEFT_OUT: [(&str, &str); 33] = [
     ("account_id_floor", "in the header's ids"),
     ("action", "queued changes of mail are not repeated after a restore"),
     ("action_batch", "as `action`"),
@@ -26,6 +26,7 @@ const LEFT_OUT: [(&str, &str); 32] = [
     ("mailbox_message", "mail"),
     ("message", "mail"),
     ("message_id_floor", "in the header's ids"),
+    ("reading_clock", "as `action`"),
     ("recognized_text", "read from the attachments again"),
     ("scan", "derived from mail"),
     ("sender_logo", "fetched"),
@@ -47,7 +48,7 @@ const LEFT_OUT: [(&str, &str); 32] = [
 /// Columns of the tables that are read which are left out, and why.
 const LEFT_OUT_COLUMNS: [(&str, &[&str]); 8] = [
     // Where the server is with the mailbox: starts anew.
-    ("mailbox", &["uidvalidity", "uidnext", "highestmodseq"]),
+    ("mailbox", &["uidvalidity", "uidnext", "highestmodseq", "read_at"]),
     // The revision belongs to open windows; the others say how a message
     // whose sending was cancelled had been built, and the user chooses anew.
     // Without `copies_unrecorded` nothing on the server is taken for a

@@ -353,7 +353,8 @@ impl Store {
     /// system's search index gets a removal note (see
     /// [`Store::system_search_removed`]). Returns the ids of the deleted
     /// messages, which the caller must also remove from the search indexes.
-    /// One with a queued action stays until that is settled.
+    /// One with a queued action stays until that is settled, and one that was
+    /// moved until the mailbox it went to was read since.
     pub fn purge_orphans(&self, account: AccountId) -> Result<Vec<DocId>> {
         self.purge_except(account, KEEP_QUEUED)
     }
@@ -372,7 +373,8 @@ impl Store {
     /// Inputs: the account and which messages stay, as for
     /// [`delete_orphans_except`].
     fn purge_except(&self, account: AccountId, keep: &str) -> Result<Vec<DocId>> {
-        let orphans = self.write(|tx| delete_orphans_except(tx, account, keep))?;
+        let keep = format!("({keep} OR {MOVED_UNSEEN})");
+        let orphans = self.write(|tx| delete_orphans_except(tx, account, &keep))?;
         let mut ids = Vec::with_capacity(orphans.len());
         for (id, hash) in &orphans {
             self.discard_stored_hash(hash);
@@ -394,6 +396,11 @@ const KEEP_QUEUED: &str = "EXISTS (SELECT 1 FROM action a WHERE a.message_id = m
 const KEEP_WAITING: &str = "(message.marks_waiting != 0 OR message.rules_state != 0
     OR EXISTS (SELECT 1 FROM copied_move c WHERE c.message_id = message.id)
     OR EXISTS (SELECT 1 FROM action a WHERE a.message_id = message.id AND a.state = 'pending'))";
+
+/// SQL that holds for a message the server moved to a mailbox that was not
+/// read to its end since: it has a copy there that is not known here.
+const MOVED_UNSEEN: &str = "EXISTS (SELECT 1 FROM action a JOIN mailbox d ON d.id = a.dest_mailbox_id
+    WHERE a.message_id = message.id AND a.state = 'done' AND a.answered_at >= d.read_at)";
 
 /// Delete an account's messages that have no copy left, in a transaction.
 ///
