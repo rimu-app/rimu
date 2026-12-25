@@ -511,7 +511,13 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   delivery pass and live connection, each dropped at its next network wait
   (the store writes in between are synchronous, so none is cut in half),
   and waits until they have ended; until the removal is over, new ones for
-  the account fail with `NotFound`. A sync of that account still running
+  the account fail with `NotFound`. A delivery pass is not dropped at once:
+  it begins no further message (`Core::stop_sending`), and the removal
+  waits up to 10 seconds for the one it is sending. The transaction that
+  deletes the account reads its outbox first, and `remove_account` returns
+  it: a message that was surely not handed to the server as a draft
+  (`RemovedAccount.unsent`), one the server may have with its subject and
+  what is known (`undelivered`). One that was sent is not mentioned. A sync of that account still running
   meanwhile stores nothing more and fails with `NotFound`. Account ids are
   reused by SQLite (no `AUTOINCREMENT`; mailbox ids were too before
   migration 0035), so this does not rest on the rows being gone: see

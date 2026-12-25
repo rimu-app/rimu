@@ -761,7 +761,17 @@ The label column and the box grow with the text size.
   sent, whatever becomes of its window (`NamedDrafts`): it is kept in its
   last version, or in the account chosen in it meanwhile. One opened or
   written while the removal runs stays with "Choose an account" in From; if
-  it was closed by then, its window opens again. Cancel
+  it was closed by then, its window opens again. So does the window of a
+  draft that could not be saved in the account chosen for it, with that
+  account and the error. Whatever saves, closes, sends, opens or takes back
+  a draft or a waiting message is noted before its first wait
+  (`ComposeModel.beginWork`, `WorkUnderWay`), and the removal waits for it
+  once the core has deleted the account. A message that was waiting in the
+  Outbox, or was sent or scheduled meanwhile, comes back the same way, as a
+  draft with "Choose an account" (`takeIn`); an invite answer does as the
+  plain mail that Cancel in the Outbox makes of it. One the server may have
+  already does not come back: Activity shows "Couldn't send 1 message" with
+  its subject. Cancel
   counts until the core starts deleting. Remove first lets nothing
   new start for the account (a sync round, a delivery pass, a send, live
   updates) and drops what its running work still reports (no failure,
