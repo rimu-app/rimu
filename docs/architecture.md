@@ -3392,9 +3392,12 @@ Sending encrypted mail is a later slice; signing what is sent is under
   (`relist_if_changed`). Whether a message is encrypted is stored in the
   transaction that stores the message (`message.encrypted`,
   `message.encryption_known`, migration 0072). For mail stored before that a
-  missing mark can be a lost one: a background thread looks once at the
-  header of each such message (`look_for_encrypted_mail`), marks and relists
-  the encrypted ones, and tries unreadable files again at the next launch.
+  missing mark can be a lost one: a background thread reads each such message
+  once (`look_for_encrypted_mail`) and marks and relists the encrypted ones.
+  A file counts only when its content is that of its message
+  (`Store::message_file`): one that is missing, damaged or holds something
+  else leaves the message unknown until sync has downloaded it again or the
+  next launch.
   Tantivy keeps deleted
   documents on disk until their segments merge, so turning the setting
   off stops finding the text at once but does not wipe it from the index

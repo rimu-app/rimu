@@ -99,6 +99,20 @@ impl Store {
         })
     }
 
+    /// Whether it is known of a message if it is encrypted.
+    ///
+    /// Input: the message. Returns true for an unknown one: there is nothing
+    /// to find out about it.
+    pub fn is_encryption_known(&self, doc_id: DocId) -> Result<bool> {
+        self.read(|conn| {
+            let known = conn
+                .prepare_cached("SELECT encryption_known FROM message WHERE id = ?1")?
+                .query_row([doc_id as i64], |row| row.get(0))
+                .optional()?;
+            Ok(known.unwrap_or(true))
+        })
+    }
+
     /// Some messages were looked at and are not encrypted.
     ///
     /// Input: the messages; an unknown one is ignored.
@@ -249,6 +263,26 @@ mod tests {
     }
 
     /// Finding out that a message is not encrypted changes nothing else.
+    /// A message filed after sending that gets the bytes of the server's copy
+    /// is known by those: what was known of its own says nothing any more.
+    #[test]
+    fn a_sent_message_is_known_by_the_bytes_the_server_has() {
+        for (encrypted, expected) in [(true, 1), (false, 0)] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open(dir.path()).unwrap();
+            let account = store.add_account("me@example.com", "Me").unwrap();
+            let sent = store.upsert_mailbox(account, "Sent", Some(MailboxRole::Sent)).unwrap();
+            let parsed = ParsedMessage { message_id: "a@example.com".into(), ..Default::default() };
+            let filed = store.file_sent_locally(account, crate::OutboxId(1), b"sent", &parsed).unwrap().unwrap();
+            store.found_not_encrypted(&[filed.doc_id]).unwrap();
+            let at = Location { mailbox: sent, uid: 1, flags: Flags::default(), modseq: None };
+            let copy = store.ingest_known(&at, b"as filed", &parsed, encrypted, Arrival::Existing).unwrap();
+            assert_eq!(copy.doc_id, filed.doc_id);
+            assert_eq!(store.encrypted_messages().unwrap().len(), expected);
+            assert!(store.is_encryption_known(copy.doc_id).unwrap());
+        }
+    }
+
     #[test]
     fn a_message_found_not_encrypted_is_only_known_to_be_so() {
         let (store, _dir, id) = store_with_a_message();

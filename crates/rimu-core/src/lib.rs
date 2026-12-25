@@ -482,7 +482,8 @@ impl Core {
     /// stored, as waiting for [`Core::run_pending_rules`]. An S/MIME
     /// opaque-signed message is parsed in its unwrapped form, so its row has
     /// the text's preview; the stored bytes are the ones given. Whether it is
-    /// encrypted is stored with it. A verified
+    /// encrypted is stored with it, or found out now for one that was stored
+    /// before and could not be read since. A verified
     /// sender's `Autocrypt` key is kept for checking their signatures; a
     /// failure there is logged and never loses the message. Returns as
     /// [`Core::ingest`].
@@ -498,6 +499,9 @@ impl Core {
         let ingested = self.store.ingest_known(location, raw, &parsed, encrypted, arrival)?;
         if encrypted {
             self.relist_if_changed(ingested.doc_id, changes)?;
+        }
+        if !ingested.is_new {
+            self.look_again(ingested.doc_id)?;
         }
         // A key the sender's mail program announces is kept for checking
         // their signatures. Never a reason to lose the message.

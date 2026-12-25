@@ -79,7 +79,7 @@ impl Store {
     /// Inputs: the mailbox, the UID, the copy's flags and MODSEQ, the raw
     /// bytes, their parsed form, whether the message is encrypted (`None`
     /// when nobody looked; a message that is stored already keeps what is
-    /// known of it) and how the copy was come across (see
+    /// known of it, unless it gets these bytes in place of its own) and how the copy was come across (see
     /// [`Store::ingest_as`]). A positive UID (a server copy) adopts a
     /// locally filed sent message with the same Message-ID (or, where the
     /// server gave the copy an id of its own, the one it names as the
@@ -132,7 +132,16 @@ impl Store {
             }
 
             let (message, thread, is_new) = match existing {
-                Some((message, thread)) => (message, thread, false),
+                Some((message, thread)) => {
+                    if replaced.is_some() {
+                        // What was known was about the bytes it had before.
+                        tx.execute(
+                            "UPDATE message SET encrypted = ?2, encryption_known = ?3 WHERE id = ?1",
+                            params![message, encrypted.unwrap_or(false), encrypted.is_some()],
+                        )?;
+                    }
+                    (message, thread, false)
+                }
                 None => {
                     let thread = assign_thread(tx, AccountId(account), parsed)?;
                     let sender = parsed.from.first();
