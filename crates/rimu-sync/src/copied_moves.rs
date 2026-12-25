@@ -12,7 +12,7 @@
 use async_imap::types::Flag;
 use async_imap::Session;
 use rimu_core::Core;
-use rimu_store::{AccountId, Action, CopiedMove, CopiedMoveId, MailboxId, PassFence, Refused, ServerPlace};
+use rimu_store::{AccountId, Action, ActionId, CopiedMove, CopiedMoveId, MailboxId, PassFence, Refused, ServerPlace};
 
 use crate::actions::{blocking, copy_command, flush_lock, refusal, store, under_fence, CopiedUid, Opened, Sent};
 use crate::commands::{self, uid_fetch};
@@ -66,13 +66,28 @@ pub(crate) async fn copy_still_there<S: ImapStream>(
     }
 }
 
+/// Whether an earlier attempt at a move was done, although its copy has no name.
+///
+/// Inputs: the core, the session with the message's mailbox selected, the move
+/// and the message's UID. True when that attempt sent a COPY and the original
+/// is gone or marked deleted: copied or moved again, a marked message
+/// would give a marked copy. Errors mean the connection is unusable.
+pub(crate) async fn was_done<S: ImapStream>(
+    core: &Core,
+    session: &mut Session<S>,
+    action: ActionId,
+    uid: u32,
+) -> Result<bool> {
+    Ok(blocking(|| core.store().was_copied_unnamed(action))?
+        && matches!(find(session, uid).await?, Ok(Found::Gone | Found::Marked)))
+}
+
 /// Send a move as a copy and a deletion, or what is left of it.
 ///
 /// Inputs: the core, the flush's fence, the session with the message's
 /// mailbox selected, and the move. With a copy from an earlier attempt no
 /// other one is made; when the original is gone as well, that attempt was
-/// done. So was one whose copy has no name, when its original is gone or
-/// marked. The note of a named copy stays until the move is recorded as done,
+/// done ([`was_done`] tells the same without one). The note of a named copy stays until the move is recorded as done,
 /// the other one's when the connection breaks or the server refuses to mark
 /// the original. An original that is marked and cannot be expunged is
 /// moved all the same, as on a server without UIDPLUS. Returns the outcome as
@@ -95,12 +110,6 @@ pub(crate) async fn copy_and_delete<S: ImapStream>(
             (None, Some(place))
         }
         None => {
-            // Copying a marked message again would give a marked copy.
-            if blocking(|| core.store().was_copied_unnamed(action.id))?
-                && matches!(find(session, uid).await?, Ok(Found::Gone | Found::Marked))
-            {
-                return Ok(Sent::Applied(None));
-            }
             let note = under_fence(core, fence, || {
                 core.store().note_copied_move(action, uid, opened.uidvalidity, dest).map(Some)
             })?;

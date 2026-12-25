@@ -371,17 +371,13 @@ async fn send<S: ImapStream>(
     };
     let (mailbox, uid) = (target.mailbox, target.uid);
     let made = match action.kind {
-        ActionKind::Move { .. } if !server.can_move => {
+        ActionKind::Move { .. } => {
             match copied_moves::copy_still_there(core, fence, session, selected, action).await? {
                 Ok(made) => made,
                 Err(refused) => return Ok(refused),
             }
         }
-        ActionKind::Move { .. }
-        | ActionKind::SetFlags { .. }
-        | ActionKind::AddLabel { .. }
-        | ActionKind::RemoveLabel
-        | ActionKind::Delete => None,
+        ActionKind::SetFlags { .. } | ActionKind::AddLabel { .. } | ActionKind::RemoveLabel | ActionKind::Delete => None,
     };
     let opened = match open_to_change(session, selected, mailbox, &target.mailbox_name).await? {
         Ok(opened) => opened,
@@ -430,7 +426,12 @@ async fn send<S: ImapStream>(
         }
         ActionKind::Move { dest } => {
             let dest_name = quote(&other_name(&target)?);
-            if server.can_move {
+            if made.is_none() && copied_moves::was_done(core, session, action.id, uid).await? {
+                return Ok(Sent::Applied(None));
+            }
+            // A move that has a copy already goes on from it: MOVE would make
+            // another one.
+            if server.can_move && made.is_none() {
                 return copy_command(session, format!("UID MOVE {uid} {dest_name}")).await;
             }
             let (made, has_uidplus) = (made.as_ref(), server.has_uidplus);

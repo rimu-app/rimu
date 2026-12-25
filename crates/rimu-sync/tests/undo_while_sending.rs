@@ -625,6 +625,50 @@ async fn the_named_copy_of_a_refused_move_is_removed() {
     }
 }
 
+/// What the server can do changes while a move is half done: `MOVE` comes or
+/// goes, or UIDPLUS does. With a copy that has a name the move goes on from
+/// there and makes no other one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_goes_on_from_its_copy_whatever_the_server_can_do_by_now() {
+    // Whether the server has MOVE and UIDPLUS at first, and later.
+    for (before, after) in [
+        ((false, true), (true, true)),
+        ((false, true), (true, false)),
+        ((false, true), (false, false)),
+        ((true, true), (false, true)),
+        ((true, true), (false, false)),
+        ((true, false), (false, true)),
+    ] {
+        for (command, kind) in [
+            ("UID MOVE", FaultKind::NotArrived),
+            ("UID MOVE", FaultKind::NoAnswer),
+            ("UID STORE", FaultKind::NotArrived),
+            ("UID STORE", FaultKind::NoAnswer),
+            ("UID EXPUNGE", FaultKind::NotArrived),
+            ("UID EXPUNGE", FaultKind::NoAnswer),
+        ] {
+            if before.0 != (command == "UID MOVE") {
+                continue;
+            }
+            let case = format!("{command} {kind:?}, MOVE and UIDPLUS: {before:?}, then {after:?}");
+            let f = account().await;
+            let can = |(can_move, uidplus): (bool, bool)| {
+                f.on_server("INBOX", |m| (m.no_move, m.no_uidplus) = (!can_move, !uidplus));
+            };
+            can(before);
+            f.on_server("INBOX", |m| m.fault = Some(Fault { command, kind, pause: None }));
+            archive(&f);
+            f.flush().await.unwrap_err();
+            can(after);
+            let told: usize = [f.sync().await, f.sync().await].iter().map(|report| report.copies_left.len()).sum();
+            assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), (vec![], vec![2, 3]), "{case}");
+            assert_eq!((here(&f, "INBOX"), here(&f, "Archive")), (own(&[]), own(&["Note 1", "Note 2"])), "{case}");
+            assert_eq!(told, 0, "{case}");
+            assert_nothing_queued(&f, &case);
+        }
+    }
+}
+
 /// The original is expunged, that answer is lost, and the server refuses to
 /// open the Inbox for the attempt after. The move was done, so its copy is
 /// the message and stays, also when the message has a copy in a third mailbox.
