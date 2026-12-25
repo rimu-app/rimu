@@ -1251,7 +1251,8 @@ books and hands out work; the app moves messages into the system's index.
   When the SMTP server is not set, cannot be reached or refuses the login,
   the due mail stays queued with that error on it and is tried again on the
   next round or delivery pass; the IMAP part runs anyway, and the report
-  carries the error (`send_error`, bridged in `SyncSummary` and
+  carries the error (`send_error`, next to the counts of what was sent and
+  refused before it, bridged in `SyncSummary` and
   `DeliverySummary`).
 - Every network step has a time limit (30 s to connect and log in, 60 s per
   command, 5 min per download batch). A timeout drops the connection. An
