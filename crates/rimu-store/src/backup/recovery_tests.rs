@@ -4,6 +4,7 @@
 use std::io::{Seek, SeekFrom, Write};
 
 use super::super::fixture::{comparable, full_store, raw, receive, NOW};
+use super::super::omissions::LostFile;
 use super::super::restore::ID_MARGIN;
 use super::super::summary::Counts;
 use super::*;
@@ -96,11 +97,13 @@ fn a_message_that_could_not_be_put_back_is_told() {
     let places = places(dir.path());
     let store = full_store(&places.store);
     let hash = ContentHash::of(&raw("outgoing"));
+    let account = store.accounts().unwrap()[0].id;
     store.blobs.remove(&hash).unwrap();
     spoil_table(store, &places.store, "mailbox_message");
     let report = recover(&places, NOW).unwrap();
     assert!(report.salvaged_all, "{report:?}");
-    assert_eq!(report.lost, BTreeSet::from([LostFile::OutgoingMessage { file: hash.to_hex() }]));
+    let message = LostFile::OutgoingMessage { account, queued_at: NOW - 5, file: hash.to_hex() };
+    assert_eq!(report.lost, LostFiles::from_iter([message]));
 }
 
 /// The ids of a store's accounts and of their mailboxes.

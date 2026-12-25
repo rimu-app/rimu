@@ -36,7 +36,7 @@ impl Restore<'_> {
                 self.report.already_there.templates += 1;
                 continue;
             };
-            missing.into_iter().for_each(|file| self.report.lose(lost(file)));
+            missing.into_iter().for_each(|file| self.lose(&file.file, lost(file)));
             self.tx
                 .execute(
                     "INSERT INTO template (name, name_key, subject, markdown) VALUES (?1, ?2, ?3, ?4)",
@@ -51,7 +51,7 @@ impl Restore<'_> {
                 size += bytes.len() as u64;
                 if size > TEMPLATE_FILES_LIMIT {
                     // More than a template may have; no backup of Rimu's does.
-                    self.report.lose(lost(file));
+                    self.lose(&file.file, lost(file));
                     continue;
                 }
                 let stored = self.store.store_template_file(&file.filename, &file.mime, &bytes)?;

@@ -719,12 +719,19 @@ mod tests {
             assert_eq!(result.added.outbox, 1 - lost.outgoing_messages, "{name}");
         }
 
+        // The same bytes, queued in two accounts, are two messages.
+        let message = |account| rimu_core::LostFile::OutgoingMessage {
+            account: rimu_store::AccountId(account),
+            queued_at: 1,
+            file: hash.clone(),
+        };
+        let lost = BackupLosses { outgoing_messages: 2, ..lost };
         let report = rimu_core::RecoveryReport {
             salvaged: Default::default(),
             salvaged_all: true,
             from_backup: None,
             backup_created_at: None,
-            lost: [rimu_core::LostFile::OutgoingMessage { file: hash }].into(),
+            lost: [message(1), message(2)].into_iter().collect(),
             damaged_files: PathBuf::new(),
             kept_files: 0,
         };
