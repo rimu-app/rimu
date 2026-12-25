@@ -405,24 +405,58 @@ extension ComposeModel {
     }
 
     /// Whether the editor holds something of the user's that is saved
-    /// nowhere yet. Not a reply the user emptied or a draft they threw
+    /// nowhere yet, also a file, an image or a template still being added to
+    /// an empty draft, or a message not yet handed to the Outbox. Not a reply the user emptied or a draft they threw
     /// away, also when the saved draft could not be deleted: nothing of
     /// theirs is lost with it.
     var holdsUnsaved: Bool {
-        shouldSave && hasUnsavedEdit && !isErasedAnswer && !owesDiscard
+        guard !isDiscarded else {
+            return false
+        }
+        switch phase {
+        case .editing:
+            return isAdding || (shouldSave && hasUnsavedEdit && !isErasedAnswer && !owesDiscard)
+        case .sending:
+            return true
+        case .sent:
+            return false
+        }
     }
 
-    /// Write what the editor holds before the app quits, also what is typed
-    /// meanwhile, after a close already under way.
+    /// Write what the editor holds before the app quits, after a close or a
+    /// send already under way. What is typed meanwhile is written too, and
+    /// what is still being added, once it is there.
     ///
     /// - Parameter end: When to give up; a save that runs is not broken off.
-    /// - Returns: How it ended (`saveError` says why it failed).
+    /// - Returns: How it ended: failed too when something could not be
+    ///   added, which the user has not decided about (`saveError` or
+    ///   `attachmentNotice` says why).
     func saveForQuit(until end: ContinuousClock.Instant) async -> QuitPreparation.DraftOutcome {
         await closeFinished()
+        var failures: Int = failedAdditions
+        var isIncomplete: Bool = false
         while true {
+            while phase == .sending {
+                guard ContinuousClock.now < end else {
+                    return .timedOut
+                }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            // What is there is saved first: the rest may not come.
             await writeOrDrop()
+            switch await additionsEnded(since: failures, until: end) {
+            case .ended:
+                break
+            case .stillAdding:
+                return isIncomplete ? .failed : .timedOut
+            case .failed:
+                // The other files are still waited for and saved.
+                failures = failedAdditions
+                isIncomplete = true
+                continue
+            }
             if !holdsUnsaved {
-                return .saved
+                return isIncomplete ? .failed : .saved
             }
             if saveError != nil {
                 return .failed

@@ -79,13 +79,15 @@ extension ComposeModel {
         case failed(String)
     }
 
-    /// Wait until nothing is on its way into the draft, for at most `additionWait`.
+    /// Wait until nothing is on its way into the draft.
     ///
-    /// - Parameter failures: `failedAdditions` when the message was asked
-    ///   for; the user has not decided about a failure after that.
+    /// - Parameters:
+    ///   - failures: `failedAdditions` when the message was asked for; the
+    ///     user has not decided about a failure after that.
+    ///   - limit: When to give up; `nil` for after `additionWait`.
     /// - Returns: How it ended.
-    func additionsEnded(since failures: Int) async -> AdditionsWait {
-        let end: ContinuousClock.Instant = .now + additionWait
+    func additionsEnded(since failures: Int, until limit: ContinuousClock.Instant? = nil) async -> AdditionsWait {
+        let end: ContinuousClock.Instant = limit ?? .now + additionWait
         while failedAdditions == failures {
             if !isAdding {
                 return .ended
