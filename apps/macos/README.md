@@ -1663,7 +1663,7 @@ bridge refuses every call that needs a server, also Connect in the account form
 (`RimuMailService.usesNetwork`). Two things can still use the network, both
 only when asked for: `RIMU_SNAPSHOT_TRANSLATION=translate` downloads
 a missing language model, and pictures load in mail from a sender the data
-directory always loads them for.
+directory always loads them for, or after a click on "Load once" in the note.
 
 More variables of a snapshot run:
 `RIMU_SNAPSHOT_LOGOS=<directory>` seeds sender logos (see Sender avatars).
