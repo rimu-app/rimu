@@ -473,8 +473,12 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 match state[selected.as_ref().unwrap()].messages.get(&uid).cloned() {
                     Some(message) => {
                         let target = state.get_mut(&dest).unwrap();
-                        let new_uid = target.messages.keys().next_back().map_or(1, |last| last + 1);
-                        target.messages.insert(new_uid, message);
+                        // A Gmail message has a label once.
+                        let labelled = |m: &FakeMessage| m.gmail_id.is_some() && m.gmail_id == message.gmail_id;
+                        let there = target.messages.iter().find(|(_, m)| labelled(m)).map(|(uid, _)| *uid);
+                        let new_uid = there
+                            .unwrap_or_else(|| target.messages.keys().next_back().map_or(1, |last| last + 1));
+                        target.messages.entry(new_uid).or_insert(message);
                         if names_copies {
                             out.extend(
                                 format!("* OK [COPYUID {} {uid} {new_uid}] copied\r\n", target.uidvalidity)

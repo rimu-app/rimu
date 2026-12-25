@@ -183,7 +183,7 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
     let mut report = FlushReport::default();
     let actions = blocking(|| {
         core.store().queue_waiting_marks(account, now)?;
-        report.rejected += core.store().settle_undone_actions(account, now)?.given_up;
+        report.rejected += core.store().settle_undone_actions(account)?.given_up;
         core.store().due_actions(account, now)
     })?;
     if actions.is_empty() {
@@ -395,7 +395,7 @@ async fn send<S: ImapStream>(
         Some(_) => {}
         None => return Ok(Sent::Held(NUMBERING_UNKNOWN)),
     }
-    if under_fence(core, fence, || core.store().claim_action(action.id).map(Some))? != Some(true) {
+    if under_fence(core, fence, || core.store().claim_action_for(action.id, &target).map(Some))? != Some(true) {
         return Ok(Sent::Gone);
     }
     match action.kind {

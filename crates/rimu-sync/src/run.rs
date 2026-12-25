@@ -177,7 +177,7 @@ where
     // A mark that waited for its message to arrive somewhere may go now.
     let due = tokio::task::block_in_place(|| {
         core.store().queue_waiting_marks(account.id, unix_now())?;
-        core.store().settle_undone_actions(account.id, unix_now())?;
+        core.store().settle_undone_actions(account.id)?;
         core.store().due_actions(account.id, unix_now())
     })?;
     // A sent or discarded draft's copy on the server goes now, not at the next round.

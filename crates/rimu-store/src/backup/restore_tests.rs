@@ -392,6 +392,35 @@ fn a_template_files_key_is_kept_from_a_backup_of_rimus_own() {
     assert_eq!(damaged.store_template_file_as("../a", "a.txt", "text/plain", b"a").unwrap(), None);
 }
 
+/// A template keeps its permanent key from a backup of Rimu's own, unless
+/// another has it, and is then no longer known as removed. From a chosen file
+/// it is a template of its own.
+#[test]
+fn a_templates_permanent_key_is_kept_from_a_backup_of_rimus_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Store::open(&dir.path().join("source")).unwrap();
+    source.save_template(None, "Terms", "", "Our terms", &[]).unwrap();
+    let backup = Backup::read(&export(&source, dir.path())).unwrap();
+    let key = backup.data.templates[0].key.clone();
+    let with_key = |store: &Store, table: &str| number(store, &format!("SELECT count(*) FROM {table} WHERE key = '{key}'"));
+    assert_eq!((key.len(), with_key(&source, "template")), (32, 1));
+
+    let other = Store::open(&dir.path().join("other")).unwrap();
+    other.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+    assert_eq!((number(&other, "SELECT count(*) FROM template"), with_key(&other, "template")), (1, 0));
+
+    let id = source.templates().unwrap()[0].id;
+    source.remove_template(id).unwrap();
+    assert_eq!(with_key(&source, "template_removed"), 1);
+    source.restore_backup(&backup, Origin::Own, NOW).unwrap();
+    assert_eq!((with_key(&source, "template"), with_key(&source, "template_removed")), (1, 0));
+
+    let id = source.templates().unwrap()[0].id;
+    source.save_template(Some(id), "Terms", "", "Other terms", &[]).unwrap();
+    source.restore_backup(&backup, Origin::Own, NOW).unwrap();
+    assert_eq!((number(&source, "SELECT count(DISTINCT key) FROM template"), with_key(&source, "template")), (2, 1));
+}
+
 /// Files of a template that are gone or cannot be read: the export names
 /// them, and it, its summary and an import count each, also two of one
 /// name. The template comes back with the files that are left.
@@ -491,6 +520,36 @@ fn a_template_with_another_file_is_not_taken_for_the_backups() {
             store.templates().unwrap().iter().flat_map(|template| &template.files).map(|file| file.filename.clone()).collect();
         let both = has_bytes && templates == 2;
         assert_eq!(names, if both { vec![name, "rates.txt"] } else { vec![name] }, "{case}");
+    }
+}
+
+/// The backup lacks a file's bytes, and so does the template of its name
+/// here. One with a number after the name has them, also when the numbers
+/// before it are free: that one is the backup's, and nothing is lost.
+#[test]
+fn a_numbered_template_with_the_bytes_comes_before_one_without() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Store::open(&dir.path().join("source")).unwrap();
+    let file = source.store_template_file("rates.txt", "text/plain", b"rates").unwrap();
+    source.save_template(None, "Quote", "", "Our rates", &[file]).unwrap();
+    let data = Backup::read(&export(&source, dir.path())).unwrap().data;
+    for (copy, lost) in [("Quote (2)", 0), ("Quote (4)", 0), ("Another", 1)] {
+        let here = tempfile::tempdir().unwrap();
+        let store = Store::open(&here.path().join("store")).unwrap();
+        for name in ["Quote", copy] {
+            let file = store.store_template_file("rates.txt", "text/plain", b"rates").unwrap();
+            store.save_template(None, name, "", "Our rates", std::slice::from_ref(&file)).unwrap();
+            if name == "Quote" {
+                std::fs::remove_file(crate::templates::file_path(&store.template_files, &file.key).unwrap()).unwrap();
+            }
+        }
+        let backup = made_up(here.path(), &data);
+        for time in ["first", "second"] {
+            let report = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+            assert_eq!(report.already_there.templates, 1, "{copy}: {time}");
+            assert_eq!(LostParts::of(&report.lost).template_files, lost, "{copy}: {time}");
+            assert_eq!(store.templates().unwrap().len(), 2, "{copy}: {time}");
+        }
     }
 }
 

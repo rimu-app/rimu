@@ -402,7 +402,7 @@ fn excuse(case: &Case, end: &End) -> Result<&'static str, &'static str> {
     if has_two && end.told != 1 {
         return Err("a copy is left and not told once");
     }
-    if !has_two && end.told > usize::from(case.other != Other::None) {
+    if !has_two && end.told > usize::from(hides) {
         return Err("a copy is told that is not there");
     }
     if has_two && !case.may_copy_twice() {

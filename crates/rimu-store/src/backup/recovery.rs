@@ -32,7 +32,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 
 use super::automatic::{self, automatic_backups, timestamp, Files};
-use super::data::{LocalData, TemplateFileData};
+use super::data::{LocalData, TemplateData};
 use super::error::BackupError;
 use super::format::Backup;
 use super::omissions::LostFiles;
@@ -105,9 +105,11 @@ struct Plan {
     folder: String,
     /// The tables that could not be read whole.
     incomplete: BTreeSet<String>,
-    /// The files listed for templates whose own row could not be read, a list
-    /// for each.
-    stray_template_files: Vec<Vec<TemplateFileData>>,
+    /// The templates whose own row could not be read, each with its key and
+    /// the files listed for it.
+    unread_templates: Vec<TemplateData>,
+    /// The keys of the templates the user removed.
+    removed_templates: BTreeSet<String>,
 }
 
 /// Whether a recovery was started and has not put its new database in place.
@@ -217,7 +219,8 @@ fn salvage(places: &RecoveryPlaces, work: &Path, messages: &BlobStore, now: i64)
     let plan = Plan {
         folder: free_folder(&places.damaged, now),
         incomplete: snapshot.incomplete.iter().map(|table| table.to_string()).collect(),
-        stray_template_files: snapshot.stray_template_files,
+        unread_templates: snapshot.unread_templates,
+        removed_templates: snapshot.removed_templates,
     };
     let path = work.join(PLAN);
     let json = serde_json::to_vec(&plan).map_err(|e| BackupError::Damaged(e.to_string()))?;
@@ -317,7 +320,7 @@ fn rebuild(
     let lost_files = recovery_templates::settle(
         salvaged.data_mut(),
         backup.as_mut().map(Backup::data_mut),
-        &plan.stray_template_files,
+        (&plan.unread_templates, &plan.removed_templates),
         &plan.incomplete,
         &directory,
     );

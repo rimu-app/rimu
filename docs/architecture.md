@@ -169,7 +169,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   message shows as before at once and the opposite is queued behind the
   action, which the server may carry out (`undo_action`). A claim blocks
   nothing: an action whose answer was lost, or that was under way when the
-  app quit, is due as before and sent again, then its opposite. The opposite
+  app quit, is due as before and sent again, then its opposite. An opposite
+  names the action it reverses by its id (`action.reverses`, migration 0075),
+  since several copies of one message may be on the way between the same
+  mailboxes. The opposite
   of a move or an added label acts on the copy that action made and on no
   other (`made_copies.rs`), whose UID is not known yet: it
   is queued with UID 0, is not due, and gets the UID and UIDVALIDITY from
@@ -177,14 +180,25 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   the next sync that finds the copy (`settle_undone_actions`). Without
   `COPYUID` that is the only copy of the message with a higher UID than any
   known in the destination when the action was first sent
-  (`action.known_uid`, migration 0070). With several of them nothing is
-  moved: the move stands and counts among `actions_rejected`. The undo of an
+  (`action.known_uid`, migration 0070), leaving out those that a change of
+  another copy of the message made; while it is open which one that made, it
+  may be any, and also when a UID from the mailbox's UIDNEXT of that time on
+  (`action.known_uidnext`) is gone again. The first sync that read the
+  mailbox to its end after the answer decides that for good, undone or not
+  (`action.made`, migration 0076): what comes later is another client's. With
+  several of them, none, or one that was gone before that sync was through,
+  nothing is moved: the move stands and counts among `actions_rejected`. The undo of an
   action that is done (`reverse_action`) goes by the same rules, and is too
-  late where they name no copy. Only a sync
+  late where they name no copy. Every other undo too acts on the copy its
+  action was about, by UID and UIDVALIDITY (`exact_copy`), and is too late
+  when that is gone, whatever other copies there are: flags go back on the
+  copy they were changed on, and only those that were changed; a label goes
+  back through the copy it was taken off through (`action.via_uid`,
+  migration 0077). Only a sync
   that opened the mailbox after the server's last word on the action and read
   it to the end (for a move, both
-  mailboxes; see "Order" under "Sync") can say that there is none: one that finds none gives it up a day after
-  the undo, or at once when the server refused the action, since an attempt
+  mailboxes; see "Order" under "Sync") can say that there is none. That is
+  looked at also when the server refused the action, since an attempt
   without an answer may have made the copy all the same. A refusal that may pass (`refusals.rs`: a
   response code such as `UNAVAILABLE` or `INUSE`, or words like "try again")
   leaves the action queued instead: it is sent again after a pause that grows
@@ -645,6 +659,9 @@ mail (`action`, `action_batch`, `copied_move`, `draft_tombstone`), because repea
 the word of an old file could undo what happened since. A message deleted or
 a draft discarded just before the damage may therefore be back.
 
+The keys of removed templates (`template_removed`) are not in a backup
+either; a recovery reads them from the damaged database.
+
 `snapshot_tests.rs` compares both lists with the schema: a new table or column
 fails the test until it is backed up or named as left out.
 
@@ -712,6 +729,8 @@ is added switched off. Importing a file twice adds nothing; files of templates
 that neither the store nor the file has are reported each time. Templates are
 equal only when their files are, by name and by hash; a backup may know the hash
 of bytes it lacks, and a file that is gone on either side still has its name.
+Among "Name", "Name (2)" and so on, one with all the files comes before one
+that lacks some.
 
 An imported file is untrusted. Besides the limits: addresses, host names,
 message ids, file names and MIME types are checked or cleaned, and rules are
@@ -761,14 +780,18 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    tables only, the newest automatic backup that is whole. What the user
    deleted since that backup stays deleted wherever the table could be read;
    from a table that could not be read whole, deleted entries may come back.
-   Templates are two tables, and when only one is damaged the other decides
-   (`recovery_templates.rs`). The list of templates: none is added, and each
-   gets back the files the backup has for it, if the two have a file in
-   common, or the same name with the same text or with a file that is still
-   on this Mac, or the same text as no other. The list of files: a template
-   comes back when its files are listed, with the files listed now, and so
-   does one that never had any. A file that fits no template for certain is
-   told as lost.
+   Templates are two tables, put together by the permanent key that both have
+   and the backup too (`recovery_templates.rs`). One that was read gets back
+   the files the backup has for it. One that was not comes back from the
+   backup with the files still listed for it, unless `template_removed` says
+   that the user removed it. The files listed for one the backup does not know
+   are told as lost. In a database or a backup from before the keys a file
+   goes back only where all that is known agrees: to a template of the same
+   name, subject and text while every file of it is still on this Mac and no
+   other template had it, or, without the list of templates, to the one with
+   exactly the files listed when no other had any of them. Every other file is
+   told as lost and its template comes back without it: a file must not end up
+   in a template it did not belong to.
    A file that a draft, an unsent message or a template of either still names
    and that is gone or damaged on this Mac is taken from the newest automatic
    backup that has it (`fetch_files`): by its hash, or for a template's file by
@@ -1185,7 +1208,8 @@ books and hands out work; the app moves messages into the system's index.
   deleted: without it the move was done, and the copy is the message. A copy
   the server did not name is never removed, since nothing tells it from
   another client's: a duplicate is better than lost mail. The sync reports
-  its mailbox once (`SyncReport::copies_left`).
+  its mailbox once (`SyncReport::copies_left`), if a second copy is there
+  that was not known in it before the COPY (`copied_move.known_uid`).
 - Order: a flush and a sync of one account overlap, so what a sync did not
   find in a mailbox may have been put there since it opened it. Both take
   numbers from one counter in the store, not from the clock
@@ -2240,6 +2264,13 @@ global and local: no account, no server.
 - **Names.** `name_key` is the trimmed name in lower case under a unique
   index; `Store::save_template` answers `NameTaken` instead of failing, and
   the app shows that in the editor. Lists are ordered by `name_key`.
+- **Permanent key.** `template.key` (0078) is random and stays when the
+  template is renamed, edited, or removed and put back; each of its rows in
+  `template_file` has it as `template_key`, and backups note it. It is how a
+  recovery knows a template again, never by name, text or files.
+  `template_removed` keeps the key of a removed template under its id, which
+  is not given out again, so that `restore_template` finds it. A template from
+  a chosen file gets a new key.
 - **Files.** The bytes are copies in `<data>/template-files/<random hex
   key>`, apart from the drafts' content-addressed files so that no other
   clean-up can delete them. `store_template_file` writes a copy before the
@@ -3357,7 +3388,7 @@ Sending encrypted mail is a later slice; signing what is sent is under
   is stored when the setting or a key changed since it was read
   (`relist_if_changed`). Whether a message is encrypted is stored in the
   transaction that stores the message (`message.encrypted`,
-  `message.encryption_known`, migration 0076). For mail stored before that a
+  `message.encryption_known`, migration 0072). For mail stored before that a
   missing mark can be a lost one: a background thread looks once at the
   header of each such message (`look_for_encrypted_mail`), marks and relists
   the encrypted ones, and tries unreadable files again at the next launch.

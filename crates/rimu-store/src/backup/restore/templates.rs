@@ -2,15 +2,13 @@
 
 use std::collections::HashMap;
 
-use rusqlite::params;
-
 use super::super::data::{TemplateData, TemplateFileData};
 use super::super::error::BackupError;
 use super::super::omissions::LostFile;
 use super::super::validate::clean_name;
 use super::{message_file, Origin, Restore};
-use crate::error::{Result, StoreError};
-use crate::templates::{TemplateFile, TEMPLATE_FILES_LIMIT};
+use crate::error::Result;
+use crate::templates::{insert_files, insert_template, TemplateFile, TEMPLATE_FILES_LIMIT};
 
 /// The most templates named "Name (2)", "Name (3)" and so on that are tried.
 const MAX_NAME_TRIES: usize = 1_000;
@@ -166,15 +164,15 @@ impl Restore<'_> {
                 self.report.already_there.templates += 1;
                 continue;
             };
-            self.tx
-                .execute(
-                    "INSERT INTO template (name, name_key, subject, markdown) VALUES (?1, ?2, ?3, ?4)",
-                    params![name, key, template.subject, template.markdown],
-                )
-                .map_err(StoreError::from)?;
-            let id = self.tx.last_insert_rowid();
+            // One from somewhere else is a template of its own.
+            let permanent = match self.origin {
+                Origin::Own => Some(template.key.as_str()),
+                Origin::ChosenFile => None,
+            };
+            let id = insert_template(self.tx, &name, &template.subject, &template.markdown, permanent)?;
             let mut size = 0;
-            for (position, file) in files.into_iter().enumerate() {
+            let mut stored = Vec::new();
+            for file in files {
                 let Some(hash) = message_file(&file.file) else { continue };
                 let bytes = self.store.blobs.get(&hash)?;
                 size += bytes.len() as u64;
@@ -183,15 +181,9 @@ impl Restore<'_> {
                     self.lose(&file.file, lost(file));
                     continue;
                 }
-                let stored = self.store_file(file, &bytes)?;
-                self.tx
-                    .execute(
-                        "INSERT INTO template_file (template_id, position, filename, mime, size, key)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                        params![id, position as i64, stored.filename, stored.mime, stored.size as i64, stored.key],
-                    )
-                    .map_err(StoreError::from)?;
+                stored.push(self.store_file(file, &bytes)?);
             }
+            insert_files(self.tx, id, &stored)?;
             // Only these files are in the store now.
             content.files.retain(|file| file.present);
             known.insert(key, content);
@@ -248,15 +240,29 @@ impl Restore<'_> {
 ///
 /// Inputs: its name, its content and the store's templates by name key. It
 /// is looked for, and named, under its own name and with "(2)", "(3)" and so
-/// on after it. Returns where it goes.
+/// on after it. Of several that it can be, it is the first with all files, or
+/// else the first of those that lack the fewest. Returns where it goes.
 fn place(name: &str, content: &TemplateContent, known: &HashMap<String, TemplateContent>) -> Place {
+    let mut free = None;
+    let mut found: Option<Vec<usize>> = None;
     for number in 1..=MAX_NAME_TRIES {
         let name = if number == 1 { name.to_string() } else { format!("{name} ({number})") };
         let key = crate::templates::name_key(&name);
-        let Some(there) = known.get(&key) else { return Place::New { name, key } };
-        if let Some(lacking) = content.same_as(there) {
+        let Some(there) = known.get(&key) else {
+            free.get_or_insert((name, key));
+            continue;
+        };
+        let Some(lacking) = content.same_as(there) else { continue };
+        if lacking.is_empty() {
             return Place::There { lacking };
         }
+        if found.as_ref().is_none_or(|best| lacking.len() < best.len()) {
+            found = Some(lacking);
+        }
     }
-    Place::NoName
+    match (found, free) {
+        (Some(lacking), _) => Place::There { lacking },
+        (None, Some((name, key))) => Place::New { name, key },
+        (None, None) => Place::NoName,
+    }
 }

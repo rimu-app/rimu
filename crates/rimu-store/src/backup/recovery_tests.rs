@@ -11,7 +11,7 @@ use super::*;
 use crate::{MailboxRole, OutboxState, SaveTemplate, StoreProblem, TemplateId};
 
 /// The places of a recovery inside one directory.
-fn places(dir: &Path) -> RecoveryPlaces {
+pub(in super::super) fn places(dir: &Path) -> RecoveryPlaces {
     RecoveryPlaces {
         store: dir.join("store"),
         backups: dir.join("backups"),
@@ -29,16 +29,27 @@ fn problem(store: &Path) -> Option<StoreProblem> {
 ///
 /// Inputs: the store, which is closed first, its directory and the table.
 pub(in super::super) fn spoil_table(store: Store, dir: &Path, table: &str) {
-    let (root, size): (i64, i64) = store
+    spoil_tables(store, dir, &[table]);
+}
+
+/// Overwrite the first page of each of several tables.
+///
+/// Inputs: the store, which is closed first, its directory and the tables.
+pub(in super::super) fn spoil_tables(store: Store, dir: &Path, tables: &[&str]) {
+    let pages: Vec<(i64, i64)> = store
         .read(|conn| {
-            let root = conn.query_row("SELECT rootpage FROM sqlite_master WHERE name = ?1", [table], |r| r.get(0))?;
-            Ok((root, conn.query_row("PRAGMA page_size", [], |r| r.get(0))?))
+            let size = conn.query_row("PRAGMA page_size", [], |r| r.get(0))?;
+            let mut stmt = conn.prepare("SELECT rootpage FROM sqlite_master WHERE name = ?1")?;
+            let roots = tables.iter().map(|table| stmt.query_row([table], |r| Ok((r.get(0)?, size))));
+            Ok(roots.collect::<rusqlite::Result<_>>()?)
         })
         .unwrap();
     store.close().unwrap();
     let mut file = std::fs::OpenOptions::new().write(true).open(dir.join(DB_NAME)).unwrap();
-    file.seek(SeekFrom::Start(((root - 1) * size) as u64)).unwrap();
-    file.write_all(&vec![0xAA; size as usize]).unwrap();
+    for (root, size) in pages {
+        file.seek(SeekFrom::Start(((root - 1) * size) as u64)).unwrap();
+        file.write_all(&vec![0xAA; size as usize]).unwrap();
+    }
 }
 
 /// Everything under a directory: paths with contents.
@@ -451,16 +462,29 @@ fn files_go_back_to_the_templates_that_are_left() {
     }
 }
 
-/// Where nothing says which template a file belonged to, it is told as lost
-/// and no template is added for it: one renamed and rewritten since, and a
-/// new one under the name of one that is gone, files and all.
+/// Set the permanent keys of the templates to nothing, as before there were
+/// any.
+fn forget_template_keys(store: &Store) {
+    let sql = "UPDATE template SET key = ''; UPDATE template_file SET template_key = ''; DELETE FROM template_removed;";
+    store.write(|tx| Ok(tx.execute_batch(sql)?)).unwrap();
+}
+
+/// A file goes back to its template by the permanent key, whatever became of
+/// name and text. In a database and a backup from before these keys nothing
+/// says which template it belonged to when they differ, or when a new one has
+/// the name of one that is gone, files and all: it is told as lost, and no
+/// template is added for it.
 #[test]
 fn a_file_without_a_clear_template_is_told_as_lost() {
-    for way in ["rewritten", "made anew", "two alike"] {
+    let ways = ["rewritten", "made anew", "two alike"];
+    for (way, keys) in ways.iter().flat_map(|way| [(*way, true), (*way, false)]) {
         let dir = tempfile::tempdir().unwrap();
         let places = places(dir.path());
         let store = full_store(&places.store);
         let old = template(&store, "Old", &["old.txt"]);
+        if !keys {
+            forget_template_keys(&store);
+        }
         store.back_up_now(&places.backups, NOW - 90_000).unwrap();
         let files = store.templates().unwrap().into_iter().find(|template| template.id == old).unwrap().files;
         let expected: &[&str] = match way {
@@ -480,21 +504,31 @@ fn a_file_without_a_clear_template_is_told_as_lost() {
                 &["Offer", "One", "Two"]
             }
         };
+        if !keys {
+            forget_template_keys(&store);
+        }
         spoil_table(store, &places.store, "template_file");
 
         let report = recover(&places, NOW).unwrap();
-        assert_eq!(report.lost, lost_files(&[("Old", "old.txt")]), "{way}");
+        // With the keys it is certain that the template made anew is another.
+        let lost: &[(&str, &str)] = if keys { &[] } else { &[("Old", "old.txt")] };
+        assert_eq!(report.lost, lost_files(lost), "{way}, keys: {keys}");
         let left = templates(&Store::open(&places.store).unwrap());
-        let expected: Vec<(&str, &[&str])> =
-            expected.iter().map(|name| (*name, if *name == "Offer" { &["price.pdf"][..] } else { &[] })).collect();
-        assert_eq!(left, list(&expected), "{way}");
+        let files = |name: &str| -> &[&str] {
+            match name {
+                "Offer" => &["price.pdf"],
+                "New" | "One" if keys => &["old.txt"],
+                _ => &[],
+            }
+        };
+        let expected: Vec<(&str, &[&str])> = expected.iter().map(|name| (*name, files(name))).collect();
+        assert_eq!(left, list(&expected), "{way}, keys: {keys}");
     }
 }
 
-/// Only the list of templates is damaged. Those whose files are still listed
-/// come back from the backup with these files, as do those that never had
-/// one. One without its files there was deleted, and the files of one the
-/// backup does not know are lost.
+/// Only the list of templates is damaged. Those of the backup come back with
+/// the files that are still listed for them. One the user deleted does not,
+/// and the files of one the backup does not know are lost.
 #[test]
 fn templates_come_back_for_the_files_that_are_left() {
     for (gone_from_disk, stopped) in [(false, false), (true, false), (false, true)] {

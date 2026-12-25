@@ -1,7 +1,7 @@
 //! Integration tests for the offline action queue.
 
 use rimu_model::ParsedMessage;
-use rimu_store::{ActionKind, Arrival, Flags, Location, MailboxId, MailboxRole, Refused, Store, StoreError, SyncCursor, ToSend};
+use rimu_store::{ActionKind, Arrival, Flags, Location, MailboxId, MailboxRole, Refused, Store, StoreError, SyncCursor, ToSend, UndoneActions};
 
 /// A store with an inbox holding message 1 (uid 5, unread) and an empty archive.
 fn fixture() -> (tempfile::TempDir, Store, MailboxId, MailboxId) {
@@ -136,7 +136,7 @@ fn a_claimed_move_goes_back_once_its_new_copy_is_known() {
     assert_eq!((flags_in(&store, inbox).len(), flags_in(&store, archive).len()), (1, 0), "back at once");
     let due: Vec<_> = store.due_actions(account, i64::MAX).unwrap().iter().map(|a| a.id).collect();
     assert_eq!(due, [id], "the way back is not due yet");
-    assert_eq!(store.settle_undone_actions(account, i64::MAX).unwrap().ready, 0, "nor given up");
+    assert_eq!(store.settle_undone_actions(account).unwrap().ready, 0, "nor given up");
 
     store.complete_action(id, Some(42)).unwrap();
     let due = store.due_actions(account, 0).unwrap();
@@ -147,23 +147,22 @@ fn a_claimed_move_goes_back_once_its_new_copy_is_known() {
     assert_eq!(store.mailbox_copies(inbox).unwrap(), vec![(6, Flags::default())]);
 }
 
-/// A way back whose copy never turns up does not stay for ever, and neither
-/// does the placeholder that stands for it. Only a sync that read both mailboxes
-/// after the server's last word can tell that there is no copy.
+/// A way back without a copy does not stay, and neither does the placeholder
+/// that stands for it. Only a sync that read both mailboxes after the server's
+/// last word can tell that there is no copy, and the first one that did does.
 #[test]
-fn a_way_back_without_a_copy_is_given_up_after_a_day() {
+fn a_way_back_without_a_copy_is_given_up_at_the_first_look() {
     let (_dir, store, inbox, archive) = fixture();
     let account = store.accounts().unwrap()[0].id;
     let id = store.enqueue_move(inbox, 1, archive, 0, 0).unwrap();
     assert!(store.claim_action(id).unwrap() && store.undo_action(id).unwrap());
     let too_early = store.start_reading().unwrap();
     store.complete_action(id, None).unwrap();
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
     for mailbox in [inbox, archive] {
         store.mailbox_was_read(mailbox, too_early, None).unwrap();
     }
     for looked_into in ["both, but too early", "the Inbox", "a renumbered Archive"] {
-        assert_eq!(store.settle_undone_actions(account, now + 90_000).unwrap().ready, 0);
+        assert_eq!(store.settle_undone_actions(account).unwrap(), UndoneActions::default());
         assert_eq!(flags_in(&store, inbox).len(), 1, "{looked_into}");
         match looked_into {
             "both, but too early" => read(&store, &[inbox]),
@@ -171,10 +170,110 @@ fn a_way_back_without_a_copy_is_given_up_after_a_day() {
         }
     }
     read(&store, &[archive]);
-    assert_eq!(store.settle_undone_actions(account, now + 3_600).unwrap().ready, 0);
-    assert_eq!(flags_in(&store, inbox).len(), 1, "still waiting");
-    assert_eq!(store.settle_undone_actions(account, now + 90_000).unwrap().ready, 0);
+    assert_eq!(store.settle_undone_actions(account).unwrap(), UndoneActions { ready: 0, given_up: 1 });
     assert!(flags_in(&store, inbox).is_empty() && store.pending_uids(archive).unwrap().is_empty());
+}
+
+/// Undoing a change that set two flags, of which one was set before, takes
+/// off the other one, before the server's answer and after it.
+#[test]
+fn an_undone_flag_change_leaves_what_was_set_before() {
+    for done in [false, true] {
+        let (_dir, store, inbox, _) = fixture();
+        store.set_flags(inbox, 5, Flags::FLAGGED, None).unwrap();
+        let both = Flags::FLAGGED.with(Flags::SEEN);
+        let id = store.enqueue_set_flags(inbox, 1, both, Flags::default(), 0, 0).unwrap().unwrap();
+        assert!(store.claim_action(id).unwrap());
+        if done {
+            store.complete_action(id, None).unwrap();
+        }
+        assert!(store.undo_actions(&[id], 0).unwrap(), "done: {done}");
+        assert_eq!(flags_in(&store, inbox), [Flags::FLAGGED], "done: {done}");
+    }
+}
+
+/// A label goes back through the copy it was taken off through, and an added
+/// one is taken off through the copy that got it, whatever other copies there
+/// are. Without that copy a removed label stays off.
+#[test]
+fn a_label_is_undone_through_the_copy_it_was_changed_through() {
+    for done in [false, true] {
+        for gone in [false, true] {
+            let case = format!("done: {done}, gone: {gone}");
+            let (_dir, store, _, label) = fixture();
+            let account = store.accounts().unwrap()[0].id;
+            let all = store.upsert_mailbox(account, "All Mail", Some(MailboxRole::All)).unwrap();
+            let copy = |mailbox, uid| Location { mailbox, uid, flags: Flags::default(), modseq: None };
+            for (mailbox, uid) in [(all, 90), (label, 40)] {
+                store.link_copy(&copy(mailbox, uid), 1).unwrap();
+            }
+            let removed = store.enqueue_remove_label(label, 1, 0, 0).unwrap();
+            let ToSend::Ready(target) = store.action_to_send(&store.due_actions(account, 0).unwrap()[0]).unwrap() else {
+                panic!("{case}: not ready")
+            };
+            assert_eq!((target.mailbox, target.uid), (all, 90), "{case}");
+            assert!(store.claim_action_for(removed, &target).unwrap());
+            if done {
+                store.complete_action(removed, None).unwrap();
+            }
+            store.link_copy(&copy(all, 91), 1).unwrap();
+            if gone {
+                store.remove_copy(all, 90).unwrap();
+            }
+            assert_eq!(store.undo_actions(&[removed], 0).unwrap(), !gone, "{case}");
+            if gone {
+                assert!(flags_in(&store, label).is_empty(), "{case}");
+                continue;
+            }
+            let back = store.due_actions(account, 0).unwrap().pop().unwrap();
+            assert_eq!((back.mailbox, back.uid, back.kind), (all, 90, ActionKind::AddLabel { label }), "{case}");
+
+            // And the other way round.
+            if !done {
+                store.complete_action(removed, None).unwrap();
+            }
+            store.complete_action(back.id, Some(41)).unwrap();
+            let added = store.reverse_action(back.id, 0).unwrap().unwrap();
+            let due = store.due_actions(account, 0).unwrap().pop().unwrap();
+            assert_eq!((due.id, due.mailbox, due.uid, due.kind), (added, label, 41, ActionKind::RemoveLabel), "{case}");
+            let ToSend::Ready(target) = store.action_to_send(&due).unwrap() else { panic!("{case}: not ready") };
+            assert_eq!((target.mailbox, target.uid), (all, 90), "{case}");
+        }
+    }
+}
+
+/// A copy that may be the moved one goes away before anybody read the mailbox
+/// to its end, while the move is on its way or after it. What is there then
+/// may be another client's, so it is not moved back.
+#[test]
+fn a_copy_that_went_before_a_whole_reading_leaves_no_telling() {
+    for (undone, seen_before_the_answer) in [(true, true), (true, false), (false, true), (false, false)] {
+        let case = format!("undone meanwhile: {undone}, seen before the answer: {seen_before_the_answer}");
+        let (_dir, store, inbox, archive) = fixture();
+        let account = store.accounts().unwrap()[0].id;
+        let id = store.enqueue_move(inbox, 1, archive, 0, 0).unwrap();
+        let copy = |uid| Location { mailbox: archive, uid, flags: Flags::default(), modseq: None };
+        assert!(store.claim_action(id).unwrap(), "{case}");
+        assert!(!undone || store.undo_action(id).unwrap(), "{case}");
+        let come_and_go = || {
+            store.link_copy(&copy(3), 1).unwrap();
+            store.remove_copy(archive, 3).unwrap();
+        };
+        if seen_before_the_answer {
+            come_and_go();
+            store.complete_action(id, None).unwrap();
+        } else {
+            store.complete_action(id, None).unwrap();
+            come_and_go();
+        }
+        store.link_copy(&copy(4), 1).unwrap();
+        read(&store, &[inbox, archive]);
+        let settled = store.settle_undone_actions(account).unwrap();
+        assert_eq!((settled.ready, settled.given_up), (0, usize::from(undone)), "{case}");
+        assert_eq!(store.reverse_action(id, 0).unwrap(), None, "{case}");
+        assert!(store.due_actions(account, i64::MAX).unwrap().is_empty(), "{case}");
+        assert_eq!(store.mailbox_copies(archive).unwrap().len(), 1, "{case}");
+    }
 }
 
 /// A copy the server named under numbers not seen here yet is moved back by
@@ -229,10 +328,10 @@ fn a_message_without_a_copy_stays_while_something_waits_for_it() {
     store.remove_copy(inbox, 5).unwrap();
     assert!(store.purge_orphans(account).unwrap().is_empty(), "the way back waits");
     read(&store, &[inbox]);
-    store.settle_undone_actions(account, 0).unwrap();
+    store.settle_undone_actions(account).unwrap();
     assert!(store.purge_orphans(account).unwrap().is_empty(), "nobody looked into Archive");
     read(&store, &[archive]);
-    store.settle_undone_actions(account, 0).unwrap();
+    store.settle_undone_actions(account).unwrap();
     assert_eq!(store.purge_orphans(account).unwrap(), [1]);
 
     let parsed = ParsedMessage { message_id: "b@x".into(), ..Default::default() };
