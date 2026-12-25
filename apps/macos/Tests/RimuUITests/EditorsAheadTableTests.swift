@@ -364,7 +364,7 @@ final class EditorsAheadTableTests: XCTestCase {
             }
             XCTAssertEqual(isRaised, restored == .window && pressed != .window, name)
             let home: MailWindow = model.window(of: reader)
-            XCTAssertEqual(model.editors.expected(from: .mail(home)), quick.compose.id, name)
+            XCTAssertEqual(model.editors.expected(from: .mail(home))?.editor, quick.compose.id, name)
             XCTAssertTrue(model.keepsKeys(of: own), "until its window is in front: \(name)")
             // Its window comes in front, and its text has the keyboard.
             turn(to: restored == .window ? .window : model.tabs.active == nil ? .pane : .tab)

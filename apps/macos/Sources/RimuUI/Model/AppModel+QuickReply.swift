@@ -581,6 +581,7 @@ extension AppModel {
         guard let quick = reader.quickReply else {
             return
         }
+        editors.moves(quick.compose.id)
         reader.quickReply = nil
         // The compose window shows the whole text: the attachment check reads all of it.
         quick.compose.attachmentWarning.ownText = nil

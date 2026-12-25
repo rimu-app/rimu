@@ -105,6 +105,15 @@ final class EditorsAhead {
         coming[index].place = place
     }
 
+    /// A draft moves from its box into a window of its own: what waits for it goes along.
+    ///
+    /// - Parameter editor: Its `ComposeModel.id`, while the box is still there.
+    func moves(_ editor: UUID) {
+        for index in coming.indices where coming[index].place?.editor == editor && isStillThere(coming[index]) {
+            coming[index].place = .window(editor)
+        }
+    }
+
     /// Whether the keys are still for the editor that the current task was to
     /// open: not once the user has turned to something else, nor when it opens by itself.
     var isAwaited: Bool {
@@ -162,12 +171,13 @@ final class EditorsAhead {
         next(from: source) != nil
     }
 
-    /// The editor the next key in a window is meant for.
+    /// The editor the next key in a window is meant for, when its text is in
+    /// that window: a text with the keyboard there takes the key only when it is that one.
     ///
     /// - Parameter source: The window.
-    /// - Returns: Its `ComposeModel.id`; `nil` also while it is not there yet.
-    func expected(from source: KeySource) -> UUID? {
-        next(from: source).flatMap { coming[$0].place?.editor }
+    /// - Returns: The editor; `nil` also while it is not there yet, or is in another window.
+    func expected(from source: KeySource) -> EditorPlace? {
+        next(from: source).flatMap { coming[$0].place }.flatMap { Self.isIn($0, source) ? $0 : nil }
     }
 
     /// Keep a key for the editor asked for last.
@@ -195,13 +205,15 @@ final class EditorsAhead {
     /// Hand over the next key kept for an editor whose text has the
     /// keyboard now. After the last one nothing waits for it any more.
     ///
-    /// - Parameter editor: Its `ComposeModel.id`.
+    /// - Parameters:
+    ///   - editor: Its `ComposeModel.id`.
+    ///   - source: The window its text is in.
     /// - Returns: The key; `nil` when none is left, or its window is not in front yet.
-    func takeNext(for editor: UUID) -> HeldKey? {
-        if let index = coming.firstIndex(where: { Self.isReady($0, editor) && !$0.typed.isEmpty }) {
+    func takeNext(for editor: UUID, in source: KeySource) -> HeldKey? {
+        if let index = coming.firstIndex(where: { Self.isReady($0, editor, in: source) && !$0.typed.isEmpty }) {
             return coming[index].typed.removeFirst()
         }
-        remove { Self.isReady($0, editor) }
+        remove { Self.isReady($0, editor, in: source) }
         return nil
     }
 
@@ -213,21 +225,48 @@ final class EditorsAhead {
         coming.contains { $0.place?.editor == editor && !$0.typed.isEmpty }
     }
 
-    /// Whether a coming editor is this one, in a window that can have its keys.
+    /// Whether a coming editor is this one, in this window, which can have its keys.
     ///
     /// - Parameters:
     ///   - coming: The coming editor.
     ///   - editor: The `ComposeModel.id` of the one with the keyboard.
+    ///   - source: The window that one's text is in.
     /// - Returns: `true` when what was typed for it can be handed over.
-    private static func isReady(_ coming: Coming, _ editor: UUID) -> Bool {
-        switch coming.place {
-        case .window(let id):
-            return id == editor && coming.isInFront
-        case .box(let id, _, _):
-            return id == editor
-        case nil:
+    private static func isReady(_ coming: Coming, _ editor: UUID, in source: KeySource) -> Bool {
+        guard let place = coming.place, place.editor == editor, isIn(place, source) else {
             return false
         }
+        switch place {
+        case .window:
+            return coming.isInFront
+        case .box:
+            return true
+        }
+    }
+
+    /// Whether an editor's text is in a window.
+    ///
+    /// - Parameters:
+    ///   - place: The editor.
+    ///   - source: The window.
+    /// - Returns: `false` for a draft on its way from the box in this window to one of its own.
+    private static func isIn(_ place: EditorPlace, _ source: KeySource) -> Bool {
+        switch (place, source) {
+        case (.window(let id), .compose(let its)):
+            return id == its
+        case (.box(_, _, let window), .mail(let its)):
+            return window == its
+        case (.window, .mail), (.box, .compose):
+            return false
+        }
+    }
+
+    /// Whether an editor was not closed since it opened; one that is still to open was not.
+    ///
+    /// - Parameter coming: The editor.
+    /// - Returns: `false` once keys can no longer be meant for it.
+    private func isStillThere(_ coming: Coming) -> Bool {
+        coming.place.map { isThere?($0) ?? true } ?? true
     }
 
     /// The editor asked for last of those that have the next key of a window.
@@ -236,7 +275,7 @@ final class EditorsAhead {
     /// - Returns: Its index in `coming`.
     private func next(from source: KeySource) -> Int? {
         coming.lastIndex { coming in
-            guard coming.place.map({ isThere?($0) ?? true }) ?? true else {
+            guard isStillThere(coming) else {
                 return false
             }
             switch (coming.place, source) {
@@ -467,8 +506,8 @@ extension AppModel {
 
 /// See `AppModel.heldKeysState(of:)`.
 struct HeldKeysState: Equatable {
-    /// The editor the keys are for.
-    let editor: UUID?
+    /// The editor in the window that the keys are for.
+    let editor: EditorPlace?
     /// Whether nothing over the window has them.
     let isFree: Bool
     /// Whether no other window that shows mail is in front.

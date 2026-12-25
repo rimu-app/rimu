@@ -74,9 +74,10 @@ final class HeldKeyDelivery {
         guard !isDelivering, let editors, let source = source?(), hasKeys?() == true, editors.areExpected(from: source) else {
             return nil
         }
-        if let focused = focusedEditor, focused == editors.expected(from: source) {
+        if let focused = focusedEditor, focused == editors.expected(from: source)?.editor {
             deliver()
-            guard editors.hasTyped(for: focused) else {
+            // Nothing waits any more, unless its window is not in front yet or a Tab was typed.
+            guard editors.expected(from: source)?.editor == focused else {
                 return nil
             }
         }
@@ -132,12 +133,14 @@ final class HeldKeyDelivery {
     /// application would drop them. After a Tab the rest waits until the
     /// keyboard is where that puts it.
     private func deliver() {
-        guard !isDelivering, hasKeys?() == true, isInFront?() == true, let window, let editors, let editor = focusedEditor else {
+        guard !isDelivering, hasKeys?() == true, isInFront?() == true, let window, let editors, let source = source?(),
+            let editor = focusedEditor
+        else {
             return
         }
         isDelivering = true
         defer { isDelivering = false }
-        while focusedEditor == editor, let key = editors.takeNext(for: editor) {
+        while focusedEditor == editor, let key = editors.takeNext(for: editor, in: source) {
             guard let event = key.event(in: window) else {
                 continue
             }
