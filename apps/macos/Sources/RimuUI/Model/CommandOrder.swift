@@ -55,8 +55,8 @@ final class CommandTurn {
     var tabChoices: Int?
     /// The order it is in.
     private let order: CommandOrder
-    /// The turn an Undo came after without waiting in line (`afterOthers`).
-    fileprivate var before: CommandTurn?
+    /// The turns an Undo came after without waiting in line (`afterOthers`).
+    fileprivate var before: [CommandTurn] = []
     /// The turn of the same command in another window's order; it ends with this one.
     private var twin: CommandTurn?
     /// Whether it has ended.
@@ -133,14 +133,16 @@ final class CommandTurn {
     /// Wait for what Undo came after: mail still being moved or marked, or
     /// another mailbox, which would change the list and the cursor under it.
     func afterOthers() async {
-        switch before?.change {
-        case .rows, .undone, .flags, .list, .place:
-            await before?.ended()
-        case .selection, .cursor, nil:
-            // Given up: they end by themselves and change nothing.
-            break
+        for turn in before {
+            switch turn.change {
+            case .rows, .undone, .flags, .list, .place:
+                await turn.ended()
+            case .selection, .cursor, nil:
+                // Given up: they end by themselves and change nothing.
+                break
+            }
         }
-        before = nil
+        before = []
         await twin?.afterOthers()
     }
 
@@ -217,6 +219,9 @@ final class CommandOrder {
     private(set) var running: CommandTurn?
     /// The commands that wait, in the order given.
     private var waiting: [CommandTurn] = []
+    /// The commands nobody waits for any more, but Undo: a row was clicked,
+    /// or something else begun, before they were over.
+    private var passed: [CommandTurn] = []
 
     /// Whether commands wait.
     var hasWaiting: Bool {
@@ -225,7 +230,15 @@ final class CommandOrder {
 
     /// The commands under way and waiting, in the order given.
     var turns: [CommandTurn] {
-        (running.map { [$0] } ?? []) + waiting
+        passed + (running.map { [$0] } ?? []) + waiting
+    }
+
+    /// Go on without waiting for the command under way.
+    private func passRunning() {
+        if let running {
+            passed.append(running)
+        }
+        running = nil
     }
 
     /// A command begins that does not depend on the one under way, but
@@ -236,8 +249,9 @@ final class CommandOrder {
     func begin(_ change: TargetChange) -> CommandTurn {
         dropWaiting()
         let turn: CommandTurn = CommandTurn(in: self, change: change, historyEffect: HistoryEffect(of: change))
+        passRunning()
         if change == .undone {
-            turn.before = running
+            turn.before = passed
         }
         running = turn
         return turn
@@ -278,6 +292,7 @@ final class CommandOrder {
     ///   - arrived: Whether it did what the user was going for.
     func end(_ turn: CommandTurn, arrived: Bool) {
         turn.end(arrived: arrived)
+        passed.removeAll { $0 === turn }
         guard running === turn else {
             return
         }
@@ -317,10 +332,10 @@ final class CommandOrder {
         switch running?.change {
         case .rows(let leaving):
             if !keepsSelection, !leaving.contains(row) {
-                running = nil
+                passRunning()
             }
         case .selection, .cursor, .undone:
-            running = nil
+            passRunning()
         case .list, .place, .flags, nil:
             break
         }

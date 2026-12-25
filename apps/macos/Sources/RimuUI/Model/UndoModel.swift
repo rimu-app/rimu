@@ -161,8 +161,8 @@ public struct UndoHistory: Equatable, Sendable {
         public let time: Date
         /// For a send: how long it can be cancelled, in seconds.
         public let sendWindow: TimeInterval
-        /// When it was recorded, on the clock of the commands (`CommandTurn.given`).
-        let recorded: ContinuousClock.Instant = .now
+        /// When its command was given (`CommandTurn.given`); when it was recorded, for one without a turn.
+        let given: ContinuousClock.Instant
     }
 
     /// The entries, newest first.
@@ -177,15 +177,21 @@ public struct UndoHistory: Equatable, Sendable {
         self.sendWindow = sendWindow
     }
 
-    /// Record an action, dropping the oldest beyond `capacity`.
+    /// Record an action, dropping the oldest beyond `capacity`. It goes
+    /// under those whose command was given after its own.
     ///
     /// - Parameters:
     ///   - offer: The action.
     ///   - time: When it happened.
     ///   - sendWindow: For a send, how long it can be cancelled, in seconds
     ///     (the undo-send delay it was queued with); `nil` uses the default.
-    public mutating func push(_ offer: UndoOffer, at time: Date, sendWindow: TimeInterval? = nil) {
-        entries.insert(Entry(offer: offer, time: time, sendWindow: sendWindow ?? self.sendWindow), at: 0)
+    ///   - given: When its command was given.
+    mutating func push(
+        _ offer: UndoOffer, at time: Date, sendWindow: TimeInterval? = nil, given: ContinuousClock.Instant = .now
+    ) {
+        let place: Int = entries.firstIndex { $0.given <= given } ?? entries.count
+        entries.insert(
+            Entry(offer: offer, time: time, sendWindow: sendWindow ?? self.sendWindow, given: given), at: place)
         if entries.count > Self.capacity {
             entries.removeLast(entries.count - Self.capacity)
         }
@@ -218,7 +224,7 @@ public struct UndoHistory: Equatable, Sendable {
     ///
     /// - Parameter entry: The entry as it was; an expired one is dropped by the next undo.
     mutating func putBack(_ entry: Entry) {
-        let place: Int = entries.firstIndex { $0.time <= entry.time } ?? entries.count
+        let place: Int = entries.firstIndex { $0.given <= entry.given } ?? entries.count
         entries.insert(entry, at: place)
         if entries.count > Self.capacity {
             entries.removeLast(entries.count - Self.capacity)
@@ -308,15 +314,22 @@ public final class UndoModel {
         history.newest(now: now())
     }
 
-    /// Show a new offer, replacing any earlier one, and start its timer.
+    /// Show a new offer, replacing any earlier one, and start its timer. One
+    /// whose command was given before that of the offer shown, and only took
+    /// longer, is recorded alone, unless its time is limited.
     ///
     /// - Parameters:
     ///   - offer: The offer.
     ///   - lifetime: How long this offer stays and, for a send, how long it
     ///     can be cancelled (its undo-send delay); `nil` uses the model's window.
     public func present(_ offer: UndoOffer, lifetime: Duration? = nil) {
+        history.push(
+            offer, at: now(), sendWindow: lifetime.map(Self.seconds), given: CommandTurn.Scope.current?.given ?? .now)
+        guard offer.hasTimeLimit || history.entries.first?.offer == offer || self.offer == nil else {
+            // The bar is about something done after it.
+            return
+        }
         expiryTask?.cancel()
-        history.push(offer, at: now(), sendWindow: lifetime.map(Self.seconds))
         self.offer = offer
         Announcer.say(offer.label)
         onPresent?()

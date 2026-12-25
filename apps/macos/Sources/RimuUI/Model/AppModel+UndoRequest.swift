@@ -181,7 +181,7 @@ extension AppModel {
         var entries: ArraySlice<UndoHistory.Entry> = undo.usableEntries()[...]
         var actions: [UndoOffer?] = []
         for turn in turns.filter({ $0 !== own }).sorted(by: { $0.given < $1.given }) {
-            while let entry = entries.first, entry.recorded < turn.given {
+            while let entry = entries.first, entry.given < turn.given {
                 actions.append(entry.offer)
                 entries.removeFirst()
             }
