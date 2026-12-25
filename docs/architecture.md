@@ -686,7 +686,7 @@ name is taken becomes "Name (2)", a rule whose name is taken by a different one
 is added switched off. Importing a file twice adds nothing; files of templates
 that neither the store nor the file has are reported each time. Templates are
 equal only when their files are, by name and by hash; a backup may know the hash
-of bytes it lacks.
+of bytes it lacks, and a file that is gone on either side still has its name.
 
 An imported file is untrusted. Besides the limits: addresses, host names,
 message ids, file names and MIME types are checked or cleaned, and rules are
@@ -734,14 +734,25 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    ends, and write it as a backup file. Tables with missing rows are noted.
 3. Build a new database beside it: first the salvaged data, then, for the noted
    tables only, the newest automatic backup that is whole. What the user
-   deleted since that backup stays deleted wherever the table could be read.
+   deleted since that backup stays deleted wherever the table could be read;
+   from a table that could not be read whole, deleted entries may come back.
+   Templates are two tables, and when only one is damaged the other decides
+   (`recovery_templates.rs`). The list of templates: none is added, and each
+   gets back the files the backup has for it, if the two have a file in
+   common, or the same name with the same text or with a file that is still
+   on this Mac, or the same text as no other. The list of files: a template
+   comes back when its files are listed, with the files listed now, and so
+   does one that never had any. A file that fits no template for certain is
+   told as lost.
    A file that a draft, an unsent message or a template of either still names
    and that is gone or damaged on this Mac is taken from the newest automatic
    backup that has it (`fetch_files`): by its hash, or for a template's file by
    its random key, which backups note since the hash went with the file. The
    file keeps that key when it is put back, and templates that shared one go
    on sharing it, so that the same backup can give it back again; an import always gives new keys. Only
-   bytes are taken this way, no rows.
+   bytes are taken this way, no rows. The exception is a template's file that
+   can be read but has wrong bytes: nothing on this Mac knows its right hash,
+   so it stays as it is, without a word.
 4. Move the damaged files to `<data>/damaged/<time>/`, delete the search index
    and the vectors (they name messages by row id), put the new database in
    place.
