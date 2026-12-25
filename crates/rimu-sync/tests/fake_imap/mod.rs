@@ -128,6 +128,19 @@ pub struct FakeMailbox {
     /// When set, `UID EXPUNGE` in this mailbox is carried out, then the
     /// connection drops before the answer.
     pub drop_after_expunge: bool,
+    /// When set, a command that changes messages while this mailbox is
+    /// selected (`UID STORE`, `UID MOVE`, `UID COPY`) is carried out, or
+    /// refused, then waits at this barrier twice before it is answered, as
+    /// `list_pause` does.
+    pub change_pause: Option<Arc<tokio::sync::Barrier>>,
+    /// When set, such a command is carried out, then the connection drops
+    /// before the answer.
+    pub drop_after_change: bool,
+    /// When set, `UID MOVE` out of this mailbox is given this tagged answer
+    /// and moves nothing.
+    pub refuse_move: Option<&'static str>,
+    /// When set, `UID MOVE` out of this mailbox does not name the new copy.
+    pub no_copyuid: bool,
     /// When set, SELECT of this mailbox names these PERMANENTFLAGS, as IMAP
     /// text, and a flag change with any other keyword is answered NO.
     pub permanent_flags: Option<&'static str>,
@@ -450,10 +463,22 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let (uid, dest) = rest[9..].split_once(' ').unwrap();
             let (uid, dest) = (uid.parse::<u32>().unwrap(), dest.trim_matches('"').to_string());
             let mut state = mailboxes.lock().unwrap();
-            if !state.contains_key(&dest) {
+            let (refused, no_copyuid) = {
+                let source = &state[selected.as_ref().unwrap()];
+                (source.refuse_move, source.no_copyuid)
+            };
+            if let Some(answer) = refused {
+                answer.to_string()
+            } else if !state.contains_key(&dest) {
                 "NO [TRYCREATE] no such destination".to_string()
             } else {
                 match state.get_mut(selected.as_ref().unwrap()).unwrap().messages.remove(&uid) {
+                    Some(message) if no_copyuid => {
+                        let target = state.get_mut(&dest).unwrap();
+                        let new_uid = target.messages.keys().next_back().map_or(1, |last| last + 1);
+                        target.messages.insert(new_uid, message);
+                        "OK MOVE done".to_string()
+                    }
                     Some(message) => {
                         let target = state.get_mut(&dest).unwrap();
                         let new_uid = target.messages.keys().next_back().map_or(1, |last| last + 1);
@@ -638,6 +663,20 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
         } else {
             format!("BAD unsupported by the fake server: {rest}")
         };
+        if ["UID STORE ", "UID MOVE ", "UID COPY "].iter().any(|command| upper.starts_with(command)) {
+            let (pause, dropped) = {
+                let state = mailboxes.lock().unwrap();
+                let source = &state[selected.as_ref().unwrap()];
+                (source.change_pause.clone(), source.drop_after_change)
+            };
+            if let Some(pause) = pause {
+                pause.wait().await;
+                pause.wait().await;
+            }
+            if dropped {
+                return;
+            }
+        }
         out.extend(format!("{tag} {status}\r\n").as_bytes());
         if write.write_all(&out).await.is_err() || upper == "LOGOUT" {
             break;

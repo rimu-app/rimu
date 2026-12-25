@@ -355,6 +355,13 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
         tracing::debug!(mailbox = name, elapsed = ?started.elapsed(), "mailbox synced");
         report.mailboxes += 1;
     }
+    // A move undone while it was sent goes back once its new place is known.
+    let all_read = report.mailboxes_refused == 0;
+    if account_write(core, fence, || core.store().settle_undone_actions(account, unix_now(), all_read))? > 0 {
+        let flushed = flush_fenced(core, fence, session, unix_now()).await?;
+        report.actions_applied += flushed.applied;
+        report.actions_rejected += flushed.rejected;
+    }
     report.deleted_messages = account_write(core, fence, || core.purge_deleted(account))?.len();
     // An account whose Inbox (or nothing at all) could be read is not up to
     // date, whatever the other mailboxes brought: the round failed.

@@ -134,7 +134,17 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
 - `action`: the offline queue. A user action is applied to the local rows
   first and replayed to the server on the next sync, after its undo window.
   Undo before sending restores the rows; an action the server refuses is
-  rolled back the same way. A refusal that may pass (`refusals.rs`: a
+  rolled back the same way. Right before its first command an action is
+  claimed (`claim_action`, `action.claimed`), in one statement that finds it
+  still queued: one undone up to then is not sent. Undone after that, the
+  message shows as before at once and the opposite is queued behind the
+  action, which the server may carry out (`undo_action`). A claim blocks
+  nothing: an action whose answer was lost, or that was under way when the
+  app quit, is due as before and sent again, then its opposite. The opposite
+  of a move or an added label acts on a copy whose UID is not known yet: it
+  is queued with UID 0, is not due, and gets the UID from `COPYUID` or from
+  the next sync that finds the copy (`settle_undone_actions`); without one it
+  is given up after a day. A refusal that may pass (`refusals.rs`: a
   response code such as `UNAVAILABLE` or `INUSE`, or words like "try again")
   leaves the action queued instead: it is sent again after a pause that grows
   from a minute to an hour (`postpone_action`, `action.refused_since`,
@@ -206,7 +216,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   Right before its commands a group is claimed (`action.claimed`): an action
   undone up to then is not sent, and a claimed one is not taken back but
   reversed, because the server may have it already. The claim ends when the
-  server refuses for now, not when the connection breaks. A refusal rolls
+  server refuses the command for now, not when the connection breaks or the
+  mailbox could not be opened. A refusal rolls
   back the group and is kept on the batch with its reason
   (`action_batch.refused`, `last_error`). Undoing a batch takes back what was
   not sent and queues the opposite, as a batch of its own, for the rest, for

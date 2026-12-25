@@ -192,7 +192,7 @@ impl Core {
     /// Undo an action.
     ///
     /// Input: the action id. An action still waiting in the queue is simply
-    /// taken back. One the server has already applied is undone by queueing
+    /// taken back. One being sent, or already applied, is undone by queueing
     /// its opposite (unstar, mark unread again, move back), which shows
     /// locally at once. Returns true when it was undone either way, false
     /// when that is no longer possible (undone before, older than a day, or

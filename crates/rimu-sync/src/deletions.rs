@@ -72,7 +72,7 @@ pub(crate) async fn sort_out_elsewhere<S: ImapStream>(
         outcomes.push((elsewhere, Sent::Rejected(STILL_ELSEWHERE.into())));
     }
     if !unsure.is_empty() {
-        outcomes.push((unsure, Sent::Postponed(ELSEWHERE_UNKNOWN.into())));
+        outcomes.push((unsure, Sent::Postponed { reason: ELSEWHERE_UNKNOWN.into(), tried: false }));
     }
     Ok(clear)
 }
@@ -136,7 +136,7 @@ pub(crate) async fn delete<S: ImapStream>(
 ) -> Result<Sent> {
     let there = match found(session, uids).await? {
         Ok(there) => there,
-        Err(reason) => return Ok(Sent::refused(reason)),
+        Err(reason) => return Ok(Sent::refused_before(reason)),
     };
     let mut uids = claim()?;
     if uids.is_empty() {

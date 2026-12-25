@@ -1,0 +1,290 @@
+//! Undoing an action while its commands are under way, against the scripted
+//! fake IMAP server: up to the claim nothing is sent, and from then on the
+//! opposite follows, so the user gets what they asked for either way.
+
+mod fake_imap;
+mod synced_account;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use rimu_core::Core;
+use rimu_store::{ActionId, BatchUndo, Flags, MailboxId, Scope};
+use rimu_sync::FlushReport;
+use synced_account::{mailbox, message, Fixture};
+use tokio::sync::Barrier;
+
+use fake_imap::{FakeMailbox, FakeMessage};
+
+/// An account with message 1, flagged, in the Inbox and message 2 in Archive.
+async fn account() -> Fixture {
+    Fixture::new(vec![
+        ("INBOX", mailbox("", [(1, message(1, "\\Flagged"))])),
+        ("Archive", mailbox("\\Archive", [(2, message(2, ""))])),
+    ])
+    .await
+}
+
+/// A Gmail account: message 1 is in the Inbox and in All Mail, "Work" is empty.
+async fn gmail() -> Fixture {
+    let copy = || FakeMessage { gmail_id: Some(77), ..message(1, "") };
+    Fixture::new(vec![
+        ("INBOX", mailbox("", [(1, copy())])),
+        ("Work", mailbox("", [])),
+        ("All Mail", mailbox("\\All", [(5, copy())])),
+    ])
+    .await
+}
+
+/// Which answer of the server is held back while a test undoes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// To SELECT: no command of the action was sent yet.
+    Select,
+    /// To the first command that changes something, which was carried out.
+    Change,
+}
+
+/// Send the due actions and undo while an answer from a mailbox is held.
+///
+/// Inputs: the account, the mailbox, the answer and what to do meanwhile.
+/// Returns what the flush reported and what `meanwhile` returned.
+async fn flush_and_meanwhile<T>(f: &Fixture, name: &str, held: Held, meanwhile: impl FnOnce(&Core) -> T) -> (FlushReport, T) {
+    let pause = Arc::new(Barrier::new(2));
+    f.on_server(name, |m| match held {
+        Held::Select => m.select_pause = Some(pause.clone()),
+        Held::Change => m.change_pause = Some(pause.clone()),
+    });
+    let acting = async {
+        pause.wait().await;
+        f.on_server(name, |m| (m.select_pause, m.change_pause) = (None, None));
+        let done = meanwhile(&f.core);
+        pause.wait().await;
+        done
+    };
+    let (flushed, done) = tokio::join!(f.flush(), acting);
+    (flushed.unwrap(), done)
+}
+
+/// The numbers of the messages in a mailbox on the server, sorted.
+fn on_server(f: &Fixture, name: &str) -> Vec<String> {
+    let subject = |raw: &[u8]| {
+        let text = String::from_utf8_lossy(raw).into_owned();
+        text.lines().find_map(|line| line.strip_prefix("Subject: ").map(String::from)).unwrap()
+    };
+    let mut found = f.on_server(name, |m| {
+        m.messages.values().filter(|m| !m.flags.contains("\\Deleted")).map(|m| subject(&m.raw)).collect::<Vec<_>>()
+    });
+    found.sort();
+    found
+}
+
+/// The subjects of the messages listed in a mailbox here, sorted.
+fn here(f: &Fixture, name: &str) -> Vec<String> {
+    let mut found: Vec<String> =
+        f.core.store().list_mailbox(f.id(name), 0, 10).unwrap().into_iter().map(|m| m.subject).collect();
+    found.sort();
+    found
+}
+
+/// The message in a mailbox here with this subject.
+fn doc(f: &Fixture, mailbox: MailboxId, subject: &str) -> u64 {
+    f.core.store().list_mailbox(mailbox, 0, 10).unwrap().into_iter().find(|m| m.subject == subject).unwrap().doc_id
+}
+
+/// Check that nothing is queued any more, not even an opposite that waits.
+fn assert_nothing_queued(f: &Fixture, case: &str) {
+    assert!(f.core.store().due_actions(f.account, i64::MAX).unwrap().is_empty(), "{case}");
+    for mailbox in f.core.store().mailboxes(f.account).unwrap() {
+        assert!(f.core.store().pending_uids(mailbox.id).unwrap().is_empty(), "{case}: {}", mailbox.name);
+    }
+}
+
+/// Archive message 1. Returns the action.
+fn archive(f: &Fixture) -> ActionId {
+    let inbox = f.id("INBOX");
+    f.core.move_to(inbox, doc(f, inbox, "Note 1"), f.id("Archive"), Duration::ZERO).unwrap()
+}
+
+/// Check that message 1 is in the Inbox and only there, on both sides.
+fn assert_back_in_inbox(f: &Fixture, case: &str) {
+    assert_eq!((on_server(f, "INBOX"), on_server(f, "Archive")), (vec!["Note 1".into()], vec!["Note 2".into()]), "{case}");
+    assert_eq!((here(f, "INBOX"), here(f, "Archive")), (vec!["Note 1".into()], vec!["Note 2".into()]), "{case}");
+    assert_nothing_queued(f, case);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_undone_before_its_command_is_not_sent() {
+    let f = account().await;
+    let archived = archive(&f);
+    let (flushed, undone) = flush_and_meanwhile(&f, "INBOX", Held::Select, |core| core.undo(archived).unwrap()).await;
+    assert!(undone);
+    assert_eq!(flushed, FlushReport::default());
+    assert_back_in_inbox(&f, "not sent");
+    assert_eq!(f.on_server("INBOX", |m| m.messages.keys().copied().collect::<Vec<_>>()), [1], "never moved");
+}
+
+/// The server moved the message, but its answer has not come when the user
+/// undoes: the message shows in the Inbox at once and is moved back, whether
+/// or not the server names the new copy.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_undone_while_the_server_answers_is_moved_back() {
+    for no_copyuid in [false, true] {
+        let case = format!("no COPYUID: {no_copyuid}");
+        let f = account().await;
+        f.on_server("INBOX", |m| m.no_copyuid = no_copyuid);
+        let archived = archive(&f);
+        let (flushed, undone) = flush_and_meanwhile(&f, "INBOX", Held::Change, |core| {
+            let undone = core.undo(archived).unwrap();
+            (undone, core.undo(archived).unwrap())
+        })
+        .await;
+        assert_eq!(undone, (true, false), "{case}: once");
+        assert_eq!(flushed.applied, 1, "{case}");
+        assert_eq!((here(&f, "INBOX"), here(&f, "Archive")), (vec!["Note 1".into()], vec!["Note 2".into()]), "{case}");
+        assert_eq!(on_server(&f, "Archive"), ["Note 1", "Note 2"], "{case}: the server did move it");
+
+        f.sync().await;
+        assert_back_in_inbox(&f, &case);
+        f.sync().await;
+        assert_back_in_inbox(&f, &case);
+        assert!(!f.core.undo(archived).unwrap(), "{case}: nothing left to undo");
+    }
+}
+
+/// The connection breaks after the server carried out the move. The undo
+/// then finds a claimed action whose fate is unknown; the message is back
+/// after the next sync, although the server refuses the move sent again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_undone_after_its_answer_was_lost_is_moved_back() {
+    let f = account().await;
+    let archived = archive(&f);
+    f.on_server("INBOX", |m| m.drop_after_change = true);
+    f.flush().await.unwrap_err();
+    f.on_server("INBOX", |m| m.drop_after_change = false);
+    assert!(f.core.undo(archived).unwrap());
+    assert_eq!(here(&f, "INBOX"), ["Note 1"]);
+    f.sync().await;
+    assert_back_in_inbox(&f, "after the sync");
+}
+
+/// A move the server refuses, for good or for now: undone during the
+/// command, the message stays where it is and nothing is tried again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_move_that_was_undone_leaves_the_message_in_place() {
+    let f = account().await;
+    let archived = archive(&f);
+    f.on_server("INBOX", |m| m.refuse_move = Some("NO [NOPERM] not from here"));
+    let (flushed, undone) = flush_and_meanwhile(&f, "INBOX", Held::Change, |core| core.undo(archived).unwrap()).await;
+    assert!(undone);
+    assert_eq!(flushed, FlushReport { applied: 0, rejected: 1 });
+    f.sync().await;
+    assert_back_in_inbox(&f, "refused for good");
+
+    let archived = archive(&f);
+    f.on_server("INBOX", |m| m.refuse_move = Some("NO [UNAVAILABLE] try again later"));
+    let (flushed, undone) = flush_and_meanwhile(&f, "INBOX", Held::Change, |core| core.undo(archived).unwrap()).await;
+    assert!(undone);
+    assert_eq!(flushed, FlushReport::default());
+    assert_back_in_inbox(&f, "refused for now");
+}
+
+/// Marks: before the command nothing is sent, after it the opposite of what
+/// really changed is. The star the message had stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn marks_undone_while_they_are_sent_are_changed_back() {
+    for held in [Held::Select, Held::Change] {
+        let f = account().await;
+        let inbox = f.id("INBOX");
+        let note = doc(&f, inbox, "Note 1");
+        let add = Flags::SEEN.with(Flags::FLAGGED);
+        let marked = f.core.set_flags(inbox, note, add, Flags::default(), Duration::ZERO).unwrap().unwrap();
+        let (_, undone) = flush_and_meanwhile(&f, "INBOX", held, |core| {
+            let undone = core.undo(marked).unwrap();
+            (undone, core.undo(marked).unwrap())
+        })
+        .await;
+        assert_eq!(undone, (true, false), "{held:?}");
+        assert_eq!(f.core.store().mailbox_copies(inbox).unwrap(), [(1, Flags::FLAGGED)], "{held:?}: here at once");
+        f.sync().await;
+        assert_eq!(f.on_server("INBOX", |m| m.messages[&1].flags.clone()), "\\Flagged", "{held:?}");
+        assert_eq!(f.core.store().mailbox_copies(inbox).unwrap(), [(1, Flags::FLAGGED)], "{held:?}");
+        let sent = f.on_server("INBOX", |m| m.changes.len());
+        assert_eq!(sent, if held == Held::Select { 0 } else { 2 }, "{held:?}");
+        assert_nothing_queued(&f, "marks");
+    }
+}
+
+/// Labels: an added one goes again, a removed one comes back.
+#[tokio::test(flavor = "multi_thread")]
+async fn labels_undone_while_they_are_sent_are_changed_back() {
+    for held in [Held::Select, Held::Change] {
+        let f = gmail().await;
+        let (inbox, work) = (f.id("INBOX"), f.id("Work"));
+        let note = doc(&f, inbox, "Note 1");
+        let added = f.core.store().enqueue_add_label(inbox, note, work, 0, 0).unwrap().unwrap();
+        let (_, undone) = flush_and_meanwhile(&f, "INBOX", held, |core| core.undo(added).unwrap()).await;
+        assert!(undone, "{held:?}");
+        assert!(here(&f, "Work").is_empty(), "{held:?}: gone at once");
+        f.sync().await;
+        assert!(on_server(&f, "Work").is_empty() && here(&f, "Work").is_empty(), "{held:?}");
+        assert_eq!((on_server(&f, "INBOX"), here(&f, "INBOX")), (vec!["Note 1".into()], vec!["Note 1".into()]));
+        assert_nothing_queued(&f, "added label");
+
+        // Taken off the Inbox through the copy in All Mail.
+        let removed = f.core.store().enqueue_remove_label(inbox, note, 0, 0).unwrap();
+        let (_, undone) = flush_and_meanwhile(&f, "All Mail", held, |core| core.undo(removed).unwrap()).await;
+        assert!(undone, "{held:?}");
+        assert_eq!(here(&f, "INBOX"), ["Note 1"], "{held:?}: back at once");
+        f.sync().await;
+        assert_eq!((on_server(&f, "INBOX"), here(&f, "INBOX")), (vec!["Note 1".into()], vec!["Note 1".into()]));
+        assert_nothing_queued(&f, "removed label");
+    }
+}
+
+/// "Mark all as read" undone during its command, by the same two answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_undone_while_it_is_sent_is_changed_back() {
+    for held in [Held::Select, Held::Change] {
+        let f = Fixture::new(vec![("INBOX", mailbox("", [1, 2, 3].map(|n| (n, message(n, "")))))]).await;
+        let inbox = f.id("INBOX");
+        let batch = f.core.store().enqueue_mark_all_read(Scope::Mailbox(inbox), 0, 0).unwrap().batch.unwrap();
+        let (_, undone) = flush_and_meanwhile(&f, "INBOX", held, |core| core.undo_batch(batch).unwrap()).await;
+        assert_eq!(undone, BatchUndo { undone: 3, too_late: 0 }, "{held:?}");
+        f.sync().await;
+        let unread = |m: &mut FakeMailbox| m.messages.values().filter(|m| !m.flags.contains("\\Seen")).count();
+        assert_eq!(f.on_server("INBOX", unread), 3, "{held:?}");
+        assert!(f.core.store().mailbox_copies(inbox).unwrap().iter().all(|(_, flags)| !flags.contains(Flags::SEEN)));
+        assert_eq!(f.on_server("INBOX", |m| m.changes.len()), if held == Held::Select { 0 } else { 2 }, "{held:?}");
+        assert_nothing_queued(&f, "batch");
+    }
+}
+
+/// A server too busy to open the mailbox says nothing about an attempt
+/// before, whose answer was lost: an undo still sends the opposite.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_busy_server_does_not_make_an_unanswered_change_unsent() {
+    for together in [false, true] {
+        let f = Fixture::new(vec![("INBOX", mailbox("", [(1, message(1, ""))]))]).await;
+        let inbox = f.id("INBOX");
+        let store = f.core.store();
+        let (single, batch) = if together {
+            (None, store.enqueue_mark_all_read(Scope::Mailbox(inbox), 0, 0).unwrap().batch)
+        } else {
+            let note = doc(&f, inbox, "Note 1");
+            (store.enqueue_set_flags(inbox, note, Flags::SEEN, Flags::default(), 0, 0).unwrap(), None)
+        };
+        f.on_server("INBOX", |m| m.drop_after_change = true);
+        f.flush().await.unwrap_err();
+        f.on_server("INBOX", |m| (m.drop_after_change, m.busy) = (false, true));
+        assert_eq!(f.flush().await.unwrap(), FlushReport::default());
+        f.on_server("INBOX", |m| m.busy = false);
+        if let Some(action) = single {
+            assert!(f.core.undo(action).unwrap());
+        }
+        if let Some(batch) = batch {
+            assert_eq!(f.core.undo_batch(batch).unwrap().undone, 1);
+        }
+        assert_eq!(store.due_actions(f.account, i64::MAX).unwrap().len(), 2, "together: {together}");
+    }
+}
