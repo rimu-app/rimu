@@ -211,4 +211,82 @@ mod tests {
             assert_eq!(f.state(), before, "{name}: undone");
         }
     }
+
+    /// Let the action table refuse to lose an action, or take that back.
+    ///
+    /// Inputs: the fixture, and the action to hold or `None`.
+    fn hold(f: &Fixture, action: Option<ActionId>) {
+        let sql = match action {
+            Some(ActionId(id)) => format!(
+                "CREATE TRIGGER hold BEFORE DELETE ON action WHEN OLD.id = {id}
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END"
+            ),
+            None => "DROP TRIGGER hold".into(),
+        };
+        f.store.write(|tx| Ok(tx.execute_batch(&sql)?)).unwrap();
+    }
+
+    /// A failure on the second undo leaves the first one's action as it was
+    /// too; the next try undoes both, and one after that nothing.
+    #[test]
+    fn a_conversation_is_undone_whole_or_not_at_all() {
+        for (name, act) in ACTS {
+            let f = Fixture::new();
+            let before = f.state();
+            let actions = act(&f).unwrap();
+            let after = f.state();
+            hold(&f, Some(actions[0]));
+            assert!(f.store.undo_actions(&actions, 0).is_err(), "{name}");
+            assert_eq!(f.state(), after, "{name}: nothing undone");
+
+            hold(&f, None);
+            assert!(f.store.undo_actions(&actions, 0).unwrap(), "{name}");
+            assert_eq!(f.state(), before, "{name}: undone");
+            assert!(!f.store.undo_actions(&actions, 0).unwrap(), "{name}: only once");
+            assert_eq!(f.state(), before, "{name}");
+        }
+    }
+
+    /// Of a moved conversation the server has one message already, or is
+    /// being sent it: that one is moved back behind it, the queued one is
+    /// taken back, and a failure of either undoes neither.
+    #[test]
+    fn a_conversation_that_partly_reached_the_server_is_undone_whole() {
+        for sent in [false, true] {
+            let f = Fixture::new();
+            let inbox = f.inbox.0;
+            let actions = f.store.enqueue_move_thread(f.inbox, f.thread, f.archive, 0, 5).unwrap();
+            assert!(f.store.claim_action(actions[0]).unwrap());
+            if sent {
+                f.store.complete_action(actions[0], Some(9)).unwrap();
+            }
+            let after = f.state();
+            f.refuse_a_second_action(true);
+            hold(&f, Some(actions[1]));
+            assert!(f.store.undo_actions(&actions, 0).is_err(), "sent: {sent}");
+            hold(&f, None);
+            assert_eq!(f.state(), after, "sent: {sent}");
+            // Now the queued one can go, and the opposite is refused.
+            assert!(f.store.undo_actions(&actions, 0).is_err(), "sent: {sent}");
+            assert_eq!(f.state(), after, "sent: {sent}");
+
+            f.refuse_a_second_action(false);
+            assert!(f.store.undo_actions(&actions, 0).unwrap(), "sent: {sent}");
+            let (copies, queued) = f.state();
+            assert!(copies.iter().all(|(mailbox, ..)| *mailbox == inbox), "sent: {sent}: {copies:?}");
+            // The opposite, behind the claimed action while that is there.
+            assert_eq!((copies.len(), queued), (2, if sent { 1 } else { 2 }), "sent: {sent}");
+        }
+    }
+
+    /// A message that can no longer be put back does not hold up the other.
+    #[test]
+    fn what_can_no_longer_be_undone_does_not_stop_the_rest() {
+        let f = Fixture::new();
+        let actions = f.store.enqueue_move_thread(f.inbox, f.thread, f.archive, 0, 5).unwrap();
+        // Applied, and the server did not say where the copy is.
+        f.store.complete_action(actions[1], None).unwrap();
+        assert!(!f.store.undo_actions(&actions, 0).unwrap());
+        assert_eq!(f.state().0, [(f.inbox.0, 1, 0)]);
+    }
 }

@@ -22,7 +22,7 @@ use rusqlite::{params, Transaction};
 use super::data::*;
 use super::error::BackupError;
 use super::format::{Backup, HighestIds};
-use super::omissions::{LostFile, OmittedFiles};
+use super::omissions::{LostFile, LostFiles, OmittedFiles};
 use super::summary::Counts;
 use super::{hex, validate};
 use crate::blobs::ContentHash;
@@ -78,12 +78,13 @@ pub struct RestoreReport {
     /// Items the file holds that cannot be used (damaged, or of a kind this
     /// version does not know).
     pub unusable: usize,
-    /// Files that are not in the backup; the drafts and templates they
-    /// belong to were added without them, and the messages of the outbox
-    /// they are were not added.
+    /// How many files are not in the backup, each counted once; the drafts
+    /// and templates they belong to were added without them, and the messages
+    /// of the outbox they are were not added.
     pub missing_files: usize,
-    /// What was lost with them.
-    pub lost: BTreeSet<LostFile>,
+    /// What was lost with them: more than files, where several things had
+    /// the same one.
+    pub lost: LostFiles,
     /// How many files the backup was made without, and why (as the backup
     /// says; see [`OmittedFiles`]).
     pub omitted: OmittedFiles,
@@ -113,6 +114,8 @@ struct Restore<'a> {
     files: &'a HashSet<String>,
     /// The tables of a damaged database whose rows are being completed.
     incomplete: &'a BTreeSet<String>,
+    /// The files found missing so far, by hash (hex).
+    missing: HashSet<String>,
     /// What was done so far.
     report: RestoreReport,
 }
@@ -210,7 +213,8 @@ impl Store {
                 }
             }
             let report = RestoreReport { unusable, omitted: backup.omitted, ..RestoreReport::default() };
-            let mut restore = Restore { store: self, tx, origin, now, files: &files, incomplete, report };
+            let missing = HashSet::new();
+            let mut restore = Restore { store: self, tx, origin, now, files: &files, incomplete, missing, report };
             restore.run(&data)?;
             Ok(restore.report)
         });
@@ -396,12 +400,13 @@ impl Restore<'_> {
     }
 }
 
-impl RestoreReport {
+impl Restore<'_> {
     /// Note a file that is neither in the backup nor, for Rimu's own, on
-    /// this Mac. Input: what was lost with it.
-    fn lose(&mut self, lost: LostFile) {
-        self.missing_files += 1;
-        self.lost.insert(lost);
+    /// this Mac. Inputs: its hash (hex) and what was lost with it.
+    fn lose(&mut self, file: &str, lost: LostFile) {
+        self.missing.insert(file.to_string());
+        self.report.missing_files = self.missing.len();
+        self.report.lost.add(lost);
     }
 }
 

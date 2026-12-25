@@ -6,12 +6,14 @@ mod fake_imap;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use fake_imap::{FakeMailbox, FakeMessage, Mailboxes};
 use rimu_core::Core;
 use rimu_store::{AccountId, DraftContent, DraftId, Scope};
-use rimu_sync::{login, sync_account, SyncReport};
+use rimu_sync::{login, sync_account, sync_drafts, SyncReport};
 use tokio::net::TcpStream;
+use tokio::sync::{Barrier, Notify};
 
 /// Password the fake server accepts.
 const PASSWORD: &str = "test-password";
@@ -197,7 +199,127 @@ impl Setup {
     /// before the store kept them.
     fn forget_copies(&self) {
         let conn = rusqlite::Connection::open(self._dir.path().join("store").join("rimu.db")).unwrap();
-        conn.execute("DELETE FROM draft_copy", []).unwrap();
+        conn.execute_batch("DELETE FROM draft_copy; UPDATE draft SET copies_unrecorded = 1").unwrap();
+    }
+
+    /// Discard a draft whose text another client changed since it was opened.
+    ///
+    /// The server then has "first text", the draft's own, and "second text",
+    /// the other client's, under one Message-ID.
+    async fn discard_a_draft_changed_elsewhere(&self) {
+        self.other_client_saves("d@phone", "first text");
+        self.sync().await;
+        let draft = self.open_listed();
+        self.other_client_saves("d@phone", "second text");
+        self.core.store().delete_draft(draft).unwrap();
+    }
+
+    /// Only change the server's drafts, as `sync_drafts` does. Returns how
+    /// many were removed.
+    async fn sync_only_drafts(&self) -> usize {
+        let stream = TcpStream::connect(self.addr).await.unwrap();
+        let mut session = login(stream, "me@example.com", PASSWORD).await.unwrap();
+        sync_drafts(&self.core, self.account, &mut session).await.unwrap().removed
+    }
+
+    /// The texts of the server's drafts not marked deleted, sorted.
+    fn live_drafts(&self) -> Vec<String> {
+        self.change("Drafts", |drafts| drafts.messages.retain(|_, m| !m.flags.contains("\\Deleted")));
+        self.on_server("Drafts", &["first text", "second text"])
+    }
+}
+
+/// Two passes that both have a draft to remove, either of them held up at
+/// opening the Drafts mailbox: what the second does is not based on what was
+/// known before the first removed the draft's copy.
+#[tokio::test(flavor = "multi_thread")]
+async fn overlapping_passes_remove_only_the_drafts_own_copy() {
+    for (no_uidplus, round_is_first) in [(false, true), (false, false), (true, true), (true, false)] {
+        let case = format!("no UIDPLUS: {no_uidplus}, round first: {round_is_first}");
+        let setup = Setup::new().await;
+        setup.change("Drafts", |drafts| drafts.no_uidplus = no_uidplus);
+        setup.discard_a_draft_changed_elsewhere().await;
+        let pause = Arc::new(Barrier::new(2));
+        setup.change("Drafts", |drafts| drafts.select_pause = Some(pause.clone()));
+
+        let pass = |whole_round: bool| {
+            let setup = &setup;
+            async move {
+                if whole_round {
+                    setup.sync().await.drafts_removed
+                } else {
+                    setup.sync_only_drafts().await
+                }
+            }
+        };
+        let second_starts = Notify::new();
+        let second = async {
+            second_starts.notified().await;
+            pass(!round_is_first).await
+        };
+        let controls = async {
+            pause.wait().await;
+            setup.change("Drafts", |drafts| drafts.select_pause = None);
+            second_starts.notify_one();
+            // Long enough for the second pass to finish, if it does not wait.
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            pause.wait().await;
+        };
+        let (first, second, ()) = tokio::join!(pass(round_is_first), second, controls);
+
+        setup.sync().await;
+        assert_eq!(setup.live_drafts(), ["second text"], "{case}");
+        assert_eq!(first + second, 1, "{case}");
+        assert!(setup.core.store().draft_tombstones(setup.account).unwrap().is_empty(), "{case}");
+    }
+}
+
+/// Another process (the command-line tool beside the app) finishes a removal
+/// while this one waits for the server: nothing more is deleted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_done_by_another_process_is_not_done_again() {
+    for while_comparing in [false, true] {
+        let setup = Setup::new().await;
+        setup.discard_a_draft_changed_elsewhere().await;
+        let pause = Arc::new(Barrier::new(2));
+        setup.change("Drafts", |drafts| {
+            if while_comparing {
+                drafts.body_fetch_pause = Some(pause.clone());
+            } else {
+                drafts.select_pause = Some(pause.clone());
+            }
+        });
+        let other_process = async {
+            pause.wait().await;
+            setup.change("Drafts", |drafts| (drafts.select_pause, drafts.body_fetch_pause) = (None, None));
+            setup.core.store().clear_draft_tombstone(setup.account, "d@phone").unwrap();
+            pause.wait().await;
+        };
+        let (removed, ()) = tokio::join!(setup.sync_only_drafts(), other_process);
+        assert_eq!((removed, setup.live_drafts()), (0, vec!["first text".into(), "second text".into()]));
+    }
+}
+
+/// A draft without known copies: only one from before the store kept them
+/// takes everything under its Message-ID with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_older_draft_owns_versions_nobody_recorded() {
+    for older in [true, false] {
+        let setup = Setup::new().await;
+        let draft = setup.save(None, "first text");
+        setup.sync().await;
+        let id = setup.newest_id();
+        setup.forget_copies();
+        if !older {
+            let conn = rusqlite::Connection::open(setup._dir.path().join("store").join("rimu.db")).unwrap();
+            conn.execute("UPDATE draft SET copies_unrecorded = 0", []).unwrap();
+        }
+        setup.other_client_saves(&id, "second text");
+        setup.core.store().delete_draft(draft).unwrap();
+        setup.sync().await;
+        let left: &[&str] = if older { &[] } else { &["first text", "second text"] };
+        assert_eq!(setup.live_drafts(), left);
+        assert!(setup.core.store().draft_tombstones(setup.account).unwrap().is_empty());
     }
 }
 

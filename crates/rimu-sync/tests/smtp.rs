@@ -681,3 +681,37 @@ async fn no_answer_after_the_whole_message_parks_it_as_possibly_delivered() {
     assert_eq!(item.state, OutboxState::Failed);
     assert!(item.last_error.unwrap().starts_with(MAY_HAVE_BEEN_DELIVERED));
 }
+
+/// What the server said about a message stands when it hangs up right after,
+/// and at the reset that follows a refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_verdict_stands_when_the_server_hangs_up_after_it() {
+    for (to, state, counts, reason) in [
+        ("nobody@slammed.example", OutboxState::Failed, SendReport { failed: 1, ..Default::default() }, "550"),
+        ("anna@toobig.example", OutboxState::Failed, SendReport { failed: 1, ..Default::default() }, "552"),
+        ("anna@busyslam.example", OutboxState::Queued, SendReport { deferred: 1, ..Default::default() }, "451"),
+    ] {
+        let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+        let addr = fake_smtp::start(bag.clone()).await;
+        let (_dir, core, account) = core();
+        core.send(&draft(account, to, "Judged"), Duration::ZERO).unwrap();
+        core.send(&draft(account, "anna@example.com", "Next"), Duration::ZERO).unwrap();
+        let pass = || async {
+            let connector = rimu_sync_test_connector();
+            let builder = SmtpClientBuilder::new_with_tls_connector("127.0.0.1", addr.port(), connector)
+                .credentials(("me@example.com", "test-password"));
+            let mut client = builder.connect_plain().await.unwrap();
+            send_due(&core, account, &mut client, false, unix_now()).await.unwrap()
+        };
+
+        assert_eq!(pass().await, counts, "{to}");
+        let outbox = core.store().outbox(account).unwrap();
+        assert_eq!((outbox[0].state, outbox[0].attempts), (state, 1), "{to}");
+        let error = outbox[0].last_error.as_deref().unwrap();
+        assert!(error.contains(reason) && !error.starts_with(MAY_HAVE_BEEN_DELIVERED), "{to}: {error}");
+        assert_eq!((outbox[1].state, outbox[1].attempts), (OutboxState::Queued, 0), "{to}: the next one is untouched");
+
+        // A refused message is not tried again by itself.
+        assert_eq!((pass().await.sent, bag.lock().unwrap().len()), (1, 1), "{to}");
+    }
+}

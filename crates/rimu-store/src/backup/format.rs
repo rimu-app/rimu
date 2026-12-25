@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use super::data::LocalData;
 use super::error::BackupError;
-use super::omissions::OmittedFiles;
+use super::omissions::{OmissionReason, OmittedFiles};
 
 /// The first bytes of every backup file.
 const MAGIC: &[u8; 8] = b"RIMUBKUP";
@@ -156,21 +156,21 @@ const LIMITS: Limits = Limits { file: MAX_FILE, total: MAX_FILES_TOTAL, count: M
 /// and what reads one. A file that cannot be read, or whose bytes do not
 /// have the hash, is left out: the data still names it, and
 /// [`Backup::missing_files`] counts it. So is one past the limits a reader
-/// checks. The last line says how many were left out and why. Returns the
-/// first write error.
+/// checks. The last line says how many were left out and why. Returns which
+/// were, by hash, or the first write error.
 pub(super) fn write(
     out: &mut dyn Write,
     header: &Header,
     data: &[u8],
     files: &[String],
     read: &dyn Fn(&str) -> Option<Vec<u8>>,
-) -> std::io::Result<()> {
+) -> std::io::Result<HashMap<String, OmissionReason>> {
     write_within(&LIMITS, out, header, data, files, read)
 }
 
 /// [`write`] with other limits, for the tests.
 ///
-/// Inputs: the limits, and as [`write`]. Returns the first write error.
+/// Inputs: the limits, and as [`write`]. Returns the same.
 fn write_within(
     limits: &Limits,
     out: &mut dyn Write,
@@ -178,7 +178,7 @@ fn write_within(
     data: &[u8],
     files: &[String],
     read: &dyn Fn(&str) -> Option<Vec<u8>>,
-) -> std::io::Result<()> {
+) -> std::io::Result<HashMap<String, OmissionReason>> {
     out.write_all(MAGIC)?;
     out.write_all(&FORMAT_VERSION.to_le_bytes())?;
     let mut stream = HashingWriter { inner: zstd::Encoder::new(out, ZSTD_LEVEL)?, hash: blake3::Hasher::new() };
@@ -190,22 +190,27 @@ fn write_within(
     let mut total = 0u64;
     let mut count = 0usize;
     let mut omitted = OmittedFiles::default();
+    let mut left_out = HashMap::new();
+    let mut leave_out = |hash: &String, reason| {
+        omitted.add(reason);
+        left_out.insert(hash.clone(), reason);
+    };
     for hash in files {
         if count >= limits.count {
-            omitted.over_count += 1;
+            leave_out(hash, OmissionReason::OverCount);
             continue;
         }
         let Some(bytes) = read(hash).filter(|bytes| blake3::hash(bytes).to_hex().as_str() == hash) else {
-            omitted.unreadable += 1;
+            leave_out(hash, OmissionReason::Unreadable);
             continue;
         };
         let size = bytes.len() as u64;
         if size > limits.file {
-            omitted.too_large += 1;
+            leave_out(hash, OmissionReason::TooLarge);
             continue;
         }
         if total + size > limits.total {
-            omitted.over_total += 1;
+            leave_out(hash, OmissionReason::OverTotal);
             continue;
         }
         total += size;
@@ -215,7 +220,8 @@ fn write_within(
     }
     let hash = stream.hash.finalize().to_hex().to_string();
     write_line(&mut stream, &Entry::End { hash, omitted })?;
-    stream.inner.finish()?.flush()
+    stream.inner.finish()?.flush()?;
+    Ok(left_out)
 }
 
 /// Write a value as one line of JSON.
@@ -590,7 +596,11 @@ mod tests {
         let limits = Limits { file: 5, total: 8, count: 2 };
         let path = dir.path().join("limited");
         let json = serde_json::to_vec(&data).unwrap();
-        write_within(&limits, &mut File::create(&path).unwrap(), &Header::default(), &json, &hashes, &read).unwrap();
+        let mut out = File::create(&path).unwrap();
+        let left_out = write_within(&limits, &mut out, &Header::default(), &json, &hashes, &read).unwrap();
+        let reasons = [0, 2, 3, 5].map(|at| left_out[&hashes[at]]);
+        use OmissionReason::{OverCount, OverTotal, TooLarge, Unreadable};
+        assert_eq!((left_out.len(), reasons), (4, [Unreadable, TooLarge, OverTotal, OverCount]));
         let backup = Backup::read(&path).unwrap();
         assert_eq!(backup.omitted, OmittedFiles { too_large: 1, over_total: 1, over_count: 1, unreadable: 1 });
         assert_eq!((backup.files.len(), backup.missing_files()), (2, 4));

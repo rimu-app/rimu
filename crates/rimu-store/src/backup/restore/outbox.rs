@@ -22,7 +22,8 @@ impl Restore<'_> {
             if self.has_message_file(account, &source.file)? {
                 self.report.already_there.outbox += 1;
             } else {
-                self.report.lose(LostFile::OutgoingMessage { file: source.file.clone() });
+                let (queued_at, file) = (source.queued_at, source.file.clone());
+                self.lose(&source.file, LostFile::OutgoingMessage { account, queued_at, file });
             }
             return Ok(());
         };

@@ -77,7 +77,8 @@ pub use outgoing_signing::{SignedForSending, SigningFailure, COULD_NOT_SIGN};
 pub use rimu_store::OutgoingSigning;
 pub use rimu_store::{
     backup_summary, AccountToSignIn, AutomaticBackup, BackupError, BackupFile, BackupKind, BackupSummary, Counts,
-    LostFile, LostParts, OmittedFiles, RecoveryReport, RestoreReport, StoreProblem,
+    LostFile, LostFiles, LostParts, OmissionReason, OmittedFile, OmittedFiles, RecoveryReport, RestoreReport,
+    StoreProblem,
 };
 pub use quoted::{QuotedDocument, QuotedKind};
 pub use read::{DarkModeBody, MessageDetails, MessageText, RemoteState, RenderedMessage, SenderTrust};

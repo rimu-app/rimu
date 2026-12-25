@@ -5,7 +5,7 @@ use std::path::Path;
 use super::data::LocalData;
 use super::error::BackupError;
 use super::format::Backup;
-use super::omissions::{LostParts, OmittedFiles};
+use super::omissions::{LostParts, OmittedFile, OmittedFiles};
 use super::validate;
 
 /// How many of each thing: what a backup holds, or what an import added.
@@ -65,6 +65,10 @@ pub struct BackupSummary {
     /// Why they are not in it. Fewer than `missing_files` in a backup of a
     /// version that did not note the reasons.
     pub omitted: OmittedFiles,
+    /// Which files they are, only from the export that made the backup
+    /// ([`crate::Store::export_backup`]). Empty for a backup read from a file.
+    /// Not for a log: these are the user's own names.
+    pub omitted_files: Vec<OmittedFile>,
     /// What putting it back would leave out for want of those files.
     pub without: LostParts,
 }
@@ -110,6 +114,7 @@ impl Backup {
             file_bytes: self.files.values().sum(),
             missing_files: self.missing_files(),
             omitted: self.omitted,
+            omitted_files: Vec::new(),
             without: LostParts::missing_from(&data, |hash| self.files.contains_key(hash)),
         })
     }

@@ -6,6 +6,7 @@ use super::super::data::DraftData;
 use super::super::omissions::LostFile;
 use super::super::snapshot::tables;
 use super::{message_file, Origin, Restore};
+use crate::drafts::DraftId;
 use crate::error::Result;
 use crate::types::AccountId;
 use crate::waiting;
@@ -100,11 +101,8 @@ impl Restore<'_> {
     fn draft_files(&mut self, draft: i64, source: &DraftData) -> Result<()> {
         for file in &source.attachments {
             let Some(hash) = message_file(&file.file).filter(|_| self.files.contains(&file.file)) else {
-                self.report.lose(LostFile::DraftAttachment {
-                    draft: source.message_id.clone().unwrap_or_else(|| source.subject.clone()),
-                    filename: file.filename.clone(),
-                    file: file.file.clone(),
-                });
+                let (filename, hash) = (file.filename.clone(), file.file.clone());
+                self.lose(&file.file, LostFile::DraftAttachment { draft: DraftId(draft), filename, file: hash });
                 continue;
             };
             self.tx.execute(

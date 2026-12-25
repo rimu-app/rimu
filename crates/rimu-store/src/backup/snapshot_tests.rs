@@ -48,7 +48,9 @@ const LEFT_OUT_COLUMNS: [(&str, &[&str]); 8] = [
     ("mailbox", &["uidvalidity", "uidnext", "highestmodseq"]),
     // The revision belongs to open windows; the others say how a message
     // whose sending was cancelled had been built, and the user chooses anew.
-    ("draft", &["revision", "cancelled_sign", "cancelled_footer", "cancelled_anchor"]),
+    // Without `copies_unrecorded` nothing on the server is taken for a
+    // restored draft's own that is not known to be.
+    ("draft", &["revision", "cancelled_sign", "cancelled_footer", "cancelled_anchor", "copies_unrecorded"]),
     // Where the copy is on the server: found again by its hash.
     ("draft_copy", &["mailbox_id", "uidvalidity", "uid"]),
     // A restored message is held, whatever it waited for. The original is

@@ -23,6 +23,7 @@ use crate::error::{Result, SyncError};
 use crate::forwarded::is_forwarded_keyword;
 use crate::kept_files;
 use crate::roles::{classify, roles_by_name, Listing};
+use crate::smtp::{read_failure, ReadFailure};
 use crate::timeout::{self, within};
 
 /// Most messages downloaded per FETCH command.
@@ -62,6 +63,10 @@ pub struct SyncReport {
     pub actions_rejected: usize,
     /// Sent messages copied into the Sent mailbox.
     pub sent_copies: usize,
+    /// Sent messages that could not be copied because their stored file is
+    /// missing or damaged. They were delivered; the copy is tried again at
+    /// every pass.
+    pub sent_copies_unreadable: usize,
     /// Draft versions uploaded to the Drafts mailbox.
     pub drafts_uploaded: usize,
     /// Sent or discarded drafts removed from the Drafts mailbox.
@@ -271,7 +276,9 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
     if core.store().fence_broken(fence).is_some() {
         return Err(account_removed());
     }
-    report.sent_copies = file_sent_mail(core, account, session, listed_sent).await?;
+    let filed = file_sent_mail(core, account, session, listed_sent).await?;
+    report.sent_copies = filed.copied;
+    report.sent_copies_unreadable = filed.unreadable;
     let drafts = sync_drafts_to(core, account, session, listed_drafts).await?;
     report.drafts_uploaded = drafts.uploaded;
     report.drafts_removed = drafts.removed;
@@ -347,6 +354,13 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
         tracker.advance(name, 0);
         tracing::debug!(mailbox = name, elapsed = ?started.elapsed(), "mailbox synced");
         report.mailboxes += 1;
+    }
+    // A move undone while it was sent goes back once its new place is known.
+    let all_read = report.mailboxes_refused == 0;
+    if account_write(core, fence, || core.store().settle_undone_actions(account, unix_now(), all_read))? > 0 {
+        let flushed = flush_fenced(core, fence, session, unix_now()).await?;
+        report.actions_applied += flushed.applied;
+        report.actions_rejected += flushed.rejected;
     }
     report.deleted_messages = account_write(core, fence, || core.purge_deleted(account))?.len();
     // An account whose Inbox (or nothing at all) could be read is not up to
@@ -525,6 +539,15 @@ fn gone_from_listing(known: &[Mailbox], listed: &[(&str, Option<MailboxRole>)]) 
         .collect()
 }
 
+/// What [`file_sent_mail`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct FiledSentMail {
+    /// Copies uploaded.
+    copied: usize,
+    /// Messages whose stored file could not be read; they wait.
+    unreadable: usize,
+}
+
 /// Upload sent messages that still need a copy in the Sent mailbox.
 ///
 /// Inputs: the core, the account, the session and the name of the mailbox
@@ -536,40 +559,53 @@ fn gone_from_listing(known: &[Mailbox], listed: &[(&str, Option<MailboxRole>)]) 
 /// have entries here. An account that never had a Sent mailbox drops the
 /// entries, since the message itself has been delivered. An APPEND the
 /// server refuses (`NO`, `BAD`, before or after the message went) leaves
-/// the entry waiting for the next pass and does not stop this one; a lost
-/// connection or a time limit does. Returns the number of copies uploaded.
+/// the entry waiting for the next pass and does not stop this one, and so
+/// does a message whose stored file cannot be read: the entry stays as the
+/// record that it was sent. A lost connection, a time limit or a failure of
+/// the database does stop it. Returns what was done.
 async fn file_sent_mail<S: ImapStream>(
     core: &Core,
     account: AccountId,
     session: &mut Session<S>,
     listed_sent: Option<&str>,
-) -> Result<usize> {
+) -> Result<FiledSentMail> {
+    let mut filed = FiledSentMail::default();
     let waiting = blocking(|| core.store().outgoing_awaiting_copy(account))?;
     if waiting.is_empty() {
-        return Ok(0);
+        return Ok(filed);
     }
     if listed_sent.is_none()
         && blocking(|| core.store().mailboxes(account))?.iter().any(|m| m.role == Some(MailboxRole::Sent))
     {
         tracing::warn!("the server lists no Sent mailbox; sent messages wait for their copy");
-        return Ok(0);
+        return Ok(filed);
     }
-    let mut copied = 0;
     for item in waiting {
         if let Some(sent) = listed_sent {
-            let raw = blocking(|| core.store().outgoing_raw(item.id))?;
+            let raw = match blocking(|| core.store().outgoing_raw(item.id)) {
+                Ok(raw) => raw,
+                Err(e) => match read_failure(&e) {
+                    ReadFailure::Gone => continue,
+                    ReadFailure::Unreadable => {
+                        tracing::warn!(outbox = item.id.0, error = %e, "a message was sent, but its copy could not be read");
+                        filed.unreadable += 1;
+                        continue;
+                    }
+                    ReadFailure::Store => return Err(e.into()),
+                },
+            };
             let appended = commands::append(session, "copying a sent message", sent, "(\\Seen)", &raw).await;
             if let Err(reason) = refusal(appended)? {
                 tracing::warn!(outbox = item.id.0, mailbox = sent, reason, "the server refused the sent copy");
                 continue;
             }
-            copied += 1;
+            filed.copied += 1;
         } else {
             tracing::warn!(outbox = item.id.0, "no Sent mailbox; the sent message is not kept on the server");
         }
         blocking(|| core.store().finish_outgoing(item.id))?;
     }
-    Ok(copied)
+    Ok(filed)
 }
 
 /// Sync one mailbox: download new copies, drop vanished ones, refresh flags;

@@ -357,19 +357,82 @@ fn what_a_later_restore_brought_is_not_lost() {
     let dir = tempfile::tempdir().unwrap();
     let store = full_store(dir.path());
     let file = |bytes: &[u8]| ContentHash::of(bytes).to_hex();
-    let attachment = |file: String| LostFile::DraftAttachment {
-        draft: "Re: two".into(),
-        filename: "plan.txt".into(),
-        file,
-    };
-    let there = [attachment(file(b"the plan")), LostFile::OutgoingMessage { file: file(&raw("outgoing")) }];
+    let draft = store.drafts().unwrap()[0].id;
+    let attachment = |draft, file| LostFile::DraftAttachment { draft, filename: "plan.txt".into(), file };
+    let [me, work] = [0, 1].map(|at| store.accounts().unwrap()[at].id);
+    let message = |account, file| LostFile::OutgoingMessage { account, queued_at: NOW - 5, file };
+    let there = [attachment(draft, file(b"the plan")), message(me, file(&raw("outgoing")))];
     let gone = [
-        attachment(file(b"another plan")),
-        LostFile::OutgoingMessage { file: file(b"another message") },
+        attachment(draft, file(b"another plan")),
+        attachment(crate::DraftId(draft.0 + 1), file(b"the plan")),
+        message(me, file(b"another message")),
+        message(work, file(&raw("outgoing"))),
         LostFile::TemplateFile { template: "Offer".into(), filename: "price.pdf".into() },
     ];
     let lost = there.into_iter().chain(gone.clone()).collect();
-    assert_eq!(store.still_lost(lost).unwrap(), BTreeSet::from(gone));
+    assert_eq!(store.still_lost(lost).unwrap(), LostFiles::from_iter(gone));
+}
+
+/// Things that share a file are counted one by one, in the summary of the
+/// backup as on import: a message queued in two accounts and twice in one,
+/// a file two drafts of one subject have and one of them twice, and two
+/// files of one name in a template.
+#[test]
+fn each_thing_lost_with_a_shared_file_is_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = full_store(&dir.path().join("store"));
+    let mut data = Backup::read(&export(&source, dir.path())).unwrap().data;
+    let message = data.accounts[0].outbox[0].clone();
+    let elsewhere = OutboxData { rcpt_to: vec!["other@example.org".into()], ..message.clone() };
+    data.accounts[1].outbox.push(elsewhere);
+    data.accounts[0].outbox.push(message);
+    let mut draft = data.accounts[0].drafts[0].clone();
+    draft.message_id = None;
+    draft.attachments.push(draft.attachments[0].clone());
+    data.accounts[0].drafts[0].message_id = None;
+    draft.markdown = "Another answer".into();
+    data.accounts[0].drafts.push(draft);
+    let mut file = data.templates[0].files[0].clone();
+    file.file = ContentHash::of(b"other prices").to_hex();
+    data.templates[0].files.push(file);
+
+    let backup = made_up(dir.path(), &data);
+    let summary = backup.summary().unwrap();
+    let lost = LostParts { draft_attachments: 3, outgoing_messages: 3, template_files: 2 };
+    assert_eq!((summary.missing_files, summary.without), (4, lost));
+    for origin in [Origin::Own, Origin::ChosenFile] {
+        let new = tempfile::tempdir().unwrap();
+        let store = Store::open(new.path()).unwrap();
+        let report = store.restore_backup(&backup, origin, NOW).unwrap();
+        assert_eq!((report.missing_files, LostParts::of(&report.lost)), (4, lost), "{origin:?}");
+        assert_eq!(LostParts::of(&store.still_lost(report.lost).unwrap()), lost, "{origin:?}");
+    }
+}
+
+/// Two accounts lost the same bytes, and a second backup has them for one of
+/// them only: the other's message is still lost, and counted once although
+/// both backups lack it.
+#[test]
+fn one_accounts_message_does_not_stand_for_anothers() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = full_store(&dir.path().join("store"));
+    let mut backup = Backup::read(&export(&source, dir.path())).unwrap();
+    let mut data = backup.data.clone();
+    let message = data.accounts[0].outbox[0].clone();
+    data.accounts[1].outbox.push(message);
+    let new = tempfile::tempdir().unwrap();
+    let store = Store::open(new.path()).unwrap();
+    let first = store.restore_backup(&made_up(dir.path(), &data), Origin::Own, NOW).unwrap();
+    assert_eq!(LostParts::of(&first.lost).outgoing_messages, 2);
+
+    backup.data_mut().accounts.truncate(1);
+    let second = store.restore_backup(&backup, Origin::Own, NOW).unwrap();
+    assert_eq!((second.added.outbox, second.lost.is_empty()), (1, true));
+    let mut lost = first.lost.clone();
+    lost.join(&first.lost);
+    lost.join(&second.lost);
+    let lost = store.still_lost(lost).unwrap();
+    assert_eq!(LostParts::of(&lost).outgoing_messages, 1);
 }
 
 /// A disk that fills up in the middle leaves the store as it was.

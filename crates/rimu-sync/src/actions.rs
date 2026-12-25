@@ -32,9 +32,15 @@ pub(crate) enum Sent {
     /// Refused by the server with this explanation, or refused here
     /// because the copy's UID no longer names it on the server.
     Rejected(String),
-    /// Refused by the server with this explanation for a reason that may
-    /// pass ([`is_temporary`]): it is sent again after a pause.
-    Postponed(String),
+    /// Refused by the server for a reason that may pass ([`is_temporary`]):
+    /// it is sent again after a pause.
+    Postponed {
+        /// The server's explanation.
+        reason: String,
+        /// Whether one of the action's own commands was refused, and not
+        /// something that comes before them, like opening the mailbox.
+        tried: bool,
+    },
     /// Not sent, for this reason, and left queued for a later flush.
     Held(&'static str),
     /// Not sent: no longer queued since the flush read it (undone, or
@@ -50,7 +56,19 @@ impl Sent {
     /// action's earlier commands, since it may be sent again from the start.
     pub(crate) fn refused(reason: String) -> Sent {
         if is_temporary(&reason) {
-            Sent::Postponed(reason)
+            Sent::Postponed { reason, tried: true }
+        } else {
+            Sent::Rejected(reason)
+        }
+    }
+
+    /// The outcome when the server refused what comes before an action's own
+    /// commands.
+    ///
+    /// Input: the server's reason.
+    pub(crate) fn refused_before(reason: String) -> Sent {
+        if is_temporary(&reason) {
+            Sent::Postponed { reason, tried: false }
         } else {
             Sent::Rejected(reason)
         }
@@ -119,8 +137,8 @@ pub async fn flush_actions<S: ImapStream>(
 ///
 /// Inputs: the fence the pass took on its account
 /// ([`rimu_store::Store::fence_account`]), the session and the current time.
-/// Each action is read again right before it is sent, and nothing is sent
-/// for one no longer queued; nor, once the account was removed after the
+/// Each action is read again right before it is sent and claimed, and nothing
+/// is sent for one no longer queued; nor, once the account was removed after the
 /// fence was taken (its ids may name another account's rows by then), for
 /// any: the flush ends with [`StoreError::NotFound`]. What the server did is
 /// recorded under the fence. Returns as [`flush_actions`].
@@ -137,6 +155,7 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
     let mut report = FlushReport::default();
     let actions = blocking(|| {
         core.store().queue_waiting_marks(account, now)?;
+        core.store().settle_undone_actions(account, now, false)?;
         core.store().due_actions(account, now)
     })?;
     if actions.is_empty() {
@@ -192,9 +211,10 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
                 under_fence(core, fence, || core.store().reject_action(action.id).map(Some))?;
                 report.rejected += 1;
             }
-            Ok(Sent::Postponed(reason)) => {
-                let waits =
-                    under_fence(core, fence, || core.store().postpone_action(action.id, &reason, now).map(Some))?;
+            Ok(Sent::Postponed { reason, tried }) => {
+                let waits = under_fence(core, fence, || {
+                    core.store().postpone_action(action.id, &reason, tried, now).map(Some)
+                })?;
                 if waits == Some(false) {
                     tracing::warn!(action = action.id.0, reason, "server kept refusing an action; rolling it back");
                     under_fence(core, fence, || core.store().reject_action(action.id).map(Some))?;
@@ -289,6 +309,8 @@ pub(crate) struct Server {
 /// dropped them with their actions). A SELECT answer without a UIDVALIDITY
 /// (which async-imap also gives for a connection that closed during SELECT)
 /// is a protocol error, as for EXAMINE in the sync, never a renumbering.
+/// Last before its first command the action is claimed
+/// ([`rimu_store::Store::claim_action`]): one undone up to then is not sent.
 /// Each command's tagged answer is read: a STORE or EXPUNGE refused with NO
 /// or BAD rejects the action, a closed connection is an error. Returns
 /// whether the server applied or refused it, or that it is held or gone;
@@ -331,6 +353,9 @@ async fn send<S: ImapStream>(
         }
         Some(_) => {}
         None => return Ok(Sent::Held(NUMBERING_UNKNOWN)),
+    }
+    if under_fence(core, fence, || core.store().claim_action(action.id).map(Some))? != Some(true) {
+        return Ok(Sent::Gone);
     }
     match action.kind {
         ActionKind::SetFlags { add, remove } => {
@@ -429,7 +454,7 @@ pub(crate) async fn open_to_change<S: ImapStream>(
             keeps_forwarded: keeps_forwarded(&answer.permanent_flags),
         },
         Err(async_imap::error::Error::No(reason) | async_imap::error::Error::Bad(reason)) => {
-            return Ok(Err(Sent::refused(reason)))
+            return Ok(Err(Sent::refused_before(reason)))
         }
         // Everything else (network, protocol; the enum is
         // non-exhaustive) leaves the connection unusable, as in `refusal`.
