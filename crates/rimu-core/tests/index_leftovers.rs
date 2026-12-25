@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use rimu_core::Core;
-use rimu_embed::HashEmbedder;
+use rimu_embed::{Embedder, HashEmbedder, VectorStore};
 use rimu_store::{AccountId, Flags, Location, MailboxRole};
 
 /// Open the core with meaning search in a directory.
@@ -71,5 +71,48 @@ fn an_account_is_removed_when_the_index_cannot_be_written() {
         assert!(found.iter().all(|row| row.summary.subject == "letter"), "only by meaning");
         drop(core);
         assert_eq!(entries(&open(dir.path()), "subject:parcel"), 0);
+    }
+}
+
+/// How many messages have vectors on disk. No core may have the directory open.
+fn vectors(dir: &Path) -> usize {
+    let embedder = HashEmbedder::new(64);
+    VectorStore::open(&dir.join("vectors"), embedder.model_id(), embedder.dim()).unwrap().len()
+}
+
+/// Without an embedder the vectors of a removed account cannot be deleted,
+/// whether that core removes the account or only repairs the keyword index:
+/// they go once a core with the embedder indexes, and the other account's stay.
+#[test]
+fn vectors_wait_for_a_core_that_can_open_them() {
+    for removes_without_embedder in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let core = open(dir.path());
+        let gone = add_account(&core, "gone@example.com", "parcel");
+        add_account(&core, "kept@example.com", "letter");
+        if !removes_without_embedder {
+            set_writable(dir.path(), false);
+            core.remove_account(gone).unwrap();
+            set_writable(dir.path(), true);
+        }
+        drop(core);
+        assert_eq!(vectors(dir.path()), 4);
+
+        for _ in 0..2 {
+            let core = Core::open(dir.path()).unwrap();
+            if removes_without_embedder && core.store().account(gone).is_ok() {
+                core.remove_account(gone).unwrap();
+            }
+            core.index_pending(10).unwrap();
+            assert_eq!(entries(&core, "subject:parcel"), 0);
+            drop(core);
+            assert_eq!(vectors(dir.path()), 4, "out of reach");
+        }
+
+        let core = open(dir.path());
+        core.index_pending(10).unwrap();
+        assert_eq!(entries(&core, "subject:letter"), 2);
+        drop(core);
+        assert_eq!(vectors(dir.path()), 2, "removes without an embedder: {removes_without_embedder}");
     }
 }
