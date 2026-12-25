@@ -16,6 +16,7 @@ extension BackupPanels {
             let panel: NSSavePanel = NSSavePanel()
             panel.nameFieldStringValue = suggested
             panel.allowedContentTypes = backupType
+            panel.message = BackupText.exportNote
             return await run(panel) ? panel.url : nil
         }
     )

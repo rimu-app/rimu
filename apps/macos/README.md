@@ -1438,7 +1438,8 @@ and recovery" in `docs/architecture.md`). The app shows it in three places.
 
 **Settings › General, "Backup:"** (`BackupRow`): "Last backup today at 09:12"
 (the newest automatic backup; "No backup yet" without one), "Export…" and
-"Import…". Export asks for a place ("Rimu backup 2026-12-25.rimubackup") and
+"Import…". Export asks for a place ("Rimu backup 2026-12-25.rimubackup"; the
+panel says "Not encrypted. Passwords and downloaded mail are not included.") and
 writes the file. Import asks for a file, reads it and opens "Import this
 backup?" (`ImportBackupDialog`) with its date and its rules, templates,
 signatures, saved searches, drafts and unsent messages, without the kinds it

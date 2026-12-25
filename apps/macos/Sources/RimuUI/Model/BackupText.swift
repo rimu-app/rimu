@@ -135,6 +135,9 @@ enum BackupText {
             kind: .info, title: title, detail: hasBackup ? "\(missing) from the backup." : "\(missing).", action: "")
     }
 
+    /// What the save panel of an export says about the file.
+    static let exportNote: String = "Not encrypted. Passwords and downloaded mail are not included."
+
     /// The name an export starts with: "Rimu backup 2026-12-25.rimubackup".
     ///
     /// - Parameters:
