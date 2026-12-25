@@ -84,12 +84,12 @@ extension AppModel {
 
     /// Whether the next key belongs to something that is about to be in
     /// front of the window with the keyboard: a question that is counted
-    /// for, or a compose window Undo opens.
+    /// for, or an editor that a command opens (`EditorsAhead`).
     ///
     /// - Parameter window: A message window; `nil` for the main window.
     /// - Returns: `true` when a shortcut there must act on nothing.
     func isAboutToBeCovered(_ window: UUID?) -> Bool {
-        questions.areExpected(in: window) || compose.awaitsKeyboard
+        questions.areExpected(in: window) || editors.areExpected(in: window)
     }
 
     /// Whether a message window's shortcuts are off: while its confirmation

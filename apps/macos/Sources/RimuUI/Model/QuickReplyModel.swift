@@ -263,6 +263,11 @@ public final class QuickReplyModel {
         focusRequests += 1
     }
 
+    /// Give the text of the open box the keyboard, where the cursor is.
+    public func requestBodyFocus() {
+        bodyFocusRequests += 1
+    }
+
     /// Open the mode menu on the current mode, or close it when it is open.
     public func toggleModeMenu() {
         modeMenu = modeMenu == nil ? QuickReplyModeMenu(current: mode) : nil

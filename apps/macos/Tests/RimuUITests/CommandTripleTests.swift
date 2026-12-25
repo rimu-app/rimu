@@ -22,10 +22,11 @@ final class CommandTripleTests: CommandPairTestCase {
         case loading
     }
 
-    /// What comes first: every command, "Empty Trash…" and an Undo that opens a window.
+    /// What comes first: every command, "Empty Trash…" with its question on
+    /// the way or on screen, and an Undo that opens a window or the reply box.
     private var firsts: [GivenStep] {
         MailCommand.allCases.filter { $0 != .addAccount && (Self.comparesAll || Self.twin(of: $0) == nil) }
-            .map(GivenStep.key) + [.emptyTrash, .undoSend]
+            .map(GivenStep.key) + [.emptyTrash, .emptyTrashQuestion, .undoSend, .undoReply]
     }
 
     /// What is chosen in between, where it can be.
@@ -61,10 +62,17 @@ final class CommandTripleTests: CommandPairTestCase {
             model.tabs.selectMailbox()
         }
         XCTAssertEqual(model.list.selectedID, cursor)
+        if case .undoReply = first {
+            await model.openQuickReply(.reply)
+            let written: ComposeModel = try XCTUnwrap(model.activeReader.quickReply?.compose)
+            written.setAddresses(.to, "anna@example.com")
+            _ = await written.send()
+            await model.queuedRefreshTask?.value
+        }
         if case .undoSend = first {
             await model.start(.compose).value
             let written: ComposeModel = try XCTUnwrap(model.compose.models.values.first)
-            _ = model.compose.takePendingOpen()
+            CommandOrderFixtures.returnFromWindows(in: model)
             written.setAddresses(.to, "anna@example.com")
             _ = await written.send()
             await model.queuedRefreshTask?.value
@@ -87,7 +95,7 @@ final class CommandTripleTests: CommandPairTestCase {
             return !model.isCovered && model.tabs.active == nil && model.list.rows.contains { $0.id == row }
         case .tab(let row):
             return !model.isCovered && (row == nil || model.tabs.tabs.contains { $0.reader.state.row?.id == row })
-        case .emptyTrash, .undoSend:
+        case .emptyTrash, .emptyTrashQuestion, .undoSend, .undoReply:
             return true
         }
     }
@@ -119,10 +127,10 @@ final class CommandTripleTests: CommandPairTestCase {
                 model.tabs.selectMailbox()
             }
             return Task {}
-        case .emptyTrash:
+        case .emptyTrash, .emptyTrashQuestion:
             model.openRowMenu(.smartMailbox(.trash), at: .zero)
             return model.startRowMenu(model.rowMenuPress(.emptyTrash))
-        case .undoSend:
+        case .undoSend, .undoReply:
             return model.start(.undo)
         }
     }
@@ -155,14 +163,21 @@ final class CommandTripleTests: CommandPairTestCase {
                 isComplete = false
                 break
             }
-            if index == 0, pace == .slow {
+            var isAwaited: Bool = false
+            if case .emptyTrashQuestion = step {
+                isAwaited = true
+            }
+            if index == 0, pace == .slow, !isAwaited {
                 service.callHold.holdNext()
             }
             intended.follow(step, isInSearch: isInSearch)
             if isPossible(step, in: model) {
                 tasks.append(take(step, in: model))
             }
-            if index == 0, pace == .slow {
+            if isAwaited {
+                await tasks[0].value
+                XCTAssertNotNil(model.deletionRequest(inMessageWindow: nil))
+            } else if index == 0, pace == .slow {
                 var isOver: Bool = false
                 let first: Task<Void, Never> = tasks[0]
                 tasks.append(Task {

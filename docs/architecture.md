@@ -4041,9 +4041,16 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   or comes too late, also for a part (`UndoOutcome`), or when what came back
   cannot be opened or shown again: it would act on something
   else, and take the reason off the screen. A text that Undo opens in a compose
-  window or the reply box has the next key too: what waits is dropped, and
-  shortcuts act on nothing until that window has the keyboard
-  (`ComposeCenter.expectKeyboard`) or something is clicked. Only Undo of a folder's renaming
+  window or the reply box has the next key too, and what waits is dropped.
+  Every command that opens a text (Compose, the replies and Forward, Undo of a
+  send or a discarded draft, a saved draft, Edit in the Outbox, a mailto link, the
+  full editor, a template put into the reply box) has the keys from its own
+  press on (`EditorsAhead`): until the text has the keyboard they act on no
+  mail, and what they type is kept and typed into it then
+  (`HeldKeyDelivery`). The keys are the window's again when something is
+  clicked, which also drops what was kept, when nothing opens, and after two
+  seconds. A reply box has the keys of its own window, a compose window those
+  of all. Only Undo of a folder's renaming
   or deletion, and of the making of one that is not on screen, holds nothing
   back: the server takes its time for it.
   What can be taken back for a limited time only (a send, also a scheduled or

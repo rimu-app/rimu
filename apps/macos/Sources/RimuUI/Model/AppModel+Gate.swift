@@ -50,7 +50,7 @@ extension AppModel {
         guard question(inMessageWindow: window) == nil, !questions.areExpected(in: window) else {
             return false
         }
-        compose.stopExpectingKeyboard()
+        editors.giveUp()
         return true
     }
 

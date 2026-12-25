@@ -162,10 +162,11 @@ extension AppModel {
     public func editOutgoing(_ id: Int64) async {
         let taking: UUID = workUnderWay.begin(accountOfOutgoing(id))
         defer { workUnderWay.end(taking) }
-        guard await takeOutOfQueue(id, opens: true) != nil else {
-            return
+        await openingEditor {
+            if await takeOutOfQueue(id, opens: true) != nil {
+                await refreshDrafts()
+            }
         }
-        await refreshDrafts()
     }
 
     /// Carry out a link of the strip over a waiting message.
@@ -185,7 +186,7 @@ extension AppModel {
         case .sendNow:
             return Task { await sendOutgoingNow(id) }
         case .edit:
-            return Task { await editOutgoing(id) }
+            return startOpeningEditor { Task { await editOutgoing(id) } }
         case .cancel:
             return startCancellingOutgoing(id)
         }

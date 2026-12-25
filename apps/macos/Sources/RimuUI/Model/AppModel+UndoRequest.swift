@@ -70,9 +70,13 @@ extension AppModel {
         guard mustWait(.undo, in: order) else {
             return beginUndo(undoRequest(in: order), in: order)
         }
+        // What waits begins outside this task, and opens the same editor.
+        let editor: UUID? = EditorsAhead.asked
         guard let offer = undoTarget(in: order), offer.hasTimeLimit else {
             let turn: CommandTurn = order.enqueue(historyEffect: .takes) { [self] turn in
-                beginUndo(undoRequest(in: order, except: turn), in: order, as: turn)
+                EditorsAhead.$asked.withValue(editor) {
+                    beginUndo(undoRequest(in: order, except: turn), in: order, as: turn)
+                }
             }
             return Task { await turn.finished() }
         }
@@ -82,12 +86,16 @@ extension AppModel {
             remainder: { [self] in
                 // Taken back is taken back: the draft has to open, say.
                 let running: CommandTurn? = order.running
-                return Task {
-                    await running?.ended()
-                    await takeBack(request)
+                return EditorsAhead.$asked.withValue(editor) {
+                    Task {
+                        await running?.ended()
+                        await takeBack(request)
+                    }
                 }
             },
-            { [self] turn in beginUndo(request, in: order, as: turn) })
+            { [self] turn in
+                EditorsAhead.$asked.withValue(editor) { beginUndo(request, in: order, as: turn) }
+            })
         return Task { await turn.finished() }
     }
 
@@ -119,7 +127,10 @@ extension AppModel {
         guard !waitsForServer(offer) else {
             return Task { await takeBack(request) }
         }
-        return beginUndo(request, in: commandOrder)
+        guard offer.opensText else {
+            return beginUndo(request, in: commandOrder)
+        }
+        return startOpeningEditor { beginUndo(request, in: commandOrder) }
     }
 
     /// Begin an Undo that waits in no line: later commands wait for it, and
@@ -199,7 +210,7 @@ extension AppModel {
     ///   - order: The order of the window it is given in.
     ///   - own: Its own turn, when it has one.
     /// - Returns: The action; `nil` when there is none, or it is one of a command that is not over.
-    private func undoTarget(in order: CommandOrder, except own: CommandTurn? = nil) -> UndoOffer? {
+    func undoTarget(in order: CommandOrder, except own: CommandTurn? = nil) -> UndoOffer? {
         // The main window's commands change the history too.
         let turns: [CommandTurn] = order.turns + (order === commandOrder ? [] : commandOrder.turns)
         var entries: ArraySlice<UndoHistory.Entry> = undo.usableEntries()[...]

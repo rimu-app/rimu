@@ -3323,6 +3323,10 @@ text as its preview. A reply is anchored to its conversation by
 the app sends passes it).
 Esc or `Cmd+W` closes a compose window, keeping the draft.
 
+What is typed right after a key that opens a reply box or a compose window
+goes into its text, however long that takes to appear, and never acts on the
+mail behind (`EditorsAhead`).
+
 While a compose window has the keyboard (`ComposeCenter.hasKeyboard`; a file
 panel in front of it counts as the window) the menus' commands about mail,
 the list, search and tabs are disabled with their key equivalents, so nothing

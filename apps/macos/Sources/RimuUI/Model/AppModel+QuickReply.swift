@@ -41,7 +41,7 @@ extension AppModel {
         }
         // Taken at the click: another conversation may be shown when the task runs.
         let place: QuickReplyPlace? = quickReplyPlace(in: reader)
-        return Task { await openQuickReply(.reply, to: id, in: place) }
+        return startOpeningEditor { Task { await openQuickReply(.reply, to: id, in: place) } }
     }
 
     /// Open the shown conversation's quick reply.
@@ -209,9 +209,11 @@ extension AppModel {
             ComposeDraft.answering(
                 info, signature: signature(of: info.accountId, for: newMode.kind, originalApart: info.quoted != nil)))
         let model: ComposeModel = makeComposeModel(draft, focus: Self.composeFocus(for: newMode))
-        reader.quickReply = QuickReplyModel(
+        let quick: QuickReplyModel = QuickReplyModel(
             compose: model, threadID: row.threadId, mode: newMode, targetID: target, newestID: reader.newestMessageID,
             original: info.markdown, userText: "", isOpen: true)
+        reader.quickReply = quick
+        expectKeyboard(of: quick)
     }
 
     /// Where a quick reply asked for now belongs (`QuickReplyPlace`).
@@ -355,7 +357,7 @@ extension AppModel {
             quick, mode: mode ?? quick.pendingRetarget?.mode ?? quick.mode, to: target, knownGone: knownGone)
         {
         case .applied, .failed:
-            quick.open()
+            showBox(quick)
         case .superseded:
             // Esc closed the box meanwhile, or a later request opens it.
             return
@@ -583,7 +585,7 @@ extension AppModel {
         // The compose window shows the whole text: the attachment check reads all of it.
         quick.compose.attachmentWarning.ownText = nil
         quick.compose.templates.fillsLater = true
-        compose.open(quick.compose)
+        openNow { compose.open(quick.compose) }
     }
 
     /// A key while a field of the open box is edited.

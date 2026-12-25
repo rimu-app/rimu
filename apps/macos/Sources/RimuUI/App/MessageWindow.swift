@@ -60,6 +60,7 @@ struct MessageWindow: View {
             threadKey: { _ in false },
             preset: { [model] in model.keymap.preset },
             isSuspended: { [model, tab] in model.suspendsShortcuts(inMessageWindow: tab.id) },
+            editors: (model, tab.id),
             quickReplyOwnsTyping: { [model] in model.quickReplyOwnsTyping },
             quickReplyKey: { [model] key in model.handleQuickReplyKey(key) },
             findOwnsTyping: { [model] in model.findOwnsTyping },

@@ -94,6 +94,11 @@ extension AppModel {
         var insertion: Task<Void, Never>?
         if case .insertTemplate(let template) = entry.action, entry.disabledReason == nil {
             insertion = text?.startInserting(template)
+            if let quick = activeReader.quickReply, quick.isOpen, quick.compose === text {
+                // The palette had the keyboard: the reply goes on with the text put in.
+                quick.requestBodyFocus()
+                openNow { expectKeyboard(of: quick) }
+            }
         }
         return Task { [insertion] in
             await runPaletteEntry(entry, from: origin, on: target, for: text, inserting: insertion)

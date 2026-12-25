@@ -72,9 +72,11 @@ extension AppModel {
     /// - Returns: The task.
     func startUndoOutgoing(_ id: Int64) -> Task<Void, Never> {
         guard let offer = undo.sendOffer(outboxID: id) else {
-            return Task {
-                await editOutgoing(id)
-                await refreshLive()
+            return startOpeningEditor {
+                Task {
+                    await editOutgoing(id)
+                    await refreshLive()
+                }
             }
         }
         return startUndo(of: offer)

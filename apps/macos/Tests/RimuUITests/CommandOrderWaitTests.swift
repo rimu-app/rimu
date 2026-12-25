@@ -237,6 +237,7 @@ final class CommandOrderWaitTests: XCTestCase {
         let waiting: Task<Void, Never> = model.start(.archive)
         await model.start(.compose).value
         XCTAssertEqual(model.compose.models.count, 1)
+        CommandOrderFixtures.returnFromWindows(in: model)
         let searches: Int = model.searchFocusToken
         await model.start(.focusSearch).value
         XCTAssertEqual(model.searchFocusToken, searches + 1)

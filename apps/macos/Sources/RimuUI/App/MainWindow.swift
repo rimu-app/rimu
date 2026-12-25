@@ -155,6 +155,7 @@ public struct MainWindow: View {
             // In a mail tab there is no list: Up and Down stay with the message (they scroll it).
             listArrows: { [model] in model.tabs.active == nil },
             isSuspended: { [model] in model.suspendsWindowShortcuts },
+            editors: (model, nil),
             quickReplyOwnsTyping: { [model] in model.quickReplyOwnsTyping },
             quickReplyKey: { [model] key in model.handleQuickReplyKey(key) },
             findOwnsTyping: { [model] in model.findOwnsTyping },
