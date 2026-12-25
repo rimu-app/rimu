@@ -15,6 +15,45 @@ full Xcode 26 or newer, whose `actool` reads Icon Composer files
 (`Packaging/Rimu.icon`); the command line tools alone are not enough. Built
 and tested with Xcode 27.2.
 
+## Contents
+
+- **Start**: [Build and run](#build-and-run),
+  [Adding an account](#adding-an-account),
+  [Coming from Kitte or Shide](#coming-from-kitte-or-shide),
+  [Settings](#settings), [Shortcuts](#shortcuts)
+- **Read and find**: [Reading](#reading), [Threaded list](#threaded-list),
+  [Search field](#search-field), [Quick filters](#quick-filters),
+  [Saved searches](#saved-searches), [Search by meaning](#search-by-meaning),
+  [Find in message](#find-in-message), [Tabs](#tabs),
+  [Message windows](#message-windows), [Printing](#printing)
+- **File mail**: [Multiple selection](#multiple-selection),
+  [Folders and labels](#folders-and-labels),
+  [Deleting for good](#deleting-for-good), [Snooze](#snooze), [Rules](#rules),
+  [Spam and blocked senders](#spam-and-blocked-senders),
+  [Unsubscribe](#unsubscribe)
+- **Write**: [Quick reply](#quick-reply),
+  [Compose and sending](#compose-and-sending), [Templates](#templates),
+  [Send later](#send-later), [Outbox](#outbox),
+  [Calendar invites](#calendar-invites)
+- **Privacy and safety**: [Signed mail](#signed-mail),
+  [Encrypted mail](#encrypted-mail),
+  [Signing outgoing mail](#signing-outgoing-mail),
+  [Backup and recovery](#backup-and-recovery), [Translation](#translation)
+- **Look and access**: [Themes](#themes),
+  [Reading font and simplified emails](#reading-font-and-simplified-emails),
+  [Accessibility](#accessibility),
+  [Notifications and the dock](#notifications-and-the-dock),
+  [Spotlight](#spotlight)
+- **For contributors**: [Layout](#layout),
+  [Message rendering](#message-rendering), [Design](#design),
+  [Live updates and quitting](#live-updates-and-quitting),
+  [Activity](#activity), [Updates](#updates),
+  [Installing a build on this Mac](#installing-a-build-on-this-mac),
+  [Releasing](#releasing), [Not built yet](#not-built-yet)
+
+Each section also names the Figma frames it follows, the code behind it and the
+`RIMU_SNAPSHOT_*` variables that photograph it; readers of the app can skip those.
+
 ## Build and run
 
 The app links the core as a dynamic library from `../../target/release`.
@@ -3555,6 +3594,8 @@ Once, before the first release:
 3. The archives are assets of releases of this repository,
    `rimu-app/rimu`, so it must be public before the first release:
    downloads from a private repository's releases need a sign-in.
+4. Check that the name is free: trademarks, domains, and package names
+   (Homebrew, crates.io, npm, Flathub, app stores). Not done yet for Rimu.
 
 For each release, from this directory:
 

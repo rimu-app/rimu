@@ -3,6 +3,35 @@
 Nov 28, 2026. Companion to the [product brief](brief.md). This file records
 what the code is built from and why. Update it when a choice changes.
 
+## Contents
+
+- **Foundations**: [Rules for dependencies](#rules-for-dependencies),
+  [Shape](#shape), [Choices](#choices), [Bridge](#bridge),
+  [Testing](#testing), [Build order](#build-order)
+- **Data**: [Store](#store), [Backup and recovery](#backup-and-recovery),
+  [Search](#search), [Search model](#search-model),
+  [System search](#system-search), [List previews](#list-previews),
+  [Charsets](#charsets)
+- **Servers**: [Sync](#sync), [finding the servers](#finding-the-servers),
+  [Folder management](#folder-management), [Rules](#rules), [Snooze](#snooze),
+  [Scheduled send](#scheduled-send)
+- **Writing**: [Signatures](#signatures),
+  [Reply recipients](#reply-recipients), [Forwarding](#forwarding),
+  [Answered and forwarded marks](#answered-and-forwarded-marks),
+  [Missing attachment warning](#missing-attachment-warning),
+  [Templates](#templates)
+- **Showing mail**: [Rendering](#rendering), [Tracker list](#tracker-list),
+  [Link cleaning](#link-cleaning), [Names in mail](#names-in-mail),
+  [winmail.dat](#winmaildat),
+  [Files in the text of a message](#files-in-the-text-of-a-message),
+  [Sender logos](#sender-logos), [Translation](#translation),
+  [Accessibility](#accessibility), [Calendar invites](#calendar-invites)
+- **Signing and encryption**: [Signed mail](#signed-mail),
+  [Encrypted mail](#encrypted-mail),
+  [Signing outgoing mail](#signing-outgoing-mail)
+- **Files**: [Saving attachments](#saving-attachments),
+  [Message source and message files](#message-source-and-message-files)
+
 ## Rules for dependencies
 
 1. Take a library when the problem is a protocol or a format with a long tail
