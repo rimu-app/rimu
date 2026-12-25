@@ -207,28 +207,18 @@ final class RowAccessibilityTests: XCTestCase {
     // MARK: Hosted
 
     /// A hosted row is one element with the composed label, the button trait and no inner fragments.
-    func testHostedRowIsOneLabelledElement() throws {
-        _ = NSApplication.shared
+    func testHostedRowIsOneLabelledElement() async throws {
         let row: MessageRow = fullRow()
         let host: NSHostingView = NSHostingView(
             rootView: MessageRowView(row: row, isSelected: false, accountIndex: 0, accountName: "Work")
                 .frame(width: 360))
-        let window: NSWindow = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 360, height: 120), styleMask: [.titled], backing: .buffered,
-            defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        defer { window.close() }
-        window.orderFrontRegardless()
-        host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let elements: [NSObject] = try await HostedAccessibility.open(
+            host, size: CGSize(width: 360, height: 120), in: self)
         let expected: String = RowAccessibility.label(for: row, account: "Work")
-        let elements: [NSObject] = Self.descendants(of: host)
-        let labelled: [NSObject] = elements.filter { Self.label(of: $0) == expected }
-        try XCTSkipIf(elements.isEmpty, "the hosting view exposes no accessibility tree here")
-        XCTAssertEqual(labelled.count, 1, "labels: \(elements.compactMap { Self.label(of: $0) })")
-        XCTAssertFalse(elements.contains { Self.label(of: $0) == "Starred" }, "an inner fragment is still read")
-        XCTAssertEqual((labelled.first as? NSAccessibilityProtocol)?.accessibilityRole(), .button)
+        let labelled: [NSObject] = elements.filter { $0.spokenLabel == expected }
+        XCTAssertEqual(labelled.count, 1, "labels: \(elements.compactMap(\.spokenLabel))")
+        XCTAssertFalse(elements.contains { $0.spokenLabel == "Starred" }, "an inner fragment is still read")
+        XCTAssertEqual(labelled.first?.spokenRole, .button)
     }
 
     /// The list's actions land on the row's one element: its named actions and its expansion value.
@@ -239,43 +229,14 @@ final class RowAccessibilityTests: XCTestCase {
             rootView: MessageRowView(row: row, isSelected: false, accountIndex: nil)
                 .rowAccessibilityActions(model: model, subject: .conversation(3), isExpanded: false) {}
                 .frame(width: 360))
-        let window: NSWindow = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 360, height: 120), styleMask: [.titled], backing: .buffered,
-            defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        defer { window.close() }
-        window.orderFrontRegardless()
-        host.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(300))
+        let elements: [NSObject] = try await HostedAccessibility.open(
+            host, size: CGSize(width: 360, height: 120), in: self)
         let expected: String = RowAccessibility.label(for: row, account: nil)
-        let elements: [NSObject] = Self.descendants(of: host)
-        try XCTSkipIf(elements.isEmpty, "the hosting view exposes no accessibility tree here")
-        let element: NSAccessibilityProtocol = try XCTUnwrap(
-            elements.first { Self.label(of: $0) == expected } as? NSAccessibilityProtocol)
-        let names: [String] = (element.accessibilityCustomActions() ?? []).map(\.name)
-        XCTAssertEqual(names, ["Expand", "Archive", "Move to Trash", "Move to Spam", "Star", "Snooze", "Mark as Read"])
-        XCTAssertEqual(element.accessibilityValue() as? String, "Collapsed")
-    }
-
-    /// The label of an accessibility element.
-    ///
-    /// - Parameter element: The element.
-    /// - Returns: Its label, else its title.
-    private static func label(of element: NSObject) -> String? {
-        guard let element = element as? NSAccessibilityProtocol else {
-            return nil
-        }
-        return element.accessibilityLabel() ?? element.accessibilityTitle()
-    }
-
-    /// Every accessibility element under an element.
-    ///
-    /// - Parameter element: The root.
-    /// - Returns: The elements, depth first.
-    private static func descendants(of element: NSObject) -> [NSObject] {
-        let children: [NSObject] = ((element as? NSAccessibilityProtocol)?.accessibilityChildren() ?? [])
-            .compactMap { $0 as? NSObject }
-        return children + children.flatMap { descendants(of: $0) }
+        let element: NSObject = try XCTUnwrap(elements.first { $0.spokenLabel == expected })
+        // SwiftUI hands them over last one first, so only what they are is compared, not their order.
+        XCTAssertEqual(
+            element.spokenActions.sorted(),
+            ["Archive", "Expand", "Mark as Read", "Move to Spam", "Move to Trash", "Snooze", "Star"])
+        XCTAssertEqual(element.spokenValue as? String, "Collapsed")
     }
 }

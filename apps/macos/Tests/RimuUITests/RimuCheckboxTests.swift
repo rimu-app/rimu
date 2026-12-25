@@ -56,36 +56,23 @@ final class RimuCheckboxTests: XCTestCase {
 
     /// A hosted checkbox is one checkbox element with its label and value,
     /// and pressing it changes the value.
-    func testHostedCheckboxIsACheckboxWithItsValue() throws {
+    func testHostedCheckboxIsACheckboxWithItsValue() async throws {
         let value: ValueBox = ValueBox()
         let binding: Binding<Bool> = Binding(get: { value.isOn }, set: { value.isOn = $0 })
-        _ = NSApplication.shared
-        let window: NSWindow = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 240, height: 60), styleMask: [.titled], backing: .buffered,
-            defer: false)
-        window.isReleasedWhenClosed = false
         let view: NSHostingView<RimuCheckbox<CheckboxTitle>> = NSHostingView(
             rootView: RimuCheckbox("Show mail in Spotlight", isOn: binding))
-        window.contentView = view
-        window.orderFrontRegardless()
-        defer { window.close() }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-
-        let elements: [NSObject] = Self.descendants(of: view)
-        try XCTSkipIf(elements.isEmpty, "the hosting view exposes no accessibility tree here")
-        let boxes: [NSAccessibilityProtocol] = elements.compactMap { $0 as? NSAccessibilityProtocol }
-            .filter { $0.accessibilityRole() == .checkBox }
+        let elements: [NSObject] = try await HostedAccessibility.open(view, size: CGSize(width: 240, height: 60), in: self)
+        let boxes: [NSObject] = elements.filter { $0.spokenRole == .checkBox }
         XCTAssertEqual(boxes.count, 1, "one checkbox, the label is part of it")
-        let box: NSAccessibilityProtocol = try XCTUnwrap(boxes.first)
-        XCTAssertEqual(box.accessibilityLabel() ?? box.accessibilityTitle(), "Show mail in Spotlight")
-        XCTAssertEqual((box.accessibilityValue() as? NSNumber)?.boolValue, true)
+        let box: NSObject = try XCTUnwrap(boxes.first)
+        XCTAssertEqual(box.spokenLabel, "Show mail in Spotlight")
+        XCTAssertEqual((box.spokenValue as? NSNumber)?.boolValue, true)
 
-        XCTAssertTrue(box.accessibilityPerformPress())
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertTrue(box.press())
+        try await Task.sleep(for: .milliseconds(200))
         XCTAssertFalse(value.isOn)
-        let after: [NSAccessibilityProtocol] = Self.descendants(of: view).compactMap { $0 as? NSAccessibilityProtocol }
-            .filter { $0.accessibilityRole() == .checkBox }
-        XCTAssertEqual((after.first?.accessibilityValue() as? NSNumber)?.boolValue, false)
+        let after: [NSObject] = HostedAccessibility.elements(under: view).filter { $0.spokenRole == .checkBox }
+        XCTAssertEqual((after.first?.spokenValue as? NSNumber)?.boolValue, false)
     }
 
     // MARK: Clicks
@@ -167,16 +154,6 @@ final class RimuCheckboxTests: XCTestCase {
         defer { window.close() }
         click(x: 28, y: 29, in: window)
         XCTAssertTrue(value.isOn)
-    }
-
-    /// Every accessibility element under an element, depth first.
-    ///
-    /// - Parameter element: The root.
-    /// - Returns: The elements below it.
-    private static func descendants(of element: NSObject) -> [NSObject] {
-        let children: [NSObject] = ((element as? NSAccessibilityProtocol)?.accessibilityChildren() ?? [])
-            .compactMap { $0 as? NSObject }
-        return children + children.flatMap { descendants(of: $0) }
     }
 }
 
