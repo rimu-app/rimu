@@ -245,9 +245,9 @@ the address as the user name. A sign-in that was cancelled or refused says
 "Microsoft sign-in did not complete: it was cancelled, or Microsoft refused
 it. Try again.". In a build without a Microsoft client id the welcome screen's
 button reads "Outlook, not in this build" and is disabled (`offersOutlook`,
-asked as the window opens); where the sign-in is still reached, from the "Other
-IMAP account…" form or "Sign in again", it says "Sign in with
-Microsoft isn’t available in this build of Rimu." and opens no page.
+asked as the window opens). The "Other IMAP account…" form then shows "Sign in
+with Microsoft isn’t available in this build of Rimu." as its notice, with the
+button disabled; "Sign in again" says the same when pressed and opens no page.
 
 The "Other IMAP account…" form offers the same sign-in while its IMAP server
 is Microsoft's (`outlook.office365.com`, `outlook.office.com`,

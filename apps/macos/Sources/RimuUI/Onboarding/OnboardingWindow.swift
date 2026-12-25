@@ -192,7 +192,7 @@ struct AccountFormView: View {
             }
             .disabled(model.isBusy)
             if model.showsMicrosoftNotice {
-                MicrosoftHostNotice()
+                MicrosoftHostNotice(text: model.microsoftNotice)
             } else if model.showsGoogleNotice {
                 GoogleHostedNotice(model: model)
             } else {
@@ -405,11 +405,14 @@ struct GoogleHostedNotice: View {
 /// (Figma "Onboarding · Microsoft address, sign-in offered"; built like the Google notice:
 /// radius 8, bg/window, padding 10/12): the info icon and the text, no button.
 struct MicrosoftHostNotice: View {
+    /// The text (`OnboardingModel.microsoftNotice`).
+    let text: String
+
     /// Icon, then the text.
     var body: some View {
         HStack(spacing: 8) {
             IconView(.info, size: Metrics.scaled(14), color: Palette.textSecondary)
-            Text(MicrosoftSetup.notice)
+            Text(text)
                 .font(Typography.callout)
                 .foregroundStyle(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)

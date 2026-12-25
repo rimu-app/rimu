@@ -133,6 +133,29 @@ final class MicrosoftSignInTests: XCTestCase {
         }
     }
 
+    /// In a build without a Microsoft client the "Other IMAP account" form
+    /// says so for a Microsoft host and does not offer the sign-in.
+    func testFormWithMicrosoftHostFollowsTheBuild() async throws {
+        for available: Bool in [true, false] {
+            let rig: Rig = await makeRig { service, _ in service.scriptMicrosoft([.success(self.token)], available: available) }
+            rig.model.beginOnboarding()
+            let onboarding: OnboardingModel = try XCTUnwrap(rig.model.onboarding)
+            await onboarding.availabilityTask?.value
+            onboarding.choose(.other)
+            onboarding.setEmail("gleb@outlook.com")
+            onboarding.imapHost = "outlook.office365.com"
+            onboarding.smtpHost = "smtp-mail.outlook.com"
+            onboarding.smtpPort = "587"
+            XCTAssertTrue(onboarding.showsMicrosoftNotice)
+            XCTAssertEqual(onboarding.canContinueWithMicrosoft, available)
+            XCTAssertEqual(
+                onboarding.microsoftNotice, available ? MicrosoftSetup.notice : OnboardingError.microsoftUnavailable.text)
+            let id: Int64? = await onboarding.continueWithMicrosoft()
+            XCTAssertEqual(id != nil, available)
+            XCTAssertEqual(rig.service.calls.contains("signInWithMicrosoft"), available)
+        }
+    }
+
     /// "Sign in with Outlook" opens the Microsoft step with the frame's
     /// words; Back returns to the welcome screen.
     func testOutlookButtonOpensTheMicrosoftStep() async throws {
