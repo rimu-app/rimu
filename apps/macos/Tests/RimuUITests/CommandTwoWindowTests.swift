@@ -123,7 +123,7 @@ final class CommandTwoWindowTests: XCTestCase {
         }
         return Outcome(
             mail: Self.mail(service, model),
-            isAsking: question.map { model.deletionRequest(inMessageWindow: $0.side == .main ? nil : window) != nil } ?? false)
+            isAsking: question.map { model.deletionRequest(in: $0.side == .main ? model.mainWindow : .message(window)) != nil } ?? false)
     }
 
     /// In the window of the question nothing happens to the mail.

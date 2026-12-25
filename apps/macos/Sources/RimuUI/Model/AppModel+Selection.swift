@@ -144,7 +144,7 @@ extension AppModel {
     /// - Parameter shown: The reader's row.
     /// - Returns: The same row, or its conversation's when that stands for
     ///   another message by now; `nil` when neither is listed.
-    private func listRow(showing shown: MessageRow) -> MessageRow? {
+    func listRow(showing shown: MessageRow) -> MessageRow? {
         list.rows.first { $0.id == shown.id }
             ?? (list.showsConversations ? list.rows.first { $0.threadId == shown.threadId } : nil)
     }
@@ -479,7 +479,8 @@ extension AppModel {
     ///   - given: Where the command was given; `nil` for here and now.
     func openMovePicker(for rows: [MessageRow], in given: CommandPlace? = nil) {
         let accountIDs: Set<Int64> = accounts(of: rows)
-        guard question(inMessageWindow: nil) == nil, !rows.isEmpty, accountIDs.count == 1, let accountID = accountIDs.first,
+        let place: CommandPlace = given ?? commandPlace(for: rows)
+        guard isOpen(place.window), question(in: mainWindow) == nil, !rows.isEmpty, accountIDs.count == 1, let accountID = accountIDs.first,
             let index = sidebar.sections.firstIndex(where: { $0.id == accountID })
         else {
             return
@@ -488,7 +489,7 @@ extension AppModel {
         let current: Set<Int64> = Set(rows.compactMap(\.mailboxId))
         movePicker = MovePickerModel(
             rows: rows, accountID: accountID, accountName: section.name, accountIndex: index,
-            destinations: MovePicker.destinations(in: section, excluding: current), place: given ?? commandPlace(for: rows))
+            destinations: MovePicker.destinations(in: section, excluding: current), place: place)
     }
 
     /// Close the Move picker without moving (Esc, a click outside).
@@ -535,9 +536,12 @@ extension AppModel {
         let service: MailService = self.service
         let threadIDs: [Int64] = rows.map(\.threadId)
         let place: CommandPlace = given ?? commandPlace(for: rows)
+        guard isOpen(place.window) else {
+            return
+        }
         let checked: Set<Int64>
         let isWanted: Bool
-        let question: UUID = questions.begin(in: nil)
+        let question: UUID = questions.begin(in: place.window)
         do {
             checked = try await Background.run { () throws -> Set<Int64> in
                 var common: Set<Int64>?
@@ -570,7 +574,7 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     func startChoice(_ choice: MovePickerModel.Choice) -> Task<Void, Never> {
-        guard let picker = movePicker, acceptsClick(inMessageWindow: nil) else {
+        guard let picker = movePicker, acceptsClick(in: mainWindow) else {
             return Task {}
         }
         movePicker = nil

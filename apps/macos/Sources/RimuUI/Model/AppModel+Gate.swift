@@ -34,39 +34,39 @@ extension AppModel {
     /// Whether the mail in a window is out of reach: a question is on its
     /// screen or prepared for it, or an editor is about to have the keyboard.
     ///
-    /// - Parameter window: The message window; `nil` for the main window.
+    /// - Parameter window: The window.
     /// - Returns: `true` when nothing may act on it.
-    func isOutOfReach(inMessageWindow window: UUID?) -> Bool {
-        question(inMessageWindow: window) != nil || isAboutToBeCovered(window)
+    func isOutOfReach(in window: MailWindow) -> Bool {
+        question(in: window) != nil || isAboutToBeCovered(window)
     }
 
     /// Whether something clicked in a window may begin. A click is a choice
     /// of its own: the keys no longer belong to an editor that is still to
     /// come. In front of a question, or one that is prepared, it does nothing.
     ///
-    /// - Parameter window: The message window; `nil` for the main window.
+    /// - Parameter window: The window.
     /// - Returns: `false` when nothing may act on that window's mail.
-    func acceptsClick(inMessageWindow window: UUID?) -> Bool {
-        guard question(inMessageWindow: window) == nil, !questions.areExpected(in: window) else {
+    func acceptsClick(in window: MailWindow) -> Bool {
+        guard question(in: window) == nil, !questions.areExpected(in: window) else {
             return false
         }
         editors.giveUp()
         return true
     }
 
-    /// Whether something clicked in the window with the keyboard may begin (`acceptsClick(inMessageWindow:)`).
+    /// Whether something clicked in the window with the keyboard may begin (`acceptsClick(in:)`).
     ///
     /// - Returns: `false` when nothing may act on the mail in it.
     func acceptsClickInFront() -> Bool {
-        acceptsClick(inMessageWindow: messageWindows.focused?.id)
+        acceptsClick(in: windowInFront)
     }
 
-    /// Whether something clicked in a conversation may begin (`acceptsClick(inMessageWindow:)`).
+    /// Whether something clicked in a conversation may begin (`acceptsClick(in:)`).
     ///
     /// - Parameter shown: The conversation's reader.
     /// - Returns: `false` when nothing may act on the mail in its window.
     func acceptsClick(in shown: ReaderModel) -> Bool {
-        acceptsClick(inMessageWindow: messageWindows.windows.first { $0.reader === shown }?.id)
+        acceptsClick(in: window(of: shown))
     }
 
     /// Whether a command may begin now, by whatever way it is given.
@@ -82,11 +82,11 @@ extension AppModel {
             // A message's source has its own window; nothing is over that.
             return true
         }
-        if command == .openCommandPalette, isOutOfReach(inMessageWindow: nil) {
+        if command == .openCommandPalette, isOutOfReach(in: mainWindow) {
             // It opens in the main window.
             return false
         }
-        return !isOutOfReach(inMessageWindow: messageWindows.focused?.id)
+        return !isOutOfReach(in: windowInFront)
     }
 
     /// Whether the menu bar, its submenus and key equivalents may give a

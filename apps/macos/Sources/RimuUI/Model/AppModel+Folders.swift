@@ -277,7 +277,7 @@ extension AppModel {
         let service: MailService = self.service
         let summary: FolderDeleteSummary
         let isWanted: Bool
-        let question: UUID = questions.begin(in: nil)
+        let question: UUID = questions.begin(in: mainWindow)
         do {
             summary = try await Background.run { try service.mailboxDeleteSummary(mailboxId: mailboxID) }
             isWanted = questions.end(question)

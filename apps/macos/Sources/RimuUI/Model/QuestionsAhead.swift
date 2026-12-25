@@ -7,8 +7,8 @@ import Observation
 @MainActor
 @Observable
 final class QuestionsAhead {
-    /// The window of each: a message window's id, `nil` for the main window.
-    private var windows: [UUID: UUID?] = [:]
+    /// The window of each.
+    private var windows: [UUID: MailWindow] = [:]
 
     /// The question the current task was started for with its click
     /// (`AppModel.startAsking`): what counts for it ends that one.
@@ -17,14 +17,14 @@ final class QuestionsAhead {
     /// Note that a question is on its way, or go on with the one the
     /// current task was started for.
     ///
-    /// - Parameter window: The message window it comes up in; `nil` for the main window.
-    /// - Returns: What `end` takes.
-    func begin(in window: UUID?) -> UUID {
-        if let asked = Self.asked, windows[asked] != nil {
+    /// - Parameter window: The window it comes up in.
+    /// - Returns: What `end` takes; it is over already when the window was closed since that click.
+    func begin(in window: MailWindow) -> UUID {
+        if let asked = Self.asked {
             return asked
         }
         let id: UUID = UUID()
-        windows[id] = .some(window)
+        windows[id] = window
         return id
     }
 
@@ -40,16 +40,16 @@ final class QuestionsAhead {
 
     /// A window closed: what was to be asked in it does not come.
     ///
-    /// - Parameter window: The message window; `nil` for the main window.
-    func drop(in window: UUID?) {
+    /// - Parameter window: The window.
+    func drop(in window: MailWindow) {
         windows = windows.filter { $0.value != window }
     }
 
     /// Whether one is on its way.
     ///
-    /// - Parameter window: The message window; `nil` for the main window.
+    /// - Parameter window: The window.
     /// - Returns: `true` while the keys of that window are meant for it.
-    func areExpected(in window: UUID?) -> Bool {
+    func areExpected(in window: MailWindow) -> Bool {
         windows.values.contains(window)
     }
 }
@@ -60,15 +60,16 @@ extension AppModel {
     /// or nothing is asked, shortcuts of the main window act on nothing.
     /// Nothing is done while another question is there or on its way.
     ///
-    /// - Parameter work: What to do.
+    /// - Parameter work: What to do, given the main window as it is open now.
     /// - Returns: The task.
     @discardableResult
-    func startAsking(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
-        guard acceptsClick(inMessageWindow: nil) else {
+    func startAsking(_ work: @escaping @MainActor (MailWindow) async -> Void) -> Task<Void, Never> {
+        guard acceptsClick(in: mainWindow) else {
             return Task {}
         }
-        let question: UUID = questions.begin(in: nil)
-        return Task { await ask(question, work) }
+        let window: MailWindow = mainWindow
+        let question: UUID = questions.begin(in: window)
+        return Task { await ask(question) { await work(window) } }
     }
 
     /// Do what ends with a question. Its keys are free again when that is on
@@ -86,10 +87,10 @@ extension AppModel {
     /// front of the window with the keyboard: a question that is counted
     /// for, or an editor that a command opens (`EditorsAhead`).
     ///
-    /// - Parameter window: A message window; `nil` for the main window.
+    /// - Parameter window: The window.
     /// - Returns: `true` when a shortcut there must act on nothing.
-    func isAboutToBeCovered(_ window: UUID?) -> Bool {
-        questions.areExpected(in: window) || editors.areExpected(in: window)
+    func isAboutToBeCovered(_ window: MailWindow) -> Bool {
+        questions.areExpected(in: window) || editors.areExpected(from: .mail(window))
     }
 
     /// Whether a message window's shortcuts are off: while its confirmation
@@ -97,7 +98,7 @@ extension AppModel {
     ///
     /// - Parameter window: The window.
     /// - Returns: `true` when its keys act on nothing.
-    func suspendsShortcuts(inMessageWindow window: UUID) -> Bool {
-        deletionRequest(inMessageWindow: window) != nil || isAboutToBeCovered(window)
+    func suspendsShortcuts(in window: MailWindow) -> Bool {
+        deletionRequest(in: window) != nil || isAboutToBeCovered(window)
     }
 }

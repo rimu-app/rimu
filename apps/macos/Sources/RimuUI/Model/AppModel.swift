@@ -139,6 +139,8 @@ public final class AppModel {
     public let folderEdit: FolderEditModel = FolderEditModel()
     /// The open "Delete the folder …?" confirmation, if any (see `AppModel+Folders`).
     public internal(set) var folderDelete: FolderDeleteRequest?
+    /// How often the main window was closed (`MailWindow`).
+    private(set) var mainWindowClosings: Int = 0
     /// Deleting for good: the open confirmation and what the shown Trash holds (see `AppModel+Deletion`).
     let deletion: DeletionModel = DeletionModel()
     /// The questions that are counted for and not on screen yet.
@@ -443,6 +445,7 @@ public final class AppModel {
         self.leftSecrets = LeftSecrets(preferences: environment.preferences, secrets: secrets)
         self.notifier = NewMailNotifier(
             service: service, settings: notificationSettings, poster: environment.notifications, now: environment.now)
+        compose.editors.isThere = { [weak self] in self?.isThere($0) ?? false }
         tabs.onChoice = { [weak self] in
             // Not when a command brought the tab in front itself.
             if CommandTurn.Scope.current == nil {
@@ -835,7 +838,7 @@ public final class AppModel {
             leaveFind(find)
             return
         }
-        if target.inMessageWindow, !Self.runsInMessageWindow(command) {
+        if target.place.window.isMessageWindow, !Self.runsInMessageWindow(command) {
             // A message window has the keyboard: the main window's list, search and overlays stay put.
             return
         }
@@ -1197,9 +1200,15 @@ public final class AppModel {
         let shown: ReaderModel = activeReader
         noteChoice(in: shown)
         if shown.state.messages.contains(where: { $0.id == id && !$0.isExpanded && isDraft($0.message) }) {
-            return Task {
-                if await !reopenIfDraft(id), let arrival = turn(shown) {
-                    await finish(.message(arrival, in: shown))
+            return startOpeningEditor {
+                Task {
+                    guard await !reopenIfDraft(id) else {
+                        return
+                    }
+                    editorStaysAway()
+                    if let arrival = turn(shown) {
+                        await finish(.message(arrival, in: shown))
+                    }
                 }
             }
         }
@@ -1465,6 +1474,11 @@ public final class AppModel {
             .savedFiles:
             return false
         }
+    }
+
+    /// Note that the main window closed: what was asked for in it is over.
+    func mainWindowClosed() {
+        mainWindowClosings += 1
     }
 
     /// Take back one action: a move or flag through the core's action queue

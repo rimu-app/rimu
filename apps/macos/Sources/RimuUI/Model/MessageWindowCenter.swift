@@ -52,6 +52,7 @@ public final class MessageWindowCenter {
     /// - Parameter window: The conversation.
     public func open(_ window: MailTab) {
         if !contains(window) {
+            window.reader.messageWindow = window.id
             windows.append(window)
         }
         requestWindow(window.id)

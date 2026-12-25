@@ -263,6 +263,12 @@ public final class QuickReplyModel {
         focusRequests += 1
     }
 
+    /// Whether the box starts in its address input: a forward to nobody yet.
+    /// Otherwise its text has the keyboard when it opens.
+    var takesRecipientFirst: Bool {
+        mode == .forward && compose.chips(in: .to).isEmpty
+    }
+
     /// Give the text of the open box the keyboard, where the cursor is.
     public func requestBodyFocus() {
         bodyFocusRequests += 1

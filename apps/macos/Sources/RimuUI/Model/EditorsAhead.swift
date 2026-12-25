@@ -1,12 +1,30 @@
 import Foundation
 import Observation
 
-/// Where a text is written.
+/// An editor a command opened, and where its text is.
 enum EditorPlace: Hashable {
-    /// A compose window.
+    /// A draft in a compose window, by its `ComposeModel.id`.
     case window(UUID)
-    /// The reply box under a conversation, in a message window or, with `nil`, in the main window.
-    case box(inMessageWindow: UUID?)
+    /// A draft in the reply box under a conversation of a window, by the
+    /// same id. `closings` are the box's until now (`QuickReplyModel.closings`):
+    /// closed and opened again it is another one.
+    case box(UUID, closings: Int, in: MailWindow)
+
+    /// The draft's `ComposeModel.id`: what is typed for it goes into its text and no other.
+    var editor: UUID {
+        switch self {
+        case .window(let id), .box(let id, _, _):
+            return id
+        }
+    }
+}
+
+/// The window a key is pressed in, as far as it can be meant for an editor to come.
+enum KeySource: Hashable {
+    /// A window that shows mail.
+    case mail(MailWindow)
+    /// The compose window of a draft (`ComposeModel.id`).
+    case compose(UUID)
 }
 
 /// A key pressed for an editor that was not there yet, to be typed into it.
@@ -23,12 +41,15 @@ struct HeldKey: Equatable, Sendable {
     let isARepeat: Bool
 }
 
-/// The editors that a command is opening: a compose window or a reply box
-/// that has no keyboard yet. The keys from the command on are meant for
-/// them. They act on nothing in the window behind; what they type is kept and
-/// typed into the editor once it has the keyboard. That ends when the user
-/// clicks something, when it turns out that nothing opens, and after
-/// `limit`, should the system not give the editor the keyboard.
+/// The editors that commands are opening: a compose window or a reply box
+/// that has no keyboard yet. The keys from the command on are meant for the
+/// one asked for last. They act on nothing in the window they are pressed in,
+/// also when another text has the keyboard there; what they type is kept, and
+/// typed into the text of that very editor once it has the keyboard, however
+/// long the core takes to answer or the system to give it the keyboard. That
+/// ends when the user clicks something, chooses something else or presses
+/// Esc, when nothing opens, and when the editor is closed; never because time
+/// passed, as the next key would act on the mail then.
 @MainActor
 @Observable
 final class EditorsAhead {
@@ -36,24 +57,22 @@ final class EditorsAhead {
     private struct Coming {
         /// What `begin` returned.
         let id: UUID
-        /// The window its command was given in; `nil` for the main window.
-        let window: UUID?
-        /// Where it is, once it was opened.
+        /// The window its command was given in.
+        let window: MailWindow
+        /// The compose window that had the keyboard then, if one had.
+        let compose: UUID?
+        /// The editor, once it was opened.
         var place: EditorPlace?
-        /// Whether `limit` has passed: the keys are the window's again.
-        var isOverdue: Bool = false
-        /// Tells one count of `limit` from the next.
-        var count: Int = 0
+        /// Whether it is a compose window that has the keyboard, which its text may not have yet.
+        var isInFront: Bool = false
         /// The keys kept for it.
         var typed: [HeldKey] = []
     }
 
     /// The editors, the one asked for last at the end.
     private var coming: [Coming] = []
-    /// What was typed for compose windows that have the keyboard now, until their text has it.
-    @ObservationIgnored private var typed: [UUID: [HeldKey]] = [:]
-    /// How long the keys wait for an editor, from its command and again from its opening.
-    @ObservationIgnored var limit: Duration = .seconds(2)
+    /// Whether an editor that was opened is still there, on screen; every one is while unset.
+    @ObservationIgnored var isThere: (@MainActor (EditorPlace) -> Bool)?
 
     /// The editor the current task opens: what it opens is that one.
     @TaskLocal static var asked: UUID?
@@ -61,16 +80,16 @@ final class EditorsAhead {
     /// Note that a command opens an editor, or go on with the one the
     /// current task was started for.
     ///
-    /// - Parameter window: The message window it was given in; `nil` for the main window.
+    /// - Parameters:
+    ///   - window: The window the command was given in.
+    ///   - compose: The compose window with the keyboard, if one has it.
     /// - Returns: What `finish` takes, for `asked` while the command runs.
-    func begin(in window: UUID?) -> UUID {
+    func begin(in window: MailWindow, compose: UUID? = nil) -> UUID {
         if let asked = Self.asked {
             return asked
         }
-        coming.removeAll(where: \.isOverdue)
-        let editor: Coming = Coming(id: UUID(), window: window)
+        let editor: Coming = Coming(id: UUID(), window: window, compose: compose)
         coming.append(editor)
-        countDown(editor.id)
         return editor.id
     }
 
@@ -78,136 +97,169 @@ final class EditorsAhead {
     /// keyboard yet. Nothing changes when the user has turned to something
     /// else since, or when no command asked for it.
     ///
-    /// - Parameter place: Where it is.
+    /// - Parameter place: The editor.
     func opens(_ place: EditorPlace) {
         guard let index = coming.firstIndex(where: { $0.id == Self.asked }) else {
             return
         }
         coming[index].place = place
-        coming[index].isOverdue = false
-        countDown(coming[index].id)
+    }
+
+    /// Whether the keys are still for the editor that the current task was to
+    /// open: not once the user has turned to something else, nor when it opens by itself.
+    var isAwaited: Bool {
+        coming.contains { $0.id == Self.asked }
+    }
+
+    /// The window that the command of the current task was given in, while
+    /// nothing was asked for after it (`isAwaited`).
+    var awaitedWindow: MailWindow? {
+        coming.last.flatMap { $0.id == Self.asked ? $0.window : nil }
     }
 
     /// The command is over: when it opened nothing the keys are the window's again.
     ///
     /// - Parameter id: What `begin` returned.
     func finish(_ id: UUID) {
-        coming.removeAll { $0.id == id && $0.place == nil }
+        remove { $0.id == id && $0.place == nil }
     }
 
-    /// The user chose something else: the keys are for that.
+    /// The user chose something else, or gave up waiting: what was typed is dropped.
     func giveUp() {
-        if !coming.isEmpty {
-            coming = []
-        }
-        typed = [:]
+        remove { _ in true }
     }
 
-    /// An editor is gone, or has the keyboard already: nothing waits for it.
+    /// An editor is closed: nothing waits for it.
     ///
-    /// - Parameter place: Where it was.
-    func forget(_ place: EditorPlace) {
-        coming.removeAll { $0.place == place }
-        if case .window(let id) = place {
-            typed[id] = nil
+    /// - Parameter editor: Its `ComposeModel.id`.
+    func forget(_ editor: UUID) {
+        remove { $0.place?.editor == editor }
+    }
+
+    /// A window is closed: what was asked for in it, and the box that was opened there, are not waited for.
+    ///
+    /// - Parameter window: The window.
+    func leave(_ window: MailWindow) {
+        remove { coming in
+            switch coming.place {
+            case .window:
+                return false
+            case .box(_, _, let its):
+                return its == window
+            case nil:
+                return coming.window == window
+            }
         }
     }
 
     /// Whether the next key in a window is meant for an editor to come. A
-    /// compose window takes the keyboard from every window, a box only from its own.
+    /// compose window takes the keys of every window until it is in front, a
+    /// box those of its own and of the one its command was given in.
     ///
-    /// - Parameter window: The message window; `nil` for the main window.
+    /// - Parameter source: The window.
     /// - Returns: `true` while a key there must act on nothing.
-    func areExpected(in window: UUID?) -> Bool {
-        coming.contains { !$0.isOverdue && Self.takesKeys($0, of: window) }
+    func areExpected(from source: KeySource) -> Bool {
+        next(from: source) != nil
+    }
+
+    /// The editor the next key in a window is meant for.
+    ///
+    /// - Parameter source: The window.
+    /// - Returns: Its `ComposeModel.id`; `nil` also while it is not there yet.
+    func expected(from source: KeySource) -> UUID? {
+        next(from: source).flatMap { coming[$0].place?.editor }
     }
 
     /// Keep a key for the editor asked for last.
     ///
     /// - Parameters:
     ///   - key: The key. The repeats of the key that gave the command type nothing.
-    ///   - window: The message window it was pressed in; `nil` for the main window.
-    func hold(_ key: HeldKey, in window: UUID?) {
-        guard let index = coming.lastIndex(where: { !$0.isOverdue && Self.takesKeys($0, of: window) }),
-            !key.isARepeat || coming[index].typed.last?.keyCode == key.keyCode
-        else {
+    ///   - source: The window it was pressed in.
+    func hold(_ key: HeldKey, from source: KeySource) {
+        guard let index = next(from: source), !key.isARepeat || coming[index].typed.last?.keyCode == key.keyCode else {
             return
         }
         coming[index].typed.append(key)
     }
 
-    /// A reply box has the keyboard: nothing waits for it any more.
+    /// A compose window has the keyboard: the keys of the other windows are
+    /// theirs again, its own wait until its text has it.
     ///
-    /// - Parameter window: The message window it is in; `nil` for the main window.
-    /// - Returns: What was typed for it meanwhile.
-    func boxTookKeyboard(in window: UUID?) -> [HeldKey] {
-        let place: EditorPlace = .box(inMessageWindow: window)
-        return take { $0.place == place || $0.place == nil && $0.window == window }
-    }
-
-    /// A compose window has the keyboard. What was typed for it waits until its text has it.
-    ///
-    /// - Parameter id: The window.
+    /// - Parameter id: The draft's `ComposeModel.id`.
     func windowTookKeyboard(_ id: UUID) {
-        let keys: [HeldKey] = take { $0.place == .window(id) }
-        if !keys.isEmpty {
-            typed[id, default: []] += keys
+        for index in coming.indices where coming[index].place == .window(id) && !coming[index].isInFront {
+            coming[index].isInFront = true
         }
     }
 
-    /// What was typed for a compose window whose text has the keyboard now.
+    /// Hand over the next key kept for an editor whose text has the
+    /// keyboard now. After the last one nothing waits for it any more.
     ///
-    /// - Parameter id: The window.
-    /// - Returns: The keys, once.
-    func takeTyped(for id: UUID) -> [HeldKey] {
-        typed.removeValue(forKey: id) ?? []
+    /// - Parameter editor: Its `ComposeModel.id`.
+    /// - Returns: The key; `nil` when none is left, or its window is not in front yet.
+    func takeNext(for editor: UUID) -> HeldKey? {
+        if let index = coming.firstIndex(where: { Self.isReady($0, editor) && !$0.typed.isEmpty }) {
+            return coming[index].typed.removeFirst()
+        }
+        remove { Self.isReady($0, editor) }
+        return nil
     }
 
-    /// Whether an editor has the next key of a window.
+    /// Whether keys are left for an editor.
+    ///
+    /// - Parameter editor: Its `ComposeModel.id`.
+    /// - Returns: `false` when all were handed over.
+    func hasTyped(for editor: UUID) -> Bool {
+        coming.contains { $0.place?.editor == editor && !$0.typed.isEmpty }
+    }
+
+    /// Whether a coming editor is this one, in a window that can have its keys.
     ///
     /// - Parameters:
-    ///   - editor: The editor.
-    ///   - window: The message window; `nil` for the main window.
-    /// - Returns: `true` when it does.
-    private static func takesKeys(_ editor: Coming, of window: UUID?) -> Bool {
-        switch editor.place {
-        case .window:
-            return true
-        case .box(let its):
-            return its == window
+    ///   - coming: The coming editor.
+    ///   - editor: The `ComposeModel.id` of the one with the keyboard.
+    /// - Returns: `true` when what was typed for it can be handed over.
+    private static func isReady(_ coming: Coming, _ editor: UUID) -> Bool {
+        switch coming.place {
+        case .window(let id):
+            return id == editor && coming.isInFront
+        case .box(let id, _, _):
+            return id == editor
         case nil:
-            return editor.window == window
+            return false
         }
     }
 
-    /// Remove editors.
+    /// The editor asked for last of those that have the next key of a window.
+    ///
+    /// - Parameter source: The window.
+    /// - Returns: Its index in `coming`.
+    private func next(from source: KeySource) -> Int? {
+        coming.lastIndex { coming in
+            guard coming.place.map({ isThere?($0) ?? true }) ?? true else {
+                return false
+            }
+            switch (coming.place, source) {
+            case (.window(let id), .compose(let pressed)):
+                return !coming.isInFront || id == pressed
+            case (.window, .mail):
+                return !coming.isInFront
+            case (.box(_, _, let its), .mail(let pressed)):
+                return its == pressed || coming.window == pressed
+            case (nil, .mail(let pressed)):
+                return coming.window == pressed
+            case (.box, .compose(let pressed)), (nil, .compose(let pressed)):
+                return coming.compose == pressed
+            }
+        }
+    }
+
+    /// Remove editors, and what was typed for them.
     ///
     /// - Parameter isIt: Tells which.
-    /// - Returns: The keys kept for them.
-    private func take(_ isIt: (Coming) -> Bool) -> [HeldKey] {
-        let keys: [HeldKey] = coming.filter(isIt).flatMap(\.typed)
+    private func remove(_ isIt: (Coming) -> Bool) {
         if coming.contains(where: isIt) {
             coming.removeAll(where: isIt)
-        }
-        return keys
-    }
-
-    /// Give the keys back to the window once `limit` has passed from now.
-    /// What was typed is still the editor's, should it come after all.
-    ///
-    /// - Parameter id: The editor.
-    private func countDown(_ id: UUID) {
-        guard let index = coming.firstIndex(where: { $0.id == id }) else {
-            return
-        }
-        coming[index].count += 1
-        let count: Int = coming[index].count
-        let limit: Duration = self.limit
-        Task { [weak self] in
-            try? await Task.sleep(for: limit)
-            if let self, let index = self.coming.firstIndex(where: { $0.id == id && $0.count == count }) {
-                self.coming[index].isOverdue = true
-            }
         }
     }
 }
@@ -216,6 +268,14 @@ extension AppModel {
     /// The editors a command is opening.
     var editors: EditorsAhead {
         compose.editors
+    }
+
+    /// Note that a command given now opens an editor (`EditorsAhead.begin`).
+    ///
+    /// - Parameter window: The window it is given in.
+    /// - Returns: What `EditorsAhead.finish` takes.
+    func beginEditor(in window: MailWindow) -> UUID {
+        editors.begin(in: window, compose: compose.keyboardID)
     }
 
     /// Whether a command opens an editor when it can run.
@@ -243,10 +303,18 @@ extension AppModel {
     /// - Parameter start: Starts it. A task made in it is known to open the editor.
     /// - Returns: The task.
     func startOpeningEditor(_ start: () -> Task<Void, Never>) -> Task<Void, Never> {
-        let editor: UUID = editors.begin(in: messageWindows.focused?.id)
+        let editor: UUID = beginEditor(in: windowInFront)
         let task: Task<Void, Never> = EditorsAhead.$asked.withValue(editor) { start() }
         return Task {
             await task.value
+            editors.finish(editor)
+        }
+    }
+
+    /// The current task is not going to open the editor it was started for
+    /// after all, whatever else it still does: the keys are the window's again.
+    func editorStaysAway() {
+        if let editor = EditorsAhead.asked {
             editors.finish(editor)
         }
     }
@@ -259,7 +327,7 @@ extension AppModel {
         guard EditorsAhead.asked == nil else {
             return await work()
         }
-        let editor: UUID = editors.begin(in: messageWindows.focused?.id)
+        let editor: UUID = beginEditor(in: windowInFront)
         let result: Result = await EditorsAhead.$asked.withValue(editor) { await work() }
         editors.finish(editor)
         return result
@@ -269,7 +337,7 @@ extension AppModel {
     ///
     /// - Parameter open: Opens it.
     func openNow(_ open: () -> Void) {
-        let editor: UUID = editors.begin(in: messageWindows.focused?.id)
+        let editor: UUID = beginEditor(in: windowInFront)
         EditorsAhead.$asked.withValue(editor) { open() }
         editors.finish(editor)
     }
@@ -279,24 +347,130 @@ extension AppModel {
     /// - Parameter quick: The box.
     func showBox(_ quick: QuickReplyModel) {
         quick.open()
+        if quick.takesRecipientFirst {
+            quick.openAddressInput(.to)
+        }
         expectKeyboard(of: quick)
     }
 
-    /// Note that a reply box opened, and is about to have the keyboard.
+    /// Open the reply box of a draft that Undo brought back. Its tab or window
+    /// comes in front, so that what is typed after Undo is seen where it
+    /// goes, unless the user turned to something else since: then it waits
+    /// where it is, and nothing is typed into it.
+    ///
+    /// - Parameter quick: The box.
+    func showRestoredBox(_ quick: QuickReplyModel) {
+        if let shown = reader(holding: quick), let asked = editors.awaitedWindow, asked == windowInFront, !compose.hasKeyboard {
+            bringForward(shown, from: asked)
+        }
+        showBox(quick)
+    }
+
+    /// Bring a conversation's tab or window in front.
+    ///
+    /// - Parameters:
+    ///   - shown: The conversation's reader.
+    ///   - window: The window in front.
+    private func bringForward(_ shown: ReaderModel, from window: MailWindow) {
+        if let id = shown.messageWindow {
+            if window != .message(id) {
+                messageWindows.requestWindow(id)
+            }
+            return
+        }
+        tabs.bringForward(tabs.tabs.first { $0.reader === shown })
+        if window.isMessageWindow {
+            environment.showMainWindow()
+        }
+    }
+
+    /// Note that a reply box opened, and is about to have the keyboard. A
+    /// selection in the list, which hides the reading pane, ends for it. One
+    /// that is not on screen, in a tab behind another say, does not get it: nothing is typed for it.
     ///
     /// - Parameter quick: The box.
     func expectKeyboard(of quick: QuickReplyModel) {
-        editors.opens(
-            .box(inMessageWindow: messageWindows.windows.first { $0.reader.quickReply === quick }?.id))
+        guard let shown = reader(holding: quick), editors.isAwaited else {
+            return
+        }
+        if shown === reader, showsBulkView {
+            clearSelection()
+            // As with Esc, the cursor is on what the pane shows again.
+            if let row = shown.state.row.flatMap(listRow(showing:)) {
+                list.select(row.id)
+            }
+        }
+        if isOnScreen(shown) {
+            editors.opens(.box(quick.compose.id, closings: quick.closings, in: window(of: shown)))
+        }
+    }
+
+    /// Whether an editor that was opened is still there, with a text that can have the keyboard.
+    ///
+    /// - Parameter place: The editor.
+    /// - Returns: `false` once a box was closed, moved into a window, or left with its conversation or tab.
+    func isThere(_ place: EditorPlace) -> Bool {
+        switch place {
+        case .window(let id):
+            return compose.model(for: id) != nil
+        case .box(let id, let closings, let window):
+            guard let quick = quickReply(composeID: id), quick.isOpen, quick.closings == closings,
+                let shown = reader(holding: quick)
+            else {
+                return false
+            }
+            return self.window(of: shown) == window && isOnScreen(shown)
+        }
+    }
+
+    /// Whether a conversation is what its window shows.
+    ///
+    /// - Parameter shown: Its reader.
+    /// - Returns: `false` for a tab behind another, and for the reading pane
+    ///   while that has the Outbox's message or a selection.
+    private func isOnScreen(_ shown: ReaderModel) -> Bool {
+        if shown.messageWindow != nil {
+            return true
+        }
+        guard let tab = tabs.active else {
+            return shown === reader && list.source != .outbox && !showsBulkView
+        }
+        return tab.reader === shown
     }
 
     /// Whether a key pressed in a window is typed into the editor to come:
     /// one does, and no question, menu or picker is in front there.
     ///
-    /// - Parameter window: The message window; `nil` for the main window.
+    /// - Parameter window: The window.
     /// - Returns: `true` when the key is to be kept (`EditorsAhead.hold`).
-    func keepsKeys(ofMessageWindow window: UUID?) -> Bool {
-        editors.areExpected(in: window) && question(inMessageWindow: window) == nil
-            && !questions.areExpected(in: window) && (window != nil || !isCovered)
+    func keepsKeys(of window: MailWindow) -> Bool {
+        editors.areExpected(from: .mail(window)) && hasKeysOfItsOwn(window)
     }
+
+    /// Whether nothing over a window has its keys.
+    ///
+    /// - Parameter window: The window.
+    /// - Returns: `false` while a question, a menu or a picker is in front, or a question is about to be.
+    func hasKeysOfItsOwn(_ window: MailWindow) -> Bool {
+        question(in: window) == nil && !questions.areExpected(in: window) && (window.isMessageWindow || !isCovered)
+    }
+
+    /// What tells when keys kept for a box may be typed into it, besides the keyboard going there.
+    ///
+    /// - Parameter window: The box's window.
+    /// - Returns: Values that change then.
+    func heldKeysState(of window: MailWindow) -> HeldKeysState {
+        HeldKeysState(
+            editor: editors.expected(from: .mail(window)), isFree: hasKeysOfItsOwn(window), isInFront: windowInFront == window)
+    }
+}
+
+/// See `AppModel.heldKeysState(of:)`.
+struct HeldKeysState: Equatable {
+    /// The editor the keys are for.
+    let editor: UUID?
+    /// Whether nothing over the window has them.
+    let isFree: Bool
+    /// Whether no other window that shows mail is in front.
+    let isInFront: Bool
 }

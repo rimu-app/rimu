@@ -4054,6 +4054,10 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   (Empty Trash, Delete for Good, the deletion of a folder, the label picker)
   has the window's keys from the click on (`QuestionsAhead`): a shortcut acts
   on nothing until the question is there, or it is known that none comes.
+  A question is asked in the window its command was given in (`MailWindow`,
+  taken with the click or key). A window that closes takes along what was asked
+  for in it, whether the command has begun, counts or asks already: nothing
+  comes up in another window, nor in the main window opened again.
   All ways to act on mail pass one gate (`AppModel+Gate`): keys, the menu bar
   with the Snooze submenu, the palette, buttons, row menus, accessibility
   actions and links. While a question is prepared for a window or is on its
@@ -4062,6 +4066,10 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   row, tab or mailbox, and a notification's actions, which name their own
   message, stay. `CommandGateTests` goes through every command and every call
   the windows make, so a new one has to be put on one side or the other.
+  The gate is about the window a command is given in. The history of Undo is
+  one for all windows: Undo given in a message window can put mail back into the
+  list of the main window while a question is open there. The question keeps
+  what it counted, and deletes only that, as far as it is still in the Trash.
   A command that does nothing where it is
   given holds nothing back. Compose, the search field, the palette and Sync wait
   for nothing; Go to Inbox only follows what already waits, and Undo what
@@ -4072,15 +4080,31 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   cannot be opened or shown again: it would act on something
   else, and take the reason off the screen. A text that Undo opens in a compose
   window or the reply box has the next key too, and what waits is dropped.
-  Every command that opens a text (Compose, the replies and Forward, Undo of a
-  send or a discarded draft, a saved draft, Edit in the Outbox, a mailto link, the
+  Every command that opens a text (Compose, the replies and Forward, also from
+  a row's menu, Undo of a send or a discarded draft, a saved draft in a list or
+  in its conversation, Edit in the Outbox, Retry of a forward, a mailto link, the
   full editor, a template put into the reply box) has the keys from its own
-  press on (`EditorsAhead`): until the text has the keyboard they act on no
+  press or click on (`EditorsAhead`; `EditorOpenersTests` goes through them,
+  and through every call in the sources that opens one): until the text has the keyboard they act on no
   mail, and what they type is kept and typed into it then
-  (`HeldKeyDelivery`). The keys are the window's again when something is
-  clicked, which also drops what was kept, when nothing opens, and after two
-  seconds. A reply box has the keys of its own window, a compose window those
-  of all. Only Undo of a folder's renaming
+  (`HeldKeyDelivery`). What waits is one draft, known by its
+  `ComposeModel.id` once it is open: another text that has the keyboard
+  meanwhile, of another reply or compose window or the search field, gets none
+  of the keys, nor Paste. In a window that shows mail an `EditorMarker` around
+  the reply box says whose the text with the keyboard is, as the model can be
+  about another conversation before the views are. The keys are the window's
+  again when something is clicked or chosen, or Esc pressed, which also drops
+  what was kept, and when nothing opens or the draft is closed. No time limit
+  gives them back: the next key would act on the mail then. While a call to the
+  core hangs, a click or Esc is the way out; the editor still opens when the
+  call returns, without what was typed for it. For the same reason every reply
+  box gives a text the keyboard when it opens, and ends a selection in the list
+  that would hide it. A
+  reply box has the keys of its own window and of the one its command was given
+  in, a compose window those of all. A reply that Undo brings back in another
+  tab or window comes in front for them (`showRestoredBox`), without that
+  counting as a choice; when something else was chosen since, it waits where it
+  is, and what was typed is dropped. Only Undo of a folder's renaming
   or deletion, and of the making of one that is not on screen, holds nothing
   back: the server takes its time for it.
   What can be taken back for a limited time only (a send, also a scheduled or

@@ -64,6 +64,15 @@ public final class TabsModel {
         choose(nil)
     }
 
+    /// Show the tab of what a command given in another one ends with; nobody chose it.
+    ///
+    /// - Parameter tab: The mail tab; `nil` for the mailbox tab.
+    func bringForward(_ tab: MailTab?) {
+        if active !== tab {
+            choose(tab, isChoice: false)
+        }
+    }
+
     /// Show a tab, and count that when somebody chose it.
     ///
     /// - Parameters:

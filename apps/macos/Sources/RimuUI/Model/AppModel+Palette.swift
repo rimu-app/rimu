@@ -63,7 +63,7 @@ extension AppModel {
     /// - Returns: The entry's task.
     @discardableResult
     func startPaletteEntry(_ entry: PaletteEntry) -> Task<Void, Never> {
-        guard acceptsClick(inMessageWindow: nil) else {
+        guard acceptsClick(in: mainWindow) else {
             return Task {}
         }
         if entry.disabledReason == nil {
@@ -83,7 +83,7 @@ extension AppModel {
             case .listTemplates:
                 let text: ComposeModel? = templateTarget
                 palette.close()
-                return startAsking { await self.listTemplatesInPalette(for: text) }
+                return startAsking { window in await self.listTemplatesInPalette(for: text, in: window) }
             case .insertTemplate:
                 break
             }
@@ -133,7 +133,7 @@ extension AppModel {
         case .emptyTrash(let scope):
             await askToEmptyTrash(scope)
         case .listTemplates:
-            await listTemplatesInPalette(for: text)
+            await listTemplatesInPalette(for: text, in: target.place.window)
         case .insertTemplate:
             await insertion?.value
         }
@@ -153,10 +153,12 @@ extension AppModel {
     /// "Insert Template…": show the templates by name in the palette;
     /// choosing one inserts it. With no templates a notice says so. Nothing
     /// comes up when the user went on to another conversation or text, or
-    /// opened the palette again, while the templates were read.
+    /// opened the palette again, while the templates were read, or closed the window.
     ///
-    /// - Parameter text: The text a template is wanted for.
-    private func listTemplatesInPalette(for text: ComposeModel?) async {
+    /// - Parameters:
+    ///   - text: The text a template is wanted for.
+    ///   - window: The window it was chosen in.
+    private func listTemplatesInPalette(for text: ComposeModel?, in window: MailWindow) async {
         guard let text else {
             return
         }
@@ -164,7 +166,7 @@ extension AppModel {
         let shown: ReaderModel = activeReader
         let threadID: Int64? = shown.state.row?.threadId
         let list: [TemplateInfo] = await text.loadTemplates()
-        guard palette.openings == openings, activeReader === shown, shown.state.row?.threadId == threadID, templateTarget === text else {
+        guard isOpen(window), palette.openings == openings, activeReader === shown, shown.state.row?.threadId == threadID, templateTarget === text else {
             return
         }
         guard !list.isEmpty else {

@@ -57,6 +57,16 @@ public enum ErrorToast: Equatable, Sendable {
             return false
         }
     }
+
+    /// Whether what Retry repeats opens an editor: the keys after it are typed (`EditorsAhead`).
+    var retryOpensEditor: Bool {
+        switch self {
+        case .forwardNotStarted:
+            return true
+        case .ruleNotSaved, .draftNotSaved, .draftNotDiscarded, .mailRuleNotSaved, .folderFailed:
+            return false
+        }
+    }
 }
 
 extension AppModel {
@@ -94,7 +104,10 @@ extension AppModel {
         guard errorToast?.showsInSettings == true || acceptsClickInFront() else {
             return Task {}
         }
-        return Task { await retryErrorToast() }
+        guard errorToast?.retryOpensEditor == true else {
+            return Task { await retryErrorToast() }
+        }
+        return startOpeningEditor { Task { await retryErrorToast() } }
     }
 
     /// Retry the failed change (the toast's action). The toast goes; a new
