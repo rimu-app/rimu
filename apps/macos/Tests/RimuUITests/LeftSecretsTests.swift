@@ -139,12 +139,41 @@ final class LeftSecretsTests: XCTestCase {
     func testAnAccountKeepsItsSecret() async {
         let items: Items = Items()
         let preferences: MemoryPreferences = MemoryPreferences()
-        preferences.set(["One@example.com"], forKey: LeftSecrets.addressesKey)
-        items.fill("One@example.com")
+        preferences.set(["one@example.com"], forKey: LeftSecrets.addressesKey)
+        items.fill("one@example.com")
         let (service, model) = await launch(items, preferences)
         await model.leftSecrets.retry(service: service)
         XCTAssertEqual(items.deletions.value, [])
         XCTAssertEqual(model.leftSecrets.addresses, [])
+    }
+
+    /// What could not be deleted under one spelling stays noted when the
+    /// address is connected in another one. The account's own sign-in is
+    /// left alone; the old one goes at the next launch, or with the account.
+    func testAnotherSpellingIsAnotherItem() async throws {
+        let old: String = "\(SecretStore.keychainService)|one@example.com"
+        let new: String = "\(SecretStore.keychainService)|One@example.com"
+        for relaunches in [true, false] {
+            let items: Items = Items()
+            let preferences: MemoryPreferences = MemoryPreferences()
+            items.stored.update { $0 = [old: "s3cret"] }
+            items.refused.update { $0 = [SecretStore.keychainService] }
+            let (service, model) = await launch(items, preferences)
+            try await model.removeAccount(1)
+            items.refused.update { $0 = [] }
+            let connected: Int64? = try await connect("One@example.com", in: model)
+            let added: Int64 = try XCTUnwrap(connected)
+            XCTAssertEqual(items.stored.value, [old: "s3cret", new: "fresh"])
+            XCTAssertEqual(model.leftSecrets.addresses, ["one@example.com"])
+            if relaunches {
+                let later: LeftSecrets = LeftSecrets(preferences: preferences, secrets: items.secrets)
+                await later.retry(service: service)
+                XCTAssertEqual(items.stored.value, [new: "fresh"], "the account keeps its own")
+            }
+            try await model.removeAccount(added)
+            XCTAssertEqual(items.stored.value, [:], "relaunches: \(relaunches)")
+            XCTAssertNil(preferences.object(forKey: LeftSecrets.addressesKey))
+        }
     }
 
     /// The address is noted before the account goes, so an app that ends

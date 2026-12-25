@@ -769,7 +769,8 @@ The label column and the box grow with the text size.
   Keychain's reason; the address is remembered (`LeftSecrets`, noted before
   the account is removed, in case the app ends in between) and the
   deletion tried again, silently, at every launch until it works or the
-  address is added again. A sign-in with the same address waits until the
+  address is added again, spelled the same (each capitalization is an item
+  of its own in the Keychain). A sign-in with the same address waits until the
   removal is over, and a removal until such a sign-in is stored.
   When adding an account fails after its secret was stored, the Keychain
   gets back what it had for the address. An item that is there but cannot be
