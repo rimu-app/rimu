@@ -168,6 +168,17 @@ public enum WindowOverlay: CaseIterable, Sendable {
         }
     }
 
+    /// Whether it is a question, which only its own answer or its window's closing ends.
+    var isQuestion: Bool {
+        switch self {
+        case .folderDeleteDialog, .deletionDialog, .quitDialog:
+            return true
+        case .palette, .tabsMenu, .movePicker, .sortMenu, .rowMenu, .snoozePicker, .trackersPopover, .whyPopover,
+            .remoteContentPopover, .unsubscribePopover, .translationMenu, .inviteMenu:
+            return false
+        }
+    }
+
     /// Close the overlay without choosing anything in it.
     ///
     /// - Parameter model: The app model.
@@ -204,7 +215,7 @@ public enum WindowOverlay: CaseIterable, Sendable {
         case .folderDeleteDialog:
             model.cancelFolderDelete()
         case .deletionDialog:
-            model.cancelDeletion()
+            model.cancelDeletion(inMessageWindow: nil)
         case .quitDialog:
             model.quitQuestion.answer(.cancel)
         }

@@ -66,8 +66,8 @@ extension AppModel {
         if let request = folderDelete, vanished.contains(request.mailboxID) {
             folderDelete = nil
         }
-        if let request = deletion.request, request.plan.parts.contains(where: { vanished.contains($0.mailboxId) }) {
-            cancelDeletion()
+        for request in deletion.requests.values where request.plan.parts.contains(where: { vanished.contains($0.mailboxId) }) {
+            deletion.end(request)
         }
         if let picker = movePicker {
             if picker.rows.contains(where: { $0.mailboxId.map(vanished.contains) == true }) {

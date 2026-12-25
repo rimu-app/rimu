@@ -179,9 +179,14 @@ extension AppModel {
         let question: UUID = questions.begin(in: windowID)
         do {
             planned = try await Background.run { try plan(service) }
-            questions.end(question)
+            guard questions.end(question) else {
+                // Its window is closed.
+                return
+            }
         } catch {
-            questions.end(question)
+            guard questions.end(question) else {
+                return
+            }
             notice = DeletionText.failed(subject, reason: ErrorText.describe(error))
             return
         }
@@ -194,9 +199,7 @@ extension AppModel {
             return
         }
         rowMenu = nil
-        deletion.request = DeletionRequest(
-            subject: subject, plan: planned, rows: rows, place: place,
-            windowID: windowID)
+        deletion.ask(DeletionRequest(subject: subject, plan: planned, rows: rows, place: place, windowID: windowID))
     }
 
     /// What emptying a Trash deletes.
@@ -223,23 +226,28 @@ extension AppModel {
     /// - Parameter windowID: A message window; `nil` for the main window.
     /// - Returns: The request, or `nil` when that window has none.
     func deletionRequest(inMessageWindow windowID: UUID?) -> DeletionRequest? {
-        deletion.request.flatMap { $0.windowID == windowID ? $0 : nil }
+        deletion.requests[windowID]
     }
 
-    /// The confirmation's "Cancel", Esc, or a click on the dimmed window: nothing is deleted.
-    func cancelDeletion() {
-        deletion.request = nil
+    /// The confirmation's "Cancel", Esc, or a click on the dimmed window:
+    /// nothing is deleted. A question in another window stays.
+    ///
+    /// - Parameter windowID: The message window it is in; `nil` for the main window.
+    func cancelDeletion(inMessageWindow windowID: UUID?) {
+        deletionRequest(inMessageWindow: windowID).map { _ = deletion.end($0) }
     }
 
     /// A key while the confirmation is open: Esc cancels; Return is taken
     /// and does nothing, so it never deletes; the arrows go on.
     ///
-    /// - Parameter key: The key.
+    /// - Parameters:
+    ///   - key: The key.
+    ///   - windowID: The message window it is in; `nil` for the main window.
     /// - Returns: Whether the key was taken.
-    func handleDeletionKey(_ key: PaletteKey) -> Bool {
+    func handleDeletionKey(_ key: PaletteKey, inMessageWindow windowID: UUID?) -> Bool {
         switch key {
         case .close:
-            cancelDeletion()
+            cancelDeletion(inMessageWindow: windowID)
             return true
         case .run:
             return true
@@ -253,14 +261,13 @@ extension AppModel {
     /// Undo while the server has not heard of it, and counts, list and open
     /// conversations are read again.
     ///
-    /// - Parameter request: The question that was answered; ignored when it is no longer the open one.
+    /// - Parameter request: The question that was answered; ignored when its window does not show it any more.
     /// - Returns: The task.
     @discardableResult
     func startConfirmedDeletion(_ request: DeletionRequest) -> Task<Void, Never> {
-        guard deletion.request?.id == request.id else {
+        guard deletion.end(request) else {
             return Task {}
         }
-        deletion.request = nil
         let ids: Set<UInt64> = Set(request.rows.map(\.id))
         let isUnderCursor: Bool = isInList(request.place) && movesCursor(removing: ids)
         return startChanging(isUnderCursor ? .rows(ids) : .flags) { await self.deleteForGood(request) }

@@ -124,16 +124,18 @@ public struct MainWindow: View {
             }
         }
         .overlay {
-            if let request = model.folderDelete {
-                FolderDeleteDialog(model: model, request: request)
-            }
-            if let request = model.deletionRequest(inMessageWindow: nil) {
-                DeletionDialog(model: model, request: request)
-            }
-            if let question = model.quitQuestion.question {
+            switch model.question(inMessageWindow: nil) {
+            case .quit(let question):
                 QuitQuestionDialog(model: model.quitQuestion, question: question)
+            case .folderDelete(let request):
+                FolderDeleteDialog(model: model, request: request)
+            case .deletion(let request):
+                DeletionDialog(model: model, request: request)
+            case nil:
+                EmptyView()
             }
         }
+        .onDisappear { model.leaveQuestions(ofMessageWindow: nil) }
         .modifier(KeyCommands(
             perform: { command in model.start(command) },
             leaveSearch: { model.startOnSearchResults() },

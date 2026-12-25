@@ -478,7 +478,7 @@ final class CommandOrderWaitTests: XCTestCase {
             for task in tasks {
                 await task.value
             }
-            XCTAssertEqual(model.deletion.request?.rows.map(\.id), [31], "yields: \(yields)")
+            XCTAssertEqual(model.deletionRequest(inMessageWindow: nil)?.rows.map(\.id), [31], "yields: \(yields)")
             XCTAssertEqual(service.ids(in: 12), [31, 32])
             XCTAssertNil(model.commandOrder.running)
 

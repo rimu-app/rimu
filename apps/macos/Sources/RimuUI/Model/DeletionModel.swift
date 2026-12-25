@@ -70,11 +70,34 @@ struct TrashContentsKey: Equatable, Sendable {
 @MainActor
 @Observable
 final class DeletionModel {
-    /// The open confirmation, if any.
-    var request: DeletionRequest?
+    /// The open confirmations: each window has its own, with its own answer.
+    private(set) var requests: [UUID?: DeletionRequest] = [:]
     /// What the shown Trash holds, once counted.
     var contents: TrashContents?
 
     /// Create it with nothing asked.
     init() {}
+
+    /// Ask in the window the request names. A question that window has
+    /// already stays, and this one does not come.
+    ///
+    /// - Parameter request: The question.
+    func ask(_ request: DeletionRequest) {
+        if requests[request.windowID] == nil {
+            requests[request.windowID] = request
+        }
+    }
+
+    /// Take a question off its window's screen, unless that shows another one by now.
+    ///
+    /// - Parameter request: The question.
+    /// - Returns: Whether it was there: only then its answer counts.
+    @discardableResult
+    func end(_ request: DeletionRequest) -> Bool {
+        guard requests[request.windowID]?.id == request.id else {
+            return false
+        }
+        requests.removeValue(forKey: request.windowID)
+        return true
+    }
 }

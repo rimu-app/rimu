@@ -276,10 +276,11 @@ extension AppModel {
         rowMenu = nil
         let service: MailService = self.service
         let summary: FolderDeleteSummary
+        let isWanted: Bool
         let question: UUID = questions.begin(in: nil)
         do {
             summary = try await Background.run { try service.mailboxDeleteSummary(mailboxId: mailboxID) }
-            questions.end(question)
+            isWanted = questions.end(question)
         } catch {
             questions.end(question)
             showFailure(FolderDeleteText.failed(.delete, reason: ErrorText.describe(error)))
@@ -288,7 +289,7 @@ extension AppModel {
         let request: FolderDeleteRequest = deleteRequest(for: mailbox, in: section, summary: summary)
         if summary.deletesWithoutAsking {
             await performFolderDelete(request)
-        } else {
+        } else if isWanted, folderDelete == nil {
             folderDelete = request
         }
     }

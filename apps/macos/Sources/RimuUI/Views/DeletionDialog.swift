@@ -13,9 +13,9 @@ struct DeletionDialog: View {
     var body: some View {
         ConfirmationDialog(
             title: request.title, message: request.body, confirmTitle: request.confirmTitle,
-            cancel: { model.cancelDeletion() },
+            cancel: { model.cancelDeletion(inMessageWindow: request.windowID) },
             confirm: { model.startConfirmedDeletion(request) },
-            handleKey: { model.handleDeletionKey($0) }
+            handleKey: { model.handleDeletionKey($0, inMessageWindow: request.windowID) }
         )
         .id(request.id)
     }

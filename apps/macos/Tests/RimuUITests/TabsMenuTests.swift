@@ -121,9 +121,10 @@ final class TabsMenuTests: XCTestCase {
                     accountID: 1, mailboxID: 1, path: "Receipts", name: "Receipts", isLabel: false,
                     summary: FolderDeleteSummary(conversations: 3, subfolders: [], rules: 0), restore: restore)
             case .deletionDialog:
-                model.deletion.request = DeletionRequest(
-                    subject: .trash, plan: DeletionPlanInfo(messages: 1, bytes: 1, skipped: 0, parts: []), rows: [],
-                    place: CommandPlace(tab: nil, source: .none), windowID: nil)
+                model.deletion.ask(
+                    DeletionRequest(
+                        subject: .trash, plan: DeletionPlanInfo(messages: 1, bytes: 1, skipped: 0, parts: []), rows: [],
+                        place: CommandPlace(tab: nil, source: .none), windowID: nil))
             case .quitDialog:
                 Task { await model.quitQuestion.ask(QuitQuestion(subject: "Plan", reason: "Not enough disk space.")) }
                 try? await QuickReplyFixtures.waitUntil { model.quitQuestion.question != nil }

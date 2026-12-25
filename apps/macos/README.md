@@ -2043,7 +2043,11 @@ and "Empty Trash confirmation"; `AppModel+Deletion`, `DeletionModel`,
 
 The dialog (`ConfirmationDialog`, shared with the folder delete
 confirmation) shows in the window the command was given in, also a message
-window. Cancel, Esc or a click on the dim cancels; Return does nothing. What
+window. Each window has its own question with its own answer
+(`WindowQuestion`): one never replaces or closes another, a window that closes
+takes its question along, and a quit's question stands in front of the main
+window's, which is there again after its answer. Cancel, Esc or a click on the
+dim cancels; Return does nothing. What
 is deleted is the plan the dialog counted, so mail that arrives in Trash
 meanwhile stays. The rows go at once, the next conversation opens, and the
 toast ("Deleted", "Deleted 46 messages") offers Undo for its five seconds:

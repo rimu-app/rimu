@@ -25,7 +25,7 @@ extension AppModel {
             return
         }
         guard tabs.active == nil, !palette.isOpen, !tabs.isMenuOpen, movePicker == nil, sortMenu == nil,
-            deletion.request == nil, let (target, entries) = rowMenuContent(for: subject)
+            deletionRequest(inMessageWindow: nil) == nil, let (target, entries) = rowMenuContent(for: subject)
         else {
             rowMenu = nil
             return

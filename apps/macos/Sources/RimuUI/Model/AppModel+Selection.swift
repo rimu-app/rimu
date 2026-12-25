@@ -536,8 +536,8 @@ extension AppModel {
         let threadIDs: [Int64] = rows.map(\.threadId)
         let place: CommandPlace = given ?? commandPlace(for: rows)
         let checked: Set<Int64>
+        let isWanted: Bool
         let question: UUID = questions.begin(in: nil)
-        defer { questions.end(question) }
         do {
             checked = try await Background.run { () throws -> Set<Int64> in
                 var common: Set<Int64>?
@@ -547,12 +547,14 @@ extension AppModel {
                 }
                 return common ?? []
             }
+            isWanted = questions.end(question)
         } catch {
+            questions.end(question)
             notice = "\(MailCommand.label.title) failed: \(ErrorText.describe(error))"
             return
         }
-        guard !isCovered else {
-            // Something else was opened meanwhile.
+        guard isWanted, !isCovered else {
+            // Something else was opened meanwhile, or the window closed.
             return
         }
         movePicker = MovePickerModel(

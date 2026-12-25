@@ -96,7 +96,7 @@ extension AppModel {
     ///   - point: The click, in the window's coordinates (top-left origin).
     func openSidebarMenu(_ target: RowMenuTarget, entries: [RowMenuEntry], at point: CGPoint) {
         guard !palette.isOpen, !tabs.isMenuOpen, movePicker == nil, sortMenu == nil, folderDelete == nil,
-            deletion.request == nil, !entries.isEmpty
+            deletionRequest(inMessageWindow: nil) == nil, !entries.isEmpty
         else {
             rowMenu = nil
             return

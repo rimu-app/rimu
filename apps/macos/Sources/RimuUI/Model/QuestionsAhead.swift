@@ -30,8 +30,17 @@ final class QuestionsAhead {
     /// counted for, or there is nothing to ask.
     ///
     /// - Parameter id: What `begin` returned.
-    func end(_ id: UUID) {
-        windows[id] = nil
+    /// - Returns: `false` when its window closed meanwhile, or it was ended before: nothing is to be asked.
+    @discardableResult
+    func end(_ id: UUID) -> Bool {
+        windows.removeValue(forKey: id) != nil
+    }
+
+    /// A window closed: what was to be asked in it does not come.
+    ///
+    /// - Parameter window: The message window; `nil` for the main window.
+    func drop(in window: UUID?) {
+        windows = windows.filter { $0.value != window }
     }
 
     /// Whether one is on its way.
@@ -64,7 +73,7 @@ extension AppModel {
     ///   - work: What to do.
     func ask(_ question: UUID?, _ work: @MainActor () async -> Void) async {
         await QuestionsAhead.$asked.withValue(question) { await work() }
-        question.map(questions.end)
+        question.map { _ = questions.end($0) }
     }
 
     /// Whether the next key belongs to something that is about to be in
