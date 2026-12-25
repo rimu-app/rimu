@@ -2,8 +2,8 @@ import Foundation
 import RimuCore
 
 /// Snapshot hook for backups: `RIMU_SNAPSHOT_BACKUP=<state>` shows a state in
-/// memory; no file is written or read. Use the first three with
-/// `RIMU_SNAPSHOT_SETTINGS=general`.
+/// memory; no file is written or read. Use all but `banner` and `recovered`
+/// with `RIMU_SNAPSHOT_SETTINGS=general`.
 enum BackupSnapshotSample {
     /// The states a run can show.
     enum State: String, CaseIterable {
@@ -11,10 +11,18 @@ enum BackupSnapshotSample {
         case row
         /// The row and the import dialog.
         case dialog = "import"
+        /// The row and the import dialog of a file with something missing.
+        case dialogMissing = "import-missing"
+        /// The row after an export that left files out.
+        case exported
+        /// The row after an import that lost a message.
+        case lost
         /// The row and a failed import.
         case failed
         /// Three held messages: the banner over the list.
         case banner
+        /// The banner over the list after a recovery that lost a message.
+        case recovered
     }
 
     /// Today at 09:12.
@@ -40,6 +48,21 @@ enum BackupSnapshotSample {
         case .dialog:
             model.backup.importRequest = BackupImportRequest(
                 url: URL(fileURLWithPath: "/Rimu backup.rimubackup"), contents: contents)
+        case .dialogMissing:
+            var incomplete: BackupContents = contents
+            incomplete.counts.savedSearches = 0
+            incomplete.counts.outbox = 1
+            incomplete.without = BackupLosses(draftAttachments: 2)
+            model.backup.importRequest = BackupImportRequest(
+                url: URL(fileURLWithPath: "/Rimu backup.rimubackup"), contents: incomplete)
+        case .exported:
+            var incomplete: BackupContents = contents
+            incomplete.omittedFiles = ["site-plan.mov", "tour.mov"].map { OmittedFile(name: $0, reason: .tooLarge) }
+            model.backup.omission = BackupText.exportBanner(for: incomplete)
+        case .lost:
+            model.backup.omission = BackupText.lossBanner(for: BackupLosses(outgoingMessages: 1))
+        case .recovered:
+            model.backup.recoveryLoss = BackupText.lossBanner(for: BackupLosses(outgoingMessages: 1))
         case .failed:
             model.backup.failure = BannerContent(
                 kind: .danger, title: "Couldn't read Rimu backup.rimubackup",

@@ -14,8 +14,9 @@ enum BackupText {
     }
 
     /// The import dialog's text: "From 12 Dec 2026. 12 rules, 8 templates,
-    /// 3 signatures, 5 saved searches, 2 drafts.", without the kinds the
-    /// file has none of.
+    /// 3 signatures, 5 saved searches, 2 drafts, 1 unsent message.", without
+    /// the kinds the file has none of; then, a line apart, what is missing
+    /// from it: "Missing: 2 attachments." (Figma 680:98390).
     ///
     /// - Parameters:
     ///   - contents: What the file holds.
@@ -34,11 +35,83 @@ enum BackupText {
             (counts.signatures, "signature", "signatures"),
             (counts.savedSearches, "saved search", "saved searches"),
             (counts.drafts, "draft", "drafts"),
+            (counts.outbox, "unsent message", "unsent messages"),
         ]
         let parts: [String] = kinds.filter { $0.count > 0 }.map { kind in
-            "\(ActivityFormat.count(UInt64(kind.count), locale: locale)) \(kind.count == 1 ? kind.one : kind.many)"
+            counted(kind.count, kind.one, kind.many, locale: locale)
         }
-        return parts.isEmpty ? "From \(date)." : "From \(date). \(parts.joined(separator: ", "))."
+        let holds: String = parts.isEmpty ? "From \(date)." : "From \(date). \(parts.joined(separator: ", "))."
+        let missing: [String] = lost(contents.without, locale: locale)
+        return missing.isEmpty ? holds : "\(holds)\n\nMissing: \(missing.joined(separator: ", "))."
+    }
+
+    /// A number and what it counts.
+    ///
+    /// - Parameters:
+    ///   - count: The number.
+    ///   - one: The word for one.
+    ///   - many: The word for any other number.
+    ///   - locale: The locale to format the number in.
+    /// - Returns: "2 drafts".
+    private static func counted(_ count: UInt32, _ one: String, _ many: String, locale: Locale) -> String {
+        "\(ActivityFormat.count(UInt64(count), locale: locale)) \(count == 1 ? one : many)"
+    }
+
+    /// What is lost with the files that are missing: whole unsent messages,
+    /// and attachments, those of drafts and of templates together.
+    ///
+    /// - Parameters:
+    ///   - losses: The numbers.
+    ///   - locale: The locale to format them in.
+    /// - Returns: "1 unsent message", "2 attachments"; without what nothing is lost of.
+    private static func lost(_ losses: BackupLosses, locale: Locale) -> [String] {
+        let kinds: [(count: UInt32, one: String, many: String)] = [
+            (losses.outgoingMessages, "unsent message", "unsent messages"),
+            (losses.draftAttachments + losses.templateFiles, "attachment", "attachments"),
+        ]
+        return kinds.filter { $0.count > 0 }.map { counted($0.count, $0.one, $0.many, locale: locale) }
+    }
+
+    /// The banner after an export that left files out: "Backup saved without
+    /// 2 files" / "Larger than 100 MB: site-plan.mov, tour.mov" (Figma
+    /// 680:98402). Files left out for another reason are only named; an
+    /// unsent message is named by its subject.
+    ///
+    /// - Parameters:
+    ///   - contents: What the file holds, and the files it does not hold.
+    ///   - locale: The locale to format the number in.
+    /// - Returns: The banner; `nil` for a complete backup.
+    static func exportBanner(for contents: BackupContents, locale: Locale = .current) -> BannerContent? {
+        let files: [OmittedFile] = contents.omittedFiles
+        guard !files.isEmpty else {
+            return nil
+        }
+        let names: String = files.map { $0.name.isEmpty ? "(no subject)" : $0.name }.joined(separator: ", ")
+        let areTooLarge: Bool = files.allSatisfy { $0.reason == .tooLarge }
+        return BannerContent(
+            kind: .info, title: "Backup saved without \(counted(UInt32(files.count), "file", "files", locale: locale))",
+            detail: areTooLarge ? "Larger than 100 MB: \(names)" : names, action: "")
+    }
+
+    /// The banner after an import or a recovery that could not put every
+    /// unsent message back: "1 unsent message could not be restored" / "Its file
+    /// is missing from the backup." (Figma 680:98412).
+    ///
+    /// - Parameters:
+    ///   - losses: What was not put back.
+    ///   - hasBackup: Whether there was a backup to look in; without one the
+    ///     detail does not speak of it.
+    ///   - locale: The locale to format the numbers in.
+    /// - Returns: The banner; `nil` when no unsent message is lost.
+    static func lossBanner(for losses: BackupLosses, hasBackup: Bool = true, locale: Locale = .current) -> BannerContent? {
+        let count: UInt32 = losses.outgoingMessages
+        guard count > 0 else {
+            return nil
+        }
+        let title: String = "\(counted(count, "unsent message", "unsent messages", locale: locale)) could not be restored"
+        let missing: String = count == 1 ? "Its file is missing" : "Their files are missing"
+        return BannerContent(
+            kind: .info, title: title, detail: hasBackup ? "\(missing) from the backup." : "\(missing).", action: "")
     }
 
     /// The name an export starts with: "Rimu backup 2026-12-25.rimubackup".

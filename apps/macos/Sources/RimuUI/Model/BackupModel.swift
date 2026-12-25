@@ -46,6 +46,11 @@ public final class BackupModel {
     /// The last failure, shown at the top of the General pane until the next
     /// attempt or until the pane is left.
     public internal(set) var failure: BannerContent?
+    /// What the last export or import left out, shown there for as long.
+    public internal(set) var omission: BannerContent?
+    /// What a recovery could not put back, shown over the list until the
+    /// user goes to another mailbox.
+    public internal(set) var recoveryLoss: BannerContent?
     /// The open import dialog, if any.
     public internal(set) var importRequest: BackupImportRequest?
     /// How many messages an import or a recovery put into the Outbox, until

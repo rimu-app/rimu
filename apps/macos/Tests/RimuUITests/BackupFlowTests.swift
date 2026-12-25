@@ -86,8 +86,38 @@ final class BackupFlowTests: XCTestCase {
         await model.confirmBackupImport()
         XCTAssertEqual(model.backup.failure?.title, "Couldn't import the backup")
         XCTAssertFalse(model.backup.isBusy)
-        model.clearBackupFailure()
+        model.clearBackupBanners()
         XCTAssertNil(model.backup.failure)
+    }
+
+    /// An export that left files out says so in the pane until it is left; a complete one says nothing.
+    func testAnExportWithoutSomeFiles() async {
+        let (service, model) = await makeApp()
+        service.backupStore.setContents(FakeBackupStore.contents(omittedFiles: [OmittedFile(name: "tour.mov", reason: .tooLarge)]))
+        await model.exportBackup(panels: panels("/mine.rimubackup"))
+        XCTAssertEqual(model.backup.omission?.title, "Backup saved without 1 file")
+        XCTAssertEqual(model.backup.omission?.detail, "Larger than 100 MB: tour.mov")
+        XCTAssertNil(model.backup.failure)
+        model.clearBackupBanners()
+        XCTAssertNil(model.backup.omission)
+        service.backupStore.setContents(FakeBackupStore.contents())
+        await model.exportBackup(panels: panels("/mine.rimubackup"))
+        XCTAssertNil(model.backup.omission)
+    }
+
+    /// An import that could not put everything back says so, until the next attempt.
+    func testAnImportThatLostAMessage() async {
+        let (service, model) = await makeApp()
+        service.backupStore.onImport(FakeBackupStore.result(lost: BackupLosses(outgoingMessages: 1)))
+        await importFile(model)
+        XCTAssertEqual(
+            model.backup.omission,
+            BannerContent(
+                kind: .info, title: "1 unsent message could not be restored", detail: "Its file is missing from the backup.",
+                action: ""))
+        service.backupStore.onImport(FakeBackupStore.result())
+        await importFile(model)
+        XCTAssertNil(model.backup.omission)
     }
 
     /// Nothing is imported before the dialog is confirmed.

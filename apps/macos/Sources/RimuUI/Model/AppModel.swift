@@ -542,6 +542,9 @@ public final class AppModel {
         if selection == .outbox {
             backup.heldMessages = 0
         }
+        if revealsMailboxTab {
+            backup.recoveryLoss = nil
+        }
         sidebar.select(selection)
         reader.clear(isChoice: revealsMailboxTab)
         await endTabHighlights()
