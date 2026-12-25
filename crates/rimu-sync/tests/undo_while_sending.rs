@@ -152,6 +152,37 @@ async fn a_move_undone_while_the_server_answers_is_moved_back() {
     }
 }
 
+/// A conversation, archived as one: undone while the server answers the
+/// first of its moves, that message goes back and the other is not moved.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_archived_conversation_undone_while_it_is_sent_comes_back_whole() {
+    for no_copyuid in [false, true] {
+        let case = format!("conversation, no COPYUID: {no_copyuid}");
+        let mut answer = message(3, "");
+        answer.raw = [b"In-Reply-To: <1@x>\r\nReferences: <1@x>\r\n".to_vec(), answer.raw].concat();
+        let f = Fixture::new(vec![
+            ("INBOX", mailbox("", [(1, message(1, "")), (3, answer)])),
+            ("Archive", mailbox("\\Archive", [])),
+        ])
+        .await;
+        f.on_server("INBOX", |m| m.no_copyuid = no_copyuid);
+        let inbox = f.id("INBOX");
+        let thread = f.core.store().list_mailbox(inbox, 0, 10).unwrap()[0].thread;
+        let moved = f.core.move_thread_to(inbox, thread, f.id("Archive"), Duration::ZERO).unwrap();
+        assert_eq!((moved.len(), here(&f, "INBOX").len()), (2, 0), "{case}");
+        let (flushed, undone) = flush_and_meanwhile(&f, "INBOX", Held::Change, |core| {
+            moved.iter().rev().map(|action| core.undo(*action).unwrap()).collect::<Vec<_>>()
+        })
+        .await;
+        assert_eq!((undone, flushed.applied), (vec![true, true], 1), "{case}");
+        assert_eq!(here(&f, "INBOX"), ["Note 1", "Note 3"], "{case}: back at once");
+        f.sync().await;
+        assert_eq!((on_server(&f, "INBOX"), on_server(&f, "Archive").len()), (here(&f, "INBOX"), 0), "{case}");
+        assert_eq!((here(&f, "INBOX").len(), here(&f, "Archive").len()), (2, 0), "{case}");
+        assert_nothing_queued(&f, &case);
+    }
+}
+
 /// The connection breaks after the server carried out the move. The undo
 /// then finds a claimed action whose fate is unknown; the message is back
 /// after the next sync, although the server refuses the move sent again.
