@@ -74,9 +74,37 @@ extension AppModel {
         await selectionChanged()
     }
 
-    /// Esc, a plain click, `j` / `k`: clear the selection (the cursor stays).
+    /// A plain click, `j` / `k`: clear the selection; the cursor stays, and
+    /// the row chosen next opens.
     public func clearSelection() {
         list.multi.clear()
+    }
+
+    /// Esc: clear the selection, with the cursor on the conversation the
+    /// reading pane shows again. ⇧j / ⇧k moved it away without opening
+    /// anything, and the next command has to act on what is seen. When that
+    /// row left the list the cursor's row opens.
+    func leaveSelection() async {
+        clearSelection()
+        let shown: MessageRow? = reader.state.row
+        guard list.selectedID != shown?.id else {
+            return
+        }
+        if let shown, let row = listRow(showing: shown) {
+            list.select(row.id)
+        } else {
+            await show(list.selectedID, markRead: true)
+        }
+    }
+
+    /// The list row of what the reading pane shows.
+    ///
+    /// - Parameter shown: The reader's row.
+    /// - Returns: The same row, or its conversation's when that stands for
+    ///   another message by now; `nil` when neither is listed.
+    private func listRow(showing shown: MessageRow) -> MessageRow? {
+        list.rows.first { $0.id == shown.id }
+            ?? (list.showsConversations ? list.rows.first { $0.threadId == shown.threadId } : nil)
     }
 
     /// After the selection changed: with two or more the reading pane shows

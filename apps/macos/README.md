@@ -2257,8 +2257,10 @@ Cmd-click toggles a conversation (a child row's Cmd-click selects its
 conversation), Shift-click selects the range from the cursor, `x` toggles the
 cursor row, `Shift+J`/`Shift+K` and Shift+Down/Up extend or shrink from the
 anchor, and `Cmd+A` selects every conversation (loading the rest of the list
-first). Esc clears and keeps the cursor; a plain click, `j`/`k`, changing
-mailbox, searching or reloading also clear it. A selected row has the
+first). Esc clears and puts the cursor back on the conversation the reading
+pane shows (`Shift+J` and the like move the cursor without opening anything),
+or opens the cursor's row when that conversation left the list; a plain
+click, `j`/`k`, changing mailbox, searching or reloading also clear it. A selected row has the
 bg/selected fill and a 32 pt accent circle with a check in place of its
 avatar (rows without avatars show neither); the cursor keeps its outline
 (see Accessibility) and its fill only while selected. With two or more selected the reading pane shows

@@ -721,8 +721,8 @@ public final class AppModel {
             return
         }
         if command == .clearSearch, !list.multi.isEmpty {
-            // Esc clears the selection first; the cursor row stays.
-            clearSelection()
+            // Esc clears the selection first.
+            await leaveSelection()
             return
         }
         if let selection = target.selection, await performBulk(command, on: selection, in: target.place) {
