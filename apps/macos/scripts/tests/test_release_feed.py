@@ -33,7 +33,8 @@ class ParseTests(unittest.TestCase):
             )
         )
         self.assertEqual(
-            entries, [release_feed.Entry(171, "1.0", "u", "5", "s"), release_feed.Entry(160, "0.9", "v", "6", "")]
+            [entry._replace(content="") for entry in entries],
+            [release_feed.Entry(171, "1.0", "u", "5", "s"), release_feed.Entry(160, "0.9", "v", "6", "")],
         )
 
     def test_refuses_what_it_cannot_compare(self) -> None:
@@ -46,6 +47,46 @@ class ParseTests(unittest.TestCase):
         """The first release has no feed yet."""
         entries = release_feed.read_feed(pathlib.Path("/nowhere/appcast.xml"))
         release_feed.check_build(entries, 1)
+
+
+class HistoryTests(unittest.TestCase):
+    """The older entries of a new feed."""
+
+    OLD = (
+        "<title>1</title><sparkle:version>1</sparkle:version>"
+        "<sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>"
+        "<description><![CDATA[<p>First</p>]]></description>"
+        '<enclosure url="u" length="5" sparkle:edSignature="s"/>'
+    )
+    NEW = "<sparkle:version>2</sparkle:version>" '<enclosure url="v" length="0" sparkle:edSignature="t"/>'
+
+    def verify(self, old: str) -> None:
+        """Verify a feed of the new item and an older one against the feed so far. Input: the older item."""
+        with tempfile.NamedTemporaryFile() as archive, mock.patch.object(
+            release_feed, "signature_is_valid", return_value=True
+        ):
+            release_feed.verify_release(
+                release_feed.parse_feed(feed(self.NEW, old)),
+                release_feed.parse_feed(feed(self.OLD)),
+                release_feed.Entry(2, "", "v", "0", ""),
+                pathlib.Path(archive.name),
+                "key",
+            )
+
+    def test_any_change_of_an_older_entry_stops_the_release(self) -> None:
+        """Who is offered an old build and what is said about it stay as they were."""
+        for old, new in (("14.0", "15.0"), ("First", "Second"), ("<title>1</title>", "")):
+            with self.subTest(change=new), self.assertRaises(release_feed.FeedError):
+                self.verify(self.OLD.replace(old, new))
+
+    def test_other_formatting_of_an_older_entry_does_not(self) -> None:
+        """Line breaks, the order of attributes, and escapes for CDATA mean the same."""
+        self.verify(self.OLD)
+        self.verify(
+            self.OLD.replace("><", ">\n  <")
+            .replace("<![CDATA[<p>First</p>]]>", "&lt;p&gt;First&lt;/p&gt;")
+            .replace('url="u" length="5"', 'length="5"  url="u"')
+        )
 
 
 class PublishTests(unittest.TestCase):

@@ -41,6 +41,19 @@ class Entry(NamedTuple):
     url: str
     length: str
     signature: str
+    # The whole item in canonical XML, so that nothing of it changes unnoticed.
+    content: str = ""
+
+
+def canonical(item: ElementTree.Element) -> str:
+    """An item of a feed in a form that only its meaning decides.
+
+    Input: the item. Returns it as canonical XML: the order of attributes,
+    the prefixes of namespaces, CDATA or escapes and the space around
+    elements make no difference, any other change does.
+    """
+    text = ElementTree.tostring(item, encoding="unicode")
+    return ElementTree.canonicalize(text, strip_text=True, rewrite_prefixes=True)
 
 
 def parse_feed(text: bytes) -> list[Entry]:
@@ -77,6 +90,7 @@ def parse_feed(text: bytes) -> list[Entry]:
                 url=enclosure.get("url", ""),
                 length=enclosure.get("length", ""),
                 signature=enclosure.get(SPARKLE + "edSignature", ""),
+                content=canonical(item),
             )
         )
     return found
@@ -128,7 +142,7 @@ def verify_release(
     """Compare the new build's entry in the new feed with its archive.
 
     Inputs: the new feed's entries, those of the feed before, the entry the
-    release should have (its signature is not read), the archive and the
+    release should have (its signature and content are not read), the archive and the
     public key in the app. Returns nothing; raises FeedError when the entry
     is missing, doubled or differs, when the archive's signature is not good,
     or when an older entry was changed or dropped.
