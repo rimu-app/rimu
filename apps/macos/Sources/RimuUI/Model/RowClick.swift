@@ -42,6 +42,58 @@ public enum RowClick {
 }
 
 extension AppModel {
+    /// Carry out a click on a conversation row, moving the cursor and the
+    /// selection at once, so that a key right after it acts on the row clicked.
+    ///
+    /// - Parameters:
+    ///   - id: The list row.
+    ///   - action: What the click does.
+    /// - Returns: The click's task, with what waits.
+    @discardableResult
+    public func startClick(_ id: UInt64, _ action: RowClick.Action) -> Task<Void, Never> {
+        let move: CursorMove
+        switch action {
+        case .activate:
+            clearSelection()
+            if let row = list.rows.first(where: { $0.id == id }), isDraft(row) {
+                list.select(id)
+                return Task { await rowClicked(id, action) }
+            }
+            move = beginShow(id, markRead: true)
+        case .toggleSelection:
+            move = beginToggling(id)
+        case .selectRange:
+            move = beginSelectingRange(to: id)
+        case .openInTab, .openInWindow:
+            return Task { await rowClicked(id, action) }
+        }
+        return Task { await finish(move) }
+    }
+
+    /// Carry out a click on a child row, as `startClick` does for a conversation's.
+    ///
+    /// - Parameters:
+    ///   - row: The conversation's list row.
+    ///   - message: The child's message.
+    ///   - action: What the click does.
+    /// - Returns: The click's task, with what waits.
+    @discardableResult
+    public func startChildClick(row: UInt64, message: UInt64, _ action: RowClick.Action) -> Task<Void, Never> {
+        switch action {
+        case .activate, .selectRange:
+            clearSelection()
+            if let child = list.children(of: row).first(where: { $0.id == message }), isDraft(child) {
+                list.selectChild(row: row, message: message)
+                return Task { await childClicked(row: row, message: message, action) }
+            }
+            let move: CursorMove = beginShow(row, markRead: true, child: message)
+            return Task { await finish(move) }
+        case .toggleSelection, .openInTab, .openInWindow:
+            // These are about the conversation.
+            return startClick(row, action)
+        }
+    }
+
     /// Carry out a click on a conversation row (or a search hit).
     ///
     /// - Parameters:

@@ -34,34 +34,51 @@ extension AppModel {
     ///
     /// - Parameter rowID: The conversation's list row.
     public func toggleSelection(_ rowID: UInt64) async {
+        await finish(beginToggling(rowID))
+    }
+
+    /// The part of `toggleSelection` that waits for nothing.
+    ///
+    /// - Parameter rowID: The conversation's list row.
+    /// - Returns: What is left to do.
+    func beginToggling(_ rowID: UInt64) -> CursorMove {
         guard selectionAllowed else {
-            return
+            return .nothing
         }
         list.multi.toggle(rowID, cursor: list.selectedID)
-        await selectionChanged()
+        return selectionChanged()
     }
 
     /// ⇧-click: select the conversations from the cursor to a row.
     ///
     /// - Parameter rowID: The clicked conversation.
     public func selectRange(to rowID: UInt64) async {
+        await finish(beginSelectingRange(to: rowID))
+    }
+
+    /// The part of `selectRange` that waits for nothing.
+    ///
+    /// - Parameter rowID: The clicked conversation.
+    /// - Returns: What is left to do.
+    func beginSelectingRange(to rowID: UInt64) -> CursorMove {
         guard selectionAllowed else {
-            return
+            return .nothing
         }
         list.multi.selectRange(from: list.selectedID, to: rowID, rows: rowIDs)
-        await selectionChanged()
+        return selectionChanged()
     }
 
     /// ⇧j / ⇧k / ⇧↓ / ⇧↑: move the cursor and extend (or shrink) the selection.
     ///
     /// - Parameter delta: +1 down, -1 up.
-    public func extendSelection(by delta: Int) async {
+    /// - Returns: What is left to do.
+    func beginExtending(by delta: Int) -> CursorMove {
         guard selectionAllowed else {
-            return
+            return .nothing
         }
         let cursor: UInt64? = list.multi.extend(cursor: list.selectedID, by: delta, rows: rowIDs)
         list.select(cursor)
-        await selectionChanged()
+        return selectionChanged()
     }
 
     /// ⌘A: select every row of the list, loading the rest of it first. Nothing
@@ -71,7 +88,7 @@ extension AppModel {
             return
         }
         if await list.selectAll() {
-            await selectionChanged()
+            await finish(selectionChanged())
         }
     }
 
@@ -86,27 +103,25 @@ extension AppModel {
     /// anything, and the next command has to act on what is seen. When that
     /// row left the list the cursor's row opens.
     func leaveSelection() async {
-        if endSelection() {
-            await show(list.selectedID, markRead: true)
-        }
+        await finish(endSelection())
     }
 
     /// The part of `leaveSelection` that waits for nothing: the selection is
     /// cleared and the cursor is where the next command finds it.
     ///
-    /// - Returns: Whether the cursor's row is still to be opened, since what
-    ///   the reading pane shows left the list.
-    func endSelection() -> Bool {
+    /// - Returns: What is left to do: load the cursor's row when what the
+    ///   reading pane showed left the list.
+    func endSelection() -> CursorMove {
         clearSelection()
         let shown: MessageRow? = reader.state.row
         guard list.selectedID != shown?.id else {
-            return false
+            return .nothing
         }
         guard let shown, let row = listRow(showing: shown) else {
-            return true
+            return beginShow(list.selectedID, markRead: true)
         }
         list.select(row.id)
-        return false
+        return .nothing
     }
 
     /// Whether Esc given now clears the selection: there is one, and nothing
@@ -128,13 +143,13 @@ extension AppModel {
 
     /// After the selection changed: with two or more the reading pane shows
     /// the bulk view; with fewer it shows the cursor row's conversation.
-    private func selectionChanged() async {
-        if list.multi.count >= 2 {
-            return
+    ///
+    /// - Returns: What is left to do.
+    private func selectionChanged() -> CursorMove {
+        guard list.multi.count < 2, let cursor = list.selectedID, reader.state.row?.id != cursor else {
+            return .nothing
         }
-        if let cursor = list.selectedID, reader.state.row?.id != cursor {
-            await show(cursor, markRead: true)
-        }
+        return beginShow(cursor, markRead: true)
     }
 
     /// Whether the reading pane shows the bulk view (two or more selected).

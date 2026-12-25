@@ -144,7 +144,7 @@ struct MessageListView: View {
                                 // ⌘-click toggles the row in the selection, ⇧-click selects a range,
                                 // ⌥-click opens a tab and the second click of a double-click a window.
                                 let click: RowClick.Action = Self.currentClick()
-                                Task { await model.rowClicked(id, click) }
+                                model.startClick(id, click)
                             }
                             .rowAccessibilityActions(
                                 model: model, subject: .conversation(row.id),
@@ -225,7 +225,7 @@ struct MessageListView: View {
                 let messageID: UInt64 = message.id
                 // A child row cannot be multi-selected: ⌘-click selects its conversation.
                 let click: RowClick.Action = Self.currentClick()
-                Task { await model.childClicked(row: rowID, message: messageID, click) }
+                model.startChildClick(row: rowID, message: messageID, click)
             }
             .rowAccessibilityActions(model: model, subject: .child(row: row.id, message: message.id)) {
                 focus.wrappedValue = .list

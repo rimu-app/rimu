@@ -751,14 +751,11 @@ public final class AppModel {
             return
         }
         switch command {
-        case .next:
-            guard tabs.active == nil else { return }
-            clearSelection()
-            await step(by: 1)
-        case .previous:
-            guard tabs.active == nil else { return }
-            clearSelection()
-            await step(by: -1)
+        case .next, .previous, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .toggleSelection,
+            .extendSelectionDown, .extendSelectionUp:
+            if let move = moveCursor(command, in: target.place.tab?.reader ?? reader) {
+                await finish(move)
+            }
         case .archive:
             await move(
                 .archive, of: target, label: "Archived", failure: MailCommand.archive.title,
@@ -793,18 +790,6 @@ public final class AppModel {
         case .toggleRead:
             guard let row = target.row else { return }
             await setRead(!row.isRead, of: target)
-        case .nextInThread:
-            let shown: ReaderModel = target.place.tab?.reader ?? reader
-            await markExpandedRead(await shown.focus(by: 1), in: shown)
-        case .previousInThread:
-            let shown: ReaderModel = target.place.tab?.reader ?? reader
-            await markExpandedRead(await shown.focus(by: -1), in: shown)
-        case .lastInThread:
-            let shown: ReaderModel = target.place.tab?.reader ?? reader
-            await markExpandedRead(await shown.focus(end: .last), in: shown)
-        case .firstInThread:
-            let shown: ReaderModel = target.place.tab?.reader ?? reader
-            await markExpandedRead(await shown.focus(end: .first), in: shown)
         case .focusSearch:
             focusRequest = .search
             searchFocusToken += 1
@@ -845,14 +830,6 @@ public final class AppModel {
             await goToInbox()
         case .showActivity:
             activityWindowRequest += 1
-        case .toggleSelection:
-            if let cursor = list.selectedID {
-                await toggleSelection(cursor)
-            }
-        case .extendSelectionDown:
-            await extendSelection(by: 1)
-        case .extendSelectionUp:
-            await extendSelection(by: -1)
         case .selectAll:
             await selectAllConversations()
         case .move:
@@ -1055,28 +1032,7 @@ public final class AppModel {
     ///   - isChoice: Whether somebody chose the row (`ReaderModel.choices`);
     ///     `false` for the next one after a command took one away.
     func show(_ id: UInt64?, markRead: Bool, child: UInt64? = nil, isChoice: Bool = true) async {
-        if let id, let child {
-            list.selectChild(row: id, message: child)
-        } else {
-            list.select(id)
-        }
-        guard let id, let row = list.selectedRow else {
-            reader.clear(isChoice: isChoice)
-            return
-        }
-        notice = nil
-        if firstSync?.isDone == true {
-            firstSync = nil
-        }
-        // A search result is one message: open its whole conversation with that message expanded.
-        let hit: UInt64? = list.showsConversations ? nil : row.id
-        let expanded: [MessageRow] = await reader.show(
-            row, conversation: true, expanding: child ?? hit, highlight: searchHighlight(for: row), isChoice: isChoice)
-        if markRead {
-            await markExpandedRead(expanded)
-        }
-        await clearReturned(row)
-        await list.loadMoreIfNeeded(near: id)
+        await finish(beginShow(id, markRead: markRead, child: child, isChoice: isChoice))
     }
 
     /// Expand a message of the conversation on screen (a click on a collapsed
@@ -1151,22 +1107,6 @@ public final class AppModel {
         }
         let allRead: Bool = reader.allRead
         list.update(id) { $0.isRead = allRead }
-    }
-
-    /// Move the selection by `delta` visible rows (through the children of
-    /// expanded conversations) and open the new row.
-    ///
-    /// - Parameter delta: Steps; positive moves down.
-    private func step(by delta: Int) async {
-        guard let target = list.neighbour(by: delta), target != list.selection else {
-            return
-        }
-        switch target {
-        case .conversation(let id):
-            await open(id)
-        case .child(let row, let message):
-            await openChild(row: row, message: message)
-        }
     }
 
     /// Run a move action (archive, trash) on the command's row, through the

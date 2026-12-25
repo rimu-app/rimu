@@ -3834,7 +3834,10 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   not count either, and a result that started the app stays in front of it.
   A command acts on what was open or selected when it was given, also when
   another tab comes forward before its task begins (`CommandTarget`, taken in
-  `AppModel.start`); one chosen in an open row menu acts on the menu's row in
+  `AppModel.start`). A key or a click that moves the cursor, the focus in a
+  conversation or the selection therefore does so at once, and its task only
+  loads what is shown (`CursorMove`): `j` and `e` in quick succession archive
+  the row `j` went to. One chosen in an open row menu acts on the menu's row in
   the mailbox tab, whichever tab is in front by then. An entry of the command
   palette takes it, and the text a template goes into, when it is chosen
   (`startPaletteEntry`). The list of templates does not come up when another
