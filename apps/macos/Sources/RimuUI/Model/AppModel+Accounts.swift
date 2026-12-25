@@ -278,6 +278,7 @@ extension AppModel {
                 self.settings.namedDrafts.letGoOfWritten(accountID)
             }
             try await self.performRemoval(of: accountID, decide: decide)
+            await self.settleWritten(ofRemoved: accountID)
         }
         accountRemovals[accountID] = removal
         try await removal.value
@@ -290,7 +291,8 @@ extension AppModel {
     /// account (a round, a delivery pass, a send, live updates) and what its
     /// running work reports is dropped (no failure, Activity entry or
     /// notification); the core's removal stops that work and waits for it
-    /// before deleting, then the app deletes or moves the account's open
+    /// before deleting, then the app takes in the messages that were not sent
+    /// (`takeIn`), deletes or moves the account's open
     /// drafts as the user chose (`settleDrafts`), waits for its own side of the work, and lets
     /// go of what it keeps for the account (its secret, "New mail from",
     /// the Activity filter, sync state, undo offers, notification settings,
@@ -318,8 +320,11 @@ extension AppModel {
         let round: Task<Void, Never>? = sync.beginRemoval(accountID)
         let pass: Task<Void, Never>? = delivery.beginRemoval(accountID)
         push.beginRemoval(accountID)
+        // What has begun is not named by the dialog; what begins from here on is noted then.
+        compose.storingEditors.forEach(noteWritten)
+        let removed: RemovedAccount
         do {
-            _ = try await Background.run { try service.removeAccount(accountId: accountID) }
+            removed = try await Background.run { try service.removeAccount(accountId: accountID) }
         } catch {
             sync.endRemoval(accountID)
             delivery.endRemoval(accountID)
@@ -327,6 +332,7 @@ extension AppModel {
             leftSecrets.cancelRemoval(account.email)
             throw error
         }
+        await takeIn(removed, of: account)
         await settleDrafts(ofRemoved: accountID, mailboxes: mailboxes, chosen: drafts)
         await round?.value
         await pass?.value
@@ -354,6 +360,7 @@ extension AppModel {
         await sidebar.load()
         // From here on nothing is opened for the account; what was since the drafts were settled is settled now.
         await settleDrafts(ofRemoved: accountID, mailboxes: mailboxes, chosen: drafts)
+        await outbox.refresh()
         // The account's rules went with it.
         cancelRuleEditor()
         await rules.load()

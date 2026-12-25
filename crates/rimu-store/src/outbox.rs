@@ -22,6 +22,13 @@ use rimu_model::DocId;
 /// as failed rather than sent again by itself; the user decides.
 pub const MAY_HAVE_BEEN_DELIVERED: &str = "May have been delivered; check Sent before retrying.";
 
+/// The error text of a message whose sending was interrupted.
+///
+/// Returns [`MAY_HAVE_BEEN_DELIVERED`] with what happened.
+fn interrupted_error() -> String {
+    format!("{MAY_HAVE_BEEN_DELIVERED} Sending was interrupted.")
+}
+
 /// Whether a stored file is still used, by its content hash (the parameter).
 ///
 /// Messages are looked up account by account: their index starts with the
@@ -115,6 +122,32 @@ pub struct OutboxItem {
     /// The message to mark once this one was sent, and how
     /// ([`Store::mark_original`]); `None` for mail that marks nothing.
     pub marks: Option<OriginalMark>,
+}
+
+impl OutboxItem {
+    /// Whether the server may have the message without having said so.
+    ///
+    /// Returns the error text that says it, which starts with
+    /// [`MAY_HAVE_BEEN_DELIVERED`]; `None` for a message that surely did not
+    /// go out and for one the server accepted.
+    pub fn delivery_doubt(&self) -> Option<String> {
+        match self.state {
+            OutboxState::Queued | OutboxState::Sent => None,
+            OutboxState::Sending => Some(interrupted_error()),
+            OutboxState::Failed => self.last_error.clone().filter(|error| error.starts_with(MAY_HAVE_BEEN_DELIVERED)),
+        }
+    }
+}
+
+/// What the outbox held for an account that was removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovedOutgoing {
+    /// The entry as it was.
+    pub item: OutboxItem,
+    /// Its raw message; `None` when its file could not be read (logged).
+    pub raw: Option<Vec<u8>>,
+    /// The signature it was built with ([`Store::outgoing_footer`]).
+    pub footer: Option<String>,
 }
 
 /// What a saved draft was read at: its revision and its forward link.
@@ -553,7 +586,7 @@ impl Store {
     /// lock, so no send of this process still owns such a message. Returns
     /// how many messages were parked.
     pub fn recover_interrupted_outgoing(&self, account: AccountId) -> Result<usize> {
-        let error = format!("{MAY_HAVE_BEEN_DELIVERED} Sending was interrupted.");
+        let error = interrupted_error();
         self.write(|tx| {
             Ok(tx.execute(
                 "UPDATE outbox SET state = 'failed', attempts = attempts + 1, last_error = ?2,
@@ -788,6 +821,42 @@ impl Store {
             Ok(hash) => self.discard_blob_if_unused(&hash),
             Err(e) => tracing::warn!(error = %e, "a removed row had an unreadable file hash"),
         }
+    }
+
+    /// Read an account's outbox whole, in the transaction that deletes it.
+    ///
+    /// Inputs: the transaction and the account. Returns every entry, oldest
+    /// first. A file that cannot be read is logged, as is a damaged row, which
+    /// is left out: neither may keep the account from being removed.
+    pub(crate) fn outgoing_to_remove(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        account: AccountId,
+    ) -> Result<Vec<RemovedOutgoing>> {
+        let sql = format!("SELECT {ITEM_COLUMNS} FROM outbox WHERE account_id = ?1 ORDER BY id");
+        let items = tx
+            .prepare(&sql)?
+            .query_map([account.0], item_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut stmt = tx.prepare("SELECT content_hash, footer FROM outbox WHERE id = ?1")?;
+        items
+            .into_iter()
+            .filter_map(|item| {
+                item.inspect_err(|e| tracing::warn!(error = %e, "a removed account had a damaged outbox entry")).ok()
+            })
+            .map(|item| {
+                let (hash, footer): (Vec<u8>, Option<String>) =
+                    stmt.query_row([item.id.0], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                let raw = match ContentHash::from_slice(&hash).and_then(|hash| self.blobs.get(&hash)) {
+                    Ok(raw) => Some(raw),
+                    Err(e) => {
+                        tracing::warn!(outbox = item.id.0, error = %e, "could not read a message of a removed account");
+                        None
+                    }
+                };
+                Ok(RemovedOutgoing { item, raw, footer })
+            })
+            .collect()
     }
 
     /// Select outbox entries matching a condition, oldest first.

@@ -318,6 +318,8 @@ public final class AppModel {
     /// Account removals under way, by account (`removeAccount`): a second
     /// request waits for the first, and quitting waits for them.
     @ObservationIgnored var accountRemovals: [Int64: Task<Void, Error>] = [:]
+    /// Drafts and waiting messages being read, taken back or queued, which a removal waits for.
+    @ObservationIgnored var workUnderWay: WorkUnderWay = WorkUnderWay()
 
     /// Create the model.
     ///

@@ -55,6 +55,8 @@ extension AppModel {
     ///
     /// - Parameter id: The outbox id.
     public func undoOutgoing(_ id: Int64) async {
+        let taking: UUID = workUnderWay.begin(accountOfOutgoing(id))
+        defer { workUnderWay.end(taking) }
         guard let draftID = undo.takeSend(outboxID: id) else {
             await editOutgoing(id)
             await refreshLive()

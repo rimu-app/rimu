@@ -214,7 +214,21 @@ impl Store {
     /// (see [`Store::fenced`]). The id is never issued again
     /// (`next_account_id`).
     pub fn remove_account(&self, account: AccountId) -> Result<Vec<rimu_model::DocId>> {
-        let (messages, files) = self.write(|tx| {
+        Ok(self.remove_account_with_outgoing(account)?.0)
+    }
+
+    /// [`Store::remove_account`] that also says what the outbox held, read in
+    /// the same transaction, so that a message queued just before is among
+    /// it and one queued later is refused.
+    ///
+    /// Input: the account. Returns the ids of the deleted messages and the
+    /// deleted outbox entries of every state, oldest first; fails as
+    /// [`Store::remove_account`], with nothing deleted.
+    pub fn remove_account_with_outgoing(
+        &self,
+        account: AccountId,
+    ) -> Result<(Vec<rimu_model::DocId>, Vec<crate::RemovedOutgoing>)> {
+        let (messages, files, outgoing) = self.write(|tx| {
             let exists: bool =
                 tx.query_row("SELECT EXISTS (SELECT 1 FROM account WHERE id = ?1)", params![account.0], |row| {
                     row.get(0)
@@ -222,6 +236,7 @@ impl Store {
             if !exists {
                 return Err(StoreError::NotFound("account"));
             }
+            let outgoing = self.outgoing_to_remove(tx, account)?;
             self.note_removed_account(account);
             tx.execute(
                 "DELETE FROM mailbox_message WHERE mailbox_id IN (SELECT id FROM mailbox WHERE account_id = ?1)",
@@ -244,7 +259,7 @@ impl Store {
                 stmt.query_map(params![account.0], |row| row.get(0))?.collect::<rusqlite::Result<Vec<Vec<u8>>>>()?;
             drop(stmt);
             tx.execute("DELETE FROM account WHERE id = ?1", params![account.0])?;
-            Ok((messages, files))
+            Ok((messages, files, outgoing))
         })?;
         let mut removed = Vec::with_capacity(messages.len());
         for (id, hash) in &messages {
@@ -254,7 +269,7 @@ impl Store {
         for hash in &files {
             self.discard_stored_hash(hash);
         }
-        Ok(removed)
+        Ok((removed, outgoing))
     }
 
     /// Set the name an account signs in with.

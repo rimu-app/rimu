@@ -97,7 +97,7 @@ pub use mailbox_admin::{
     MailboxDeleteSummary, MailboxRenamed, FALLBACK_DELIMITER,
 };
 pub use mailbox_name::{decode_mailbox_name, encode_mailbox_name};
-pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState, MAY_HAVE_BEEN_DELIVERED};
+pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState, RemovedOutgoing, MAY_HAVE_BEEN_DELIVERED};
 pub use outgoing_signing::OutgoingSigning;
 pub use private_dir::{create_private_dir, restrict_to_owner};
 pub use reading_order::ReadingStart;

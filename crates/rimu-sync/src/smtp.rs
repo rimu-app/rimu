@@ -216,7 +216,8 @@ fn submission<'a>(
 /// before the end of the message data went out ends the pass with an error
 /// and leaves the message queued; one that breaks after that ends the pass with an
 /// error and parks the message as failed with an error text starting with
-/// [`MAY_HAVE_BEEN_DELIVERED`]. An accepted message is filed in the Sent
+/// [`MAY_HAVE_BEEN_DELIVERED`]. Nothing more is sent once the account's
+/// sending is stopped ([`Core::stop_sending`]). An accepted message is filed in the Sent
 /// mailbox locally before it leaves the outbox, and the message it answers
 /// or forwards is marked so after that (`mark_original`). Call it while holding the
 /// account's send lock. Returns the counts.
@@ -257,6 +258,10 @@ where
     due.retain(|item| !tried.contains(&item.id));
     due.sort_by_key(|item| item.attempts);
     for item in due {
+        if core.sending_stopped(account) {
+            // The account is being removed: what was not begun stays unsent.
+            break;
+        }
         tried.insert(item.id);
         // Only the pass that moves it from queued to sending may send it,
         // and only a claimed message stays put while it is read.

@@ -145,10 +145,11 @@ extension AppModel {
     }
 
     public func editOutgoing(_ id: Int64) async {
-        guard let draftID = await takeOutOfQueue(id) else {
+        let taking: UUID = workUnderWay.begin(accountOfOutgoing(id))
+        defer { workUnderWay.end(taking) }
+        guard await takeOutOfQueue(id, opens: true) != nil else {
             return
         }
-        await openSavedDraft(draftID)
         await refreshDrafts()
     }
 
@@ -156,7 +157,12 @@ extension AppModel {
     ///
     /// - Parameter id: The outbox id.
     public func cancelOutgoing(_ id: Int64) async {
-        guard let entry = outbox.entries.first(where: { $0.id == id }), let draftID = await takeOutOfQueue(id) else {
+        guard let entry = outbox.entries.first(where: { $0.id == id }) else {
+            return
+        }
+        let taking: UUID = workUnderWay.begin(entry.accountId)
+        defer { workUnderWay.end(taking) }
+        guard let draftID = await takeOutOfQueue(id, opens: false) else {
             return
         }
         await refreshDrafts()
@@ -182,23 +188,41 @@ extension AppModel {
                 kind: .outgoingCancelled(draftID: draftID, accountID: accountID), label: label, accountID: accountID))
     }
 
-    /// Turn a waiting message into a saved draft (off the main thread) and
-    /// read the Outbox, the list and the open conversations again.
+    /// The account of a waiting message.
     ///
     /// - Parameter id: The outbox id.
+    /// - Returns: The account; `nil` when the Outbox does not list it.
+    func accountOfOutgoing(_ id: Int64) -> Int64? {
+        outbox.entries.first { $0.id == id }?.accountId
+    }
+
+    /// Turn a waiting message into a saved draft (off the main thread) and
+    /// read the Outbox, the list and the open conversations again. The draft
+    /// has an editor before anything else is waited for, when it is to be
+    /// opened, or when its account is being removed (`noteWritten`).
+    ///
+    /// - Parameters:
+    ///   - id: The outbox id.
+    ///   - opens: Whether its compose window opens.
     /// - Returns: The saved draft's id, or `nil` when it was already gone (with a notice on failure).
-    private func takeOutOfQueue(_ id: Int64) async -> Int64? {
+    private func takeOutOfQueue(_ id: Int64, opens: Bool) async -> Int64? {
         let service: MailService = self.service
-        let accountID: Int64? = outbox.entries.first { $0.id == id }?.accountId
         do {
-            let draftID: Int64? = try await Background.run { try service.outgoingToDraft(outboxId: id) }
-            if let draftID, let accountID {
-                await noteTakenBack(draftID, of: accountID)
+            let taken: TakenBack? = try await Background.run { try service.outgoingToDraft(outboxId: id) }
+            if let taken, opens || accountRemovals[taken.draft.accountId] != nil {
+                if let editor = makeEditor(of: taken) {
+                    noteWritten(editor)
+                    if opens {
+                        compose.open(editor)
+                    }
+                } else if opens {
+                    await openSavedDraft(taken.draftId)
+                }
             }
             await outbox.refresh()
             // Its row leaves its conversation; the list row goes back.
             await refreshLive()
-            return draftID
+            return taken?.draftId
         } catch {
             notice = "Could not take the message back: \(ErrorText.describe(error))"
             return nil
@@ -236,6 +260,8 @@ extension AppModel {
     func sendCancelledAgain(draftID: Int64, accountID: Int64) async {
         // From here to the end this Undo owns the draft: no new editor
         // opens on it and no editor sends or discards it.
+        let queueing: UUID = workUnderWay.begin(accountID)
+        defer { workUnderWay.end(queueing) }
         guard let token = compose.take(draftID) else {
             // A send or a discard owns it. If that fails the draft is
             // still there, so the offer stays.

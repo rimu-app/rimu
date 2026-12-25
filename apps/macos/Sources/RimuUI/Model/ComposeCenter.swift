@@ -42,8 +42,6 @@ public final class ComposeCenter {
     /// The editors kept after they closed because their last save
     /// failed: registered, with no window and no keyboard.
     @ObservationIgnored private var kept: Set<UUID> = []
-    /// The windows that were closed and whose editors still write what they hold.
-    @ObservationIgnored private var closingWindows: [UUID: Task<Void, Never>] = [:]
 
     /// A weak reference to an editor.
     private struct WeakEditor {
@@ -171,6 +169,20 @@ public final class ComposeCenter {
         made.compactMap(\.model).filter { $0.closing != nil }
     }
 
+    /// The editors that are saving or sending something that may be stored
+    /// nowhere yet, also those that nothing shows any more.
+    var storingEditors: [ComposeModel] {
+        made.compactMap(\.model).filter(\.isStoring)
+    }
+
+    /// The editor a message in the Outbox was sent from.
+    ///
+    /// - Parameter outboxID: The message.
+    /// - Returns: The editor, while something still holds it.
+    func editor(sentAs outboxID: Int64) -> ComposeModel? {
+        made.compactMap(\.model).first { $0.phase == .sent(outboxID: outboxID) }
+    }
+
     /// Some editors in the order the app made them.
     ///
     /// - Parameter editors: The editors, some perhaps twice.
@@ -216,23 +228,15 @@ public final class ComposeCenter {
     public func beginClosingWindow(_ model: ComposeModel) -> Task<Void, Never> {
         model.noteLeft()
         model.failuresWhenLeft = model.failedAdditions
+        model.beginWork(.saving)
         let closing: Task<Void, Never> = Task { @MainActor in
             await model.windowDidClose()
             if !awaitAdditions(of: model) {
                 windowClosed(model.id)
             }
-            closingWindows[model.id] = nil
+            model.endWork(.saving)
         }
-        closingWindows[model.id] = closing
         return closing
-    }
-
-    /// Wait until a compose window that is closing, if it is, has written
-    /// what it holds and is forgotten, kept or open again.
-    ///
-    /// - Parameter id: The window id.
-    func windowClosingFinished(_ id: UUID) async {
-        await closingWindows[id]?.value
     }
 
     /// Close a compose window (`beginClosingWindow`) and wait until its editor is written.
@@ -344,11 +348,13 @@ public final class ComposeCenter {
     ///
     /// - Parameter id: The window id.
     public func requestWindow(_ id: UUID) {
-        guard models[id] != nil, !pendingOpen.contains(id) else {
+        guard models[id] != nil else {
             return
         }
         kept.remove(id)
-        pendingOpen.append(id)
+        if !pendingOpen.contains(id) {
+            pendingOpen.append(id)
+        }
     }
 
     /// Hand the queued window requests to the view and clear them. The

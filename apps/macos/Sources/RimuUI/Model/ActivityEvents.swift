@@ -348,6 +348,25 @@ public enum ActivityEvents {
             result: ActivityFormat.duration(duration), detail: nil)
     }
 
+    /// "Couldn't send N messages" for mail of a removed account that the
+    /// server may have, with the subjects and what is known as details.
+    ///
+    /// - Parameters:
+    ///   - messages: The messages.
+    ///   - accountName: The name the account had.
+    ///   - now: The time to log.
+    ///   - locale: The locale for the count.
+    /// - Returns: The entry; it belongs to no account that is still there.
+    static func undelivered(
+        _ messages: [UndeliveredMessage], accountName: String, now: Date, locale: Locale = .current
+    ) -> ActivityEntry {
+        ActivityEntry(
+            time: now, accountID: nil, accountName: accountName, status: .error,
+            text: "Couldn't send \(ActivityFormat.messages(UInt64(messages.count), locale: locale))", result: nil,
+            detail: ActivityErrorDetail(
+                host: nil, message: messages.map { "\($0.subject): \($0.error)" }.joined(separator: "\n"), fixable: false))
+    }
+
     /// "Couldn't delete the sign-in from the Keychain" of a removed account,
     /// with the items that are left as details.
     ///

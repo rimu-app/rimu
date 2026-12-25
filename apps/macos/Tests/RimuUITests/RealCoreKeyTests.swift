@@ -374,7 +374,7 @@ final class RealCoreKeyTests: XCTestCase {
                 // Clear the Outbox for the next case.
                 let again: Int64 = try XCTUnwrap(try service.outbox(accountId: accountID).first?.id)
                 if let left = try service.outgoingToDraft(outboxId: again) {
-                    _ = try service.deleteDraft(draftId: left)
+                    _ = try service.deleteDraft(draftId: left.draftId)
                 }
                 XCTAssertEqual(try queuedSigning(), [], name)
             }
@@ -628,7 +628,7 @@ final class RealCoreKeyTests: XCTestCase {
             XCTAssertEqual(shown.contains(footer), ticks, "the footer in the queued message, ticked: \(ticks)")
 
             if let left = try service.outgoingToDraft(outboxId: again) {
-                _ = try service.deleteDraft(draftId: left)
+                _ = try service.deleteDraft(draftId: left.draftId)
             }
         }
     }
@@ -731,7 +731,7 @@ final class RealCoreKeyTests: XCTestCase {
                 // Clear the Outbox for the next case.
                 let left: Int64 = try XCTUnwrap(try service.outbox(accountId: accountID).first?.id)
                 if let draft = try service.outgoingToDraft(outboxId: left) {
-                    _ = try service.deleteDraft(draftId: draft)
+                    _ = try service.deleteDraft(draftId: draft.draftId)
                 }
             }
         }
@@ -827,7 +827,7 @@ final class RealCoreKeyTests: XCTestCase {
 
                 // Clear the Outbox for the next case.
                 if let draft = try service.outgoingToDraft(outboxId: id) {
-                    _ = try service.deleteDraft(draftId: draft)
+                    _ = try service.deleteDraft(draftId: draft.draftId)
                 }
             }
         }

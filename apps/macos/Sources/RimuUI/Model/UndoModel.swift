@@ -119,6 +119,18 @@ public struct UndoOffer: Equatable, Sendable {
         }
     }
 
+    /// The entry in the Outbox that undoing takes back; `nil` for anything but a message that was queued.
+    var outboxID: Int64? {
+        switch kind {
+        case .send(let id, _), .unsubscribeEmail(let id, _), .inviteAnswer(let id, _, _), .scheduledSend(let id):
+            return id
+        case .move, .flag, .markedAllRead, .deletedForGood, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled,
+            .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .snooze, .unsnooze, .done,
+            .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
+            return nil
+        }
+    }
+
     /// The message a move or flag changed; `nil` for a send.
     public var messageID: UInt64? {
         switch kind {
@@ -401,6 +413,16 @@ public final class UndoModel {
             return
         }
         history.putBack(entry)
+    }
+
+    /// Whether a message sent from an account, or from one that is not
+    /// known, is being taken back now (between `take` or `takeNewest` and
+    /// `undoEnded`).
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: `false` when no such undo runs.
+    func isUndoingSend(from accountID: Int64) -> Bool {
+        taken.values.contains { $0.offer.outboxID != nil && ($0.offer.accountID ?? accountID) == accountID }
     }
 
     /// Remove the undo offer of a send from the history (and the bar when it

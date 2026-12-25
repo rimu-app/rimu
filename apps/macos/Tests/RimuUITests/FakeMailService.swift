@@ -230,6 +230,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     var messageRowHook: (@Sendable () -> Void)?
     /// Run before `messageRow` reads the store.
     var beforeMessageRowHook: (@Sendable () -> Void)?
+    /// The error `outgoingToDraft` throws, if set.
+    var takeBackError: Error?
     /// Runs in `threadOutgoing` before it answers, outside the lock.
     var threadOutgoingHook: (@Sendable () -> Void)?
     /// Runs in `replyDraft` with the message once the draft is made, outside the lock.
@@ -348,6 +350,26 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var removingAccounts: Set<Int64> = []
     /// Holds `removeAccount` open (after it stopped the account's work) until `releaseRemoval`.
     private var removalGate: DispatchSemaphore?
+    /// Where a call can be held (`hold`).
+    enum HoldPoint {
+        /// It has not done anything.
+        case before
+        /// It is done, and the caller has not heard.
+        case after
+    }
+    /// A call to hold.
+    private struct HeldCall {
+        /// The method.
+        let call: String
+        /// Where it stops.
+        let point: HoldPoint
+        /// What it waits at.
+        let gate: DispatchSemaphore = DispatchSemaphore(value: 0)
+        /// Whether it got there.
+        var isThere: Bool = false
+    }
+    /// The call to hold, if any (`hold`).
+    private var heldCall: HeldCall?
     /// The error `setRemoteSender` throws, if set.
     private var remoteSenderError: Error?
     /// The error `searchSorted` throws, if set.
@@ -843,7 +865,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     }
 
     /// Hold the next `removeAccount` open, after it stopped the account's
-    /// work, until `releaseRemoval`.
+    /// work and before it deletes anything, until `releaseRemoval`.
     func holdRemoval() {
         locked { removalGate = DispatchSemaphore(value: 0) }
     }
@@ -855,6 +877,56 @@ final class FakeMailService: MailService, @unchecked Sendable {
             return removalGate
         }
         gate?.signal()
+    }
+
+    /// Hold the next call of a method at a point until `letGo`: `saveDraft`,
+    /// `send`, `sendScheduled`, `outgoingToDraft`, `cancelSend`, `loadDraft`
+    /// or `removeAccount`.
+    ///
+    /// - Parameters:
+    ///   - call: The method.
+    ///   - point: Where it stops.
+    func hold(_ call: String, _ point: HoldPoint) {
+        locked { heldCall = HeldCall(call: call, point: point) }
+    }
+
+    /// Whether the call to hold (`hold`) got to its point.
+    var isHolding: Bool {
+        locked { heldCall?.isThere == true }
+    }
+
+    /// Let the held call go on; without one, no call is held any more.
+    func letGo() {
+        let gate: DispatchSemaphore? = locked {
+            defer { heldCall = nil }
+            return heldCall?.gate
+        }
+        gate?.signal()
+    }
+
+    /// Wait here if this call is to be held at this point.
+    ///
+    /// - Parameters:
+    ///   - call: The method.
+    ///   - point: The point it got to.
+    private func pass(_ call: String, _ point: HoldPoint) {
+        let gate: DispatchSemaphore? = locked {
+            guard let held = heldCall, held.call == call, held.point == point, !held.isThere else {
+                return nil
+            }
+            heldCall?.isThere = true
+            return held.gate
+        }
+        gate?.wait()
+    }
+
+    /// Refuse to write for an account that was removed, as the core does.
+    ///
+    /// - Parameter accountID: The account.
+    private func refuseRemoved(_ accountID: Int64) throws {
+        if removedAccounts.contains(accountID) {
+            throw RimuError.NotFound(message: "no account \(accountID)")
+        }
     }
 
     /// Whether `removeAccount` is under way for an account.
@@ -1050,7 +1122,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// See `MailService.removeAccount(accountId:)`.
     ///
     /// - Returns: The messages deleted (those in the account's mailboxes).
-    func removeAccount(accountId: Int64) throws -> UInt64 {
+    func removeAccount(accountId: Int64) throws -> RemovedAccount {
+        defer { pass("removeAccount", .after) }
         // As the bridge: the account's held sync and delivery are let go and
         // fail with `NotFound`, and the removal waits for them first.
         let gate: DispatchSemaphore? = locked {
@@ -1084,7 +1157,40 @@ final class FakeMailService: MailService, @unchecked Sendable {
             pushing.remove(accountId)
             removedAccounts.append(accountId)
             savedDrafts = savedDrafts.filter { $0.value.draft.accountId != accountId }
-            return UInt64(ids.count)
+            return RemovedAccount(messages: UInt64(ids.count), unsent: takeUnsent(accountId), undelivered: takeUndelivered(accountId))
+        }
+    }
+
+    /// Take the waiting messages of a removed account that were surely not
+    /// sent out of the Outbox. Called with the lock held.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: The messages.
+    private func takeUnsent(_ accountID: Int64) -> [UnsentMessage] {
+        let unsent: [UnsentMessage] = outboxEntries.map(\.entry).filter { entry in
+            guard entry.accountId == accountID, entry.error?.hasPrefix("May have been delivered") != true else {
+                return false
+            }
+            switch entry.status {
+            case .queued, .failed: return true
+            case .sending, .sent: return false
+            }
+        }.compactMap { entry in outboxDrafts[entry.id].map { UnsentMessage(outboxId: entry.id, draft: $0) } }
+        outboxEntries.removeAll { entry in unsent.contains { $0.outboxId == entry.entry.id } }
+        return unsent
+    }
+
+    /// Take what is left in the Outbox of a removed account (`takeUnsent`).
+    /// Called with the lock held.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: The messages the server may have.
+    private func takeUndelivered(_ accountID: Int64) -> [UndeliveredMessage] {
+        let left: [OutboxEntry] = outboxEntries.map(\.entry).filter { $0.accountId == accountID }
+        outboxEntries.removeAll { $0.account == accountID }
+        return left.filter { $0.status != .sent }.map {
+            UndeliveredMessage(
+                outboxId: $0.id, subject: $0.subject, error: $0.error ?? "May have been delivered; check Sent before retrying.")
         }
     }
 
@@ -1390,6 +1496,11 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
+    /// Whether nothing was ever queued in the Outbox by a send.
+    var outboxWasEmpty: Bool {
+        locked { sentDrafts.isEmpty && scheduledSends.isEmpty }
+    }
+
     /// See `MailService.waitingOutbox()`.
     ///
     /// - Returns: Queued, sending and failed messages of all accounts, newest first.
@@ -1537,9 +1648,14 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// See `MailService.outgoingToDraft(outboxId:)`: takes it out of the
     /// queue and saves it as a draft; like the core, refuses one being sent.
     ///
-    /// - Returns: The saved draft id, or `nil` when it is gone.
-    func outgoingToDraft(outboxId: Int64) throws -> Int64? {
-        try recordThrowing("outgoingToDraft") {
+    /// - Returns: The saved draft, or `nil` when it is gone.
+    func outgoingToDraft(outboxId: Int64) throws -> TakenBack? {
+        defer { pass("outgoingToDraft", .after) }
+        pass("outgoingToDraft", .before)
+        return try recordThrowing("outgoingToDraft") {
+            if let takeBackError {
+                throw takeBackError
+            }
             guard let index = outboxEntries.firstIndex(where: { $0.entry.id == outboxId }), let draft = outboxDrafts[outboxId] else {
                 return nil
             }
@@ -1555,7 +1671,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             nextDraftID += 1
             savedDrafts[nextDraftID] = (draft, draftClock)
             cancelledDrafts[nextDraftID] = draft
-            return nextDraftID
+            return TakenBack(draftId: nextDraftID, draft: draft)
         }
     }
 
@@ -1858,8 +1974,11 @@ final class FakeMailService: MailService, @unchecked Sendable {
         if delay > 0 {
             Thread.sleep(forTimeInterval: delay)
         }
+        defer { pass("send", .after) }
+        pass("send", .before)
         let draft: DraftInfo = try checkingSender(draft)
         return try recordThrowing("send") {
+            try refuseRemoved(draft.accountId)
             if let sendError {
                 throw sendError
             }
@@ -1886,7 +2005,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: Whether the entry was still queued (or failed).
     func cancelSend(outboxId: Int64) throws -> Bool {
-        record("cancelSend") {
+        defer { pass("cancelSend", .after) }
+        pass("cancelSend", .before)
+        return record("cancelSend") {
             cancelledSends.append(outboxId)
             let before: Int = outboxEntries.count
             outboxEntries.removeAll { entry in
@@ -2153,8 +2274,11 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The new outbox id (700 and up).
     func sendScheduled(draft: DraftInfo, savedDraftId: Int64?, sendAt: Int64) throws -> Int64 {
+        defer { pass("sendScheduled", .after) }
+        pass("sendScheduled", .before)
         let draft: DraftInfo = try checkingSender(draft)
         return try recordThrowing("sendScheduled") {
+            try refuseRemoved(draft.accountId)
             if let sendError {
                 throw sendError
             }
@@ -2696,7 +2820,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
         if delay > 0 {
             Thread.sleep(forTimeInterval: delay)
         }
+        defer { pass("saveDraft", .after) }
+        pass("saveDraft", .before)
         let saved: Int64 = try recordThrowing("saveDraft") {
+            try refuseRemoved(draft.accountId)
+            if let draftId, !removedAccounts.isEmpty, savedDrafts[draftId] == nil {
+                throw RimuError.NotFound(message: "no draft \(draftId)")
+            }
             if let saveError {
                 throw saveError
             }
@@ -2777,6 +2907,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The saved draft.
     func loadDraft(draftId: Int64) throws -> DraftInfo {
+        defer { pass("loadDraft", .after) }
         let read: DraftInfo = try recordThrowing("loadDraft") {
             guard let saved = savedDrafts[draftId] else {
                 throw RimuError.NotFound(message: "no draft \(draftId)")

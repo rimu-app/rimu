@@ -1,0 +1,95 @@
+//! Removing an account, and what becomes of the mail that waited to go out.
+//!
+//! The outbox goes with its account, so whoever removes one is told what was
+//! in it: a message that surely was not sent comes back as the draft it was
+//! made from, and one that is not coming back, with the reason.
+
+use rimu_store::{Account, AccountId, DraftContent, OutboxId, OutboxState, RemovedOutgoing};
+
+use crate::outbox::draft_of_outgoing;
+use crate::{Core, Result};
+
+/// What was deleted with an account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovedAccount {
+    /// How many messages were deleted locally.
+    pub messages: usize,
+    /// The messages that were not handed to the server, oldest first, as the
+    /// drafts they become again. Nothing is stored: they are the caller's.
+    pub unsent: Vec<(OutboxId, DraftContent)>,
+    /// The other messages not known to be sent, oldest first.
+    pub undelivered: Vec<UndeliveredMessage>,
+}
+
+/// A message of a removed account that does not come back as a draft: the
+/// server may have it, or it could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndeliveredMessage {
+    /// Its entry in the outbox.
+    pub id: OutboxId,
+    /// Its subject.
+    pub subject: String,
+    /// What is known about it, as the outbox says it.
+    pub error: String,
+}
+
+impl Core {
+    /// Remove an account and all mail that belongs only to it, and say what
+    /// its outbox held.
+    ///
+    /// Input: the account. Deletes as [`Core::remove_account`], and fails as
+    /// it does. The outbox is read in the transaction that deletes it, so no
+    /// message queued meanwhile is missed; one the server accepted is not
+    /// named, whether its copy was filed in Sent or not. Returns what was
+    /// deleted.
+    pub fn remove_account_with_outgoing(&self, account: AccountId) -> Result<RemovedAccount> {
+        let owner = self.store().account(account)?;
+        let (ids, outgoing) = self.store().remove_account_with_outgoing(account)?;
+        // Its key signs and opens nothing from now on (the app keeps the
+        // stored key, for the day the account is added again).
+        self.forget_pgp_account(account);
+        if let Err(error) = self.remove_deleted_entries() {
+            tracing::warn!(%error, "the messages of a removed account are still in the search index");
+        }
+        let mut removed = RemovedAccount { messages: ids.len(), unsent: Vec::new(), undelivered: Vec::new() };
+        for message in outgoing {
+            let (id, subject) = (message.item.id, message.item.subject.clone());
+            match returned(&message, &owner) {
+                Returned::Sent => {}
+                Returned::Unsent(draft) => removed.unsent.push((id, *draft)),
+                Returned::Undelivered(error) => removed.undelivered.push(UndeliveredMessage { id, subject, error }),
+            }
+        }
+        Ok(removed)
+    }
+}
+
+/// What becomes of a message in the outbox of a removed account.
+enum Returned {
+    /// The server accepted it.
+    Sent,
+    /// It was not handed over: the draft it becomes.
+    Unsent(Box<DraftContent>),
+    /// It does not come back, for this reason.
+    Undelivered(String),
+}
+
+/// Decide what becomes of a message in the outbox of a removed account.
+///
+/// Inputs: the message and its account as it was.
+fn returned(message: &RemovedOutgoing, owner: &Account) -> Returned {
+    match message.item.state {
+        OutboxState::Sent => return Returned::Sent,
+        OutboxState::Queued | OutboxState::Sending | OutboxState::Failed => {}
+    }
+    if let Some(doubt) = message.item.delivery_doubt() {
+        return Returned::Undelivered(doubt);
+    }
+    let Some(raw) = &message.raw else {
+        return Returned::Undelivered("Could not read the message".into());
+    };
+    match draft_of_outgoing(&message.item, raw, message.footer.as_deref(), owner) {
+        Ok(draft) => Returned::Unsent(Box::new(draft.content)),
+        Err(error) => Returned::Undelivered(format!("Could not read the message: {error}")),
+    }
+}

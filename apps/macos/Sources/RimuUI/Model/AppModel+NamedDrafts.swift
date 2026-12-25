@@ -49,35 +49,56 @@ extension AppModel {
         return .delete
     }
 
-    /// A draft was saved or taken out of the Outbox. When its account is
-    /// being removed its editor is held, so that it can be settled with the
-    /// open ones, whether it is closed by then or not (`settleDrafts`).
+    /// A draft is being saved, closed or sent, was saved, or was taken out of
+    /// the Outbox. When an account it is or was in is being removed its
+    /// editor is held, so that it can be settled with the open ones, whether
+    /// it is closed by then or not (`settleDrafts`).
     ///
     /// - Parameter editor: The draft's editor.
     func noteWritten(_ editor: ComposeModel) {
-        if accountRemovals[editor.draft.accountID] != nil {
-            settings.namedDrafts.noteWritten(editor, of: editor.draft.accountID)
+        for accountID in Set([editor.draft.accountID, editor.savedContent?.accountID].compactMap { $0 })
+        where accountRemovals[accountID] != nil {
+            settings.namedDrafts.noteWritten(editor, of: accountID)
         }
     }
 
-    /// A waiting message became a saved draft, which has no editor. When its
-    /// account is being removed it gets one, without a window, that is held.
+    /// The editor of a waiting message that was taken back just now, with
+    /// what the core saved: nothing is read again, since the draft may go
+    /// with its account before that.
     ///
-    /// - Parameters:
-    ///   - draftID: The saved draft.
-    ///   - accountID: The account the message was to be sent from.
-    func noteTakenBack(_ draftID: Int64, of accountID: Int64) async {
-        guard accountRemovals[accountID] != nil else {
-            return
+    /// - Parameter taken: The saved draft.
+    /// - Returns: The editor, not registered; `nil` when the draft has one or is gone by now.
+    func makeEditor(of taken: TakenBack) -> ComposeModel? {
+        guard compose.editors(ofDraft: taken.draftId).isEmpty, !compose.isGone(taken.draftId) else {
+            return nil
         }
-        let service: MailService = self.service
-        guard let info = try? await Background.run({ try service.loadDraft(draftId: draftID) }),
-            compose.editors(ofDraft: draftID).isEmpty, !compose.isGone(draftID)
-        else {
-            return
-        }
-        let editor: ComposeModel = makeComposeModel(ComposeDraft(info: info), focus: .body, savedDraftID: draftID)
+        let editor: ComposeModel = makeComposeModel(
+            ComposeDraft(info: taken.draft), focus: .body, savedDraftID: taken.draftId)
         editor.isCancelledMessage = true
-        noteWritten(editor)
+        return editor
+    }
+
+    /// Wait until nothing is under way that may still bring a draft or a
+    /// message of an account being removed: a save, a close or a send of an
+    /// editor, a message being taken back, a draft being opened.
+    ///
+    /// - Parameter accountID: The account.
+    func workFinished(of accountID: Int64) async {
+        while workUnderWay.mayConcern(accountID) || undo.isUndoingSend(from: accountID)
+            || settings.namedDrafts.written(for: accountID).contains(where: \.hasWorkUnderWay)
+        {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    /// Settle what was written for a removed account and is not settled yet,
+    /// since it came after the open drafts were (`settleDrafts`).
+    ///
+    /// - Parameter accountID: The removed account.
+    func settleWritten(ofRemoved accountID: Int64) async {
+        await workFinished(of: accountID)
+        while !settings.namedDrafts.written(for: accountID).isEmpty {
+            await settleDrafts(ofRemoved: accountID, mailboxes: [], chosen: .delete)
+        }
     }
 }

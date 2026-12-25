@@ -28,9 +28,11 @@ mod quoted;
 mod read;
 mod recipient_name;
 mod reply;
+mod removed_account;
 mod rules;
 mod scans;
 mod sender_trust;
+mod sending_stop;
 mod signed_mail;
 mod signer_keys;
 mod snooze;
@@ -87,6 +89,7 @@ pub use rimu_store::{
 pub use quoted::{QuotedDocument, QuotedKind};
 pub use read::{DarkModeBody, MessageDetails, MessageText, RemoteState, RenderedMessage, SenderTrust};
 pub use recipient_name::{recipient_name, RecipientName};
+pub use removed_account::{RemovedAccount, UndeliveredMessage};
 pub use rimu_mime::HeaderField;
 pub use rimu_mime::OutgoingAttachment;
 pub use rimu_mime::{AttachmentData, InlinePart};
@@ -95,6 +98,7 @@ pub use rimu_render::Layout;
 pub use signed_mail::{PgpKeyOrigin, SenderKeyImport, SigningStatus, SigningUnchecked};
 pub use rules::{ActionActivity, RuleActivity, RuleSkip, RulesReport};
 pub use scans::{RecognizeStep, RecognizedText, ScannedFile, TextRecognizer};
+pub use sending_stop::SendingStop;
 pub use system_search::SystemSearchDoc;
 pub use unsubscribe::{UnsubscribeMethod, UnsubscribeOffer, DEFAULT_UNSUBSCRIBE_SUBJECT};
 
@@ -218,6 +222,8 @@ pub struct Core {
     /// Encrypted messages whose scans are passed over for now; in memory
     /// only.
     closed_scans: Mutex<scans::ClosedMessages>,
+    /// The accounts that hand no further message to their server.
+    sending_stops: sending_stop::SendingStops,
 }
 
 /// The semantic half of search.
@@ -298,6 +304,7 @@ impl Core {
             has_unopened_vectors: stale_index::has_vectors(&dir.join(VECTORS_DIR)),
             recognizing: Mutex::new(()),
             closed_scans: Mutex::new(scans::ClosedMessages::default()),
+            sending_stops: sending_stop::SendingStops::default(),
         };
         core.build_address_book_if_missing()?;
         core.repair_stored_senders()?;
@@ -678,6 +685,8 @@ impl Core {
     /// holds any more, their raw files and their search index entries, and
     /// forgets its OpenPGP key (which then signs nothing, also not for
     /// another account that has the address as an alias). Mail
+    /// that waited to go out is deleted too, without a word:
+    /// [`Core::remove_account_with_outgoing`] says what it was. Mail
     /// on the server is untouched. Once the store has deleted the account it
     /// is gone, whatever becomes of the search entries: when they cannot be
     /// deleted that is logged, and [`Core::index_pending`] tries again (see
@@ -685,14 +694,7 @@ impl Core {
     /// locally, or an error, with nothing deleted, if the account does not
     /// exist or the store fails.
     pub fn remove_account(&self, account: rimu_store::AccountId) -> Result<usize> {
-        // Its key signs and opens nothing from now on (the app keeps the
-        // stored key, for the day the account is added again).
-        let ids = self.store.remove_account(account)?;
-        self.forget_pgp_account(account);
-        if let Err(error) = self.remove_deleted_entries() {
-            tracing::warn!(%error, "the messages of a removed account are still in the search index");
-        }
-        Ok(ids.len())
+        Ok(self.remove_account_with_outgoing(account)?.messages)
     }
 
     /// Delete an account's messages that no longer exist on the server.
