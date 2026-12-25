@@ -467,3 +467,37 @@ fn withheld_mail_waits_for_the_rules() {
     core.ingest_as(&at, PLAIN, Arrival::Existing).unwrap();
     assert_eq!(matched(&core), 1);
 }
+
+/// The inside of a message known to be encrypted does not stay in its row
+/// when its file cannot be read, whatever the inside says: the subject, the
+/// names of its files and even a preview like the one shown for encrypted
+/// mail. A row that never had the inside keeps its own subject.
+#[test]
+fn an_unreadable_encrypted_message_leaves_no_inside_in_its_row() {
+    for trouble in [Trouble::MarkedUnreadable, Trouble::MarkedUnreadableAlike] {
+        for was_searched in [true, false] {
+            let case = format!("{trouble:?}, searched before: {was_searched}");
+            let mail = Mail::new(was_searched);
+            if was_searched {
+                trouble.arrange(mail.path(), mail.encrypted);
+            } else {
+                std::fs::write(file_of(mail.path(), ENCRYPTED), b"damaged").unwrap();
+            }
+            let core = open(mail.path());
+            let _ = core.set_search_encrypted_mail(false).unwrap();
+            core.relist_encrypted_mail().unwrap();
+            drop(core);
+            let db = rusqlite::Connection::open(mail.path().join("store").join("rimu.db")).unwrap();
+            let stored: (String, String, i64, bool) = db
+                .query_row(
+                    "SELECT subject, preview, (SELECT count(*) FROM attachment WHERE message_id = message.id), outside_only
+                     FROM message WHERE id = ?1",
+                    [mail.encrypted as i64],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .unwrap();
+            let subject = if was_searched { "" } else { "..." };
+            assert_eq!(stored, (subject.to_string(), ENCRYPTED_PREVIEW.to_string(), 0, true), "{case}");
+        }
+    }
+}

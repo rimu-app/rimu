@@ -3415,7 +3415,10 @@ Sending encrypted mail is a later slice; signing what is sent is under
   the message over, and the system's search is not fed it. So the setting
   holds for all of them from its own transaction on, also for a message whose
   file cannot be read; the system's search drops what it has of one that
-  nobody can check (`withdraw_withheld_from_system_search`). The rules look at
+  nobody can check (`withdraw_withheld_from_system_search`). The pass over
+  encrypted mail then takes the inside out of the rows themselves; a message
+  whose file cannot be read loses its subject too, as nobody can tell which of
+  the two it is (`withhold_unreadable`). The rules look at
   a withheld message first, and wait when it cannot be read. After the upgrade
   that brought the column, all mail of a user who had turned the setting off
   is withheld until it was looked at: the newest 500 messages before the core

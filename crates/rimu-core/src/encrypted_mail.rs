@@ -27,7 +27,7 @@ use rimu_crypto::{
 };
 use rimu_mime::{encrypted_message, parse_message, with_body_entity, with_decrypted_entity, EncryptedMessage};
 use rimu_model::{DocId, ParsedMessage};
-use rimu_store::{AccountId, MessageFile, MessageSummary, TextSource, ENCRYPTED_PREVIEW};
+use rimu_store::{AccountId, MessageFile, TextSource, ENCRYPTED_PREVIEW};
 
 use crate::actions::unix_now;
 use crate::error::Result;
@@ -757,11 +757,10 @@ impl Core {
     ///
     /// Input: the message. Its subject goes with the preview: which of the
     /// two subjects the row has cannot be told. Nothing changes while "Search
-    /// encrypted mail" is on, or when the preview says that the row has only
-    /// the outside. Returns whether the row changed.
+    /// encrypted mail" is on, or when the store recorded that the row says
+    /// only the outside. Returns whether the row changed.
     fn withhold_unreadable(&self, id: DocId) -> Result<bool> {
-        let is_withheld = |row: &MessageSummary| row.preview == ENCRYPTED_PREVIEW;
-        if self.search_encrypted_mail() || self.store().summaries(&[id])?.iter().all(is_withheld) {
+        if self.search_encrypted_mail() || self.store().says_only_the_outside(id)? {
             return Ok(false);
         }
         let outside = ParsedMessage { preview: ENCRYPTED_PREVIEW.to_string(), ..ParsedMessage::default() };

@@ -153,6 +153,18 @@ impl Store {
         })
     }
 
+    /// Whether the row of a message is known to say nothing from inside an
+    /// encrypted message.
+    ///
+    /// Input: the message. Returns true for an unknown one, which has no row.
+    pub fn says_only_the_outside(&self, doc_id: DocId) -> Result<bool> {
+        self.read(|conn| {
+            Ok(!conn
+                .prepare_cached("SELECT 1 FROM message WHERE id = ?1 AND outside_only = 0")?
+                .exists([doc_id as i64])?)
+        })
+    }
+
     /// Have the system's search drop what it has of some messages, as far as
     /// they are withheld.
     ///
