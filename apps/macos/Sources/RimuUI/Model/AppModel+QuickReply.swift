@@ -28,6 +28,22 @@ private enum RetargetOutcome {
 /// keys, Esc (keep as a draft), `⌘O` (full editor) and sending. The draft,
 /// saving, sending and undo are the compose code (`ComposeModel`).
 extension AppModel {
+    /// "Reply to this message" of a pinned header.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - reader: The reader clicked in; `nil` for the active one.
+    /// - Returns: The task.
+    @discardableResult
+    func startReplying(to id: UInt64, in reader: ReaderModel?) -> Task<Void, Never> {
+        guard acceptsClick(in: reader ?? activeReader) else {
+            return Task {}
+        }
+        // Taken at the click: another conversation may be shown when the task runs.
+        let place: QuickReplyPlace? = quickReplyPlace(in: reader)
+        return Task { await openQuickReply(.reply, to: id, in: place) }
+    }
+
     /// Open the shown conversation's quick reply.
     ///
     /// An open or closed reply of this conversation that is still being

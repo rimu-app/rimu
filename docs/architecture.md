@@ -4024,6 +4024,14 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   (Empty Trash, Delete for Good, the deletion of a folder, the label picker)
   has the window's keys from the click on (`QuestionsAhead`): a shortcut acts
   on nothing until the question is there, or it is known that none comes.
+  All ways to act on mail pass one gate (`AppModel+Gate`): keys, the menu bar
+  with the Snooze submenu, the palette, buttons, row menus, accessibility
+  actions and links. While a question is prepared for a window or is on its
+  screen, the menu items about the mail behind it are off, and what is asked
+  for all the same does nothing. Commands that need no mail, choosing another
+  row, tab or mailbox, and a notification's actions, which name their own
+  message, stay. `CommandGateTests` goes through every command and every call
+  the windows make, so a new one has to be put on one side or the other.
   A command that does nothing where it is
   given holds nothing back. Compose, the search field, the palette and Sync wait
   for nothing; Go to Inbox only follows what already waits, and Undo what

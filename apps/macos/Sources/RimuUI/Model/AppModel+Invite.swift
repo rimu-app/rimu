@@ -67,7 +67,10 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     func startAnswering(_ answer: InviteAnswer, for row: MessageRow, in reader: ReaderModel) -> Task<Void, Never> {
-        startChanging(.flags) { await self.answerInvite(answer, for: row, in: reader) }
+        guard acceptsClick(in: reader) else {
+            return Task {}
+        }
+        return startChanging(.flags) { await self.answerInvite(answer, for: row, in: reader) }
     }
 
     /// Show what became of undoing an answer. The core took the reply out of

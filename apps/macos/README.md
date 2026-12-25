@@ -3331,7 +3331,9 @@ Receive Mail, Add Account…, Command Palette and Show Activity stay
 (`AppModel.runsInComposeWindow`, `menuEnables`), and so do Undo and Redo of
 the text; undoing a mail action waits for the main window. The palette opens
 over the main window and keeps all its commands there. A message window acts
-on its own conversation as before.
+on its own conversation as before. The same items are off while a question is
+prepared or on screen in the window with the keyboard, and while a menu,
+picker or popover is open over the main window (`AppModel.menuAccepts`).
 
 Formatting (the Figma "Compose, formatting toolbar" frames, light and dark):
 between the fields and the text the compose window has a toolbar of icon

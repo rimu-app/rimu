@@ -33,7 +33,7 @@ struct OutboxReadingPane: View {
                             .foregroundStyle(Palette.textPrimary)
                             .frame(minHeight: Metrics.scaled(22))
                         SendStatusStrip(state: OutboxPresentation.strip(model.outboxPhase(entry))) { link in
-                            perform(link, on: entry.id)
+                            model.startStatusLink(link, for: entry.id)
                         }
                         Text(meta(entry))
                             .font(Typography.caption)
@@ -109,24 +109,6 @@ struct OutboxReadingPane: View {
         return OutboxPresentation.metaLine(
             recipients: recipients, account: account, attempts: unsigned ? 0 : entry.attempts,
             lastAttempt: entry.lastAttempt)
-    }
-
-    /// Carry out a strip link.
-    ///
-    /// - Parameters:
-    ///   - link: The link.
-    ///   - id: The outbox id.
-    private func perform(_ link: SendStatusLink, on id: Int64) {
-        switch link {
-        case .retry:
-            Task { await model.retryOutgoing(id) }
-        case .sendNow:
-            Task { await model.sendOutgoingNow(id) }
-        case .edit:
-            Task { await model.editOutgoing(id) }
-        case .cancel:
-            model.startCancellingOutgoing(id)
-        }
     }
 
     /// A key for the body's measured height that no stored message uses.

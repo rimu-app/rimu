@@ -479,7 +479,7 @@ extension AppModel {
     ///   - given: Where the command was given; `nil` for here and now.
     func openMovePicker(for rows: [MessageRow], in given: CommandPlace? = nil) {
         let accountIDs: Set<Int64> = accounts(of: rows)
-        guard !rows.isEmpty, accountIDs.count == 1, let accountID = accountIDs.first,
+        guard question(inMessageWindow: nil) == nil, !rows.isEmpty, accountIDs.count == 1, let accountID = accountIDs.first,
             let index = sidebar.sections.firstIndex(where: { $0.id == accountID })
         else {
             return
@@ -570,7 +570,7 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     func startChoice(_ choice: MovePickerModel.Choice) -> Task<Void, Never> {
-        guard let picker = movePicker else {
+        guard let picker = movePicker, acceptsClick(inMessageWindow: nil) else {
             return Task {}
         }
         movePicker = nil

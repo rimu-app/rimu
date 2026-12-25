@@ -1,9 +1,11 @@
 import Foundation
+import Observation
 
 /// The questions and pickers that were asked for and are not on screen yet,
 /// as something is counted or read for them first. The keys from then on are
 /// meant for them, not for the mail behind.
 @MainActor
+@Observable
 final class QuestionsAhead {
     /// The window of each: a message window's id, `nil` for the main window.
     private var windows: [UUID: UUID?] = [:]
@@ -56,11 +58,15 @@ extension AppModel {
     /// Do something that ends with a question or a picker on screen, chosen
     /// in a menu, the palette or with a button: from now until it is there,
     /// or nothing is asked, shortcuts of the main window act on nothing.
+    /// Nothing is done while another question is there or on its way.
     ///
     /// - Parameter work: What to do.
     /// - Returns: The task.
     @discardableResult
     func startAsking(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        guard acceptsClick(inMessageWindow: nil) else {
+            return Task {}
+        }
         let question: UUID = questions.begin(in: nil)
         return Task { await ask(question, work) }
     }

@@ -63,6 +63,9 @@ extension AppModel {
     /// - Returns: The entry's task.
     @discardableResult
     func startPaletteEntry(_ entry: PaletteEntry) -> Task<Void, Never> {
+        guard acceptsClick(inMessageWindow: nil) else {
+            return Task {}
+        }
         if entry.disabledReason == nil {
             switch entry.action {
             case .command(let command):

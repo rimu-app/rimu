@@ -168,6 +168,29 @@ extension AppModel {
         await refreshDrafts()
     }
 
+    /// Carry out a link of the strip over a waiting message.
+    ///
+    /// - Parameters:
+    ///   - link: The link.
+    ///   - id: The outbox id.
+    /// - Returns: The task.
+    @discardableResult
+    func startStatusLink(_ link: SendStatusLink, for id: Int64) -> Task<Void, Never> {
+        guard acceptsClick(inMessageWindow: nil) else {
+            return Task {}
+        }
+        switch link {
+        case .retry:
+            return Task { await retryOutgoing(id) }
+        case .sendNow:
+            return Task { await sendOutgoingNow(id) }
+        case .edit:
+            return Task { await editOutgoing(id) }
+        case .cancel:
+            return startCancellingOutgoing(id)
+        }
+    }
+
     /// Cancel: take the message back to Drafts, with the undo bar "Moved to Drafts".
     ///
     /// - Parameter id: The outbox id.

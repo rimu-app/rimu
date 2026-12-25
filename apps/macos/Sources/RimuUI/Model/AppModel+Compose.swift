@@ -42,8 +42,8 @@ extension AppModel {
     /// - Returns: The command's task.
     @discardableResult
     public func start(_ command: MailCommand, in reader: ReaderModel? = nil) -> Task<Void, Never> {
-        guard Self.runsInComposeWindow(command) || !isAboutToBeCovered(messageWindows.focused?.id) else {
-            // It is meant for what is about to come in front.
+        guard accepts(command) else {
+            // It is meant for the question or the editor in front, or for what is about to be there.
             return Task {}
         }
         if command == .undo, messageFileUnavailableReason(.undo) == nil {

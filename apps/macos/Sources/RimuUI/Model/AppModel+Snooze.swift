@@ -76,7 +76,7 @@ extension AppModel {
     ///   the conversations back instead.
     func openSnoozePicker(on target: CommandTarget) -> Bool {
         let state: (action: SnoozeAction, enabled: Bool) = SnoozeAction.resolve(rows: target.rows, in: sidebar.sections)
-        guard state.enabled, state.action == .snooze else {
+        guard state.enabled, state.action == .snooze, question(inMessageWindow: nil) == nil else {
             return false
         }
         snoozePicker = SnoozePickerState(
@@ -112,7 +112,10 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     func startSnoozing(until date: Date) -> Task<Void, Never> {
-        startInOrder(as: .snooze) { [self] order, turn in
+        guard menuAccepts(.snooze) else {
+            return Task {}
+        }
+        return startInOrder(as: .snooze) { [self] order, turn in
             let target: CommandTarget = commandTarget()
             return startChanging(.rows(Set(target.rows.map(\.id))), in: order, as: turn) {
                 await self.snoozeTargets(until: date, on: target)
@@ -140,7 +143,10 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     func startPickingSnoozeTime() -> Task<Void, Never> {
-        startInOrder(as: .snooze) { [self] order, turn in
+        guard menuAccepts(.snooze) else {
+            return Task {}
+        }
+        return startInOrder(as: .snooze) { [self] order, turn in
             let target: CommandTarget = commandTarget()
             // The keys after it are the menu's: nothing waits for it.
             return startChanging(.rows(Set(target.rows.map(\.id))), in: order, as: turn) {
@@ -161,7 +167,7 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     func startChosenSnooze(until date: Date) -> Task<Void, Never> {
-        guard let picker = snoozePicker else {
+        guard let picker = snoozePicker, acceptsClick(inMessageWindow: nil) else {
             return Task {}
         }
         snoozePicker = nil

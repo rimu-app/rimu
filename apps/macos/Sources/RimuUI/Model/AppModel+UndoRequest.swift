@@ -97,7 +97,8 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     public func startUndoFromBar() -> Task<Void, Never> {
-        guard let offer = undo.offer else {
+        // An offer of Settings has its bar there, where nothing is over it.
+        guard let offer = undo.offer, UndoToastStyle.showsInSettings(offer) || acceptsClickInFront() else {
             return Task {}
         }
         return startUndo(of: offer)
