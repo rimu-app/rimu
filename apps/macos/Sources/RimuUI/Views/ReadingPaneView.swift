@@ -174,7 +174,7 @@ struct ReadingPaneView: View {
                         status: { date in model.outgoingStatus(entry, at: date) }
                     ) { link in
                         let id: Int64 = entry.id
-                        Task { await model.outgoingLink(link, for: id) }
+                        model.startOutgoingLink(link, for: id)
                     }
                 }
             }

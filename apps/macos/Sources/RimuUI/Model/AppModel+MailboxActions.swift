@@ -191,38 +191,61 @@ extension AppModel {
         }
     }
 
-    /// Take a batch back. What the server has already is reversed there by
-    /// the next delivery; a notice says when that was too late for some of it.
+    /// Take a batch back that has no time limit. What the server has already
+    /// is reversed there by the next delivery.
     ///
     /// - Parameters:
     ///   - batchID: The batch.
     ///   - accountIDs: The accounts it is in.
+    /// - Returns: `false` when an error changed nothing; it can be tried again.
+    func undoBatch(_ batchID: Int64, accountIDs: Set<Int64>) async -> Bool {
+        let service: MailService = self.service
+        let answer: TimedUndoAnswer
+        do {
+            answer = .batch(try await Background.run { try service.undoBatch(batchId: batchID) })
+        } catch {
+            answer = .failed(ErrorText.describe(error))
+        }
+        return await showBatchUndone(answer, accountIDs: accountIDs)
+    }
+
+    /// Show what came back of a batch; a notice says when it was too late for some of it.
+    ///
+    /// - Parameters:
+    ///   - answer: What the core said.
+    ///   - accountIDs: The accounts it is in.
     ///   - messageID: The row to open again when it is back in the list, unless another was opened meanwhile.
     /// - Returns: `false` when an error changed nothing; it can be tried again.
-    func undoBatch(_ batchID: Int64, accountIDs: Set<Int64>, reselecting messageID: UInt64? = nil) async -> Bool {
-        let service: MailService = self.service
+    func showBatchUndone(
+        _ answer: TimedUndoAnswer, accountIDs: Set<Int64>, reselecting messageID: UInt64? = nil
+    ) async -> Bool {
         let choices: Int = reader.choices
-        do {
-            let result: BatchUndoResult = try await Background.run { try service.undoBatch(batchId: batchID) }
-            if result.tooLate > 0 || result.undone == 0 {
-                notice = Self.tooLateToUndo
-            }
-            if result.undone > 0 {
-                scheduleActions(of: accountIDs)
-                await refreshAfterChange()
-                var opening: CursorMove = .nothing
-                if let messageID, choices == reader.choices, list.rows.contains(where: { $0.id == messageID }) {
-                    opening = beginShow(messageID, markRead: false, isChoice: false)
-                }
-                if result.tooLate == 0 {
-                    undoArrived()
-                }
-                await finish(opening)
-            }
-            return true
-        } catch {
-            notice = "Undo failed: \(ErrorText.describe(error))"
+        let result: BatchUndoResult
+        switch answer {
+        case .batch(let undone):
+            result = undone
+        case .failed(let reason):
+            notice = "Undo failed: \(reason)"
+            return false
+        case .cancelled, .draft, .notAsked:
             return false
         }
+        if result.tooLate > 0 || result.undone == 0 {
+            notice = Self.tooLateToUndo
+        }
+        guard result.undone > 0 else {
+            return true
+        }
+        scheduleActions(of: accountIDs)
+        await refreshAfterChange()
+        var opening: CursorMove = .nothing
+        if let messageID, choices == reader.choices, list.rows.contains(where: { $0.id == messageID }) {
+            opening = beginShow(messageID, markRead: false, isChoice: false)
+        }
+        if result.tooLate == 0 {
+            undoArrived()
+        }
+        await finish(opening)
+        return true
     }
 }

@@ -119,22 +119,19 @@ extension AppModel {
         await outbox.refresh()
     }
 
-    /// Undo the unsubscribe email: take it out of the outbox and show the
-    /// link again. Too late, and the notice says so and the mark stays.
+    /// Show that an unsubscribe email was taken out of the outbox: its link
+    /// is there again. Too late, and the notice says so and the mark stays.
     ///
     /// - Parameters:
-    ///   - outboxID: The queued email.
     ///   - sender: The list's sender address.
-    func undoUnsubscribeEmail(outboxID: Int64, sender: String) async {
-        delivery.cancelSend(outboxID: outboxID)
+    ///   - answer: What the core said (`askToTakeBack`).
+    func showUnsubscribeUndone(sender: String, answer: TimedUndoAnswer) async {
+        await outbox.refresh()
+        guard tellWhetherCancelled(answer) else {
+            return
+        }
         let service: MailService = self.service
         do {
-            let cancelled: Bool = try await Background.run { try service.cancelSend(outboxId: outboxID) }
-            await outbox.refresh()
-            guard cancelled else {
-                notice = "Too late to undo: the message is already on its way."
-                return
-            }
             try await Background.run { try service.setUnsubscribeRequested(address: sender, requested: false) }
             unsubscribe.mark(sender, requested: false)
         } catch {

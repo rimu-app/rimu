@@ -1,0 +1,280 @@
+import Foundation
+import RimuCore
+
+/// What the core said about something that can be taken back for a limited time only.
+enum TimedUndoAnswer: Sendable {
+    /// It was not asked: what is taken back has no time limit.
+    case notAsked
+    /// Whether a queued message was still there to be cancelled.
+    case cancelled(Bool)
+    /// The saved draft a scheduled message became; `nil` when it had left the Outbox.
+    case draft(Int64?)
+    /// What came back of a deletion.
+    case batch(BatchUndoResult)
+    /// It could not be asked, and why.
+    case failed(String)
+}
+
+/// An Undo somebody asked for.
+struct UndoRequest {
+    /// What to take back.
+    let offer: UndoOffer
+    /// What the core says to it, asked with the click or key itself when
+    /// that can come too late (`UndoOffer.hasTimeLimit`); `nil` for anything else.
+    let answer: Task<TimedUndoAnswer, Never>?
+}
+
+/// Undo: what it is about, and when it is done. Something with a time limit
+/// is taken back at the click or key, whatever else is under way; what that
+/// changes on screen comes after the commands given before, as every other Undo does.
+extension AppModel {
+    /// The notice when a message can not be taken back any more.
+    static let alreadyOnItsWay: String = "Too late to undo: the message is already on its way."
+
+    /// Undo the newest action of the history (`z`, `⌘Z`, Edit › Undo, the
+    /// palette), with no time limit; each call steps one action further back.
+    /// What is still being moved or marked is over first, as that can be the newest.
+    ///
+    /// - Parameter given: The order of the window it is given in; `nil` for the one with the keyboard.
+    /// - Returns: The task.
+    @discardableResult
+    func startUndo(in given: CommandOrder? = nil) -> Task<Void, Never> {
+        let order: CommandOrder = given ?? messageWindows.focused?.commandOrder ?? commandOrder
+        guard mustWait(.undo, in: order) else {
+            return beginUndo(undoRequest(in: order), in: order)
+        }
+        guard let offer = undoTarget(in: order), offer.hasTimeLimit else {
+            let turn: CommandTurn = order.enqueue(historyEffect: .takes) { [self] turn in
+                beginUndo(undoRequest(in: order, except: turn), in: order, as: turn)
+            }
+            return Task { await turn.finished() }
+        }
+        let request: UndoRequest = undoRequest(for: offer)
+        let turn: CommandTurn = order.enqueue(
+            historyEffect: .none,
+            remainder: { [self] in
+                // Taken back is taken back: the draft has to open, say.
+                let running: CommandTurn? = order.running
+                return Task {
+                    await running?.ended()
+                    await takeBack(request)
+                }
+            },
+            { [self] turn in beginUndo(request, in: order, as: turn) })
+        return Task { await turn.finished() }
+    }
+
+    /// Undo the action on the undo bar (its Undo button, or `z` in Settings
+    /// while the bar shows); it leaves the history too.
+    ///
+    /// - Returns: The task.
+    @discardableResult
+    public func startUndoFromBar() -> Task<Void, Never> {
+        guard let offer = undo.offer else {
+            return Task {}
+        }
+        return startUndo(of: offer)
+    }
+
+    /// Carry out `startUndoFromBar` and wait for it.
+    public func undoFromBar() async {
+        await startUndoFromBar().value
+    }
+
+    /// Undo one action, chosen with the pointer.
+    ///
+    /// - Parameter offer: The action.
+    /// - Returns: The task.
+    @discardableResult
+    func startUndo(of offer: UndoOffer) -> Task<Void, Never> {
+        let request: UndoRequest = undoRequest(for: offer)
+        guard movesCursorBack(offer) else {
+            return Task { await takeBack(request) }
+        }
+        return beginUndo(request, in: commandOrder)
+    }
+
+    /// Begin an Undo that waits in no line: later commands wait for it, and
+    /// it does what shows once the commands before it are over.
+    ///
+    /// - Parameters:
+    ///   - request: What to take back; `nil` when that is known only then.
+    ///   - order: The order of the window it was given in.
+    ///   - given: Its turn, when it waited.
+    /// - Returns: The task.
+    private func beginUndo(
+        _ request: UndoRequest?, in order: CommandOrder, as given: CommandTurn? = nil
+    ) -> Task<Void, Never> {
+        let turn: CommandTurn? = takeTurn(.undone, in: order, as: given)
+        turn?.historyEffect = request == nil ? .takes : .none
+        return Task {
+            await CommandTurn.Scope.$current.withValue(turn) {
+                await turn?.afterOthers()
+                let request: UndoRequest? = request ?? undoRequest(in: order, except: turn)
+                turn?.historyEffect = .none
+                await carryOut(request)
+            }
+            if let turn {
+                order.end(turn, arrived: false)
+            }
+        }
+    }
+
+    /// Carry out an Undo.
+    ///
+    /// - Parameter request: What to take back; `nil` when there is nothing.
+    func carryOut(_ request: UndoRequest?) async {
+        guard let request else {
+            CommandTurn.Scope.current?.arrive()
+            return
+        }
+        await takeBack(request)
+    }
+
+    /// What Undo is about when it is given now (`z`, `⌘Z`), taken out of the history.
+    ///
+    /// - Parameters:
+    ///   - order: The order of the window it is given in.
+    ///   - turn: Its own turn, when it has one.
+    /// - Returns: The request; `nil` when there is nothing to undo, or a
+    ///   command under way decides what it is.
+    func undoRequest(in order: CommandOrder, except turn: CommandTurn? = nil) -> UndoRequest? {
+        undoTarget(in: order, except: turn).map(undoRequest)
+    }
+
+    /// The action Undo is about when it is given now: the newest of the
+    /// history once the commands given before it are over, in the order in
+    /// which they and the actions came.
+    ///
+    /// - Parameters:
+    ///   - order: The order of the window it is given in.
+    ///   - own: Its own turn, when it has one.
+    /// - Returns: The action; `nil` when there is none, or it is one of a command that is not over.
+    private func undoTarget(in order: CommandOrder, except own: CommandTurn? = nil) -> UndoOffer? {
+        // The main window's commands change the history too.
+        let turns: [CommandTurn] = order.turns + (order === commandOrder ? [] : commandOrder.turns)
+        var entries: ArraySlice<UndoHistory.Entry> = undo.usableEntries()[...]
+        var actions: [UndoOffer?] = []
+        for turn in turns.filter({ $0 !== own }).sorted(by: { $0.given < $1.given }) {
+            while let entry = entries.first, entry.recorded < turn.given {
+                actions.append(entry.offer)
+                entries.removeFirst()
+            }
+            switch turn.historyEffect {
+            case .none:
+                break
+            case .adds:
+                actions.append(nil)
+            case .takes:
+                _ = actions.popLast()
+            }
+        }
+        actions += entries.map(\.offer)
+        return actions.last ?? nil
+    }
+
+    /// Take an action out of the history to undo it. One with a time limit
+    /// is asked of the core now.
+    ///
+    /// - Parameter offer: The action.
+    /// - Returns: The request.
+    private func undoRequest(for offer: UndoOffer) -> UndoRequest {
+        undo.take(offer)
+        return UndoRequest(offer: offer, answer: askToTakeBack(offer))
+    }
+
+    /// Ask the core to take something back before it is too late.
+    ///
+    /// - Parameter offer: The action.
+    /// - Returns: The answer; `nil` for an action without a time limit, which waits its turn.
+    private func askToTakeBack(_ offer: UndoOffer) -> Task<TimedUndoAnswer, Never>? {
+        let service: MailService = self.service
+        switch offer.kind {
+        case .send(let outboxID, let draftID):
+            let cancelling: Task<TimedUndoAnswer, Never> = askToCancel(outboxID, of: offer.accountID) {
+                try service.cancelSend(outboxId: outboxID)
+            }
+            return Task {
+                let answer: TimedUndoAnswer = await cancelling.value
+                if case .cancelled(true) = answer, let model = compose.model(for: draftID) {
+                    // The core deleted the saved draft when the message was
+                    // queued: save it again, before anything that takes longer.
+                    model.reopenAfterUndo()
+                    await model.saveNow(force: true)
+                }
+                return answer
+            }
+        case .unsubscribeEmail(let outboxID, _):
+            return askToCancel(outboxID, of: offer.accountID) { try service.cancelSend(outboxId: outboxID) }
+        case .inviteAnswer(let outboxID, let messageID, let previous):
+            return askToCancel(outboxID, of: offer.accountID) {
+                try service.undoInviteAnswer(messageID: messageID, outboxID: outboxID, previous: previous)
+            }
+        case .deletedForGood(let batchID, _, _):
+            return Self.answer { .batch(try service.undoBatch(batchId: batchID)) }
+        case .scheduledSend(let outboxID):
+            return Self.answer { .draft(try service.outgoingToDraft(outboxId: outboxID)) }
+        case .move, .flag, .markedAllRead, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled,
+            .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .snooze, .unsnooze, .done,
+            .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
+            return nil
+        }
+    }
+
+    /// Stop the timer of a queued message and ask the core to cancel it.
+    /// When that fails the message is still queued, and its timer runs again.
+    ///
+    /// - Parameters:
+    ///   - outboxID: The message.
+    ///   - accountID: Its account.
+    ///   - cancel: The core's call; returns whether the message was still there to be cancelled.
+    /// - Returns: The answer.
+    private func askToCancel(
+        _ outboxID: Int64, of accountID: Int64?, _ cancel: @escaping @Sendable () throws -> Bool
+    ) -> Task<TimedUndoAnswer, Never> {
+        delivery.cancelSend(outboxID: outboxID)
+        let asking: Task<TimedUndoAnswer, Never> = Self.answer { .cancelled(try cancel()) }
+        return Task {
+            let answer: TimedUndoAnswer = await asking.value
+            if case .failed = answer, let accountID {
+                delivery.schedule(
+                    .send(outboxID: outboxID, accountID: accountID),
+                    after: DeliveryCoordinator.sendDelay(undoSeconds: general.undoSendSeconds))
+            }
+            return answer
+        }
+    }
+
+    /// Ask the core off the main thread.
+    ///
+    /// - Parameter call: The call.
+    /// - Returns: Its answer, or why there is none.
+    private static func answer(
+        _ call: @escaping @Sendable () throws -> TimedUndoAnswer
+    ) -> Task<TimedUndoAnswer, Never> {
+        Task {
+            do {
+                return try await Background.run(call)
+            } catch {
+                return .failed(ErrorText.describe(error))
+            }
+        }
+    }
+
+    /// Whether a queued message was taken back; a notice says why it was not.
+    ///
+    /// - Parameter answer: The core's answer.
+    /// - Returns: `false` when it was too late or could not be asked.
+    func tellWhetherCancelled(_ answer: TimedUndoAnswer) -> Bool {
+        switch answer {
+        case .cancelled(true):
+            return true
+        case .cancelled(false), .draft, .batch, .notAsked:
+            notice = Self.alreadyOnItsWay
+            return false
+        case .failed(let reason):
+            notice = "Undo failed: \(reason)"
+            return false
+        }
+    }
+}

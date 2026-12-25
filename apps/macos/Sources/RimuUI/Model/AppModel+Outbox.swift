@@ -111,9 +111,6 @@ extension AppModel {
         }
     }
 
-    /// Edit: take the message out of the queue and open it in compose.
-    ///
-    /// - Parameter id: The outbox id.
     /// "Send Now" on a scheduled message: it is due at once and a delivery pass starts.
     ///
     /// - Parameter id: The outbox id.
@@ -133,17 +130,29 @@ extension AppModel {
         }
     }
 
-    /// Take back a "Send Later": the message leaves the Outbox and opens
-    /// in a compose window again.
+    /// Show that a "Send Later" was taken back: the message is a saved draft
+    /// again (`askToTakeBack`), which opens in a compose window.
     ///
-    /// - Parameter outboxID: The scheduled message.
-    func undoScheduledSend(outboxID: Int64) async {
-        await editOutgoing(outboxID)
+    /// - Parameter answer: What the core said.
+    func showScheduledSendUndone(answer: TimedUndoAnswer) async {
         await outbox.refresh()
+        await refreshLive()
+        switch answer {
+        case .draft(let draftID?):
+            await openSavedDraft(draftID)
+            await refreshDrafts()
+        case .draft(nil), .cancelled, .batch, .notAsked:
+            break
+        case .failed(let reason):
+            notice = "Could not take the message back: \(reason)"
+        }
         await reloadOutgoingRows()
         await armDueTimer()
     }
 
+    /// Edit: take the message out of the queue and open it in compose.
+    ///
+    /// - Parameter id: The outbox id.
     public func editOutgoing(_ id: Int64) async {
         guard let draftID = await takeOutOfQueue(id) else {
             return

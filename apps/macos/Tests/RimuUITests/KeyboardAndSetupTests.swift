@@ -68,14 +68,15 @@ final class KeyboardAndSetupTests: XCTestCase {
         XCTAssertEqual(MessageFormatting.listDate(1_700_000_000 - 86_400, now: now, calendar: calendar), "Yesterday")
     }
 
-    /// A newer offer replaces an older one; take() hands it over once.
+    /// A newer offer replaces an older one; one taken leaves the bar and the history.
     func testUndoModelReplacesAndTakes() {
         let undo: UndoModel = UndoModel(window: .seconds(60))
         undo.present(UndoOffer(kind: .move(.single(1), messageID: 1), label: "Archived"))
         undo.present(UndoOffer(kind: .flag(.single(2), messageID: 2), label: "Starred"))
         XCTAssertEqual(undo.offer?.kind, .flag(.single(2), messageID: 2))
-        XCTAssertEqual(undo.take()?.messageID, 2)
-        XCTAssertNil(undo.take())
+        undo.take(undo.offer!)
+        XCTAssertNil(undo.offer)
+        XCTAssertEqual(undo.newest?.messageID, 1)
     }
 }
 

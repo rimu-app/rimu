@@ -3903,6 +3903,12 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   is being moved or marked, which it is to take back. The next command waits
   until the list and the cursor are where Undo puts them, also when Undo was
   given in a message window, and is dropped when Undo fails or comes too late.
+  What can be taken back for a limited time only (a send, also a scheduled or
+  an unsubscribe one, an answer to an invitation, a deletion for good) is
+  asked of the core at the click or key, before any of that is waited for
+  (`UndoRequest`); only what it changes on screen comes in its turn, also when
+  that turn is dropped. Which action `z` is about is told from the order in
+  which the actions and the commands under way came.
   A star or a read mark holds back only Undo and the next star or read mark.
   A click on a row or a tab and a mailbox chosen in
   the sidebar are never held back: they drop what waits, and the commands

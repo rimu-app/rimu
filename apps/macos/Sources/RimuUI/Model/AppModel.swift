@@ -759,6 +759,10 @@ public final class AppModel {
     ///   - target: What every other command about a conversation acts on.
     func perform(_ command: MailCommand, from origin: ReplyOrigin? = nil, on target: CommandTarget) async {
         let order: CommandOrder = order(for: target)
+        if command == .undo, CommandTurn.Scope.current == nil, messageFileUnavailableReason(.undo) == nil {
+            await startUndo(in: order).value
+            return
+        }
         guard CommandTurn.Scope.current == nil, let change = change(by: command, on: target),
             let turn = takeTurn(change, in: order)
         else {
@@ -865,7 +869,8 @@ public final class AppModel {
                 await clearSearch()
             }
         case .undo:
-            await undoLast()
+            // Not from a key or a menu: `start` and `perform` have that done at once.
+            await carryOut(undoRequest(in: order(for: target)))
         case .sync:
             await receiveMail()
         case .compose:
@@ -1344,47 +1349,12 @@ public final class AppModel {
         }
     }
 
-    /// Undo the newest action of the history (`z`, `⌘Z`, Edit › Undo, the
-    /// palette), with no time limit; each call steps one action further back.
-    /// What is still being moved or marked is over first.
-    private func undoLast() async {
-        await CommandTurn.Scope.current?.afterOthers()
-        guard let offer = undo.takeNewest() else {
-            CommandTurn.Scope.current?.arrive()
-            return
-        }
-        await takeBack(offer)
-    }
-
-    /// Undo the action on the undo bar (its Undo button, or `z` in Settings
-    /// while the bar shows); it leaves the history too.
-    ///
-    /// - Returns: The task.
-    @discardableResult
-    public func startUndoFromBar() -> Task<Void, Never> {
-        guard let offer = undo.take() else {
-            return Task {}
-        }
-        guard movesCursorBack(offer) else {
-            return Task { await takeBack(offer) }
-        }
-        return startChanging(.undone) {
-            await CommandTurn.Scope.current?.afterOthers()
-            await self.takeBack(offer)
-        }
-    }
-
-    /// Carry out `startUndoFromBar` and wait for it.
-    public func undoFromBar() async {
-        await startUndoFromBar().value
-    }
-
     /// Whether Undo of an action changes what the next command acts on: the
     /// rows of the list on screen, their marks or the cursor.
     ///
     /// - Parameter offer: The action.
     /// - Returns: `false` when the next command need not wait.
-    private func movesCursorBack(_ offer: UndoOffer) -> Bool {
+    func movesCursorBack(_ offer: UndoOffer) -> Bool {
         switch offer.kind {
         case .move, .flag, .markedAllRead, .deletedForGood, .send, .snooze, .unsnooze, .scheduledSend:
             return true
@@ -1405,8 +1375,11 @@ public final class AppModel {
     /// The next command can begin when the list and the cursor are where this
     /// puts them, and not at all when mail that was to come back did not.
     ///
-    /// - Parameter offer: The action.
-    private func takeBack(_ offer: UndoOffer) async {
+    /// - Parameter request: What to take back, asked of the core already
+    ///   when that has a time limit.
+    func takeBack(_ request: UndoRequest) async {
+        let offer: UndoOffer = request.offer
+        let answer: TimedUndoAnswer = await request.answer?.value ?? .notAsked
         if !movesCursorBack(offer) {
             CommandTurn.Scope.current?.arrive()
         }
@@ -1419,10 +1392,10 @@ public final class AppModel {
             failed = await !undoAction(actions, messageID: messageID, reselect: false)
         case .markedAllRead(let batchID, let accountIDs):
             failed = await !undoBatch(batchID, accountIDs: accountIDs)
-        case .deletedForGood(let batchID, let messageID, let accountIDs):
-            failed = await !undoBatch(batchID, accountIDs: accountIDs, reselecting: messageID)
-        case .send(let outboxID, let draftID):
-            await undoSend(outboxID: outboxID, draftID: draftID)
+        case .deletedForGood(_, let messageID, let accountIDs):
+            failed = await !showBatchUndone(answer, accountIDs: accountIDs, reselecting: messageID)
+        case .send(_, let draftID):
+            await showSendUndone(draftID: draftID, answer: answer)
             CommandTurn.Scope.current?.arrive()
         case .remoteSender(let address):
             await restoreRemoteSender(address)
@@ -1442,16 +1415,16 @@ public final class AppModel {
             await restoreTemplate(removed)
         case .savedSearchRemoved(let removed):
             await restoreSavedSearch(removed)
-        case .unsubscribeEmail(let outboxID, let sender):
-            await undoUnsubscribeEmail(outboxID: outboxID, sender: sender)
-        case .inviteAnswer(let outboxID, let messageID, let previous):
-            await undoInviteAnswer(outboxID: outboxID, messageID: messageID, previous: previous)
+        case .unsubscribeEmail(_, let sender):
+            await showUnsubscribeUndone(sender: sender, answer: answer)
+        case .inviteAnswer(_, let messageID, _):
+            await showInviteAnswerUndone(messageID: messageID, answer: answer)
         case .snooze(let threadIDs):
             await undoSnooze(threadIDs: threadIDs)
         case .unsnooze(let records):
             await undoUnsnooze(records)
-        case .scheduledSend(let outboxID):
-            await undoScheduledSend(outboxID: outboxID)
+        case .scheduledSend:
+            await showScheduledSendUndone(answer: answer)
             CommandTurn.Scope.current?.arrive()
         case .folderCreated(let accountID, let mailboxID, let name, let isLabel):
             await undoFolderCreated(accountID: accountID, mailboxID: mailboxID, name: name, isLabel: isLabel)

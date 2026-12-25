@@ -42,14 +42,17 @@ extension AppModel {
     /// - Returns: The command's task.
     @discardableResult
     public func start(_ command: MailCommand, in reader: ReaderModel? = nil) -> Task<Void, Never> {
+        if command == .undo, messageFileUnavailableReason(.undo) == nil {
+            return startUndo()
+        }
         let window: MailTab? = messageWindows.focused
         let order: CommandOrder = window?.commandOrder ?? commandOrder
         guard mustWait(command, in: order) else {
             return begin(command, in: reader, order: order)
         }
-        let turn: CommandTurn = order.enqueue { [self] turn in
-            // It was meant for the window it was given in; Undo is for the whole app.
-            guard messageWindows.focused === window || command == .undo else {
+        let turn: CommandTurn = order.enqueue(historyEffect: Self.historyEffect(of: command)) { [self] turn in
+            // It was meant for the window it was given in.
+            guard messageWindows.focused === window else {
                 order.end(turn, arrived: false)
                 return Task {}
             }
@@ -438,40 +441,29 @@ extension AppModel {
         }
     }
 
-    /// Undo a send: take the message out of the outbox and reopen its draft
-    /// where it was written; its row leaves the conversation and the list
-    /// row goes back to where it was.
+    /// Show that a send was taken back, or that it was too late
+    /// (`askToTakeBack` did it): its row leaves the conversation and the list
+    /// row goes back to where it was, and its draft opens where it was written.
     ///
     /// - Parameters:
-    ///   - outboxID: The outbox id.
     ///   - draftID: The compose window id.
-    func undoSend(outboxID: Int64, draftID: UUID) async {
-        delivery.cancelSend(outboxID: outboxID)
-        let service: MailService = self.service
-        do {
-            let cancelled: Bool = try await Background.run { try service.cancelSend(outboxId: outboxID) }
-            await outbox.refresh()
-            await refreshLive()
-            guard cancelled else {
-                notice = "Too late to undo: the message is already on its way."
-                return
-            }
-            guard let model = compose.model(for: draftID) else {
-                notice = "The send was cancelled, but its draft is gone."
-                return
-            }
-            model.reopenAfterUndo()
-            // The core deleted the saved draft when the message was queued; save it again.
-            await model.saveNow(force: true)
-            if let quick = quickReply(composeID: draftID) {
-                // A quick reply comes back in its box, not in a window.
-                compose.remove(draftID)
-                quick.open()
-            } else {
-                compose.requestWindow(draftID)
-            }
-        } catch {
-            notice = "Undo failed: \(ErrorText.describe(error))"
+    ///   - answer: What the core said.
+    func showSendUndone(draftID: UUID, answer: TimedUndoAnswer) async {
+        await outbox.refresh()
+        await refreshLive()
+        guard tellWhetherCancelled(answer) else {
+            return
+        }
+        guard compose.model(for: draftID) != nil else {
+            notice = "The send was cancelled, but its draft is gone."
+            return
+        }
+        if let quick = quickReply(composeID: draftID) {
+            // A quick reply comes back in its box, not in a window.
+            compose.remove(draftID)
+            quick.open()
+        } else {
+            compose.requestWindow(draftID)
         }
     }
 }

@@ -203,10 +203,12 @@ final class OutgoingFlowTests: XCTestCase {
         let draft: UUID = UUID()
         undo.present(UndoOffer(kind: .flag(.single(1), messageID: 1), label: "Starred"))
         undo.present(UndoOffer(kind: .send(outboxID: 5, draftID: draft), label: "Sending…"))
-        XCTAssertNil(undo.takeSend(outboxID: 6))
-        XCTAssertEqual(undo.takeSend(outboxID: 5), draft)
+        XCTAssertNil(undo.sendOffer(outboxID: 6))
+        let offer: UndoOffer? = undo.sendOffer(outboxID: 5)
+        XCTAssertEqual(offer?.kind, .send(outboxID: 5, draftID: draft))
+        offer.map(undo.take)
         XCTAssertNil(undo.offer)
         XCTAssertEqual(undo.newest?.label, "Starred")
-        XCTAssertNil(undo.takeSend(outboxID: 5))
+        XCTAssertNil(undo.sendOffer(outboxID: 5))
     }
 }

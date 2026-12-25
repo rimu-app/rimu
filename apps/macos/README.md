@@ -2839,7 +2839,9 @@ changes that already reached the server. The undo bar still shows only the
 latest action for five seconds (a send: for its undo-send delay), and its
 Undo removes that action from the history. A send can only be cancelled
 within its undo-send delay (Settings › General, five seconds by default;
-with "Off" a send is never offered for undo); after that it
+with "Off" a send is never offered for undo): it is cancelled with the click
+or key, also while an earlier command still runs, and its draft opens after
+that; after the delay it
 leaves the history and the next press undoes the action before it. So does
 mail deleted for good, after its five seconds. An undo
 the core refuses shows the failure notice and leaves the history. Removing an

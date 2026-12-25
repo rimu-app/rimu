@@ -66,6 +66,26 @@ extension AppModel {
         }
     }
 
+    /// What a command that waits is to do to the undo history.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: `.adds` also for one that may find nothing to do: that is not known yet.
+    static func historyEffect(of command: MailCommand) -> HistoryEffect {
+        switch command {
+        case .archive, .trash, .spam, .snooze, .toggleStar, .markUnread, .markRead, .toggleRead:
+            return .adds
+        case .undo:
+            return .takes
+        case .next, .previous, .move, .label, .focusSearch, .clearSearch, .sync, .compose, .reply, .replyAll, .forward,
+            .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
+            .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
+            .extendSelectionDown, .extendSelectionUp, .selectAll, .print, .printConversation, .saveSearch, .filterUnread,
+            .filterStarred, .filterAttachments, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
+            .findInMessage, .findNextMatch, .findPreviousMatch:
+            return .none
+        }
+    }
+
     /// Whether what a command does here has to do with the list, the cursor or what is open.
     ///
     /// - Parameter command: The command.
