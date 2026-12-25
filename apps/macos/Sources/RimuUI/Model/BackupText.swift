@@ -74,8 +74,8 @@ enum BackupText {
 
     /// The banner after an export that left files out: "Backup saved without
     /// 2 files" / "Larger than 100 MB: site-plan.mov, tour.mov" (Figma
-    /// 680:98402). Files left out for another reason are only named; an
-    /// unsent message is named by its subject.
+    /// 680:98402), the files of every reason after it. An unsent message is
+    /// named by its subject.
     ///
     /// - Parameters:
     ///   - contents: What the file holds, and the files it does not hold.
@@ -86,29 +86,50 @@ enum BackupText {
         guard !files.isEmpty else {
             return nil
         }
-        let names: String = files.map { $0.name.isEmpty ? "(no subject)" : $0.name }.joined(separator: ", ")
-        let areTooLarge: Bool = files.allSatisfy { $0.reason == .tooLarge }
+        let reasons: [OmissionReason] = [.tooLarge, .overTotal, .overCount, .unreadable]
+        let details: [String] = reasons.compactMap { reason in
+            let names: [String] = files.filter { $0.reason == reason }.map { $0.name.isEmpty ? "(no subject)" : $0.name }
+            return names.isEmpty ? nil : "\(words(for: reason)): \(names.joined(separator: ", "))"
+        }
         return BannerContent(
             kind: .info, title: "Backup saved without \(counted(UInt32(files.count), "file", "files", locale: locale))",
-            detail: areTooLarge ? "Larger than 100 MB: \(names)" : names, action: "")
+            detail: details.joined(separator: ". "), action: "")
+    }
+
+    /// Why files are not in a backup, before their names.
+    ///
+    /// - Parameter reason: The reason.
+    /// - Returns: "Larger than 100 MB".
+    private static func words(for reason: OmissionReason) -> String {
+        switch reason {
+        case .tooLarge:
+            return "Larger than 100 MB"
+        case .overTotal:
+            return "Over 1 GB together"
+        case .overCount:
+            return "Over 10,000 files"
+        case .unreadable:
+            return "Missing"
+        }
     }
 
     /// The banner after an import or a recovery that could not put every
-    /// unsent message back: "1 unsent message could not be restored" / "Its file
-    /// is missing from the backup." (Figma 680:98412).
+    /// unsent message or attachment back: "1 unsent message could not be
+    /// restored" / "Its file is missing from the backup." (Figma 680:98412).
     ///
     /// - Parameters:
     ///   - losses: What was not put back.
     ///   - hasBackup: Whether there was a backup to look in; without one the
     ///     detail does not speak of it.
     ///   - locale: The locale to format the numbers in.
-    /// - Returns: The banner; `nil` when no unsent message is lost.
+    /// - Returns: The banner; `nil` when nothing is lost.
     static func lossBanner(for losses: BackupLosses, hasBackup: Bool = true, locale: Locale = .current) -> BannerContent? {
-        let count: UInt32 = losses.outgoingMessages
-        guard count > 0 else {
+        let what: [String] = lost(losses, locale: locale)
+        guard !what.isEmpty else {
             return nil
         }
-        let title: String = "\(counted(count, "unsent message", "unsent messages", locale: locale)) could not be restored"
+        let title: String = "\(what.joined(separator: " and ")) could not be restored"
+        let count: UInt32 = losses.outgoingMessages + losses.draftAttachments + losses.templateFiles
         let missing: String = count == 1 ? "Its file is missing" : "Their files are missing"
         return BannerContent(
             kind: .info, title: title, detail: hasBackup ? "\(missing) from the backup." : "\(missing).", action: "")

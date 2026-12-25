@@ -65,8 +65,14 @@ final class BackupTextTests: XCTestCase {
                 kind: .info, title: "Backup saved without 2 files", detail: "Larger than 100 MB: site-plan.mov, tour.mov",
                 action: ""))
         XCTAssertEqual(banner([plan])?.title, "Backup saved without 1 file")
-        for reason: OmissionReason in [.overTotal, .overCount, .unreadable] {
-            XCTAssertEqual(banner([plan, OmittedFile(name: "", reason: reason)])?.detail, "site-plan.mov, (no subject)")
+        let others: [(reason: OmissionReason, words: String)] = [
+            (.overTotal, "Over 1 GB together"), (.overCount, "Over 10,000 files"), (.unreadable, "Missing"),
+        ]
+        for (reason, words) in others {
+            XCTAssertEqual(banner([OmittedFile(name: "a.txt", reason: reason)])?.detail, "\(words): a.txt")
+            XCTAssertEqual(
+                banner([OmittedFile(name: "", reason: reason), plan])?.detail,
+                "Larger than 100 MB: site-plan.mov. \(words): (no subject)")
         }
     }
 
@@ -84,6 +90,11 @@ final class BackupTextTests: XCTestCase {
             text(BackupLosses(outgoingMessages: 2)),
             ["2 unsent messages could not be restored", "Their files are missing from the backup."])
         XCTAssertEqual(text(BackupLosses(outgoingMessages: 1), hasBackup: false)?.last, "Its file is missing.")
+        XCTAssertEqual(
+            text(BackupLosses(templateFiles: 1)), ["1 attachment could not be restored", "Its file is missing from the backup."])
+        XCTAssertEqual(
+            text(BackupLosses(draftAttachments: 1, outgoingMessages: 1, templateFiles: 1)),
+            ["1 unsent message and 2 attachments could not be restored", "Their files are missing from the backup."])
     }
 
     /// An export is named after its day.
