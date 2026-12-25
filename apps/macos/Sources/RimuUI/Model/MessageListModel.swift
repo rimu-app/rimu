@@ -471,8 +471,9 @@ public final class MessageListModel {
     /// before all of them are there: part of a list, or another one, is
     /// never taken for all of it.
     ///
+    /// - Parameter isWanted: Whether it is still to be done, asked once all windows are there.
     /// - Returns: Whether every row is selected now.
-    func selectAll() async -> Bool {
+    func selectAll(while isWanted: @MainActor () -> Bool = { true }) async -> Bool {
         let generation: Int = self.generation
         while !reachedEnd {
             let load: PageLoad = await (pageLoad ?? beginPageLoad()).value
@@ -488,6 +489,9 @@ public final class MessageListModel {
             case .failed, .dropped:
                 return false
             }
+        }
+        guard isWanted() else {
+            return false
         }
         multi.selectAll(rows.map(\.id))
         return true

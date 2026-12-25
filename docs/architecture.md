@@ -3851,7 +3851,19 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   `AppModel.start`). A key or a click that moves the cursor, the focus in a
   conversation or the selection therefore does so at once, and its task only
   loads what is shown (`CursorMove`): `j` and `e` in quick succession archive
-  the row `j` went to. One chosen in an open row menu acts on the menu's row in
+  the row `j` went to. What a command changes only once the core or the list
+  has answered (Archive, Delete, Spam, a bulk action, Select All, Go to Inbox,
+  a mailbox opened from the sidebar) cannot be done at once, so a command
+  given meanwhile that acts on the list, the cursor or what is open waits for
+  it and takes its target only then, in the order given (`CommandOrder`, one
+  for the main window and one for each message window). It waits until the
+  cursor is there, not until the next conversation has loaded. When the first
+  one fails or does not get there, or opens a question or a picker, those
+  that wait are dropped. Compose, the search field, the palette and Sync wait
+  for nothing; Go to Inbox only follows what already waits, and Undo what
+  is being moved, which it is to take back. A click on a row or a tab and a mailbox chosen in
+  the sidebar are never held back: they drop what waits, and the commands
+  after them are about what was clicked. One chosen in an open row menu acts on the menu's row in
   the mailbox tab, whichever tab is in front by then. An entry of the command
   palette takes it, and the text a template goes into, when it is chosen
   (`startPaletteEntry`). The list of templates does not come up when another

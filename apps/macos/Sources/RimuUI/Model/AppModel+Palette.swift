@@ -63,6 +63,18 @@ extension AppModel {
     /// - Returns: The entry's task.
     @discardableResult
     func startPaletteEntry(_ entry: PaletteEntry) -> Task<Void, Never> {
+        if entry.disabledReason == nil {
+            switch entry.action {
+            case .command(let command):
+                palette.close()
+                return start(command)
+            case .goTo(let selection):
+                palette.close()
+                return startSelecting(selection)
+            case .markAllRead, .emptyTrash, .listTemplates, .insertTemplate:
+                break
+            }
+        }
         let origin: ReplyOrigin = replyOrigin()
         let target: CommandTarget = commandTarget()
         let text: ComposeModel? = templateTarget

@@ -188,7 +188,7 @@ struct SidebarView: View {
                             count: 0,
                             isSelected: model.activeSavedSearchID == item.id,
                             tooltip: item.query,
-                            action: { Task { await model.openSavedSearch(item.id) } },
+                            action: { model.startSavedSearch(item.id) },
                             leading: { IconView(.search) }
                         )
                         .rowMenu(
@@ -225,6 +225,6 @@ struct SidebarView: View {
         guard selection != model.sidebar.selection else {
             return
         }
-        Task { await model.select(selection) }
+        model.startSelecting(selection)
     }
 }

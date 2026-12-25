@@ -44,6 +44,7 @@ public enum RowClick {
 extension AppModel {
     /// Carry out a click on a conversation row, moving the cursor and the
     /// selection at once, so that a key right after it acts on the row clicked.
+    /// Commands that still wait for one before them are dropped (`CommandOrder.rowClicked`).
     ///
     /// - Parameters:
     ///   - id: The list row.
@@ -51,6 +52,12 @@ extension AppModel {
     /// - Returns: The click's task, with what waits.
     @discardableResult
     public func startClick(_ id: UInt64, _ action: RowClick.Action) -> Task<Void, Never> {
+        switch action {
+        case .activate, .openInTab, .openInWindow:
+            commandOrder.rowClicked(id, keepsSelection: false)
+        case .toggleSelection, .selectRange:
+            commandOrder.rowClicked(id, keepsSelection: true)
+        }
         let move: CursorMove
         switch action {
         case .activate:
@@ -81,6 +88,7 @@ extension AppModel {
     public func startChildClick(row: UInt64, message: UInt64, _ action: RowClick.Action) -> Task<Void, Never> {
         switch action {
         case .activate, .selectRange:
+            commandOrder.rowClicked(row, keepsSelection: false)
             clearSelection()
             if let child = list.children(of: row).first(where: { $0.id == message }), isDraft(child) {
                 list.selectChild(row: row, message: message)

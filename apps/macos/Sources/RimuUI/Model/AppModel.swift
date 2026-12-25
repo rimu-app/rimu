@@ -41,6 +41,8 @@ public final class AppModel {
     public let reader: ReaderModel
     /// The mail tabs and which tab is shown.
     public let tabs: TabsModel
+    /// The commands given in the main window, while one is under way.
+    @ObservationIgnored let commandOrder: CommandOrder = CommandOrder()
     /// Conversations open in windows of their own, and which has the keyboard.
     public let messageWindows: MessageWindowCenter
     /// The undo offer.
@@ -428,6 +430,12 @@ public final class AppModel {
         self.leftSecrets = LeftSecrets(preferences: environment.preferences, secrets: secrets)
         self.notifier = NewMailNotifier(
             service: service, settings: notificationSettings, poster: environment.notifications, now: environment.now)
+        tabs.onChoice = { [weak self] in
+            // Not when a command brought the tab in front itself.
+            if CommandTurn.Scope.current == nil {
+                self?.commandOrder.dropWaiting()
+            }
+        }
         sidebar.onLoaded = { [weak self] smart in self?.refreshBadge(smart: smart) }
         sidebar.onMailboxesVanished = { [weak self] vanished in await self?.mailboxesVanished(vanished) }
         sync.onAccountSynced = { [weak self] report in await self?.accountSynced(report) }
@@ -540,6 +548,15 @@ public final class AppModel {
     ///     (the folder it showed went away, or the app starts), which counts as nobody's
     ///     choice.
     public func select(_ selection: SidebarSelection, revealsMailboxTab: Bool = true) async {
+        await changing(.list) { await showMailbox(selection, revealsMailboxTab: revealsMailboxTab) }
+    }
+
+    /// Carry out `select`.
+    ///
+    /// - Parameters:
+    ///   - selection: The row.
+    ///   - revealsMailboxTab: Whether the mailbox tab is brought to the front.
+    private func showMailbox(_ selection: SidebarSelection, revealsMailboxTab: Bool) async {
         if revealsMailboxTab {
             tabs.selectMailbox()
             cancelTypedQuery()
@@ -562,7 +579,19 @@ public final class AppModel {
             // Another row was chosen or a search ran meanwhile.
             return
         }
-        await list.show(sidebar.source(for: selection))
+        await listShown(sidebar.source(for: selection))
+    }
+
+    /// Show a source in the list. The commands that wait for it begin when
+    /// its first window is there; they are dropped when that cannot be read,
+    /// or the list shows something else by then.
+    ///
+    /// - Parameter source: What to show.
+    private func listShown(_ source: ListSource) async {
+        await list.show(source)
+        if list.source == source, list.loadError == nil {
+            runningTurn?.arrive()
+        }
     }
 
     /// Show one mailbox (a folder, or any mailbox by id).
@@ -661,6 +690,15 @@ public final class AppModel {
     ///     front; `false` changes it behind what was opened after the query
     ///     was typed.
     func applySearch(_ text: String, revealsMailboxTab: Bool = true) async {
+        await changing(.list) { await showResults(of: text, revealsMailboxTab: revealsMailboxTab) }
+    }
+
+    /// Carry out `applySearch`.
+    ///
+    /// - Parameters:
+    ///   - text: The query.
+    ///   - revealsMailboxTab: Whether the mailbox tab is brought to the front.
+    private func showResults(of text: String, revealsMailboxTab: Bool) async {
         let query: String = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if query.isEmpty {
             // The chosen order lasts until the field is cleared.
@@ -676,7 +714,7 @@ public final class AppModel {
             } else {
                 reader.clear(isChoice: revealsMailboxTab)
                 await endTabHighlights()
-                await list.show(.none)
+                await listShown(.none)
             }
             return
         }
@@ -695,7 +733,7 @@ public final class AppModel {
                 return
             }
         }
-        await list.show(.search(query: query, sort: searchSort))
+        await listShown(.search(query: query, sort: searchSort))
     }
 
     // MARK: Commands
@@ -720,6 +758,22 @@ public final class AppModel {
     ///     what is shown when the command begins to run.
     ///   - target: What every other command about a conversation acts on.
     func perform(_ command: MailCommand, from origin: ReplyOrigin? = nil, on target: CommandTarget) async {
+        guard CommandTurn.Scope.current == nil, let change = change(by: command, on: target) else {
+            await carryOut(command, from: origin, on: target)
+            return
+        }
+        let order: CommandOrder = order(for: target)
+        await run(command, from: origin, on: target, as: order.begin(change), in: order)
+    }
+
+    /// Carry out a command, within its turn when it has one (`run`).
+    ///
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - origin: What Reply, Reply all and Forward answer; `nil` for
+    ///     what is shown now.
+    ///   - target: What every other command about a conversation acts on.
+    func carryOut(_ command: MailCommand, from origin: ReplyOrigin?, on target: CommandTarget) async {
         // Taken before anything below waits.
         let origin: ReplyOrigin = origin ?? replyOrigin()
         if sources.focused != nil, Self.actsOnSourceWindow(command) {
@@ -1157,19 +1211,21 @@ public final class AppModel {
                 // A mail tab's or message window's conversation is gone from its
                 // mailbox: close it and refresh the mailbox tab, whose list may
                 // show it. So may the list of another mailbox chosen meanwhile.
+                offerUndo(UndoOffer(kind: .move(actions, messageID: id), label: label, accountID: accountID))
                 if let tab = place.tabToClose {
                     closeDetached(tab)
+                    runningTurn?.arrive()
                 }
-                offerUndo(UndoOffer(kind: .move(actions, messageID: id), label: label, accountID: accountID))
                 await refreshAfterChange()
                 return
             }
             let wasSelected: Bool = list.selectedID == id
             let next: UInt64? = list.remove(id)
             offerUndo(UndoOffer(kind: .move(actions, messageID: id), label: label, accountID: accountID))
-            if wasSelected {
-                await show(next, markRead: true, isChoice: false)
-            }
+            let opening: CursorMove = wasSelected ? beginShow(next, markRead: true, isChoice: false) : .nothing
+            // The cursor is on the next row: a command that waits need not see it load.
+            runningTurn?.arrive()
+            await finish(opening)
             await sidebar.load()
         } catch {
             notice = "\(failure) failed: \(ErrorText.describe(error))"

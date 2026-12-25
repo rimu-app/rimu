@@ -32,6 +32,9 @@ extension AppModel {
     /// another message is focused or selected, before the command's task runs.
     /// Esc out of a selection and the commands that move the cursor
     /// (`moveCursorNow`) do so at once, so that a command right after them acts on what is seen.
+    /// While a command given before still changes what this one is to act on
+    /// (it archives, selects all, opens a mailbox), all of that is done once
+    /// it has, or not at all when it does not get there (`CommandOrder`).
     ///
     /// - Parameters:
     ///   - command: The command.
@@ -39,16 +42,55 @@ extension AppModel {
     /// - Returns: The command's task.
     @discardableResult
     public func start(_ command: MailCommand, in reader: ReaderModel? = nil) -> Task<Void, Never> {
+        let window: MailTab? = messageWindows.focused
+        let order: CommandOrder = window?.commandOrder ?? commandOrder
+        guard mustWait(command, in: order) else {
+            return begin(command, in: reader, order: order)
+        }
+        let turn: CommandTurn = order.enqueue()
+        return Task {
+            guard await turn.reached() else {
+                return
+            }
+            // It was meant for the window it was given in; Undo is for the whole app.
+            guard messageWindows.focused === window || command == .undo else {
+                order.end(turn, arrived: false)
+                return
+            }
+            await begin(command, in: reader, order: order, as: turn).value
+        }
+    }
+
+    /// Begin a command that waits for no other: move the cursor, or take
+    /// what the command acts on, now (`start`).
+    ///
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - reader: The reader clicked in; `nil` for the active one.
+    ///   - order: The order of the window it was given in.
+    ///   - given: Its turn, when it waited. It ends here for a command that changes nothing for the next one.
+    /// - Returns: The command's task.
+    private func begin(
+        _ command: MailCommand, in reader: ReaderModel?, order: CommandOrder, as given: CommandTurn? = nil
+    ) -> Task<Void, Never> {
         if command == .clearSearch, escapeEndsSelection {
             let move: CursorMove = endSelection()
+            given?.arrive()
             return Task { await finish(move) }
         }
         if let move = moveCursorNow(command) {
+            given?.arrive()
             return Task { await finish(move) }
         }
         let origin: ReplyOrigin = replyOrigin(in: reader)
         let target: CommandTarget = commandTarget()
-        return Task { await perform(command, from: origin, on: target) }
+        guard let change = change(by: command, on: target) else {
+            given?.arrive()
+            return Task { await perform(command, from: origin, on: target) }
+        }
+        let turn: CommandTurn = given ?? order.begin(change)
+        order.note(turn, changes: change)
+        return Task { await run(command, from: origin, on: target, as: turn, in: order) }
     }
 
     /// Reply to the open message (in the shown tab) in the quick-reply box

@@ -245,6 +245,18 @@ extension AppModel {
             return
         }
         deletion.request = nil
+        let ids: Set<UInt64> = Set(request.rows.map(\.id))
+        if isInList(request.place), movesCursor(removing: ids) {
+            await changing(.rows(ids)) { await deleteForGood(request) }
+        } else {
+            await deleteForGood(request)
+        }
+    }
+
+    /// Carry out a deletion that was confirmed.
+    ///
+    /// - Parameter request: The question that was answered.
+    private func deleteForGood(_ request: DeletionRequest) async {
         let service: MailService = self.service
         let accountIDs: Set<Int64> = Set(request.plan.parts.compactMap { sidebar.account(owning: $0.mailboxId)?.id })
         let undoSeconds: UInt32 = UInt32(Self.deletionUndoWindow.components.seconds)
@@ -289,7 +301,7 @@ extension AppModel {
         }
         let removed: Set<UInt64> = Set(request.rows.map(\.id))
         let next: UInt64? = ListSelection.cursorAfterRemoving(removed, from: list.rows.map(\.id), unread: list.unreadIDs)
-        let staysPut: Bool = removed != list.multi.ids && !(list.selectedID.map(removed.contains) ?? false)
+        let staysPut: Bool = !movesCursor(removing: removed)
         if !staysPut {
             list.multi.clear()
         }
@@ -297,7 +309,9 @@ extension AppModel {
             list.remove(id)
         }
         if !staysPut {
-            await show(next, markRead: true, isChoice: false)
+            let opening: CursorMove = beginShow(next, markRead: true, isChoice: false)
+            runningTurn?.arrive()
+            await finish(opening)
         }
     }
 }

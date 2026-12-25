@@ -82,13 +82,17 @@ extension AppModel {
     }
 
     /// ⌘A: select every row of the list, loading the rest of it first. Nothing
-    /// new is selected when that fails or another list is chosen meanwhile.
+    /// new is selected when that fails, or when another list is chosen or a
+    /// row clicked meanwhile.
     public func selectAllConversations() async {
         guard selectionAllowed else {
             return
         }
-        if await list.selectAll() {
-            await finish(selectionChanged())
+        let turn: CommandTurn? = CommandTurn.Scope.current
+        if await list.selectAll(while: { turn?.isRunning ?? true }) {
+            let move: CursorMove = selectionChanged()
+            turn?.arrive()
+            await finish(move)
         }
     }
 
@@ -209,6 +213,33 @@ extension AppModel {
     func runBulk(
         _ action: BulkAction, on rows: [MessageRow], destination: Int64? = nil, in given: CommandPlace? = nil
     ) async {
+        let ids: Set<UInt64> = Set(rows.map(\.id))
+        guard action.removesRows, movesCursor(removing: ids) else {
+            await carryOutBulk(action, on: rows, destination: destination, in: given)
+            return
+        }
+        await changing(.rows(ids)) { await carryOutBulk(action, on: rows, destination: destination, in: given) }
+    }
+
+    /// Whether the cursor or the selection goes when rows leave the list.
+    /// Not for rows acted on from the right-click menu that are neither.
+    ///
+    /// - Parameter ids: The rows.
+    /// - Returns: `false` when the open conversation and the selection stay as they are.
+    func movesCursor(removing ids: Set<UInt64>) -> Bool {
+        ids == list.multi.ids || (list.selectedID.map(ids.contains) ?? false)
+    }
+
+    /// Carry out `runBulk`.
+    ///
+    /// - Parameters:
+    ///   - action: The action.
+    ///   - rows: The rows.
+    ///   - destination: The mailbox to move to (Move only).
+    ///   - given: Where the command was given; `nil` for here and now.
+    private func carryOutBulk(
+        _ action: BulkAction, on rows: [MessageRow], destination: Int64?, in given: CommandPlace?
+    ) async {
         let service: MailService = self.service
         let started: ContinuousClock.Instant = ContinuousClock.now
         let place: CommandPlace = given ?? commandPlace(for: rows)
@@ -246,6 +277,7 @@ extension AppModel {
             // list of another mailbox chosen meanwhile.
             if let tab = place.tabToClose {
                 closeDetached(tab)
+                runningTurn?.arrive()
             }
             if !ids.isEmpty {
                 undo.present(
@@ -279,9 +311,11 @@ extension AppModel {
                         kind: .move(.group(ids), messageID: done[0].id), label: label,
                         accountID: accountIDs.count == 1 ? accountIDs.first : nil))
             }
-            if !staysPut {
-                await show(next, markRead: true, isChoice: false)
+            let opening: CursorMove = staysPut ? .nothing : beginShow(next, markRead: true, isChoice: false)
+            if failure == nil {
+                runningTurn?.arrive()
             }
+            await finish(opening)
         } else {
             for row in done {
                 list.update(row.id) { changed in

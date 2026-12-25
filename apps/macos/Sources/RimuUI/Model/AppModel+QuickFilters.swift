@@ -54,9 +54,14 @@ extension AppModel {
         } else {
             filters.insert(filter)
         }
-        tabs.selectMailbox()
-        reader.clear()
-        await list.setFilters(filters)
+        await changing(.list) {
+            tabs.selectMailbox()
+            reader.clear()
+            await list.setFilters(filters)
+            if list.filters == filters, list.loadError == nil {
+                runningTurn?.arrive()
+            }
+        }
     }
 
     /// Why a filter command cannot run now.

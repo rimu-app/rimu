@@ -1,0 +1,223 @@
+import Foundation
+
+/// How a command goes with one given before it that is still under way.
+private enum CommandWait {
+    /// It depends on nothing the other changes.
+    case never
+    /// It acts on the list, the cursor or what is open.
+    case always
+    /// It names where it goes, but follows what already waits.
+    case behindWaiting
+    /// It takes back what was moved before it.
+    case behindMoves
+}
+
+/// Keys can come faster than the core moves mail or a list loads, so a
+/// command given while an earlier one still changes what it is to act on
+/// waits for that one (`CommandOrder`).
+extension AppModel {
+    /// The turn whose command the current task carries out, while others wait for it.
+    var runningTurn: CommandTurn? {
+        CommandTurn.Scope.current.flatMap { $0.isRunning ? $0 : nil }
+    }
+
+    /// Whether a command given now has to wait.
+    ///
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - order: The order of the window it is given in.
+    /// - Returns: `false` when nothing it depends on is under way.
+    func mustWait(_ command: MailCommand, in order: CommandOrder) -> Bool {
+        guard let running = order.running, dependsOnOrder(command) else {
+            return false
+        }
+        switch Self.wait(of: command) {
+        case .never:
+            return false
+        case .always:
+            return true
+        case .behindWaiting:
+            return order.hasWaiting
+        case .behindMoves:
+            switch running.change {
+            case .rows, nil:
+                return true
+            case .selection, .list, .place:
+                return order.hasWaiting
+            }
+        }
+    }
+
+    /// Whether what a command does here has to do with the list, the cursor or what is open.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: `false` for one a source window or a message file's
+    ///   answers, one that does nothing in a message window, and Esc in the find bar.
+    private func dependsOnOrder(_ command: MailCommand) -> Bool {
+        !(sources.focused != nil && Self.actsOnSourceWindow(command))
+            && messageFileUnavailableReason(command) == nil
+            && !(command == .clearSearch && findToLeave != nil)
+            && (messageWindows.focused == nil || Self.runsInMessageWindow(command))
+    }
+
+    /// How a command goes with one under way.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: What it waits for.
+    private static func wait(of command: MailCommand) -> CommandWait {
+        switch command {
+        case .compose, .focusSearch, .openCommandPalette, .sync, .addAccount, .showActivity, .saveSearch:
+            return .never
+        case .goToInbox:
+            return .behindWaiting
+        case .undo:
+            return .behindMoves
+        case .next, .previous, .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .markUnread, .markRead,
+            .toggleRead, .clearSearch, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread,
+            .firstInThread, .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .toggleSelection,
+            .extendSelectionDown, .extendSelectionUp, .selectAll, .print, .printConversation, .saveMessage, .showHeaders,
+            .showRawMessage, .saveAllAttachments, .filterUnread, .filterStarred, .filterAttachments, .findInMessage,
+            .findNextMatch, .findPreviousMatch:
+            return .always
+        }
+    }
+
+    /// What a command changes for the next one.
+    ///
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - target: What it acts on.
+    /// - Returns: The change; `nil` for a command after which the next one
+    ///   finds what it is to act on at once.
+    func change(by command: MailCommand, on target: CommandTarget) -> TargetChange? {
+        guard dependsOnOrder(command) else {
+            return nil
+        }
+        switch command {
+        case .archive, .trash, .spam, .snooze, .move, .label:
+            // In the Outbox only Delete does something: it cancels.
+            return target.isInOutbox && command != .trash ? nil : .rows(Set(target.rows.map(\.id)))
+        case .selectAll:
+            return .selection
+        case .goToInbox, .clearSearch, .filterUnread, .filterStarred, .filterAttachments:
+            return .list
+        case .closeTab, .openConversation:
+            return .place
+        case .next, .previous, .toggleStar, .markUnread, .markRead, .toggleRead, .focusSearch, .undo, .sync, .compose,
+            .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
+            .openCommandPalette, .addAccount, .openInNewTab, .openInNewWindow, .showActivity, .toggleSelection,
+            .extendSelectionDown, .extendSelectionUp, .print, .printConversation, .saveSearch, .saveMessage, .showHeaders,
+            .showRawMessage, .saveAllAttachments, .findInMessage, .findNextMatch, .findPreviousMatch:
+            return nil
+        }
+    }
+
+    /// Whether a command that is over, and did not say so itself
+    /// (`CommandTurn.arrive`), ended where the user was going. One that
+    /// opened a question or a picker did not: the keys after it are that one's.
+    ///
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - target: What it acted on.
+    /// - Returns: `false` when the commands that wait for it are to be dropped.
+    private func hasArrived(_ command: MailCommand, on target: CommandTarget) -> Bool {
+        switch command {
+        case .archive, .trash, .spam, .snooze, .move, .label:
+            if target.isInOutbox {
+                return !outbox.entries.contains { $0.id == target.outgoingID }
+            }
+            return target.rows.isEmpty
+        case .selectAll, .goToInbox, .filterUnread, .filterStarred, .filterAttachments:
+            return false
+        case .clearSearch:
+            return !list.isSearch && list.loadError == nil
+        case .closeTab, .openConversation, .next, .previous, .toggleStar, .markUnread, .markRead, .toggleRead,
+            .focusSearch, .undo, .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread,
+            .lastInThread, .firstInThread, .openCommandPalette, .addAccount, .openInNewTab, .openInNewWindow,
+            .showActivity, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .print, .printConversation,
+            .saveSearch, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments, .findInMessage,
+            .findNextMatch, .findPreviousMatch:
+            return true
+        }
+    }
+
+    /// Carry out a command that has a turn, and end that.
+    ///
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - origin: What Reply, Reply all and Forward answer.
+    ///   - target: What every other command acts on.
+    ///   - turn: Its turn.
+    ///   - order: The order that is in.
+    func run(
+        _ command: MailCommand, from origin: ReplyOrigin?, on target: CommandTarget, as turn: CommandTurn, in order: CommandOrder
+    ) async {
+        await CommandTurn.Scope.$current.withValue(turn) { await carryOut(command, from: origin, on: target) }
+        order.end(turn, arrived: hasArrived(command, on: target))
+    }
+
+    /// The order of the window a command was given in.
+    ///
+    /// - Parameter target: What the command acts on.
+    /// - Returns: The message window's, else the main window's.
+    func order(for target: CommandTarget) -> CommandOrder {
+        guard let tab = target.place.tab, messageWindows.contains(tab) else {
+            return commandOrder
+        }
+        return tab.commandOrder
+    }
+
+    /// Begin something other than a command that changes what the next
+    /// command acts on, such as a click in the sidebar: commands given from
+    /// now on wait for it, also before its task runs.
+    ///
+    /// - Parameters:
+    ///   - change: What it changes.
+    ///   - work: What to do; it says when it has arrived (`runningTurn`).
+    /// - Returns: The task.
+    @discardableResult
+    func startChanging(_ change: TargetChange, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let order: CommandOrder = commandOrder
+        let turn: CommandTurn = order.begin(change)
+        return Task {
+            await CommandTurn.Scope.$current.withValue(turn) { await work() }
+            order.end(turn, arrived: false)
+        }
+    }
+
+    /// Do something that changes what the next command acts on. Commands
+    /// given meanwhile wait for it; within a command's own turn they do already.
+    ///
+    /// - Parameters:
+    ///   - change: What it changes.
+    ///   - work: What to do; it says when it has arrived (`runningTurn`).
+    func changing(_ change: TargetChange, _ work: @MainActor () async -> Void) async {
+        guard CommandTurn.Scope.current == nil else {
+            await work()
+            return
+        }
+        let order: CommandOrder = commandOrder
+        let turn: CommandTurn = order.begin(change)
+        await CommandTurn.Scope.$current.withValue(turn) { await work() }
+        order.end(turn, arrived: false)
+    }
+
+    /// Show a mailbox somebody chose in the sidebar. A command given right
+    /// after that acts on nothing of the list left.
+    ///
+    /// - Parameter selection: The row.
+    /// - Returns: The task.
+    @discardableResult
+    func startSelecting(_ selection: SidebarSelection) -> Task<Void, Never> {
+        startChanging(.list) { await self.select(selection) }
+    }
+
+    /// Show the results of a saved search chosen in the sidebar, as `startSelecting` does a mailbox.
+    ///
+    /// - Parameter id: The saved search.
+    /// - Returns: The task.
+    @discardableResult
+    func startSavedSearch(_ id: Int64) -> Task<Void, Never> {
+        startChanging(.list) { await self.openSavedSearch(id) }
+    }
+}

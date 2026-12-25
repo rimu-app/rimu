@@ -17,6 +17,8 @@ public final class TabsModel {
     /// the one shown was closed by hand: what was asked for before does not come in
     /// front of it (`OpeningMark`).
     @ObservationIgnored private(set) var choices: Int = 0
+    /// Called when that happens.
+    @ObservationIgnored var onChoice: (@MainActor () -> Void)?
     /// Whether the All tabs menu is open.
     public private(set) var isMenuOpen: Bool = false
     /// The menu row with the keyboard focus (0 is the mailbox tab).
@@ -70,6 +72,9 @@ public final class TabsModel {
         choices += isChoice ? 1 : 0
         tab?.choices += isChoice ? 1 : 0
         active = tab
+        if isChoice {
+            onChoice?()
+        }
     }
 
     /// Show the tab with a Cmd-number: 1 is the mailbox, 2 the first mail tab,

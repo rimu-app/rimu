@@ -93,7 +93,7 @@ extension AppModel {
         guard state.enabled, state.action == .snooze else {
             return
         }
-        await snooze(rows, until: date, in: target.place)
+        await changing(.rows(Set(rows.map(\.id)))) { await snooze(rows, until: date, in: target.place) }
     }
 
     /// Open "Pick Date and Time…" for the selection or the open
@@ -118,7 +118,7 @@ extension AppModel {
             return
         }
         snoozePicker = nil
-        await snooze(picker.rows, until: date, in: picker.given?.now)
+        await changing(.rows(Set(picker.rows.map(\.id)))) { await snooze(picker.rows, until: date, in: picker.given?.now) }
     }
 
     /// Hide conversations until a time and offer Undo ("Snoozed until …").
@@ -239,20 +239,29 @@ extension AppModel {
         guard isInList(place) else {
             if let tab = place.tabToClose {
                 closeDetached(tab)
+                runningTurn?.arrive()
             }
             await refreshAfterChange()
             return
         }
+        let isComplete: Bool = done.count == rows.count
         if Set(rows.map(\.id)) == list.multi.ids {
             list.multi.clear()
         }
         if listHidesChanged, done.count == 1, done[0].id == list.selectedID {
             let next: UInt64? = list.remove(done[0].id)
-            await show(next, markRead: true, isChoice: false)
+            let opening: CursorMove = beginShow(next, markRead: true, isChoice: false)
+            if isComplete {
+                runningTurn?.arrive()
+            }
+            await finish(opening)
             await sidebar.load()
             return
         }
         await refreshAfterChange()
+        if isComplete {
+            runningTurn?.arrive()
+        }
     }
 
     /// Whether the list on screen drops a conversation whose snooze just
