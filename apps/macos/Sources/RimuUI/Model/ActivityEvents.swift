@@ -150,27 +150,29 @@ public enum ActivityEvents {
     }
 
     /// The entry for sent messages whose copy cannot go to the Sent mailbox,
-    /// since their stored file cannot be read. Every round counts them again,
-    /// so only the ones that were not logged yet give an entry.
+    /// since their stored file cannot be read. Every round names them again,
+    /// so only the ones not logged yet are counted.
     ///
     /// - Parameters:
     ///   - accountID: The account.
     ///   - accountName: Its name.
-    ///   - count: How many there are now.
-    ///   - logged: How many the round before found.
+    ///   - unreadable: The outbox ids of the messages now.
+    ///   - logged: The ids that were logged before.
     ///   - now: The time to log.
     ///   - locale: The locale for the count.
     /// - Returns: The entry, or `nil` when there is none to add.
     public static func sentCopiesUnreadable(
-        accountID: Int64, accountName: String, count: UInt32, logged: UInt32, now: Date, locale: Locale = .current
+        accountID: Int64, accountName: String, unreadable: Set<Int64>, logged: Set<Int64>, now: Date,
+        locale: Locale = .current
     ) -> ActivityEntry? {
-        guard count > logged else {
+        let new: Int = unreadable.subtracting(logged).count
+        guard new > 0 else {
             return nil
         }
-        let number: String = ActivityFormat.count(UInt64(count - logged), locale: locale)
+        let number: String = ActivityFormat.count(UInt64(new), locale: locale)
         return ActivityEntry(
             time: now, accountID: accountID, accountName: accountName, status: .error,
-            text: "Couldn't save \(number) sent \(count - logged == 1 ? "message" : "messages") to Sent", result: nil,
+            text: "Couldn't save \(number) sent \(new == 1 ? "message" : "messages") to Sent", result: nil,
             detail: nil)
     }
 

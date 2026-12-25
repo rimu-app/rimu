@@ -53,21 +53,25 @@ final class ActivityWiringTests: XCTestCase {
     }
 
     /// A sent message that cannot be copied to Sent is logged once, although
-    /// every round counts it, and again when there is another one or it
-    /// happens anew.
+    /// every round names it, and another one is logged also when the first is
+    /// copied meanwhile and the number stays the same.
     func testAnUnreadableSentCopyIsLoggedOnce() async {
         let (_, model) = await makeApp()
-        for unreadable: UInt32 in [0, 1, 1, 3, 0, 1] {
+        let rounds: [(unreadable: [Int64], logged: Int)] = [
+            ([], 0), ([7], 1), ([7], 1), ([9], 2), ([9], 2), ([9, 10, 11], 3), ([], 3), ([9, 10], 3),
+        ]
+        for (unreadable, expected) in rounds {
             var summary: SyncSummary = SyncSummary(
                 sent: 0, sendFailures: 0, newMessages: 0, actionsApplied: 0, actionsRejected: 0, indexed: 0)
             summary.sentCopiesUnreadable = unreadable
             await model.logSync(
                 SyncReport(accountID: 1, accountName: "Work", outcome: .synced(summary), duration: .seconds(1), isLarge: false))
+            XCTAssertEqual(
+                model.activity.entries.filter { $0.text.hasPrefix("Couldn't save") }.count, expected, "\(unreadable)")
         }
         let logged: [ActivityEntry] = model.activity.entries.filter { $0.text.hasPrefix("Couldn't save") }
         XCTAssertEqual(
             Set(logged.map(\.text)), ["Couldn't save 1 sent message to Sent", "Couldn't save 2 sent messages to Sent"])
-        XCTAssertEqual(logged.count, 3)
         XCTAssertTrue(logged.allSatisfy { $0.status == .error && $0.accountID == 1 })
     }
 

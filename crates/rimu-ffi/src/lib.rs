@@ -1666,7 +1666,7 @@ impl Rimu {
             actions_rejected: report.sync.actions_rejected as u32,
             indexed: indexed as u32,
             send_error: report.send_error,
-            sent_copies_unreadable: report.sync.sent_copies_unreadable as u32,
+            sent_copies_unreadable: report.sync.sent_copies_unreadable.iter().map(|id| id.0).collect(),
         })
     }
 

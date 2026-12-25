@@ -11,8 +11,8 @@ use async_imap::types::Flag;
 use async_imap::Session;
 use rimu_core::{Core, RulesReport};
 use rimu_store::{
-    AccountId, Arrival, Fenced, Flags, ListedMailbox, Location, Mailbox, MailboxId, MailboxRole, PassFence, StoreError,
-    Superseded, SyncCursor,
+    AccountId, Arrival, Fenced, Flags, ListedMailbox, Location, Mailbox, MailboxId, MailboxRole, OutboxId, PassFence,
+    StoreError, Superseded, SyncCursor,
 };
 
 use crate::actions::flush_fenced;
@@ -63,10 +63,10 @@ pub struct SyncReport {
     pub actions_rejected: usize,
     /// Sent messages copied into the Sent mailbox.
     pub sent_copies: usize,
-    /// Sent messages that could not be copied because their stored file is
-    /// missing or damaged. They were delivered; the copy is tried again at
-    /// every pass.
-    pub sent_copies_unreadable: usize,
+    /// The outbox entries of sent messages that could not be copied because
+    /// their stored file is missing or damaged. They were delivered; the
+    /// copy is tried again at every pass.
+    pub sent_copies_unreadable: Vec<OutboxId>,
     /// Draft versions uploaded to the Drafts mailbox.
     pub drafts_uploaded: usize,
     /// Sent or discarded drafts removed from the Drafts mailbox.
@@ -540,12 +540,12 @@ fn gone_from_listing(known: &[Mailbox], listed: &[(&str, Option<MailboxRole>)]) 
 }
 
 /// What [`file_sent_mail`] did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct FiledSentMail {
     /// Copies uploaded.
     copied: usize,
     /// Messages whose stored file could not be read; they wait.
-    unreadable: usize,
+    unreadable: Vec<OutboxId>,
 }
 
 /// Upload sent messages that still need a copy in the Sent mailbox.
@@ -588,7 +588,7 @@ async fn file_sent_mail<S: ImapStream>(
                     ReadFailure::Gone => continue,
                     ReadFailure::Unreadable => {
                         tracing::warn!(outbox = item.id.0, error = %e, "a message was sent, but its copy could not be read");
-                        filed.unreadable += 1;
+                        filed.unreadable.push(item.id);
                         continue;
                     }
                     ReadFailure::Store => return Err(e.into()),

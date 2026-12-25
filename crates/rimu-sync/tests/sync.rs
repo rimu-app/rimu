@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use fake_imap::{AppendRefusal, FakeMailbox, FakeMessage, Mailboxes};
 use rimu_core::Core;
-use rimu_store::{AccountId, Flags, MailboxId, MailboxRole, OutboxState, SyncCursor};
+use rimu_store::{AccountId, Flags, MailboxId, MailboxRole, OutboxId, OutboxState, SyncCursor};
 use rimu_sync::{
     create_mailbox_on, flush_actions, login, sync_account, sync_account_with, watch_mailbox, SyncError, SyncProgress,
     SyncReport,
@@ -744,8 +744,9 @@ async fn sent_mail_is_copied_to_the_sent_mailbox_and_comes_back_as_one_message()
 }
 
 /// Queue a message, let the SMTP server "accept" it and file it locally in
-/// Sent, as a send does; it then waits for its copy on the server.
-fn sent_and_waiting_for_its_copy(core: &Core, account: AccountId, raw: &[u8]) {
+/// Sent, as a send does; it then waits for its copy on the server. Returns
+/// its outbox entry.
+fn sent_and_waiting_for_its_copy(core: &Core, account: AccountId, raw: &[u8]) -> OutboxId {
     let rcpt = vec!["anna@example.com".to_string()];
     let outgoing = rimu_store::NewOutgoing {
         account,
@@ -763,6 +764,7 @@ fn sent_and_waiting_for_its_copy(core: &Core, account: AccountId, raw: &[u8]) {
     assert!(core.store().claim_outgoing(id).unwrap());
     assert!(core.store().mark_outgoing_sent(id, true).unwrap());
     assert!(core.file_sent_locally(account, id, raw).unwrap());
+    id
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -866,7 +868,7 @@ async fn a_sent_copy_that_cannot_be_read_holds_up_nothing_else() {
     };
     let before = stored(&BTreeMap::new());
     let (first, second) = (raw("sent-1@x", "First sent", "One."), raw("sent-2@x", "Second sent", "Two."));
-    sent_and_waiting_for_its_copy(&core, account, &first);
+    let first_id = sent_and_waiting_for_its_copy(&core, account, &first);
     let lost = stored(&before);
     assert_eq!(lost.len(), 1);
     sent_and_waiting_for_its_copy(&core, account, &second);
@@ -884,7 +886,7 @@ async fn a_sent_copy_that_cannot_be_read_holds_up_nothing_else() {
 
         let report = sync(&core, account, addr).await;
         let copied = usize::from(!damaged);
-        assert_eq!((report.sent_copies, report.sent_copies_unreadable), (copied, 1), "{text}: {report:?}");
+        assert_eq!((report.sent_copies, &report.sent_copies_unreadable), (copied, &vec![first_id]), "{text}: {report:?}");
         assert_eq!(report.new_messages, 1, "{text}: {report:?}");
         assert_eq!(state.lock().unwrap()["Sent"].messages.values().map(|m| &m.raw).collect::<Vec<_>>(), [&second]);
         let outbox = core.store().outbox(account).unwrap();
@@ -892,14 +894,23 @@ async fn a_sent_copy_that_cannot_be_read_holds_up_nothing_else() {
         assert!(core.store().due_outgoing(account, i64::MAX).unwrap().is_empty(), "{text}: not sent again");
     }
 
-    // With the file back, its copy goes up like any other.
+    // With the file back, its copy goes up like any other. Another message
+    // that cannot be read now is reported as itself.
     for (path, bytes) in &lost {
         std::fs::write(path, bytes).unwrap();
     }
+    let before = stored(&BTreeMap::new());
+    let third_id = sent_and_waiting_for_its_copy(&core, account, &raw("sent-3@x", "Third sent", "Three."));
+    for path in stored(&before).keys() {
+        std::fs::remove_file(path).unwrap();
+    }
+    assert_ne!(third_id, first_id);
     let report = sync(&core, account, addr).await;
-    assert_eq!((report.sent_copies, report.sent_copies_unreadable), (1, 0), "{report:?}");
+    assert_eq!((report.sent_copies, &report.sent_copies_unreadable), (1, &vec![third_id]), "{report:?}");
     assert_eq!(state.lock().unwrap()["Sent"].messages.len(), 2);
-    assert!(core.store().outbox(account).unwrap().is_empty());
+    let outbox = core.store().outbox(account).unwrap();
+    assert_eq!(outbox.iter().map(|item| (item.id, item.state)).collect::<Vec<_>>(), [(third_id, OutboxState::Sent)]);
+    assert!(core.store().due_outgoing(account, i64::MAX).unwrap().is_empty(), "not sent again");
 }
 
 #[tokio::test(flavor = "multi_thread")]

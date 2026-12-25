@@ -193,9 +193,10 @@ public final class AppModel {
     @ObservationIgnored var failuresBeforeQuit: [UUID: Int]?
     /// The start of what a quit had stopped before it was given up (`resumeAfterQuit`).
     @ObservationIgnored var resuming: Task<Void, Never>?
-    /// How many sent messages have no copy in Sent because their file cannot
-    /// be read, by account, as the last sync counted them (`logSyncRound`).
-    @ObservationIgnored var sentCopiesUnreadable: [Int64: UInt32] = [:]
+    /// The outbox ids of sent messages without a copy in Sent, since their
+    /// file cannot be read, by account, that were logged (`logSync`). The
+    /// store never uses an id twice.
+    @ObservationIgnored var sentCopiesUnreadable: [Int64: Set<Int64>] = [:]
     /// The background reading of scans (`startReadingScans`).
     @ObservationIgnored var scanTask: Task<Void, Never>?
     /// Reads the text in scans.

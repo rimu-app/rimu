@@ -562,8 +562,9 @@ messages", or "Couldn't send" with the server's error when the waiting mail
 could not be handed to the outgoing server at all, in which case the rest of
 the round still runs; a round that changed nothing logs nothing), a sent
 message whose stored file cannot be read for its copy in Sent ("Couldn't save 1
-sent message to Sent", once and not every round, `AppModel.sentCopiesUnreadable`;
-the copy is made when the file is back), failures ("Couldn't
+sent message to Sent", once for each message and not every round,
+`AppModel.sentCopiesUnreadable`; the copy is made when the file is back),
+failures ("Couldn't
 reach imap.example.com" for an unreachable server, named by the account's
 configured host from `accountServers`, looked up once per account; else the
 status line's words), new inbox mail from live updates, a dropped live

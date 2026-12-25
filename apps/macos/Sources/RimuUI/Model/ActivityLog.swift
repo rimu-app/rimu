@@ -101,11 +101,14 @@ public final class ActivityLog {
     }
 
     /// Log an entry and store it. An error that repeats the newest entry of
-    /// the same account (same text and message) is not logged again.
+    /// the same account (same text and message) is not logged again, unless
+    /// the caller knows that it is another one.
     ///
-    /// - Parameter entry: The entry.
-    public func record(_ entry: ActivityEntry) {
-        if entry.status == .error, let last = entries.first(where: { $0.accountID == entry.accountID }),
+    /// - Parameters:
+    ///   - entry: The entry.
+    ///   - isNew: Whether an error is new even when it reads like the newest entry.
+    public func record(_ entry: ActivityEntry, isNew: Bool = false) {
+        if !isNew, entry.status == .error, let last = entries.first(where: { $0.accountID == entry.accountID }),
             last.status == .error, last.text == entry.text, last.detail?.message == entry.detail?.message
         {
             return
