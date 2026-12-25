@@ -597,15 +597,10 @@ fn a_recovery_an_earlier_version_began_puts_the_templates_together() {
                 store.remove_template(old).unwrap();
                 template(&store, "New", &["new.txt"]);
                 spoil_table(store, &places.store, "template");
-                let work = places.store.join(WORK_DIR);
-                crate::private_dir::create_private_dir(&work).unwrap();
-                let messages = BlobStore::open(&places.store.join(BLOBS_DIR)).unwrap();
-                let plan = salvage(&places, &work, &messages, NOW).unwrap();
+                let (work, plan) = salvaged(&places);
                 let folder = places.damaged.join(&plan.folder);
                 if is_moved {
-                    std::fs::create_dir_all(&folder).unwrap();
-                    std::fs::rename(places.store.join(DB_NAME), folder.join(DB_NAME)).unwrap();
-                    std::fs::write(work.join(MOVED), b"").unwrap();
+                    move_damaged(&places, &work, &plan);
                 }
                 let mut json = serde_json::json!({ "folder": plan.folder, "incomplete": plan.incomplete });
                 if lists_files {
@@ -631,26 +626,134 @@ fn a_recovery_an_earlier_version_began_puts_the_templates_together() {
     assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
 }
 
-/// The copy that an earlier version made does not open any more: what it had
-/// read from it is used.
+/// What a test does to the copy of the database that a recovery works on.
+fn spoil_copy(work: &Path, how: &str) {
+    let copy = work.join(COPY);
+    let bytes = std::fs::read(&copy).unwrap();
+    match how {
+        "gone" => std::fs::remove_file(&copy).unwrap(),
+        "empty" => std::fs::write(&copy, b"").unwrap(),
+        "no database" => std::fs::write(&copy, "no database").unwrap(),
+        // The schema can be read, and hardly any table.
+        "cut off" => std::fs::write(&copy, &bytes[..bytes.len() / 3]).unwrap(),
+        "whole" => {}
+        other => panic!("{other}"),
+    }
+}
+
+/// The copy that an earlier version made is not whole any more, before or
+/// after the damaged files were moved, and there is no backup: what had been
+/// read from it is used, with the bytes of all files.
 #[test]
-fn a_recovery_an_earlier_version_began_goes_on_without_its_copy() {
-    let dir = tempfile::tempdir().unwrap();
-    let places = places(dir.path());
-    let store = full_store(&places.store);
-    template(&store, "Quote", &["rates.txt"]);
-    spoil_table(store, &places.store, "mailbox_message");
+fn a_recovery_an_earlier_version_began_keeps_what_it_had_read() {
+    let mut wrong = Vec::new();
+    for how in ["whole", "gone", "empty", "no database", "cut off"] {
+        for is_moved in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let places = places(dir.path());
+            let store = full_store(&places.store);
+            template(&store, "Quote", &["rates.txt"]);
+            spoil_table(store, &places.store, "mailbox_message");
+            let (work, plan) = salvaged(&places);
+            let read = Backup::read(&work.join(SALVAGED)).unwrap().data;
+            let json = serde_json::json!({ "folder": plan.folder, "incomplete": plan.incomplete });
+            std::fs::write(work.join(PLAN), json.to_string()).unwrap();
+            if is_moved {
+                move_damaged(&places, &work, &plan);
+            }
+            spoil_copy(&work, how);
+            let report = recover(&places, NOW).unwrap();
+            let store = Store::open(&places.store).unwrap();
+            let found = templates(&store);
+            let expected = list(&[("Offer", &["price.pdf"]), ("Quote", &["rates.txt"])]);
+            let accounts = store.accounts().unwrap().len();
+            if found != expected || accounts != read.accounts.len() || report.lost != LostFiles::default() {
+                wrong.push(format!("{how}, moved: {is_moved}: {found:?}, {accounts} accounts, lost {:?}", report.lost));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Neither what was read nor the copy can be used any more, and the damaged
+/// files are where they were: the recovery starts anew from them.
+#[test]
+fn a_recovery_without_its_files_starts_anew() {
+    for how in ["gone", "empty", "no database"] {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let store = full_store(&places.store);
+        template(&store, "Quote", &["rates.txt"]);
+        spoil_table(store, &places.store, "mailbox_message");
+        let (work, _) = salvaged(&places);
+        std::fs::write(work.join(SALVAGED), "no backup").unwrap();
+        spoil_copy(&work, how);
+        recover(&places, NOW).unwrap();
+        let found = templates(&Store::open(&places.store).unwrap());
+        assert_eq!(found, list(&[("Offer", &["price.pdf"]), ("Quote", &["rates.txt"])]), "{how}");
+    }
+}
+
+/// The list of templates is damaged, and there may be a backup without the
+/// permanent keys. The plan of an earlier version lists the files of those that could
+/// not be read: the clear ones go back, and the others are told as lost.
+#[test]
+fn files_only_an_earlier_plan_lists_are_given_back_or_told() {
+    let mut wrong = Vec::new();
+    for how in ["whole", "gone", "empty", "no database", "cut off"] {
+        for has_backup in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let places = places(dir.path());
+            let store = full_store(&places.store);
+            template(&store, "Quote", &["rates.txt"]);
+            let clear = "UPDATE template SET key = ''; UPDATE template_file SET template_key = ''";
+            store.write(|tx| Ok(tx.execute_batch(clear)?)).unwrap();
+            if has_backup {
+                store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+            }
+            template(&store, "New", &["later.txt"]);
+            store.write(|tx| Ok(tx.execute_batch(clear)?)).unwrap();
+            spoil_table(store, &places.store, "template");
+            let (work, plan) = salvaged(&places);
+            let files: Vec<_> = plan.unread_templates.iter().map(|template| &template.files).collect();
+            assert_eq!(files.len(), 3);
+            let json =
+                serde_json::json!({ "folder": plan.folder, "incomplete": plan.incomplete, "stray_template_files": files });
+            std::fs::write(work.join(PLAN), json.to_string()).unwrap();
+            spoil_copy(&work, how);
+            let report = recover(&places, NOW).unwrap();
+            let found = templates(&Store::open(&places.store).unwrap());
+            let (expected, lost) = if has_backup {
+                (list(&[("Offer", &["price.pdf"]), ("Quote", &["rates.txt"])]), lost_files(&[("", "later.txt")]))
+            } else {
+                (list(&[]), lost_files(&[("", "price.pdf"), ("", "rates.txt"), ("", "later.txt")]))
+            };
+            if found != expected || report.lost != lost {
+                wrong.push(format!("{how}, backup: {has_backup}: {found:?}, lost {:?}", report.lost));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Read a damaged store as the first step of a recovery does.
+///
+/// Input: the places. Returns the working directory and the plan.
+fn salvaged(places: &RecoveryPlaces) -> (PathBuf, Plan) {
     let work = places.store.join(WORK_DIR);
     crate::private_dir::create_private_dir(&work).unwrap();
     let messages = BlobStore::open(&places.store.join(BLOBS_DIR)).unwrap();
-    let plan = salvage(&places, &work, &messages, NOW).unwrap();
-    let json = serde_json::json!({ "folder": plan.folder, "incomplete": plan.incomplete });
-    std::fs::write(work.join(PLAN), json.to_string()).unwrap();
-    std::fs::write(work.join(COPY), "no database").unwrap();
+    let plan = salvage(places, &work, &messages, NOW).unwrap();
+    (work, plan)
+}
 
-    recover(&places, NOW).unwrap();
-    let found = templates(&Store::open(&places.store).unwrap());
-    assert_eq!(found, list(&[("Offer", &["price.pdf"]), ("Quote", &["rates.txt"])]));
+/// Move the damaged database away, as a recovery does before it puts the new
+/// one in place. Inputs: the places, the working directory and the plan.
+fn move_damaged(places: &RecoveryPlaces, work: &Path, plan: &Plan) {
+    let folder = places.damaged.join(&plan.folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::rename(places.store.join(DB_NAME), folder.join(DB_NAME)).unwrap();
+    std::fs::write(work.join(MOVED), b"").unwrap();
 }
 
 /// Files of a draft and parts of a rule that were lost are put back into

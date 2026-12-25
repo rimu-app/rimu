@@ -71,7 +71,7 @@ mod waiting;
 mod withheld;
 
 pub use accounts::{RemovedRows, UnsentDraft};
-pub use actions::{Action, ActionId, ActionKind, ActionTarget, Claim, Refused, ToSend, UndoneActions};
+pub use actions::{Action, ActionId, ActionKind, ActionTarget, Claim, LabelCopy, Refused, ToSend, UndoneActions};
 pub use addresses::AddressSuggestion;
 pub use attached_files::{AttachedFile, SentCopy};
 pub use backup::{

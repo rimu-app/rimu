@@ -373,6 +373,7 @@ extension AppModel {
             compose.requestWindow(editor.id)
             return
         }
+        editors.moves(editor.id)
         for reader in [reader] + conversationTabs.map(\.reader) where reader.quickReply?.compose === editor {
             reader.quickReply = nil
         }

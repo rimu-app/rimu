@@ -2866,8 +2866,15 @@ Every undoable action (archive, trash, star and read changes, a removed
 sender rule, a send) goes on an undo history of the last 20 actions of this
 run, kept in memory only. `z`, `Cmd+Z` (Edit › Undo, "Undo <action>") and the
 palette's Undo take back its newest action with no time limit, one per press,
-restoring the list and selection as the undo bar does; the core undoes even
-changes that already reached the server. The undo bar still shows only the
+restoring the list and selection as the undo bar does. The core also undoes
+changes that already reached the server: read marks and stars, and a label
+taken off, as long as the copy they were made on is there. A move (archive,
+trash) or an added label can be undone then only if the server named the new
+copy in its answer (`COPYUID`, from servers with UIDPLUS); before it is sent,
+always. Otherwise the undo is refused. One pressed while the change is on its
+way is accepted and may still be given up, when the answer names no copy or
+that copy is gone or replaced: the change stands then, which so far only the
+count `actions_rejected` says. The undo bar still shows only the
 latest action for five seconds (a send: for its undo-send delay), and its
 Undo removes that action from the history. A send can only be cancelled
 within its undo-send delay (Settings › General, five seconds by default;
@@ -3335,8 +3342,10 @@ goes into its text, however long that takes to appear, and never acts on the
 mail behind (`EditorsAhead`), nor goes into another text that still has the
 keyboard. A click, choosing something else or Esc ends the wait and drops what
 was typed; from then on the keys act on the mail again, also while the editor
-is still being opened. A chord with Command or Control is not kept: New
+is still being opened. A reply or forward that cannot be started leaves the
+reply that is there as it is, and what was typed for it is dropped. A chord with Command or Control is not kept: New
 Message, Quit and the like work, Paste goes nowhere until the text is there.
+The same goes for "Full editor" (`Cmd+O`), from the key on.
 
 While a compose window has the keyboard (`ComposeCenter.hasKeyboard`; a file
 panel in front of it counts as the window) the menus' commands about mail,
