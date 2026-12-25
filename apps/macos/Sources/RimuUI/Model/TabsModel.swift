@@ -42,10 +42,14 @@ public final class TabsModel {
 
     /// Add a tab after the others and show it.
     ///
-    /// - Parameter tab: The new tab.
-    public func append(_ tab: MailTab) {
+    /// - Parameters:
+    ///   - tab: The new tab.
+    ///   - inFront: Whether to show it; `false` when another was chosen meanwhile.
+    public func append(_ tab: MailTab, inFront: Bool = true) {
         tabs.append(tab)
-        choose(tab)
+        if inFront {
+            choose(tab)
+        }
     }
 
     /// Show a mail tab.

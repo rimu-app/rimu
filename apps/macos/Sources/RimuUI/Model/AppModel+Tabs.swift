@@ -110,7 +110,9 @@ extension AppModel {
         }
         openings += 1
         if let existing = tabs.tab(forThread: row.threadId) {
-            tabs.activate(existing)
+            if mayComeInFront {
+                tabs.activate(existing)
+            }
             await openAgain(existing, from: row, expanding: list.showsConversations ? nil : row.id, highlight: searchHighlight(for: row))
             runningTurn?.arrive()
             return
@@ -121,7 +123,7 @@ extension AppModel {
             translationTarget: { [translation] in translation.target },
             alwaysTranslated: { [translation] in translation.settings.alwaysLanguages },
             simplifies: { [simplified] in simplified.isSimplified($0) })
-        tabs.append(tab)
+        tabs.append(tab, inFront: mayComeInFront)
         let hit: UInt64? = list.showsConversations ? nil : row.id
         let load: ReaderLoad = tab.reader.beginShow(
             row, conversation: true, expanding: hit, highlight: searchHighlight(for: row))

@@ -513,27 +513,19 @@ extension AppModel {
 
     /// `o`: open the selected row in the reading pane (the first row when
     /// none is selected) and give the list the keyboard, as a click does.
-    func openSelectedConversation() async {
-        guard tabs.active == nil else {
-            return
+    ///
+    /// - Returns: What is left to do.
+    func beginOpeningSelected() -> CursorMove {
+        guard tabs.active == nil, let item = list.selection ?? list.rows.first.map({ .conversation($0.id) }) else {
+            return .nothing
         }
-        switch list.selection {
-        case .conversation(let id):
-            await activate(id)
-        case .child(let row, let message):
-            await activateChild(row: row, message: message)
-        case .none:
-            guard let first = list.rows.first else {
-                return
-            }
-            await activate(first.id)
-        }
+        let move: CursorMove = beginActivating(item)
         focusRequest = .list
+        return move
     }
 
     /// `g` `i`: show All inboxes in the mailbox tab.
     func goToInbox() async {
-        tabs.selectMailbox()
         await select(.smart(.allInboxes))
     }
 }

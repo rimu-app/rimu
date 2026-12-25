@@ -11,6 +11,8 @@ enum CursorMove {
     case row(RowOpening)
     /// Show the message the focus is on now, in this reader.
     case message(FocusMove, in: ReaderModel)
+    /// Open this draft, of the row or child row the cursor is on now, in compose.
+    case draft(MessageRow, at: ListItem)
 }
 
 /// A list row that began to open (`AppModel.beginShow`).
@@ -78,7 +80,8 @@ extension AppModel {
         return await list.readOn() && turn?.isRunning ?? true
     }
 
-    /// Move the cursor in the list, the focus in a conversation, or the end of the selection.
+    /// Move the cursor in the list, the focus in a conversation, the end of
+    /// the selection, or the keyboard into the find bar.
     ///
     /// - Parameters:
     ///   - command: The command.
@@ -104,11 +107,19 @@ extension AppModel {
             return beginExtending(by: 1)
         case .extendSelectionUp:
             return beginExtending(by: -1)
+        case .openConversation:
+            return beginOpeningSelected()
+        case .findInMessage:
+            // The bar comes up over the pane in front, or the keyboard goes back into its field.
+            if findUnavailableReason == nil {
+                shown.find.open()
+            }
+            return .nothing
         case .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .markUnread, .markRead, .toggleRead, .focusSearch,
             .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward, .openCommandPalette, .addAccount,
-            .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .selectAll, .print,
+            .openInNewTab, .openInNewWindow, .closeTab, .goToInbox, .showActivity, .selectAll, .print,
             .printConversation, .saveSearch, .filterUnread, .filterStarred, .filterAttachments, .saveMessage,
-            .saveAllAttachments, .showHeaders, .showRawMessage, .findInMessage, .findNextMatch, .findPreviousMatch:
+            .saveAllAttachments, .showHeaders, .showRawMessage, .findNextMatch, .findPreviousMatch:
             return nil
         }
     }
@@ -125,6 +136,8 @@ extension AppModel {
             await finishShow(opening)
         case .message(let arrival, let shown):
             await markExpandedRead(await shown.finishFocus(arrival), in: shown)
+        case .draft(let message, let item):
+            await finishDraft(message, at: item)
         }
     }
 

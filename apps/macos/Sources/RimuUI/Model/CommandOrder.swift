@@ -51,6 +51,8 @@ final class CommandTurn {
     let given: ContinuousClock.Instant = .now
     /// What it is still to do to the undo history.
     var historyEffect: HistoryEffect
+    /// `TabsModel.choices` when it began: a tab chosen after that stays in front.
+    var tabChoices: Int?
     /// The order it is in.
     private let order: CommandOrder
     /// The turn an Undo came after without waiting in line (`afterOthers`).
@@ -98,6 +100,11 @@ final class CommandTurn {
     /// the user went on to something else before it did.
     var isRunning: Bool {
         order.running === self
+    }
+
+    /// Whether later commands wait for this one in every window it holds back.
+    var isRunningEverywhere: Bool {
+        isRunning && twin?.isRunning ?? true
     }
 
     /// Whether Undo may be about what it does, and so comes after it.

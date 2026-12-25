@@ -61,12 +61,7 @@ extension AppModel {
         let move: CursorMove
         switch action {
         case .activate:
-            clearSelection()
-            if let row = list.rows.first(where: { $0.id == id }), isDraft(row) {
-                list.select(id)
-                return Task { await rowClicked(id, action) }
-            }
-            move = beginShow(id, markRead: true)
+            move = beginActivating(.conversation(id))
         case .toggleSelection:
             move = beginToggling(id)
         case .selectRange:
@@ -92,12 +87,7 @@ extension AppModel {
         switch action {
         case .activate, .selectRange:
             commandOrder.rowClicked(row, keepsSelection: false)
-            clearSelection()
-            if let child = list.children(of: row).first(where: { $0.id == message }), isDraft(child) {
-                list.selectChild(row: row, message: message)
-                return Task { await childClicked(row: row, message: message, action) }
-            }
-            let move: CursorMove = beginShow(row, markRead: true, child: message)
+            let move: CursorMove = beginActivating(.child(row: row, message: message))
             return Task { await finish(move) }
         case .toggleSelection, .openInTab, .openInWindow:
             // These are about the conversation.

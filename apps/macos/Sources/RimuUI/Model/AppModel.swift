@@ -558,7 +558,7 @@ public final class AppModel {
     ///   - revealsMailboxTab: Whether the mailbox tab is brought to the front.
     private func showMailbox(_ selection: SidebarSelection, revealsMailboxTab: Bool) async {
         if revealsMailboxTab {
-            tabs.selectMailbox()
+            revealMailboxTab()
             cancelTypedQuery()
             columns.closeSidebarOverList()
         }
@@ -719,7 +719,7 @@ public final class AppModel {
             return
         }
         if revealsMailboxTab {
-            tabs.selectMailbox()
+            revealMailboxTab()
         }
         if !list.isSearch {
             selectionBeforeSearch = sidebar.selection
@@ -782,9 +782,9 @@ public final class AppModel {
     func carryOut(_ command: MailCommand, from origin: ReplyOrigin?, on target: CommandTarget) async {
         // Taken before anything below waits.
         let origin: ReplyOrigin = origin ?? replyOrigin()
-        if sources.focused != nil, Self.actsOnSourceWindow(command) {
+        if target.sourceWindow != nil, Self.actsOnSourceWindow(command) {
             // A source window has the keyboard: the three commands are about its message.
-            await performInSourceWindow(command)
+            await performInSourceWindow(command, of: target)
             return
         }
         if let reason = messageFileUnavailableReason(command) {
@@ -816,7 +816,7 @@ public final class AppModel {
         }
         switch command {
         case .next, .previous, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .toggleSelection,
-            .extendSelectionDown, .extendSelectionUp:
+            .extendSelectionDown, .extendSelectionUp, .openConversation, .findInMessage:
             guard CommandTurn.Scope.current?.isRunning ?? true else {
                 // The user went somewhere else before this began: it is not about that.
                 return
@@ -899,8 +899,6 @@ public final class AppModel {
             if let tab = target.place.tab {
                 tabs.close(tab)
             }
-        case .openConversation:
-            await openSelectedConversation()
         case .goToInbox:
             await goToInbox()
         case .showActivity:
@@ -916,9 +914,9 @@ public final class AppModel {
                 await openLabelPicker(for: [row], in: target.place)
             }
         case .print:
-            await printOpen(.message)
+            await printOpen(.message, of: target.open)
         case .printConversation:
-            await printOpen(.conversation)
+            await printOpen(.conversation, of: target.open)
         case .saveSearch:
             beginSavingSearch()
         case .filterUnread:
@@ -928,19 +926,17 @@ public final class AppModel {
         case .filterAttachments:
             await toggleQuickFilter(.attachments)
         case .saveMessage:
-            await saveMessageOpen()
+            await saveMessageOpen(of: target)
         case .saveAllAttachments:
-            await saveAllAttachmentsOpen()
+            await saveAllAttachmentsOpen(of: target.open)
         case .showHeaders:
-            await showSourceOpen(.headers)
+            await showSourceOpen(.headers, of: target)
         case .showRawMessage:
-            await showSourceOpen(.raw)
-        case .findInMessage:
-            findInMessage()
+            await showSourceOpen(.raw, of: target)
         case .findNextMatch:
-            await openFind?.step(by: 1)
+            await target.openFind?.step(by: 1)
         case .findPreviousMatch:
-            await openFind?.step(by: -1)
+            await target.openFind?.step(by: -1)
         }
     }
 
@@ -1428,13 +1424,13 @@ public final class AppModel {
     private func outcome(of request: UndoRequest, answer: TimedUndoAnswer) async -> UndoOutcome {
         switch request.offer.kind {
         case .move(let actions, let messageID):
-            return await undoAction(actions, messageID: messageID, reselect: true)
+            return await undoAction(actions, messageID: messageID, since: request.choice)
         case .flag(let actions, let messageID):
-            return await undoAction(actions, messageID: messageID, reselect: false)
+            return await undoAction(actions, messageID: messageID, since: nil)
         case .markedAllRead(let batchID, let accountIDs):
             return await undoBatch(batchID, accountIDs: accountIDs)
         case .deletedForGood(_, let messageID, let accountIDs):
-            return await showBatchUndone(answer, accountIDs: accountIDs, reselecting: messageID)
+            return await showBatchUndone(answer, accountIDs: accountIDs, reselecting: messageID, since: request.choice)
         case .send(_, let draftID):
             return .of(await showSendUndone(draftID: draftID, answer: answer))
         case .remoteSender(let address):
@@ -1486,13 +1482,13 @@ public final class AppModel {
     /// - Parameters:
     ///   - actions: The core's actions.
     ///   - messageID: The row it changed.
-    ///   - reselect: Whether to open the row again (it came back to the
-    ///     list), unless something else was opened meanwhile.
+    ///   - choice: What was chosen last when Undo was asked for: the row is
+    ///     opened again (it came back to the list) unless something else was
+    ///     chosen since; `nil` leaves the cursor alone.
     /// - Returns: What became of it: `.failed` when an error changed
     ///   nothing, `.refused` when some or all of it came too late.
-    private func undoAction(_ actions: UndoOffer.Actions, messageID: UInt64, reselect: Bool) async -> UndoOutcome {
+    private func undoAction(_ actions: UndoOffer.Actions, messageID: UInt64, since choice: LastChoice?) async -> UndoOutcome {
         let service: MailService = self.service
-        let choices: Int = reader.choices
         do {
             let undone: Bool = try await Background.run {
                 switch actions {
@@ -1509,7 +1505,7 @@ public final class AppModel {
             // Of a conversation the rest may have come back.
             await refreshAfterChange()
             var opening: CursorMove = .nothing
-            if reselect, choices == reader.choices, list.rows.contains(where: { $0.id == messageID }) {
+            if let choice, choice == lastChoice, list.rows.contains(where: { $0.id == messageID }) {
                 opening = beginShow(messageID, markRead: false, isChoice: false)
             } else if list.selectedID == messageID, let row = list.selectedRow {
                 reader.refresh(row)

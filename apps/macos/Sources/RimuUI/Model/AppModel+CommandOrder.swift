@@ -139,7 +139,7 @@ extension AppModel {
             return .selection
         case .goToInbox, .clearSearch, .filterUnread, .filterStarred, .filterAttachments:
             return .list
-        case .closeTab, .openConversation:
+        case .closeTab:
             return .place
         case .openInNewTab:
             return target.place.tab == nil && target.row != nil ? .place : nil
@@ -152,7 +152,7 @@ extension AppModel {
         case .previous, .focusSearch, .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread,
             .lastInThread, .firstInThread, .openCommandPalette, .addAccount, .openInNewWindow, .showActivity,
             .toggleSelection, .extendSelectionUp, .print, .printConversation, .saveSearch, .saveMessage, .showHeaders,
-            .showRawMessage, .saveAllAttachments, .findInMessage, .findNextMatch, .findPreviousMatch:
+            .showRawMessage, .saveAllAttachments, .findInMessage, .findNextMatch, .findPreviousMatch, .openConversation:
             return nil
         }
     }
@@ -174,6 +174,7 @@ extension AppModel {
         }
         let turn: CommandTurn = given ?? order.begin(change)
         order.note(turn, changes: change)
+        turn.tabChoices = tabs.choices
         if change == .undone, order !== commandOrder {
             turn.pair(with: commandOrder.begin(change))
         }
@@ -247,6 +248,7 @@ extension AppModel {
     func startChanging(_ change: TargetChange, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         let order: CommandOrder = commandOrder
         let turn: CommandTurn = order.begin(change)
+        turn.tabChoices = tabs.choices
         return Task {
             await CommandTurn.Scope.$current.withValue(turn) { await work() }
             order.end(turn, arrived: false)
@@ -266,8 +268,26 @@ extension AppModel {
         }
         let order: CommandOrder = commandOrder
         let turn: CommandTurn = order.begin(change)
+        turn.tabChoices = tabs.choices
         await CommandTurn.Scope.$current.withValue(turn) { await work() }
         order.end(turn, arrived: false)
+    }
+
+    /// Whether what the current task is to bring in front may come there: not
+    /// when a tab was chosen after that was asked for.
+    var mayComeInFront: Bool {
+        guard let before = CommandTurn.Scope.current?.tabChoices else {
+            return true
+        }
+        return before == tabs.choices
+    }
+
+    /// Show the mailbox tab for a command that changes the list, unless a
+    /// tab was chosen after it was given.
+    func revealMailboxTab() {
+        if mayComeInFront {
+            tabs.selectMailbox()
+        }
     }
 
     /// Show a mailbox somebody chose in the sidebar. A command given right

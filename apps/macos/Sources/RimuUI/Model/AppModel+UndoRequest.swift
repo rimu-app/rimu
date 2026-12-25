@@ -40,6 +40,9 @@ struct UndoRequest {
     /// What the core says to it, asked with the click or key itself when
     /// that can come too late (`UndoOffer.hasTimeLimit`); `nil` for anything else.
     let answer: Task<TimedUndoAnswer, Never>?
+    /// What was chosen last when it was asked for: the cursor goes back only
+    /// while that is so.
+    var choice: LastChoice
 }
 
 /// Undo: what it is about, and when it is done. Something with a time limit
@@ -125,11 +128,15 @@ extension AppModel {
     ) -> Task<Void, Never> {
         let turn: CommandTurn? = takeTurn(.undone, in: order, as: given)
         turn?.historyEffect = request == nil ? .takes : .none
+        let choice: LastChoice = lastChoice
         return Task {
             await CommandTurn.Scope.$current.withValue(turn) {
                 await turn?.afterOthers()
-                let request: UndoRequest? = request ?? undoRequest(in: order, except: turn)
+                var request: UndoRequest? = request ?? undoRequest(in: order, except: turn)
                 turn?.historyEffect = .none
+                // What the commands before it changed is not a later choice,
+                // unless somebody went somewhere else meanwhile.
+                request?.choice = turn?.isRunningEverywhere ?? true ? lastChoice : choice
                 await carryOut(request)
             }
             if let turn {
@@ -198,7 +205,7 @@ extension AppModel {
     /// - Returns: The request.
     private func undoRequest(for offer: UndoOffer) -> UndoRequest {
         undo.take(offer)
-        return UndoRequest(offer: offer, answer: askToTakeBack(offer))
+        return UndoRequest(offer: offer, answer: askToTakeBack(offer), choice: lastChoice)
     }
 
     /// Ask the core to take something back before it is too late.

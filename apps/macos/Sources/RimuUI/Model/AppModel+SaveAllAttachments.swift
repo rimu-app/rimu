@@ -33,13 +33,7 @@ extension AppModel {
     /// far as the open conversation has them loaded; `nil` when the
     /// command cannot run at all.
     var openMessageAttachments: (id: UInt64, attachments: [AttachmentInfo])? {
-        guard let message = openSourceMessage else {
-            return nil
-        }
-        let shown: ReaderModel = activeReader
-        let attachments: [AttachmentInfo] =
-            shown.state.messages.first { $0.id == message.id }?.details?.attachments ?? []
-        return (message.id, attachments)
+        openTarget.map { ($0.message.id, $0.attachments) }
     }
 
     /// Why "Save All Attachments…" cannot run now: Print's reasons, or a
@@ -52,12 +46,14 @@ extension AppModel {
     }
 
     /// The File menu's and the palette's "Save All Attachments…": save the
-    /// attachments of the message a reply would answer.
-    public func saveAllAttachmentsOpen() async {
-        guard saveAllUnavailableReason == nil, let target = openMessageAttachments else {
+    /// attachments of the message a reply would answer; nothing for fewer than two.
+    ///
+    /// - Parameter open: What was open when the command was given; `nil` for nothing.
+    func saveAllAttachmentsOpen(of open: OpenTarget?) async {
+        guard let open else {
             return
         }
-        await saveAllAttachments(from: .message(target.id), attachments: target.attachments)
+        await saveAllAttachments(from: .message(open.message.id), attachments: open.attachments)
     }
 
     /// Ask for a folder, then save every attachment of a message into it.
