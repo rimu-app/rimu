@@ -925,6 +925,8 @@ public final class AppModel {
         case .showActivity:
             activityWindowRequest += 1
         case .selectAll:
+            // Not when it was given in a mail tab, which has no list, and the mailbox tab came in front since.
+            guard target.place.tab == nil else { return }
             await selectAllConversations()
         case .move:
             if let row = target.row {

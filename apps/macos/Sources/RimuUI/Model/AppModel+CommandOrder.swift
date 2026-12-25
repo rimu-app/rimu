@@ -132,13 +132,19 @@ extension AppModel {
             return nil
         }
         switch command {
+        case .label where !target.rows.allSatisfy(usesLabels):
+            // It does nothing there.
+            return nil
         case .archive, .trash, .spam, .snooze, .move, .label:
             // In the Outbox only Delete does something: it cancels.
             return target.isInOutbox && command != .trash ? nil : .rows(Set(target.rows.map(\.id)))
         case .selectAll:
-            return .selection
-        case .goToInbox, .clearSearch, .filterUnread, .filterStarred, .filterAttachments:
+            // A mail tab has no list.
+            return target.place.tab == nil ? .selection : nil
+        case .goToInbox, .clearSearch:
             return .list
+        case .filterUnread, .filterStarred, .filterAttachments:
+            return showsQuickFilters ? .list : nil
         case .closeTab:
             return .place
         case .openInNewTab:
