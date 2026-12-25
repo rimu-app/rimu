@@ -175,31 +175,27 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   mailboxes. The opposite
   of a move or an added label acts on the copy that action made and on no
   other (`made_copies.rs`), whose UID is not known yet: it
-  is queued with UID 0, is not due, and gets the UID and UIDVALIDITY from
-  `COPYUID` (of `MOVE`, or of an earlier attempt's COPY) or from
-  the next sync that finds the copy (`settle_undone_actions`). Without
-  `COPYUID` that is the only copy of the message with a higher UID than any
-  known in the destination when the action was first sent
-  (`action.known_uid`, migration 0070), leaving out those that a change of
-  another copy of the message made; while it is open which one that made, it
-  may be any, and also when a UID from the mailbox's UIDNEXT of that time on
-  (`action.known_uidnext`) is gone again. The first sync that read the
-  mailbox to its end after the answer decides that for good, undone or not
-  (`action.made`, migration 0076): what comes later is another client's. With
-  several of them, none, or one that was gone before that sync was through,
-  nothing is moved: the move stands and counts among `actions_rejected`. The undo of an
-  action that is done (`reverse_action`) goes by the same rules, and is too
-  late where they name no copy. Every other undo too acts on the copy its
+  is queued with UID 0, is not due, and gets the UID and UIDVALIDITY that the
+  server names in the answer to that very command (`COPYUID`; also in the
+  answer to an earlier attempt's COPY) once the action has ended
+  (`settle_undone_actions`). Nothing else says which copy it is, and no copy
+  is searched: a new one in the destination may be another client's. So
+  without `COPYUID`, or with one that cannot be read or names a copy that was
+  known there before the command (`KnownUids`), the undo is given up at once:
+  the move or the label stands and counts among `actions_rejected`. The undo
+  of an action that is done (`reverse_action`) is too late then. That holds
+  for every move and label on a server without UIDPLUS once it was sent, and
+  for what was done before migration 0082, as earlier versions kept a copy
+  they had found like one that was named. Every other undo too acts on the copy its
   action was about, by UID and UIDVALIDITY (`exact_copy`), and is too late
   when that is gone, whatever other copies there are: flags go back on the
   copy they were changed on, and only those that were changed; a label goes
   back through the copy it was taken off through (`action.via_uid`,
-  migration 0077). Only a sync
-  that opened the mailbox after the server's last word on the action and read
-  it to the end (for a move, both
-  mailboxes; see "Order" under "Sync") can say that there is none. That is
-  looked at also when the server refused the action, since an attempt
-  without an answer may have made the copy all the same. A refusal that may pass (`refusals.rs`: a
+  migration 0077). A move that is refused in the end may have made a named
+  copy before. Whether its original is still there, so that there is nothing
+  to move back, only a sync can say that opened both mailboxes after the
+  refusal and read them to the end (see "Order" under "Sync"); the undo waits
+  for it. A refusal that may pass (`refusals.rs`: a
   response code such as `UNAVAILABLE` or `INUSE`, or words like "try again")
   leaves the action queued instead: it is sent again after a pause that grows
   from a minute to an hour (`postpone_action`, `action.refused_since`,

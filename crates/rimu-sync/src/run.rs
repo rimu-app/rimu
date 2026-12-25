@@ -6,7 +6,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use rimu_core::Core;
-use rimu_store::{Account, AccountId, PassFence};
+use rimu_store::{Account, AccountId, PassFence, StoreError};
 
 use crate::actions::{flush_fenced, FlushReport};
 use crate::connect::{connect_tls, login_with, ImapConnection, ImapServer, ImapStream};
@@ -175,19 +175,20 @@ where
 {
     let (sent, send_error) = send_reporting(core, account, credentials).await?;
     // A mark that waited for its message to arrive somewhere may go now.
-    let due = tokio::task::block_in_place(|| {
+    let (undone, due) = tokio::task::block_in_place(|| {
         core.store().queue_waiting_marks(account.id, unix_now())?;
-        core.store().settle_undone_actions(account.id)?;
-        core.store().due_actions(account.id, unix_now())
+        let undone = core.store().settle_undone_actions(account.id)?;
+        Ok::<_, StoreError>((undone, core.store().due_actions(account.id, unix_now())?))
     })?;
     // A sent or discarded draft's copy on the server goes now, not at the next round.
     let drafts_gone = tokio::task::block_in_place(|| core.store().draft_tombstones(account.id))?;
-    let actions = if due.is_empty() && drafts_gone.is_empty() {
+    let mut actions = if due.is_empty() && drafts_gone.is_empty() {
         FlushReport::default()
     } else {
         with_credential(credentials, |credential| async move { flush_once(core, account, &credential, connect).await })
             .await?
     };
+    actions.rejected += undone.given_up;
     Ok(DeliveryReport { sent, actions, send_error })
 }
 
@@ -440,6 +441,23 @@ mod tests {
         assert_eq!(report.actions, FlushReport { applied: 1, rejected: 0 });
         assert_eq!(state.lock().unwrap()["INBOX"].messages[&1].flags, "\\Seen");
         assert_still_queued_with_the_error(&core, &account);
+    }
+
+    /// An undo that no name of a copy came for before the app quit is given up
+    /// by the delivery pass, and told in its report.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_delivery_pass_tells_of_an_undo_that_is_given_up() {
+        let (_dir, core, account, _state) = queued_with_broken_smtp().await;
+        let store = core.store();
+        let inbox = store.mailboxes(account.id).unwrap()[0].id;
+        let archive = store.upsert_mailbox(account.id, "Archive", None).unwrap();
+        let note = store.list_mailbox(inbox, 0, 1).unwrap()[0].doc_id;
+        let moved = store.enqueue_move(inbox, note, archive, 0, 0).unwrap();
+        assert!(store.claim_action(moved).unwrap() && store.undo_action(moved).unwrap());
+        store.complete_action(moved, None).unwrap();
+        let password = Credential::Password(PASSWORD.into());
+        let report = deliver_over(&core, &account, &password, &connect_plain).await.unwrap();
+        assert_eq!(report.actions.rejected, 1);
     }
 
     /// A draft that was sent or discarded leaves the server's Drafts mailbox

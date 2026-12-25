@@ -3,10 +3,12 @@
 use std::collections::HashSet;
 
 use async_imap::imap_proto::rfc4315::UidSetMember;
-use async_imap::imap_proto::{Response, ResponseCode, Status};
+use async_imap::imap_proto::{Outcome, Response, ResponseCode, Status};
 use async_imap::Session;
 use rimu_core::Core;
-use rimu_store::{AccountId, Action, ActionKind, Fenced, Flags, MailboxId, PassFence, Refused, StoreError, Superseded, ToSend};
+use rimu_store::{
+    AccountId, Action, ActionKind, Claim, Fenced, Flags, KnownUids, MailboxId, PassFence, Refused, StoreError, Superseded, ToSend,
+};
 
 use crate::batches::{works, Flush, Work};
 use crate::commands;
@@ -29,8 +31,8 @@ pub struct FlushReport {
 
 /// Outcome of sending one action, or several together.
 pub(crate) enum Sent {
-    /// Accepted; for a move or an added label, the destination copy if the
-    /// server reported it (`COPYUID`).
+    /// Accepted; for a move or an added label, the copy it
+    /// made if the server named it (`COPYUID`).
     Applied(Option<CopiedUid>),
     /// Refused by the server with this explanation, or refused here
     /// because the copy's UID no longer names it on the server.
@@ -234,6 +236,8 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
                 })?;
                 tracing::debug!(action = action.id.0, ?copied, ?recorded, "action applied");
                 report.applied += 1;
+                // Undone meanwhile, it is taken back now, or not at all.
+                report.rejected += blocking(|| core.store().settle_undone_actions(account))?.given_up;
             }
             Ok(Sent::Rejected { reason, refused }) => {
                 tracing::warn!(action = action.id.0, reason, "server refused an action; rolling it back");
@@ -342,7 +346,8 @@ pub(crate) struct Server {
 /// (which async-imap also gives for a connection that closed during SELECT)
 /// is a protocol error, as for EXAMINE in the sync, never a renumbering.
 /// Last before its first command the action is claimed
-/// ([`rimu_store::Store::claim_action`]): one undone up to then is not sent.
+/// ([`rimu_store::Store::claim_action_for`]): one undone up to then is not
+/// sent.
 /// Each command's tagged answer is read: a STORE or EXPUNGE refused with NO
 /// or BAD rejects the action, a closed connection is an error. Returns
 /// whether the server applied or refused it, or that it is held or gone;
@@ -395,9 +400,10 @@ async fn send<S: ImapStream>(
         Some(_) => {}
         None => return Ok(Sent::Held(NUMBERING_UNKNOWN)),
     }
-    if under_fence(core, fence, || core.store().claim_action_for(action.id, &target).map(Some))? != Some(true) {
-        return Ok(Sent::Gone);
-    }
+    let known = match under_fence(core, fence, || core.store().claim_action_for(action.id, &target).map(Some))? {
+        Some(Claim::Send(known)) => known,
+        Some(Claim::NotQueued) | None => return Ok(Sent::Gone),
+    };
     match action.kind {
         ActionKind::SetFlags { add, remove } => {
             let (add, remove) = if action.takes_back {
@@ -433,16 +439,16 @@ async fn send<S: ImapStream>(
             // A move that has a copy already goes on from it: MOVE would make
             // another one.
             if server.can_move && made.is_none() {
-                return copy_command(session, format!("UID MOVE {uid} {dest_name}")).await;
+                return copy_command(session, "MOVE", uid, &dest_name, known).await;
             }
             let (made, has_uidplus) = (made.as_ref(), server.has_uidplus);
-            let moved = CopyMove { action, opened, uid, dest, dest_name: &dest_name, made, has_uidplus };
+            let moved = CopyMove { action, opened, uid, dest, dest_name: &dest_name, known, made, has_uidplus };
             copied_moves::copy_and_delete(core, fence, session, moved).await
         }
         ActionKind::AddLabel { .. } => {
             // On Gmail a copy into a label's mailbox gives the message that label.
             let label_name = quote(&other_name(&target)?);
-            copy_command(session, format!("UID COPY {uid} {label_name}")).await
+            copy_command(session, "COPY", uid, &label_name, known).await
         }
         // Always queued in a batch, whose own checks come before the command.
         ActionKind::Delete => Ok(Sent::Held("a deletion is sent only as part of a batch")),
@@ -589,31 +595,41 @@ pub(crate) fn refusal(result: async_imap::error::Result<()>) -> Result<Option<St
     }
 }
 
-/// Run `UID MOVE` or `UID COPY` and pick the new UID out of `COPYUID`.
+/// Run `UID MOVE` or `UID COPY` for one message and read which copy it made.
 ///
-/// Inputs: the session and the complete command text. async-imap's own
-/// `uid_mv` discards the `COPYUID` response code, so the responses are read
-/// here. Returns the outcome with the destination UID and the UIDVALIDITY it
-/// belongs to when the server has UIDPLUS.
-pub(crate) async fn copy_command<S: ImapStream>(session: &mut Session<S>, command: String) -> Result<Sent> {
-    let tag = session.run_command(&command).await?;
-    let mut new_uid = None;
+/// Inputs: the session, `MOVE` or `COPY`, the message's UID, the destination's
+/// quoted name and the UIDs known there before. async-imap's own `uid_mv`
+/// discards the `COPYUID` response code, so the responses are read here: it
+/// comes with the tagged OK, or before it with an untagged one, as `MOVE` has
+/// to send it. Returns the outcome, with the copy when all that the server
+/// said of it agrees ([`copied_uid`]) and it was not there before.
+pub(crate) async fn copy_command<S: ImapStream>(
+    session: &mut Session<S>,
+    verb: &'static str,
+    uid: u32,
+    dest_name: &str,
+    known: KnownUids,
+) -> Result<Sent> {
+    let tag = session.run_command(format!("UID {verb} {uid} {dest_name}")).await?;
+    // What each `COPYUID` said; `None` for one that makes no sense.
+    let mut named: Vec<Option<CopiedUid>> = Vec::new();
     loop {
         let response = session
             .read_response()
             .await?
             .ok_or_else(|| SyncError::Protocol("connection closed while moving a message".into()))?;
         match response.parsed() {
-            Response::Data { outcome, .. } => {
-                new_uid = new_uid.or(copied_uid(outcome.code.as_ref()));
-            }
+            Response::Data { status: Status::Ok, outcome } => named.extend(copied_uid(outcome, uid)),
             Response::Done { tag: done, status, outcome } if *done == tag => {
-                new_uid = new_uid.or(copied_uid(outcome.code.as_ref()));
                 let text = || outcome.information.as_deref().unwrap_or("no reason given").to_string();
                 return match status {
-                    Status::Ok => Ok(Sent::Applied(new_uid)),
+                    Status::Ok => {
+                        named.extend(copied_uid(outcome, uid));
+                        let copy = named.first().copied().flatten().filter(|first| named.iter().all(|n| n.as_ref() == Some(first)));
+                        Ok(Sent::Applied(copy.filter(|copy| !known.includes(copy.uidvalidity, copy.uid))))
+                    }
                     Status::No | Status::Bad => Ok(Sent::refused(text())),
-                    Status::PreAuth | Status::Bye => Err(SyncError::Protocol(format!("unexpected reply to {command}"))),
+                    Status::PreAuth | Status::Bye => Err(SyncError::Protocol(format!("unexpected reply to UID {verb}"))),
                 };
             }
             // Untagged EXPUNGE, EXISTS, FETCH and the like that arrive
@@ -624,23 +640,51 @@ pub(crate) async fn copy_command<S: ImapStream>(session: &mut Session<S>, comman
     }
 }
 
-/// The first destination UID of a `COPYUID` response code, with the
-/// destination's UIDVALIDITY it names.
+/// What a `COPYUID` response code says of one message's copy.
 ///
-/// Input: the response code of a reply, if any. Returns both, or `None`
-/// when the code is something else.
-fn copied_uid(code: Option<&ResponseCode<'_>>) -> Option<CopiedUid> {
-    match code {
-        Some(ResponseCode::CopyUid(uidvalidity, _, dest)) => dest.first().map(|member| CopiedUid {
-            uidvalidity: *uidvalidity,
-            uid: match member {
-                UidSetMember::Uid(uid) => *uid,
-                UidSetMember::UidRange(range) => *range.start(),
-            },
-        }),
-        // Every other response code (and none at all) carries no UID.
-        Some(_) | None => None,
+/// Inputs: the outcome of a response, and the UID of the message that was
+/// copied. The code has two sets of UIDs as long as each other, in which the
+/// messages and their copies stand at the same places. Returns `None` for a
+/// response without that code, and `Some(None)` for one that does not say
+/// where this message went: it leaves it out or has it twice, the sets do not
+/// match, a number is 0, or it cannot be read at all.
+fn copied_uid(outcome: &Outcome<'_>, uid: u32) -> Option<Option<CopiedUid>> {
+    let Some(ResponseCode::CopyUid(uidvalidity, from, to)) = &outcome.code else {
+        // A code that cannot be read is left in the text.
+        let text = outcome.information.as_deref().unwrap_or_default();
+        return text.get(..8).is_some_and(|start| start.eq_ignore_ascii_case("[COPYUID")).then_some(None);
+    };
+    let ranges = |set: &[UidSetMember]| -> Vec<std::ops::RangeInclusive<u32>> {
+        set.iter()
+            .map(|member| match member {
+                UidSetMember::Uid(uid) => *uid..=*uid,
+                UidSetMember::UidRange(range) => range.clone(),
+            })
+            .collect()
+    };
+    let (from, to) = (ranges(from), ranges(to));
+    let length = |range: &std::ops::RangeInclusive<u32>| u64::from(range.end() - range.start()) + 1;
+    let total = |set: &[std::ops::RangeInclusive<u32>]| set.iter().map(length).sum::<u64>();
+    let mut places = Vec::new();
+    let mut before = 0;
+    for range in &from {
+        if range.contains(&uid) {
+            places.push(before + u64::from(uid - range.start()));
+        }
+        before += length(range);
     }
+    let [mut place] = places[..] else { return Some(None) };
+    if total(&from) != total(&to) || *uidvalidity == 0 {
+        return Some(None);
+    }
+    for range in &to {
+        if place < length(range) {
+            let uid = range.start() + place as u32;
+            return Some((uid != 0).then_some(CopiedUid { uidvalidity: *uidvalidity, uid }));
+        }
+        place -= length(range);
+    }
+    Some(None)
 }
 
 /// IMAP names of the flags in a set, space separated.
@@ -685,11 +729,37 @@ mod tests {
         assert_eq!(quote("Work/\"Big\" deal"), "\"Work/\\\"Big\\\" deal\"");
     }
 
+    /// The copy is the one at the message's place among the copies, and there
+    /// is none when that place cannot be told.
     #[test]
-    fn copyuid_gives_the_first_destination_uid() {
-        let code = ResponseCode::CopyUid(1, vec![UidSetMember::Uid(5)], vec![UidSetMember::UidRange(42..=43)]);
-        assert_eq!(copied_uid(Some(&code)), Some(CopiedUid { uidvalidity: 1, uid: 42 }));
-        assert_eq!(copied_uid(Some(&ResponseCode::ReadOnly)), None);
-        assert_eq!(copied_uid(None), None);
+    fn copyuid_names_the_copy_at_the_messages_place() {
+        let (one, range) = (UidSetMember::Uid, |from, to| UidSetMember::UidRange(from..=to));
+        let cases = [
+            (1, vec![one(5)], vec![one(42)], Some(42)),
+            (1, vec![range(3, 6)], vec![range(42, 45)], Some(44)),
+            (1, vec![one(9), range(4, 5)], vec![one(50), one(7), one(60)], Some(60)),
+            (1, vec![one(5)], vec![range(42, 43)], None),
+            (1, vec![range(5, 6)], vec![one(42)], None),
+            (1, vec![one(4)], vec![one(42)], None),
+            (1, vec![one(5), range(4, 6)], vec![range(42, 45)], None),
+            (1, vec![one(5)], vec![one(0)], None),
+            (0, vec![one(5)], vec![one(42)], None),
+            (1, vec![range(0, u32::MAX), one(5)], vec![range(0, u32::MAX), one(5)], None),
+            (1, vec![range(0, u32::MAX)], vec![range(0, u32::MAX)], Some(5)),
+        ];
+        for (uidvalidity, from, to, expected) in cases {
+            let case = format!("{uidvalidity} {from:?} {to:?}");
+            let outcome = Outcome { code: Some(ResponseCode::CopyUid(uidvalidity, from, to)), information: None };
+            let expected = expected.map(|uid| CopiedUid { uidvalidity, uid });
+            assert_eq!(copied_uid(&outcome, 5), Some(expected), "{case}");
+        }
+        for (code, text, expected) in [
+            (None, None, None),
+            (Some(ResponseCode::ReadOnly), Some("COPYUID"), None),
+            (None, Some("[COPYUID 1 5] done"), Some(None)),
+            (None, Some("moved"), None),
+        ] {
+            assert_eq!(copied_uid(&Outcome { code, information: text.map(Into::into) }, 5), expected, "{text:?}");
+        }
     }
 }
