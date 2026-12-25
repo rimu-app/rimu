@@ -7,6 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::db::Store;
 use crate::error::Result;
+use crate::stale_index::note_stale;
 
 /// Whether a message's row says something else about its content than its
 /// parsed form does.
@@ -41,7 +42,8 @@ pub(crate) fn content_differs(conn: &Connection, id: i64, parsed: &ParsedMessage
 /// message for the keyword index and the system's search again.
 ///
 /// Inputs: the write transaction, the message's row id and its parsed form.
-/// The columns [`content_differs`] compares are replaced, and a note is left
+/// The columns [`content_differs`] compares are replaced, what the search
+/// indexes hold counts as stale (`stale_index`), and a note is left
 /// that the system's search must drop what it holds of the message first
 /// (see [`Store::relist_message`]).
 pub(crate) fn write_content(tx: &Transaction<'_>, id: i64, parsed: &ParsedMessage) -> Result<()> {
@@ -55,6 +57,7 @@ pub(crate) fn write_content(tx: &Transaction<'_>, id: i64, parsed: &ParsedMessag
     // Noted even when the message is not marked as listed: a batch
     // with the old content may be on its way to the system.
     tx.execute("INSERT OR IGNORE INTO system_search_removed (message_id) VALUES (?1)", [id])?;
+    note_stale(tx, id)?;
     tx.execute("DELETE FROM attachment WHERE message_id = ?1", [id])?;
     let mut insert = tx.prepare_cached(
         "INSERT INTO attachment (message_id, ord, filename, mime, size, content_id, inline)
@@ -63,6 +66,19 @@ pub(crate) fn write_content(tx: &Transaction<'_>, id: i64, parsed: &ParsedMessag
     for (ord, att) in parsed.attachments.iter().enumerate() {
         insert.execute(params![id, ord as i64, att.filename, att.mime, att.size as i64, att.content_id, att.inline])?;
     }
+    Ok(())
+}
+
+/// Store a named setting in a transaction.
+///
+/// Inputs: the transaction, the name and the value, which replaces any
+/// earlier one.
+pub(crate) fn write_setting(tx: &Transaction<'_>, name: &str, value: &str) -> Result<()> {
+    tx.execute(
+        "INSERT INTO setting (name, value) VALUES (?1, ?2)
+         ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+        params![name, value],
+    )?;
     Ok(())
 }
 
@@ -130,14 +146,7 @@ impl Store {
     /// Inputs: its name and the value, which replaces any earlier one.
     /// Returns an error if the write fails.
     pub fn set_setting(&self, name: &str, value: &str) -> Result<()> {
-        self.write(|tx| {
-            tx.execute(
-                "INSERT INTO setting (name, value) VALUES (?1, ?2)
-                 ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-                params![name, value],
-            )?;
-            Ok(())
-        })
+        self.write(|tx| write_setting(tx, name, value))
     }
 }
 

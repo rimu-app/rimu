@@ -684,11 +684,24 @@ impl Core {
     /// encrypted messages that open are listed and queued for the index
     /// by what is inside; turned off, what was kept of them is replaced
     /// and removed from the index, the vectors and the system's search
-    /// (at the app's next pass over it). Returns how many
+    /// (at the app's next pass over it). Turned off, no search finds an
+    /// encrypted message by what the indexes hold of it from the moment the
+    /// choice is stored, also when the program ends then or an index cannot
+    /// be written (see `stale_index`). Returns how many
     /// messages changed.
     pub fn set_search_encrypted_mail(&self, on: bool) -> Result<usize> {
-        self.store().set_setting(SEARCH_SETTING, if on { "1" } else { "0" })?;
-        self.encryption.search.store(on, Ordering::SeqCst);
+        if on {
+            self.store().set_setting(SEARCH_SETTING, "1")?;
+            self.encryption.search.store(true, Ordering::SeqCst);
+        } else {
+            // First, so that nothing read from here on has the inside of a
+            // message: what was read before is noted by the next step.
+            let before = self.encryption.search.swap(false, Ordering::SeqCst);
+            if let Err(error) = self.store().set_setting_against_encrypted_text(SEARCH_SETTING, "0") {
+                self.encryption.search.store(before, Ordering::SeqCst);
+                return Err(error.into());
+            }
+        }
         self.encryption.listing_changed();
         self.relist_encrypted_mail()
     }
@@ -704,7 +717,8 @@ impl Core {
     /// ([`Core::system_search_removed`]) and is given the message again.
     /// Indexing is held off meanwhile, so no message is indexed in a form
     /// that is being replaced. A pass that was cut short is finished by the
-    /// next one. Returns how many messages changed.
+    /// next one, and an index that cannot be written now is put right by the
+    /// next indexing. Returns how many messages changed.
     pub fn relist_encrypted_mail(&self) -> Result<usize> {
         let _gate = self.index_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut changed = 0;
@@ -713,6 +727,7 @@ impl Core {
                 changed += 1;
             }
         }
+        self.remove_replaced_text();
         Ok(changed)
     }
 
@@ -724,11 +739,16 @@ impl Core {
     fn relist_encrypted_message(&self, id: DocId) -> Result<bool> {
         let Ok(raw) = self.store().raw_message(id) else { return Ok(false) };
         let Some(parsed) = self.listed(&raw, &rimu_mime::no_extract) else { return Ok(false) };
-        let changed = self.store().relist_message(id, &parsed)?;
-        if changed {
-            self.forget_indexed(&[id])?;
+        Ok(self.store().relist_message(id, &parsed)?)
+    }
+
+    /// Take what was replaced out of the search indexes; the caller holds
+    /// `index_gate`. A failure is logged: no search uses it any more, and the
+    /// next indexing tries again.
+    fn remove_replaced_text(&self) {
+        if let Err(error) = self.remove_stale_entries() {
+            tracing::warn!(%error, "the old text of encrypted messages is still in a search index");
         }
-        Ok(changed)
     }
 
     /// Look again at an encrypted message that was just stored, when the
@@ -739,7 +759,7 @@ impl Core {
     /// Inputs: the message, stored and marked as encrypted, and
     /// [`EncryptionState::listing_changes`] from before it was read. A
     /// change after the last look has its own pass still ahead, which finds
-    /// the message. Returns an error when the row or an index cannot be
+    /// the message. Returns an error when the row cannot be
     /// written.
     pub(crate) fn relist_if_changed(&self, id: DocId, mut seen: u64) -> Result<()> {
         loop {
@@ -749,7 +769,9 @@ impl Core {
             }
             seen = changes;
             let _gate = self.index_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            self.relist_encrypted_message(id)?;
+            if self.relist_encrypted_message(id)? {
+                self.remove_replaced_text();
+            }
         }
     }
 

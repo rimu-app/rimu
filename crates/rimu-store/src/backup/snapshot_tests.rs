@@ -9,7 +9,7 @@ use crate::db::Store;
 
 /// Tables with nothing to back up, and why. "Mail" is made again by sync,
 /// "derived" from other tables, "fetched" is on the internet.
-const LEFT_OUT: [(&str, &str); 31] = [
+const LEFT_OUT: [(&str, &str); 32] = [
     ("account_id_floor", "in the header's ids"),
     ("action", "queued changes of mail are not repeated after a restore"),
     ("action_batch", "as `action`"),
@@ -36,6 +36,7 @@ const LEFT_OUT: [(&str, &str); 31] = [
     ("sqlite_sequence", "SQLite's own"),
     ("sqlite_stat1", "SQLite's own"),
     ("sqlite_stat4", "SQLite's own"),
+    ("stale_index", "about the search indexes, which are built anew"),
     ("system_search", "derived"),
     ("system_search_removed", "derived"),
     ("thread", "derived from mail; a snooze names its messages instead"),

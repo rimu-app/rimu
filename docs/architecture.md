@@ -452,6 +452,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   already taken in, so indexing resumes after a crash. A message whose PDF
   found the parser busy is added to the index but keeps `indexed = 0`; the
   core skips it (in memory) until the parser is free, then indexes it again.
+- `stale_index` (migration 0071): the messages, some of them deleted, of which
+  the search indexes may hold an old text. See "Stale index entries" below.
 - `message.system_search`, `system_search_removed` and `system_search`: the
   books of the feed into the operating system's search. See "System search".
 - A message whose last copy was expunged is deleted only at the end of its
@@ -490,13 +492,9 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
 - Removing an account deletes its copies, its messages and the account row
   (with everything that cascades from it) in one transaction, then the files
   no one else uses and the search entries. When the search index cannot be
-  written then, the account is removed all the same: the entries of deleted
-  messages are noted as left over (`index_leftovers.rs`, a setting), and the
-  next indexing, also after a restart, compares the indexes with the store
-  and deletes them. A core without an embedder (the CLI by default) cannot
-  open the vectors: what it deletes leaves a note for them, which stays until
-  one with an embedder indexed and the vectors are on disk. A note that could
-  not be stored is stored with the next one or the next indexing. Before it deletes anything the bridge (`Rimu::remove_account`,
+  written then, the account is removed all the same: every deleted message is
+  noted in the deletion's own transaction (see "Stale index entries"), and
+  the next indexing, also after a restart, removes what is left. Before it deletes anything the bridge (`Rimu::remove_account`,
   `crates/rimu-ffi/src/account_work.rs`) stops the account's sync round,
   delivery pass and live connection, each dropped at its next network wait
   (the store writes in between are synchronous, so none is cut in half),
@@ -508,6 +506,21 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   "Fences" below. A mailbox the server no longer lists is deleted by the
   sync the same way: its copies first, its messages by that purge (see
   "Sync").
+- Stale index entries (`stale_index` in the store, `stale_index.rs` in the
+  store and in the core). The keyword index and the vectors are written after
+  the store, so they can hold a text a message no longer has: it was deleted
+  (a trigger notes that), or an encrypted message, one with garbled text, a
+  sender or an HTML preview was listed anew. The note is a row written in the
+  transaction of the change, one flag for each index, so it cannot be lost.
+  From then on every search passes over what that index holds of the message,
+  and the embedding backlog counts it. Relisting, the garbled-text pass and
+  each `index_pending` remove the old entries and clear the flags; a clear
+  names the change it is about, so a later one stays noted. A vector made
+  from a text read before such a removal is thrown away. A core without an
+  embedder (the CLI by default) cannot open the vectors: their flags stay
+  until one with an embedder has followed them. An index deletion noted by no
+  row (versions before migration 0071) is looked for once, by comparing the
+  ids in the indexes with the store's.
 - Fences (`fence.rs`). Sync passes of an account overlap (a full pass, the
   live inbox watch, a delivery pass) and run on after reading their rows. A
   pass takes a `PassFence` on its account before it reads anything
@@ -604,7 +617,8 @@ Everything else is left out on purpose: mail and what is derived from it
 `address`, `invite_version`, `smime_certificate`, `scan`, `recognized_text`,
 counters, index queues), with the marks for answered and forwarded mail that
 only this Mac has when a server cannot keep them;
-what is fetched again (`sender_logo`, `tracker_list`); and queued changes of
+what is fetched again (`sender_logo`, `tracker_list`); what is noted about
+the search indexes (`stale_index`); and queued changes of
 mail (`action`, `action_batch`, `copied_move`, `draft_tombstone`), because repeating a delete or a move on
 the word of an old file could undo what happened since. A message deleted or
 a draft discarded just before the damage may therefore be back.
@@ -3279,7 +3293,11 @@ Sending encrypted mail is a later slice; signing what is sent is under
   "Encrypted message", it lists no attachments, and the search index and
   the meaning vectors hold nothing from inside. On: the row, the index and
   the vectors are made from the readable form, and text in its scans is
-  recognized (see "Text in scans"). Changing the setting or the
+  recognized (see "Text in scans"). Turning the setting off notes every
+  encrypted message as stale in the setting's own transaction (see "Stale
+  index entries"): from then on no search uses what the index or the vectors
+  hold of it, also when the program ends there, an index cannot be written or
+  no embedder is loaded. Changing the setting or the
   keys runs `relist_encrypted_mail`, which rewrites the rows, removes the
   index documents and vectors, has the system's search drop its entries
   (see "System search") and queues the messages again; a mutex

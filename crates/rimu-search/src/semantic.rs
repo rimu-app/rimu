@@ -3,6 +3,7 @@
 //! Embedding is the slowest part of indexing, so it runs separately from
 //! keyword indexing, newest messages first, and can be interrupted.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -37,6 +38,17 @@ pub struct EmbedStep {
     pub indexed: u64,
 }
 
+/// What an [`embed_step`] must not embed or write.
+pub struct EmbedLimits<'a> {
+    /// Messages the index holds an old text of: they are embedded once it
+    /// has the new one, and not counted until then.
+    pub stale: &'a HashSet<DocId>,
+    /// Whether no message's text changed since `stale` was read. Asked under
+    /// the store's lock before anything is written; when it says no, the
+    /// step's work is thrown away.
+    pub is_current: &'a dyn Fn() -> bool,
+}
+
 /// The indexed messages without embeddings.
 struct Missing {
     /// The newest of them, newest first, at most the asked number.
@@ -49,10 +61,12 @@ struct Missing {
 
 /// Find indexed messages without embeddings.
 ///
-/// Inputs: the searcher, the vector store and how many of the newest to
-/// return (`usize::MAX` for all). Returns them newest first, with the total
+/// Inputs: the searcher, the vector store, the messages to leave out (the
+/// index holds an old text of them) and how many of the newest to
+/// return (`usize::MAX` for all). One whose vectors are stale counts as
+/// without. Returns them newest first, with the total
 /// number missing and the number of live messages.
-fn missing(searcher: &Searcher, store: &VectorStore, limit: usize) -> Result<Missing> {
+fn missing(searcher: &Searcher, store: &VectorStore, stale: &HashSet<DocId>, limit: usize) -> Result<Missing> {
     let mut out: Vec<(i64, DocId, DocAddress)> = Vec::new();
     let mut indexed = 0usize;
     for (ord, seg) in searcher.segment_readers().iter().enumerate() {
@@ -61,7 +75,7 @@ fn missing(searcher: &Searcher, store: &VectorStore, limit: usize) -> Result<Mis
         for doc in seg.doc_ids_alive() {
             let Some(id) = ids.first(doc) else { continue };
             indexed += 1;
-            if store.contains(id) {
+            if store.is_current(id) || stale.contains(&id) {
                 continue;
             }
             out.push((dates.first(doc).unwrap_or(0), id, DocAddress::new(ord as u32, doc)));
@@ -123,7 +137,7 @@ pub fn embed_missing(
 ) -> Result<u64> {
     let searcher = index.searcher();
     let f = &index.fields;
-    let todo = missing(&searcher, store, usize::MAX)?.newest;
+    let todo = missing(&searcher, store, &HashSet::new(), usize::MAX)?.newest;
     let total = todo.len() as u64;
     let mut done = 0u64;
     let mut since_flush = 0usize;
@@ -174,19 +188,21 @@ pub fn embed_missing(
 /// the vectors of messages still in the committed index. A purge commits
 /// its index deletion before it removes vectors under the same lock, so a
 /// vector written before that removal is removed by it, and one written
-/// after it is not written at all. Returns what was embedded (vectors
-/// written) and what is left.
+/// after it is not written at all. `limits` keeps out what was made from a
+/// text that changed. Returns what was embedded (vectors
+/// written) and what is left, and the messages that have new vectors on disk.
 pub fn embed_step(
     index: &SearchIndex,
     embedder: &dyn Embedder,
     store: &Mutex<VectorStore>,
     max_messages: usize,
     yield_now: &dyn Fn() -> bool,
-) -> Result<EmbedStep> {
+    limits: &EmbedLimits<'_>,
+) -> Result<(EmbedStep, Vec<DocId>)> {
     let searcher = index.searcher();
     let todo = {
         let store = store.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        missing(&searcher, &store, max_messages)?
+        missing(&searcher, &store, limits.stale, max_messages)?
     };
     let mut embedded: Vec<(DocId, Vec<Vec<f32>>)> = Vec::with_capacity(todo.newest.len());
     for &(id, addr) in &todo.newest {
@@ -197,16 +213,20 @@ pub fn embed_step(
         let chunks = chunks_for_message(&subject, &body, &names, CHUNK_CHARS, MAX_CHUNKS);
         embedded.push((id, vectors_for(embedder, &chunks)?));
     }
-    let mut written = 0;
+    let mut written = Vec::new();
     if !embedded.is_empty() {
         let mut store = store.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !(limits.is_current)() {
+            embedded.clear();
+        }
         for (id, vectors) in &embedded {
             if index.contains(*id)? {
                 store.upsert(*id, vectors)?;
-                written += 1;
+                written.push(*id);
             }
         }
         store.flush()?;
     }
-    Ok(EmbedStep { embedded: written, remaining: (todo.count - embedded.len()) as u64, indexed: todo.indexed as u64 })
+    let remaining = (todo.count - embedded.len()) as u64;
+    Ok((EmbedStep { embedded: written.len() as u64, remaining, indexed: todo.indexed as u64 }, written))
 }

@@ -55,6 +55,7 @@ mod senders;
 mod sent_marks;
 mod signing_keys;
 mod snooze;
+mod stale_index;
 mod system_search;
 mod templates;
 mod threading;
@@ -102,6 +103,7 @@ pub use rules::{
     MatchMode, Rule, RuleAction, RuleActionKind, RuleCondition, RuleDraft, RuleError, RuleField, RuleId, RuleProblem,
     RuleTest,
 };
+pub use stale_index::{IndexKind, StaleEntry};
 pub use saved_searches::{SavedSearch, SavedSearchId, SavedSearchSort};
 pub use scans::{QueuedScan, ScanStart, WaitingScan, MAX_ATTEMPTS};
 pub use templates::{SaveTemplate, Template, TemplateFile, TemplateId, TEMPLATE_FILES_LIMIT};

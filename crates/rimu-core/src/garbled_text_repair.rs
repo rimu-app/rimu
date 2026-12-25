@@ -36,16 +36,16 @@ impl Core {
     ///
     /// Input: the most messages to look at in this call. Made to be called
     /// again and again from a background thread until nothing is left. A
-    /// corrected message leaves the keyword index and the vectors first,
-    /// then its row, its people's names in the address book and the lists
-    /// of what waits for the indexes change in one short transaction, so a
-    /// step cut short anywhere is done again by the next one. The caller
+    /// corrected message's row, its people's names in the address book and the
+    /// lists of what waits for the indexes change in one short transaction,
+    /// from which on no search uses its old text; then it leaves the keyword
+    /// index and the vectors, or does so at the next indexing when they
+    /// cannot be written (see `stale_index`). The caller
     /// then runs [`Core::index_pending`]. Flags, dates and threads stay. A
     /// message that cannot be read is logged and not tried again. Returns
     /// what was done, or the first error of the store or an index.
     pub fn repair_garbled_text_step(&self, max_messages: usize) -> Result<GarbledTextStep> {
-        // No message may be indexed between leaving the index and getting
-        // its new row.
+        // A batch being indexed would mark a message read with its old text.
         let _gate = self.index_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let ids = self.store.garbled_messages(max_messages)?;
         let mut wrong: Vec<(DocId, ParsedMessage)> = Vec::new();
@@ -57,12 +57,14 @@ impl Core {
             }
         }
         self.store.forget_garbled(&fine)?;
-        self.forget_indexed(&wrong.iter().map(|(id, _)| *id).collect::<Vec<_>>())?;
         let mut corrected = 0;
         for (id, parsed) in &wrong {
             if self.store.repair_garbled(*id, parsed)? {
                 corrected += 1;
             }
+        }
+        if let Err(error) = self.remove_stale_entries() {
+            tracing::warn!(%error, "the old text of corrected messages is still in a search index");
         }
         Ok(GarbledTextStep { checked: ids.len(), corrected })
     }
