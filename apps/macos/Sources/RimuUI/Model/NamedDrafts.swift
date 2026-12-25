@@ -40,13 +40,24 @@ struct NamedDrafts {
         asked[accountID] = Self.union(asked[accountID] ?? [], editors)
     }
 
-    /// The user answered, and the removal starts.
+    /// A draft is being sent. That is newer than any answer about it: the
+    /// removal that runs neither deletes nor moves it. After a failed
+    /// removal it is named again.
+    ///
+    /// - Parameter editor: Its editor.
+    mutating func noteSent(_ editor: ComposeModel) {
+        answered = answered.mapValues { editors in editors.filter { $0 !== editor } }
+    }
+
+    /// The user answered, and the removal starts. What is being sent by then
+    /// is not the answer's to decide.
+    ///
     ///
     /// - Parameters:
     ///   - ids: The editors of the drafts the answer is about.
     ///   - accountID: The account.
     mutating func answer(_ ids: Set<UUID>, of accountID: Int64) {
-        answered[accountID] = named(for: accountID).filter { ids.contains($0.id) }
+        answered[accountID] = named(for: accountID).filter { ids.contains($0.id) && !$0.isBeingSent }
     }
 
     /// The drafts written for an account since its removal began, or being

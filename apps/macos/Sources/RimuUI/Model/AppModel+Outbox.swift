@@ -350,6 +350,8 @@ extension AppModel {
             }
             held.append(editor)
         }
+        // As a Send from one of them: newer than the answer to a Remove dialog.
+        held.forEach { settings.namedDrafts.noteSent($0) }
         let service: MailService = self.service
         let undoSeconds: Int = general.undoSendSeconds
         do {

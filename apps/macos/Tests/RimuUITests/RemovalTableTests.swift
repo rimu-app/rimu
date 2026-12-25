@@ -389,41 +389,145 @@ final class RemovalTableTests: XCTestCase {
         }
     }
 
-    /// A draft the dialog named and that is sent while the removal runs goes
-    /// where the answer said: deleted, or kept in the other account.
+    /// A draft the dialog named and that is sent while the removal runs comes
+    /// back in its window without an account, whatever the answer was: sending
+    /// it was decided later. It makes no difference whether it was changed
+    /// since, when the core deletes the account, or that the send fails for that.
     func testANamedDraftThatIsSent() async throws {
+        for (keeps, changes) in [(false, false), (false, true), (true, false), (true, true)] {
+            for point in Point.allCases {
+                let name: String = "keeps: \(keeps), changes: \(changes), \(point.rawValue)"
+                let service: FakeMailService = FakeMailService()
+                for (id, label) in [(1, "Work"), (2, "Personal")] as [(Int64, String)] {
+                    service.addAccount(id: id, email: "\(label.lowercased())@example.com", displayName: label)
+                    service.addMailbox(id: id * 10, accountID: id, name: "INBOX", kind: .inbox)
+                }
+                let model: AppModel = await QuickReplyFixtures.makeModel(service)
+                let editor: ComposeModel = write(in: model)
+                await editor.saveNow()
+                model.askToRemove(1)
+                XCTAssertNotNil(model.settings.removalRequest?.draftsText, name)
+                service.holdRemoval()
+                let removal: Task<RemovalOutcome, Never> = Task { await model.confirmRemoval(keepsDrafts: keeps) }
+                try await QuickReplyFixtures.waitUntil { service.isRemoving(1) }
+                _ = model.compose.takePendingOpen()
+                if changes {
+                    editor.setMarkdown("Words of mine, revised")
+                }
+                switch point {
+                case .beforeIt:
+                    service.hold("removeAccount", .after)
+                    service.releaseRemoval()
+                    try await QuickReplyFixtures.waitUntil { service.isHolding }
+                    let sent: Int64? = await editor.send()
+                    XCTAssertNil(sent, name)
+                    service.letGo()
+                case .beforeTheWrite, .beforeTheAnswer:
+                    service.hold("send", point == .beforeTheWrite ? .before : .after)
+                    let sending: Task<Int64?, Never> = Task { await editor.send() }
+                    try await QuickReplyFixtures.waitUntil { service.isHolding }
+                    service.releaseRemoval()
+                    try await QuickReplyFixtures.waitUntil { service.removedAccounts == [1] }
+                    try await Task.sleep(for: .milliseconds(40))
+                    service.letGo()
+                    _ = await sending.value
+                case .afterIt:
+                    let sent: Int64? = await editor.send()
+                    XCTAssertNotNil(sent, name)
+                    service.releaseRemoval()
+                }
+                let outcome: RemovalOutcome = await removal.value
+                XCTAssertEqual(outcome, .removed, name)
+                XCTAssertEqual(try service.waitingOutbox().count, 0, name)
+                XCTAssertEqual(try service.drafts().count, 0, name)
+                XCTAssertNil(model.undo.offer, name)
+                XCTAssertEqual(model.compose.models.values.map(\.id), [editor.id], name)
+                XCTAssertFalse(model.compose.isKept(editor.id), name)
+                XCTAssertEqual(editor.phase, .editing, name)
+                XCTAssertFalse(editor.isDiscarded, name)
+                XCTAssertNil(editor.currentFrom, name)
+                XCTAssertTrue(editor.holdsUnsaved, name)
+                XCTAssertTrue(editor.draft.markdown.contains(changes ? "Words of mine, revised" : "Words of mine"), name)
+                XCTAssertEqual(editor.draft.attachments.map(\.filename), ["notes.txt"], name)
+                editor.chooseFrom(accountID: 2, email: "personal@example.com")
+                await model.compose.closeWindow(editor)
+                XCTAssertEqual(try service.drafts().map(\.accountId), [2], name)
+            }
+        }
+    }
+
+    /// A draft whose Send is still being checked when the dialog is answered
+    /// is not the answer's to decide.
+    func testANamedDraftWhoseSendIsBeingChecked() async throws {
         for keeps in [false, true] {
             let service: FakeMailService = FakeMailService()
-            for (id, name) in [(1, "Work"), (2, "Personal")] as [(Int64, String)] {
-                service.addAccount(id: id, email: "\(name.lowercased())@example.com", displayName: name)
+            for (id, label) in [(1, "Work"), (2, "Personal")] as [(Int64, String)] {
+                service.addAccount(id: id, email: "\(label.lowercased())@example.com", displayName: label)
                 service.addMailbox(id: id * 10, accountID: id, name: "INBOX", kind: .inbox)
             }
             let model: AppModel = await QuickReplyFixtures.makeModel(service)
             let editor: ComposeModel = write(in: model)
             await editor.saveNow()
             model.askToRemove(1)
-            XCTAssertNotNil(model.settings.removalRequest?.draftsText)
+            editor.beginWork(.sending)
             service.holdRemoval()
             let removal: Task<RemovalOutcome, Never> = Task { await model.confirmRemoval(keepsDrafts: keeps) }
             try await QuickReplyFixtures.waitUntil { service.isRemoving(1) }
-            let sent: Int64? = await editor.send()
-            XCTAssertNotNil(sent)
+            XCTAssertTrue(model.settings.namedDrafts.answered(for: 1).isEmpty)
             service.releaseRemoval()
-            let outcome: RemovalOutcome = await removal.value
-            XCTAssertEqual(outcome, .removed)
-            XCTAssertEqual(try service.waitingOutbox().count, 0)
-            XCTAssertNil(model.undo.offer)
-            if keeps {
-                // Saved there, as a named draft that was closed: no window opens.
-                XCTAssertTrue(model.compose.models.isEmpty)
-                let saved: DraftInfo? = try service.drafts().first.flatMap { service.savedDraft($0.id) }
-                XCTAssertEqual(try service.drafts().count, 1)
-                XCTAssertEqual(saved?.accountId, 2)
-                XCTAssertTrue(saved?.markdown.contains("Words of mine") ?? false)
-                XCTAssertEqual(saved?.attachments.map(\.filename), ["notes.txt"])
-            } else {
-                XCTAssertTrue(model.compose.models.isEmpty)
-                XCTAssertEqual(try service.drafts().count, 0)
+            try await QuickReplyFixtures.waitUntil { service.removedAccounts == [1] }
+            editor.endWork(.sending)
+            _ = await removal.value
+            XCTAssertEqual(model.compose.models.values.map(\.id), [editor.id])
+            XCTAssertFalse(editor.isDiscarded)
+            XCTAssertNil(editor.currentFrom)
+            XCTAssertTrue(editor.holdsUnsaved)
+        }
+    }
+
+    /// The same for Undo of Cancel, which queues the named draft again: also
+    /// when the core has deleted the account by then and refuses.
+    func testANamedDraftThatIsQueuedAgain() async throws {
+        for keeps in [false, true] {
+            for refuses in [false, true] {
+                let name: String = "keeps: \(keeps), refuses: \(refuses)"
+                let service: FakeMailService = FakeMailService()
+                for (id, label) in [(1, "Work"), (2, "Personal")] as [(Int64, String)] {
+                    service.addAccount(id: id, email: "\(label.lowercased())@example.com", displayName: label)
+                    service.addMailbox(id: id * 10, accountID: id, name: "INBOX", kind: .inbox)
+                }
+                service.addOutboxEntry(
+                    id: 30, accountID: 1, subject: "Waiting", to: [Person(name: "Ann", email: "ann@example.com")],
+                    notBefore: Int64(Date().timeIntervalSince1970) + 3600, attachments: ["notes.txt"])
+                let model: AppModel = await QuickReplyFixtures.makeModel(service)
+                await model.outbox.refresh()
+                await model.cancelOutgoing(30)
+                await model.openSavedDraft(try XCTUnwrap(try service.drafts().first?.id))
+                model.askToRemove(1)
+                XCTAssertNotNil(model.settings.removalRequest?.draftsText, name)
+                service.holdRemoval()
+                let removal: Task<RemovalOutcome, Never> = Task { await model.confirmRemoval(keepsDrafts: keeps) }
+                try await QuickReplyFixtures.waitUntil { service.isRemoving(1) }
+                if refuses {
+                    service.hold("removeAccount", .after)
+                    service.releaseRemoval()
+                    try await QuickReplyFixtures.waitUntil { service.isHolding }
+                    await model.undoFromBar()
+                    service.letGo()
+                } else {
+                    await model.undoFromBar()
+                    XCTAssertEqual(try service.waitingOutbox().count, 1, name)
+                    service.releaseRemoval()
+                }
+                _ = await removal.value
+                XCTAssertEqual(try service.waitingOutbox().count + service.drafts().count, 0, name)
+                XCTAssertEqual(model.compose.models.count, 1, name)
+                let editor: ComposeModel = try XCTUnwrap(model.compose.models.values.first, name)
+                XCTAssertFalse(model.compose.isKept(editor.id), name)
+                XCTAssertTrue(editor.draft.markdown.contains("Body of Waiting"), name)
+                XCTAssertEqual(editor.draft.attachments.map(\.filename), ["notes.txt"], name)
+                XCTAssertNil(editor.currentFrom, name)
+                XCTAssertTrue(editor.holdsUnsaved, name)
             }
         }
     }

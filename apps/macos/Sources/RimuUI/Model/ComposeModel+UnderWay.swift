@@ -43,6 +43,11 @@ extension ComposeModel {
         savesUnderWay > 0 || sendsUnderWay > 0
     }
 
+    /// Whether Send was pressed and has not ended, also while the message is still being checked.
+    var isBeingSent: Bool {
+        sendsUnderWay > 0
+    }
+
     /// Whether what is under way is about something its saved draft does not
     /// hold yet, as far as the editor knows. Not the closing of a draft that
     /// was only read.

@@ -54,7 +54,8 @@ extension AppModel {
     /// other account and is saved there, in the version its last editor has,
     /// also when that has closed. One the user gave another account since is
     /// that account's. One that was not named (opened or written while the
-    /// account was being removed) stays as it is, without an account until
+    /// account was being removed), or that was sent after the answer, stays
+    /// as it is, without an account until
     /// the user chooses one in its From field; when it was closed by then its
     /// window opens again. A quick reply
     /// that stays after its conversation went moves to a compose window; one
