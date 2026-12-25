@@ -15,6 +15,7 @@ use rusqlite::{params, OptionalExtension};
 use crate::db::Store;
 use crate::error::Result;
 use crate::query::hidden_from_threads;
+use crate::withheld::withheld;
 
 impl Store {
     /// The token of the system index this store was last fed into.
@@ -47,16 +48,19 @@ impl Store {
     /// newest date first.
     ///
     /// Input: the maximum number of ids. Mail only in Trash or Junk and
-    /// drafts never wait, and a message with a removal note waits only once
-    /// the system dropped its old entry. Returns the ids.
+    /// drafts never wait, a message with a removal note waits only once
+    /// the system dropped its old entry, and one whose text is withheld
+    /// ([`Store::withheld_messages`]) once it is known what may be shown.
+    /// Returns the ids.
     pub fn system_search_waiting(&self, limit: usize) -> Result<Vec<DocId>> {
         self.read(|conn| {
             let sql = format!(
                 "SELECT m.id FROM message m
-                 WHERE m.system_search = 0 AND NOT {hidden}
+                 WHERE m.system_search = 0 AND NOT {hidden} AND NOT {withheld}
                    AND NOT EXISTS (SELECT 1 FROM system_search_removed r WHERE r.message_id = m.id)
                  ORDER BY m.date DESC LIMIT ?1",
-                hidden = hidden_from_threads("m")
+                hidden = hidden_from_threads("m"),
+                withheld = withheld!("m")
             );
             let mut stmt = conn.prepare_cached(&sql)?;
             let rows = stmt

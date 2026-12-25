@@ -10,6 +10,7 @@ use crate::error::{Result, StoreError};
 use crate::sent_marks::{with_marks, SentMark};
 use crate::snooze::{snoozed_inbox_copy, NOT_SNOOZED_INBOX_COPY};
 use crate::types::{AccountId, Flags, MailboxId, MailboxRole, MessageSummary, ThreadId};
+use crate::withheld::{shown_has_attachments, shown_preview, shown_subject};
 
 /// A server copy of a message in another mailbox, as [`copy_elsewhere_in`] finds it.
 pub(crate) struct OtherCopy {
@@ -46,9 +47,16 @@ pub(crate) const MARKED_DOCS: &str = "SELECT message_id FROM mailbox_message WHE
      UNION ALL SELECT id FROM message WHERE sent_marks != 0 AND sent_marks & ?1 = ?1";
 
 /// Message columns selected for a [`MessageSummary`]; the flags column is
-/// appended by each query.
-pub(crate) const SUMMARY_COLUMNS: &str =
-    "m.id, m.thread_id, m.date, m.subject, m.from_name, m.from_email, m.preview, m.has_attachments";
+/// appended by each query. What must not be shown is left out
+/// ([`withheld!`]).
+pub(crate) const SUMMARY_COLUMNS: &str = concat!(
+    "m.id, m.thread_id, m.date, ",
+    shown_subject!("m"),
+    ", m.from_name, m.from_email, ",
+    shown_preview!("m"),
+    ", ",
+    shown_has_attachments!("m")
+);
 
 /// SQL for the flags of any one copy of the message `m`.
 const ANY_COPY_FLAGS: &str =

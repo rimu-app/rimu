@@ -66,6 +66,7 @@ mod types;
 mod unreadable_files;
 mod unsubscribe_requests;
 mod waiting;
+mod withheld;
 
 pub use actions::{Action, ActionId, ActionKind, ActionTarget, Refused, ToSend, UndoneActions};
 pub use addresses::AddressSuggestion;
@@ -120,3 +121,4 @@ pub use types::{
     MessageSummary, SignatureOptions, SignaturePlacement, SyncCursor, ThreadId,
 };
 pub use unreadable_files::MessageFile;
+pub use withheld::{TextSource, ENCRYPTED_PREVIEW};

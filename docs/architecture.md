@@ -3382,7 +3382,8 @@ Sending encrypted mail is a later slice; signing what is sent is under
   index entries"), and every message it is not known of yet whether it is
   encrypted: from then on no search uses what the index or the vectors
   hold of it, also when the program ends there, an index cannot be written or
-  no embedder is loaded. Changing the setting or the
+  no embedder is loaded. What rows show follows at the same moment (see the
+  next point). Changing the setting or the
   keys runs `relist_encrypted_mail`, which rewrites the rows, removes the
   index documents and vectors, has the system's search drop its entries
   (see "System search") and queues the messages again; a mutex
@@ -3393,7 +3394,8 @@ Sending encrypted mail is a later slice; signing what is sent is under
   transaction that stores the message (`message.encrypted`,
   `message.encryption_known`, migration 0072). For mail stored before that a
   missing mark can be a lost one: a background thread reads each such message
-  once (`look_for_encrypted_mail`) and marks and relists the encrypted ones.
+  once, the newest first (`look_through_stored_mail`), and marks and relists
+  the encrypted ones.
   A file counts only when its content is that of its message
   (`Store::message_file`): one that is missing, damaged or holds something
   else leaves the message unknown until sync has downloaded it again or the
@@ -3402,6 +3404,25 @@ Sending encrypted mail is a later slice; signing what is sent is under
   documents on disk until their segments merge, so turning the setting
   off stops finding the text at once but does not wipe it from the index
   files at once.
+- What rows show (`rimu-store/src/withheld.rs`): each row records whether its
+  subject, preview and attachments are known to hold nothing from inside an
+  encrypted message (`message.outside_only`, migration 0079; written with the
+  text, `TextSource`). While the setting is off, a row that is not is
+  *withheld*, by one SQL condition (`withheld!`) that every query handing out
+  such text uses: the lists, conversations, search results, notifications and
+  the rules see an empty subject, no attachments and an empty preview
+  ("Encrypted message" when it is known to be encrypted). Both searches pass
+  the message over, and the system's search is not fed it. So the setting
+  holds for all of them from its own transaction on, also for a message whose
+  file cannot be read; the system's search drops what it has of one that
+  nobody can check (`withdraw_withheld_from_system_search`). The rules look at
+  a withheld message first, and wait when it cannot be read. After the upgrade
+  that brought the column, all mail of a user who had turned the setting off
+  is withheld until it was looked at: the newest 500 messages before the core
+  is open, the rest on the background thread, and the app reads its lists
+  again when that is over (`Rimu::relist_encrypted_mail` waits for it). Who
+  never touched the setting has nothing stored from inside, and nothing is
+  withheld. The command line tool looks at everything before its command.
 - Remote content (`remote_limit`): mail that was decrypted never loads
   remote content by a sender's "always" rule. OpenPGP mail and S/MIME
   mail with AES-GCM load it when the user asks for that message. S/MIME

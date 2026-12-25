@@ -14,6 +14,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use crate::db::Store;
 use crate::encrypted_mail::{content_differs, write_content};
 use crate::error::Result;
+use crate::withheld::TextSource;
 
 /// The sender's name in a message's row.
 ///
@@ -93,14 +94,14 @@ impl Store {
     /// Correct the row of a message whose stored text is garbled, and take
     /// it off the list of messages to check, in one transaction.
     ///
-    /// Inputs: the message and its parsed form as it is read now. The
-    /// columns [`Store::text_differs`] compares are replaced and the message
+    /// Inputs: the message, its parsed form as it is read now and where that
+    /// is from. The columns [`Store::text_differs`] compares are replaced and the message
     /// is queued for the keyword index and the system's search again; the
     /// garbled names of its people in the address book are corrected. The
     /// sender's address, the date, the thread, the copies and their flags
     /// stay. Returns whether the row said something else before; when it did
     /// not, the message only leaves the list.
-    pub fn repair_garbled(&self, doc_id: DocId, parsed: &ParsedMessage) -> Result<bool> {
+    pub fn repair_garbled(&self, doc_id: DocId, parsed: &ParsedMessage, source: TextSource) -> Result<bool> {
         let id = doc_id as i64;
         self.write(|tx| {
             tx.execute("DELETE FROM garbled_text WHERE message_id = ?1", [id])?;
@@ -109,7 +110,7 @@ impl Store {
             if old_name.as_deref() == name && !content_differs(tx, id, parsed)? {
                 return Ok(false);
             }
-            write_content(tx, id, parsed)?;
+            write_content(tx, id, parsed, source)?;
             tx.execute("UPDATE message SET from_name = ?2 WHERE id = ?1", params![id, name])?;
             let replaced = old_name.as_deref().filter(|old| Some(*old) != name);
             correct_address_names(tx, id, parsed, replaced)?;
@@ -198,7 +199,7 @@ mod tests {
         let before = store.summaries(&[id]).unwrap().remove(0);
         assert_eq!(store.garbled_messages(10).unwrap(), vec![id]);
         assert!(store.text_differs(id, &right).unwrap());
-        assert!(store.repair_garbled(id, &right).unwrap());
+        assert!(store.repair_garbled(id, &right, TextSource::Plain).unwrap());
 
         let after = store.summaries(&[id]).unwrap().remove(0);
         assert_eq!((after.subject.as_str(), after.from_name.as_deref()), ("报价单", Some("王小明")));
@@ -211,7 +212,7 @@ mod tests {
         assert!(!store.text_differs(id, &right).unwrap());
 
         store.mark_indexed(&[id]).unwrap();
-        assert!(!store.repair_garbled(id, &right).unwrap());
+        assert!(!store.repair_garbled(id, &right, TextSource::Plain).unwrap());
         assert!(store.unindexed(10).unwrap().is_empty());
     }
 
@@ -219,7 +220,7 @@ mod tests {
     fn a_row_that_is_right_only_leaves_the_list() {
         let legitimate = parsed("Łukasz", "What \u{FFFD} means", "a.txt");
         let (store, _dir, id) = store_with(&legitimate);
-        assert!(!store.repair_garbled(id, &legitimate).unwrap());
+        assert!(!store.repair_garbled(id, &legitimate, TextSource::Plain).unwrap());
         assert!(store.garbled_messages(10).unwrap().is_empty());
         assert!(store.unindexed(10).unwrap().is_empty());
         assert!(store.system_search_removed(10).unwrap().is_empty());
@@ -238,7 +239,7 @@ mod tests {
             subject: "見積書".into(),
             ..garbled
         };
-        assert!(store.repair_garbled(id, &right).unwrap());
+        assert!(store.repair_garbled(id, &right, TextSource::Plain).unwrap());
         let name = |typed: &str| store.suggest_addresses(typed, 10, 0).unwrap().remove(0).name;
         assert_eq!(name("yamada").as_deref(), Some("山田"));
         assert_eq!(name("anna").as_deref(), Some("Anna"), "a name that is not garbled stays");
@@ -249,7 +250,7 @@ mod tests {
         let (store, _dir, id) = store_with(&parsed("a", "\u{FFFD}", "a.txt"));
         store.write(|tx| Ok(tx.execute("DELETE FROM message WHERE id = ?1", [id as i64])?)).unwrap();
         assert!(store.garbled_messages(10).unwrap().is_empty());
-        assert!(!store.repair_garbled(id, &parsed("a", "b", "c")).unwrap());
+        assert!(!store.repair_garbled(id, &parsed("a", "b", "c"), TextSource::Plain).unwrap());
         assert!(!store.text_differs(id, &parsed("a", "b", "c")).unwrap());
         store.forget_garbled(&[id]).unwrap();
     }

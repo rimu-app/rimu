@@ -53,6 +53,8 @@ struct LazyFacts<'a> {
     facts: MessageFacts,
     /// Whether the raw message has been read into `facts`.
     parsed: bool,
+    /// Whether what the row says is withheld, so that no rule can be tried.
+    withheld: bool,
 }
 
 impl<'a> LazyFacts<'a> {
@@ -72,7 +74,7 @@ impl<'a> LazyFacts<'a> {
             recipients: Vec::new(),
             body: String::new(),
         };
-        Self { core, doc_id: row.doc_id, facts, parsed: false }
+        Self { core, doc_id: row.doc_id, facts, parsed: false, withheld: row.withheld }
     }
 
     /// Whether the message meets a rule's conditions.
@@ -81,8 +83,12 @@ impl<'a> LazyFacts<'a> {
     /// raw message is read and parsed (once per message) only when they do
     /// not settle it. Stored bytes that do not parse leave the recipients
     /// and the body empty. Returns the answer, or `None` when it takes the
-    /// raw message and its file is missing or damaged (or was purged).
+    /// raw message and its file is missing or damaged (or was purged), or when
+    /// the row's text is withheld for that reason.
     fn meets(&mut self, mode: MatchMode, conditions: &[RuleCondition]) -> Result<Option<bool>> {
+        if self.withheld {
+            return Ok(None);
+        }
         if !self.parsed {
             if let Some(verdict) = verdict_from_rows(mode, conditions, &self.facts) {
                 return Ok(Some(verdict));
@@ -163,7 +169,7 @@ impl Core {
     /// count, or [`RuleError::Invalid`] when the conditions are incomplete.
     pub fn count_matching_in_inbox(&self, draft: &RuleDraft) -> std::result::Result<usize, RuleError> {
         draft.check_conditions()?;
-        let messages = self.store().inbox_messages(draft.account)?;
+        let messages = self.inbox_rows(|| self.store().inbox_messages(draft.account))?;
         let names = self.attachment_names_for(draft.account, &[&draft.conditions])?;
         let mut threads = HashSet::new();
         for message in &messages {
@@ -187,7 +193,7 @@ impl Core {
     /// unknown rule.
     pub fn apply_rule_to_inbox(&self, id: RuleId) -> Result<RulesReport> {
         let rule = self.store().rule(id)?;
-        let messages = self.store().inbox_messages(rule.account)?;
+        let messages = self.inbox_rows(|| self.store().inbox_messages(rule.account))?;
         self.run_rules(rule.account, std::slice::from_ref(&rule), &messages, Finish::Nothing)
     }
 
@@ -219,7 +225,7 @@ impl Core {
     ///
     /// Input: the account. Returns as [`Core::run_pending_rules`].
     pub fn run_pending_rules_so_far(&self, account: AccountId) -> Result<RulesReport> {
-        let pending = self.store().rules_pending(account)?;
+        let pending = self.inbox_rows(|| self.store().rules_pending(account))?;
         if pending.is_empty() {
             return Ok(RulesReport::default());
         }

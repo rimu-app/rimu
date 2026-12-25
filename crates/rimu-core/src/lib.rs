@@ -68,10 +68,13 @@ pub use attachment_mention::{attachment_mention, own_markdown};
 pub use compose::{Draft, ExpectedSender};
 pub use encrypted_mail::{
     generate_pgp_key, import_pgp_key, pgp_key_names_mailbox, CredentialLookup, EncryptionKind, EncryptionStatus,
-    OwnPgpKey, OwnSmimeCertificate, SharedSmimeIdentity, ENCRYPTED_PREVIEW,
+    OwnPgpKey, OwnSmimeCertificate, SharedSmimeIdentity,
 };
 pub use encrypted_original::{AnswerKind, EncryptedOriginal};
 pub use error::{CoreError, Result};
+/// What the list says in place of the first words of an encrypted message
+/// it holds nothing of.
+pub use rimu_store::ENCRYPTED_PREVIEW;
 /// Whether a file to recognize text in is a picture or a PDF.
 pub use rimu_extract::ScanKind;
 pub use rimu_crypto::{KeyWrap, PgpImportError, SmimeIdentity};
@@ -218,6 +221,9 @@ pub struct Core {
     /// Whether there are vectors on disk that this core, which has no
     /// embedder, cannot open.
     has_unopened_vectors: bool,
+    /// Held while stored mail is looked through to tell what may be shown of
+    /// it, so that whoever waits for that waits for the pass under way.
+    looking: Mutex<()>,
     /// Held for the whole of a [`Core::recognize_step`], so that one file at
     /// a time is recognized. Nothing else waits for it.
     recognizing: Mutex<()>,
@@ -278,7 +284,9 @@ impl Core {
     /// rows of signed mail that name a sender from inside the signature
     /// are put right (see `stored_sender_repair`), and so are list previews
     /// that show HTML tags (see `stored_html_preview_repair`); the versions
-    /// of stored invitations are noted (see `invite_versions`). Before the
+    /// of stored invitations are noted (see `invite_versions`). The newest
+    /// messages whose text is withheld until they were looked at are looked at
+    /// now (see `unmarked_encrypted_mail`). Before the
     /// database is updated to a new schema, what exists only in it is backed
     /// up into `backups`. Returns the core or the first error from the store
     /// or the index; [`CoreError::problem`] tells a damaged database, for
@@ -304,6 +312,7 @@ impl Core {
             encryption,
             index_gate: Mutex::new(()),
             has_unopened_vectors: stale_index::has_vectors(&dir.join(VECTORS_DIR)),
+            looking: Mutex::new(()),
             recognizing: Mutex::new(()),
             closed_scans: Mutex::new(scans::ClosedMessages::default()),
             sending_stops: sending_stop::SendingStops::default(),
@@ -312,6 +321,7 @@ impl Core {
         core.repair_stored_senders()?;
         core.repair_html_previews()?;
         core.note_stored_invites()?;
+        core.look_at_newest_withheld()?;
         Ok(core)
     }
 
@@ -482,8 +492,9 @@ impl Core {
     /// stored, as waiting for [`Core::run_pending_rules`]. An S/MIME
     /// opaque-signed message is parsed in its unwrapped form, so its row has
     /// the text's preview; the stored bytes are the ones given. Whether it is
-    /// encrypted is stored with it, or found out now for one that was stored
-    /// before and could not be read since. A verified
+    /// encrypted, and whether the row says something from inside, is stored
+    /// with it, or found out now for one that was stored before and could not
+    /// be read since. A verified
     /// sender's `Autocrypt` key is kept for checking their signatures; a
     /// failure there is logged and never loses the message. Returns as
     /// [`Core::ingest`].
@@ -494,10 +505,9 @@ impl Core {
         // what the search choice lets the store keep (see `encrypted_mail`).
         // The bytes are stored as sent.
         let changes = self.encryption.listing_changes();
-        let parsed = self.listed(raw, &rimu_mime::no_extract).ok_or(CoreError::NotAMessage)?;
-        let encrypted = encrypted_mail::is_encrypted(raw);
-        let ingested = self.store.ingest_known(location, raw, &parsed, encrypted, arrival)?;
-        if encrypted {
+        let (parsed, source) = self.listed_from(raw, &rimu_mime::no_extract).ok_or(CoreError::NotAMessage)?;
+        let ingested = self.store.ingest_known(location, raw, &parsed, source, arrival)?;
+        if source.is_encrypted() {
             self.relist_if_changed(ingested.doc_id, changes)?;
         }
         if !ingested.is_new {

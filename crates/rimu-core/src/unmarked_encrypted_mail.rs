@@ -1,69 +1,120 @@
-//! Finding encrypted mail that is stored without its mark.
+//! Looking at stored mail to tell what may be shown of it.
 //!
 //! Earlier versions marked a message as encrypted after they had stored it.
 //! When the mark could not be written, or the program ended in between, the
 //! message stayed unmarked, and turning "Search encrypted mail" off passed it
 //! over. New mail is stored together with its mark; each message stored
 //! before that is looked at once here. Until it was, turning the search off
-//! treats it as encrypted (`Store::set_setting_against_encrypted_text`).
+//! treats it as encrypted (`Store::set_setting_against_encrypted_text`), and
+//! while the search is off its subject, preview and files are withheld when
+//! they may be from inside (`Store::withheld_messages`).
 //!
 //! What a file says counts only when it is the file of its message: one that
 //! is missing, damaged or holds something else (`Store::message_file`) leaves
 //! the message unknown. It is looked at again at the next start, and as soon
 //! as sync has downloaded it anew.
 
+use std::time::Duration;
+
 use rimu_model::DocId;
-use rimu_store::MessageFile;
+use rimu_store::{InboxMessage, MessageFile};
 
 use crate::encrypted_mail::is_encrypted;
 use crate::error::Result;
 use crate::Core;
 
-/// What one step of the look at stored mail did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Messages looked at per step of the look at all stored mail.
+const STEP_MESSAGES: usize = 500;
+
+/// How many of the newest withheld messages are looked at before the core is
+/// open, so that the lists show them as before from the start.
+const LOOKED_AT_BEFORE_OPEN: usize = 500;
+
+/// What a look at stored mail did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EncryptionLook {
-    /// The last message of the step, to go on after.
-    pub last: DocId,
-    /// How many messages turned out to be encrypted and are marked now.
+    /// How many messages turned out to be encrypted.
     pub found: usize,
-    /// How many could not be read. They stay unknown, for the next start.
+    /// How many could not be read. They stay as they were, for the next start.
     pub unreadable: usize,
 }
 
 impl Core {
-    /// Look at some stored messages to tell whether they are encrypted.
+    /// Look at every stored message of which it is not known what may be shown.
     ///
-    /// Inputs: the message to go on after (0 at first) and the most messages
-    /// to look at. An encrypted one is marked, listed as the search choice of
-    /// the moment allows, and leaves the search indexes until they have it as
-    /// it may be found now. Returns what the step did, `None` when no message
-    /// is left after the given one, or the first error of the store.
-    pub fn look_for_encrypted_mail(&self, after: DocId, limit: usize) -> Result<Option<EncryptionLook>> {
-        let ids = self.store().encryption_unknown(after, limit)?;
-        let Some(last) = ids.last().copied() else { return Ok(None) };
-        let (found, unreadable) = self.tell_whether_encrypted(&ids)?;
-        Ok(Some(EncryptionLook { last, found, unreadable }))
+    /// Input: the pause between two steps, so that reading mail and syncing go
+    /// first when this runs in the background. The newest mail comes first. An
+    /// encrypted message is marked, listed as the search choice of the moment
+    /// allows, and indexed again; any other is shown from then on. Waits for
+    /// a look under way on another thread, which leaves it only what that
+    /// could not read. Returns what was found, or the first error of the
+    /// store; what was looked at by then stays so.
+    pub fn look_through_stored_mail(&self, pause: Duration) -> Result<EncryptionLook> {
+        let _pass = self.looking.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut all = EncryptionLook::default();
+        for ids in self.store().messages_to_look_at()?.chunks(STEP_MESSAGES) {
+            let look = self.look_at(ids)?;
+            all.found += look.found;
+            all.unreadable += look.unreadable;
+            if look.found > 0 {
+                self.index_pending(look.found)?;
+            }
+            std::thread::sleep(pause);
+        }
+        Ok(all)
     }
 
-    /// Look at a message that was downloaded again, when nobody could tell
-    /// yet whether it is encrypted: its file is good now.
+    /// Look at the newest withheld messages while the core is opened.
+    ///
+    /// One query when nothing is withheld, as in a store whose user never
+    /// turned the search of encrypted mail on. Returns the first error of the
+    /// store.
+    pub(crate) fn look_at_newest_withheld(&self) -> Result<()> {
+        let newest = self.store().withheld_messages(LOOKED_AT_BEFORE_OPEN)?;
+        self.look_at(&newest).map(|_| ())
+    }
+
+    /// Look at a message that was downloaded again, when it was not known
+    /// what may be shown of it: its file is good now.
     ///
     /// Input: the message. One that is known is left as it is, at the cost of
     /// one query. Returns the first error of the store.
     pub(crate) fn look_again(&self, id: DocId) -> Result<()> {
-        if self.store().is_encryption_known(id)? {
-            return Ok(());
+        if self.store().is_to_be_looked_at(id)? {
+            self.look_at(&[id])?;
         }
-        self.tell_whether_encrypted(&[id]).map(|_| ())
+        Ok(())
     }
 
-    /// Read some messages and store of each whether it is encrypted.
+    /// Read Inbox rows for the rules, after a look at those that are withheld.
     ///
-    /// Input: the messages. Returns how many are, and how many could not be
-    /// read and stay unknown, or the first error of the store.
-    fn tell_whether_encrypted(&self, ids: &[DocId]) -> Result<(usize, usize)> {
-        let (mut found, mut unreadable) = (0, 0);
-        let mut plain = Vec::with_capacity(ids.len());
+    /// Input: how to read them. A rule must not take a withheld subject for an
+    /// empty one: what can be read is known afterwards. Returns the rows,
+    /// where only messages whose file is bad are withheld still.
+    pub(crate) fn inbox_rows(
+        &self,
+        read: impl Fn() -> rimu_store::Result<Vec<InboxMessage>>,
+    ) -> rimu_store::Result<Vec<InboxMessage>> {
+        let rows = read()?;
+        let withheld: Vec<DocId> = rows.iter().filter(|row| row.withheld).map(|row| row.doc_id).collect();
+        if withheld.is_empty() {
+            return Ok(rows);
+        }
+        if let Err(error) = self.look_at(&withheld) {
+            tracing::warn!(%error, "could not look at withheld messages for the rules");
+        }
+        read()
+    }
+
+    /// Read some messages and store of each whether it is encrypted and how
+    /// it is listed.
+    ///
+    /// Input: the messages. What the system's search has of one that cannot be
+    /// read is taken out of it while the message is withheld. Returns what was
+    /// found, or the first error of the store.
+    fn look_at(&self, ids: &[DocId]) -> Result<EncryptionLook> {
+        let mut found = 0;
+        let (mut plain, mut unreadable) = (Vec::with_capacity(ids.len()), Vec::new());
         for &id in ids {
             match self.store().message_file(id) {
                 Ok(MessageFile::Read(raw)) if is_encrypted(&raw) => {
@@ -72,11 +123,12 @@ impl Core {
                 }
                 Ok(MessageFile::Read(_)) => plain.push(id),
                 Ok(MessageFile::Purged) => {}
-                Ok(MessageFile::Unreadable) | Err(_) => unreadable += 1,
+                Ok(MessageFile::Unreadable) | Err(_) => unreadable.push(id),
             }
         }
         self.store().found_not_encrypted(&plain)?;
-        Ok((found, unreadable))
+        self.store().withdraw_withheld_from_system_search(&unreadable)?;
+        Ok(EncryptionLook { found, unreadable: unreadable.len() })
     }
 
     /// Mark a stored message as encrypted and bring its row and the indexes
@@ -88,8 +140,8 @@ impl Core {
     /// cannot be written.
     fn mark_found(&self, id: DocId, raw: &[u8]) -> Result<()> {
         let _gate = self.index_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let Some(parsed) = self.listed(raw, &rimu_mime::no_extract) else { return Ok(()) };
-        self.store().found_encrypted(id, &parsed)?;
+        let Some((parsed, source)) = self.listed_from(raw, &rimu_mime::no_extract) else { return Ok(()) };
+        self.store().relist_message(id, &parsed, source)?;
         self.remove_replaced_text();
         Ok(())
     }

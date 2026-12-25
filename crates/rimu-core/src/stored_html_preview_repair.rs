@@ -7,6 +7,7 @@
 
 use rimu_mime::no_extract;
 use rimu_model::DocId;
+use rimu_store::MessageFile;
 
 use crate::encrypted_mail::is_encrypted;
 use crate::error::Result;
@@ -58,10 +59,10 @@ impl Core {
     /// key is loaded yet when the core opens, so it would be listed as
     /// unreadable; [`Core::relist_encrypted_mail`], which the app runs once
     /// it has handed over the keys, corrects its row. Returns whether the
-    /// preview was changed, or an error when the file or the row cannot be
-    /// read or written.
+    /// preview was changed, false also for a message whose file is missing or
+    /// damaged, or an error when the row cannot be read or written.
     fn repair_html_preview(&self, id: DocId) -> Result<bool> {
-        let raw = self.store.raw_message(id)?;
+        let MessageFile::Read(raw) = self.store.message_file(id)? else { return Ok(false) };
         if is_encrypted(&raw) {
             return Ok(false);
         }

@@ -13,6 +13,7 @@ use crate::outgoing_threads::{
 use crate::rule_queue::{note_arrival, Arrival};
 use crate::threading::assign_thread;
 use crate::types::{AccountId, CopyIdentity, Flags, Ingested, Location, MailboxId, ThreadId};
+use crate::withheld::TextSource;
 
 impl Store {
     /// Store one downloaded message.
@@ -43,7 +44,7 @@ impl Store {
     /// marked for the rules step in the same transaction (see
     /// `rule_queue`): pending when the copy is in the Inbox, and otherwise
     /// remembered in case its Inbox copy follows. Whether the message is
-    /// encrypted stays unknown ([`Store::encryption_unknown`]). Returns as
+    /// encrypted stays unknown ([`Store::messages_to_look_at`]). Returns as
     /// [`Store::ingest`].
     pub fn ingest_as(
         &self,
@@ -58,27 +59,30 @@ impl Store {
 
     /// Store one downloaded message, saying whether it is encrypted.
     ///
-    /// Inputs: as [`Store::ingest_as`], plus whether the message is
-    /// encrypted. That is stored in the transaction that stores the message,
-    /// so none is ever there without it. Returns as [`Store::ingest`].
+    /// Inputs: as [`Store::ingest_as`], plus where the parsed form is from:
+    /// whether the message is encrypted, and whether the form says something
+    /// of its inside. That is stored in the transaction that stores the
+    /// message, so none is ever there without it. Returns as
+    /// [`Store::ingest`].
     pub fn ingest_known(
         &self,
         location: &Location,
         raw: &[u8],
         parsed: &ParsedMessage,
-        encrypted: bool,
+        source: TextSource,
         arrival: Arrival,
     ) -> Result<Ingested> {
         let Location { mailbox, uid, flags, modseq } = *location;
-        self.ingest_at(mailbox, i64::from(uid), flags, modseq, raw, parsed, Some(encrypted), arrival)
+        self.ingest_at(mailbox, i64::from(uid), flags, modseq, raw, parsed, Some(source), arrival)
     }
 
     /// Store one message with a copy at any UID, a negative one being a
     /// local placeholder.
     ///
     /// Inputs: the mailbox, the UID, the copy's flags and MODSEQ, the raw
-    /// bytes, their parsed form, whether the message is encrypted (`None`
-    /// when nobody looked; a message that is stored already keeps what is
+    /// bytes, their parsed form, where that is from (`None`
+    /// when nobody looked: then it is taken to be the message as it was sent,
+    /// with nothing decrypted; a message that is stored already keeps what is
     /// known of it, unless it gets these bytes in place of its own) and how the copy was come across (see
     /// [`Store::ingest_as`]). A positive UID (a server copy) adopts a
     /// locally filed sent message with the same Message-ID (or, where the
@@ -93,7 +97,7 @@ impl Store {
         modseq: Option<u64>,
         raw: &[u8],
         parsed: &ParsedMessage,
-        encrypted: Option<bool>,
+        source: Option<TextSource>,
         arrival: Arrival,
     ) -> Result<Ingested> {
         let hash = self.store_message_file(raw)?;
@@ -137,7 +141,7 @@ impl Store {
                         // What was known was about the bytes it had before.
                         tx.execute(
                             "UPDATE message SET encrypted = ?2, encryption_known = ?3 WHERE id = ?1",
-                            params![message, encrypted.unwrap_or(false), encrypted.is_some()],
+                            params![message, source.is_some_and(TextSource::is_encrypted), source.is_some()],
                         )?;
                     }
                     (message, thread, false)
@@ -148,8 +152,8 @@ impl Store {
                     tx.execute(
                         "INSERT INTO message (account_id, content_hash, message_id, thread_id, date, subject,
                                               from_name, from_email, preview, size, has_attachments, has_html, id,
-                                              encrypted, encryption_known)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                                              encrypted, encryption_known, outside_only)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
                         params![
                             account,
                             &hash.0[..],
@@ -164,8 +168,9 @@ impl Store {
                             parsed.attachments.iter().any(|a| !a.inline),
                             parsed.has_html,
                             crate::waiting::first_message_id(tx)?,
-                            encrypted.unwrap_or(false),
-                            encrypted.is_some(),
+                            source.is_some_and(TextSource::is_encrypted),
+                            source.is_some(),
+                            source.is_none_or(TextSource::is_outside_only),
                         ],
                     )?;
                     let message = tx.last_insert_rowid();

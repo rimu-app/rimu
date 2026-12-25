@@ -83,6 +83,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0076_made_copies.sql"),
     include_str!("../migrations/0077_acted_on_copies.sql"),
     include_str!("../migrations/0078_template_keys.sql"),
+    include_str!("../migrations/0079_outside_only.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -812,6 +813,7 @@ mod tests {
                 "stale_index_keywords",
                 "stale_index_message_deleted",
                 "message_encryption_unknown",
+                "message_may_show_inside",
                 "made_copy_went",
                 "template_by_key",
             ];

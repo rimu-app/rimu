@@ -271,16 +271,11 @@ fn behind_the_back(dir: &Path, statements: &str) {
     rusqlite::Connection::open(dir.join("store").join("rimu.db")).unwrap().execute_batch(statements).unwrap();
 }
 
-/// Look at every message of which it is not known whether it is encrypted.
+/// Look at every message of which it is not known what may be shown.
 /// Returns how many were found encrypted and how many could not be read.
 fn look(core: &Core) -> (usize, usize) {
-    let (mut after, mut found, mut unreadable) = (0, 0, 0);
-    while let Some(step) = core.look_for_encrypted_mail(after, 1).unwrap() {
-        after = step.last;
-        found += step.found;
-        unreadable += step.unreadable;
-    }
-    (found, unreadable)
+    let look = core.look_through_stored_mail(std::time::Duration::ZERO).unwrap();
+    (look.found, look.unreadable)
 }
 
 /// Nothing that is written after a message was stored can leave it without
@@ -362,7 +357,7 @@ fn an_unmarked_message_of_an_earlier_version_is_found_and_put_right() {
     behind_the_back(dir.path(), unmark);
     behind_the_back(dir.path(), "UPDATE setting SET value = '0' WHERE name = 'search-encrypted-mail'");
     let core = open(dir.path(), true);
-    assert_eq!(look(&core), (1, 0));
+    assert_eq!(core.store().encrypted_messages().unwrap(), [doc], "looked at when the core was opened");
     assert_eq!(found(&core), 0);
     settle(&core);
     drop(core);
