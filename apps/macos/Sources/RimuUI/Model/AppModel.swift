@@ -194,6 +194,9 @@ public final class AppModel {
     /// The core's tracker list facts (Settings › Remote content), once read
     /// (`loadTrackerListInfo`).
     public internal(set) var trackerList: TrackerListInfo?
+    /// Whether the core has an address to download the tracker list from;
+    /// `nil` until a check has told (`refreshTrackerList`).
+    var trackerListHasAddress: Bool?
     /// `mailto:` links that arrived while there was no account to write
     /// from; opened once there is one (`openPendingMailtoLinks`).
     @ObservationIgnored var pendingMailtoLinks: [MailtoLink] = []
@@ -362,7 +365,7 @@ public final class AppModel {
                 ?? FileManager.default.temporaryDirectory.appendingPathComponent(
                     "rimu-themes-\(UUID().uuidString)", isDirectory: true),
             store: environment.preferences)
-        self.logos = SenderLogoStore(service: service, isEnabled: { appearance.showsSenderAvatars })
+        self.logos = SenderLogoStore(service: service, isEnabled: { appearance.usesCompanyLogos })
         self.settings = SettingsModel()
         self.privacy = PrivacySettings(store: environment.preferences)
         let general: GeneralSettings = GeneralSettings(store: environment.preferences)

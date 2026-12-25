@@ -122,7 +122,8 @@ struct SearchByMeaningStepView: View {
 }
 
 /// The welcome screen: the mark, "Welcome to Rimu", the provider buttons and
-/// the Keychain note (Figma "Onboarding · Add account").
+/// the Keychain note (Figma "Onboarding · Add account, app password named" and
+/// "no Microsoft sign-in", where the Outlook button is disabled).
 struct WelcomeView: View {
     /// The onboarding model.
     let model: OnboardingModel
@@ -141,9 +142,9 @@ struct WelcomeView: View {
                     .foregroundStyle(Palette.textSecondary)
             }
             VStack(spacing: 8) {
-                RimuButton(title: "Sign in with Gmail", kind: .secondary, stretches: true) { model.choose(.gmail) }
-                    .help("Uses an app password; Rimu shows how to get one")
-                RimuButton(title: "Sign in with Outlook", kind: .secondary, stretches: true) { model.choose(.outlook) }
+                RimuButton(title: GmailSetup.buttonTitle, kind: .secondary, stretches: true) { model.choose(.gmail) }
+                RimuButton(title: model.outlookButtonTitle, kind: .secondary, stretches: true) { model.choose(.outlook) }
+                    .disabled(!model.offersOutlook)
                 RimuButton(title: "Other IMAP account…", kind: .ghost, stretches: true) { model.choose(.other) }
             }
             .frame(width: Metrics.scaled(300))

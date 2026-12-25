@@ -70,6 +70,9 @@ struct ReadingPaneView: View {
     @ViewBuilder
     private var content: some View {
         switch reader.state {
+        case .empty where model.keepsEmptyReaderQuiet:
+            // The list says why there is nothing.
+            Color.clear
         case .empty where model.firstSync?.isDone == true:
             NewestMailReadyView(preset: model.keymap.preset)
         case .empty:

@@ -348,6 +348,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var removalGate: DispatchSemaphore?
     /// The error `setRemoteSender` throws, if set.
     private var remoteSenderError: Error?
+    /// The error `searchSorted` throws, if set.
+    private var searchError: Error?
     /// The blocked senders, lower-cased.
     private var blockedSenderSet: Set<String> = []
     /// The error `blockedSenders` and `setSenderBlocked` throw, if set.
@@ -625,6 +627,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameter error: The error, or `nil` to succeed again.
     func failRemoteSender(with error: Error?) {
         locked { remoteSenderError = error }
+    }
+
+    /// Make `searchSorted` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to succeed again.
+    func failSearch(with error: Error?) {
+        locked { searchError = error }
     }
 
     /// Set the time `returnDueSnoozes` reads.
@@ -1104,7 +1113,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: One window of hits (in the stored order whatever the sort), with the flags and corrections of `setSearchDetails`.
     func searchSorted(query: String, sort: SearchSort, utcOffsetSeconds: Int32, offset: UInt32, limit: UInt32) throws -> SearchResults {
-        record("search") {
+        if let error = locked({ searchError }) {
+            throw error
+        }
+        return record("search") {
             searchOrders.append(SearchOrder(query: query, sort: sort, utcOffsetSeconds: utcOffsetSeconds))
             let ids: [UInt64] = searchHits[query] ?? []
             let rows: [MessageRow] = Self.window(ids, offset: offset, limit: limit).compactMap { id in

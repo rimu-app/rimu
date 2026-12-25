@@ -31,7 +31,7 @@ struct AvatarSender: Equatable, Sendable {
 ///
 /// - `.colored`: the initials (Medium, 11 at 32 and scaled with the size,
 ///   tracking 0.06 scaled) in avatar/<colour>-fg on avatar/<colour>-bg; with
-///   a logo store, a company sender's logo replaces them once it is known
+///   a logo store whose logos are on, a company sender's logo replaces them once it is known
 ///   and the account's provider vouches for the message's sender:
 ///   18 pt (at 32) with radius 4, centred in a bg/surface circle with a 1 pt
 ///   border/subtle edge inside.
@@ -68,7 +68,7 @@ struct SenderAvatar: View {
     /// The logo when one is known, else the coloured initials (and a lookup).
     @ViewBuilder
     private var colored: some View {
-        if let logos, !sender.isOwn, let email = sender.email, let proof = sender.proof,
+        if let logos, logos.isEnabled(), !sender.isOwn, let email = sender.email, let proof = sender.proof,
             let domain = logos.domain(forEmail: email)
         {
             Group {

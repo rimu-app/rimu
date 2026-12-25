@@ -308,14 +308,14 @@ backup holds, [docs/architecture.md](docs/architecture.md#backup-and-recovery).
 ## Sender avatars and privacy
 
 With "Sender avatars" on (Settings › Appearance, on by default) the message
-list shows each sender's initials on a colour picked from the address, or a
-company's logo. For a sender whose domain is not a personal mail provider
+list shows each sender's initials on a colour picked from the address. With
+"Company logos" on as well (also on by default), a company gets its logo. For a sender whose domain is not a personal mail provider
 (Gmail, iCloud, Outlook, Yahoo, Proton and the like), the app looks the logo
 up once and caches it: a DNS TXT query for `default._bimi.<domain>` (BIMI),
 then an HTTPS request for the logo it names or for
 `https://<domain>/favicon.ico`. Only the domain is used, never the address
-or anything about you; your own addresses are never looked up. Turning the
-switch off stops all lookups. Details in
+or anything about you; your own addresses are never looked up. Turning
+either switch off stops all lookups. Details in
 [architecture](docs/architecture.md#sender-logos).
 
 ## Finding mail servers and privacy

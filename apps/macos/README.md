@@ -171,7 +171,7 @@ those ids are stored and thread the mail already there.
 ### Adding an account
 
 The "Add Account" window follows the Figma "Onboarding" frames: a welcome
-screen (Sign in with Gmail, Sign in with Outlook, Other IMAP account…), then
+screen (Gmail with an app password, Sign in with Outlook, Other IMAP account…), then
 one form with the account (name, address, password) beside the servers,
 which are filled in from the address until you edit them (see "Finding the
 servers" below), and the user name, which follows the address, or is the one
@@ -187,7 +187,7 @@ removed as they are set, a pasted password loses whitespace at both ends,
 ports keep digits only, and every value is trimmed when it is used.
 "Sign in again" and "Edit servers…" start with the servers the account has
 (`accountServers`), not with a guess.
-"Sign in with Gmail" is an app-password form (Figma "Onboarding · Gmail app
+"Gmail with an app password" is a form (Figma "Onboarding · Gmail app
 password"): name, Gmail address and app password on the left, and on the
 right, in place of the servers, a guide: three steps, "Open App passwords"
 and "2-Step Verification" (they open Google's pages in the browser), and the
@@ -243,7 +243,10 @@ step uses Outlook's servers (`microsoftServers`: `outlook.office365.com:993`,
 `smtp-mail.outlook.com:587` with STARTTLS), whatever the address's domain, and
 the address as the user name. A sign-in that was cancelled or refused says
 "Microsoft sign-in did not complete: it was cancelled, or Microsoft refused
-it. Try again."; a build without a Microsoft client id says "Sign in with
+it. Try again.". In a build without a Microsoft client id the welcome screen's
+button reads "Outlook, not in this build" and is disabled (`offersOutlook`,
+asked as the window opens); where the sign-in is still reached, from the "Other
+IMAP account…" form or "Sign in again", it says "Sign in with
 Microsoft isn’t available in this build of Rimu." and opens no page.
 
 The "Other IMAP account…" form offers the same sign-in while its IMAP server
@@ -779,7 +782,8 @@ The label column and the box grow with the text size.
   for a snapshot run, in memory. Then Theme (see Themes),
   "Show snippets in the list"
   (off: rows without the snippet line) and "Group by day" (off: no day
-  headers), "Sender avatars" (on by default; see Sender avatars) and
+  headers), "Sender avatars" and "Company logos" (both on by default, the
+  second disabled while the first is off; see Sender avatars) and
   "Darken light emails" (on by default; off, HTML mail made for a white page
   is shown on the light paper card in a dark colour set; see Reading).
 - Reading (Figma "Settings · Reading, form with one control edge",
@@ -797,8 +801,11 @@ The label column and the box grow with the text size.
   only), "Unread count in the dock", and on/off per account (checkbox, icon,
   name): the only place for these settings. When macOS does not allow Rimu's notifications, a
   banner says so with "Open" (System Settings).
-- Remote content: "Blocked by default. Trackers are always blocked.", then
-  "Update the tracker list automatically" (on by default, the
+- Remote content: "Images are blocked by default. Known trackers stay
+  blocked.", then the tracker list. While the core has no address to update it
+  from (`TRACKER_LIST_URL` in `rimu-trackers`; the check at launch tells,
+  `trackerListHasAddress`) that is "Tracker list" with "Built in · <the list's
+  date>" and no checkbox. With an address it is "Update the tracker list automatically" (on by default, the
   `privacy.updatesTrackerList` preference) with the caption "Updated
   <date>" (the list's `updatedAt`, read with `trackerListInfo` when the pane
   opens and after each check, in the Accounts pane's sync wording: "just
@@ -2605,6 +2612,16 @@ Mail tabs show the same rows. The rows are read again with the conversation
 after each send, undo, cancel, edit, retry and delivery pass, on every core
 change and on the regular tick.
 
+### Nothing to show
+
+One state is told once (`AppModel+EmptyStates`). Without an account (Figma "No
+account yet") the list says "No account yet" over an "Add Account" button,
+which opens the Add Account window; All inboxes is drawn selected, and the
+reading pane, the status line at the bottom of the sidebar and the counts are
+empty. A search that finds nothing says so in the list only: the toolbar's
+title stays "Search" and the reading pane is empty. A failed search, one while
+mail is still downloading, and an offline or failed sync keep their own words.
+
 ### Sender avatars
 
 With Settings › Appearance › "Sender avatars" on (Figma "Main window, with
@@ -2619,13 +2636,17 @@ built-in set each of the eight fills stands at least 0.03 in OKLab from the
 fills it is drawn on (bg/window, bg/surface, bg/elevated, bg/hover and
 bg/selected), so the circle shows on a selected row too
 (`AvatarVisibilityTests`; Mono's avatar grey is #D4D4D4 in light and #404040
-in dark). A company gets
+in dark). With "Company logos" on as well (Figma "Settings · Appearance,
+company logos") a company gets
 its logo: 18 pt, radius 4, in a bg/surface circle with a 1 pt border/subtle
-edge. The reading pane follows the same switch: the From row's 32 pt avatar
+edge. The reading pane follows the same switches: the From row's 32 pt avatar
 (logo too), the collapsed messages' 24 pt and the folded senders' 22 pt
-avatars (initials only) take the colours. Off, the list has no avatars and
-looks exactly as before, the reading pane keeps its plain bg/inset initials,
-and no logo is looked up.
+avatars (initials only) take the colours. With "Company logos" off every
+avatar shows initials. With avatars off, the list has no avatars and
+looks exactly as before, and the reading pane keeps its plain bg/inset
+initials. Either way no logo is looked up. Someone who had turned avatars
+off when that was one switch for both keeps logos off
+(`appearance.companyLogos`).
 
 Logos come from the core (`senderLogoDomain`, `senderLogo`,
 `fetchSenderLogo`; see "Sender logos" in `docs/architecture.md`): personal
@@ -2645,8 +2666,8 @@ initials. Small favicons are drawn at 18 pt like any logo.
 named after their domain (`github.com.png`, `linear.app.svg`, `.ico`,
 `.gif`, `.jpg`, `.webp`) before the first picture, so a snapshot run without
 network shows logos, for every sender (use a data copy: they are written into the store).
-Launching with `-appearance.senderAvatars '<false/>'` turns the switch off for
-one run without changing the saved preference.
+Launching with `-appearance.senderAvatars '<false/>'` (or
+`-appearance.companyLogos '<false/>'`) turns the switch off for one run without changing the saved preference.
 
 ### Quick reply
 

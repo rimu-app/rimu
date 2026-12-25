@@ -4,6 +4,9 @@ import Foundation
 /// Google's, the pages that make an app password, and the guide's texts
 /// (Figma "Onboarding · Gmail app password").
 public enum GmailSetup {
+    /// The welcome screen's Gmail button (Figma "Onboarding · Add account, app password named").
+    static let buttonTitle: String = "Gmail with an app password"
+
     /// Google's IMAP hosts, lower case.
     static let imapHosts: Set<String> = ["imap.gmail.com", "imap.googlemail.com"]
 

@@ -190,12 +190,10 @@ final class GmailAppPasswordTests: XCTestCase {
     func testErrorTexts() {
         XCTAssertEqual(
             OnboardingError.googlePassword(looksLikeAppPassword: false).text,
-            "Google refused this password. Gmail accepts only an app password here, not your normal Google password. "
-                + "Create one with Open App passwords and paste it.")
+            "Google refused this password. It is not an app password.")
         XCTAssertEqual(
             OnboardingError.googlePassword(looksLikeAppPassword: true).text,
-            "Google refused this app password. Check the address and that all 16 letters were copied, "
-                + "or create a new one: app passwords stop working when the Google password changes.")
+            "Google refused this app password. Check the address; app passwords stop working when the Google password changes.")
         XCTAssertEqual(OnboardingError.login("x").text, "The server refused the address or password. Check them.")
     }
 

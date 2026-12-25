@@ -14,6 +14,9 @@ public enum MicrosoftSetup {
     /// The title of the Microsoft step when adding an account.
     public static let title: String = "Sign in with Outlook"
 
+    /// The welcome screen's Outlook button in a build that has no Microsoft client.
+    static let unavailableTitle: String = "Outlook, not in this build"
+
     /// The line under the Microsoft step's title.
     public static let subtitle: String = "You sign in on Microsoft’s page in your browser. Rimu never sees your password."
 
@@ -43,6 +46,17 @@ public enum MicrosoftSetup {
 /// handing the refresh token to the shared check → Keychain → add sequence
 /// work as for Google.
 extension OnboardingModel {
+    /// Whether the welcome screen's Outlook button can be pressed: not in a
+    /// build known to have no Microsoft client.
+    var offersOutlook: Bool {
+        microsoftAvailable != false
+    }
+
+    /// The title of the welcome screen's Outlook button.
+    var outlookButtonTitle: String {
+        offersOutlook ? MicrosoftSetup.title : MicrosoftSetup.unavailableTitle
+    }
+
     /// Whether the form signs in with Microsoft instead of a password: its
     /// IMAP host field holds a Microsoft host, on a form that is not Gmail's,
     /// while adding an account ("Sign in again" for a password account keeps
