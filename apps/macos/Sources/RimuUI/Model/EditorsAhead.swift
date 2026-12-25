@@ -65,6 +65,8 @@ final class EditorsAhead {
         var place: EditorPlace?
         /// Whether it is a compose window that has the keyboard, which its text may not have yet.
         var isInFront: Bool = false
+        /// Whether something else opens than was asked for, which gets none of the keys.
+        var isAnother: Bool = false
         /// The keys kept for it.
         var typed: [HeldKey] = []
     }
@@ -111,6 +113,15 @@ final class EditorsAhead {
     func moves(_ editor: UUID) {
         for index in coming.indices where coming[index].place?.editor == editor && isStillThere(coming[index]) {
             coming[index].place = .window(editor)
+        }
+    }
+
+    /// What opens is not what the current task was asked for, a draft to
+    /// somebody else say: the keys act on nothing until it is there, and are not typed into it.
+    func opensAnother() {
+        for index in coming.indices where coming[index].id == Self.asked {
+            coming[index].isAnother = true
+            coming[index].typed = []
         }
     }
 
@@ -186,7 +197,9 @@ final class EditorsAhead {
     ///   - key: The key. The repeats of the key that gave the command type nothing.
     ///   - source: The window it was pressed in.
     func hold(_ key: HeldKey, from source: KeySource) {
-        guard let index = next(from: source), !key.isARepeat || coming[index].typed.last?.keyCode == key.keyCode else {
+        guard let index = next(from: source), !coming[index].isAnother,
+            !key.isARepeat || coming[index].typed.last?.keyCode == key.keyCode
+        else {
             return
         }
         coming[index].typed.append(key)

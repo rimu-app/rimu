@@ -4099,7 +4099,11 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   about another conversation before the views are. The keys are the window's
   again when something is clicked or chosen, or Esc pressed, which also drops
   what was kept, and when nothing opens or the draft is closed: they are for
-  one opening of it, and opened again it starts with none. No time limit
+  one opening of it, and opened again it starts with none. A reply or forward
+  that cannot be made leaves the box of another one as it is, closed or open.
+  When the conversation's saved reply has its own window and answers another
+  message, that window comes forward, and the keys until then are swallowed
+  (`EditorsAhead.opensAnother`). No time limit
   gives them back: the next key would act on the mail then. While a call to the
   core hangs, a click or Esc is the way out; the editor still opens when the
   call returns, without what was typed for it. For the same reason every reply

@@ -115,6 +115,16 @@ extension AppModel {
         func wantedTarget(_ quick: QuickReplyModel) -> UInt64 {
             messageID ?? (mode == nil && !showsFocus ? quick.pendingRetarget?.targetID ?? quick.targetID : target)
         }
+        /// Show the window a saved reply is open in. When another
+        /// message or a forward was asked for, it does not get what was typed for that.
+        func show(_ editor: ComposeModel) {
+            let forwarded: UInt64? = editor.forwardOf ?? editor.draft.forwardOf
+            let asksForOther: Bool = (messageID != nil || mode != nil || showsFocus) && (forwarded ?? editor.draft.inReplyTo) != target
+            if asksForOther || mode.map({ ($0 == .forward) != (forwarded != nil) }) ?? false {
+                editors.opensAnother()
+            }
+            showInWindow(editor)
+        }
         /// Whether this request may still put a box into the reader after
         /// a wait. A closed box that automatic restoration put there
         /// meanwhile is opened instead; an open one is being written. A
@@ -144,7 +154,7 @@ extension AppModel {
                 return
             }
             if let editor = editor(ofDraft: entry.id) {
-                showInWindow(editor)
+                show(editor)
                 return
             }
             let outcome: QuickReplyRead = await restoreQuickReply(
@@ -165,7 +175,7 @@ extension AppModel {
                     return
                 }
                 if let editor = editor(ofDraft: entry.id) {
-                    showInWindow(editor)
+                    show(editor)
                     return
                 }
                 tried.formUnion(drafts.map(\.id))
@@ -356,8 +366,12 @@ extension AppModel {
         switch await retargetQuickReply(
             quick, mode: mode ?? quick.pendingRetarget?.mode ?? quick.mode, to: target, knownGone: knownGone)
         {
-        case .applied, .failed:
+        case .applied where quick.targetID == target:
             showBox(quick)
+        case .applied, .failed:
+            // The box answers another message than the one asked for: it
+            // stays as it is, and gets nothing of what was typed.
+            return
         case .superseded:
             // Esc closed the box meanwhile, or a later request opens it.
             return
