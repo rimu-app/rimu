@@ -625,7 +625,8 @@ must always be readable. A file of a newer format is refused with that reason.
 Limits: 100 MiB a file, 1 GiB and 10 000 files in all, 64 MiB of JSON. A file
 over a limit, gone from the disk or unreadable is left out and counted
 (`missing_files`), by reason (`OmittedFiles`; an earlier version noted no
-reasons). Only the result of the export that made it also names these files
+reasons). A template's file that cannot be read has no known hash and is named
+by a mark instead (`TemplateFileData::missing`). Only the result of the export that made it also names these files
 (`omitted_files`: a filename, or an unsent message's subject); the file has no
 such list and the log gets no names. A draft or template comes back without
 such a file and a message of the outbox not at all; the summary of a file says

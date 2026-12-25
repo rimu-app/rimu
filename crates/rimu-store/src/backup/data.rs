@@ -310,8 +310,30 @@ pub struct TemplateFileData {
     pub filename: String,
     /// Its media type.
     pub mime: String,
-    /// The hash of its bytes, hex.
+    /// The hash of its bytes, hex; or, when they could not be read, a mark
+    /// in place of the hash nobody knows ([`TemplateFileData::missing`]).
     pub file: String,
+}
+
+/// How the mark of a template's file whose bytes could not be read starts.
+const MISSING_MARK: &str = "missing:";
+
+impl TemplateFileData {
+    /// The mark of a file whose bytes could not be read.
+    ///
+    /// Input: the row of the file, so that no two have the same. Returns
+    /// what stands in place of the hash: no file of a backup has that name,
+    /// so this one is counted as missing.
+    pub(crate) fn missing(row: i64) -> String {
+        format!("{MISSING_MARK}{row}")
+    }
+
+    /// Whether the bytes could not be read when the backup was made.
+    ///
+    /// Returns true when the file has a well-formed mark instead of a hash.
+    pub(crate) fn is_missing(&self) -> bool {
+        self.file.strip_prefix(MISSING_MARK).is_some_and(|row| row.parse::<i64>().is_ok())
+    }
 }
 
 /// A saved search.
@@ -388,7 +410,8 @@ impl LocalData {
     /// The files the data refers to, each once, in the order they are first
     /// named, with what the user knows them by.
     ///
-    /// Returns the hash (hex) and the name: a draft's or template's file has
+    /// Returns the hash (hex; of a template's file it may be the mark of a
+    /// missing one) and the name: a draft's or template's file has
     /// its filename, a message of the outbox its subject.
     pub(crate) fn named_files(&self) -> Vec<(&str, &str)> {
         let mut seen = std::collections::HashSet::new();
