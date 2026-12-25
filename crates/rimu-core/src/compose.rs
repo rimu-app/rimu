@@ -14,6 +14,7 @@ use rimu_store::{
 };
 
 use crate::actions::unix_now;
+use crate::encrypted_mail::is_encrypted;
 use crate::error::{CoreError, Result};
 use crate::file_messages::is_file_id;
 use crate::quoted::{join_html, join_text, signature_block, with_signature_after};
@@ -776,6 +777,10 @@ impl Core {
     /// mailbox yet; [`CoreError::NotAMessage`] for unparseable bytes.
     pub fn file_sent_locally(&self, account: AccountId, id: OutboxId, raw: &[u8]) -> Result<bool> {
         let parsed = parse_message(raw, &no_extract).ok_or(CoreError::NotAMessage)?;
-        Ok(self.store().file_sent_locally(account, id, raw, &parsed)?.is_some())
+        let Some(filed) = self.store().file_sent_locally(account, id, raw, &parsed)? else { return Ok(false) };
+        if !is_encrypted(raw) {
+            self.store().found_not_encrypted(&[filed.doc_id])?;
+        }
+        Ok(true)
     }
 }

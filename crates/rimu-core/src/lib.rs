@@ -41,6 +41,7 @@ mod stored_html_preview_repair;
 mod stored_sender_repair;
 mod system_search;
 mod trackers;
+mod unmarked_encrypted_mail;
 mod unsubscribe;
 
 use std::collections::HashSet;
@@ -100,6 +101,7 @@ pub use rules::{ActionActivity, RuleActivity, RuleSkip, RulesReport};
 pub use scans::{RecognizeStep, RecognizedText, ScannedFile, TextRecognizer};
 pub use sending_stop::SendingStop;
 pub use system_search::SystemSearchDoc;
+pub use unmarked_encrypted_mail::EncryptionLook;
 pub use unsubscribe::{UnsubscribeMethod, UnsubscribeOffer, DEFAULT_UNSUBSCRIBE_SUBJECT};
 
 /// Directory of the store inside the data directory.
@@ -479,7 +481,8 @@ impl Core {
     /// first synced. New mail in the Inbox is marked, together with being
     /// stored, as waiting for [`Core::run_pending_rules`]. An S/MIME
     /// opaque-signed message is parsed in its unwrapped form, so its row has
-    /// the text's preview; the stored bytes are the ones given. A verified
+    /// the text's preview; the stored bytes are the ones given. Whether it is
+    /// encrypted is stored with it. A verified
     /// sender's `Autocrypt` key is kept for checking their signatures; a
     /// failure there is logged and never loses the message. Returns as
     /// [`Core::ingest`].
@@ -491,9 +494,9 @@ impl Core {
         // The bytes are stored as sent.
         let changes = self.encryption.listing_changes();
         let parsed = self.listed(raw, &rimu_mime::no_extract).ok_or(CoreError::NotAMessage)?;
-        let ingested = self.store.ingest_as(location, raw, &parsed, arrival)?;
-        if encrypted_mail::is_encrypted(raw) {
-            self.store.mark_encrypted(ingested.doc_id)?;
+        let encrypted = encrypted_mail::is_encrypted(raw);
+        let ingested = self.store.ingest_known(location, raw, &parsed, encrypted, arrival)?;
+        if encrypted {
             self.relist_if_changed(ingested.doc_id, changes)?;
         }
         // A key the sender's mail program announces is kept for checking

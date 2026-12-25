@@ -57,9 +57,12 @@ fn every_message_of_the_outbox_is_accounted_for() {
     store.fail_outgoing(refused, "No such user", true).unwrap();
     let doubtful = queue(&core, account, "Doubtful");
     store.claim_outgoing(doubtful).unwrap();
-    store.fail_outgoing(doubtful, &format!("{MAY_HAVE_BEEN_DELIVERED} No answer."), true).unwrap();
+    store.doubt_outgoing(doubtful, "No answer.").unwrap();
     let sending = queue(&core, account, "Sending");
     store.claim_outgoing(sending).unwrap();
+    store.note_handed_over(sending, 0).unwrap();
+    let begun = queue(&core, account, "Begun");
+    store.claim_outgoing(begun).unwrap();
     let sent = queue(&core, account, "Sent");
     store.claim_outgoing(sent).unwrap();
     store.mark_outgoing_sent(sent, true).unwrap();
@@ -68,7 +71,7 @@ fn every_message_of_the_outbox_is_accounted_for() {
 
     let removed = core.remove_account_with_outgoing(account).unwrap();
     let ids: Vec<OutboxId> = removed.unsent.iter().map(|(id, _)| *id).collect();
-    assert_eq!(ids, [waiting, scheduled, deferred, refused]);
+    assert_eq!(ids, [waiting, scheduled, deferred, refused, begun]);
     for (_, draft) in &removed.unsent {
         assert!(draft.markdown.contains(&format!("Body of {}", draft.subject)), "{draft:?}");
         assert_eq!((draft.to.as_slice(), draft.bcc.len()), (&["ann@example.com".to_string()][..], 1));

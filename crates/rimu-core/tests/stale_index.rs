@@ -195,3 +195,176 @@ fn a_vector_that_was_being_made_is_not_kept() {
     drop(core);
     assert!(closeness(dir.path(), doc) < 0.05);
 }
+
+/// What the user does while something cannot be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Meanwhile {
+    /// Turn "Search encrypted mail" off.
+    OptsOut,
+    /// Remove the account.
+    RemovesTheAccount,
+    /// Nothing that concerns the message.
+    Nothing,
+}
+
+/// Something of the data directory cannot be read when the core is opened
+/// without the embedder, and can be later: what the user chose meanwhile
+/// holds for it all the same, whether the program was started again before
+/// or after, and what they did not touch is still there.
+#[test]
+fn what_cannot_be_read_at_opening_is_not_taken_for_empty() {
+    let set_mode = |path: &Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    for (unreadable, readable_mode) in
+        [("vectors", 0o700), ("vectors/vectors.seg", 0o600), ("index", 0o700), ("store/messages", 0o700)]
+    {
+        for meanwhile in [Meanwhile::OptsOut, Meanwhile::RemovesTheAccount, Meanwhile::Nothing] {
+            for restarts in [false, true] {
+                let case = format!("{unreadable}, {meanwhile:?}, restarts: {restarts}");
+                let (dir, doc) = searchable();
+                let path = dir.path().join(unreadable);
+                set_mode(&path, 0o000);
+                let mut opened = Core::open(dir.path()).ok();
+                assert_eq!(opened.is_none(), unreadable == "index", "{case}: no index is made in place of one");
+                if opened.is_none() {
+                    set_mode(&path, readable_mode);
+                    opened = Some(open(dir.path(), false));
+                }
+                let core = opened.unwrap();
+                match meanwhile {
+                    Meanwhile::OptsOut => {
+                        let _ = core.set_search_encrypted_mail(false);
+                        assert!(!core.search_encrypted_mail(), "{case}");
+                        let row = core.store().summaries(&[doc]).unwrap().remove(0);
+                        assert!(!format!("{row:?}").contains(INSIDE), "{case}: {row:?}");
+                    }
+                    Meanwhile::RemovesTheAccount => {
+                        core.remove_account(core.store().accounts().unwrap()[0].id).unwrap();
+                    }
+                    Meanwhile::Nothing => {}
+                }
+                let expected = usize::from(meanwhile == Meanwhile::Nothing);
+                assert_eq!(found(&core), expected, "{case}: at once");
+                let _ = core.index_pending(10);
+                drop(core);
+                if restarts {
+                    let core = open(dir.path(), false);
+                    let _ = core.index_pending(10);
+                    assert_eq!(found(&core), expected, "{case}: after a restart");
+                }
+                set_mode(&path, readable_mode);
+                let core = open(dir.path(), true);
+                assert_eq!(found(&core), expected, "{case}: once it can be read");
+                core.relist_encrypted_mail().unwrap();
+                settle(&core);
+                let by_word = core.search(INSIDE, 10, 0).unwrap().rows.iter().filter(|row| !row.meaning_only).count();
+                assert_eq!(by_word, expected, "{case}: indexed again");
+                drop(core);
+                let close = closeness(dir.path(), doc);
+                assert_eq!(close > 0.2, meanwhile == Meanwhile::Nothing, "{case}: {close}");
+            }
+        }
+    }
+}
+
+/// Change the closed or open store of a data directory behind the core's back.
+fn behind_the_back(dir: &Path, statements: &str) {
+    rusqlite::Connection::open(dir.join("store").join("rimu.db")).unwrap().execute_batch(statements).unwrap();
+}
+
+/// Look at every message of which it is not known whether it is encrypted.
+/// Returns how many were found encrypted and how many could not be read.
+fn look(core: &Core) -> (usize, usize) {
+    let (mut after, mut found, mut unreadable) = (0, 0, 0);
+    while let Some(step) = core.look_for_encrypted_mail(after, 1).unwrap() {
+        after = step.last;
+        found += step.found;
+        unreadable += step.unreadable;
+    }
+    (found, unreadable)
+}
+
+/// Nothing that is written after a message was stored can leave it without
+/// its mark: here every later change of the mark fails.
+#[test]
+fn an_encrypted_message_is_never_stored_without_its_mark() {
+    for restarts in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = open(dir.path(), true);
+        let account = core.store().add_account(READER, "Reader").unwrap();
+        assert!(core.set_pgp_secret_key(account, Some(READER_KEY)));
+        let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        core.set_search_encrypted_mail(true).unwrap();
+        behind_the_back(
+            dir.path(),
+            "CREATE TRIGGER no_mark BEFORE UPDATE OF encrypted ON message BEGIN SELECT raise(ABORT, 'no'); END;",
+        );
+        let at = Location { mailbox: inbox, uid: 1, flags: Flags::default(), modseq: None };
+        let _ = core.ingest(&at, PGP_ENCRYPTED);
+        behind_the_back(dir.path(), "DROP TRIGGER no_mark");
+        settle(&core);
+        assert_eq!(found(&core), 1);
+        if restarts {
+            drop(core);
+            core = open(dir.path(), true);
+        }
+        core.set_search_encrypted_mail(false).unwrap();
+        assert_eq!(found(&core), 0, "restarts: {restarts}");
+    }
+}
+
+/// An earlier version left an encrypted message without its mark: turning
+/// the search off holds for it before it was looked at, while it cannot be
+/// read, and when that version turned it off itself; one look puts it right.
+#[test]
+fn an_unmarked_message_of_an_earlier_version_is_found_and_put_right() {
+    let unmark = "UPDATE message SET encrypted = 0, encryption_known = 0";
+    for looks_first in [true, false] {
+        for unreadable in [false, true] {
+            for restarts in [false, true] {
+                let case = format!("looks first: {looks_first}, unreadable: {unreadable}, restarts: {restarts}");
+                let (dir, doc) = searchable();
+                behind_the_back(dir.path(), unmark);
+                let messages = dir.path().join("store").join("messages");
+                let set_readable = |readable: bool| {
+                    let mode = std::fs::Permissions::from_mode(if readable { 0o700 } else { 0o000 });
+                    std::fs::set_permissions(&messages, mode).unwrap();
+                };
+                let mut core = open(dir.path(), true);
+                set_readable(!unreadable);
+                if looks_first {
+                    assert_eq!(look(&core), if unreadable { (0, 1) } else { (1, 0) }, "{case}");
+                    let is_known = core.store().encrypted_messages().unwrap() == [doc];
+                    assert_eq!(is_known, !unreadable, "{case}");
+                }
+                core.set_search_encrypted_mail(false).unwrap();
+                assert_eq!(found(&core), 0, "{case}: at once");
+                if restarts {
+                    drop(core);
+                    core = open(dir.path(), true);
+                    assert_eq!(found(&core), 0, "{case}: after a restart");
+                }
+                set_readable(true);
+                look(&core);
+                assert_eq!(core.store().encrypted_messages().unwrap(), [doc], "{case}");
+                assert_eq!(look(&core), (0, 0), "{case}: once");
+                let row = core.store().summaries(&[doc]).unwrap().remove(0);
+                assert_eq!(row.preview, rimu_core::ENCRYPTED_PREVIEW, "{case}");
+                settle(&core);
+                assert!(core.search("subject:euros", 10, 0).unwrap().rows.is_empty(), "{case}");
+                drop(core);
+                assert!(closeness(dir.path(), doc) < 0.05, "{case}");
+            }
+        }
+    }
+
+    // The earlier version turned it off and passed the message over.
+    let (dir, doc) = searchable();
+    behind_the_back(dir.path(), unmark);
+    behind_the_back(dir.path(), "UPDATE setting SET value = '0' WHERE name = 'search-encrypted-mail'");
+    let core = open(dir.path(), true);
+    assert_eq!(look(&core), (1, 0));
+    assert_eq!(found(&core), 0);
+    settle(&core);
+    drop(core);
+    assert!(closeness(dir.path(), doc) < 0.05);
+}

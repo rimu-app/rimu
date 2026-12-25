@@ -42,7 +42,9 @@ impl Store {
     /// was already there when its mailbox was first synced. New mail is
     /// marked for the rules step in the same transaction (see
     /// `rule_queue`): pending when the copy is in the Inbox, and otherwise
-    /// remembered in case its Inbox copy follows. Returns as [`Store::ingest`].
+    /// remembered in case its Inbox copy follows. Whether the message is
+    /// encrypted stays unknown ([`Store::encryption_unknown`]). Returns as
+    /// [`Store::ingest`].
     pub fn ingest_as(
         &self,
         location: &Location,
@@ -50,14 +52,34 @@ impl Store {
         parsed: &ParsedMessage,
         arrival: Arrival,
     ) -> Result<Ingested> {
-        self.ingest_at(location.mailbox, i64::from(location.uid), location.flags, location.modseq, raw, parsed, arrival)
+        let Location { mailbox, uid, flags, modseq } = *location;
+        self.ingest_at(mailbox, i64::from(uid), flags, modseq, raw, parsed, None, arrival)
+    }
+
+    /// Store one downloaded message, saying whether it is encrypted.
+    ///
+    /// Inputs: as [`Store::ingest_as`], plus whether the message is
+    /// encrypted. That is stored in the transaction that stores the message,
+    /// so none is ever there without it. Returns as [`Store::ingest`].
+    pub fn ingest_known(
+        &self,
+        location: &Location,
+        raw: &[u8],
+        parsed: &ParsedMessage,
+        encrypted: bool,
+        arrival: Arrival,
+    ) -> Result<Ingested> {
+        let Location { mailbox, uid, flags, modseq } = *location;
+        self.ingest_at(mailbox, i64::from(uid), flags, modseq, raw, parsed, Some(encrypted), arrival)
     }
 
     /// Store one message with a copy at any UID, a negative one being a
     /// local placeholder.
     ///
     /// Inputs: the mailbox, the UID, the copy's flags and MODSEQ, the raw
-    /// bytes, their parsed form and how the copy was come across (see
+    /// bytes, their parsed form, whether the message is encrypted (`None`
+    /// when nobody looked; a message that is stored already keeps what is
+    /// known of it) and how the copy was come across (see
     /// [`Store::ingest_as`]). A positive UID (a server copy) adopts a
     /// locally filed sent message with the same Message-ID (or, where the
     /// server gave the copy an id of its own, the one it names as the
@@ -71,6 +93,7 @@ impl Store {
         modseq: Option<u64>,
         raw: &[u8],
         parsed: &ParsedMessage,
+        encrypted: Option<bool>,
         arrival: Arrival,
     ) -> Result<Ingested> {
         let hash = self.store_message_file(raw)?;
@@ -115,8 +138,9 @@ impl Store {
                     let sender = parsed.from.first();
                     tx.execute(
                         "INSERT INTO message (account_id, content_hash, message_id, thread_id, date, subject,
-                                              from_name, from_email, preview, size, has_attachments, has_html, id)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                              from_name, from_email, preview, size, has_attachments, has_html, id,
+                                              encrypted, encryption_known)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
                         params![
                             account,
                             &hash.0[..],
@@ -131,6 +155,8 @@ impl Store {
                             parsed.attachments.iter().any(|a| !a.inline),
                             parsed.has_html,
                             crate::waiting::first_message_id(tx)?,
+                            encrypted.unwrap_or(false),
+                            encrypted.is_some(),
                         ],
                     )?;
                     let message = tx.last_insert_rowid();

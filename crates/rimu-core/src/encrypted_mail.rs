@@ -27,7 +27,7 @@ use rimu_crypto::{
 };
 use rimu_mime::{encrypted_message, parse_message, with_body_entity, with_decrypted_entity, EncryptedMessage};
 use rimu_model::{DocId, ParsedMessage};
-use rimu_store::AccountId;
+use rimu_store::{AccountId, MessageFile, MessageSummary};
 
 use crate::actions::unix_now;
 use crate::error::Result;
@@ -734,18 +734,44 @@ impl Core {
     /// The step of [`Core::relist_encrypted_mail`] for one message; the
     /// caller holds `index_gate`.
     ///
-    /// Input: the message. One that was purged meanwhile is passed over.
-    /// Returns whether its row said something else.
+    /// Input: the message. One that was purged meanwhile is passed over. One
+    /// whose file cannot be read now loses what its row may say of its
+    /// inside ([`Core::withhold_unreadable`]); the next pass that can read it
+    /// lists it as it should be. Returns whether its row said something else.
     fn relist_encrypted_message(&self, id: DocId) -> Result<bool> {
-        let Ok(raw) = self.store().raw_message(id) else { return Ok(false) };
+        let raw = match self.store().message_file(id) {
+            Ok(MessageFile::Read(raw)) => raw,
+            Ok(MessageFile::Purged) => return Ok(false),
+            Ok(MessageFile::Unreadable) => return self.withhold_unreadable(id),
+            Err(error) => {
+                tracing::warn!(%error, "cannot read an encrypted message to list it again");
+                return self.withhold_unreadable(id);
+            }
+        };
         let Some(parsed) = self.listed(&raw, &rimu_mime::no_extract) else { return Ok(false) };
         Ok(self.store().relist_message(id, &parsed)?)
+    }
+
+    /// Take what the row of an encrypted message may say of its inside away
+    /// without reading the message.
+    ///
+    /// Input: the message. Its subject goes with the preview: which of the
+    /// two subjects the row has cannot be told. Nothing changes while "Search
+    /// encrypted mail" is on, or when the preview says that the row has only
+    /// the outside. Returns whether the row changed.
+    fn withhold_unreadable(&self, id: DocId) -> Result<bool> {
+        let is_withheld = |row: &MessageSummary| row.preview == ENCRYPTED_PREVIEW;
+        if self.search_encrypted_mail() || self.store().summaries(&[id])?.iter().all(is_withheld) {
+            return Ok(false);
+        }
+        let outside = ParsedMessage { preview: ENCRYPTED_PREVIEW.to_string(), ..ParsedMessage::default() };
+        Ok(self.store().relist_message(id, &outside)?)
     }
 
     /// Take what was replaced out of the search indexes; the caller holds
     /// `index_gate`. A failure is logged: no search uses it any more, and the
     /// next indexing tries again.
-    fn remove_replaced_text(&self) {
+    pub(crate) fn remove_replaced_text(&self) {
         if let Err(error) = self.remove_stale_entries() {
             tracing::warn!(%error, "the old text of encrypted messages is still in a search index");
         }

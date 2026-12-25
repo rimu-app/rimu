@@ -759,7 +759,9 @@ The label column and the box grow with the text size.
   accounts without that answer: one the dialog did not name makes it ask
   again (`confirmRemoval`); one it named counts until it is discarded or
   sent, whatever becomes of its window (`NamedDrafts`): it is kept in its
-  last version, or in the account chosen in it meanwhile. One opened or
+  last version, or in the account chosen in it meanwhile. Sending it is
+  newer than the answer: with Remove and with Keep it comes back like any
+  message sent meanwhile. One opened or
   written while the removal runs stays with "Choose an account" in From; if
   it was closed by then, its window opens again. So does the window of a
   draft that could not be saved in the account chosen for it, with that
@@ -768,7 +770,8 @@ The label column and the box grow with the text size.
   (`ComposeModel.beginWork`, `WorkUnderWay`), and the removal waits for it
   once the core has deleted the account. A message that was waiting in the
   Outbox, or was sent or scheduled meanwhile, comes back the same way, as a
-  draft with "Choose an account" (`takeIn`); an invite answer does as the
+  draft with "Choose an account" (`takeIn`), and so does one that Cancel took
+  out of the Outbox and no list shows yet (`takenBack`); an invite answer does as the
   plain mail that Cancel in the Outbox makes of it. One the server may have
   already does not come back: Activity shows "Couldn't send 1 message" with
   its subject. Cancel

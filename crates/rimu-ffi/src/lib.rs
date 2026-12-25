@@ -34,6 +34,7 @@ mod templates;
 mod trackers;
 mod translation;
 mod types;
+mod unmarked_encrypted_mail;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -370,6 +371,7 @@ impl Rimu {
         recount_in_background(Arc::clone(&core));
         compress_in_background(Arc::clone(&core));
         garbled_text::repair_in_background(Arc::clone(&core));
+        unmarked_encrypted_mail::find_in_background(Arc::clone(&core));
         backup::back_up_in_background(&core, dir.to_path_buf());
         let refill = index_refill::IndexRefill::start(Arc::clone(&core));
         Ok(Arc::new(Self {
@@ -1752,13 +1754,13 @@ impl Rimu {
 
     /// Whether a message of an account is being handed to the server.
     ///
-    /// Input: the account. An outbox that cannot be read counts as no.
+    /// Input: the account. An outbox that cannot be read counts as yes: the
+    /// wait for it has a limit.
     fn is_sending(&self, account_id: i64) -> bool {
-        self.core.store().outbox(AccountId(account_id)).is_ok_and(|items| {
-            items.iter().any(|item| match item.state {
-                OutboxState::Sending => true,
-                OutboxState::Queued | OutboxState::Sent | OutboxState::Failed => false,
-            })
+        let Ok(items) = self.core.store().outbox(AccountId(account_id)) else { return true };
+        items.iter().any(|item| match item.state {
+            OutboxState::Sending => true,
+            OutboxState::Queued | OutboxState::Sent | OutboxState::Failed => false,
         })
     }
 

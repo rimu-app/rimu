@@ -22,6 +22,12 @@ use rimu_model::DocId;
 /// as failed rather than sent again by itself; the user decides.
 pub const MAY_HAVE_BEEN_DELIVERED: &str = "May have been delivered; check Sent before retrying.";
 
+/// The error to store with a message, in SQL: the parameter `?2`, and
+/// [`MAY_HAVE_BEEN_DELIVERED`] (`?3`) before it when an earlier attempt left
+/// that open, so the reason of a later one never hides it.
+const ERROR_WITH_DOUBT: &str =
+    "CASE WHEN delivery_doubt = 1 AND substr(?2, 1, length(?3)) <> ?3 THEN ?3 || ' ' || ?2 ELSE ?2 END";
+
 /// The error text of a message whose sending was interrupted.
 ///
 /// Returns [`MAY_HAVE_BEEN_DELIVERED`] with what happened.
@@ -48,7 +54,8 @@ pub struct OutboxId(pub i64);
 pub enum OutboxState {
     /// Waiting to be handed to the SMTP server.
     Queued,
-    /// Claimed by a send pass and being handed to the SMTP server; it can no
+    /// Claimed by a send pass and being handed to the SMTP server, which may
+    /// have it only once its end went out ([`OutboxItem::handed_over`]); it can no
     /// longer be cancelled or edited.
     Sending,
     /// Accepted by the SMTP server; still to be copied to the Sent mailbox.
@@ -122,6 +129,14 @@ pub struct OutboxItem {
     /// The message to mark once this one was sent, and how
     /// ([`Store::mark_original`]); `None` for mail that marks nothing.
     pub marks: Option<OriginalMark>,
+    /// Whether an attempt ended without the server's word after it may have
+    /// got the message ([`Store::doubt_outgoing`]). Later attempts leave it,
+    /// however they end, except for one the server accepts.
+    pub in_doubt: bool,
+    /// Whether the end of the message was about to go out in the attempt that
+    /// is under way ([`Store::note_handed_over`]). Before that the server
+    /// cannot have the message from this attempt.
+    pub handed_over: bool,
 }
 
 impl OutboxItem {
@@ -131,11 +146,13 @@ impl OutboxItem {
     /// [`MAY_HAVE_BEEN_DELIVERED`]; `None` for a message that surely did not
     /// go out and for one the server accepted.
     pub fn delivery_doubt(&self) -> Option<String> {
-        match self.state {
-            OutboxState::Queued | OutboxState::Sent => None,
-            OutboxState::Sending => Some(interrupted_error()),
-            OutboxState::Failed => self.last_error.clone().filter(|error| error.starts_with(MAY_HAVE_BEEN_DELIVERED)),
-        }
+        let is_in_doubt = match self.state {
+            OutboxState::Sent => false,
+            OutboxState::Sending => self.handed_over || self.in_doubt,
+            OutboxState::Queued | OutboxState::Failed => self.in_doubt,
+        };
+        let said = || self.last_error.clone().filter(|error| error.starts_with(MAY_HAVE_BEEN_DELIVERED));
+        is_in_doubt.then(|| said().unwrap_or_else(interrupted_error))
     }
 }
 
@@ -186,7 +203,8 @@ pub struct NewOutgoing<'a> {
 
 /// Columns selected for an [`OutboxItem`], in the order [`item_from_row`] reads them.
 const ITEM_COLUMNS: &str = "id, account_id, mail_from, rcpt_to, subject, state, attempts, last_error, queued_at, \
-     not_before, last_attempt, preview, scheduled, thread_anchor, original_id, original_mark";
+     not_before, last_attempt, preview, scheduled, thread_anchor, original_id, original_mark, delivery_doubt, \
+     handed_over";
 
 impl Store {
     /// Queue a message for sending.
@@ -500,7 +518,8 @@ impl Store {
     /// Put a queued or failed message at the front of the line: it becomes
     /// due at once and a permanent failure is cleared for another attempt.
     ///
-    /// Input: the outbox id. A scheduled message is no longer scheduled.
+    /// Input: the outbox id. A scheduled message is no longer scheduled. One
+    /// the server may have already ([`OutboxItem::in_doubt`]) stays marked so.
     /// Returns false when the message is no longer waiting (being sent,
     /// already sent or cancelled).
     pub fn retry_outgoing(&self, id: OutboxId) -> Result<bool> {
@@ -570,27 +589,50 @@ impl Store {
     pub fn claim_outgoing(&self, id: OutboxId) -> Result<bool> {
         self.write(|tx| {
             Ok(tx.execute(
-                "UPDATE outbox SET state = 'sending', scheduled = 0 WHERE id = ?1 AND state = 'queued'",
+                "UPDATE outbox SET state = 'sending', scheduled = 0, handed_over = 0 WHERE id = ?1 AND state = 'queued'",
                 [id.0],
             )? > 0)
         })
     }
 
-    /// Park the messages of an account that were left being sent by a send
-    /// that never finished (the app crashed or was killed): they become
-    /// failed with an error text starting with [`MAY_HAVE_BEEN_DELIVERED`],
-    /// since the server may have taken them, and are not sent again by
-    /// themselves.
+    /// Note that the end of a message claimed with [`Store::claim_outgoing`]
+    /// is about to go out: from now on the server may have it.
+    ///
+    /// Inputs: the outbox id and the attempts it had when it was claimed.
+    /// Returns once that is on the disk. False, changing nothing, when the
+    /// message is no longer being sent by that claim (its account was
+    /// removed, or it was queued again as interrupted): the end must not go
+    /// out then, since the message counts as not sent. Nor after an error.
+    pub fn note_handed_over(&self, id: OutboxId, attempts: u32) -> Result<bool> {
+        self.write_to_disk(|tx| {
+            Ok(tx.execute(
+                "UPDATE outbox SET handed_over = 1 WHERE id = ?1 AND state = 'sending' AND attempts = ?2",
+                params![id.0, attempts],
+            )? > 0)
+        })
+    }
+
+    /// Settle the messages of an account that were left being sent by a send
+    /// that never finished (the app crashed or was killed). One whose end was
+    /// about to go out ([`Store::note_handed_over`]) becomes failed and stays
+    /// in doubt ([`OutboxItem::in_doubt`]), with an error text starting with
+    /// [`MAY_HAVE_BEEN_DELIVERED`]: it is not sent again by itself. Any other
+    /// surely did not go out in that attempt, and is queued again.
     ///
     /// Input: the account. Call it only while holding the account's send
     /// lock, so no send of this process still owns such a message. Returns
-    /// how many messages were parked.
+    /// how many messages were parked as failed.
     pub fn recover_interrupted_outgoing(&self, account: AccountId) -> Result<usize> {
         let error = interrupted_error();
         self.write(|tx| {
+            tx.execute(
+                "UPDATE outbox SET state = 'queued', attempts = attempts + 1
+                 WHERE account_id = ?1 AND state = 'sending' AND handed_over = 0",
+                [account.0],
+            )?;
             Ok(tx.execute(
-                "UPDATE outbox SET state = 'failed', attempts = attempts + 1, last_error = ?2,
-                                   last_attempt = CAST(strftime('%s', 'now') AS INTEGER)
+                "UPDATE outbox SET state = 'failed', attempts = attempts + 1, last_error = ?2, delivery_doubt = 1,
+                                   handed_over = 0, last_attempt = CAST(strftime('%s', 'now') AS INTEGER)
                  WHERE account_id = ?1 AND state = 'sending'",
                 params![account.0, error],
             )?)
@@ -700,7 +742,8 @@ impl Store {
         if needs_copy {
             return self.write(|tx| {
                 Ok(tx.execute(
-                    "UPDATE outbox SET state = 'sent', last_error = NULL WHERE id = ?1 AND state = 'sending'",
+                    "UPDATE outbox SET state = 'sent', last_error = NULL, delivery_doubt = 0, handed_over = 0
+                     WHERE id = ?1 AND state = 'sending'",
                     [id.0],
                 )? > 0)
             });
@@ -741,20 +784,42 @@ impl Store {
     }
 
     /// Record a failed attempt to send a message claimed with
-    /// [`Store::claim_outgoing`].
+    /// [`Store::claim_outgoing`], after which the server surely does not have
+    /// it from this attempt.
     ///
     /// Inputs: the outbox id, the error text and whether the failure is
-    /// permanent (the server refused the message, or it may have been
-    /// delivered: it becomes failed) or worth retrying (it is queued again).
-    /// Returns false, changing nothing, when the message is not being sent.
+    /// permanent (the server refused the message: it becomes failed) or worth
+    /// retrying (it is queued again). A message an earlier attempt left in
+    /// doubt stays so, and its error keeps saying it. Returns false, changing
+    /// nothing, when the message is not being sent.
     pub fn fail_outgoing(&self, id: OutboxId, error: &str, permanent: bool) -> Result<bool> {
         let state = if permanent { OutboxState::Failed } else { OutboxState::Queued };
         self.write(|tx| {
-            Ok(tx.execute(
-                "UPDATE outbox SET attempts = attempts + 1, last_error = ?2, state = ?3,
+            let sql = format!(
+                "UPDATE outbox SET attempts = attempts + 1, last_error = {ERROR_WITH_DOUBT}, state = ?4,
+                                   handed_over = 0,
                                    last_attempt = CAST(strftime('%s', 'now') AS INTEGER)
+                 WHERE id = ?1 AND state = 'sending'"
+            );
+            Ok(tx.execute(&sql, params![id.0, error, MAY_HAVE_BEEN_DELIVERED, state.as_str()])? > 0)
+        })
+    }
+
+    /// Record an attempt to send a message claimed with
+    /// [`Store::claim_outgoing`] that ended without the server's word after
+    /// the server may have got it: it becomes failed and stays in doubt
+    /// ([`OutboxItem::in_doubt`]), so it is not sent again by itself.
+    ///
+    /// Inputs: the outbox id and what happened, which is stored after
+    /// [`MAY_HAVE_BEEN_DELIVERED`]. Returns false, changing nothing, when the
+    /// message is not being sent.
+    pub fn doubt_outgoing(&self, id: OutboxId, reason: &str) -> Result<bool> {
+        self.write(|tx| {
+            Ok(tx.execute(
+                "UPDATE outbox SET attempts = attempts + 1, last_error = ?2, state = 'failed', delivery_doubt = 1,
+                                   handed_over = 0, last_attempt = CAST(strftime('%s', 'now') AS INTEGER)
                  WHERE id = ?1 AND state = 'sending'",
-                params![id.0, error, state.as_str()],
+                params![id.0, format!("{MAY_HAVE_BEEN_DELIVERED} {reason}")],
             )? > 0)
         })
     }
@@ -763,16 +828,17 @@ impl Store {
     /// was not claimed (no connection, login refused): it stays queued with
     /// the error, its attempt count and time, and is tried again later.
     ///
-    /// Inputs: the outbox id and the error text. Returns false, changing
-    /// nothing, when the message is not queued.
+    /// Inputs: the outbox id and the error text, which keeps saying that the
+    /// message is in doubt when it is. Returns false, changing nothing, when
+    /// the message is not queued.
     pub fn defer_outgoing(&self, id: OutboxId, error: &str) -> Result<bool> {
         self.write(|tx| {
-            Ok(tx.execute(
-                "UPDATE outbox SET attempts = attempts + 1, last_error = ?2,
+            let sql = format!(
+                "UPDATE outbox SET attempts = attempts + 1, last_error = {ERROR_WITH_DOUBT},
                                    last_attempt = CAST(strftime('%s', 'now') AS INTEGER)
-                 WHERE id = ?1 AND state = 'queued'",
-                params![id.0, error],
-            )? > 0)
+                 WHERE id = ?1 AND state = 'queued'"
+            );
+            Ok(tx.execute(&sql, params![id.0, error, MAY_HAVE_BEEN_DELIVERED])? > 0)
         })
     }
 
@@ -921,6 +987,8 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<Result<OutboxItem>> {
         scheduled: row.get(12)?,
         thread_anchor: row.get(13)?,
         marks,
+        in_doubt: row.get(16)?,
+        handed_over: row.get(17)?,
     }))
 }
 

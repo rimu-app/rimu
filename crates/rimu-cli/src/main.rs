@@ -839,12 +839,12 @@ fn show_outbox(core: &Core) -> anyhow::Result<()> {
 /// Send the due messages of an account's outbox, if any.
 ///
 /// Inputs: the core, the account and its credential. Messages left being
-/// sent by an earlier run that never finished are parked first as possibly
-/// delivered. Returns an error when mail is waiting but no server is known,
+/// sent by an earlier run that never finished are queued again first, or
+/// parked as possibly delivered when the server may have them. Returns an error when mail is waiting but no server is known,
 /// or when the connection fails.
 async fn send_outbox(core: &Core, account: &Account, credential: &Credential) -> anyhow::Result<()> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
-    // A send of an earlier run that never finished may have reached the server: park it for the user.
+    // A send of an earlier run whose end went out may have reached the server: it is parked for the user.
     let recovered = core.store().recover_interrupted_outgoing(account.id)?;
     if recovered > 0 {
         println!("{}: {recovered} interrupted while sending; they may have been delivered", account.email);

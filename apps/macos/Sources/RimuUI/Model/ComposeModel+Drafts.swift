@@ -106,6 +106,9 @@ extension ComposeModel {
         // An emptied reply written over a saved draft that held more.
         let erasing: Bool = isEmptiedAnswer && savedContent != writing
         let emptied: Bool = isEmptiedAnswer
+        savingInAccount = writing.accountID
+        defer { savingInAccount = nil }
+        onWorkBegun?(self)
         do {
             let saved: Int64 = try await Background.run { try service.saveDraft(draftId: id, draft: info) }
             savedDraftID = saved

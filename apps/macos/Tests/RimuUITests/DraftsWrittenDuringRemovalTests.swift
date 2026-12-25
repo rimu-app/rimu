@@ -129,6 +129,90 @@ final class DraftsWrittenDuringRemovalTests: XCTestCase {
         try await assertComesBack(service, model, removal, text: "Words of mine, more")
     }
 
+    /// How a draft's account changes around the save that is held.
+    private enum Change: CaseIterable {
+        /// Its first save writes it to Work, and Club is chosen meanwhile.
+        case firstSave
+        /// It is saved in Club, a save writes it to Work, and Club is chosen again.
+        case thereAndBack
+        /// Club is saved first; the save that waits for that one writes to Work, chosen meanwhile.
+        case waitingSave
+    }
+
+    /// A draft that has another account by the time a save to the removed one
+    /// returns: it is in the account chosen last, whether it was closed since or not.
+    func testASaveToAnAccountThatIsNoLongerChosen() async throws {
+        for change in Change.allCases {
+            for (point, closes) in [(FakeMailService.HoldPoint.before, false), (.before, true), (.after, false), (.after, true)] {
+                let name: String = "\(change), \(point), \(closes ? "closed" : "open")"
+                let service: FakeMailService = FakeMailService()
+                for (id, label) in [(1, "Work"), (2, "Personal"), (3, "Club")] as [(Int64, String)] {
+                    service.addAccount(id: id, email: "\(label.lowercased())@example.com", displayName: label)
+                    service.addMailbox(id: id * 10, accountID: id, name: "INBOX", kind: .inbox)
+                }
+                service.addMessages([1, 2, 3], to: 10, read: true)
+                service.setThread([1, 2, 3], threadId: 100)
+                let model: AppModel = await QuickReplyFixtures.makeModel(service)
+                await model.perform(.reply)
+                let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
+                let editor: ComposeModel = quick.compose
+                quick.setUserText("Words of mine")
+                let chooseWork: @MainActor () -> Void = { quick.chooseFrom(accountID: 1, email: "work@example.com") }
+                let chooseClub: @MainActor () -> Void = { quick.chooseFrom(accountID: 3, email: "club@example.com") }
+                var saves: [Task<Void, Never>] = []
+                switch change {
+                case .firstSave:
+                    break
+                case .thereAndBack:
+                    chooseClub()
+                    await editor.saveNow()
+                    chooseWork()
+                case .waitingSave:
+                    chooseClub()
+                }
+                service.hold("saveDraft", point)
+                saves.append(Task { await editor.saveNow() })
+                try await QuickReplyFixtures.waitUntil { service.isHolding }
+                if change != .waitingSave {
+                    chooseClub()
+                }
+                model.askToRemove(1)
+                XCTAssertNil(model.settings.removalRequest?.draftsText, name)
+                service.holdRemoval()
+                let removal: Task<RemovalOutcome, Never> = Task { await model.confirmRemoval() }
+                try await QuickReplyFixtures.waitUntil { service.isRemoving(1) }
+                if change == .waitingSave {
+                    saves.append(Task { await editor.saveNow() })
+                    await Task.yield()
+                    chooseWork()
+                    // The first one returns, and the one that waited is held in its place.
+                    service.letGo()
+                    service.hold("saveDraft", point)
+                    try await QuickReplyFixtures.waitUntil { service.isHolding }
+                    chooseClub()
+                }
+                if closes {
+                    model.reader.dropQuickReply()
+                }
+                service.releaseRemoval()
+                try await QuickReplyFixtures.waitUntil { service.removedAccounts == [1] }
+                try await Task.sleep(for: .milliseconds(40))
+                service.letGo()
+                for save in saves {
+                    await save.value
+                }
+                let outcome: RemovalOutcome = await removal.value
+                XCTAssertEqual(outcome, .removed, name)
+                await editor.closeFinished()
+                await editor.saveNow()
+                XCTAssertNil(editor.saveError, name)
+                XCTAssertEqual(try service.drafts().map(\.accountId), [3], name)
+                let saved: DraftInfo? = try service.drafts().first.flatMap { service.savedDraft($0.id) }
+                XCTAssertTrue(saved?.markdown.contains("Words of mine") ?? false, name)
+            }
+        }
+    }
+
     /// A quick reply whose box was closed, or left for another conversation.
     func testAQuickReply() async throws {
         for leaves in [false, true] {

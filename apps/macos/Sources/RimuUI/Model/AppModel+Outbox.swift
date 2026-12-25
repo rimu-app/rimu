@@ -200,6 +200,7 @@ extension AppModel {
         guard let draftID = await takeOutOfQueue(id, opens: false) else {
             return
         }
+        defer { takenBack[draftID] = nil }
         await refreshDrafts()
         // The draft was listed before this (`refreshLive`): it may have
         // been opened and sent or discarded since, and then there is
@@ -247,7 +248,9 @@ extension AppModel {
     /// Turn a waiting message into a saved draft (off the main thread) and
     /// read the Outbox, the list and the open conversations again. The draft
     /// has an editor before anything else is waited for, when it is to be
-    /// opened, or when its account is being removed (`noteWritten`).
+    /// opened, or when its account is being removed (`noteWritten`). Else what
+    /// the core returned is held (`takenBack`) until the caller has listed it,
+    /// since the removal may begin meanwhile.
     ///
     /// - Parameters:
     ///   - id: The outbox id.
@@ -259,8 +262,9 @@ extension AppModel {
             let taken: TakenBack? = try await Background.run { try service.outgoingToDraft(outboxId: id) }
             if let taken, opens {
                 await openTakenBack(taken)
-            } else if let taken, accountRemovals[taken.draft.accountId] != nil {
-                makeEditor(of: taken).map(noteWritten)
+            } else if let taken {
+                takenBack[taken.draftId] = taken
+                holdTakenBack(of: taken.draft.accountId)
             }
             await outbox.refresh()
             // Its row leaves its conversation; the list row goes back.
@@ -350,6 +354,8 @@ extension AppModel {
             }
             held.append(editor)
         }
+        // As a Send from one of them: newer than the answer to a Remove dialog.
+        held.forEach { settings.namedDrafts.noteSent($0) }
         let service: MailService = self.service
         let undoSeconds: Int = general.undoSendSeconds
         do {

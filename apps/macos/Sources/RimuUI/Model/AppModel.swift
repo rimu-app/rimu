@@ -325,6 +325,10 @@ public final class AppModel {
     @ObservationIgnored var accountRemovals: [Int64: Task<Void, Error>] = [:]
     /// Drafts and waiting messages being read, taken back or queued, which a removal waits for.
     @ObservationIgnored var workUnderWay: WorkUnderWay = WorkUnderWay()
+    /// The messages Cancel took out of the Outbox that no list shows yet, by
+    /// saved draft: until then only this holds them, should their account be
+    /// removed (`holdTakenBack`).
+    @ObservationIgnored var takenBack: [Int64: TakenBack] = [:]
     /// The message of the last notice that Undo came too late (`forgetTooLate`).
     @ObservationIgnored var tooLateToUndo: Int64?
 

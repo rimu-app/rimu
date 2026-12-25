@@ -50,14 +50,14 @@ extension AppModel {
     }
 
     /// A draft is being saved, closed or sent, was saved, or was taken out of
-    /// the Outbox. When an account it is or was in is being removed its
-    /// editor is held, so that it can be settled with the open ones, whether
-    /// it is closed by then or not (`settleDrafts`).
+    /// the Outbox. When an account it is or was in, or that a save writes it
+    /// to right now, is being removed its editor is held, so that it can be
+    /// settled with the open ones, whether it is closed by then or not
+    /// (`settleDrafts`).
     ///
     /// - Parameter editor: The draft's editor.
     func noteWritten(_ editor: ComposeModel) {
-        for accountID in Set([editor.draft.accountID, editor.savedContent?.accountID].compactMap { $0 })
-        where accountRemovals[accountID] != nil {
+        for accountID in editor.accountsConcerned where accountRemovals[accountID] != nil {
             settings.namedDrafts.noteWritten(editor, of: accountID)
         }
     }
@@ -76,6 +76,21 @@ extension AppModel {
             ComposeDraft(info: taken.draft), focus: .body, savedDraftID: taken.draftId)
         editor.isCancelledMessage = true
         return editor
+    }
+
+    /// Give the messages that Cancel took out of the Outbox, and that no list
+    /// shows yet, an editor when their account is being removed: no dialog
+    /// could name them, and they are settled as what is written meanwhile.
+    /// One that was opened or changed since is a draft like any other.
+    ///
+    /// - Parameter accountID: The account.
+    func holdTakenBack(of accountID: Int64) {
+        guard accountRemovals[accountID] != nil else {
+            return
+        }
+        for taken in takenBack.values where taken.draft.accountId == accountID && compose.timesChanged(taken.draftId) == 0 {
+            makeEditor(of: taken).map(noteWritten)
+        }
     }
 
     /// Wait until nothing is under way that may still bring a draft or a

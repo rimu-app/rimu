@@ -380,6 +380,9 @@ extension AppModel {
             }
         }
         model.onWorkBegun = { [weak self] model in
+            if model.isBeingSent {
+                self?.settings.namedDrafts.noteSent(model)
+            }
             if model.isStoring {
                 self?.noteWritten(model)
             }

@@ -536,7 +536,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   names the change it is about, so a later one stays noted. A vector made
   from a text read before such a removal is thrown away. A core without an
   embedder (the CLI by default) cannot open the vectors: their flags stay
-  until one with an embedder has followed them. An index deletion noted by no
+  until one with an embedder has followed them, also when it cannot be told
+  whether there are vectors (only a directory that is missing, or was read
+  and is empty, has none). An encrypted message whose file cannot be read
+  when search of its inside is turned off loses subject and preview in the
+  list until a later relisting can read it. An index deletion noted by no
   row (versions before migration 0071) is looked for once, by comparing the
   ids in the indexes with the store's.
 - Fences (`fence.rs`). Sync passes of an account overlap (a full pass, the
@@ -1337,13 +1341,19 @@ books and hands out work; the app moves messages into the system's index.
   went out and before the final reply leaves it unknown whether the server
   took it: the message is parked as failed with an error starting "May have
   been delivered; check Sent before retrying." (`MAY_HAVE_BEEN_DELIVERED`)
-  and is not sent again unless the user retries. A delivery pass (and the
-  CLI's send) first parks the same way any message of its account still
-  marked sending: with the account's send lock held, no send of this
-  process owns one, so it was cut off by a crash. A send from another
-  process at the same moment (the CLI beside the app) is not protected by
-  that lock; its outcome then finds the row no longer sending, which is
-  logged, and the message reads as possibly delivered.
+  and is not sent again unless the user retries. That the server may have it
+  is a fact of its own (`outbox.delivery_doubt`, `OutboxItem::in_doubt`): when
+  a later attempt is refused, put off or never gets through, the message
+  stays in doubt and its error goes on saying so, until the server accepts it
+  or the user takes it back. The data goes
+  out without its end first; then `outbox.handed_over` is set, on the disk
+  before the last bytes leave (`note_handed_over`), so it is known at any
+  time whether the server can have the message. When that cannot be
+  written, or the row is gone or claimed by another pass, the end does not
+  go out. A delivery pass (and the CLI's send) first settles any message of
+  its account still marked sending: with the account's send lock held, no
+  send of this process owns one, so it was cut off by a crash. One that was
+  handed over is parked as above, any other is queued again.
   When the SMTP server is not set, cannot be reached or refuses the login,
   the due mail stays queued with that error on it and is tried again on the
   next round or delivery pass; the IMAP part runs anyway, and the report
@@ -3335,7 +3345,8 @@ Sending encrypted mail is a later slice; signing what is sent is under
   the vectors are made from the readable form, and text in its scans is
   recognized (see "Text in scans"). Turning the setting off notes every
   encrypted message as stale in the setting's own transaction (see "Stale
-  index entries"): from then on no search uses what the index or the vectors
+  index entries"), and every message it is not known of yet whether it is
+  encrypted: from then on no search uses what the index or the vectors
   hold of it, also when the program ends there, an index cannot be written or
   no embedder is loaded. Changing the setting or the
   keys runs `relist_encrypted_mail`, which rewrites the rows, removes the
@@ -3344,7 +3355,13 @@ Sending encrypted mail is a later slice; signing what is sent is under
   (`index_gate`) keeps it apart from indexing. A message being stored
   meanwhile is not known to that pass: it is looked at once more after it
   is stored when the setting or a key changed since it was read
-  (`relist_if_changed`). Tantivy keeps deleted
+  (`relist_if_changed`). Whether a message is encrypted is stored in the
+  transaction that stores the message (`message.encrypted`,
+  `message.encryption_known`, migration 0076). For mail stored before that a
+  missing mark can be a lost one: a background thread looks once at the
+  header of each such message (`look_for_encrypted_mail`), marks and relists
+  the encrypted ones, and tries unreadable files again at the next launch.
+  Tantivy keeps deleted
   documents on disk until their segments merge, so turning the setting
   off stops finding the text at once but does not wipe it from the index
   files at once.
