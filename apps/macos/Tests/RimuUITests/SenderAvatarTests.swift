@@ -170,15 +170,27 @@ final class SenderAvatarTests: XCTestCase {
         let sender: AvatarSender = AvatarSender(name: "GitHub", email: "noreply@github.com", proof: proof())
         let initials: Data = try picture(SenderAvatar(sender: sender, size: 32))
         appearance.showsCompanyLogos = false
-        XCTAssertEqual(try picture(SenderAvatar(sender: sender, size: 32, logos: logos)), initials)
+        XCTAssertTrue(looksLike(try picture(SenderAvatar(sender: sender, size: 32, logos: logos)), initials))
         XCTAssertTrue(service.senderLogoFetches.isEmpty)
         appearance.showsCompanyLogos = true
         await logos.load("github.com", provenBy: proof())
-        XCTAssertNotEqual(try picture(SenderAvatar(sender: sender, size: 32, logos: logos)), initials, "the logo")
+        XCTAssertFalse(looksLike(try picture(SenderAvatar(sender: sender, size: 32, logos: logos)), initials), "the logo")
         appearance.showsCompanyLogos = false
-        XCTAssertEqual(
-            try picture(SenderAvatar(sender: sender, size: 32, logos: logos)), initials, "the known logo is not drawn")
+        XCTAssertTrue(
+            looksLike(try picture(SenderAvatar(sender: sender, size: 32, logos: logos)), initials),
+            "the known logo is not drawn")
         XCTAssertEqual(service.senderLogoFetches.count, 1)
+    }
+
+    /// Whether two pictures show the same: drawn twice, the edges of the
+    /// letters may differ in a few bytes.
+    ///
+    /// - Parameters:
+    ///   - one: A picture's bytes.
+    ///   - other: The other one's.
+    /// - Returns: `true` when at most one byte in a hundred differs.
+    private func looksLike(_ one: Data, _ other: Data) -> Bool {
+        one.count == other.count && zip(one, other).filter { $0 != $1 }.count <= one.count / 100
     }
 
     /// Draw an avatar.
