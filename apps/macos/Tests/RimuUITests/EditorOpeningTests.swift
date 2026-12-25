@@ -87,9 +87,16 @@ final class EditorOpeningTests: XCTestCase {
     }
 
     /// The conversation's reply is open in a window of its own: that comes
-    /// forward, with the keys only when it is what was asked for.
+    /// forward, with the keys only when it was asked for as it is. A new
+    /// reply to the same message can be to other people than that one.
     func testAReplyInItsOwnWindowGetsOnlyWhatIsMeantForIt() async throws {
-        for isSame in [true, false] {
+        let ways: [(name: String, typed: String, start: (AppModel) -> Task<Void, Never>)] = [
+            ("resume", "hi", { model in model.startOpeningEditor { Task { await model.reply(all: false) } } }),
+            ("reply all", "", { model in model.startOpeningEditor { Task { await model.reply(all: true) } } }),
+            ("reply to its message", "", { $0.startReplying(to: 1, in: nil) }),
+            ("reply to another message", "", { $0.startReplying(to: 3, in: nil) }),
+        ]
+        for way in ways {
             let service: FakeMailService = QuickReplyFixtures.makeService()
             let (model, quick) = try await makeReply(service, isOpen: false)
             await model.refreshDrafts()
@@ -99,10 +106,10 @@ final class EditorOpeningTests: XCTestCase {
             model.editors.giveUp()
             let keys: KeyWindow = KeyWindow(model)
             defer { keys.close() }
-            let task: Task<Void, Never> = model.startReplying(to: isSame ? 1 : 3, in: nil)
+            let task: Task<Void, Never> = way.start(model)
             try keys.type("h")
             await task.value
-            XCTAssertEqual(model.compose.takePendingOpen(), [id])
+            XCTAssertEqual(model.compose.takePendingOpen(), [id], way.name)
             try keys.type("i")
             XCTAssertTrue(model.keepsKeys(of: model.mainWindow), "they do not act on the mail either")
             let own: ComposeKeyWindow = ComposeKeyWindow(model, draft: id)
@@ -110,7 +117,7 @@ final class EditorOpeningTests: XCTestCase {
             model.compose.windowBecameKey(id)
             own.window.makeFirstResponder(own.text)
             try await Task.sleep(for: .milliseconds(30))
-            XCTAssertEqual(own.text.string, isSame ? "hi" : "")
+            XCTAssertEqual(own.text.string, way.typed, way.name)
             XCTAssertFalse(model.editors.areExpected(from: .compose(id)))
         }
     }
