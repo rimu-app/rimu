@@ -490,6 +490,7 @@ extension ComposeModel {
     /// which `closeFinished()` waits for.
     public func beginClose() {
         noteLeft()
+        failuresWhenLeft = failedAdditions
         let previous: Task<Void, Never>? = closing
         closing = Task { @MainActor in
             await previous?.value

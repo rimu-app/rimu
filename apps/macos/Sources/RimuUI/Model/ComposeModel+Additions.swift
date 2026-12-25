@@ -92,6 +92,19 @@ extension ComposeModel {
         isEditing && failedAdditions > failures
     }
 
+    /// How many failed additions the user saw or could see: all while the
+    /// editor is on the screen, else those from before it left.
+    var failuresSeen: Int {
+        failuresWhenLeft ?? failedAdditions
+    }
+
+    /// Whether an editor that left the screen and was written cannot be let
+    /// go of yet: something is still on its way into the draft, could not be
+    /// added, or came while the draft was written. Not one whose save failed.
+    var isUnfinishedAfterClose: Bool {
+        isEditing && saveError == nil && (holdsUnsaved || hasFailedAddition(since: failuresSeen))
+    }
+
     /// Make the insertions whose text is known when no editor shows the
     /// draft any more: at the end of the text, above the signature written there.
     func insertWithoutEditor() {

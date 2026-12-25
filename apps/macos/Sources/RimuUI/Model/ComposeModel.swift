@@ -209,6 +209,9 @@ public final class ComposeModel: Identifiable {
     @ObservationIgnored var additionsUnderWay: Int = 0
     /// Counts the files, images and templates' files that could not be added.
     @ObservationIgnored var failedAdditions: Int = 0
+    /// What that count was when the editor left the screen for good, until
+    /// its window opens again; `nil` while it is shown.
+    @ObservationIgnored var failuresWhenLeft: Int?
     /// Why the last of them could not.
     @ObservationIgnored var lastFailedAddition: String?
     /// Called with the reason when one could not be added.

@@ -30,6 +30,7 @@ extension AppModel {
     /// Nothing else changes, so the app can stay open when a draft is not saved.
     /// A file that could not be added counts from the first of the quit's
     /// saves on, also when that was between two of them: the user has not decided about it.
+    /// In an editor that left the screen it counts from then on.
     ///
     /// - Parameters:
     ///   - timeout: The longest the quit may wait for saves.
@@ -48,7 +49,7 @@ extension AppModel {
         let left: [ComposeModel] = compose.leftEditors
         let failures: [UUID: Int] =
             failuresBeforeQuit
-            ?? Dictionary(uniqueKeysWithValues: quitEditors(with: left).map { ($0.id, $0.failedAdditions) })
+            ?? Dictionary(uniqueKeysWithValues: quitEditors(with: left).map { ($0.id, $0.failuresSeen) })
         failuresBeforeQuit = failures
         var editors: [ComposeModel] = quitEditors(with: left, without: givenUp).filter {
             $0.shouldSave || isUnfinished($0, failures: failures)
@@ -78,7 +79,7 @@ extension AppModel {
     /// - Returns: `true` when there is such an editor.
     func hasUnsavedAtQuit(without givenUp: Set<UUID>) -> Bool {
         quitEditors(with: compose.leftEditors, without: givenUp).contains {
-            isUnfinished($0, failures: failuresBeforeQuit ?? [$0.id: $0.failedAdditions])
+            isUnfinished($0, failures: failuresBeforeQuit ?? [$0.id: $0.failuresSeen])
         }
     }
 
@@ -188,6 +189,7 @@ extension AppModel {
         // Every other window is opened from the main one, which may be the one just closed.
         environment.showMainWindow()
         for id in ids.reversed() {
+            compose.model(for: id)?.failuresWhenLeft = nil
             guard let quick = quickReply(composeID: id) else {
                 compose.requestWindow(id)
                 continue
