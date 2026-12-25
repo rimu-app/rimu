@@ -1433,12 +1433,17 @@ and recovery" in `docs/architecture.md`). The app shows it in three places.
 "Import…". Export asks for a place ("Rimu backup 2026-12-25.rimubackup") and
 writes the file. Import asks for a file, reads it and opens "Import this
 backup?" (`ImportBackupDialog`) with its date and its rules, templates,
-signatures, saved searches and drafts, without the kinds it has none of.
-Return imports, Esc cancels. Afterwards everything an import can add is read
-again (`AppModel+Backup`). A failure is a Danger banner at the top of the pane
+signatures, saved searches, drafts and unsent messages, without the kinds it
+has none of, and what is missing from it ("Missing: 2 attachments."). Return
+imports, Esc cancels. Afterwards everything an import can add is read again
+(`AppModel+Backup`). An Info banner at the top of the pane names the files an
+export left out ("Backup saved without 2 files", with "Larger than 100 MB:"
+before the names when that holds for all of them) or says that an import could
+not put an unsent message back ("1 unsent message could not be restored"). A
+failure is a Danger banner at the top of the pane
 ("Couldn't read <file>", "Couldn't export the backup", "Couldn't import the
 backup") with a short reason (`BackupFailure.reason`), until the next attempt
-or until the pane is left.
+or until the pane is left; the Info banners go the same way.
 
 **Accounts of an import** have no servers in the core, because a file must not
 decide where a password goes. For each, one after another, the "Sign in
@@ -1467,7 +1472,8 @@ damaged window.
 
 **Unsent messages** that a restore or an import puts into the Outbox are held
 there. Until the Outbox is shown, a banner over the list says so ("3 unsent
-messages are in the Outbox", "Show").
+messages are in the Outbox", "Show"). One that a restore could not put back is
+named in a banner there too, until another mailbox is chosen.
 
 `LaunchSteps` holds what launching asks of the core, so tests start
 `AppLauncher` on a fake (`AppLauncherTests`) or on the real core in a
@@ -1476,7 +1482,8 @@ temporary directory (`RealCoreBackupTests`).
 Snapshot runs, all in memory: `RIMU_SNAPSHOT_RECOVERY` = `damaged`,
 `damaged-no-backup`, `restoring`, `failed`, `newer` or `disk`;
 `RIMU_SNAPSHOT_SETTINGS=general` with `RIMU_SNAPSHOT_BACKUP` = `row`,
-`import` or `failed`; `RIMU_SNAPSHOT_BACKUP=banner`.
+`import`, `import-missing`, `exported`, `lost` or `failed`;
+`RIMU_SNAPSHOT_BACKUP=banner` or `recovered`.
 
 ### Spotlight
 

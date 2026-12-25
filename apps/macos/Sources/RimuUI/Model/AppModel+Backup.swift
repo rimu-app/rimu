@@ -23,13 +23,14 @@ extension AppModel {
         }
         backup.isBusy = true
         defer { backup.isBusy = false }
-        backup.failure = nil
+        clearBackupBanners()
         guard let url = await panels.chooseSaveLocation(BackupText.exportFileName(on: environment.now())) else {
             return
         }
         let service: MailService = self.service
         do {
-            _ = try await Background.run { try service.exportBackup(to: url.path) }
+            let contents: BackupContents = try await Background.run { try service.exportBackup(to: url.path) }
+            showOmission(BackupText.exportBanner(for: contents))
         } catch {
             failBackup("Couldn't export the backup", error)
         }
@@ -45,7 +46,7 @@ extension AppModel {
         }
         backup.isBusy = true
         defer { backup.isBusy = false }
-        backup.failure = nil
+        clearBackupBanners()
         guard let url = await panels.chooseFile() else {
             return
         }
@@ -85,13 +86,16 @@ extension AppModel {
             backup.proposedServers[account.accountId] = account.servers
         }
         await showImported()
+        showOmission(BackupText.lossBanner(for: result.lost))
         backup.signInQueue = result.accountsToSignIn.map(\.accountId)
         signInToNextImportedAccount()
     }
 
-    /// The General pane was left: its failure is not shown again.
-    public func clearBackupFailure() {
+    /// The General pane was left, or an export or import starts: what the
+    /// last one said is not shown again.
+    public func clearBackupBanners() {
         backup.failure = nil
+        backup.omission = nil
     }
 
     // MARK: Accounts of an import
@@ -164,6 +168,17 @@ extension AppModel {
         }
         await armDueTimer()
         refreshBadge()
+    }
+
+    /// Show what an export or an import left out at the top of the General
+    /// pane, and say it.
+    ///
+    /// - Parameter banner: The banner; `nil` when nothing was left out.
+    private func showOmission(_ banner: BannerContent?) {
+        backup.omission = banner
+        if let banner {
+            Announcer.say("\(banner.title). \(banner.detail)")
+        }
     }
 
     /// Show a failure at the top of the General pane, and say it.

@@ -86,7 +86,8 @@ final class AppLauncherTests: XCTestCase {
                 try script.recover()
                 return RecoveryResult(
                     salvaged: FakeBackupStore.counts(outbox: 2), salvagedAll: false,
-                    fromBackup: FakeBackupStore.counts(outbox: 1), backupCreatedAt: nil, damagedFiles: "", keptMessages: 0)
+                    fromBackup: FakeBackupStore.counts(outbox: 1), backupCreatedAt: nil, damagedFiles: "", keptMessages: 0,
+                    lost: BackupLosses(outgoingMessages: 1))
             },
             newestBackup: { _ in backedUp },
             makeModel: { service, _ in
@@ -150,6 +151,10 @@ final class AppLauncherTests: XCTestCase {
         await launcher.launch()
         await launcher.restore()
         XCTAssertEqual(launcher.model?.heldMessagesBanner?.title, "3 unsent messages are in the Outbox")
+        XCTAssertEqual(launcher.model?.backup.recoveryLoss?.title, "1 unsent message could not be restored")
+        XCTAssertEqual(launcher.model?.backup.recoveryLoss?.detail, "Its file is missing from the backup.")
+        await launcher.model?.selectMailbox(10)
+        XCTAssertNil(launcher.model?.backup.recoveryLoss, "it goes when the user moves on")
         XCTAssertFalse(launcher.isWorking)
         XCTAssertFalse(script.usedMainThread)
         XCTAssertEqual(script.left, 0)

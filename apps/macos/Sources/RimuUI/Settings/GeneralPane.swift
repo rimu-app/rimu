@@ -29,6 +29,9 @@ struct GeneralPane: View {
             if let failure = model.backup.failure {
                 StatusBanner(content: failure)
             }
+            if let omission = model.backup.omission {
+                StatusBanner(content: omission, icon: .draft)
+            }
             SettingsRows {
                 DefaultMailAppRow(mailApp: mailApp)
                 if model.showsNewMailAccountRow, let account = model.newMailAccount {
