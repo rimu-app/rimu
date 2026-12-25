@@ -210,9 +210,14 @@ extension AppModel {
             if result.undone > 0 {
                 scheduleActions(of: accountIDs)
                 await refreshAfterChange()
+                var opening: CursorMove = .nothing
                 if let messageID, choices == reader.choices, list.rows.contains(where: { $0.id == messageID }) {
-                    await show(messageID, markRead: false, isChoice: false)
+                    opening = beginShow(messageID, markRead: false, isChoice: false)
                 }
+                if result.tooLate == 0 {
+                    undoArrived()
+                }
+                await finish(opening)
             }
             return true
         } catch {

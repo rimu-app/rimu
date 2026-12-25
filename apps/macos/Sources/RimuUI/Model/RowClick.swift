@@ -71,7 +71,10 @@ extension AppModel {
             move = beginToggling(id)
         case .selectRange:
             move = beginSelectingRange(to: id)
-        case .openInTab, .openInWindow:
+        case .openInTab:
+            // The next command is about the tab, which is not there yet.
+            return startChanging(.place) { await self.rowClicked(id, action) }
+        case .openInWindow:
             return Task { await rowClicked(id, action) }
         }
         return Task { await finish(move) }

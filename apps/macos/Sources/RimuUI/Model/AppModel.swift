@@ -758,12 +758,14 @@ public final class AppModel {
     ///     what is shown when the command begins to run.
     ///   - target: What every other command about a conversation acts on.
     func perform(_ command: MailCommand, from origin: ReplyOrigin? = nil, on target: CommandTarget) async {
-        guard CommandTurn.Scope.current == nil, let change = change(by: command, on: target) else {
+        let order: CommandOrder = order(for: target)
+        guard CommandTurn.Scope.current == nil, let change = change(by: command, on: target),
+            let turn = takeTurn(change, in: order)
+        else {
             await carryOut(command, from: origin, on: target)
             return
         }
-        let order: CommandOrder = order(for: target)
-        await run(command, from: origin, on: target, as: order.begin(change), in: order)
+        await run(command, from: origin, on: target, as: turn, in: order)
     }
 
     /// Carry out a command, within its turn when it has one (`run`).
@@ -811,7 +813,13 @@ public final class AppModel {
         switch command {
         case .next, .previous, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp:
+            if stepNeedsMoreRows(command) {
+                guard await readRowsForStep() else {
+                    return
+                }
+            }
             if let move = moveCursor(command, in: target.place.tab?.reader ?? reader) {
+                runningTurn?.arrive()
                 await finish(move)
             }
         case .archive:
@@ -1212,11 +1220,7 @@ public final class AppModel {
                 // mailbox: close it and refresh the mailbox tab, whose list may
                 // show it. So may the list of another mailbox chosen meanwhile.
                 offerUndo(UndoOffer(kind: .move(actions, messageID: id), label: label, accountID: accountID))
-                if let tab = place.tabToClose {
-                    closeDetached(tab)
-                    runningTurn?.arrive()
-                }
-                await refreshAfterChange()
+                await leaveTab(of: place)
                 return
             }
             let wasSelected: Bool = list.selectedID == id
@@ -1229,6 +1233,22 @@ public final class AppModel {
             await sidebar.load()
         } catch {
             notice = "\(failure) failed: \(ErrorText.describe(error))"
+        }
+    }
+
+    /// After a command moved the conversation of a mail tab or a message
+    /// window: close that and refresh the mailbox tab. The next command can
+    /// begin once the list does not show the conversation any more.
+    ///
+    /// - Parameter place: Where the command was given.
+    func leaveTab(of place: CommandPlace) async {
+        let tab: MailTab? = place.tabToClose
+        if let tab {
+            closeDetached(tab)
+        }
+        await refreshAfterChange()
+        if tab != nil, list.loadError == nil {
+            runningTurn?.arrive()
         }
     }
 
@@ -1269,6 +1289,7 @@ public final class AppModel {
                         kind: .flag(.single(actionID), messageID: id), label: label,
                         accountID: sidebar.account(owning: mailbox)?.id))
             }
+            runningTurn?.arrive()
             await sidebar.load()
         } catch {
             notice = "\(failure) failed: \(ErrorText.describe(error))"
@@ -1307,6 +1328,7 @@ public final class AppModel {
                     offerUndo(UndoOffer(kind: .flag(actions, messageID: id), label: label, accountID: accountID))
                 }
                 await refreshAfterChange()
+                runningTurn?.arrive()
                 return
             }
             list.update(id) { $0.isRead = read }
@@ -1315,6 +1337,7 @@ public final class AppModel {
             if let actions {
                 offerUndo(UndoOffer(kind: .flag(actions, messageID: id), label: label, accountID: accountID))
             }
+            runningTurn?.arrive()
             await sidebar.load()
         } catch {
             notice = "\(failure) failed: \(ErrorText.describe(error))"
@@ -1323,8 +1346,11 @@ public final class AppModel {
 
     /// Undo the newest action of the history (`z`, `⌘Z`, Edit › Undo, the
     /// palette), with no time limit; each call steps one action further back.
+    /// What is still being moved or marked is over first.
     private func undoLast() async {
+        await CommandTurn.Scope.current?.afterOthers()
         guard let offer = undo.takeNewest() else {
+            CommandTurn.Scope.current?.arrive()
             return
         }
         await takeBack(offer)
@@ -1332,11 +1358,43 @@ public final class AppModel {
 
     /// Undo the action on the undo bar (its Undo button, or `z` in Settings
     /// while the bar shows); it leaves the history too.
-    public func undoFromBar() async {
+    ///
+    /// - Returns: The task.
+    @discardableResult
+    public func startUndoFromBar() -> Task<Void, Never> {
         guard let offer = undo.take() else {
-            return
+            return Task {}
         }
-        await takeBack(offer)
+        guard movesCursorBack(offer) else {
+            return Task { await takeBack(offer) }
+        }
+        return startChanging(.undone) {
+            await CommandTurn.Scope.current?.afterOthers()
+            await self.takeBack(offer)
+        }
+    }
+
+    /// Carry out `startUndoFromBar` and wait for it.
+    public func undoFromBar() async {
+        await startUndoFromBar().value
+    }
+
+    /// Whether Undo of an action changes what the next command acts on: the
+    /// rows of the list on screen, their marks or the cursor.
+    ///
+    /// - Parameter offer: The action.
+    /// - Returns: `false` when the next command need not wait.
+    private func movesCursorBack(_ offer: UndoOffer) -> Bool {
+        switch offer.kind {
+        case .move, .flag, .markedAllRead, .deletedForGood, .send, .snooze, .unsnooze, .scheduledSend:
+            return true
+        case .folderCreated(_, let mailboxID, _, _):
+            return sidebar.selection == .mailbox(id: mailboxID)
+        case .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
+            .templateRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .folderRenamed, .folderDeleted, .done,
+            .savedFiles:
+            return false
+        }
     }
 
     /// Take back one action: a move or flag through the core's action queue
@@ -1344,9 +1402,14 @@ public final class AppModel {
     /// removed sender rule by setting it again. A refusal shows the failure
     /// notice, and the action is gone from the history. A move, a flag or a
     /// batch that an error kept from being undone stays there for another try.
+    /// The next command can begin when the list and the cursor are where this
+    /// puts them, and not at all when mail that was to come back did not.
     ///
     /// - Parameter offer: The action.
     private func takeBack(_ offer: UndoOffer) async {
+        if !movesCursorBack(offer) {
+            CommandTurn.Scope.current?.arrive()
+        }
         var failed: Bool = false
         defer { undo.undoEnded(offer, failed: failed) }
         switch offer.kind {
@@ -1360,6 +1423,7 @@ public final class AppModel {
             failed = await !undoBatch(batchID, accountIDs: accountIDs, reselecting: messageID)
         case .send(let outboxID, let draftID):
             await undoSend(outboxID: outboxID, draftID: draftID)
+            CommandTurn.Scope.current?.arrive()
         case .remoteSender(let address):
             await restoreRemoteSender(address)
         case .senderBlock(let address, let wasBlocked, _):
@@ -1388,6 +1452,7 @@ public final class AppModel {
             await undoUnsnooze(records)
         case .scheduledSend(let outboxID):
             await undoScheduledSend(outboxID: outboxID)
+            CommandTurn.Scope.current?.arrive()
         case .folderCreated(let accountID, let mailboxID, let name, let isLabel):
             await undoFolderCreated(accountID: accountID, mailboxID: mailboxID, name: name, isLabel: isLabel)
         case .folderRenamed(let accountID, let mailboxID, let path, let from, let to):
@@ -1429,18 +1494,27 @@ public final class AppModel {
                 // The rest of the conversation may have come back.
             }
             await refreshAfterChange()
-            guard list.rows.contains(where: { $0.id == messageID }) else {
-                return true
-            }
-            if reselect, choices == reader.choices {
-                await show(messageID, markRead: false, isChoice: false)
+            var opening: CursorMove = .nothing
+            if reselect, choices == reader.choices, list.rows.contains(where: { $0.id == messageID }) {
+                opening = beginShow(messageID, markRead: false, isChoice: false)
             } else if list.selectedID == messageID, let row = list.selectedRow {
                 reader.refresh(row)
             }
+            if undone {
+                undoArrived()
+            }
+            await finish(opening)
             return true
         } catch {
             notice = "Undo failed: \(ErrorText.describe(error))"
             return false
+        }
+    }
+
+    /// The cursor is where Undo puts it, unless the list could not be read again.
+    func undoArrived() {
+        if list.loadError == nil {
+            CommandTurn.Scope.current?.arrive()
         }
     }
 

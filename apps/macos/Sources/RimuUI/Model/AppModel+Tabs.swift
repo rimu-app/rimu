@@ -112,6 +112,7 @@ extension AppModel {
         if let existing = tabs.tab(forThread: row.threadId) {
             tabs.activate(existing)
             await openAgain(existing, from: row, expanding: list.showsConversations ? nil : row.id, highlight: searchHighlight(for: row))
+            runningTurn?.arrive()
             return
         }
         notice = nil
@@ -122,7 +123,11 @@ extension AppModel {
             simplifies: { [simplified] in simplified.isSimplified($0) })
         tabs.append(tab)
         let hit: UInt64? = list.showsConversations ? nil : row.id
-        await markExpandedRead(await tab.load(row, expanding: hit, highlight: searchHighlight(for: row)), in: tab.reader)
+        let load: ReaderLoad = tab.reader.beginShow(
+            row, conversation: true, expanding: hit, highlight: searchHighlight(for: row))
+        // The tab is about the conversation from here on.
+        runningTurn?.arrive()
+        await markExpandedRead(await tab.reader.finishShow(load), in: tab.reader)
     }
 
     /// Load a tab's or window's conversation as its row opened again has it,

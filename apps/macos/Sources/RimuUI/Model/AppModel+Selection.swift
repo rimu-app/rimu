@@ -275,10 +275,6 @@ extension AppModel {
             // A mail tab's conversation left its mailbox: close the tab and
             // refresh the mailbox tab, whose list may show it. So may the
             // list of another mailbox chosen meanwhile.
-            if let tab = place.tabToClose {
-                closeDetached(tab)
-                runningTurn?.arrive()
-            }
             if !ids.isEmpty {
                 undo.present(
                     UndoOffer(
@@ -288,7 +284,7 @@ extension AppModel {
             for accountID in accountIDs {
                 delivery.schedule(.actions(accountID: accountID), after: DeliveryCoordinator.actionDelay)
             }
-            await refreshAfterChange()
+            await leaveTab(of: place)
             return
         }
         if action.removesRows {
@@ -350,6 +346,9 @@ extension AppModel {
                     UndoOffer(
                         kind: .flag(.group(ids), messageID: done[0].id), label: label,
                         accountID: accountIDs.count == 1 ? accountIDs.first : nil))
+            }
+            if failure == nil {
+                runningTurn?.arrive()
             }
         }
         for accountID in accountIDs {

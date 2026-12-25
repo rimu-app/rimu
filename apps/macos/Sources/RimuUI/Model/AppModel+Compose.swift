@@ -79,11 +79,9 @@ extension AppModel {
         }
         let origin: ReplyOrigin = replyOrigin(in: reader)
         let target: CommandTarget = commandTarget()
-        guard let change = change(by: command, on: target) else {
+        guard let change = change(by: command, on: target), let turn = takeTurn(change, in: order, as: given) else {
             return beginning(as: given) { await self.perform(command, from: origin, on: target) }
         }
-        let turn: CommandTurn = given ?? order.begin(change)
-        order.note(turn, changes: change)
         return Task { await run(command, from: origin, on: target, as: turn, in: order) }
     }
 
