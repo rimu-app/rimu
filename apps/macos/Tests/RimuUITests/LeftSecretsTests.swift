@@ -390,6 +390,47 @@ final class LeftSecretsTests: XCTestCase {
         XCTAssertEqual(items.stored.value, [:])
     }
 
+    /// Cancel counts while the removal still waits for a sign-in with the
+    /// address: the account, its draft and its sign-in are as they were. The
+    /// dialog opened again is another question, whose answer counts.
+    func testCancelWhileTheRemovalWaits() async throws {
+        for asksAgain in [false, true] {
+            let items: Items = Items()
+            items.fill("one@example.com")
+            let (service, model) = await launch(items, MemoryPreferences())
+            let draft: Int64 = try service.saveDraft(
+                draftId: nil, draft: ComposeDraft(accountID: 1, to: "", subject: "Kept", markdown: "Words").info())
+            await model.openSavedDraft(draft)
+            _ = await model.leftSecrets.keep("one@example.com")
+            model.askToRemove(1)
+            await model.compose.closeWindow(try XCTUnwrap(model.compose.models.values.first))
+            let removal: Task<RemovalOutcome, Never> = Task { await model.confirmRemoval(keepsDrafts: true) }
+            try await QuickReplyFixtures.waitUntil { model.accountRemovals[1] != nil }
+            model.settings.cancelRemoval()
+            var second: Task<RemovalOutcome, Never>?
+            if asksAgain {
+                model.askToRemove(1)
+                second = Task { await model.confirmRemoval() }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            model.leftSecrets.settled("one@example.com")
+            let outcome: RemovalOutcome = await removal.value
+            XCTAssertEqual(outcome, .notRemoved)
+            if let second {
+                let answered: RemovalOutcome = await second.value
+                XCTAssertEqual(answered, .removed)
+                XCTAssertEqual(items.stored.value, [:])
+                continue
+            }
+            XCTAssertNil(model.settings.removalRequest)
+            XCTAssertEqual(service.removedAccounts, [])
+            XCTAssertEqual(try service.drafts().map(\.accountId), [1])
+            XCTAssertEqual(items.secrets.secret(for: "one@example.com"), "s3cret")
+            XCTAssertEqual(model.leftSecrets.addresses, [])
+            XCTAssertNil(model.accountRemovals[1])
+        }
+    }
+
     /// A sign-in that failed, in each way, leaves the address free.
     func testAFailedSignInFreesTheAddress() async throws {
         for storing in [true, false] {

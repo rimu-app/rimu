@@ -313,6 +313,7 @@ extension AppModel {
         wireDraftCallbacks(model)
         wireAttachmentWarning(model)
         compose.note(model)
+        settings.namedDrafts.follow(model)
         return model
     }
 

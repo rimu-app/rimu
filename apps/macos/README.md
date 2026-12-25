@@ -751,9 +751,11 @@ The label column and the box grow with the text size.
   the first other one; not there without another account) makes them drafts
   of that account, with its address and signature. A draft never changes
   accounts without that answer: one the dialog did not name makes it ask
-  again (`confirmRemoval`); one it named is kept also when its window closes
-  before the removal is over (`AppModel+NamedDrafts`), and one opened while
-  the removal runs stays open with "Choose an account" in From. Remove first lets nothing
+  again (`confirmRemoval`); one it named counts until it is discarded or
+  sent, whatever becomes of its window (`NamedDrafts`): it is kept in its
+  last version, or in the account chosen in it meanwhile. One opened while
+  the removal runs stays open with "Choose an account" in From. Cancel
+  counts until the core starts deleting. Remove first lets nothing
   new start for the account (a sync round, a delivery pass, a send, live
   updates) and drops what its running work still reports (no failure,
   Activity entry or notification), then deletes the account's local mail in
@@ -762,7 +764,8 @@ The label column and the box grow with the text size.
   take a moment; the server is untouched), its Keychain item and
   preferences, and closes its mail tabs. Its saved drafts that are not open
   go with it. If that fails, "Couldn't remove
-  <Account>" with Retry shows on top and the account works as before. Asked
+  <Account>" with Retry shows on top and the account works as before; Retry
+  asks again when there are drafts, or were when it was asked first. Asked
   again meanwhile, Remove waits for the removal under way; quitting waits
   for it within the quit's time limit. A Keychain item that cannot be
   deleted is an error in the Activity log, with its service name and the

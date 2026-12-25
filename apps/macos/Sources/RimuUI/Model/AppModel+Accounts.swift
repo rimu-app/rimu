@@ -32,7 +32,8 @@ extension AppModel {
     /// Draft in <Account>"). An answer counts only for the drafts the dialog
     /// named: with another one open by now it asks again, and so it does
     /// when the account to keep them is another one by now. A draft it named
-    /// whose editor closed meanwhile is kept or goes like the others.
+    /// whose editor closed meanwhile is kept or goes like the others. Cancel
+    /// counts until the core's removal starts (`answer`).
     ///
     /// - Parameter keepsDrafts: Whether the open drafts go to the account the dialog names.
     /// - Returns: How it ended; nothing happens without an open dialog.
@@ -41,60 +42,16 @@ extension AppModel {
         guard let asked = settings.removalRequest else {
             return .notRemoved
         }
+        let question: Int = settings.removalQuestion
         // A box just left may turn out to hold what it could not save.
         await compose.closingFinished()
         await sendsStarted(from: asked.accountID)
-        guard settings.removalRequest == asked else {
-            return .notRemoved
-        }
-        let held: [ComposeModel] = settings.namedEditors[asked.accountID] ?? []
-        let now: RemovalRequest = removalRequest(for: asked.accountID, named: held)
-        guard asked.covers(now), !keepsDrafts || now.keeper?.accountID == asked.keeper?.accountID else {
-            ask(now)
-            return .notRemoved
-        }
-        if keepsDrafts, let keeper = asked.keeper {
-            return await removeKeepingDrafts(asked, held: held, in: keeper.accountID)
-        }
-        return await remove(asked.accountID, drafts: .delete(Set(asked.drafts.map(\.id))), held: held)
-    }
-
-    /// Remove an account whose named drafts go to another one. Those whose
-    /// editors have closed are read from the store first; when that cannot
-    /// be done nothing is removed.
-    ///
-    /// - Parameters:
-    ///   - asked: What the dialog asked.
-    ///   - held: The editors of the drafts it named.
-    ///   - keeper: The account that keeps them.
-    /// - Returns: How it ended.
-    private func removeKeepingDrafts(
-        _ asked: RemovalRequest, held: [ComposeModel], in keeper: Int64
-    ) async -> RemovalOutcome {
-        let closed: [ComposeModel] = held.filter(isClosedDraft)
-        let reopened: [ComposeModel]
-        do {
-            reopened = try await reopenWithoutWindow(closed, of: asked.accountID)
-        } catch {
-            settings.removalEnded(failure(removing: asked.accountID), of: asked.accountID)
-            return .failed
-        }
-        let named: [ComposeModel] = held.filter { editor in !closed.contains { $0 === editor } } + reopened
-        let ids: Set<UUID> = Set(named.map(\.id))
-        let now: RemovalRequest = removalRequest(for: asked.accountID, named: named)
-        guard now.drafts.allSatisfy({ ids.contains($0.id) }) else {
-            // Another draft was opened while they were read.
-            letGo(of: reopened)
-            ask(removalRequest(for: asked.accountID, named: held))
-            return .notRemoved
-        }
-        let outcome: RemovalOutcome = await remove(asked.accountID, drafts: .move(ids, to: keeper), held: named)
-        letGo(of: reopened)
-        return outcome
+        return await remove(asked.accountID) { self.answer(to: asked, question: question, keepsDrafts: keepsDrafts) }
     }
 
     /// Try the failed removal again (the banner's Retry). With open drafts
-    /// of the account the dialog asks about them again.
+    /// of the account, or when it was asked about drafts before, the dialog
+    /// asks again: only its answer decides about a draft.
     ///
     /// - Returns: How it ended.
     @discardableResult
@@ -102,25 +59,28 @@ extension AppModel {
         guard let accountID = settings.removalFailure?.accountID else {
             return .failed
         }
-        let request: RemovalRequest = removalRequest(for: accountID, named: settings.namedEditors[accountID] ?? [])
-        guard request.drafts.isEmpty else {
-            ask(request)
-            return .notRemoved
+        return await remove(accountID) {
+            let request: RemovalRequest = self.removalRequest(for: accountID)
+            guard request.drafts.isEmpty, self.settings.namedDrafts.named(for: accountID).isEmpty else {
+                self.ask(request)
+                return nil
+            }
+            return .delete
         }
-        return await remove(accountID, drafts: .delete([]))
     }
 
     /// Remove an account and record the outcome in the Settings model.
     ///
     /// - Parameters:
     ///   - accountID: The account.
-    ///   - drafts: What becomes of its open drafts.
-    ///   - held: The editors of the drafts the dialog named.
+    ///   - decide: What becomes of its named drafts (`removeAccount`).
     /// - Returns: How it ended.
-    private func remove(_ accountID: Int64, drafts: RemovedDrafts, held: [ComposeModel] = []) async -> RemovalOutcome {
+    private func remove(_ accountID: Int64, decide: @escaping @MainActor () -> RemovedDrafts?) async -> RemovalOutcome {
         let failure: RemovalFailure = failure(removing: accountID)
         do {
-            try await removeAccount(accountID, drafts: drafts, held: held)
+            try await removeAccount(accountID, decide: decide)
+        } catch is RemovalNotConfirmed {
+            return .notRemoved
         } catch {
             settings.removalEnded(failure, of: accountID)
             return .failed
@@ -291,32 +251,39 @@ extension AppModel {
     /// preferences, close its mail tabs and reload the lists. The server is
     /// untouched. With no account left, the app shows its no-account state and
     /// opens onboarding. Asked again while it runs, the second request waits
-    /// for the first and ends as it does.
+    /// for the first and ends as it does, unless the first one's answer was taken back.
     ///
     /// - Parameters:
     ///   - accountID: The account.
-    ///   - drafts: What the user chose for its open drafts; one that is not
-    ///     named stays open, without an account.
-    ///   - held: The editors of the drafts that were named, which may close meanwhile.
-    /// - Throws: The core's error; nothing is changed then.
+    ///   - decide: Asked once, when nothing is waited for any more before the
+    ///     core's removal: what becomes of the drafts the user was asked
+    ///     about, or `nil` to remove nothing. One that is open and was not
+    ///     asked about stays open, without an account.
+    /// - Throws: `RemovalNotConfirmed`, or the core's error; nothing is changed then.
     func removeAccount(
-        _ accountID: Int64, drafts: RemovedDrafts = .delete([]), held: [ComposeModel] = []
+        _ accountID: Int64, decide: @escaping @MainActor () -> RemovedDrafts? = { .delete }
     ) async throws {
-        if let removal = accountRemovals[accountID] {
-            try await removal.value
-            return
+        while let running = accountRemovals[accountID] {
+            do {
+                try await running.value
+                return
+            } catch is RemovalNotConfirmed {
+                // That answer was taken back; this one still counts.
+            }
         }
         let removal: Task<Void, Error> = Task { @MainActor in
-            try await self.performRemoval(of: accountID, drafts: drafts, held: held)
+            // Before whoever waits goes on.
+            defer { self.accountRemovals[accountID] = nil }
+            try await self.performRemoval(of: accountID, decide: decide)
         }
         accountRemovals[accountID] = removal
-        defer { accountRemovals[accountID] = nil }
         try await removal.value
     }
 
     /// The body of `removeAccount`. It begins once a sign-in with the
     /// account's address that is being stored is settled, and one begun
-    /// later waits until the account's own is deleted (`LeftSecrets`). First nothing new may start for the
+    /// later waits until the account's own is deleted (`LeftSecrets`). Then the
+    /// user's answer is read. First nothing new may start for the
     /// account (a round, a delivery pass, a send, live updates) and what its
     /// running work reports is dropped (no failure, Activity entry or
     /// notification); the core's removal stops that work and waits for it
@@ -330,10 +297,9 @@ extension AppModel {
     ///
     /// - Parameters:
     ///   - accountID: The account.
-    ///   - drafts: What becomes of its open drafts.
-    ///   - held: The editors of the drafts that were named.
-    /// - Throws: The core's error; nothing is changed then.
-    private func performRemoval(of accountID: Int64, drafts: RemovedDrafts, held: [ComposeModel]) async throws {
+    ///   - decide: What becomes of the drafts asked about; `nil` to remove nothing.
+    /// - Throws: `RemovalNotConfirmed`, or the core's error; nothing is changed then.
+    private func performRemoval(of accountID: Int64, decide: @MainActor () -> RemovedDrafts?) async throws {
         guard let section = sidebar.sections.first(where: { $0.id == accountID }) else {
             return
         }
@@ -341,6 +307,11 @@ extension AppModel {
         let account: AccountInfo = section.account
         let mailboxes: Set<Int64> = Set(section.mailboxes.map(\.id))
         await leftSecrets.beginRemoval(account.email)
+        // The last look: from here to the core's removal nothing is waited for.
+        guard let drafts = decide() else {
+            leftSecrets.cancelRemoval(account.email)
+            throw RemovalNotConfirmed()
+        }
         let round: Task<Void, Never>? = sync.beginRemoval(accountID)
         let pass: Task<Void, Never>? = delivery.beginRemoval(accountID)
         push.beginRemoval(accountID)
@@ -353,7 +324,7 @@ extension AppModel {
             leftSecrets.cancelRemoval(account.email)
             throw error
         }
-        await settleDrafts(ofRemoved: accountID, mailboxes: mailboxes, chosen: drafts, held: held)
+        await settleDrafts(ofRemoved: accountID, mailboxes: mailboxes, chosen: drafts)
         await round?.value
         await pass?.value
         if let error = await leftSecrets.delete(account.email) {
