@@ -371,6 +371,22 @@ final class RemovedAccountDraftsTests: XCTestCase {
         XCTAssertEqual(try savedAccounts(service), [3])
     }
 
+    /// A saved reply of another account, open and not changed: closing its
+    /// window after the removal keeps it, as before.
+    func testAnotherAccountsReplyIsKeptWhenItsWindowCloses() async throws {
+        let (service, model) = await makeRig()
+        service.addMessages([21], to: 20, read: true)
+        var draft: ComposeDraft = ComposeDraft(accountID: 2, to: "ann@example.com", subject: "Re: A", markdown: "Words")
+        draft.inReplyTo = 21
+        let id: Int64 = try service.saveDraft(draftId: nil, draft: draft.info())
+        await model.openSavedDraft(id)
+        model.askToRemove(1)
+        let outcome: RemovalOutcome = await model.confirmRemoval()
+        XCTAssertEqual(outcome, .removed)
+        await model.compose.closeWindow(try XCTUnwrap(model.compose.models.values.first))
+        XCTAssertEqual(try service.drafts().map(\.id), [id])
+    }
+
     /// A removal that failed changed no draft, and Retry asks about them again.
     func testRetryAsksAgain() async throws {
         let (service, model) = await makeRig()

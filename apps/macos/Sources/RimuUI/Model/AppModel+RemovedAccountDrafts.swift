@@ -260,7 +260,8 @@ extension ComposeModel {
         }
         self.accounts = accounts
         if !isOfRemoved, wasUntouched {
-            startsFresh(with: draft)
+            // Still untouched; a saved draft that was opened keeps counting as one with the user's text.
+            initialDraft = draft
         }
         guard hasLostRow || (isOfRemoved && savedDraftID == nil) else {
             return
