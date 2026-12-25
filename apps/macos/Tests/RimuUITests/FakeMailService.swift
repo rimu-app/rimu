@@ -1390,14 +1390,24 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: An action id.
     func archive(mailboxId: Int64, messageId: UInt64) throws -> Int64 {
-        try recordThrowing("archive") { try moveOut(mailboxId: mailboxId, messageId: messageId) }
+        try recordThrowing("archive") {
+            if let actionError {
+                throw actionError
+            }
+            return try moveOut(mailboxId: mailboxId, messageId: messageId)
+        }
     }
 
     /// See `MailService.trash(mailboxId:messageId:)`.
     ///
     /// - Returns: An action id.
     func trash(mailboxId: Int64, messageId: UInt64) throws -> Int64 {
-        try recordThrowing("trash") { try moveOut(mailboxId: mailboxId, messageId: messageId) }
+        try recordThrowing("trash") {
+            if let actionError {
+                throw actionError
+            }
+            return try moveOut(mailboxId: mailboxId, messageId: messageId)
+        }
     }
 
     /// See `MailService.undo(actionId:)`.
