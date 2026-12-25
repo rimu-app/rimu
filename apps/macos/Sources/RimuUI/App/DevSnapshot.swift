@@ -225,6 +225,9 @@ import WebKit
 /// `RIMU_SNAPSHOT_THEME=<name>`, `RIMU_SNAPSHOT_THEME_IMPORT=<file.json>`
 /// and `RIMU_SNAPSHOT_THEME_FAILED=<file>` pick, import and fail a theme
 /// (see `ThemeSnapshotSample.swift`).
+/// `RIMU_SNAPSHOT_ACCOUNT_SHAPES=circle.blue,-,triangle.coral` shows shapes
+/// in place of the accounts' icons, in sidebar order, in memory (see
+/// `AccountShapeSnapshotSample.swift`).
 /// `RIMU_SNAPSHOT_TEXT_SIZE=small` (or `default`, `large`, `larger`) sets the
 /// text size for the run, in memory (see `TextSizeSnapshotSample.swift`).
 /// `RIMU_SNAPSHOT_INCREASE_CONTRAST=1` draws the run as with the Mac's
@@ -277,6 +280,10 @@ public enum DevSnapshot {
             try? await Task.sleep(for: .seconds(0.5))
             TrackersSnapshotSample.sizeWindow(environment: environment)
             try? await Task.sleep(for: .seconds(settleSeconds))
+            AccountShapeSnapshotSample.apply(environment: environment)
+            if environment["RIMU_SNAPSHOT_ACCOUNT_SHAPES"] != nil {
+                try? await Task.sleep(for: .seconds(0.5))
+            }
             saveWindow(to: directory.appendingPathComponent("1-launch.png"))
             if let sender = environment["RIMU_SNAPSHOT_ALWAYS_SENDER"], let service = model?.service {
                 _ = try? await Background.run { try service.setRemoteSender(address: sender, always: true) }

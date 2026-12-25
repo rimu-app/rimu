@@ -8,6 +8,8 @@
 // border/control and accent/button were added to theme-tokens.json by hand on 2026-12-14 (contrast fixes, Figma
 // section "34 · Accessibility, visible fixes"), with the new values of that section: the collection must have them
 // (and those values) before the next dump replaces the file, or check the dump with contrast_fix.py audit.
+// marker/* (account shapes, Figma section "54 · Account icon or shape") was added to both JSON files on 2026-12-25
+// with the collection's values; the collection has it in every mode.
 const cols = await figma.variables.getLocalVariableCollectionsAsync();
 const out = {};
 for (const c of cols) {

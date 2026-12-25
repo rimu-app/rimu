@@ -1300,7 +1300,7 @@ connection of its own while the app is online; nothing is queued for later.
   `account_id_issued` aborting an insert at or below the floor. A removed
   account's id then names no account, so what is keyed by it elsewhere is
   left as an orphan instead of being inherited: on the Mac the account
-  icon (`accounts.icons`; the other per-account preferences, expansion,
+  icon and shape (`accounts.icons`, `accounts.shapes`; the other per-account preferences, expansion,
   notifications and "New mail from", are cleared on removal), Activity
   entries already recorded, an open compose window's From (sending and
   saving fail with not found), and in the core the in-memory per-account
@@ -2759,7 +2759,12 @@ empty checkbox (3:1)
 from the decorative `border/strong`, and `accent/button` lets a primary
 button's fill be darker than `accent/default`, which also draws selection
 bars, focus rings, the switch's on track, a checked checkbox and the caret; theme files that
-predate them copy `border/strong` and `accent/default` (`ThemeFile`). A
+predate them copy `border/strong` and `accent/default` (`ThemeFile`). The
+colours of account shapes, `marker/<colour>`, are the initials colours
+`avatar/<colour>-fg` (also for theme files without them), except for three
+changed for contrast (Catppuccin Latte amber and pink, Solarized Dark pink);
+all stand at 3:1 on `bg/sidebar`, `bg/window`, `bg/surface`, `bg/elevated`,
+`bg/hover` and `bg/selected` (`AccountShapeTests`). A
 row's faint text takes `text/secondary` on a selection fill
 (`Palette.faintText`), since `text/tertiary` reaches 4.5:1 only on the
 unselected surfaces. An initials avatar's fill is kept apart from the fills

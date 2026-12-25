@@ -54,6 +54,12 @@ enum BuiltInThemeData {
         .avatarSlateBg: ThemeColor(rgba: 0xD4DAE0FF),
         .avatarSlateFg: ThemeColor(rgba: 0x4D6071FF),
         .toggleKnobOn: ThemeColor(rgba: 0xFFFFFFFF),
+        .markerBlue: ThemeColor(rgba: 0x2D5DB1FF),
+        .markerGreen: ThemeColor(rgba: 0x3A7D36FF),
+        .markerAmber: ThemeColor(rgba: 0x8A6212FF),
+        .markerCoral: ThemeColor(rgba: 0xB04A36FF),
+        .markerPink: ThemeColor(rgba: 0xA83E73FF),
+        .markerViolet: ThemeColor(rgba: 0x6748B5FF),
     ]
     /// Arctic, Arctic Dark (Figma mode).
     static let arcticDark: [ThemeToken: ThemeColor] = [
@@ -107,6 +113,12 @@ enum BuiltInThemeData {
         .avatarSlateBg: ThemeColor(rgba: 0x2C3844FF),
         .avatarSlateFg: ThemeColor(rgba: 0xB5C3D0FF),
         .toggleKnobOn: ThemeColor(rgba: 0x121922FF),
+        .markerBlue: ThemeColor(rgba: 0xA9C6F5FF),
+        .markerGreen: ThemeColor(rgba: 0xA5D9A0FF),
+        .markerAmber: ThemeColor(rgba: 0xEBCB83FF),
+        .markerCoral: ThemeColor(rgba: 0xF2A898FF),
+        .markerPink: ThemeColor(rgba: 0xF0A3C8FF),
+        .markerViolet: ThemeColor(rgba: 0xC3B2F2FF),
     ]
     /// Rimu, Rimu Light (Figma mode).
     static let rimuLight: [ThemeToken: ThemeColor] = [
@@ -160,6 +172,12 @@ enum BuiltInThemeData {
         .avatarSlateBg: ThemeColor(rgba: 0xD7DCD1FF),
         .avatarSlateFg: ThemeColor(rgba: 0x546440FF),
         .toggleKnobOn: ThemeColor(rgba: 0xFFFFFFFF),
+        .markerBlue: ThemeColor(rgba: 0x2F5FB3FF),
+        .markerGreen: ThemeColor(rgba: 0x2F722BFF),
+        .markerAmber: ThemeColor(rgba: 0x8A6212FF),
+        .markerCoral: ThemeColor(rgba: 0xB04A36FF),
+        .markerPink: ThemeColor(rgba: 0xA83E73FF),
+        .markerViolet: ThemeColor(rgba: 0x6748B5FF),
     ]
     /// Rimu, Rimu Dark (Figma mode).
     static let rimuDark: [ThemeToken: ThemeColor] = [
@@ -213,6 +231,12 @@ enum BuiltInThemeData {
         .avatarSlateBg: ThemeColor(rgba: 0x333A2AFF),
         .avatarSlateFg: ThemeColor(rgba: 0xBCC4B4FF),
         .toggleKnobOn: ThemeColor(rgba: 0x161A10FF),
+        .markerBlue: ThemeColor(rgba: 0xA9C6F5FF),
+        .markerGreen: ThemeColor(rgba: 0xA5D9A0FF),
+        .markerAmber: ThemeColor(rgba: 0xEBCB83FF),
+        .markerCoral: ThemeColor(rgba: 0xF2A898FF),
+        .markerPink: ThemeColor(rgba: 0xF0A3C8FF),
+        .markerViolet: ThemeColor(rgba: 0xC3B2F2FF),
     ]
     /// Solarized, Solarized Light (Figma mode).
     static let solarizedLight: [ThemeToken: ThemeColor] = [
@@ -266,6 +290,12 @@ enum BuiltInThemeData {
         .avatarSlateBg: ThemeColor(rgba: 0xD9D8CAFF),
         .avatarSlateFg: ThemeColor(rgba: 0x405D66FF),
         .toggleKnobOn: ThemeColor(rgba: 0xFFFFFFFF),
+        .markerBlue: ThemeColor(rgba: 0x1D72A7FF),
+        .markerGreen: ThemeColor(rgba: 0x5F7B14FF),
+        .markerAmber: ThemeColor(rgba: 0x7F6E11FF),
+        .markerCoral: ThemeColor(rgba: 0x904523FF),
+        .markerPink: ThemeColor(rgba: 0x96366FFF),
+        .markerViolet: ThemeColor(rgba: 0x4E5F9DFF),
     ]
     /// Solarized, Solarized Dark (Figma mode).
     static let solarizedDark: [ThemeToken: ThemeColor] = [
@@ -319,6 +349,12 @@ enum BuiltInThemeData {
         .avatarSlateBg: ThemeColor(rgba: 0x264D55FF),
         .avatarSlateFg: ThemeColor(rgba: 0xADB8B8FF),
         .toggleKnobOn: ThemeColor(rgba: 0x002B36FF),
+        .markerBlue: ThemeColor(rgba: 0x51A2DBFF),
+        .markerGreen: ThemeColor(rgba: 0x9DAD33FF),
+        .markerAmber: ThemeColor(rgba: 0xC4A133FF),
+        .markerCoral: ThemeColor(rgba: 0xD56F45FF),
+        .markerPink: ThemeColor(rgba: 0xE06FA6FF),
+        .markerViolet: ThemeColor(rgba: 0x898DD0FF),
     ]
     /// Catppuccin, Catppuccin Latte (Figma mode).
     static let catppuccinLight: [ThemeToken: ThemeColor] = [
@@ -372,6 +408,12 @@ enum BuiltInThemeData {
         .avatarSlateBg: ThemeColor(rgba: 0xD4D5DBFF),
         .avatarSlateFg: ThemeColor(rgba: 0x5D6077FF),
         .toggleKnobOn: ThemeColor(rgba: 0xFFFFFFFF),
+        .markerBlue: ThemeColor(rgba: 0x2C5FCBFF),
+        .markerGreen: ThemeColor(rgba: 0x44883EFF),
+        .markerAmber: ThemeColor(rgba: 0x9B6101FF),
+        .markerCoral: ThemeColor(rgba: 0xC95E27FF),
+        .markerPink: ThemeColor(rgba: 0xA9539BFF),
+        .markerViolet: ThemeColor(rgba: 0x6776D1FF),
     ]
     /// Catppuccin, Catppuccin Mocha (Figma mode).
     static let catppuccinDark: [ThemeToken: ThemeColor] = [
@@ -425,6 +467,12 @@ enum BuiltInThemeData {
         .avatarSlateBg: ThemeColor(rgba: 0x3D3F52FF),
         .avatarSlateFg: ThemeColor(rgba: 0xB8BDD3FF),
         .toggleKnobOn: ThemeColor(rgba: 0x1E1E2EFF),
+        .markerBlue: ThemeColor(rgba: 0xA1C3FBFF),
+        .markerGreen: ThemeColor(rgba: 0xB8E9B4FF),
+        .markerAmber: ThemeColor(rgba: 0xFAE8BFFF),
+        .markerCoral: ThemeColor(rgba: 0xFBC29FFF),
+        .markerPink: ThemeColor(rgba: 0xF7CEECFF),
+        .markerViolet: ThemeColor(rgba: 0xC3CBFEFF),
     ]
     /// Monokai, Monokai Light (Figma mode).
     static let monokaiLight: [ThemeToken: ThemeColor] = [
@@ -478,6 +526,12 @@ enum BuiltInThemeData {
         .avatarSlateBg: ThemeColor(rgba: 0xD9D5D5FF),
         .avatarSlateFg: ThemeColor(rgba: 0x5B565AFF),
         .toggleKnobOn: ThemeColor(rgba: 0xFFFFFFFF),
+        .markerBlue: ThemeColor(rgba: 0x206D82FF),
+        .markerGreen: ThemeColor(rgba: 0x277956FF),
+        .markerAmber: ThemeColor(rgba: 0x9B6014FF),
+        .markerCoral: ThemeColor(rgba: 0xAA4E30FF),
+        .markerPink: ThemeColor(rgba: 0xAA3D5FFF),
+        .markerViolet: ThemeColor(rgba: 0x5B4892FF),
     ]
     /// Monokai, Monokai Dark (Figma mode).
     static let monokaiDark: [ThemeToken: ThemeColor] = [
@@ -531,6 +585,12 @@ enum BuiltInThemeData {
         .avatarSlateBg: ThemeColor(rgba: 0x4D4E46FF),
         .avatarSlateFg: ThemeColor(rgba: 0xD9D9CEFF),
         .toggleKnobOn: ThemeColor(rgba: 0x272822FF),
+        .markerBlue: ThemeColor(rgba: 0x85E1F2FF),
+        .markerGreen: ThemeColor(rgba: 0xB8E858FF),
+        .markerAmber: ThemeColor(rgba: 0xEBE290FF),
+        .markerCoral: ThemeColor(rgba: 0xFDAC4CFF),
+        .markerPink: ThemeColor(rgba: 0xFA518EFF),
+        .markerViolet: ThemeColor(rgba: 0xBE9AFFFF),
     ]
     /// Mono, Mono Light (theme-tokens-local.json).
     static let monoLight: [ThemeToken: ThemeColor] = [
@@ -584,6 +644,12 @@ enum BuiltInThemeData {
         .avatarSlateBg: ThemeColor(rgba: 0xD4D4D4FF),
         .avatarSlateFg: ThemeColor(rgba: 0x4F4F4FFF),
         .toggleKnobOn: ThemeColor(rgba: 0xFFFFFFFF),
+        .markerBlue: ThemeColor(rgba: 0x4F4F4FFF),
+        .markerGreen: ThemeColor(rgba: 0x4F4F4FFF),
+        .markerAmber: ThemeColor(rgba: 0x4F4F4FFF),
+        .markerCoral: ThemeColor(rgba: 0x4F4F4FFF),
+        .markerPink: ThemeColor(rgba: 0x4F4F4FFF),
+        .markerViolet: ThemeColor(rgba: 0x4F4F4FFF),
     ]
     /// Mono, Mono Dark (theme-tokens-local.json).
     static let monoDark: [ThemeToken: ThemeColor] = [
@@ -637,5 +703,11 @@ enum BuiltInThemeData {
         .avatarSlateBg: ThemeColor(rgba: 0x404040FF),
         .avatarSlateFg: ThemeColor(rgba: 0xC4C4C4FF),
         .toggleKnobOn: ThemeColor(rgba: 0x181818FF),
+        .markerBlue: ThemeColor(rgba: 0xC4C4C4FF),
+        .markerGreen: ThemeColor(rgba: 0xC4C4C4FF),
+        .markerAmber: ThemeColor(rgba: 0xC4C4C4FF),
+        .markerCoral: ThemeColor(rgba: 0xC4C4C4FF),
+        .markerPink: ThemeColor(rgba: 0xC4C4C4FF),
+        .markerViolet: ThemeColor(rgba: 0xC4C4C4FF),
     ]
 }

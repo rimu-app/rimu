@@ -100,6 +100,18 @@ public enum Palette {
     public static var avatarSlateBackground: Color { color(.avatarSlateBackground) }
     /// avatar/slate-fg.
     public static var avatarSlateForeground: Color { color(.avatarSlateForeground) }
+    /// marker/blue: a blue account shape.
+    public static var markerBlue: Color { color(.markerBlue) }
+    /// marker/green: the same in green.
+    public static var markerGreen: Color { color(.markerGreen) }
+    /// marker/amber: the same in amber.
+    public static var markerAmber: Color { color(.markerAmber) }
+    /// marker/coral: the same in coral.
+    public static var markerCoral: Color { color(.markerCoral) }
+    /// marker/pink: the same in pink.
+    public static var markerPink: Color { color(.markerPink) }
+    /// marker/violet: the same in violet.
+    public static var markerViolet: Color { color(.markerViolet) }
     /// account/personal, account/work, account/oss: the account dots, cycled in account order.
     public static var accountColors: [Color] {
         [color(.accountPersonal), color(.accountWork), color(.accountOSS)]
@@ -169,6 +181,7 @@ public enum PaletteColor: CaseIterable, Sendable {
     case avatarGreenBackground, avatarGreenForeground, avatarAmberBackground, avatarAmberForeground
     case avatarCoralBackground, avatarCoralForeground, avatarPinkBackground, avatarPinkForeground
     case avatarVioletBackground, avatarVioletForeground, avatarSlateBackground, avatarSlateForeground
+    case markerBlue, markerGreen, markerAmber, markerCoral, markerPink, markerViolet
     case accountPersonal, accountWork, accountOSS
     case toggleKnobOn
     case borderControl, accentButton
@@ -220,6 +233,12 @@ public enum PaletteColor: CaseIterable, Sendable {
         case .avatarVioletForeground: return .avatarVioletFg
         case .avatarSlateBackground: return .avatarSlateBg
         case .avatarSlateForeground: return .avatarSlateFg
+        case .markerBlue: return .markerBlue
+        case .markerGreen: return .markerGreen
+        case .markerAmber: return .markerAmber
+        case .markerCoral: return .markerCoral
+        case .markerPink: return .markerPink
+        case .markerViolet: return .markerViolet
         case .accountPersonal: return .accountPersonal
         case .accountWork: return .accountWork
         case .accountOSS: return .accountOss

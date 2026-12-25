@@ -105,4 +105,16 @@ public enum ThemeToken: String, CaseIterable, Sendable, Codable {
     case avatarSlateFg = "avatar/slate-fg"
     /// toggle/knob-on
     case toggleKnobOn = "toggle/knob-on"
+    /// marker/blue
+    case markerBlue = "marker/blue"
+    /// marker/green
+    case markerGreen = "marker/green"
+    /// marker/amber
+    case markerAmber = "marker/amber"
+    /// marker/coral
+    case markerCoral = "marker/coral"
+    /// marker/pink
+    case markerPink = "marker/pink"
+    /// marker/violet
+    case markerViolet = "marker/violet"
 }

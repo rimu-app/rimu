@@ -1756,12 +1756,13 @@ read every `icon/*` component on the Components page with the Figma plugin API
 ### Account icons
 
 Every account has a line icon (Figma "Account icon": the icon at 14 pt in a
-16 pt box, lines text/secondary), drawn wherever the account is named: the
+16 pt box, lines text/secondary) or, when the user picked one, a coloured
+shape in the same place (Figma "Account shape": 12 pt in the same box), never
+both. `AccountIconView` draws it wherever the account is named: the
 sidebar's account rows, message rows in lists that span accounts, the
 thread's location line, Activity rows, the From line of compose and quick
 reply and its menu, the Move picker, the Outbox, "New mail from" and the
-account rows in Settings. An account's colour is not shown anywhere, and
-the sidebar status row has no account icon. The status row has line
+account rows in Settings. The sidebar status row has no account icon. The status row has line
 icons of its own instead of coloured dots (14 pt, text/secondary): a check
 when up to date, refresh while syncing and before the first sync, cloud-off
 when offline, the alert for other failures; only the alert of an account
@@ -1770,13 +1771,33 @@ picker's order, are mail, user, briefcase, home, building, cap, code, book,
 heart, globe, cart, bank, flag, bolt, star and key (`AccountIcons.choices`).
 An account without an icon gets the first one no other account uses (mail
 when all are used); on the first run that gives the existing accounts their
-icons in sidebar order. Settings > Accounts has the "Icon" field between the
-Label field and the Name and Email row (Figma 444:50913, "Icon field"): one
-row of 28 pt cells; a click chooses and saves at once, and with the keyboard
-on the row the left and right arrows move the choice. The icons are kept in
-`UserDefaults` (`accounts.icons`, account id to icon name) by
+icons in sidebar order.
+
+The six shapes are circle, ring, square, diamond, triangle and cross
+(`AccountShapeKind`), the six colours blue, green, amber, coral, pink and
+violet (`AccountShapeColor`, the `marker/*` tokens). No account gets a shape
+by itself. The first shape picked for an account takes the first colour no
+other account's shape has (blue when all are used); picking another shape
+keeps the colour, and picking an icon removes the shape. In Mono the six
+colours are one grey, so only the shapes differ.
+
+Settings > Accounts has the "Icon or shape" field between the Label field and
+the Name and Email row (Figma "Icon or shape field"): a row of the icons in
+28 pt cells and under it a row of the shapes, one choice across both. While a
+shape is chosen the six colours follow it on its row, after a divider. A click
+chooses and saves at once, and with the keyboard on the icons, the shapes or
+the colours the left and right arrows move the choice along them (from the
+first cell when none of them is chosen).
+
 `AccountIconStore`, one shared instance that every `AccountIconView` reads,
-so a choice repaints every window.
+keeps the choices in `UserDefaults`, so a choice repaints every window: the
+icons in `accounts.icons` (account id to icon name), the shapes in
+`accounts.shapes` (account id to "circle.blue"; unknown values are skipped).
+An account keeps its icon in `accounts.icons` while it shows a shape, so a
+version without shapes still finds it. Like other settings of the app,
+neither is in a backup.
+`RIMU_SNAPSHOT_ACCOUNT_SHAPES=circle.blue,-,triangle.coral` shows shapes in
+sidebar order (`-` keeps the icon) in a snapshot run, in memory.
 
 ### Sidebar
 

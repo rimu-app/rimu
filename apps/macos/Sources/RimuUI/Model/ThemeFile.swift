@@ -58,8 +58,9 @@ public enum ThemeFileError: Error, Equatable, Sendable {
 /// The name is 1 to 40 characters (trimmed). `light` and `dark` map token
 /// names (all except traffic/*) to colours; at least one must be present,
 /// and a lone one is used for both modes. A missing `border/control` takes
-/// the section's `border/strong` and a missing `accent/button` its
-/// `accent/default` (files made before those tokens existed); any other
+/// the section's `border/strong`, a missing `accent/button` its
+/// `accent/default` and a missing `marker/<colour>` its `avatar/<colour>-fg`
+/// (files made before those tokens existed); any other
 /// missing token takes Arctic's value for the same mode; unknown keys (traffic/* included) are ignored;
 /// an invalid colour of a known token fails the whole file.
 public enum ThemeFile {
@@ -169,10 +170,17 @@ public enum ThemeFile {
 
     /// The tokens added after theme files existed, each with the token of the
     /// same file it copies when the file does not give it: a control outline
-    /// is the file's strong border, a primary button's fill its accent.
+    /// is the file's strong border, a primary button's fill its accent, an
+    /// account shape's colour the initials colour of the same name.
     static let derivedTokens: [(token: ThemeToken, source: ThemeToken)] = [
         (.borderControl, .borderStrong),
         (.accentButton, .accentDefault),
+        (.markerBlue, .avatarBlueFg),
+        (.markerGreen, .avatarGreenFg),
+        (.markerAmber, .avatarAmberFg),
+        (.markerCoral, .avatarCoralFg),
+        (.markerPink, .avatarPinkFg),
+        (.markerViolet, .avatarVioletFg),
     ]
 
     /// A section's colours with each derived token the section lacks copied

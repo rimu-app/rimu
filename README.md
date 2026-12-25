@@ -308,12 +308,14 @@ A theme file is UTF-8 JSON, at most 64 KB:
   `status/warning-soft`, `status/danger`, `status/danger-soft`,
   `account/personal`, `account/work`, `account/oss`, `aurora/green`,
   `aurora/blue`, `aurora/violet`, `icon/facet`, `avatar/<blue, teal,
-  green, amber, coral, pink, violet, slate>-<bg, fg>` and `toggle/knob-on`
+  green, amber, coral, pink, violet, slate>-<bg, fg>`, `marker/<blue, green,
+  amber, coral, pink, violet>` (the colours of account shapes) and `toggle/knob-on`
   (the knob of a switched-on toggle and the mark of a checked checkbox: white in the built-in light sets, the
   window background in the dark ones).
-- A missing `border/control` takes the same section's `border/strong`, and a
-  missing `accent/button` its `accent/default` (files from before those
-  tokens); any other missing token, or one of those two whose source is also
+- A missing `border/control` takes the same section's `border/strong`, a
+  missing `accent/button` its `accent/default` and a missing
+  `marker/<colour>` its `avatar/<colour>-fg` (files from before those
+  tokens); any other missing token, or one of those whose source is also
   missing, takes Arctic's value for the same mode. Unknown keys are
   ignored. An invalid colour fails the whole file.
 

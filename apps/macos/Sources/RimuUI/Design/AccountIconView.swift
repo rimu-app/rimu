@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// The Figma "Account icon": the account's own line icon at 14 pt (lines
-/// text/secondary, facet icon/facet) in a 16 pt box. It stands wherever an
-/// account is named; the account's colour is not shown anywhere.
+/// What stands for an account wherever it is named, in a 16 pt box: its own
+/// line icon at 14 pt (Figma "Account icon": lines text/secondary, facet
+/// icon/facet) or, when one was chosen in Settings, its coloured shape at
+/// 12 pt (Figma "Account shape"), never both.
 public struct AccountIconView: View {
-    /// Which account the icon is for.
+    /// Which account it stands for.
     private enum Target {
         /// The account at a sidebar position.
         case position(Int)
@@ -14,46 +15,56 @@ public struct AccountIconView: View {
 
     /// The account.
     private let target: Target
-    /// Every account's icon.
+    /// Every account's icon or shape.
     private let store: AccountIconStore
 
-    /// Create the icon of the account at a sidebar position.
+    /// Create the icon or shape of the account at a sidebar position.
     ///
     /// - Parameters:
     ///   - index: The account's position in the sidebar.
-    ///   - store: Every account's icon (the app's by default).
+    ///   - store: Every account's icon or shape (the app's by default).
     @MainActor
     public init(index: Int, store: AccountIconStore = .shared) {
         self.target = .position(index)
         self.store = store
     }
 
-    /// Create the icon of an account.
+    /// Create the icon or shape of an account.
     ///
     /// - Parameters:
     ///   - accountID: The account.
-    ///   - store: Every account's icon (the app's by default).
+    ///   - store: Every account's icon or shape (the app's by default).
     @MainActor
     public init(accountID: Int64, store: AccountIconStore = .shared) {
         self.target = .account(accountID)
         self.store = store
     }
 
-    /// The icon in its box.
+    /// The icon or the shape in its box.
     public var body: some View {
-        IconView(icon, size: 14)
+        drawing
             .frame(width: 16, height: 16)
             .accessibilityHidden(true)
     }
 
-    /// The account's icon now.
+    /// The icon or the shape.
+    @ViewBuilder private var drawing: some View {
+        switch mark {
+        case .icon(let icon):
+            IconView(icon, size: 14)
+        case .shape(let shape):
+            AccountShapeView(shape.kind, color: shape.color.color)
+        }
+    }
+
+    /// What the account shows now.
     @MainActor
-    private var icon: Icon {
+    private var mark: AccountMark {
         switch target {
         case .position(let index):
-            return store.icon(at: index)
+            return store.mark(at: index)
         case .account(let accountID):
-            return store.icon(for: accountID)
+            return store.mark(for: accountID)
         }
     }
 }

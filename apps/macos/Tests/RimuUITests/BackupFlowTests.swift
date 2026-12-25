@@ -121,6 +121,19 @@ final class BackupFlowTests: XCTestCase {
         XCTAssertNil(model.onboarding, "no account to sign in to")
     }
 
+    /// Icons and shapes are settings of the app, not in a backup: an import
+    /// leaves the ones here alone, and an account it adds starts with an icon.
+    func testImportKeepsIconsAndShapes() async {
+        let (service, model) = await makeApp()
+        AccountIconStore.shared.choose(AccountShapeKind.diamond, for: 1)
+        service.backupStore.onImport(FakeBackupStore.result()) {
+            service.addAccount(id: 2, email: "new@example.org", canSync: false)
+        }
+        await importFile(model)
+        XCTAssertEqual(AccountIconStore.shared.mark(for: 1), .shape(AccountShape(kind: .diamond, color: .blue)))
+        XCTAssertEqual(AccountIconStore.shared.mark(for: 2), .icon(.user))
+    }
+
     /// Messages an import put into the Outbox are announced over the list
     /// until the Outbox is shown.
     func testHeldMessages() async {

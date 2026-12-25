@@ -160,11 +160,12 @@ final class AccountRemovalTests: XCTestCase {
 
     /// An account added after the account with the highest id was removed
     /// gets a new id (as the store issues them, migration 0036), so it takes
-    /// over nothing kept for the removed one, such as its icon or its muted
-    /// notifications. It syncs normally.
+    /// over nothing kept for the removed one, such as its icon, its shape or its
+    /// muted notifications. It syncs normally.
     func testAnAccountAddedAfterARemovalGetsANewIDAndNothingOfTheOld() async throws {
         let rig: Rig = await makeRig()
         AccountIconStore.shared.choose(.briefcase, for: 2)
+        AccountIconStore.shared.choose(AccountShapeKind.ring, for: 2)
         rig.model.notificationSettings.setNotifies(false, for: 2)
         try await rig.model.removeAccount(2)
 
@@ -180,6 +181,7 @@ final class AccountRemovalTests: XCTestCase {
         XCTAssertTrue(rig.model.sync.succeededAccounts.contains(id))
         XCTAssertTrue(rig.model.push.running.contains(id))
         XCTAssertNotEqual(AccountIconStore.shared.icon(for: id), .briefcase)
+        XCTAssertNil(AccountIconStore.shared.shapes[id])
         XCTAssertTrue(rig.model.notificationSettings.notifies(id))
         XCTAssertFalse(rig.model.sidebar.accounts.contains { $0.id == 2 })
     }
