@@ -111,55 +111,18 @@ final class MenuAccessibilityTests: XCTestCase {
     // MARK: A hosted menu
 
     /// A hosted pop-up menu is one group named after the setting, with each row a button labelled by its title.
-    func testHostedPopUpMenuExposesNamedButtons() throws {
+    func testHostedPopUpMenuExposesNamedButtons() async throws {
         let rows: [GeneralMenuRow] = [
             GeneralMenuRow(title: "Off", dotIndex: nil, isCurrent: false),
             GeneralMenuRow(title: "10 seconds", dotIndex: nil, isCurrent: true),
         ]
         let menu: PopUpMenu = PopUpMenu(
             rows: rows, highlighted: 1, accessibilityName: "Undo send", onHover: { _ in }, onChoose: { _ in })
-        _ = NSApplication.shared
-        let window: NSWindow = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered,
-            defer: false)
-        window.isReleasedWhenClosed = false
-        let view: NSHostingView<PopUpMenu> = NSHostingView(rootView: menu)
-        window.contentView = view
-        window.orderFrontRegardless()
-        defer { window.close() }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-
-        let elements: [NSObject] = Self.descendants(of: view)
-        try XCTSkipIf(elements.isEmpty, "the hosting view exposes no accessibility tree here")
-        let labels: [String] = elements.compactMap { Self.label(of: $0) }
+        let elements: [NSObject] = try await HostedAccessibility.open(
+            NSHostingView(rootView: menu), size: CGSize(width: 240, height: 120), in: self)
+        let labels: [String] = elements.compactMap(\.spokenLabel)
         XCTAssertTrue(labels.contains("Undo send"), "the menu is a group named after the setting: \(labels)")
-        let buttons: [String] = elements.compactMap { element in
-            guard (element as? NSAccessibilityProtocol)?.accessibilityRole() == .button else {
-                return nil
-            }
-            return Self.label(of: element)
-        }
+        let buttons: [String] = elements.filter { $0.spokenRole == .button }.compactMap(\.spokenLabel)
         XCTAssertEqual(buttons, ["Off", "10 seconds"])
-    }
-
-    /// The label of an accessibility element.
-    ///
-    /// - Parameter element: The element.
-    /// - Returns: Its label, else its title.
-    private static func label(of element: NSObject) -> String? {
-        guard let element = element as? NSAccessibilityProtocol else {
-            return nil
-        }
-        return element.accessibilityLabel() ?? element.accessibilityTitle()
-    }
-
-    /// Every accessibility element under an element, depth first.
-    ///
-    /// - Parameter element: The root.
-    /// - Returns: The elements below it.
-    private static func descendants(of element: NSObject) -> [NSObject] {
-        let children: [NSObject] = ((element as? NSAccessibilityProtocol)?.accessibilityChildren() ?? [])
-            .compactMap { $0 as? NSObject }
-        return children + children.flatMap { descendants(of: $0) }
     }
 }

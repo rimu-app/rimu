@@ -78,19 +78,23 @@ public final class DeliveryCoordinator {
     /// Accounts being removed, or removed in this run: no pass starts for
     /// them and a running pass's outcome is dropped.
     @ObservationIgnored private var removing: Set<Int64> = []
+    /// Whether passes run at all (off in a snapshot run).
+    @ObservationIgnored private let isOn: Bool
 
     /// Create a coordinator.
     ///
     /// - Parameters:
     ///   - service: The mail core.
     ///   - secrets: Where secrets come from.
+    ///   - isOn: Whether it runs at all; a snapshot run has it off.
     ///   - sleep: How to wait; defaults to `Task.sleep(for:)`.
     public init(
-        service: MailService, secrets: SecretStore,
+        service: MailService, secrets: SecretStore, isOn: Bool = true,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.service = service
         self.secrets = secrets
+        self.isOn = isOn
         self.sleep = sleep
     }
 
@@ -107,7 +111,7 @@ public final class DeliveryCoordinator {
     ///   - timer: What the pass waits for.
     ///   - delay: How long to wait.
     public func schedule(_ timer: Timer, after delay: Duration) {
-        guard !removing.contains(timer.accountID) else {
+        guard isOn, !removing.contains(timer.accountID) else {
             return
         }
         timers[timer]?.task.cancel()
@@ -154,7 +158,7 @@ public final class DeliveryCoordinator {
     ///
     /// - Parameter accountID: The account.
     public func deliver(_ accountID: Int64) {
-        guard !removing.contains(accountID) else {
+        guard isOn, !removing.contains(accountID) else {
             return
         }
         guard !running.contains(accountID) else {

@@ -19,7 +19,7 @@ extension AppModel {
     /// - Returns: The core's outcome, or `nil` when updates are off.
     @discardableResult
     func refreshTrackerList() async -> TrackerListRefresh? {
-        guard privacy.updatesTrackerListAutomatically else {
+        guard environment.startsServices, privacy.updatesTrackerListAutomatically else {
             return nil
         }
         let service: MailService = self.service

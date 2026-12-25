@@ -58,7 +58,7 @@ jobs:
           cargo fetch --locked
           python3 scripts/notices/rust_notices.py --check
           python3 scripts/themes/gen_themes.py
-          (cd apps/macos && python3 scripts/gen_icons.py scripts/icons.json > Sources/RimuUI/Design/Icons/Icon.swift)
+          (cd apps/macos && python3 scripts/gen_icons.py)
           git diff --exit-code
 
   macos:

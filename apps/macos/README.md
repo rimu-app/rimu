@@ -575,7 +575,9 @@ core checks at most once a day and does nothing until a list URL is
 configured, so an unchanged list or an unconfigured build logs nothing. An error row's
 "Details" shows the account and host, then the raw server message, with "Fix" for a
 refused sign-in and "Copy details". "Copy log" copies what is shown as plain
-text; "Export log…" saves the whole log as a text file. The footer shows the
+text and "Export log…" saves the same text as a file: both follow the account
+and segment filters, and both hold every shown error's details, open or not. A
+file that cannot be written is reported in the main window. The footer shows the
 store's message count and size. The line is there as soon as the window
 opens: the last measured figures are remembered in
 `<data dir>/storage-stats.json` (`StorageStatsMemory`) and shown at launch,
@@ -585,9 +587,10 @@ window opens and after each sync round, never twice at once; during a round
 the samples read only `messageCounts`, because measuring the size walks
 every file of the store. With nothing remembered yet (the first launch) the
 footer shows the count alone, "237,276 messages", until the size is measured. The log is kept as JSON Lines in
-`<data dir>/activity.log` for seven days; it holds no message bodies,
-subjects, correspondents' addresses, passwords or tokens (an error keeps the
-server's message as its detail). `RIMU_SNAPSHOT_ACTIVITY=1` opens the window
+`<data dir>/activity.log` for seven days; the app writes no
+message bodies, subjects, correspondents' addresses, passwords or tokens into
+it, but an error keeps the server's message word for word, which can name an
+address or a host: read the text before sharing it. `RIMU_SNAPSHOT_ACTIVITY=1` opens the window
 in a snapshot run; `RIMU_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`,
 `running`, `idle`, `empty`) first fills the log, in memory only, with the
 Figma frame's example rows; `trackers` (or `tracker-details`, with the
@@ -1600,8 +1603,8 @@ the reason in the system's quit event) is held instead, so the Mac waits for
 Rimu and goes on, whatever became of the saves (`QuitCoordinator`, which says why the two differ); only
 with a modal dialog open it is refused, too.
 
-For layout checks without a person at the Mac, `RIMU_SNAPSHOT_DIR=/tmp/shots
-RIMU_SNAPSHOT_KEYS=jc swift run Rimu` photographs the window, types the keys
+For layout checks without a person at the Mac, `RIMU_DATA="$(mktemp -d)"
+RIMU_SNAPSHOT_DIR=/tmp/shots RIMU_SNAPSHOT_KEYS=jc swift run Rimu` photographs the window, types the keys
 (`j` opens the first message, `c` opens compose; `↓`/`↑` type the arrow keys
 and `⌘` holds Command for the next key, as in `⌘2`), photographs every window
 again (each with its child windows, such as the recipient suggestions, drawn
@@ -1611,8 +1614,24 @@ missing from the window pictures) and quits. `RIMU_SNAPSHOT_SETTLE=1` shortens t
 `RIMU_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance. `RIMU_SNAPSHOT_SIGNATURE=<text>` sets every account's signature in the data
 directory first (use a copy). `RIMU_SNAPSHOT_UNREAD=1` marks
 the list's first conversation unread in the data directory before the keys
-(use a copy), to photograph a long thread with every message expanded. To photograph the empty states without touching your mail, point
-`RIMU_DATA` at an empty temporary directory.
+(use a copy), to photograph a long thread with every message expanded.
+
+A snapshot run is kept apart from the app in daily use (`SnapshotMode`,
+`LaunchSteps.snapshot`). It needs `RIMU_DATA`: an empty directory for the
+empty states, or a copy of a data directory, since several sample states
+change what they show. Without it, or when it names the app's own directory
+(also under a former name, through a link or inside it), the run ends with
+the reason on standard error. Its preferences start empty, are kept in memory
+(`MemoryDefaults`) and are gone when it quits. It reads no password, sign-in
+token or key from the Keychain or `dev-secrets`, and starts no sync,
+delivery, live updates, tracker list refresh, search model download, logo
+lookup, background indexing, notifications or Spotlight, whatever is queued
+in the data (`AppEnvironment.startsServices`). Two things can still use the network, both
+only when asked for: `RIMU_SNAPSHOT_TRANSLATION=translate` downloads
+a missing language model, and pictures load in mail from a sender the data
+directory always loads them for.
+
+More variables of a snapshot run:
 `RIMU_SNAPSHOT_LOGOS=<directory>` seeds sender logos (see Sender avatars).
 `RIMU_SNAPSHOT_DOUBLE_CLICK=1` double-clicks the first list row after the
 keys, so its message window is photographed with the other windows.
@@ -1810,7 +1829,9 @@ icon/facet) and lines (stroked 1.25, mitred, butt caps). To refresh the icons,
 read every `icon/*` component on the Components page with the Figma plugin API
 (child vectors' `name`, `x`, `y` and `vectorPaths[].data`, skipping the
 "v1"/"unused" sets) into `scripts/icons.json`, then run
-`python3 scripts/gen_icons.py scripts/icons.json > Sources/RimuUI/Design/Icons/Icon.swift`.
+`python3 scripts/gen_icons.py`, which replaces `Icon.swift` once the new file is
+complete. Do not edit `Icon.swift` by hand: a test compares it with the
+generator's output.
 
 ### Account icons
 
@@ -1862,11 +1883,15 @@ sidebar order (`-` keeps the icon) in a snapshot run, in memory.
 
 Whether the sidebar shows, its width (200 to 320, 232 at first) and the
 message list's (280 to 560, 380 at first) are kept in the app's preferences
-(`MainColumns`) and are the same at the next launch. A snapshot run has the
-first ones and changes nothing.
+(`MainColumns`) and are the same at the next launch.
 
 In a window narrower than 1100 (Figma "Reading view, small window") the
-sidebar has no column, so the list and the message keep their room. The
+sidebar has no column, so the list and the message keep their room; at the
+larger text sizes that width grows with what the message needs (about 1246 at
+Larger). A list dragged wide is drawn narrower while the message would not be
+readable beside it. In a narrow message an invitation's actions wrap, the
+Outbox strip's links go under its text, and the reply row drops its keycaps
+before it cuts a title. The
 toolbar's sidebar button opens it over the list; the button in the sidebar,
 a click beside it, Esc and choosing a mailbox or saved search close it. The
 choice made in a wider window comes back with the room. The window's

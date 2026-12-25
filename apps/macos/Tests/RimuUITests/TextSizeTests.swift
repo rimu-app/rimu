@@ -68,13 +68,13 @@ final class TextSizeTests: XCTestCase {
 
     /// The active size drives `Typography`, `Metrics` and the AppKit fonts, and posts a change once.
     func testActiveSizeScalesFontsAndMetrics() {
-        var posts: Int = 0
+        let posts: LockedBox<Int> = LockedBox(0)
         let token: NSObjectProtocol = NotificationCenter.default.addObserver(
-            forName: TextScale.didChangeNotification, object: nil, queue: nil) { _ in posts += 1 }
+            forName: TextScale.didChangeNotification, object: nil, queue: nil) { _ in posts.update { $0 += 1 } }
         defer { NotificationCenter.default.removeObserver(token) }
         TextScale.shared.apply(.large)
         TextScale.shared.apply(.large)
-        XCTAssertEqual(posts, 1)
+        XCTAssertEqual(posts.value, 1)
         XCTAssertEqual(Metrics.factor, 1.15)
         XCTAssertEqual(Typography.size(13), 15)
         XCTAssertEqual(Metrics.scaled(18), 20.5)

@@ -4,6 +4,7 @@ import XCTest
 @testable import RimuUI
 
 /// The in-app mark: the rimu crown of the app icon, drawn from the same outline.
+@MainActor
 final class RimuMarkTests: XCTestCase {
     /// The crown sits in the 48 pt box where the Figma component "Rimu mark" has it.
     func testTheCrownMatchesTheFigmaComponent() {

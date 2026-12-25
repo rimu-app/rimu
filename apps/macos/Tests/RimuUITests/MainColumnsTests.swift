@@ -116,18 +116,4 @@ final class MainColumnsTests: XCTestCase {
         await model.perform(.clearSearch)
         XCTAssertFalse(model.columns.showsSidebarOverList)
     }
-
-    /// A snapshot run neither reads nor writes the user's columns.
-    func testASnapshotRunHasItsOwn() {
-        let store: MemoryPreferences = MemoryPreferences()
-        MainColumns(store: store).showsSidebar = false
-        let snapshot: PreferenceStore = MainColumns.preferences(store, environment: ["RIMU_SNAPSHOT_DIR": "/tmp/shots"])
-        let columns: MainColumns = MainColumns(store: snapshot)
-        XCTAssertTrue(columns.showsSidebar)
-        columns.listWidth = 500
-        columns.saveWidths()
-        XCTAssertEqual(MainColumns(store: store).listWidth, 380)
-        XCTAssertTrue(MainColumns.preferences(store, environment: [:]) === store)
-        XCTAssertTrue(MainColumns.preferences(store, environment: ["RIMU_SNAPSHOT_DIR": ""]) === store)
-    }
 }

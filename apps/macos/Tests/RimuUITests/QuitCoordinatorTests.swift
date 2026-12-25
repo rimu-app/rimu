@@ -38,7 +38,7 @@ final class QuitCoordinatorTests: XCTestCase {
         QuitWork(
             save: { [self] in
                 try? await Task.sleep(for: .milliseconds(20))
-                await Task.detached { usleep(10_000) }.value
+                await Task.detached { _ = usleep(10_000) }.value
                 prepared += 1
                 return outcomes.isEmpty ? .saved : outcomes.removeFirst()
             },

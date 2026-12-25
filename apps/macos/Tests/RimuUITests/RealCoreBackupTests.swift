@@ -12,13 +12,13 @@ final class RealCoreBackupTests: XCTestCase {
     private var folder: URL!
 
     /// Create the folder.
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("rimu-backup-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
     /// Remove the folder.
-    override func tearDownWithError() throws {
+    override func tearDown() async throws {
         try FileManager.default.removeItem(at: folder)
     }
 

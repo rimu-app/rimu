@@ -3,6 +3,7 @@ import XCTest
 @testable import RimuUI
 
 /// The toggle's knob colour.
+@MainActor
 final class RimuToggleTests: XCTestCase {
     /// A switched-on knob is drawn with toggle/knob-on; a switched-off one is
     /// white (no palette colour).

@@ -11,7 +11,7 @@ extension DevSnapshot {
     ///   - model: The window model.
     ///   - environment: The process environment.
     static func seedTextSize(_ model: AppModel, environment: [String: String] = ProcessInfo.processInfo.environment) {
-        guard let path = environment["RIMU_SNAPSHOT_DIR"], !path.isEmpty,
+        guard SnapshotMode.isOn(environment: environment),
             let size = textSize(named: environment["RIMU_SNAPSHOT_TEXT_SIZE"])
         else { return }
         model.appearance.persistsTextSize = false

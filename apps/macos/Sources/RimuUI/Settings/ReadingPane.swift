@@ -58,7 +58,8 @@ struct ReadingPane: View {
     }
 }
 
-/// A caption under a form row's control: Caption, text/tertiary, 14 high.
+/// A caption under a form row's control: Caption, text/tertiary, 14 high on
+/// one line; it wraps, and its row grows, where one line cannot hold it.
 struct FormCaption: View {
     /// The caption.
     let text: String
@@ -69,7 +70,8 @@ struct FormCaption: View {
             .font(Typography.caption)
             .tracking(Typography.captionTracking)
             .foregroundStyle(Palette.textTertiary)
-            .lineLimit(1)
-            .frame(height: Metrics.scaled(14))
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minHeight: Metrics.scaled(14))
     }
 }

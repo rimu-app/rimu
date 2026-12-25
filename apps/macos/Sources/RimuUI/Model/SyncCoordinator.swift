@@ -64,15 +64,19 @@ public final class SyncCoordinator {
     /// Accounts being removed, or removed in this run: no round starts for
     /// them and a running round's result is dropped.
     @ObservationIgnored private var removing: Set<Int64> = []
+    /// Whether rounds run at all (off in a snapshot run).
+    @ObservationIgnored private let isOn: Bool
 
     /// Create a coordinator.
     ///
     /// - Parameters:
     ///   - service: The mail core.
     ///   - secrets: The password lookup.
-    public init(service: MailService, secrets: SecretStore) {
+    ///   - isOn: Whether it runs at all; a snapshot run has it off.
+    public init(service: MailService, secrets: SecretStore, isOn: Bool = true) {
         self.service = service
         self.secrets = secrets
+        self.isOn = isOn
     }
 
     /// Whether any account is syncing.
@@ -91,6 +95,9 @@ public final class SyncCoordinator {
     /// - Returns: `true` when this call started at least one round.
     @discardableResult
     public func syncAll(accounts: [AccountInfo], firstSync: Set<Int64> = []) async -> Bool {
+        guard isOn else {
+            return false
+        }
         if accounts.count > 1 {
             accountOrder = accounts.map(\.id)
         } else {
@@ -251,6 +258,9 @@ public final class SyncCoordinator {
     ///   - round: Called after each interval on the main actor; it syncs and refreshes.
     public func startSchedule(every interval: Duration, round: @escaping @MainActor () async -> Void) {
         scheduleTask?.cancel()
+        guard isOn else {
+            return
+        }
         scheduleTask = Task { @MainActor in
             while !Task.isCancelled {
                 do {

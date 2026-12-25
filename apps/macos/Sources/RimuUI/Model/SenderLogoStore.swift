@@ -53,6 +53,8 @@ public final class SenderLogoStore {
     @ObservationIgnored private var trustsEverySender: Bool = false
     /// The bridge.
     @ObservationIgnored private let service: MailService
+    /// Whether a logo the cache lacks is looked up on the network.
+    @ObservationIgnored private let asksNetwork: Bool
     /// Whether company logos are on (checked before every lookup and by every avatar).
     @ObservationIgnored let isEnabled: @MainActor () -> Bool
     /// Lookup domains by lower-cased address (`nil`: a person's provider).
@@ -66,9 +68,11 @@ public final class SenderLogoStore {
     ///
     /// - Parameters:
     ///   - service: The bridge.
+    ///   - asksNetwork: Whether a logo the cache lacks is looked up; not in a snapshot run.
     ///   - isEnabled: Whether company logos are on.
-    public init(service: MailService, isEnabled: @escaping @MainActor () -> Bool) {
+    public init(service: MailService, asksNetwork: Bool = true, isEnabled: @escaping @MainActor () -> Bool) {
         self.service = service
+        self.asksNetwork = asksNetwork
         self.isEnabled = isEnabled
     }
 
@@ -154,7 +158,7 @@ public final class SenderLogoStore {
                 skipBimi = Self.isBimi(logo.source)
             }
         }
-        guard cached?.needsFetch == true || skipBimi else {
+        guard asksNetwork, cached?.needsFetch == true || skipBimi else {
             settle(domain)
             return
         }

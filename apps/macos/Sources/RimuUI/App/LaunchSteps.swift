@@ -29,15 +29,19 @@ struct LaunchSteps {
 }
 
 extension LaunchSteps {
-    /// The real steps.
+    /// The steps of this run of the app: a snapshot run's when its
+    /// environment asks for one, else the real ones.
     static var live: LaunchSteps {
-        LaunchSteps(
+        if let preferences = SnapshotMode.preferences {
+            return snapshot(preferences: preferences)
+        }
+        return LaunchSteps(
             prepare: prepareLive,
             // Always able to search by meaning; whether it does is the user's
             // choice and needs the model on disk (`AppModel.searchModelRound`).
             open: { try RimuMailService.open(dataDirectory: $0, semantic: true) },
             recover: { try recoverDataDirectory(dataDir: $0.path) },
-            newestBackup: newestReadableBackup,
+            newestBackup: { newestReadableBackup(in: $0) },
             makeModel: makeLiveModel)
     }
 
@@ -70,7 +74,6 @@ extension LaunchSteps {
         }
         // Read before the first window draws and followed live.
         DisplayContrast.shared.followSystem()
-        DevSnapshot.seedContrast()
         return .directory(directory)
     }
 
@@ -81,23 +84,15 @@ extension LaunchSteps {
     ///   - directory: Its data directory.
     /// - Returns: The model.
     private static func makeLiveModel(service: MailService, directory: DataDirectory) -> AppModel {
-        // A snapshot with sample activity keeps the log in memory, so the
-        // samples never reach the data directory's activity.log.
-        let activityStorage: ActivityLogStorage =
-            DevSnapshot.activitySample() == nil
-            ? FileActivityLogStorage(directory: directory.url) : MemoryActivityLogStorage()
         let model: AppModel = AppModel(
             service: service,
             secrets: SecretStore(dataDirectory: directory.url),
             environment: .live(),
-            activityStorage: activityStorage,
+            activityStorage: FileActivityLogStorage(directory: directory.url),
             storageStatsMemory: FileStorageStatsMemory(directory: directory.url),
             themesFolder: ThemeLibrary.folder(in: directory),
             pgpKeys: PgpKeyStore.live(dataDirectory: directory.url, environment: ProcessInfo.processInfo.environment)
         )
-        DevSnapshot.model = model
-        DevSnapshot.seedThemes(model)
-        DevSnapshot.seedTextSize(model)
         model.applyAppearance()
         return model
     }

@@ -7,8 +7,10 @@ import RimuCore
 public struct AppEnvironment {
     /// Where notification and dock preferences are kept.
     public let preferences: PreferenceStore
-    /// Where the main window's columns are kept (`preferences`, but memory in a snapshot run).
-    public let columnPreferences: PreferenceStore
+    /// Whether the app reaches out by itself: syncs, sends, listens for new
+    /// mail, fetches the tracker list, the search model and senders' logos, and
+    /// indexes in the background. Off in a snapshot run (`snapshot(preferences:)`).
+    public let startsServices: Bool
     /// The dock tile.
     public let dock: DockBadge
     /// Where notifications go.
@@ -47,7 +49,7 @@ public struct AppEnvironment {
     ///
     /// - Parameters:
     ///   - preferences: Preference store.
-    ///   - columnPreferences: Preference store of the main window's columns (`preferences`, unless given).
+    ///   - startsServices: Whether the app reaches out by itself (it does, unless given).
     ///   - dock: Dock tile.
     ///   - notifications: Notification poster.
     ///   - isAppActive: Whether the app is frontmost.
@@ -66,7 +68,7 @@ public struct AppEnvironment {
     ///   - showMainWindow: Brings the main window to the front, also a closed one (nothing, unless given).
     public init(
         preferences: PreferenceStore,
-        columnPreferences: PreferenceStore? = nil,
+        startsServices: Bool = true,
         dock: DockBadge,
         notifications: NotificationPoster,
         isAppActive: @escaping @MainActor () -> Bool,
@@ -97,7 +99,7 @@ public struct AppEnvironment {
         self.folderPanel = folderPanel
         self.revealFiles = revealFiles
         self.preferences = preferences
-        self.columnPreferences = columnPreferences ?? preferences
+        self.startsServices = startsServices
         self.dock = dock
         self.notifications = notifications
         self.isAppActive = isAppActive
@@ -115,15 +117,14 @@ public struct AppEnvironment {
         )
     }
 
-    /// The app's: `UserDefaults` (the columns in memory in a snapshot run), the dock tile, system notifications when
+    /// The app's: `UserDefaults`, the dock tile, system notifications when
     /// the process has a bundle (else none), `NSApp` activation, Spotlight
     /// for the packaged app on its own data directory, the Mac's power state,
-    /// the system's print dialog (a PDF file in a snapshot run that prints), the system's save panel and folder picker, Finder,
+    /// the system's print dialog, the system's save panel and folder picker, Finder,
     /// the full name of the Mac's user.
     public static func live() -> AppEnvironment {
         AppEnvironment(
             preferences: UserDefaults.standard,
-            columnPreferences: MainColumns.preferences(UserDefaults.standard),
             dock: AppDockBadge(),
             notifications: NotificationPosterFactory.make(),
             isAppActive: { NSApp.isActive },
@@ -131,7 +132,7 @@ public struct AppEnvironment {
             urlOpener: BrowserURLOpener(),
             systemSearch: SpotlightIndex.makeIfWanted(),
             power: SystemPowerConditions(),
-            printer: WebMessagePrinter(destination: DevSnapshot.printDestination() ?? .dialog),
+            printer: WebMessagePrinter(destination: .dialog),
             savePanel: SystemSavePanel(),
             folderPanel: SystemFolderPanel(),
             revealFiles: { NSWorkspace.shared.activateFileViewerSelecting($0) },
@@ -139,6 +140,27 @@ public struct AppEnvironment {
             openSettings: { SettingsOpener.open() },
             openKeychainAccess: { KeychainAccessApp.open() },
             showMainWindow: { WindowHandover.bringForward(RootView.sceneID) }
+        )
+    }
+    /// A snapshot run's: the given preferences instead of the user's, no
+    /// service that reaches out, no notifications, no Spotlight and no
+    /// browser; the rest as in the app, so its windows look the same.
+    ///
+    /// - Parameter preferences: Preferences of the run's own.
+    /// - Returns: The environment.
+    public static func snapshot(preferences: PreferenceStore) -> AppEnvironment {
+        AppEnvironment(
+            preferences: preferences,
+            startsServices: false,
+            dock: NoDockBadge(),
+            notifications: NoNotifications(),
+            isAppActive: { NSApp.isActive },
+            activateApp: { NSApp.activate() },
+            power: SystemPowerConditions(),
+            printer: WebMessagePrinter(destination: DevSnapshot.printDestination() ?? .dialog),
+            savePanel: SystemSavePanel(),
+            folderPanel: SystemFolderPanel(),
+            openSettings: { SettingsOpener.open() }
         )
     }
 }
