@@ -5,6 +5,7 @@ use std::path::Path;
 use super::data::LocalData;
 use super::error::BackupError;
 use super::format::Backup;
+use super::omissions::{LostParts, OmittedFiles};
 use super::validate;
 
 /// How many of each thing: what a backup holds, or what an import added.
@@ -61,6 +62,11 @@ pub struct BackupSummary {
     /// How many files are named in it but not in it: they were missing or
     /// too large when it was made.
     pub missing_files: usize,
+    /// Why they are not in it. Fewer than `missing_files` in a backup of a
+    /// version that did not note the reasons.
+    pub omitted: OmittedFiles,
+    /// What putting it back would leave out for want of those files.
+    pub without: LostParts,
 }
 
 impl Counts {
@@ -103,6 +109,8 @@ impl Backup {
             files: self.files.len(),
             file_bytes: self.files.values().sum(),
             missing_files: self.missing_files(),
+            omitted: self.omitted,
+            without: LostParts::missing_from(&data, |hash| self.files.contains_key(hash)),
         })
     }
 }

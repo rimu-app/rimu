@@ -6,6 +6,7 @@ use rusqlite::params;
 
 use super::super::data::{TemplateData, TemplateFileData};
 use super::super::error::BackupError;
+use super::super::omissions::LostFile;
 use super::{message_file, Restore};
 use crate::error::{Result, StoreError};
 use crate::templates::TEMPLATE_FILES_LIMIT;
@@ -23,16 +24,19 @@ impl Restore<'_> {
         // By name, with the content: subject, text and the files' hashes.
         let mut known = self.known_templates()?;
         for template in templates {
-            let files: Vec<&TemplateFileData> =
-                template.files.iter().filter(|file| self.files.contains(&file.file)).collect();
-            let missing = template.files.len() - files.len();
+            let (files, missing): (Vec<&TemplateFileData>, Vec<&TemplateFileData>) =
+                template.files.iter().partition(|file| self.files.contains(&file.file));
+            let lost = |file: &TemplateFileData| LostFile::TemplateFile {
+                template: template.name.clone(),
+                filename: file.filename.clone(),
+            };
             let hashes = files.iter().map(|file| file.file.clone()).collect();
             let content = (template.subject.clone(), template.markdown.clone(), hashes);
             let Some((name, key)) = free_name(&template.name, &content, &known) else {
                 self.report.already_there.templates += 1;
                 continue;
             };
-            self.report.missing_files += missing;
+            missing.into_iter().for_each(|file| self.report.lose(lost(file)));
             self.tx
                 .execute(
                     "INSERT INTO template (name, name_key, subject, markdown) VALUES (?1, ?2, ?3, ?4)",
@@ -47,7 +51,7 @@ impl Restore<'_> {
                 size += bytes.len() as u64;
                 if size > TEMPLATE_FILES_LIMIT {
                     // More than a template may have; no backup of Rimu's does.
-                    self.report.missing_files += 1;
+                    self.report.lose(lost(file));
                     continue;
                 }
                 let stored = self.store.store_template_file(&file.filename, &file.mime, &bytes)?;

@@ -1,7 +1,23 @@
 # Third-party notices
 
-Rimu is MIT licensed. Parts of it are derived from the works below, under
-their own licences.
+Rimu is MIT licensed. The macOS app contains, or is derived from, the works
+below, under their own licences. `package.sh` puts this file and `LICENSES/`
+into the app (`Contents/Resources`).
+
+This is an inventory for a build with the `engine` feature on Apple silicon,
+not legal advice, and it has had no legal review. When a dependency changes:
+run `python3 scripts/notices/rust_notices.py` for the Rust crates and check
+the sections below by hand against `.gitmodules`,
+`apps/macos/Package.resolved` and the `ort-sys` version in `Cargo.lock`.
+
+| Part | In the app | Where its notice is |
+| --- | --- | --- |
+| Rust crates, with the C libraries inside them (SQLite, Oniguruma, zstd, ring) | linked in | [Rust crates](#rust-crates) |
+| ONNX Runtime | linked in | [ONNX Runtime](#onnx-runtime) |
+| Bergamot engine and its libraries | linked in | [Bergamot](#bergamot-translation-engine) |
+| Sparkle | framework | [Sparkle](#sparkle-updates-of-the-macos-app) |
+| Tracker list | data | [Trocker](#trocker-known-email-tracker-list) |
+| Search model, translation models | no: downloaded when asked for | [Search model](#search-model), [Translation models](#translation-models) |
 
 ## Trocker (known email tracker list)
 
@@ -20,6 +36,27 @@ list (`DEFAULT_OPEN_TRACKERS` in `chrome/tracker-data.js`) of Trocker,
   kept; Trocker's vendor codes are replaced by display names chosen for
   Rimu; match patterns are reduced to a host suffix plus a path prefix.
 
+## Rust crates
+
+[`LICENSES/rust-crates.md`](LICENSES/rust-crates.md) lists every crate that
+is compiled into the app, with its version, licence and source, and the
+licence texts the crates carry. It is generated from `Cargo.lock` by
+`scripts/notices/rust_notices.py`. SQLite, inside `libsqlite3-sys`, is in the
+public domain.
+
+## ONNX Runtime
+
+The search model runs on ONNX Runtime 1.31.0,
+<https://github.com/microsoft/onnxruntime>, linked in as a static library
+that the crate `ort-sys` downloads, already built by pyke.io, during the
+build.
+
+- Copyright: Microsoft Corporation.
+- Licence: MIT, <https://github.com/microsoft/onnxruntime/blob/v1.31.0/LICENSE>.
+- It contains other libraries under their own licences, listed in
+  <https://github.com/microsoft/onnxruntime/blob/v1.31.0/ThirdPartyNotices.txt>.
+  Neither text is copied into `LICENSES/` yet.
+
 ## Bergamot translation engine
 
 With the cargo feature `engine` (the macOS app is built with it), Rimu
@@ -37,9 +74,11 @@ below are not copied into this repository: they are git submodules under
   a copy at build time; the files they change stay under their licences.
 - Built in with it, each under its own licence: Marian (MIT),
   SentencePiece (Apache-2.0, with its bundled protobuf-lite, BSD-3-Clause),
-  ssplit-cpp (Apache-2.0), intgemm (MIT), ruy (Apache-2.0), cpuinfo
-  (BSD-2-Clause), simd_utils (BSD-2-Clause), PCRE2 (BSD-3-Clause), and
-  the small libraries Marian carries in `src/3rd_party` (MIT or BSD).
+  ssplit-cpp (Apache-2.0; its `nonbreaking_prefixes` files, LGPL-2.1, are
+  neither used nor in the app), intgemm (MIT), ruy (Apache-2.0), cpuinfo
+  (BSD-2-Clause), simd_utils (BSD-2-Clause), PCRE2 10.39 (BSD-3-Clause;
+  downloaded during the engine's build), and the small libraries Marian
+  carries in `src/3rd_party` (MIT, BSD or zlib).
 
 ## Sparkle (updates of the macOS app)
 
@@ -52,6 +91,13 @@ version in `apps/macos/Package.resolved`.
   authors of the code it includes, as listed in its licence file.
 - Licence: MIT, with the licences of the code Sparkle includes. A copy is in
   [`LICENSES/Sparkle.txt`](LICENSES/Sparkle.txt).
+
+## Search model
+
+The model for search by meaning is not bundled. When the user turns it on,
+the app downloads multilingual-e5-small from
+<https://huggingface.co/intfloat/multilingual-e5-small> at the commit pinned
+in `crates/rimu-embed/src/model_files.rs`. Its page gives the MIT licence.
 
 ## Translation models
 

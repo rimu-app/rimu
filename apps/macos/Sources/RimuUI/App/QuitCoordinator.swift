@@ -44,14 +44,19 @@ enum QuitRequest: CaseIterable, Equatable {
 /// again, and the Mac's own request, an Apple event taken by the event loop,
 /// is held. Only behind a modal dialog, which may have been opened from a
 /// main-actor task, it is refused too.
+///
+/// An ordinary quit that leaves a draft unsaved ends there: nothing was sent
+/// or stopped, the app shows the draft, and the next quit tries again. The
+/// Mac's own request goes on whatever became of the saves.
 @MainActor
 final class QuitCoordinator {
     /// How far the quit is.
     private enum Stage {
         /// Nobody asked.
         case idle
-        /// Saving; `isHeld` when AppKit waits for the reply.
-        case preparing(isHeld: Bool)
+        /// Saving and sending; `isHeld` when AppKit waits for the reply,
+        /// `sessionEnds` when the Mac asked, so the app quits whatever is unsaved.
+        case preparing(isHeld: Bool, sessionEnds: Bool)
         /// Everything is saved: the next quit goes through.
         case ready
     }
@@ -76,47 +81,86 @@ final class QuitCoordinator {
         self.quitAgain = quitAgain
     }
 
-    /// Answer a request to quit, starting the saves with the first one.
+    /// Answer a request to quit, starting the work with the first one.
     ///
     /// - Parameters:
     ///   - request: Who asks.
     ///   - isModal: Whether a modal dialog is open.
-    ///   - prepare: Saves and sends; `nil` when there is nothing to wait for.
+    ///   - work: The steps of the quit; `nil` when there is nothing to wait for.
     /// - Returns: `.terminateNow` when all is done, `.terminateLater` to
     ///   hold the quit, `.terminateCancel` to refuse it and quit later.
     func answer(
-        _ request: QuitRequest, isModal: Bool, prepare: (@MainActor () async -> Void)?
+        _ request: QuitRequest, isModal: Bool, work: QuitWork?
     ) -> NSApplication.TerminateReply {
-        guard let prepare else {
+        guard let work else {
             return .terminateNow
         }
-        let holds: Bool
+        let sessionEnds: Bool
         switch request {
         case .ordinary:
-            holds = false
+            sessionEnds = false
         case .sessionEnds:
-            holds = !isModal
+            sessionEnds = true
         }
+        let holds: Bool = sessionEnds && !isModal
         switch stage {
         case .ready:
             return .terminateNow
         case .idle:
-            stage = .preparing(isHeld: holds)
-            Task { @MainActor in
-                await prepare()
-                self.finish()
-            }
-        case .preparing(let isHeld):
-            stage = .preparing(isHeld: isHeld || holds)
+            stage = .preparing(isHeld: holds, sessionEnds: sessionEnds)
+            Task { @MainActor in await self.carryOut(work) }
+        case .preparing(let isHeld, let ends):
+            stage = .preparing(isHeld: isHeld || holds, sessionEnds: ends || sessionEnds)
         }
         return holds ? .terminateLater : .terminateCancel
+    }
+
+    /// Save, send, save what was written while mail was sent, and stop; then
+    /// quit. An ordinary quit ends at a save that did not work out.
+    ///
+    /// - Parameter work: The steps.
+    private func carryOut(_ work: QuitWork) async {
+        guard goesOn(after: await work.save(), work) else {
+            return
+        }
+        await work.send()
+        guard goesOn(after: await work.save(), work) else {
+            return
+        }
+        await work.stop()
+        finish()
+    }
+
+    /// Whether the quit goes on after the saves. If not, the app stays: its
+    /// drafts are shown, and the next request starts anew.
+    ///
+    /// - Parameters:
+    ///   - preparation: How the saves ended.
+    ///   - work: The steps.
+    /// - Returns: `true` when everything is saved, or the session ends.
+    private func goesOn(after preparation: QuitPreparation, _ work: QuitWork) -> Bool {
+        let unsaved: [UUID]
+        switch preparation {
+        case .saved:
+            return true
+        case .failed(let editors), .timedOut(let editors):
+            unsaved = editors
+        }
+        switch stage {
+        case .preparing(_, sessionEnds: true):
+            return true
+        case .preparing(_, sessionEnds: false), .idle, .ready:
+            stage = .idle
+            work.stay(unsaved)
+            return false
+        }
     }
 
     /// Everything is saved: let the held quit go on, or quit again.
     private func finish() {
         let isHeld: Bool
         switch stage {
-        case .preparing(let held):
+        case .preparing(let held, _):
             isHeld = held
         case .idle, .ready:
             isHeld = false

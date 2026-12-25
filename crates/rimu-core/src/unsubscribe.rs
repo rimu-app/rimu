@@ -106,7 +106,7 @@ impl Core {
     ///
     /// Input: the message. Reads its `List-Unsubscribe` and
     /// `List-Unsubscribe-Post` fields from the stored file and picks a
-    /// method (see [`choose_method`]). The offer is made only when the
+    /// method (see `choose_method`). The offer is made only when the
     /// message has exactly one `From` field with exactly one address; no
     /// copy in Junk, Sent or Drafts; and a sender that is none of the
     /// user's addresses in any account. A sender the account's provider

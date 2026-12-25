@@ -22,6 +22,7 @@ use rusqlite::{params, Transaction};
 use super::data::*;
 use super::error::BackupError;
 use super::format::{Backup, HighestIds};
+use super::omissions::{LostFile, OmittedFiles};
 use super::summary::Counts;
 use super::{hex, validate};
 use crate::blobs::ContentHash;
@@ -77,9 +78,15 @@ pub struct RestoreReport {
     /// Items the file holds that cannot be used (damaged, or of a kind this
     /// version does not know).
     pub unusable: usize,
-    /// Attached files that are not in the backup; the drafts and templates
-    /// they belong to were added without them.
+    /// Files that are not in the backup; the drafts and templates they
+    /// belong to were added without them, and the messages of the outbox
+    /// they are were not added.
     pub missing_files: usize,
+    /// What was lost with them.
+    pub lost: BTreeSet<LostFile>,
+    /// How many files the backup was made without, and why (as the backup
+    /// says; see [`OmittedFiles`]).
+    pub omitted: OmittedFiles,
     /// Rules added switched off, because the account has another rule of the
     /// same name.
     pub rules_switched_off: usize,
@@ -202,7 +209,7 @@ impl Store {
                     }
                 }
             }
-            let report = RestoreReport { unusable, ..RestoreReport::default() };
+            let report = RestoreReport { unusable, omitted: backup.omitted, ..RestoreReport::default() };
             let mut restore = Restore { store: self, tx, origin, now, files: &files, incomplete, report };
             restore.run(&data)?;
             Ok(restore.report)
@@ -386,6 +393,15 @@ impl Restore<'_> {
             count(inserted > 0, &mut self.report.added.pgp_keys, &mut self.report.already_there.pgp_keys);
         }
         Ok(())
+    }
+}
+
+impl RestoreReport {
+    /// Note a file that is neither in the backup nor, for Rimu's own, on
+    /// this Mac. Input: what was lost with it.
+    fn lose(&mut self, lost: LostFile) {
+        self.missing_files += 1;
+        self.lost.insert(lost);
     }
 }
 

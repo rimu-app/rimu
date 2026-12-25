@@ -40,6 +40,8 @@ public struct AppEnvironment {
     public let openSettings: @MainActor () -> Void
     /// Opens Keychain Access, where the user adds an S/MIME certificate.
     public let openKeychainAccess: @MainActor () -> Void
+    /// Brings the main window to the front; it opens again when it was closed.
+    public let showMainWindow: @MainActor () -> Void
 
     /// Create an environment.
     ///
@@ -61,6 +63,7 @@ public struct AppEnvironment {
     ///   - userFullName: The full name of the Mac's user (none, unless given).
     ///   - openSettings: Shows the Settings window (nothing, unless given).
     ///   - openKeychainAccess: Opens Keychain Access (nothing, unless given).
+    ///   - showMainWindow: Brings the main window to the front, also a closed one (nothing, unless given).
     public init(
         preferences: PreferenceStore,
         columnPreferences: PreferenceStore? = nil,
@@ -78,12 +81,14 @@ public struct AppEnvironment {
         now: @escaping @MainActor () -> Date = { Date() },
         userFullName: @escaping @MainActor () -> String = { "" },
         openSettings: @escaping @MainActor () -> Void = {},
-        openKeychainAccess: @escaping @MainActor () -> Void = {}
+        openKeychainAccess: @escaping @MainActor () -> Void = {},
+        showMainWindow: @escaping @MainActor () -> Void = {}
     ) {
         self.now = now
         self.userFullName = userFullName
         self.openSettings = openSettings
         self.openKeychainAccess = openKeychainAccess
+        self.showMainWindow = showMainWindow
         self.urlOpener = urlOpener
         self.systemSearch = systemSearch
         self.power = power
@@ -132,7 +137,8 @@ public struct AppEnvironment {
             revealFiles: { NSWorkspace.shared.activateFileViewerSelecting($0) },
             userFullName: { NSFullUserName() },
             openSettings: { SettingsOpener.open() },
-            openKeychainAccess: { KeychainAccessApp.open() }
+            openKeychainAccess: { KeychainAccessApp.open() },
+            showMainWindow: { WindowHandover.bringForward(RootView.sceneID) }
         )
     }
 }

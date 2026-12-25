@@ -218,27 +218,7 @@ impl Store {
         now: i64,
         delay: i64,
     ) -> Result<ActionId> {
-        self.write(|tx| {
-            let copy = find_copy(tx, mailbox, doc_id)?;
-            let dest_account: Option<i64> =
-                tx.query_row("SELECT account_id FROM mailbox WHERE id = ?1", [dest.0], |row| row.get(0)).optional()?;
-            if dest_account != Some(copy.account) || dest == mailbox {
-                return Err(StoreError::NotFound("destination mailbox"));
-            }
-            tx.execute(
-                "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, dest_mailbox_id, not_before,
-                                     uidvalidity)
-                 VALUES (?1, 'move', ?2, ?3, ?4, ?5, ?6, ?7, (SELECT uidvalidity FROM mailbox WHERE id = ?2))",
-                params![copy.account, mailbox.0, copy.uid, doc_id as i64, copy.flags, dest.0, now + delay],
-            )?;
-            let action = tx.last_insert_rowid();
-            tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2", params![mailbox.0, copy.uid])?;
-            insert_copy(tx, dest, -action, doc_id, copy.flags)?;
-            // A moved conversation is no longer snoozed (undoing the move
-            // does not snooze it again).
-            crate::snooze::end_snooze_of_message(tx, doc_id as i64)?;
-            Ok(ActionId(action))
-        })
+        self.write(|tx| queue_move(tx, mailbox, doc_id, dest, now + delay))
     }
 
     /// Give a message another label now and queue the change for the server.
@@ -257,15 +237,7 @@ impl Store {
         now: i64,
         delay: i64,
     ) -> Result<Option<ActionId>> {
-        self.write(|tx| {
-            let copy = find_copy(tx, mailbox, doc_id)?;
-            let label_account: Option<i64> =
-                tx.query_row("SELECT account_id FROM mailbox WHERE id = ?1", [label.0], |row| row.get(0)).optional()?;
-            if label_account != Some(copy.account) || label == mailbox {
-                return Err(StoreError::NotFound("label mailbox"));
-            }
-            queue_add_label(tx, &copy, mailbox, doc_id, label, now + delay)
-        })
+        self.write(|tx| queue_add_label(tx, mailbox, doc_id, label, now + delay))
     }
 
     /// Take a label off a message now and queue the change for the server.
@@ -276,17 +248,7 @@ impl Store {
     /// action id, [`StoreError::NotFound`] when the message has no copy
     /// there, or [`StoreError::MovePending`] for a placeholder copy.
     pub fn enqueue_remove_label(&self, label: MailboxId, doc_id: DocId, now: i64, delay: i64) -> Result<ActionId> {
-        self.write(|tx| {
-            let copy = find_copy(tx, label, doc_id)?;
-            tx.execute(
-                "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, not_before, uidvalidity)
-                 VALUES (?1, 'remove_label', ?2, ?3, ?4, ?5, ?6, (SELECT uidvalidity FROM mailbox WHERE id = ?2))",
-                params![copy.account, label.0, copy.uid, doc_id as i64, copy.flags, now + delay],
-            )?;
-            let action = tx.last_insert_rowid();
-            tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2", params![label.0, copy.uid])?;
-            Ok(ActionId(action))
-        })
+        self.write(|tx| queue_remove_label(tx, label, doc_id, now + delay))
     }
 
     /// Undo an action that is still queued.
@@ -675,7 +637,7 @@ pub(crate) fn forget_old_done(tx: &Transaction<'_>) -> Result<()> {
 /// Inputs: the transaction, the mailbox and the message. Returns the copy,
 /// [`StoreError::NotFound`] if there is none, or [`StoreError::MovePending`]
 /// if it is a placeholder.
-fn find_copy(tx: &Transaction<'_>, mailbox: MailboxId, doc_id: DocId) -> Result<CopyRow> {
+pub(crate) fn find_copy(tx: &Transaction<'_>, mailbox: MailboxId, doc_id: DocId) -> Result<CopyRow> {
     let copy = tx
         .query_row(
             "SELECT b.account_id, mm.uid, mm.flags FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
@@ -725,20 +687,58 @@ pub(crate) fn queue_set_flags(
     Ok(Some(ActionId(tx.last_insert_rowid())))
 }
 
-/// Put a placeholder in a label's mailbox and queue the label, in a transaction.
+/// Move a message's copy to another mailbox and queue the move, in a transaction.
 ///
-/// Inputs: the transaction, the copy it goes through, its mailbox and
-/// message, the label's mailbox and the time before which the change is not
-/// sent, Unix seconds. Returns the action id, or `None`, with nothing
-/// changed, when the message has a copy in the label's mailbox already.
-fn queue_add_label(
+/// Inputs: the transaction, the source mailbox, the message, the destination
+/// mailbox and the time before which the move is not sent, Unix seconds.
+/// Returns the action id, or the errors of [`Store::enqueue_move`].
+pub(crate) fn queue_move(
     tx: &Transaction<'_>,
-    copy: &CopyRow,
+    mailbox: MailboxId,
+    doc_id: DocId,
+    dest: MailboxId,
+    not_before: i64,
+) -> Result<ActionId> {
+    let copy = find_copy(tx, mailbox, doc_id)?;
+    let dest_account: Option<i64> =
+        tx.query_row("SELECT account_id FROM mailbox WHERE id = ?1", [dest.0], |row| row.get(0)).optional()?;
+    if dest_account != Some(copy.account) || dest == mailbox {
+        return Err(StoreError::NotFound("destination mailbox"));
+    }
+    tx.execute(
+        "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, dest_mailbox_id, not_before,
+                             uidvalidity)
+         VALUES (?1, 'move', ?2, ?3, ?4, ?5, ?6, ?7, (SELECT uidvalidity FROM mailbox WHERE id = ?2))",
+        params![copy.account, mailbox.0, copy.uid, doc_id as i64, copy.flags, dest.0, not_before],
+    )?;
+    let action = tx.last_insert_rowid();
+    tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2", params![mailbox.0, copy.uid])?;
+    insert_copy(tx, dest, -action, doc_id, copy.flags)?;
+    // A moved conversation is no longer snoozed (undoing the move
+    // does not snooze it again).
+    crate::snooze::end_snooze_of_message(tx, doc_id as i64)?;
+    Ok(ActionId(action))
+}
+
+/// Give a message another label and queue the change, in a transaction.
+///
+/// Inputs: the transaction, the mailbox of the copy acted on, the message,
+/// the label's mailbox and the time before which the change is not sent,
+/// Unix seconds. Returns the action id, `None` when the message has the
+/// label already, or the errors of [`Store::enqueue_add_label`].
+pub(crate) fn queue_add_label(
+    tx: &Transaction<'_>,
     mailbox: MailboxId,
     doc_id: DocId,
     label: MailboxId,
     not_before: i64,
 ) -> Result<Option<ActionId>> {
+    let copy = find_copy(tx, mailbox, doc_id)?;
+    let label_account: Option<i64> =
+        tx.query_row("SELECT account_id FROM mailbox WHERE id = ?1", [label.0], |row| row.get(0)).optional()?;
+    if label_account != Some(copy.account) || label == mailbox {
+        return Err(StoreError::NotFound("label mailbox"));
+    }
     let labelled: bool = tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM mailbox_message WHERE mailbox_id = ?1 AND message_id = ?2)",
         params![label.0, doc_id as i64],
@@ -775,8 +775,7 @@ fn queue_opposite(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Res
         }
         ActionKind::RemoveLabel => {
             let Some(other) = copy_elsewhere_in(tx, action.doc_id, action.mailbox)? else { return Ok(false) };
-            let Some(copy) = copy_at(tx, other.mailbox, other.uid)? else { return Ok(false) };
-            Ok(queue_add_label(tx, &copy, other.mailbox, action.doc_id, action.mailbox, 0)?.is_some())
+            Ok(queue_add_label(tx, other.mailbox, action.doc_id, action.mailbox, 0)?.is_some())
         }
         ActionKind::Move { dest } => {
             if !delete_copy(tx, dest, -action.id.0)? {
@@ -937,6 +936,28 @@ fn copy_at(tx: &Transaction<'_>, mailbox: MailboxId, uid: impl Into<i64>) -> Res
 fn delete_copy(tx: &Transaction<'_>, mailbox: MailboxId, uid: i64) -> Result<bool> {
     let sql = "DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2";
     Ok(tx.execute(sql, params![mailbox.0, uid])? > 0)
+}
+
+/// Take a label off a message and queue the change, in a transaction.
+///
+/// Inputs: the transaction, the label's mailbox, the message and the time
+/// before which the change is not sent, Unix seconds. Returns the action id,
+/// or the errors of [`Store::enqueue_remove_label`].
+pub(crate) fn queue_remove_label(
+    tx: &Transaction<'_>,
+    label: MailboxId,
+    doc_id: DocId,
+    not_before: i64,
+) -> Result<ActionId> {
+    let copy = find_copy(tx, label, doc_id)?;
+    tx.execute(
+        "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, not_before, uidvalidity)
+         VALUES (?1, 'remove_label', ?2, ?3, ?4, ?5, ?6, (SELECT uidvalidity FROM mailbox WHERE id = ?2))",
+        params![copy.account, label.0, copy.uid, doc_id as i64, copy.flags, not_before],
+    )?;
+    let action = tx.last_insert_rowid();
+    tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2", params![label.0, copy.uid])?;
+    Ok(ActionId(action))
 }
 
 /// Change the flags of every copy of a Gmail message.

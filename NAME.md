@@ -26,5 +26,3 @@ Māori. Its crown hangs in long, soft, drooping sprays.
   "Scheide", and sounds like the Japanese 死出 ("death"). Data, sign-ins and
   settings of an install under either former name are taken over on the
   first launch; see `apps/macos/README.md`, "Coming from Kitte or Shide".
-- To do: check trademark, domains, and package names (Homebrew, crates/npm,
-  Flathub, app stores). None of these checks has been done for Rimu yet.

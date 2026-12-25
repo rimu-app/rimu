@@ -5,6 +5,8 @@
 
 use std::time::Duration;
 
+use rimu_store::OutboxId;
+
 use crate::{unix_now, Result, Rimu};
 
 /// When an event starts or ends.
@@ -197,11 +199,11 @@ impl From<StoredInviteAnswer> for rimu_core::StoredInviteAnswer {
 /// What answering did, for the undo bar.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct InviteReply {
-    /// The queued answer, for [`Rimu::cancel_send`].
+    /// The queued answer, for [`Rimu::undo_invite_answer`].
     pub outbox_id: i64,
     /// The organizer's name, else address, for the bar.
     pub organizer_name: String,
-    /// The answer remembered before, for [`Rimu::restore_invite_answer`].
+    /// The answer remembered before, for [`Rimu::undo_invite_answer`].
     pub previous: Option<StoredInviteAnswer>,
 }
 
@@ -221,13 +223,13 @@ impl Rimu {
     }
 
     /// Answer an invitation: queue the answer to the organizer through the
-    /// outbox and remember it.
+    /// outbox and remember it, both or, on an error, neither.
     ///
     /// Inputs: the message id, the answer and the undo-send delay in
     /// seconds. Fails with `Invalid` unless the card is unanswered,
-    /// answered or updated. Returns the outbox id (undo:
-    /// [`Rimu::cancel_send`] then [`Rimu::restore_invite_answer`] with
-    /// `previous`), the organizer's name and the answer remembered before.
+    /// answered or updated. Returns the outbox id, the organizer's name and
+    /// the answer remembered before (undo: [`Rimu::undo_invite_answer`]
+    /// with the id and `previous`).
     pub fn answer_invite(&self, message_id: u64, answer: InviteAnswer, undo_seconds: u32) -> Result<InviteReply> {
         let reply = self.core.answer_invite(
             message_id,
@@ -242,8 +244,27 @@ impl Rimu {
         })
     }
 
-    /// Put back the answer remembered before [`Rimu::answer_invite`] (for
-    /// undo, after the queued answer was cancelled).
+    /// Take back an answer given with [`Rimu::answer_invite`]: cancel the
+    /// queued reply and put back the answer remembered before, both or, on
+    /// an error, neither.
+    ///
+    /// Inputs: the message id and the reply's `outbox_id` and `previous`.
+    /// Returns true when it was undone, false, with nothing changed, when
+    /// the reply is on its way or sent. Fails with `Invalid` when the
+    /// message holds no invitation.
+    pub fn undo_invite_answer(
+        &self,
+        message_id: u64,
+        outbox_id: i64,
+        previous: Option<StoredInviteAnswer>,
+    ) -> Result<bool> {
+        let previous = previous.map(rimu_core::StoredInviteAnswer::from);
+        Ok(self.core.undo_invite_answer(message_id, OutboxId(outbox_id), previous)?)
+    }
+
+    /// Put back the answer remembered before [`Rimu::answer_invite`], after
+    /// the queued answer was cancelled with [`Rimu::cancel_send`].
+    /// [`Rimu::undo_invite_answer`] does both at once.
     ///
     /// Inputs: the message id and the reply's `previous`: given, it is
     /// written back; `None` forgets the answer. Fails with `Invalid` when
@@ -330,8 +351,8 @@ mod tests {
             rimu.invite_card(doc).unwrap().unwrap().state,
             InviteState::Answered { answer: InviteAnswer::Maybe }
         );
-        assert!(rimu.cancel_send(reply.outbox_id).unwrap());
-        rimu.restore_invite_answer(doc, reply.previous).unwrap();
+        assert!(rimu.undo_invite_answer(doc, reply.outbox_id, reply.previous).unwrap());
+        assert!(!rimu.undo_invite_answer(doc, reply.outbox_id, reply.previous).unwrap(), "undone already");
         assert_eq!(rimu.invite_card(doc).unwrap().unwrap().state, InviteState::Unanswered);
 
         let first = rimu.answer_invite(doc, InviteAnswer::Accepted, 0).unwrap();

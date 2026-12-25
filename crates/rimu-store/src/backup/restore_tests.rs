@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::super::fixture::{comparable, full_store, raw, receive, thread_of, NOW};
 use super::super::format::{self, Header};
+use super::super::omissions::LostParts;
 use super::*;
 use crate::{MailboxRole, OutboxState, Store, StoreProblem, MAY_HAVE_BEEN_DELIVERED};
 
@@ -61,6 +62,8 @@ fn everything_comes_back_in_an_empty_store() {
     };
     assert_eq!(report.added, all_ones, "the fixture has one of everything");
     assert_eq!((report.unusable, report.missing_files, report.snoozes_waiting), (0, 0, 1));
+    assert_eq!((summary.omitted, summary.without), (OmittedFiles::default(), LostParts::default()), "it is whole");
+    assert!(report.lost.is_empty() && report.omitted == OmittedFiles::default());
     assert_eq!(comparable(&store), comparable(&source));
     let ids = |store: &Store| store.accounts().unwrap().iter().map(|account| account.id).collect::<Vec<_>>();
     assert_eq!(ids(&store), ids(&source), "the app's settings name accounts by id");
@@ -310,6 +313,63 @@ fn a_hostile_file_does_no_harm() {
     }
     let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name()).collect();
     assert_eq!(names.len(), 2, "nothing was written beside the store: {names:?}");
+}
+
+/// The files of a draft and of an outgoing message are gone from the disk:
+/// the backup, what an import and a recovery put back, and an import where
+/// the message still is all say what is missing.
+#[test]
+fn what_is_lost_with_a_missing_file_is_told() {
+    let old = tempfile::tempdir().unwrap();
+    let source = full_store(old.path());
+    let (plan, outgoing) = (ContentHash::of(b"the plan"), ContentHash::of(&raw("outgoing")));
+    for hash in [&plan, &outgoing] {
+        source.blobs.remove(hash).unwrap();
+    }
+    let backup = Backup::read(&export(&source, old.path())).unwrap();
+    let summary = backup.summary().unwrap();
+    let omitted = OmittedFiles { unreadable: 2, ..OmittedFiles::default() };
+    let lost = LostParts { draft_attachments: 1, outgoing_messages: 1, template_files: 0 };
+    assert_eq!((summary.missing_files, summary.omitted, summary.without), (2, omitted, lost));
+
+    for origin in [Origin::Own, Origin::ChosenFile] {
+        let new = tempfile::tempdir().unwrap();
+        let store = Store::open(new.path()).unwrap();
+        let report = store.restore_backup(&backup, origin, NOW).unwrap();
+        assert_eq!((report.missing_files, report.omitted, LostParts::of(&report.lost)), (2, omitted, lost));
+        assert_eq!((report.added.drafts, report.added.outbox, report.added.templates), (1, 0, 1));
+        let draft = store.draft(store.drafts().unwrap()[0].id).unwrap();
+        assert_eq!((draft.markdown.as_str(), draft.attachments.len()), ("An unsent answer", 0));
+        assert!(store.outbox(store.accounts().unwrap()[0].id).unwrap().is_empty());
+        assert_eq!(store.still_lost(report.lost.clone()).unwrap(), report.lost);
+    }
+
+    // Where the draft and the message are, nothing is lost.
+    let report = source.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+    assert_eq!((report.already_there.drafts, report.already_there.outbox), (1, 1));
+    assert!(report.lost.is_empty() && report.missing_files == 0, "{report:?}");
+}
+
+/// Of what one restore lost, a later one that has the files makes good the
+/// drafts and the outbox.
+#[test]
+fn what_a_later_restore_brought_is_not_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = full_store(dir.path());
+    let file = |bytes: &[u8]| ContentHash::of(bytes).to_hex();
+    let attachment = |file: String| LostFile::DraftAttachment {
+        draft: "Re: two".into(),
+        filename: "plan.txt".into(),
+        file,
+    };
+    let there = [attachment(file(b"the plan")), LostFile::OutgoingMessage { file: file(&raw("outgoing")) }];
+    let gone = [
+        attachment(file(b"another plan")),
+        LostFile::OutgoingMessage { file: file(b"another message") },
+        LostFile::TemplateFile { template: "Offer".into(), filename: "price.pdf".into() },
+    ];
+    let lost = there.into_iter().chain(gone.clone()).collect();
+    assert_eq!(store.still_lost(lost).unwrap(), BTreeSet::from(gone));
 }
 
 /// A disk that fills up in the middle leaves the store as it was.

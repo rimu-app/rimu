@@ -17,8 +17,10 @@ What it does, in order:
 5. If the entries are unchanged, says so and writes nothing. Otherwise gives
    the list the next revision (``YYYYMMDDNN``, always larger than the current
    one) and today's date, writes ``crates/rimu-render/trackers/trackers.txt``
-   and replaces the pinned commit in ``THIRD_PARTY_NOTICES.md`` and this
-   folder's ``README.md``.
+   and updates what names it: the commit in ``THIRD_PARTY_NOTICES.md``, and
+   the commit, checksum, revision, date and counts of the recipe in this
+   folder's ``README.md``. When one of those places cannot be found it
+   writes nothing.
 
 Afterwards run ``cargo test -p rimu-render`` (the bundled list must parse)
 and review ``git diff`` before committing. ``--check`` reports what would
@@ -38,12 +40,14 @@ import tempfile
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import seed_from_trocker  # noqa: E402  (sibling module, found through the line above)
+import pinned_guide  # noqa: E402  (sibling modules, found through the line above)
+import seed_from_trocker  # noqa: E402
 
 REPOSITORY = "trockerapp/trocker"
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 LIST_PATH = ROOT / "crates" / "rimu-render" / "trackers" / "trackers.txt"
-PINNED_IN = [ROOT / "THIRD_PARTY_NOTICES.md", ROOT / "scripts" / "trackers" / "README.md"]
+NOTICES_PATH = ROOT / "THIRD_PARTY_NOTICES.md"
+GUIDE_PATH = ROOT / "scripts" / "trackers" / "README.md"
 MAX_BYTES = 2 * 1024 * 1024
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 
@@ -96,15 +100,10 @@ def entries(list_text: str) -> list[str]:
     return [line for line in list_text.splitlines() if line.startswith(("vendor ", "match "))]
 
 
-def current_values(list_text: str) -> tuple[int, str]:
-    """Read the revision and the pinned Trocker commit of the current list.
-
-    Input: the current list's text. Returns (revision, commit); 0 and an
-    empty string when a value is missing.
-    """
+def current_revision(list_text: str) -> int:
+    """Read the revision of the current list. Input: its text. Returns 0 when it has none."""
     revision = re.search(r"^revision (\d+)$", list_text, re.MULTILINE)
-    commit = re.search(r"commit ([0-9a-f]{40})", list_text)
-    return (int(revision.group(1)) if revision else 0, commit.group(1) if commit else "")
+    return int(revision.group(1)) if revision else 0
 
 
 def next_revision(current: int, today: datetime.date) -> int:
@@ -130,7 +129,6 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     old_text = LIST_PATH.read_text(encoding="utf-8")
-    old_revision, old_commit = current_values(old_text)
     try:
         commit = args.commit or latest_commit()
         if not COMMIT_RE.match(commit):
@@ -154,10 +152,16 @@ def main(argv: list[str]) -> int:
         return 2
 
     today = datetime.date.today()
-    new_text = seed_from_trocker.render(converted, commit, next_revision(old_revision, today), today.isoformat())
-    vendors = len(converted)
-    patterns = sum(len(lines) for _, lines in converted)
-    print(f"Trocker commit {commit} (tracker-data.js sha256 {digest}): {vendors} vendors, {patterns} patterns")
+    pin = pinned_guide.Pin(
+        commit=commit,
+        sha256=digest,
+        revision=next_revision(current_revision(old_text), today),
+        updated=today.isoformat(),
+        vendors=len(converted),
+        patterns=sum(len(lines) for _, lines in converted),
+    )
+    new_text = seed_from_trocker.render(converted, pin.commit, pin.revision, pin.updated)
+    print(f"Trocker commit {commit} (tracker-data.js sha256 {digest}): {pin.vendors} vendors, {pin.patterns} patterns")
     if entries(new_text) == entries(old_text):
         print("The bundled list already has these entries. Nothing written.")
         return 0
@@ -170,11 +174,15 @@ def main(argv: list[str]) -> int:
         print(f"  - {line}")
     if args.check:
         return 1
+    try:
+        guide = pinned_guide.update_guide(GUIDE_PATH.read_text(encoding="utf-8"), pin)
+        notices = pinned_guide.update_notices(NOTICES_PATH.read_text(encoding="utf-8"), pin)
+    except ValueError as problem:
+        print(f"error: {problem}. Nothing written.", file=sys.stderr)
+        return 2
     LIST_PATH.write_text(new_text, encoding="utf-8")
-    for path in PINNED_IN:
-        text = path.read_text(encoding="utf-8")
-        if old_commit and old_commit in text:
-            path.write_text(text.replace(old_commit, commit), encoding="utf-8")
+    GUIDE_PATH.write_text(guide, encoding="utf-8")
+    NOTICES_PATH.write_text(notices, encoding="utf-8")
     print(f"Wrote {LIST_PATH.relative_to(ROOT)}. Now run: cargo test -p rimu-render, then review git diff.")
     return 0
 

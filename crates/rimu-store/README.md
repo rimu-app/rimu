@@ -5,11 +5,16 @@ files for everything else.
 
 ```
 <dir>/rimu.db                         accounts, mailboxes, messages, copies, threads
-<dir>/messages/ab/cd/<blake3 hex>.eml  one file per unique message
+<dir>/messages/ab/cd/<blake3 hex>.eml.zst  one file per unique message, zstd
 <dir>/recovery/                        only while a damaged database is replaced
 <dir>/damage-seen                      damage was met; the next open checks everything
 ```
 
+- A message file is the raw message compressed with zstd (`zstd -d` gives the
+  message back); its name is the BLAKE3 hash of the uncompressed bytes, and `ab`
+  and `cd` are the first two bytes of that hash. A store written before
+  compression has plain `<blake3 hex>.eml` files, which are still read and are
+  converted in the background (`blobs.rs`).
 - A message is one row and one file, however many mailboxes or labels hold it.
   Each server-side copy is a `mailbox_message` row (mailbox, UID, flags).
 - A reply or forward sent from here marks the original (`sent_marks.rs`):

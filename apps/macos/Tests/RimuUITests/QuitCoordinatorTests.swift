@@ -9,8 +9,14 @@ import XCTest
 final class QuitCoordinatorTests: XCTestCase {
     /// What the coordinator did at the end of a quit.
     private var ended: [String] = []
-    /// Whether the saves ran.
+    /// How often the drafts were saved.
     private var prepared: Int = 0
+    /// The steps after a save, in order.
+    private var steps: [String] = []
+    /// The editors the app stayed for.
+    private var stayedFor: [UUID] = []
+    /// How the saves end, one after another; saved once the list is empty.
+    private var outcomes: [QuitPreparation] = []
 
     /// A coordinator that notes how it ends a quit.
     ///
@@ -18,15 +24,30 @@ final class QuitCoordinatorTests: XCTestCase {
     private func makeCoordinator() -> QuitCoordinator {
         ended = []
         prepared = 0
+        steps = []
+        stayedFor = []
+        outcomes = []
         return QuitCoordinator(
             allowTermination: { [weak self] in self?.ended.append("reply") }, quitAgain: { [weak self] in self?.ended.append("quit") })
     }
 
-    /// Saves that take a few turns, in the background too.
-    private func prepare() async {
-        try? await Task.sleep(for: .milliseconds(20))
-        await Task.detached { usleep(10_000) }.value
-        prepared += 1
+    /// Work that takes a few turns, in the background too, and notes its steps.
+    ///
+    /// - Returns: The steps.
+    private func work() -> QuitWork {
+        QuitWork(
+            save: { [self] in
+                try? await Task.sleep(for: .milliseconds(20))
+                await Task.detached { usleep(10_000) }.value
+                prepared += 1
+                return outcomes.isEmpty ? .saved : outcomes.removeFirst()
+            },
+            send: { [self] in steps.append("send") },
+            stop: { [self] in steps.append("stop") },
+            stay: { [self] in
+                steps.append("stay")
+                stayedFor = $0
+            })
     }
 
     /// Run the main run loop in one mode until the quit has ended, for at most five seconds.
@@ -36,7 +57,7 @@ final class QuitCoordinatorTests: XCTestCase {
         // AppKit makes the modal panel mode a common one, which serves the main queue, with the application.
         _ = NSApplication.shared
         let end: Date = Date().addingTimeInterval(5)
-        while ended.isEmpty, Date() < end {
+        while ended.isEmpty, stayedFor.isEmpty, Date() < end {
             _ = RunLoop.main.run(mode: mode, before: Date().addingTimeInterval(0.05))
         }
     }
@@ -73,38 +94,41 @@ final class QuitCoordinatorTests: XCTestCase {
     /// An ordinary quit is put off and asked for again once everything is saved; only then it goes through.
     func testAnOrdinaryQuitIsAskedAgain() {
         let quit: QuitCoordinator = makeCoordinator()
-        XCTAssertEqual(quit.answer(.ordinary, isModal: false, prepare: prepare), .terminateCancel)
-        XCTAssertEqual(quit.answer(.ordinary, isModal: false, prepare: prepare), .terminateCancel, "pressed twice")
+        XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work()), .terminateCancel)
+        XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work()), .terminateCancel, "pressed twice")
         run(in: .default)
         XCTAssertEqual(ended, ["quit"])
-        XCTAssertEqual(prepared, 1)
-        XCTAssertEqual(quit.answer(.ordinary, isModal: false, prepare: prepare), .terminateNow)
+        XCTAssertEqual(prepared, 2, "before and after the mail is sent")
+        XCTAssertEqual(steps, ["send", "stop"])
+        XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work()), .terminateNow)
     }
 
     /// The end of the session is never refused: it waits for the saves, which
     /// run in the mode AppKit waits in, and is let through.
     func testTheEndOfTheSessionWaits() {
         let quit: QuitCoordinator = makeCoordinator()
-        XCTAssertEqual(quit.answer(.sessionEnds, isModal: false, prepare: prepare), .terminateLater)
+        XCTAssertEqual(quit.answer(.sessionEnds, isModal: false, work: work()), .terminateLater)
         run(in: .modalPanel)
         XCTAssertEqual(ended, ["reply"])
-        XCTAssertEqual(prepared, 1)
+        XCTAssertEqual(prepared, 2, "before and after the mail is sent")
+        XCTAssertEqual(steps, ["send", "stop"])
     }
 
     /// Logging out while an ordinary quit still saves waits for the same saves.
     func testTheSessionEndsDuringAQuit() {
         let quit: QuitCoordinator = makeCoordinator()
-        XCTAssertEqual(quit.answer(.ordinary, isModal: false, prepare: prepare), .terminateCancel)
-        XCTAssertEqual(quit.answer(.sessionEnds, isModal: false, prepare: prepare), .terminateLater)
+        XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work()), .terminateCancel)
+        XCTAssertEqual(quit.answer(.sessionEnds, isModal: false, work: work()), .terminateLater)
         run(in: .modalPanel)
         XCTAssertEqual(ended, ["reply"])
-        XCTAssertEqual(prepared, 1)
+        XCTAssertEqual(prepared, 2, "before and after the mail is sent")
+        XCTAssertEqual(steps, ["send", "stop"])
     }
 
     /// Behind a modal dialog main-actor work may stand still, so AppKit must not wait for it.
     func testAModalDialogIsNotWaitedBehind() {
         let quit: QuitCoordinator = makeCoordinator()
-        XCTAssertEqual(quit.answer(.sessionEnds, isModal: true, prepare: prepare), .terminateCancel)
+        XCTAssertEqual(quit.answer(.sessionEnds, isModal: true, work: work()), .terminateCancel)
         run(in: .default)
         XCTAssertEqual(ended, ["quit"])
     }
@@ -112,7 +136,63 @@ final class QuitCoordinatorTests: XCTestCase {
     /// With nothing to save (the core is not open) every quit goes through at once.
     func testNothingToPrepare() {
         for request in QuitRequest.allCases {
-            XCTAssertEqual(makeCoordinator().answer(request, isModal: false, prepare: nil), .terminateNow)
+            XCTAssertEqual(makeCoordinator().answer(request, isModal: false, work: nil), .terminateNow)
         }
+    }
+
+    /// A draft that is not saved ends an ordinary quit: nothing is sent or
+    /// stopped, the draft is shown, and the next quit tries again and goes through.
+    func testAnUnsavedDraftKeepsTheAppOpen() {
+        let draft: UUID = UUID()
+        for unsaved in [QuitPreparation.failed([draft]), .timedOut([draft])] {
+            let quit: QuitCoordinator = makeCoordinator()
+            outcomes = [unsaved]
+            XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work()), .terminateCancel)
+            run(in: .default)
+            XCTAssertEqual(ended, [], "the app is not asked to quit")
+            XCTAssertEqual(steps, ["stay"], "and nothing was sent or stopped")
+            XCTAssertEqual(stayedFor, [draft])
+
+            stayedFor = []
+            XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work()), .terminateCancel, "it tries again")
+            run(in: .default)
+            XCTAssertEqual(ended, ["quit"])
+            XCTAssertEqual(steps, ["stay", "send", "stop"])
+            XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work()), .terminateNow)
+        }
+    }
+
+    /// What was typed while the mail was sent is saved too, or the app stays.
+    func testAnEditWhileMailIsSentKeepsTheAppOpen() {
+        let quit: QuitCoordinator = makeCoordinator()
+        outcomes = [.saved, .failed([UUID()])]
+        XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work()), .terminateCancel)
+        run(in: .default)
+        XCTAssertEqual(ended, [])
+        XCTAssertEqual(steps, ["send", "stay"], "live updates go on")
+    }
+
+    /// The end of the session goes on whatever is unsaved, also when it comes during an ordinary quit or behind a dialog.
+    func testTheSessionEndsWithAnUnsavedDraft() {
+        let unsaved: QuitPreparation = .failed([UUID()])
+        let held: QuitCoordinator = makeCoordinator()
+        outcomes = [unsaved, unsaved]
+        XCTAssertEqual(held.answer(.sessionEnds, isModal: false, work: work()), .terminateLater)
+        run(in: .modalPanel)
+        XCTAssertEqual(ended, ["reply"])
+        XCTAssertEqual(steps, ["send", "stop"])
+
+        let during: QuitCoordinator = makeCoordinator()
+        outcomes = [unsaved, unsaved]
+        XCTAssertEqual(during.answer(.ordinary, isModal: false, work: work()), .terminateCancel)
+        XCTAssertEqual(during.answer(.sessionEnds, isModal: false, work: work()), .terminateLater)
+        run(in: .modalPanel)
+        XCTAssertEqual(ended, ["reply"])
+
+        let modal: QuitCoordinator = makeCoordinator()
+        outcomes = [unsaved, unsaved]
+        XCTAssertEqual(modal.answer(.sessionEnds, isModal: true, work: work()), .terminateCancel)
+        run(in: .default)
+        XCTAssertEqual(ended, ["quit"])
     }
 }

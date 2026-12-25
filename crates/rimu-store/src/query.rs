@@ -85,7 +85,7 @@ impl Store {
     ///
     /// Inputs: the mailbox, the number of rows to skip and the number to
     /// return. Returns the summaries with the flags of the copy in that
-    /// mailbox, and the marks of the message as a whole ([`with_marks`]).
+    /// mailbox, and the marks of the message as a whole (`with_marks`).
     pub fn list_mailbox(&self, mailbox: MailboxId, offset: usize, limit: usize) -> Result<Vec<MessageSummary>> {
         self.read(|conn| {
             let sql = format!(
@@ -112,7 +112,7 @@ impl Store {
     /// out: those whose every copy is in Trash or Junk, and drafts (other
     /// mail programs save each version of a draft as a message of its own
     /// and move the old ones to Trash, which would otherwise show as a row
-    /// of identical replies; see [`hidden_from_threads`]). A conversation
+    /// of identical replies; see `hidden_from_threads`). A conversation
     /// opened from Trash, Junk or Drafts also includes the messages with a
     /// copy in that mailbox, so it shows what was clicked and its neighbours
     /// there. One opened from any other mailbox does not, also when its
@@ -387,7 +387,7 @@ impl Store {
     /// The set of messages that were answered, or forwarded.
     ///
     /// Input: the mark. A message has it when one of its copies says so or
-    /// when it was sent from here ([`crate::sent_marks`]), as in the lists.
+    /// when it was sent from here (`crate::sent_marks`), as in the lists.
     /// Used as a search allow-list for `is:answered` and `is:forwarded`.
     pub fn marked_docs(&self, mark: SentMark) -> Result<DocSet> {
         self.doc_set(MARKED_DOCS, mark.flag().0 as i64)

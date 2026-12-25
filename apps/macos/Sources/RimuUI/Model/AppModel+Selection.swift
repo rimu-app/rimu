@@ -64,19 +64,48 @@ extension AppModel {
         await selectionChanged()
     }
 
-    /// ⌘A: select every conversation of the list, loading the rest of it first.
+    /// ⌘A: select every row of the list, loading the rest of it first. Nothing
+    /// new is selected when that fails or another list is chosen meanwhile.
     public func selectAllConversations() async {
         guard selectionAllowed else {
             return
         }
-        await list.loadAll()
-        list.multi.selectAll(rowIDs)
-        await selectionChanged()
+        if await list.selectAll() {
+            await selectionChanged()
+        }
     }
 
-    /// Esc, a plain click, `j` / `k`: clear the selection (the cursor stays).
+    /// A plain click, `j` / `k`: clear the selection; the cursor stays, and
+    /// the row chosen next opens.
     public func clearSelection() {
         list.multi.clear()
+    }
+
+    /// Esc: clear the selection, with the cursor on the conversation the
+    /// reading pane shows again. ⇧j / ⇧k moved it away without opening
+    /// anything, and the next command has to act on what is seen. When that
+    /// row left the list the cursor's row opens.
+    func leaveSelection() async {
+        clearSelection()
+        let shown: MessageRow? = reader.state.row
+        guard list.selectedID != shown?.id else {
+            return
+        }
+        if let shown, let row = listRow(showing: shown) {
+            list.select(row.id)
+        } else {
+            await show(list.selectedID, markRead: true)
+        }
+    }
+
+    /// The list row of what the reading pane shows.
+    ///
+    /// - Parameter shown: The reader's row.
+    /// - Returns: The same row, or its conversation's when that stands for
+    ///   another message by now; `nil` when neither is listed.
+    private func listRow(showing shown: MessageRow) -> MessageRow? {
+        list.rows.first { $0.id == shown.id }
+            ?? (list.showsConversations ? list.rows.first { $0.threadId == shown.threadId } : nil)
     }
 
     /// After the selection changed: with two or more the reading pane shows
@@ -130,9 +159,10 @@ extension AppModel {
 
     // MARK: Bulk actions
 
-    /// Run an action over several conversations, each through its own
-    /// mailbox, collecting every action id into one undo; what succeeded
-    /// stays done and undoable when another fails (the failure shows the
+    /// Run an action over several rows, each through its own mailbox and as
+    /// what it stands for where the command was given (`CommandPlace.scope`:
+    /// a conversation, or the one message of a search result), collecting
+    /// every action id into one undo; what succeeded stays done and undoable when another fails (the failure shows the
     /// usual "<Command> failed: …" notice; a row without a mailbox, or whose
     /// folder is no longer listed, fails with `noMailboxForActions`). Archive, Delete and Move clear
     /// the selection and put the cursor on the row above the removed ones
@@ -140,7 +170,7 @@ extension AppModel {
     ///
     /// - Parameters:
     ///   - action: The action.
-    ///   - rows: The conversations.
+    ///   - rows: The rows.
     ///   - destination: The mailbox to move to (Move only).
     ///   - given: Where the command was given; `nil` for here and now.
     func runBulk(
@@ -149,6 +179,7 @@ extension AppModel {
         let service: MailService = self.service
         let started: ContinuousClock.Instant = ContinuousClock.now
         let place: CommandPlace = given ?? commandPlace(for: rows)
+        let scope: RowScope = action.scope(for: place.scope)
         var ids: [Int64] = []
         var done: [MessageRow] = []
         var failure: String?
@@ -157,40 +188,9 @@ extension AppModel {
                 failure = failure ?? Self.noMailboxForActions
                 continue
             }
-            let threadID: Int64 = row.threadId
-            let messageID: UInt64 = row.id
             do {
-                let got: [Int64] = try await Background.run { () throws -> [Int64] in
-                    switch action {
-                    case .archive:
-                        return try service.archiveThread(mailboxId: mailbox, threadId: threadID)
-                    case .trash:
-                        return try service.trashThread(mailboxId: mailbox, threadId: threadID)
-                    case .spam:
-                        return try service.spamThread(mailboxId: mailbox, threadId: threadID)
-                    case .notSpam:
-                        return try service.notSpamThread(mailboxId: mailbox, threadId: threadID)
-                    case .move:
-                        guard let destination else {
-                            return []
-                        }
-                        return try service.moveThreadTo(mailboxId: mailbox, threadId: threadID, destinationId: destination)
-                    case .addLabel:
-                        guard let destination else {
-                            return []
-                        }
-                        return try service.addThreadLabel(mailboxId: mailbox, threadId: threadID, labelId: destination)
-                    case .removeLabel:
-                        guard let destination else {
-                            return []
-                        }
-                        return try service.removeThreadLabel(threadId: threadID, labelId: destination)
-                    case .markRead, .markUnread:
-                        return try service.setThreadRead(mailboxId: mailbox, threadId: threadID, read: action == .markRead)
-                    case .star, .unstar:
-                        return try service.setStarred(mailboxId: mailbox, messageId: messageID, starred: action == .star)
-                            .map { [$0] } ?? []
-                    }
+                let got: [Int64] = try await Background.run {
+                    try action.queue(on: row, in: mailbox, scope: scope, destination: destination, service: service)
                 }
                 ids += got
                 done.append(row)
@@ -205,8 +205,8 @@ extension AppModel {
             return
         }
         let accountIDs: Set<Int64> = accounts(of: done)
-        let label: String = action.label(count: done.count)
-        logBulk(action, rows: done, accounts: accountIDs, duration: ContinuousClock.now - started)
+        let label: String = action.label(count: done.count, of: scope)
+        logBulk(action, rows: done, scope: scope, accounts: accountIDs, duration: ContinuousClock.now - started)
         if action.removesRows, !isInList(place) {
             // A mail tab's conversation left its mailbox: close the tab and
             // refresh the mailbox tab, whose list may show it. So may the
@@ -284,14 +284,17 @@ extension AppModel {
     }
 
     /// One Activity row for a bulk action ("Archived 12 conversations"), with
-    /// the account when it is one; a single conversation uses the usual wording.
+    /// the account when it is one; a single row uses the usual wording.
     ///
     /// - Parameters:
     ///   - action: The action.
-    ///   - rows: The conversations it acted on.
+    ///   - rows: The rows it acted on.
+    ///   - scope: What each stood for.
     ///   - accounts: Their accounts.
     ///   - duration: How long it took.
-    private func logBulk(_ action: BulkAction, rows: [MessageRow], accounts: Set<Int64>, duration: Duration) {
+    private func logBulk(
+        _ action: BulkAction, rows: [MessageRow], scope: RowScope, accounts: Set<Int64>, duration: Duration
+    ) {
         let accountID: Int64? = accounts.count == 1 ? accounts.first : nil
         let name: String? = accountID.flatMap { accountName($0) }
         switch action {
@@ -299,16 +302,16 @@ extension AppModel {
             if rows.count == 1 {
                 activity.record(
                     ActivityEvents.moved(
-                        action == .archive ? .archive : .trash, conversation: true, accountID: accountID, accountName: name,
-                        duration: duration, now: Date()))
+                        action == .archive ? .archive : .trash, conversation: scope == .conversation, accountID: accountID,
+                        accountName: name, duration: duration, now: Date()))
                 return
             }
         case .spam, .notSpam:
             if rows.count == 1 {
                 activity.record(
                     ActivityEvents.moved(
-                        action == .spam ? .spam : .notSpam, conversation: true, accountID: accountID, accountName: name,
-                        duration: duration, now: Date()))
+                        action == .spam ? .spam : .notSpam, conversation: scope == .conversation, accountID: accountID,
+                        accountName: name, duration: duration, now: Date()))
                 return
             }
         case .move, .markRead, .markUnread, .star, .unstar, .addLabel, .removeLabel:
@@ -316,8 +319,8 @@ extension AppModel {
         }
         activity.record(
             ActivityEntry(
-                time: Date(), accountID: accountID, accountName: name, status: .done, text: action.label(count: rows.count),
-                result: ActivityFormat.actionDuration(duration), detail: nil))
+                time: Date(), accountID: accountID, accountName: name, status: .done,
+                text: action.label(count: rows.count, of: scope), result: ActivityFormat.actionDuration(duration), detail: nil))
     }
 
     /// The bulk counterpart of a command over the selection, if it has one.

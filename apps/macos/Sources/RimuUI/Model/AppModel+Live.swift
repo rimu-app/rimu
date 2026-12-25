@@ -261,6 +261,7 @@ extension AppModel {
             let model: OnboardingModel = OnboardingModel(
                 service: service, secrets: secrets, opener: environment.urlOpener,
                 suggestedName: SuggestedName.forNewAccount(accounts: sidebar.accounts, userFullName: environment.userFullName()))
+            model.willStoreSecret = { [leftSecrets] in await leftSecrets.keep($0) }
             model.onAdded = { [weak self] id in await self?.accountAdded(id, fixed: false) }
             model.offersSearchByMeaning = { [weak self] in await self?.shouldOfferSearchByMeaning() ?? false }
             model.onSearchByMeaningChoice = { [weak self] enabled in self?.setSearchByMeaning(enabled) }
@@ -303,6 +304,7 @@ extension AppModel {
             service: service, secrets: secrets, opener: environment.urlOpener)
         // One an import added was never signed in to here: it starts like a new one.
         let isKnown: Bool = account.canSync
+        model.willStoreSecret = { [leftSecrets] in await leftSecrets.keep($0) }
         model.onAdded = { [weak self] id in
             self?.backup.proposedServers[id] = nil
             await self?.accountAdded(id, fixed: isKnown)

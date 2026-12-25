@@ -3,6 +3,35 @@
 Nov 28, 2026. Companion to the [product brief](brief.md). This file records
 what the code is built from and why. Update it when a choice changes.
 
+## Contents
+
+- **Foundations**: [Rules for dependencies](#rules-for-dependencies),
+  [Shape](#shape), [Choices](#choices), [Bridge](#bridge),
+  [Testing](#testing), [Build order](#build-order)
+- **Data**: [Store](#store), [Backup and recovery](#backup-and-recovery),
+  [Search](#search), [Search model](#search-model),
+  [System search](#system-search), [List previews](#list-previews),
+  [Charsets](#charsets)
+- **Servers**: [Sync](#sync), [finding the servers](#finding-the-servers),
+  [Folder management](#folder-management), [Rules](#rules), [Snooze](#snooze),
+  [Scheduled send](#scheduled-send)
+- **Writing**: [Signatures](#signatures),
+  [Reply recipients](#reply-recipients), [Forwarding](#forwarding),
+  [Answered and forwarded marks](#answered-and-forwarded-marks),
+  [Missing attachment warning](#missing-attachment-warning),
+  [Templates](#templates)
+- **Showing mail**: [Rendering](#rendering), [Tracker list](#tracker-list),
+  [Link cleaning](#link-cleaning), [Names in mail](#names-in-mail),
+  [winmail.dat](#winmaildat),
+  [Files in the text of a message](#files-in-the-text-of-a-message),
+  [Sender logos](#sender-logos), [Translation](#translation),
+  [Accessibility](#accessibility), [Calendar invites](#calendar-invites)
+- **Signing and encryption**: [Signed mail](#signed-mail),
+  [Encrypted mail](#encrypted-mail),
+  [Signing outgoing mail](#signing-outgoing-mail)
+- **Files**: [Saving attachments](#saving-attachments),
+  [Message source and message files](#message-source-and-message-files)
+
 ## Rules for dependencies
 
 1. Take a library when the problem is a protocol or a format with a long tail
@@ -576,7 +605,8 @@ activity log.
 
 `RIMUBKUP`, the format version (u32), then one zstd stream: a header line
 (time, versions, sizes, highest row ids), the data as JSON (`data.rs`), each
-file once under its BLAKE3 hash, and a last line with the hash of all of it. A
+file once under its BLAKE3 hash, and a last line with the hash of all of it and
+how many files were left out, by reason. A
 file that is cut short or changed anywhere is refused as a whole. Row ids are
 not used across databases: accounts go by address, folders by server name
 (then role), messages by `Message-ID`, files by hash.
@@ -587,7 +617,13 @@ older JSON into the newer. `tests/fixtures/backup-v1.rimubackup` is frozen and
 must always be readable. A file of a newer format is refused with that reason.
 
 Limits: 100 MiB a file, 1 GiB and 10 000 files in all, 64 MiB of JSON. A file
-over a limit is left out and counted (`missing_files`).
+over a limit, gone from the disk or unreadable is left out and counted
+(`missing_files`), by reason (`OmittedFiles`; an earlier version noted no
+reasons). A draft or template comes back without such a file and a message of
+the outbox not at all; the summary of a file says how many there are
+(`without`), and the reports of an import and a recovery which were lost
+(`LostFile`). Rimu's own backup is completed with files still on this Mac, so
+in a recovery only what is on neither side is lost.
 
 ### Automatic backups
 
@@ -2881,13 +2917,15 @@ and acting works it out again rather than taking anything from the app.
   `rimu-store/src/invite_answers.rs`), one row per account, `UID` and
   `RECURRENCE-ID` (empty for the whole event) with the answered
   `SEQUENCE`, the answer and the time; it goes with its account. It is
-  written when the answer is queued, and the previous row is returned.
-  Undo is the app's `cancel_send` followed by `restore_invite_answer`
-  with that previous row, which writes it back or deletes the row.
+  written in the transaction that queues the answer, and the previous row
+  is returned. `undo_invite_answer` cancels the queued answer and writes
+  that previous row back (or deletes the row), also in one transaction; the
+  app still does the two with `cancel_send` and `restore_invite_answer`.
 - "Add to Calendar": `Core::invite_ics` returns the calendar bytes
   whenever there is a card; the app hands them to the system.
 - Across the bridge (`rimu-ffi/src/invite.rs`): `invite_card`,
   `answer_invite(message_id, answer, undo_seconds)`,
+  `undo_invite_answer(message_id, outbox_id, previous)`,
   `restore_invite_answer(message_id, previous)`, `invite_ics`, and the
   records and enums `InviteCard`, `InviteTime`, `InviteState`,
   `InviteAnswer`, `InviteReply`, `StoredInviteAnswer`.
@@ -3888,16 +3926,24 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   `BackupFailure`. The macOS app opens with `open_checked` and shows a window
   for `Damaged`, `NewerVersion` and `DiskFull` (`apps/macos/README.md`,
   "Backup and recovery").
-- Not built yet: change events from the core. The app re-queries the visible
-  window after each action and sync.
+- Events: `set_observer(CoreObserver)` reports changed mail, sync progress,
+  the live connection's state and what rules did (`CoreEvent`). They say that
+  something changed, not which rows: on one, and after its own actions and
+  syncs, the app reads the visible window, the counts and the open
+  conversation again (`AppModel+Live.swift`; `apps/macos/README.md`, "Live
+  updates and quitting").
 
 ## Testing
 
 - `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`.
-- Sync is tested against a scripted in-process IMAP server; optional tests
-  against a real Dovecot are `#[ignore]`d.
+- Sync and sending are tested against scripted in-process IMAP and SMTP
+  servers (`crates/rimu-sync/tests/fake_imap`, `fake_smtp`). Tests against a
+  real server such as Dovecot are planned; there are none yet. The tests
+  marked `#[ignore]` are measurements and ones that need the search model.
 - Sanitizer tests use a corpus of known XSS and tracking payloads.
-- The macOS app gets XCTest UI tests once it exists.
+- The macOS app has XCTest suites for its models, views, web view and the
+  bridge: `./build-core.sh`, then `swift test`, both from `apps/macos`. There
+  are no tests that drive the running app through its windows (XCUITest).
 
 ## Build order
 

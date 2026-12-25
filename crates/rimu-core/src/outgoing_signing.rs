@@ -205,8 +205,8 @@ impl Core {
     /// [`Core::date_for_sending`]), its envelope sender and the current
     /// time, Unix seconds. A message queued to be signed gets its body
     /// wrapped in `multipart/signed` with a signature by the sender's
-    /// certificate or key (chosen by [`Core::smime_signature`] and
-    /// [`Core::pgp_signature`]); the signed bytes replace the stored
+    /// certificate or key (chosen by `Core::smime_signature` and
+    /// `Core::pgp_signature`); the signed bytes replace the stored
     /// ones, so the copy in Sent is the message that went out, and the
     /// entry waits for no signature after that. Returns what became of
     /// it; a store failure is an error and leaves the message unsigned

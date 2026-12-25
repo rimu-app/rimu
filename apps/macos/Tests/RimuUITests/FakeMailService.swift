@@ -250,6 +250,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var cancelledDrafts: [Int64: DraftInfo] = [:]
     /// The error `deleteDraft` throws, if set.
     private var deleteError: Error?
+    /// The error `mailboxConversations` throws, if set.
+    private var listError: Error?
     /// The error `checkLogin` throws, if set.
     private var loginError: Error?
     /// The error `addAccount` throws, if set.
@@ -744,6 +746,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// The blocked senders, A to Z.
     var blockedSenderList: [String] {
         locked { blockedSenderSet.sorted() }
+    }
+
+    /// Make `mailboxConversations` throw.
+    ///
+    /// - Parameter error: The error, or `nil` to succeed again.
+    func failList(with error: Error?) {
+        locked { listError = error }
     }
 
     /// Make `forwardDraft` throw.
@@ -1934,6 +1943,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
             return Self.window(rows, offset: offset, limit: limit)
         }
         listHold.passThrough()
+        if let error = locked({ listError }) {
+            throw error
+        }
         return page
     }
 

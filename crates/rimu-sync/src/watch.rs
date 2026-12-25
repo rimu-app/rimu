@@ -28,7 +28,7 @@ const IDLE_REFRESH: Duration = Duration::from_secs(9 * 60);
 /// while the mailbox is syncing runs right after that sync. Messages that vanish from the mailbox are
 /// only unlinked here; a full [`crate::sync_account`] pass deletes them.
 /// The watch is for the account that has this id when it starts (see
-/// [`watch_fenced`]). Returns the session for reuse, or the first error.
+/// `watch_fenced`). Returns the session for reuse, or the first error.
 pub async fn watch_mailbox<S: ImapStream>(
     core: &Core,
     account: AccountId,

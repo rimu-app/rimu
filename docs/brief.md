@@ -2,6 +2,10 @@
 
 Nov 28, 2026 · Gleb Vodovozov
 
+> The original scope, kept as a record. It says what v1 was meant to be, not
+> what works today: for that see [Status](../README.md#status). Decisions
+> changed since are marked "Since" below; how things are built now is in
+> [architecture.md](architecture.md).
 
 ## Vision
 
@@ -100,7 +104,7 @@ The design should cover these screens on macOS, in light and dark mode.
 | Compose | Markdown editor with toggle or side preview; To/Cc/Bcc, from-account picker, attachments |
 | Zen compose | Full screen, only the draft text and a faint subject line; recipients and send on hover or shortcut |
 | Command palette | Cmd+K list of actions with their shortcuts, fuzzy filter |
-| Onboarding | Add account (Gmail and Outlook OAuth, manual IMAP/SMTP), first-sync progress, search ready while sync runs |
+| Onboarding | Add account (Gmail and Outlook OAuth, manual IMAP/SMTP), first-sync progress, search ready while sync runs. Since Dec 5, 2026 Gmail is added with an app password; sign-in with Microsoft needs a client id in the build |
 | Settings | Accounts, shortcuts list, appearance; a placeholder for content policy |
 | Notifications and undo | New-mail notification; undo bar after archive, delete and send; outbox state when offline |
 | Error and empty states | Offline, expired login, sync failure, send failure, no search results, empty inbox |
@@ -117,15 +121,17 @@ Key flows to prototype:
 
 Calendar and contacts, mobile apps, Windows, Exchange, rules and filters, and any cloud service of our own. Encrypting the local database and index is a later option.
 
+Since: mail rules were built (Dec 5, 2026; see [Rules](../README.md#rules)), and invitations in mail can be read and answered. There is still no calendar.
+
 ## Decisions
 
 | Topic | Decision |
 | --- | --- |
 | Mail storage | Raw message files on disk, SQLite for metadata only, so the database stays small |
-| Semantic search | In v1. The store starts empty, so messages are embedded as they download |
+| Semantic search | In v1. The store starts empty, so messages are embedded as they download. Since Dec 6, 2026 it is the user's choice and off until turned on, because its model is a 487 MB download |
 | Sync scope | All folders and full bodies, so search covers everything |
 | Local encryption | Rely on full-disk encryption in v1; app-level encryption is a later option |
-| PGP and S/MIME | In scope since Dec 17, 2026, built in four slices: check signatures (done), decrypt (built Dec 18, 2026), sign, encrypt. PGP uses the `pgp` crate (rPGP) with Rimu's own key store, private keys in the Keychain; S/MIME uses the macOS Security framework with certificates and keys in the login Keychain. Keys are learned from Autocrypt headers; a WKD lookup happens only when the user asks. Encrypted mail is left out of search text unless the user turns on "Search encrypted mail" |
+| PGP and S/MIME | In scope since Dec 17, 2026, built in four slices: check signatures (done), decrypt (built Dec 18, 2026), sign (built since), encrypt (not built). PGP uses the `pgp` crate (rPGP) with Rimu's own key store, private keys in the Keychain; S/MIME uses the macOS Security framework with certificates and keys in the login Keychain. Keys are learned from Autocrypt headers; a WKD lookup happens only when the user asks. Encrypted mail is left out of search text unless the user turns on "Search encrypted mail" |
 | License | Open source, MIT for now |
 | Linux UI toolkit | Explore a Rust-native toolkit (Iced, Slint, GPUI); reconsider when Linux work starts |
 | HTML rendering | WKWebView on macOS v1. Blitz was evaluated on Nov 28, 2026 and ruled out for now: no SwiftUI embedding, gaps with legacy email HTML, still in beta. Revisit Blitz for Linux around mid-2027, with WebKitGTK as the fallback |

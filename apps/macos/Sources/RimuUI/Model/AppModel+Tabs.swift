@@ -13,12 +13,6 @@ extension AppModel {
         return list.selectedRow
     }
 
-    /// Whether archive, trash and read changes act on a whole conversation:
-    /// always in a mail tab or message window (they show one), else in conversation lists.
-    var actsOnWholeThread: Bool {
-        detached != nil || list.showsConversations
-    }
-
     /// The account of the mailbox the list shows, if it shows one account's
     /// mailbox (a smart mailbox or search spans accounts: `nil`). Picks the
     /// download banner when several accounts download at once.

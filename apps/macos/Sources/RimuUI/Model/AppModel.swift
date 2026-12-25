@@ -244,6 +244,8 @@ public final class AppModel {
     @ObservationIgnored let service: MailService
     /// Password lookup and storage.
     @ObservationIgnored let secrets: SecretStore
+    /// Deletes the secrets of removed accounts.
+    @ObservationIgnored let leftSecrets: LeftSecrets
     /// Where the accounts' OpenPGP secret keys are kept between runs.
     @ObservationIgnored let pgpKeys: PgpKeyStore
     /// The user's own keys and certificates and the choice to search encrypted mail.
@@ -409,6 +411,7 @@ public final class AppModel {
         self.push = PushCoordinator(service: service, secrets: secrets)
         self.palette = PaletteModel()
         self.secrets = secrets
+        self.leftSecrets = LeftSecrets(preferences: environment.preferences, secrets: secrets)
         self.notifier = NewMailNotifier(
             service: service, settings: notificationSettings, poster: environment.notifications, now: environment.now)
         sidebar.onLoaded = { [weak self] smart in self?.refreshBadge(smart: smart) }
@@ -462,6 +465,8 @@ public final class AppModel {
         // Before any mail is shown: the keys that open encrypted mail.
         await prepareEncryption()
         await loadInitialState()
+        // In the background: the Keychain may ask or wait.
+        Task { [leftSecrets, service] in await leftSecrets.retry(service: service) }
         startTrackerListSchedule()
         startMeaningIndexing()
         startReadingScans()
@@ -721,8 +726,8 @@ public final class AppModel {
             return
         }
         if command == .clearSearch, !list.multi.isEmpty {
-            // Esc clears the selection first; the cursor row stays.
-            clearSelection()
+            // Esc clears the selection first.
+            await leaveSelection()
             return
         }
         if let selection = target.selection, await performBulk(command, on: selection, in: target.place) {
@@ -1294,7 +1299,7 @@ public final class AppModel {
             list.update(id) { $0.isRead = read }
             list.setChildrenRead(wholeThread ? list.children(of: id).map(\.id) : [id], read: read)
             if reader.state.row?.id == id {
-                reader.setRead(reader.state.messages.map(\.id), read: read)
+                reader.setRead(wholeThread ? reader.state.messages.map(\.id) : [id], read: read)
             }
             if let actions {
                 offerUndo(UndoOffer(kind: .flag(actions, messageID: id), label: label, accountID: accountID))

@@ -340,7 +340,7 @@ extension AppModel {
     /// in the mailbox tab, also when another tab or a window is in front.
     private var openRowTarget: CommandTarget {
         CommandTarget(
-            row: list.selectedRow, selection: nil, wholeThread: list.showsConversations,
+            row: list.selectedRow, selection: nil,
             place: CommandPlace(tab: nil, source: list.source), inMessageWindow: false, outgoingID: nil)
     }
 
@@ -410,7 +410,8 @@ extension AppModel {
 
     /// Archive, a read or a star change: on the open row the
     /// key's own command; on any other row or a selection the bulk action
-    /// over those rows (one row keeps the single wording, "Archived").
+    /// over those rows (one row keeps the single wording, "Archived"), each
+    /// as what the list has it stand for.
     ///
     /// - Parameters:
     ///   - action: The bulk action.

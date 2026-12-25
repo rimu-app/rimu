@@ -175,6 +175,8 @@ public final class OnboardingModel {
     @ObservationIgnored private let service: MailService
     /// Where the password is stored.
     @ObservationIgnored private let secrets: SecretStore
+    /// Awaited before a secret is stored, with the address it is for.
+    @ObservationIgnored var willStoreSecret: (@MainActor (String) async -> Void)?
     /// Called after the account was added (or its password fixed), with its id.
     @ObservationIgnored var onAdded: (@MainActor (Int64) async -> Void)?
     /// Asked once the account was added: whether to show the "Search by
@@ -567,6 +569,7 @@ public final class OnboardingModel {
             return nil
         }
         phase = .adding
+        await willStoreSecret?(address)
         // A switch or an edit replaces a working secret: remember it, to put it back if the account cannot be updated.
         let switching: Bool = switchingToAppPassword || editsServers
         let replaced: String?

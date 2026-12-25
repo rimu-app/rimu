@@ -1,42 +1,129 @@
 # Rimu
 
-A fast, quiet, keyboard-first mail client for large mailboxes. macOS first,
-Linux next. All mail is kept in a local store, so search and navigation never
-wait on the network. MIT licensed.
+A fast, quiet, keyboard-first mail client for large mailboxes. All mail is
+kept in a local store, so search and navigation never wait on the network.
+MIT licensed.
 
-- [Product brief](docs/brief.md)
-- [Architecture and library choices](docs/architecture.md)
-- [About the name](NAME.md)
+Rimu is a macOS app for people who live in their mail and prefer the
+keyboard. It is early: there is no download yet, so you build it from this
+repository, and things still change. A Linux app is planned and not started;
+the Rust core and the `rimu` command line are the parts it will share.
+
+- [Will it work with my account?](#status)
+- [What leaves your Mac](#what-leaves-your-mac)
+- Start here: [build the app](#building-the-app), [use the command
+  line](#trying-it-on-real-mail) or [work on the core](#getting-started)
+- Using it: [the app's guide](apps/macos/README.md),
+  [search](apps/macos/README.md#search-field),
+  [shortcuts](apps/macos/README.md#shortcuts),
+  [backups](apps/macos/README.md#backup-and-recovery),
+  [rules](#rules), [themes](#themes)
+- Background: [architecture](docs/architecture.md), [the original
+  brief](docs/brief.md), [the name](NAME.md)
+- [Report a problem](#reporting-a-problem), [contribute](CONTRIBUTING.md)
 
 ## Status
 
-Early. The Rust core covers sync, search, actions and sending; the macOS app
-can read, search, triage, compose and send mail. Mail rules (label,
-archive, move, mark or silence new Inbox mail that matches conditions) run
-in the core during sync and are set up in the app's Settings (see
-[Rules](#rules)).
+Any account needs IMAP and SMTP with TLS or STARTTLS. There is no POP,
+Exchange (EWS), Gmail API or JMAP.
 
-| Crate | What | State |
+| Account | How you sign in | Limits |
 | --- | --- | --- |
-| `rimu-model` | Shared plain types (`IndexDoc`, `ParsedMessage`, `DocSet`) | working |
-| `rimu-mime` | Raw mail to `ParsedMessage` (`mail-parser`) | working |
-| `rimu-store` | SQLite metadata, raw message files, threading, the folder hierarchy, mail rules, snoozes, answers to invitations | working |
-| `rimu-extract` | Attachment text: PDF, OOXML, ODF, legacy Office, iWork, zip, RTF, HTML; which attachments may be scans | working |
-| `rimu-embed` | Embedding model, its pinned download, and vector store | working |
-| `rimu-search` | Tantivy index, query language, hybrid ranking | working |
-| `rimu-render` | HTML sanitizer, content policy, Markdown to HTML | working |
-| `rimu-translate` | Translation on the device: the pinned model catalog, model downloads, language detection | working |
-| `rimu-bergamot` | The Bergamot translation engine behind a small C interface, built only with the `engine` feature | working |
-| `rimu-calendar` | Meeting invitations: a hand-written iCalendar reader for the invitation card (time zones with `chrono-tz`) and the iTIP `REPLY` that answers one | working |
-| `rimu-crypto` | Signed and encrypted mail: checks OpenPGP signatures (rPGP) and, on macOS, S/MIME signatures (Security framework); reads keys from `Autocrypt` headers; opens mail encrypted to the user's OpenPGP key or, on macOS, to a certificate in the Keychain; signs outgoing mail with either; makes and imports OpenPGP keys | started (reading and signing; no encrypting yet) |
-| `rimu-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves, Gmail labels, mark all as read, deleting for good from Trash and Spam), creating folders (also inside another), renaming and deleting them with their subfolders, SMTP sending from the outbox, sign-in with Google and with Microsoft (OAuth), finding an address's servers from what its provider publishes | started |
-| `rimu-logo` | Sender avatars: company logos from BIMI DNS records and favicons, cached in the store | working |
-| `rimu-net` | The HTTPS GET with destination checks used by `rimu-logo`, `rimu-trackers` and the search for mail servers in `rimu-sync`, the streamed one that downloads the search model, and the one-click unsubscribe POST | working |
-| `rimu-trackers` | Daily refresh of the known-tracker list: download, validate, store, swap in | working (no URL yet) |
-| `rimu-core` | Facade: ingest, index, keyword and semantic search, actions, snoozing, sending (also at a chosen time), mail rules, answering invitations, the queue of scans whose text the app recognizes | working |
-| `rimu-cli` | Headless `rimu` binary: accounts, sync, search | working |
-| `rimu-ffi` | Swift bindings (UniFFI) | working |
-| `apps/macos` | SwiftUI app: three panes, search, reading, shortcuts, undo, sync, mail in Spotlight ([README](apps/macos/README.md)) | first version |
+| Gmail, Google Workspace | An app password, which needs 2-Step Verification | A Workspace administrator can switch app passwords or IMAP off |
+| Outlook.com, Microsoft 365 | On Microsoft's page in the browser | A build from this repository has no client id: you register [one of your own](apps/macos/README.md#adding-an-account) |
+| iCloud, Fastmail, Yahoo, Yandex, Mail.ru | A password for apps, made on the provider's site | The servers are filled in |
+| Any other IMAP account | Its password | The servers are looked up; you check them before signing in |
+
+| What works | Known limits |
+| --- | --- |
+| Reading, search, triage and writing in one window, by keyboard | macOS 14 or newer. Calendar invitations can be answered; there is no calendar and no address book |
+| Offline: all folders and whole messages are on disk, and changes and mail wait for the connection | The first sync downloads everything, newest first. The store is not encrypted beyond FileVault |
+| Sending in Markdown, drafts on the server, undo, Send Later, templates | Snoozed and scheduled mail and rules need Rimu to be open |
+| Search as you type, with typos, filters and attachment text | Word stems in English only. Search by meaning is optional, a 487 MB download |
+| Remote images blocked, known trackers removed | The tracker list comes with the build and is not refreshed yet |
+| Signed and encrypted mail (OpenPGP, S/MIME): checked, read, and outgoing mail signed | Rimu cannot send encrypted mail |
+| Translation on this Mac | Each language is a download of 20 to 50 MB |
+
+What you do in Rimu happens in your mailbox on the server too: archiving,
+moving, deleting, rules. While Rimu is this young, try it with an account you
+can afford to have mixed up, or keep a copy of your mail elsewhere.
+
+## What leaves your Mac
+
+There is no telemetry and no server of ours that sees your mail. Rimu
+connects to:
+
+| Where | When | Default |
+| --- | --- | --- |
+| Your mail servers | Syncing and sending | on |
+| A sender's web domain and DNS, for its logo | Once per company domain; only the domain is named ([more](#sender-avatars-and-privacy)) | on |
+| DNS, the domain and, if needed, Mozilla's database, to find servers | While you add an account ([more](#finding-mail-servers-and-privacy)) | on |
+| The servers of a message's images | After "Load once" or "Always for this sender" ([more](#trackers-and-links)) | off |
+| A mailing list's server | When you press Unsubscribe | off |
+| `rimu.email` and GitHub, for updates | Daily, in a packaged app; never under `swift run` ([more](apps/macos/README.md#updates)) | on |
+| Hugging Face, for the search model | Once, when you turn on search by meaning ([more](#search-by-meaning-and-privacy)) | off |
+| GitHub, for a translation model | Once per language, when you ask ([more](#translation-and-privacy)) | off |
+
+## Building the app
+
+Runs on macOS 14 or newer. Builds are made and tested on Apple silicon only;
+a build is for the kind of Mac it was made on. You need:
+
+- Rust 1.98 or newer, from [rustup](https://rustup.rs);
+- `cmake`, for the translation engine (`brew install cmake`);
+- Xcode 16 or newer to build and test, and the full Xcode 26 or newer, not
+  only the command line tools, to package the app: `actool` compiles its icon.
+
+1. Clone with Git. A downloaded source ZIP does not build: the engine's
+   sources are Git submodules, and its build reads which commits they are at.
+
+   ```bash
+   git clone https://github.com/rimu-app/rimu.git && cd rimu
+   git submodule update --init --filter=blob:none
+   ```
+
+2. Build the Rust core and the Swift bindings, once and after every change to
+   the core. The first time takes several minutes and downloads the Rust
+   crates, ONNX Runtime (the library that runs the search model) and PCRE2
+   (which the engine uses).
+
+   ```bash
+   cd apps/macos
+   ./build-core.sh
+   ```
+
+3. Test and run, from the same directory. The first `swift` command downloads
+   Sparkle, the updater.
+
+   ```bash
+   swift test
+   ```
+
+   ```bash
+   swift run Rimu
+   ```
+
+   This opens `~/Library/Application Support/Rimu`, the data directory of an
+   installed Rimu too; set `RIMU_DATA` to use another. There are no
+   notifications in such a run: they need the app bundle.
+
+4. Or make the app itself, `apps/macos/build/Rimu.app`. `package.sh` runs step
+   2 on its own.
+
+   ```bash
+   ./package.sh
+   ```
+
+   It has an ad-hoc signature, which runs on this Mac. For a build other
+   people can open, set `RIMU_SIGN_IDENTITY` to a "Developer ID Application"
+   certificate and `RIMU_NOTARY_PROFILE` to a stored `notarytool` profile; see
+   the comments in [package.sh](apps/macos/package.sh).
+
+No build step downloads the model for search by meaning (487 MB) or a
+translation language: the app fetches those when you turn them on. A build
+from this repository has no client id for sign-in with Microsoft, so Outlook
+and Microsoft 365 accounts need
+[one of your own](apps/macos/README.md#adding-an-account).
 
 ## Getting started
 
@@ -109,19 +196,26 @@ that needs the client id of an app registration, as `{"client_id": "…"}` in
 ```
 
 ```bash
-./target/release/rimu search 'invoce is:unread'
+./target/release/rimu search 'in:inbox is:unread invoce'
 ```
 
-`rimu search` prints a message id in the first column. Use it to act on mail;
-the change shows locally at once and goes to the server on the next sync:
-
-```bash
-./target/release/rimu mark read 7
-```
+(The typo is on purpose: it still finds "invoice".) `rimu search` prints a
+message id in the first column. Put it in place of `<id>` to act on that
+message; the change shows locally at once and goes to the server on the next
+sync:
 
 ```bash
-./target/release/rimu move 7 archive
+./target/release/rimu mark read <id>
 ```
+
+```bash
+./target/release/rimu move <id> archive
+```
+
+Both take the message from the Inbox of its account. For a message in another
+folder, say which with `--in`, by role or name: `--in archive`, `--in
+Projects`. A search without `in:` finds mail in every folder but Trash and
+Spam.
 
 Write mail in Markdown; it is queued in the outbox and delivered by the next
 sync, as HTML with the Markdown source as the plain-text part:
@@ -199,26 +293,16 @@ Keychain service (`app.kitte.mail`, `app.shide.mail`) is copied to
 
 What exists only on this Mac (accounts without their passwords, rules,
 templates, drafts, snoozes and the like) is backed up to `backups/` in the
-data directory about once a day when it changed. The core can replace a
-damaged database from these; the damaged files are kept in `damaged/`. The
-app has no screen for this yet. See "Backup and recovery" in
-[docs/architecture.md](docs/architecture.md).
-
-## Building the app
-
-```bash
-cd apps/macos && ./package.sh
-```
-
-This builds `apps/macos/build/Rimu.app` with the Rust core embedded and an
-ad-hoc signature, which runs on this Mac. For a build other people can open,
-set `RIMU_SIGN_IDENTITY` to a "Developer ID Application" certificate and
-`RIMU_NOTARY_PROFILE` to a stored `notarytool` profile; see the comments in
-[package.sh](apps/macos/package.sh). During development
-`./build-core.sh` (once, and after every change to the Rust core) and then
-`swift run Rimu` work too, without notifications (they need the bundle).
-`package.sh` needs the full Xcode, not only the command line tools: it
-compiles the icon with `actool`.
+data directory about once a day when it changed. When the database is
+damaged, the app opens a window that restores it, from the data still
+readable and else from these backups; the damaged files are kept in
+`damaged/`. Mail itself is not in a backup: message files still on disk are
+taken up again at the next sync and the rest is downloaded. Passwords and
+private keys are only in the Keychain. Settings › General shows the last
+backup and can export and import one; an imported account has to be signed in
+again. The `rimu` command has none of this. See the
+[app's README](apps/macos/README.md#backup-and-recovery) and, for what a
+backup holds, [docs/architecture.md](docs/architecture.md#backup-and-recovery).
 
 ## Sender avatars and privacy
 
@@ -386,14 +470,43 @@ to the raw HTTPS URL of `crates/rimu-render/trackers/trackers.txt` in the
 published repository; for testing, `RIMU_TRACKER_LIST_URL=https://...`
 overrides it. Details in [architecture](docs/architecture.md#tracker-list).
 
+## Reporting a problem
+
+Open an [issue](https://github.com/rimu-app/rimu/issues/new/choose) and
+describe it with made-up mail: never attach a real message, a backup, a data
+directory or an unread log. Report a security problem privately, as
+[SECURITY.md](SECURITY.md) says.
+
 ## Layout
 
 ```
 crates/      Rust workspace, one crate per responsibility
 apps/macos/  SwiftUI app (Swift package)
 docs/        brief and architecture
-scripts/     maintenance scripts (tracker list seeding, theme colours from Figma)
+scripts/     maintenance scripts (tracker list, theme colours from Figma, licence notices)
 ```
+
+| Crate | What | State |
+| --- | --- | --- |
+| `rimu-model` | Shared plain types (`IndexDoc`, `ParsedMessage`, `DocSet`) | working |
+| `rimu-mime` | Raw mail to `ParsedMessage` (`mail-parser`) | working |
+| `rimu-store` | SQLite metadata, raw message files, threading, the folder hierarchy, mail rules, snoozes, answers to invitations | working |
+| `rimu-extract` | Attachment text: PDF, OOXML, ODF, legacy Office, iWork, zip, RTF, HTML; which attachments may be scans | working |
+| `rimu-embed` | Embedding model, its pinned download, and vector store | working |
+| `rimu-search` | Tantivy index, query language, hybrid ranking | working |
+| `rimu-render` | HTML sanitizer, content policy, Markdown to HTML | working |
+| `rimu-translate` | Translation on the device: the pinned model catalog, model downloads, language detection | working |
+| `rimu-bergamot` | The Bergamot translation engine behind a small C interface, built only with the `engine` feature | working |
+| `rimu-calendar` | Meeting invitations: a hand-written iCalendar reader for the invitation card (time zones with `chrono-tz`) and the iTIP `REPLY` that answers one | working |
+| `rimu-crypto` | Signed and encrypted mail: checks OpenPGP signatures (rPGP) and, on macOS, S/MIME signatures (Security framework); reads keys from `Autocrypt` headers; opens mail encrypted to the user's OpenPGP key or, on macOS, to a certificate in the Keychain; signs outgoing mail with either; makes and imports OpenPGP keys | started (reading and signing; no encrypting yet) |
+| `rimu-sync` | IMAP sync, IDLE push for the inbox, replay of queued actions (flags, moves, Gmail labels, mark all as read, deleting for good from Trash and Spam), creating folders (also inside another), renaming and deleting them with their subfolders, SMTP sending from the outbox, sign-in with Google and with Microsoft (OAuth), finding an address's servers from what its provider publishes | started |
+| `rimu-logo` | Sender avatars: company logos from BIMI DNS records and favicons, cached in the store | working |
+| `rimu-net` | The HTTPS GET with destination checks used by `rimu-logo`, `rimu-trackers` and the search for mail servers in `rimu-sync`, the streamed one that downloads the search model, and the one-click unsubscribe POST | working |
+| `rimu-trackers` | Daily refresh of the known-tracker list: download, validate, store, swap in | working (no URL yet) |
+| `rimu-core` | Facade: ingest, index, keyword and semantic search, actions, snoozing, sending (also at a chosen time), mail rules, answering invitations, the queue of scans whose text the app recognizes | working |
+| `rimu-cli` | Headless `rimu` binary: accounts, sync, search | working |
+| `rimu-ffi` | Swift bindings (UniFFI) | working |
+| `apps/macos` | SwiftUI app: three panes, search, reading, shortcuts, undo, sync, mail in Spotlight ([README](apps/macos/README.md)) | first version |
 
 The website, rimu.email, is in its own repository,
 [rimu-app/website](https://github.com/rimu-app/website).

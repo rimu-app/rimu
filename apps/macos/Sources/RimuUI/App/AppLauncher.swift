@@ -194,9 +194,7 @@ public final class AppLauncher {
     ///
     /// - Parameter model: The window model.
     private func start(_ model: AppModel) async {
-        RimuAppDelegate.prepareForQuit = { [weak model] in
-            _ = await model?.prepareForQuit(timeout: RimuAppDelegate.quitTimeout)
-        }
+        RimuAppDelegate.quitWork = model.quitWork(timeout: RimuAppDelegate.quitTimeout)
         RimuAppDelegate.openSpotlightItem = { [weak model] identifier in
             Task { await model?.openSpotlightItem(identifier) }
         }
