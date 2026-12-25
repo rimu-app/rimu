@@ -599,10 +599,8 @@ public final class OnboardingModel {
         do {
             // The Keychain key stays the address, so secrets saved before keep working.
             replaced = try await Background.run {
-                let previous: String? = secrets.currentSecret(for: address)
                 // The check may already have traded a refresh token for a newer one: keep that one.
-                try secrets.store(SecretRotation.newest(of: secret, auth: auth, service: service), for: address)
-                return previous
+                try secrets.replace(with: SecretRotation.newest(of: secret, auth: auth, service: service), for: address)
             }
         } catch {
             onSecretSettled?(address)

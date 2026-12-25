@@ -764,7 +764,9 @@ The label column and the box grow with the text size.
   address is added again. A sign-in with the same address waits until the
   removal is over, and a removal until such a sign-in is stored.
   When adding an account fails after its secret was stored, the Keychain
-  gets back what it had for the address, and a secret still to be deleted is
+  gets back what it had for the address. An item that is there but cannot be
+  read (`SecretStore.replace`) is never written over: the attempt fails with
+  the Keychain's reason. A secret still to be deleted is
   deleted or stays noted.
   Removing the last account closes Settings and opens onboarding.
 - Shortcuts: the Preset control (Gmail, Apple Mail, Outlook; Gmail is the

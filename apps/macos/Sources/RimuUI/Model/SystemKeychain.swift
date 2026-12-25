@@ -3,33 +3,16 @@ import Security
 
 /// Reads and writes generic secrets in the macOS Keychain.
 public enum SystemKeychain {
-    /// Look up a generic password item. May block or prompt; call off the main thread.
-    ///
-    /// - Parameters:
-    ///   - service: The item's service attribute.
-    ///   - account: The item's account attribute.
-    /// - Returns: The password as UTF-8 text, or `nil` when absent or unreadable.
-    @Sendable
-    public static func genericPassword(service: String, account: String) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var item: CFTypeRef?
-        let status: OSStatus = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess, let data = item as? Data else {
-            return nil
-        }
-        return String(data: data, encoding: .utf8)
-    }
-
     /// A Keychain item that could not be read, carrying only the status code.
     public struct ReadError: Error, Equatable {
         /// The `OSStatus`.
         public let status: OSStatus
+
+        /// The same trouble as a failure to save, for a caller that reads an
+        /// item only to replace it. Data that is not text has no status of its own.
+        var asWriteError: WriteError {
+            WriteError(status: status == errSecSuccess ? errSecDecode : status)
+        }
     }
 
     /// Look up a generic password item, telling "there is none" from "it

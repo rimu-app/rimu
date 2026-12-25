@@ -17,6 +17,8 @@ final class LeftSecretsTests: XCTestCase {
         let deletions: LockedBox<[String]> = LockedBox([])
         /// Whether nothing can be stored.
         let refusesWrites: LockedBox<Bool> = LockedBox(false)
+        /// Whether nothing can be read.
+        let refusesReads: LockedBox<Bool> = LockedBox(false)
         /// Waited for by each deletion while set.
         let gate: LockedBox<DispatchSemaphore?> = LockedBox(nil)
 
@@ -38,7 +40,12 @@ final class LeftSecretsTests: XCTestCase {
                     }
                     self.stored.update { $0["\(service)|\(account)"] = nil }
                 },
-                keychain: { service, account in self.stored.value["\(service)|\(account)"] })
+                keychain: { service, account in
+                    if self.refusesReads.value {
+                        throw SystemKeychain.ReadError(status: errSecInteractionNotAllowed)
+                    }
+                    return self.stored.value["\(service)|\(account)"]
+                })
         }
 
         /// Put a secret under every service name.
@@ -366,6 +373,33 @@ final class LeftSecretsTests: XCTestCase {
             XCTAssertNil(failed)
             try await model.removeAccount(1)
             XCTAssertEqual(service.removedAccounts, [1])
+        }
+    }
+
+    /// A secret that is there but cannot be read is neither replaced nor
+    /// deleted, whether the account could be updated or not, and the form
+    /// says what the Keychain said; a missing one is no error.
+    func testASecretThatCannotBeRead() async throws {
+        for updating in [false, true] {
+            let items: Items = Items()
+            items.fill("one@example.com")
+            let before: [String: String] = items.stored.value
+            let (service, model) = await launch(items, MemoryPreferences())
+            service.failAddAccount(with: updating ? nil : CocoaError(.fileWriteOutOfSpace))
+            items.refusesReads.update { $0 = true }
+            let failed: Int64? = try await connect("one@example.com", in: model)
+            XCTAssertNil(failed)
+            let reason: String = SystemKeychain.WriteError(status: errSecInteractionNotAllowed).localizedDescription
+            XCTAssertEqual(model.onboarding?.phase, .failed(.keychain(reason)))
+            XCTAssertEqual(items.stored.value, before)
+            XCTAssertEqual(items.deletions.value, [])
+
+            items.refusesReads.update { $0 = false }
+            await model.leftSecrets.retry(service: service)
+            XCTAssertEqual(items.secrets.secret(for: "one@example.com"), "s3cret")
+            service.failAddAccount(with: nil)
+            let added: Int64? = try await connect("new@example.com", in: model)
+            XCTAssertNotNil(added)
         }
     }
 

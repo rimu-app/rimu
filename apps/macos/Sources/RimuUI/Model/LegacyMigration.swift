@@ -210,7 +210,7 @@ public enum LegacyMigration {
     public struct Keychain: Sendable {
         /// The account names of every item of a service (asks for no secret, so never prompts).
         public var accounts: @Sendable (_ service: String) -> [String]
-        /// Reads an item's secret; `nil` when absent or when the user refused.
+        /// Reads an item's secret; `nil` when absent, an error when it cannot be read or the user refused.
         public var read: SecretStore.KeychainLookup
         /// Adds or updates an item.
         public var write: SecretStore.KeychainWriter
@@ -218,7 +218,7 @@ public enum LegacyMigration {
         /// The system Keychain.
         public static let system: Keychain = Keychain(
             accounts: SystemKeychain.genericPasswordAccounts,
-            read: SystemKeychain.genericPassword,
+            read: SystemKeychain.genericPasswordIfPresent,
             write: SystemKeychain.setGenericPassword)
 
         /// Create one from its three operations.
@@ -267,10 +267,15 @@ public enum LegacyMigration {
         var copied: Int = 0
         for legacyService in legacyServices {
             for account in keychain.accounts(legacyService) {
-                if let existing = keychain.read(service, account), !existing.isEmpty {
+                do {
+                    if let existing = try keychain.read(service, account), !existing.isEmpty {
+                        continue
+                    }
+                } catch {
+                    log.notice("Rimu's own sign-in could not be read from the Keychain; it is left as it is")
                     continue
                 }
-                guard let secret = keychain.read(legacyService, account), !secret.isEmpty else {
+                guard let secret = try? keychain.read(legacyService, account), !secret.isEmpty else {
                     log.notice("A former sign-in could not be read from the Keychain; it is looked up again when needed")
                     continue
                 }
