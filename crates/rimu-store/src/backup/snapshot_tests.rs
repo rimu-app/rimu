@@ -9,9 +9,7 @@ use crate::db::Store;
 
 /// Tables with nothing to back up, and why. "Mail" is made again by sync,
 /// "derived" from other tables, "fetched" is on the internet.
-const LEFT_OUT: [(&str, &str); 36] = [
-    ("left_draft", "not in the format yet"),
-    ("left_draft_attachment", "as `left_draft`"),
+const LEFT_OUT: [(&str, &str); 34] = [
     ("account_id_floor", "in the header's ids"),
     ("action", "queued changes of mail are not repeated after a restore"),
     ("action_batch", "as `action`"),
@@ -134,7 +132,7 @@ fn everything_local_is_read() {
     assert_eq!(snapshot.data.pgp_keys[0].emails, ["friend@example.org"]);
     // Every file the data names can be had.
     let hashes = snapshot.data.file_hashes();
-    assert_eq!(hashes.len(), 3);
+    assert_eq!(hashes.len(), 4);
     for hash in hashes {
         let bytes = snapshot.file(hash, &store.blobs, &store.template_files).unwrap();
         assert_eq!(blake3::hash(&bytes).to_hex().as_str(), hash);

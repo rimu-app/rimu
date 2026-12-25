@@ -277,6 +277,9 @@ impl Restore<'_> {
         for account in accounts {
             self.account(account)?;
         }
+        for draft in &data.left_drafts {
+            self.left_draft(draft)?;
+        }
         match self.origin {
             Origin::Own => {
                 self.own_pgp_keys(&data.pgp_keys)?;

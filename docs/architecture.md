@@ -652,6 +652,7 @@ A backup has these tables (all in `snapshot.rs`, `tables`):
 | Snoozes, those waiting for mail too | `snooze`, `waiting_snooze`, `waiting_snooze_message` | |
 | Answers to invitations | `invite_answer` | |
 | Drafts with their files, and the uploaded versions they are known by | `draft`, `draft_attachment`, `draft_copy`, `waiting_draft_link` | revision; what a cancelled message was built with; where a copy is on the server |
+| Drafts without an account, with their files | `left_draft`, `left_draft_attachment` | |
 | Outbox, with the raw messages | `outbox` | times and "Send Later": a restored message is held; the message it answers or forwards, so that one gets no mark when it is sent after all |
 | Templates with their files | `template`, `template_file` | |
 | Saved searches | `saved_search` | |
@@ -672,6 +673,11 @@ a draft discarded just before the damage may therefore be back.
 
 The keys of removed templates (`template_removed`) are not in a backup
 either; a recovery reads them from the damaged database.
+
+A draft without an account (its account was removed) is put back without one,
+once: not when an account has a draft with the same recipients, subject and
+text by then. It counts as a draft in the summary and the reports. The message
+it answers is linked again only when that is stored already.
 
 `snapshot_tests.rs` compares both lists with the schema: a new table or column
 fails the test until it is backed up or named as left out.

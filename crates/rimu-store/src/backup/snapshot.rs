@@ -98,6 +98,19 @@ pub(super) mod tables {
         columns: &["draft_id", "ord", "filename", "mime", "inline_cid", "content_hash", "reduce_file_size"],
         key: &["draft_id", "ord"],
     };
+    pub const LEFT_DRAFT: Table = Table {
+        name: "left_draft",
+        columns: &[
+            "id", "to_list", "cc_list", "bcc_list", "subject", "markdown", "quoted_html", "quoted_text",
+            "adds_signature", "in_reply_to", "forward_of", "updated_at",
+        ],
+        key: &["id"],
+    };
+    pub const LEFT_DRAFT_ATTACHMENT: Table = Table {
+        name: "left_draft_attachment",
+        columns: &["draft_id", "ord", "filename", "mime", "inline_cid", "content_hash", "reduce_file_size"],
+        key: &["draft_id", "ord"],
+    };
     pub const DRAFT_COPY: Table = Table {
         name: "draft_copy",
         columns: &["id", "account_id", "message_id", "content_hash", "added_at"],
@@ -153,7 +166,7 @@ pub(super) mod tables {
 }
 
 /// Every table a backup is read from.
-pub(super) const LOCAL_TABLES: [Table; 25] = [
+pub(super) const LOCAL_TABLES: [Table; 27] = [
     tables::ACCOUNT,
     tables::ACCOUNT_ADDRESS,
     tables::MAILBOX,
@@ -166,6 +179,8 @@ pub(super) const LOCAL_TABLES: [Table; 25] = [
     tables::INVITE_ANSWER,
     tables::DRAFT,
     tables::DRAFT_ATTACHMENT,
+    tables::LEFT_DRAFT,
+    tables::LEFT_DRAFT_ATTACHMENT,
     tables::DRAFT_COPY,
     tables::WAITING_DRAFT_LINK,
     tables::OUTBOX,
@@ -278,6 +293,7 @@ impl Snapshot {
         let removed_templates = removed.iter().filter_map(|row| row.text("key")).filter(|key| !key.is_empty()).collect();
         let data = LocalData {
             accounts: accounts(&mut reader, &mut sources),
+            left_drafts: left_drafts(&mut reader, &mut sources),
             templates,
             saved_searches: saved_searches(&mut reader),
             blocked_senders: senders(&mut reader, &tables::BLOCKED_SENDER),
@@ -500,19 +516,11 @@ fn drafts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) ->
         let own_copies = copies.get(&account).into_iter().flatten().filter(|copy| {
             message_id.is_some() && copy.text("message_id") == message_id
         });
+        let written = written_draft(reader, &row, attachments.remove(&id).unwrap_or_default(), sources);
         by_account.entry(account).or_default().push(DraftData {
             from: row.text("from_address"),
-            to: lines(&row, "to_list"),
-            cc: lines(&row, "cc_list"),
-            bcc: lines(&row, "bcc_list"),
-            subject: row.text_or_empty("subject"),
-            markdown: row.text_or_empty("markdown"),
-            quoted_html: row.text("quoted_html"),
-            quoted_text: row.text("quoted_text"),
-            adds_signature: row.int("adds_signature").map(|choice| choice != 0),
-            reply_to: reader.message_id(row.int("in_reply_to")).or_else(|| waiting(crate::waiting::REPLY)),
-            forward_of: reader.message_id(row.int("forward_of")).or_else(|| waiting(crate::waiting::FORWARD)),
-            updated_at: row.int("updated_at").unwrap_or(0),
+            reply_to: written.reply_to.or_else(|| waiting(crate::waiting::REPLY)),
+            forward_of: written.forward_of.or_else(|| waiting(crate::waiting::FORWARD)),
             dirty: row.flag("dirty", true),
             copies: own_copies
                 .filter_map(|copy| {
@@ -520,24 +528,61 @@ fn drafts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) ->
                     Some(DraftCopyData { hash, added_at: copy.int("added_at").unwrap_or(0) })
                 })
                 .collect(),
-            attachments: attachments
-                .remove(&id)
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|file| {
-                    Some(AttachmentData {
-                        filename: file.text_or_empty("filename"),
-                        mime: file.text_or_empty("mime"),
-                        inline_cid: file.text("inline_cid"),
-                        reduce_file_size: file.flag("reduce_file_size", false),
-                        file: message_file(file.bytes("content_hash")?, sources)?,
-                    })
-                })
-                .collect(),
             message_id,
+            ..written
         });
     }
     by_account
+}
+
+/// The drafts without an account, by id.
+fn left_drafts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) -> Vec<DraftData> {
+    let rows = reader.rows(&tables::LEFT_DRAFT);
+    let mut attachments = reader.rows_by(&tables::LEFT_DRAFT_ATTACHMENT, "draft_id");
+    let mut drafts = Vec::with_capacity(rows.len());
+    for row in rows {
+        let files = row.int("id").and_then(|id| attachments.remove(&id)).unwrap_or_default();
+        drafts.push(written_draft(reader, &row, files, sources));
+    }
+    drafts
+}
+
+/// What the user wrote in a draft: the columns that `draft` and `left_draft`
+/// have in common.
+///
+/// Inputs: the reader, the draft's row, those of its files, and the files so
+/// far. Returns it as one that was never uploaded.
+fn written_draft(
+    reader: &mut Reader<'_>,
+    row: &RawRow,
+    files: Vec<RawRow>,
+    sources: &mut HashMap<String, FileSource>,
+) -> DraftData {
+    let attachments = files.iter().filter_map(|file| {
+        Some(AttachmentData {
+            filename: file.text_or_empty("filename"),
+            mime: file.text_or_empty("mime"),
+            inline_cid: file.text("inline_cid"),
+            reduce_file_size: file.flag("reduce_file_size", false),
+            file: message_file(file.bytes("content_hash")?, sources)?,
+        })
+    });
+    DraftData {
+        to: lines(row, "to_list"),
+        cc: lines(row, "cc_list"),
+        bcc: lines(row, "bcc_list"),
+        subject: row.text_or_empty("subject"),
+        markdown: row.text_or_empty("markdown"),
+        quoted_html: row.text("quoted_html"),
+        quoted_text: row.text("quoted_text"),
+        adds_signature: row.int("adds_signature").map(|choice| choice != 0),
+        attachments: attachments.collect(),
+        reply_to: reader.message_id(row.int("in_reply_to")),
+        forward_of: reader.message_id(row.int("forward_of")),
+        updated_at: row.int("updated_at").unwrap_or(0),
+        dirty: true,
+        ..DraftData::default()
+    }
 }
 
 /// An outbox message. Returns `None` for a row without a usable file hash.

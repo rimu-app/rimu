@@ -500,6 +500,9 @@ fn keep_incomplete(data: &mut LocalData, salvaged: &LocalData, incomplete: &BTre
             account.label.clear();
         }
     }
+    if !missing(&[tables::LEFT_DRAFT, tables::LEFT_DRAFT_ATTACHMENT]) {
+        data.left_drafts.clear();
+    }
     if !missing(&[tables::TEMPLATE, tables::TEMPLATE_FILE]) {
         data.templates.clear();
     }

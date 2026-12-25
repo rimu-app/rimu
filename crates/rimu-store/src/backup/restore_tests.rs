@@ -37,7 +37,7 @@ fn everything_comes_back_in_an_empty_store() {
     let backup = Backup::read(&export(&source, old.path())).unwrap();
     let summary = backup.summary().unwrap();
     assert_eq!(summary.accounts, ["me@example.com", "me@work.example"]);
-    assert_eq!((summary.created_at, summary.files, summary.missing_files), (NOW, 3, 0));
+    assert_eq!((summary.created_at, summary.files, summary.missing_files), (NOW, 4, 0));
 
     let store = Store::open(new.path()).unwrap();
     let report = store.restore_backup(&backup, Origin::Own, NOW).unwrap();
@@ -54,7 +54,7 @@ fn everything_comes_back_in_an_empty_store() {
         trusted_senders: 1,
         unsubscribe_requests: 1,
         invite_answers: 1,
-        drafts: 1,
+        drafts: 2,
         outbox: 1,
         pgp_keys: 1,
         settings: 1,
@@ -244,7 +244,7 @@ fn an_imported_draft_is_a_draft_of_its_own() {
             Ok(tx.execute("INSERT INTO draft_tombstone (account_id, message_id) VALUES (?1, ?2)", params![me.0, id])?)
         })
         .unwrap();
-    assert_eq!(store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap().added.drafts, 1);
+    assert_eq!(store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap().added.drafts, 2);
     let upload = store.drafts_to_upload(me).unwrap();
     assert_eq!(upload.len(), 1);
     assert_eq!(number(&store, "SELECT count(*) FROM draft d JOIN draft_tombstone t ON t.message_id = d.message_id"), 0);
@@ -338,7 +338,7 @@ fn what_is_lost_with_a_missing_file_is_told() {
         let store = Store::open(new.path()).unwrap();
         let report = store.restore_backup(&backup, origin, NOW).unwrap();
         assert_eq!((report.missing_files, report.omitted, LostParts::of(&report.lost)), (2, omitted, lost));
-        assert_eq!((report.added.drafts, report.added.outbox, report.added.templates), (1, 0, 1));
+        assert_eq!((report.added.drafts, report.added.outbox, report.added.templates), (2, 0, 1));
         let draft = store.draft(store.drafts().unwrap()[0].id).unwrap();
         assert_eq!((draft.markdown.as_str(), draft.attachments.len()), ("An unsent answer", 0));
         assert!(store.outbox(store.accounts().unwrap()[0].id).unwrap().is_empty());
@@ -347,7 +347,7 @@ fn what_is_lost_with_a_missing_file_is_told() {
 
     // Where the draft and the message are, nothing is lost.
     let report = source.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
-    assert_eq!((report.already_there.drafts, report.already_there.outbox), (1, 1));
+    assert_eq!((report.already_there.drafts, report.already_there.outbox), (2, 1));
     assert!(report.lost.is_empty() && report.missing_files == 0, "{report:?}");
 }
 
@@ -648,13 +648,13 @@ fn each_thing_lost_with_a_shared_file_is_counted() {
 
     let backup = made_up(dir.path(), &data);
     let summary = backup.summary().unwrap();
-    let lost = LostParts { draft_attachments: 3, outgoing_messages: 3, template_files: 2 };
-    assert_eq!((summary.missing_files, summary.without), (4, lost));
+    let lost = LostParts { draft_attachments: 4, outgoing_messages: 3, template_files: 2 };
+    assert_eq!((summary.missing_files, summary.without), (5, lost));
     for origin in [Origin::Own, Origin::ChosenFile] {
         let new = tempfile::tempdir().unwrap();
         let store = Store::open(new.path()).unwrap();
         let report = store.restore_backup(&backup, origin, NOW).unwrap();
-        assert_eq!((report.missing_files, LostParts::of(&report.lost)), (4, lost), "{origin:?}");
+        assert_eq!((report.missing_files, LostParts::of(&report.lost)), (5, lost), "{origin:?}");
         assert_eq!(LostParts::of(&store.still_lost(report.lost).unwrap()), lost, "{origin:?}");
     }
 }
@@ -731,6 +731,8 @@ fn a_backup_of_the_first_format_version_is_still_read() {
     }
     // The file is older than this field, and what it does not name is TLS.
     expected.accounts[0].imap_security = Some("tls".into());
+    // It is older than drafts without an account, too.
+    expected.left_drafts.clear();
     assert_eq!(found, expected);
 }
 
@@ -742,4 +744,27 @@ fn write_the_backup_of_the_first_format_version() {
     assert!(!path.exists(), "the file is frozen");
     let dir = tempfile::tempdir().unwrap();
     full_store(dir.path()).export_backup(path, NOW).unwrap();
+}
+
+/// A draft without an account comes back without one, whichever backup it is
+/// in, and not again once the user has it, also when an account has it by then.
+#[test]
+fn a_draft_without_an_account_comes_back_once() {
+    for origin in [Origin::Own, Origin::ChosenFile] {
+        let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let source = full_store(old.path());
+        let backup = Backup::read(&export(&source, old.path())).unwrap();
+        let store = Store::open(new.path()).unwrap();
+        store.restore_backup(&backup, origin, NOW).unwrap();
+        let mut left = store.left_drafts().unwrap();
+        assert_eq!(left.len(), 1, "{origin:?}");
+        assert_eq!(left[0].content, source.left_drafts().unwrap()[0].content, "{origin:?}");
+        assert!(store.drafts().unwrap().iter().all(|draft| draft.id != left[0].id), "{origin:?}");
+
+        let account = store.accounts().unwrap()[1].id;
+        let draft = left.remove(0);
+        store.save_draft(Some(draft.id), &crate::DraftContent { account, ..draft.content }, NOW).unwrap();
+        let again = store.restore_backup(&backup, origin, NOW).unwrap();
+        assert_eq!((again.added.drafts, store.left_drafts().unwrap().len()), (0, 0), "{origin:?}");
+    }
 }

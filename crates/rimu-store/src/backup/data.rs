@@ -20,6 +20,10 @@ use serde::{Deserialize, Serialize};
 pub struct LocalData {
     /// The accounts, each with what belongs to it.
     pub accounts: Vec<AccountData>,
+    /// The drafts without an account, in the order they were made. They have
+    /// no `Message-ID`, sender or copies.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_drafts: Vec<DraftData>,
     /// The templates.
     pub templates: Vec<TemplateData>,
     /// The saved searches, in the order they are listed.
@@ -409,6 +413,16 @@ impl LocalData {
         *self == LocalData::default()
     }
 
+    /// Every draft: those of the accounts, then those without one.
+    pub(crate) fn all_drafts(&self) -> impl Iterator<Item = &DraftData> {
+        self.accounts.iter().flat_map(|account| &account.drafts).chain(&self.left_drafts)
+    }
+
+    /// As [`LocalData::all_drafts`], to change them.
+    pub fn all_drafts_mut(&mut self) -> impl Iterator<Item = &mut DraftData> {
+        self.accounts.iter_mut().flat_map(|account| &mut account.drafts).chain(&mut self.left_drafts)
+    }
+
     /// The hashes of the files the data refers to, each once, in the order
     /// they are first named.
     ///
@@ -424,7 +438,7 @@ impl LocalData {
     /// Returns a file once for each draft, message or template that has it,
     /// and as often as that one has it.
     pub(crate) fn named_files(&self) -> Vec<NamedFile<'_>> {
-        let drafts = self.accounts.iter().flat_map(|account| &account.drafts);
+        let drafts = self.all_drafts();
         let attachments = drafts.flat_map(|draft| {
             let owner = &*draft.subject;
             draft.attachments.iter().map(move |file| NamedFile { hash: &file.file, name: &file.filename, owner })

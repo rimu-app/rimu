@@ -33,7 +33,7 @@ pub struct Counts {
     pub unsubscribe_requests: usize,
     /// Answers to invitations.
     pub invite_answers: usize,
-    /// Drafts.
+    /// Drafts, also those without an account.
     pub drafts: usize,
     /// Messages in the outbox.
     pub outbox: usize,
@@ -89,7 +89,7 @@ impl Counts {
             trusted_senders: data.trusted_senders.len(),
             unsubscribe_requests: data.unsubscribe_requests.len(),
             invite_answers: over(|account| account.invite_answers.len()),
-            drafts: over(|account| account.drafts.len()),
+            drafts: data.all_drafts().count(),
             outbox: over(|account| account.outbox.len()),
             pgp_keys: data.pgp_keys.len(),
             settings: data.settings.len(),

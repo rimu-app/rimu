@@ -790,3 +790,30 @@ fn a_locked_database_is_told_apart() {
     conn.execute_batch("BEGIN EXCLUSIVE").unwrap();
     assert_eq!(problem(&places.store), Some(StoreProblem::InUse));
 }
+
+/// Drafts without an account survive a damaged database: read from it, or,
+/// where their table or that of their files cannot be read, from a backup.
+/// One the user threw away since that backup stays away.
+#[test]
+fn drafts_without_an_account_are_recovered() {
+    for spoilt in ["template", "left_draft", "left_draft_attachment"] {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let store = full_store(&places.store);
+        let expected = store.left_drafts().unwrap()[0].content.clone();
+        let thrown_away = crate::DraftContent { subject: "Thrown away".into(), ..expected.clone() };
+        let id = store.keep_left_draft(None, &thrown_away, None, NOW).unwrap();
+        store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+        store.delete_draft(id).unwrap();
+        spoil_table(store, &places.store, spoilt);
+
+        let report = recover(&places, NOW).unwrap();
+        assert!(report.lost.is_empty(), "{spoilt}: {:?}", report.lost);
+        let store = Store::open(&places.store).unwrap();
+        let left: Vec<_> = store.left_drafts().unwrap().into_iter().map(|draft| draft.content).collect();
+        assert!(left.contains(&expected), "{spoilt}: {left:?}");
+        if spoilt == "template" {
+            assert_eq!(left.len(), 1);
+        }
+    }
+}
