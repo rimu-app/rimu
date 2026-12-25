@@ -558,7 +558,8 @@ activity log.
 
 `RIMUBKUP`, the format version (u32), then one zstd stream: a header line
 (time, versions, sizes, highest row ids), the data as JSON (`data.rs`), each
-file once under its BLAKE3 hash, and a last line with the hash of all of it. A
+file once under its BLAKE3 hash, and a last line with the hash of all of it and
+how many files were left out, by reason. A
 file that is cut short or changed anywhere is refused as a whole. Row ids are
 not used across databases: accounts go by address, folders by server name
 (then role), messages by `Message-ID`, files by hash.
@@ -569,7 +570,13 @@ older JSON into the newer. `tests/fixtures/backup-v1.rimubackup` is frozen and
 must always be readable. A file of a newer format is refused with that reason.
 
 Limits: 100 MiB a file, 1 GiB and 10 000 files in all, 64 MiB of JSON. A file
-over a limit is left out and counted (`missing_files`).
+over a limit, gone from the disk or unreadable is left out and counted
+(`missing_files`), by reason (`OmittedFiles`; an earlier version noted no
+reasons). A draft or template comes back without such a file and a message of
+the outbox not at all; the summary of a file says how many there are
+(`without`), and the reports of an import and a recovery which were lost
+(`LostFile`). Rimu's own backup is completed with files still on this Mac, so
+in a recovery only what is on neither side is lost.
 
 ### Automatic backups
 

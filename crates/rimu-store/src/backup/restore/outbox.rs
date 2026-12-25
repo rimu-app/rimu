@@ -3,6 +3,7 @@
 use rusqlite::params;
 
 use super::super::data::OutboxData;
+use super::super::omissions::LostFile;
 use super::{message_file, Restore};
 use crate::error::Result;
 use crate::kept_files::header_message_id;
@@ -14,10 +15,15 @@ impl Restore<'_> {
     ///
     /// It gets the state of a message that failed after it may have been
     /// delivered: no pass sends it, and the user can look, send, edit or
-    /// discard it.
+    /// discard it. Without its file there is nothing to put back: it is
+    /// noted as lost, unless the store has it.
     pub(super) fn outbox_message(&mut self, account: AccountId, source: &OutboxData) -> Result<()> {
         let Some(hash) = message_file(&source.file).filter(|_| self.files.contains(&source.file)) else {
-            self.report.missing_files += 1;
+            if self.has_message_file(account, &source.file)? {
+                self.report.already_there.outbox += 1;
+            } else {
+                self.report.lose(LostFile::OutgoingMessage { file: source.file.clone() });
+            }
             return Ok(());
         };
         // A copy in the mailbox, most often in Sent, says that it went out.
@@ -59,6 +65,20 @@ impl Restore<'_> {
         )?;
         self.report.added.outbox += 1;
         Ok(())
+    }
+
+    /// Whether the outbox or the mail of an account has a raw message.
+    ///
+    /// Inputs: the account and the message's hash (hex). Returns false also
+    /// for a text that is no hash.
+    fn has_message_file(&self, account: AccountId, file: &str) -> Result<bool> {
+        let Some(hash) = message_file(file) else { return Ok(false) };
+        Ok(self.tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM outbox WHERE account_id = ?1 AND content_hash = ?2)
+                 OR EXISTS (SELECT 1 FROM message WHERE account_id = ?1 AND content_hash = ?2)",
+            params![account.0, &hash.0[..]],
+            |row| row.get(0),
+        )?)
     }
 }
 
