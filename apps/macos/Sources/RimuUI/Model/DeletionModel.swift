@@ -6,8 +6,8 @@ import RimuCore
 enum DeletionSubject: Equatable, Sendable {
     /// Everything in a Trash.
     case trash
-    /// One message (a search result).
-    case message
+    /// Some messages (search results), at least one.
+    case messages(Int)
     /// Some conversations, at least one.
     case conversations(Int)
 }

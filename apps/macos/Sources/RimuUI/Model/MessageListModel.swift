@@ -104,12 +104,7 @@ public final class MessageListModel {
     /// Whether rows stand for conversations (mailboxes and smart mailboxes);
     /// search results are single messages.
     public var showsConversations: Bool {
-        switch source {
-        case .mailbox, .mailboxes, .smart:
-            return true
-        case .search, .outbox, .none:
-            return false
-        }
+        source.rowScope == .conversation
     }
 
     /// Whether the list shows search results.

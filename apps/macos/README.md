@@ -1867,7 +1867,8 @@ and "Empty Trash confirmation"; `AppModel+Deletion`, `DeletionModel`,
 - **Delete for Good…** is what the delete command (`#`, Delete) and the row
   menu's line are for a row listed in Trash; the menu has no spam line there.
   It asks "Delete this conversation for good?" (a search result: "this
-  message"; a selection: "3 conversations"). In a selection with mail from
+  message"; a selection: "3 conversations", or "3 messages" in search
+  results). In a selection with mail from
   elsewhere the command moves that mail to Trash and leaves the rest.
 
 The dialog (`ConfirmationDialog`, shared with the folder delete
@@ -2261,7 +2262,12 @@ keys act on the whole selection. Each bulk action is one undo (`undoAll` over
 every action id) and one Activity row ("Archived 3 conversations", "Moved 3
 conversations to Trash", "Moved 3 conversations to Invoices", "Marked 3 as
 read", "Starred 3", singular forms for one); delivery is scheduled once per
-account. A partial failure keeps what succeeded (undoable) and shows the
+account. In search results each selected row is its one message: Archive,
+Delete, Spam and the read marks leave the rest of its conversation alone, and
+the wording counts messages ("Archived 3 messages"). What a row stands for is
+settled where the command is given (`CommandPlace.scope`, `RowScope`). Only
+Move and Label, whose picker says "conversation", take the whole conversation
+there too: the bridge has no call for one message. A partial failure keeps what succeeded (undoable) and shows the
 "<Command> failed: …" notice. After archive, delete or move the selection
 clears and the cursor goes to the row above the removed ones while unread
 mail remains above them, else to the row after the last removed one.
@@ -2341,7 +2347,8 @@ The click does not open the row, mark it read or change the selection: a row
 outside the selection gets a 2 pt accent ring and the items act on it alone.
 On the open row the items run the keys' own commands; on any other row
 Archive, Move to Trash and the read and star items run as a bulk action over
-that one row (the open conversation stays), and Reply, Reply All and Forward
+that one row (the open conversation stays; a search result is its one
+message, opened or not), and Reply, Reply All and Forward
 open a compose window. On a child row those three answer that message and
 the rest acts on its conversation. Up/Down move, Return or a click chooses,
 Esc or a click outside closes; single-key shortcuts are off while it is open.
@@ -2656,7 +2663,8 @@ typing are untouched).
 
 `e`, `#`, `Shift+I` and `Shift+U` act on the whole conversation in the
 mailbox you are in (`archiveThread`, `trashThread`, `setThreadRead`), with
-one undo for all its messages (`undoAll`); `s` stars the newest message.
+one undo for all its messages (`undoAll`); `s` stars the newest message. On a
+search result they act on that one message.
 
 Every undoable action (archive, trash, star and read changes, a removed
 sender rule, a send) goes on an undo history of the last 20 actions of this
