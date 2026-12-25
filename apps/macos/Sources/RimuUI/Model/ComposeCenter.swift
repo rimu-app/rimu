@@ -59,7 +59,19 @@ public final class ComposeCenter {
     public func note(_ model: ComposeModel) {
         made.removeAll { $0.model == nil }
         made.append(WeakEditor(model: model))
-        model.onClosed = { [weak self] in self?.awaitAdditions(of: $0) }
+        model.onClosed = { [weak self] in self?.boxClosed($0) }
+    }
+
+    /// A quick reply's box that was left has written what it holds: its
+    /// editor is let go of, unless something is still being added to it or
+    /// could not be (`awaitAdditions`). One whose text is saved nowhere, since that
+    /// failed, gets a window, as a compose window does then (`windowClosed`).
+    ///
+    /// - Parameter model: The box's editor.
+    private func boxClosed(_ model: ComposeModel) {
+        if !awaitAdditions(of: model), model.isEditing, model.saveError != nil, model.savedDraftID == nil {
+            open(model)
+        }
     }
 
     /// Take a saved draft for one operation (Undo of Cancel, a send or
@@ -221,14 +233,16 @@ public final class ComposeCenter {
     /// template is still being added to it, so that a quit waits for that
     /// too, and then write it and forget it. The same for one that changed
     /// while it was written: its saved draft lacks that. When something could not be
-    /// added its window opens again, where the line under the text says so.
+    /// added its window opens again, where the line under the text says so,
+    /// next to the error of a save that failed too.
     ///
     /// - Parameter model: The editor, which has written what it held.
     /// - Returns: Whether it is kept; `false` when the saved draft has
-    ///   everything, or its text could not be saved, which `windowClosed` deals with.
+    ///   everything, or its text could not be saved and nothing else is
+    ///   open, or it is saved nowhere, which `windowClosed` deals with.
     @discardableResult
     func awaitAdditions(of model: ComposeModel) -> Bool {
-        guard model.isUnfinishedAfterClose else {
+        guard model.isUnfinishedAfterClose, model.saveError == nil || model.savedDraftID != nil else {
             return false
         }
         let id: UUID = model.id
@@ -239,6 +253,10 @@ public final class ComposeCenter {
                 if model.isAdding {
                     model.insertWithoutEditor()
                     try? await Task.sleep(for: .milliseconds(20))
+                    if model.saveError != nil, !model.isAdding {
+                        // What arrived is written too, with the text that could not be saved before.
+                        await model.windowDidClose()
+                    }
                 } else if model.hasFailedAddition(since: model.failuresSeen) {
                     self?.requestWindow(id)
                     return

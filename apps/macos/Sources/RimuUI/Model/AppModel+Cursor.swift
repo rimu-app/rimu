@@ -48,7 +48,34 @@ extension AppModel {
             }
             return nil
         }
+        guard !stepNeedsMoreRows(command) else {
+            // The rows are read first: `carryOut` moves it.
+            return nil
+        }
         return moveCursor(command, in: target.place.tab?.reader ?? reader)
+    }
+
+    /// Whether `j` or `⇧j` stands on the last row read while the list goes
+    /// on: the row it is going to has to be read first.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: `false` for every other command, and at the end of the list.
+    func stepNeedsMoreRows(_ command: MailCommand) -> Bool {
+        guard command == .next || command == .extendSelectionDown, tabs.active == nil, messageWindows.focused == nil,
+            list.source != .outbox, !list.reachedEnd, let selection = list.selection
+        else {
+            return false
+        }
+        return command == .next ? list.neighbour(by: 1) == selection : list.rows.last?.id == list.selectedID
+    }
+
+    /// Read the rows a step needs (`stepNeedsMoreRows`).
+    ///
+    /// - Returns: Whether the step can be taken: not when they cannot be
+    ///   read, or the user went somewhere else meanwhile.
+    func readRowsForStep() async -> Bool {
+        let turn: CommandTurn? = CommandTurn.Scope.current
+        return await list.readOn() && turn?.isRunning ?? true
     }
 
     /// Move the cursor in the list, the focus in a conversation, or the end of the selection.

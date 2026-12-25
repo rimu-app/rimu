@@ -196,6 +196,7 @@ extension AppModel {
     /// - Parameter threadIDs: The conversations.
     func undoSnooze(threadIDs: [Int64]) async {
         let service: MailService = self.service
+        var isBack: Bool = true
         do {
             try await Background.run {
                 for threadID in threadIDs {
@@ -203,9 +204,13 @@ extension AppModel {
                 }
             }
         } catch {
+            isBack = false
             notice = "Undo failed: \(ErrorText.describe(error))"
         }
         await refreshAfterChange()
+        if isBack {
+            undoArrived()
+        }
         await armDueTimer()
     }
 
@@ -214,6 +219,7 @@ extension AppModel {
     /// - Parameter records: The conversations with their times.
     func undoUnsnooze(_ records: [SnoozeRecord]) async {
         let service: MailService = self.service
+        var isBack: Bool = true
         do {
             try await Background.run {
                 for record in records {
@@ -221,9 +227,13 @@ extension AppModel {
                 }
             }
         } catch {
+            isBack = false
             notice = "Undo failed: \(ErrorText.describe(error))"
         }
         await refreshAfterChange()
+        if isBack {
+            undoArrived()
+        }
         await armDueTimer()
     }
 
@@ -237,11 +247,7 @@ extension AppModel {
     ///   - place: Where the command was given.
     private func leaveList(_ done: [MessageRow], among rows: [MessageRow], in place: CommandPlace) async {
         guard isInList(place) else {
-            if let tab = place.tabToClose {
-                closeDetached(tab)
-                runningTurn?.arrive()
-            }
-            await refreshAfterChange()
+            await leaveTab(of: place)
             return
         }
         let isComplete: Bool = done.count == rows.count

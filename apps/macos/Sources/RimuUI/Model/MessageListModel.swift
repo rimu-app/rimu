@@ -313,6 +313,21 @@ public final class MessageListModel {
         _ = await beginPageLoad().value
     }
 
+    /// Fetch the next window, or wait for the one being fetched.
+    ///
+    /// - Returns: `false` when it could not be read or the list shows something else by then.
+    func readOn() async -> Bool {
+        guard !reachedEnd else {
+            return true
+        }
+        switch await (pageLoad ?? beginPageLoad()).value {
+        case .loaded:
+            return true
+        case .failed, .dropped:
+            return false
+        }
+    }
+
     /// How the fetch of a window ended.
     private enum PageLoad: Sendable {
         /// Its rows are in the list, this many of them new.

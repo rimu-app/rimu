@@ -209,14 +209,15 @@ public final class ComposeModel: Identifiable {
     @ObservationIgnored var additionsUnderWay: Int = 0
     /// Counts how often something was begun to be added.
     @ObservationIgnored var additionsBegun: Int = 0
-    /// Counts the files, images and templates' files that could not be added.
-    @ObservationIgnored var failedAdditions: Int = 0
+    /// Why files, images and templates' files could not be added, the
+    /// oldest first: each stays on record whatever `attachmentNotice` says next.
+    @ObservationIgnored var failureReasons: [String] = []
+    /// How many of those the user went on from, by adding or removing something after them.
+    @ObservationIgnored var settledFailures: Int = 0
     /// What that count was when the editor left the screen for good, until
     /// its window opens again; `nil` while it is shown.
     @ObservationIgnored var failuresWhenLeft: Int?
-    /// Why the last of them could not.
-    @ObservationIgnored var lastFailedAddition: String?
-    /// Called with the reason when one could not be added.
+    /// Called with the note's text when one could not be added.
     @ObservationIgnored var onAdditionFailed: (@MainActor (String) -> Void)?
     /// How long a Send waits for those and for the editor (`additionsEnded`).
     @ObservationIgnored var additionWait: Duration = .seconds(1)

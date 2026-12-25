@@ -404,6 +404,7 @@ extension AppModel {
             return
         }
         await leaveDeletedFolders()
+        undoArrived()
     }
 
     /// Undo a rename: give the folder its old own name back; refused

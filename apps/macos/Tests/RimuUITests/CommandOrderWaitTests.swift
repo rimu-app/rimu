@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import RimuCore
 import XCTest
 
@@ -249,6 +250,191 @@ final class CommandOrderWaitTests: XCTestCase {
         XCTAssertEqual(service.ids(in: 10), [3, 4, 5])
     }
 
+    // MARK: Undo
+
+    /// Undo and at once Delete takes the conversation that came back, as
+    /// it does when Undo is waited for: with `z` and with the bar's button,
+    /// however long it takes.
+    func testUndoAndDelete() async throws {
+        for isButton in [false, true] {
+            for isHeld in [false, true] {
+                let (service, model) = await makeApp(inbox: [7, 8, 9], opened: 7)
+                await model.start(.archive).value
+                let hold: FirstCallHold = FirstCallHold()
+                if isHeld {
+                    service.undoAllHook = { hold.pass() }
+                }
+                var tasks: [Task<Void, Never>] = [isButton ? model.startUndoFromBar() : model.start(.undo)]
+                tasks.append(model.start(.trash))
+                if isHeld {
+                    try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+                    tasks += [model.start(.next), model.start(.toggleStar)]
+                    XCTAssertEqual(count("trashThread", service), 0)
+                    hold.release()
+                }
+                for task in tasks {
+                    await task.value
+                }
+                let name: String = "button: \(isButton), held: \(isHeld)"
+                XCTAssertEqual(service.ids(in: 10), [8, 9], name)
+                XCTAssertEqual(count("trashThread", service), 1, name)
+                XCTAssertEqual(service.message(9)?.isStarred, isHeld, name)
+                XCTAssertEqual(service.message(8)?.isStarred, false, name)
+                XCTAssertNil(model.commandOrder.running, name)
+            }
+        }
+    }
+
+    /// Undo that fails, or comes too late, brings nothing back: Delete after it takes nothing else.
+    func testAnUndoThatFails() async throws {
+        for isLate in [false, true] {
+            for isButton in [false, true] {
+                let (service, model) = await makeApp(inbox: [7, 8, 9], opened: 7)
+                await model.start(.archive).value
+                if isLate {
+                    guard case .move(.group(let ids), _) = try XCTUnwrap(model.undo.newest).kind else {
+                        return XCTFail("a conversation was moved")
+                    }
+                    ids.forEach(service.forgetUndo(of:))
+                } else {
+                    service.failUndo(CocoaError(.fileWriteNoPermission))
+                }
+                let undoing: Task<Void, Never> = isButton ? model.startUndoFromBar() : model.start(.undo)
+                await give([.trash, .undo], to: model)
+                await undoing.value
+                let name: String = "late: \(isLate), button: \(isButton)"
+                XCTAssertEqual(service.ids(in: 10), [8, 9], name)
+                XCTAssertEqual(count("trashThread", service), 0, name)
+                XCTAssertNotNil(model.notice, name)
+                service.failUndo(nil)
+                await model.start(.trash).value
+                XCTAssertEqual(service.ids(in: 10), [9], "the next key works again: \(name)")
+            }
+        }
+    }
+
+    /// A row clicked while Undo runs is what the next command is about, at once.
+    func testAClickDuringUndo() async throws {
+        let (service, model) = await makeApp(inbox: [7, 8, 9], opened: 7)
+        await model.start(.archive).value
+        let hold: FirstCallHold = FirstCallHold()
+        service.undoAllHook = { hold.pass() }
+        var tasks: [Task<Void, Never>] = [model.start(.undo), model.start(.trash)]
+        try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+        tasks.append(model.startClick(9, .activate))
+        await model.start(.trash).value
+        XCTAssertEqual(service.ids(in: 10), [8], "before Undo is over")
+        hold.release()
+        for task in tasks {
+            await task.value
+        }
+        XCTAssertEqual(service.ids(in: 10), [7, 8])
+        XCTAssertEqual(count("trashThread", service), 1)
+    }
+
+    /// The bar's button while a second Archive runs takes back the first,
+    /// which the bar showed, and Delete after it takes that one.
+    func testTheUndoButtonDuringAnotherMove() async throws {
+        let (service, model) = await makeApp(inbox: [7, 8, 9], opened: 7)
+        await model.start(.archive).value
+        let hold: FirstCallHold = holdArchive(service)
+        var tasks: [Task<Void, Never>] = [model.start(.archive)]
+        try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+        tasks += [model.startUndoFromBar(), model.start(.trash)]
+        hold.release()
+        for task in tasks {
+            await task.value
+        }
+        XCTAssertEqual(service.ids(in: 10), [9])
+        XCTAssertEqual(count("trashThread", service), 1)
+        XCTAssertEqual(model.undo.newest?.messageID, 7)
+    }
+
+    /// Undo in a message window moves the main window's cursor: a command there waits for it.
+    func testUndoInAMessageWindow() async throws {
+        let (service, model) = await makeApp(inbox: [7, 8, 9], opened: 7)
+        await model.openInWindow(9)
+        let window: MailTab = try XCTUnwrap(model.messageWindows.windows.first)
+        await model.start(.archive).value
+        XCTAssertEqual(service.ids(in: 10), [8, 9])
+        model.messageWindows.focus(window.id)
+        let undoing: Task<Void, Never> = model.start(.undo)
+        model.messageWindows.blur(window.id)
+        await model.start(.trash).value
+        await undoing.value
+        XCTAssertEqual(service.ids(in: 10), [8, 9])
+        XCTAssertEqual(count("trashThread", service), 1)
+        XCTAssertNil(window.commandOrder.running)
+        XCTAssertNil(model.commandOrder.running)
+    }
+
+    // MARK: Stars and read marks
+
+    /// `s` twice stars and takes it back, and so with `u`; `s` and Undo take
+    /// back the star, not something older. `j` waits for neither.
+    func testAStarAndWhatFollows() async {
+        let (service, model) = await makeApp()
+        await give([.toggleStar, .toggleStar], to: model)
+        XCTAssertEqual(service.message(1)?.isStarred, false)
+        await give([.toggleRead, .toggleRead], to: model)
+        XCTAssertEqual(service.message(1)?.isRead, true)
+        await model.start(.archive).value
+        await give([.toggleStar, .undo], to: model)
+        XCTAssertEqual(service.message(2)?.isStarred, false)
+        XCTAssertEqual(service.ids(in: 10), [2, 3, 4, 5], "the Archive stands")
+        let starring: Task<Void, Never> = model.start(.toggleStar)
+        let moving: Task<Void, Never> = model.start(.next)
+        XCTAssertEqual(model.list.selectedID, 3)
+        await starring.value
+        await moving.value
+        XCTAssertEqual(service.message(2)?.isStarred, true)
+    }
+
+    // MARK: Rows still to be read
+
+    /// `j` past the last row read goes on to the next one, which the command
+    /// after it takes. It takes nothing when that cannot be read, and the
+    /// row clicked when one is meanwhile.
+    func testAStepToARowStillToBeRead() async throws {
+        for command in [MailCommand.next, .extendSelectionDown] {
+            for ending in ["read", "failed", "clicked"] {
+                let (service, model) = await makeApp(inbox: [1, 2, 3, 4, 5], pageSize: 2)
+                let last: UInt64 = try XCTUnwrap(model.list.rows.last?.id)
+                XCTAssertFalse(model.list.reachedEnd)
+                model.list.select(last)
+                var tasks: [Task<Void, Never>] = []
+                switch ending {
+                case "read":
+                    tasks = [model.start(command), model.start(.archive)]
+                case "failed":
+                    service.failList(with: CocoaError(.fileReadUnknown))
+                    tasks = [model.start(command), model.start(.archive)]
+                default:
+                    service.listHold.holdNext()
+                    tasks = [model.start(command)]
+                    try await QuickReplyFixtures.waitUntil { service.listHold.isHolding }
+                    tasks += [model.start(.trash), model.startClick(1, .activate), model.start(.archive)]
+                    service.listHold.release()
+                }
+                for task in tasks {
+                    await task.value
+                }
+                let expected: [UInt64]
+                switch ending {
+                case "read":
+                    let gone: [UInt64] = command == .next ? [last + 1] : [last, last + 1]
+                    expected = (1...5).filter { !gone.contains($0) }
+                case "failed":
+                    expected = [1, 2, 3, 4, 5]
+                default:
+                    expected = [2, 3, 4, 5]
+                }
+                XCTAssertEqual(service.ids(in: 10), expected, "\(command), \(ending)")
+                XCTAssertNil(model.commandOrder.running, "\(command), \(ending)")
+            }
+        }
+    }
+
     // MARK: Questions and pickers
 
     /// Delete in Trash asks, and Move opens its picker: the key after it
@@ -463,6 +649,56 @@ final class CommandOrderWaitTests: XCTestCase {
         XCTAssertTrue(model.list.multi.isEmpty)
     }
 
+    /// Something chosen just before the first of two moves arrives drops the
+    /// second. Chosen just after, that one has its conversation already, the
+    /// next in the list. What was chosen is left alone either way.
+    func testAChoiceAsTheNextCommandBegins() async throws {
+        for choice in ["click", "tab", "sidebar"] {
+            for isBefore in [true, false] {
+                let (service, model) = await makeApp(inbox: [7, 8, 9], opened: 7)
+                await model.openInNewTab(9)
+                model.tabs.selectMailbox()
+                let choose: @MainActor () async -> Void = {
+                    switch choice {
+                    case "click":
+                        await model.startClick(9, .activate).value
+                    case "tab":
+                        XCTAssertTrue(model.handleTabKey(.select(2)))
+                    default:
+                        await model.startSelecting(.mailbox(id: 12)).value
+                    }
+                }
+                let chosen: XCTestExpectation = expectation(description: "\(choice), before: \(isBefore)")
+                if isBefore {
+                    // On the main actor's list before the move comes back to it.
+                    service.archiveThreadHook = {
+                        Task { @MainActor in
+                            await choose()
+                            chosen.fulfill()
+                        }
+                    }
+                } else {
+                    withObservationTracking {
+                        _ = model.list.selectedID
+                    } onChange: {
+                        Task { @MainActor in
+                            await choose()
+                            chosen.fulfill()
+                        }
+                    }
+                }
+                await give([.archive, .trash], to: model)
+                await fulfillment(of: [chosen], timeout: 5)
+                let name: String = "\(choice), before: \(isBefore)"
+                XCTAssertEqual(service.ids(in: 10), isBefore ? [8, 9] : [9], name)
+                XCTAssertEqual(service.ids(in: 12).filter { $0 > 30 }, [31, 32], name)
+                XCTAssertEqual(count("trashThread", service), isBefore ? 0 : 1, name)
+                XCTAssertNil(model.commandOrder.running, name)
+                XCTAssertFalse(model.commandOrder.hasWaiting, name)
+            }
+        }
+    }
+
     // MARK: Tabs and windows
 
     /// Archive twice in a mail tab: the second takes what comes in front, as
@@ -487,6 +723,30 @@ final class CommandOrderWaitTests: XCTestCase {
         }
         XCTAssertEqual(service.ids(in: 10), [4, 5], "not 5, whose tab came in front")
         XCTAssertNotNil(model.tabs.active)
+    }
+
+    /// A conversation archived in its tab while the list behind has the
+    /// cursor on it: the second command does not take it once more.
+    func testAMoveInTheTabOfTheSelectedRow() async throws {
+        let (service, model) = await makeApp()
+        await model.openInNewTab(1)
+        await give([.archive, .trash], to: model)
+        XCTAssertEqual(service.ids(in: 10), [2, 3, 4, 5])
+        XCTAssertEqual(count("archiveThread", service), 1)
+        XCTAssertEqual(count("trashThread", service), 0)
+    }
+
+    /// Open in New Tab, or ⌥-click, and at once Archive: the tab's conversation goes, and its tab.
+    func testOpeningATabAndAMove() async throws {
+        for isClick in [false, true] {
+            let (service, model) = await makeApp()
+            let row: UInt64 = isClick ? 3 : 1
+            let opening: Task<Void, Never> = isClick ? model.startClick(3, .openInTab) : model.start(.openInNewTab)
+            await model.start(.archive).value
+            await opening.value
+            XCTAssertEqual(service.ids(in: 10), (1...5).filter { $0 != row }, "click: \(isClick)")
+            XCTAssertNil(model.tabs.active, "click: \(isClick)")
+        }
     }
 
     /// Archive twice in a message window moves its conversation once, and a

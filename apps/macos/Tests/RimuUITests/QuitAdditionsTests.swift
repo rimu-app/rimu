@@ -157,7 +157,7 @@ final class QuitAdditionsTests: XCTestCase {
             let prepared: QuitPreparation = await model.prepareForQuit(timeout: .seconds(3))
             XCTAssertEqual(prepared, .failed([editor.id]), "window: \(isWindow)")
             try await QuickReplyFixtures.waitUntil { model.compose.pendingOpen == [editor.id] }
-            XCTAssertEqual(editor.unsavedReason, "Could not read the file.")
+            XCTAssertEqual(editor.unsavedReason(since: 0), "Could not read the file.")
 
             // The user saw it.
             model.showUnsaved([editor.id])
@@ -424,6 +424,203 @@ final class QuitAdditionsTests: XCTestCase {
             try await QuickReplyFixtures.waitUntil { model.compose.pendingOpen == [editor.id] }
             XCTAssertNotNil(model.compose.model(for: editor.id), name)
             XCTAssertEqual(editor.attachmentNotice, "Could not read the file", name)
+        }
+    }
+
+    /// Let files being read fail, and after them one arrive, as their callbacks do.
+    ///
+    /// - Parameters:
+    ///   - names: The files that cannot be read.
+    ///   - editor: The draft's editor, which waits for all of them.
+    private func queueFailures(_ names: [String], thenAFileIn editor: ComposeModel) {
+        Task { @MainActor in
+            for name in names {
+                editor.additionFailed("Could not read the file: \(name) is gone")
+                editor.endAddition()
+            }
+            editor.attach([self.file])
+            editor.endAddition()
+        }
+    }
+
+    /// A file that arrives after others could not be read does not hide
+    /// that: the window that opens again and the question of a quit name each of them.
+    func testAnotherFileDoesNotHideAFailure() async throws {
+        for names in [["missing.txt"], ["missing.txt", "lost.txt"]] {
+            let lines: [String] = names.map { "Could not read the file: \($0) is gone" }
+            for quits in [false, true] {
+                let name: String = "\(names), quits: \(quits)"
+                let (service, model, editor) = try await makeEditor()
+                _ = model.compose.takePendingOpen()
+                for _ in 0...names.count {
+                    editor.beginAddition()
+                }
+                queueFailures(names, thenAFileIn: editor)
+                if quits {
+                    var quit: Bool = false
+                    let coordinator: QuitCoordinator = QuitCoordinator(allowTermination: {}, quitAgain: { quit = true })
+                    _ = coordinator.answer(.ordinary, isModal: false, work: model.quitWork(timeout: .seconds(3)))
+                    try await QuickReplyFixtures.waitUntil { model.quitQuestion.question != nil || quit }
+                    XCTAssertEqual(
+                        model.quitQuestion.question?.reason, lines.map { $0 + "." }.joined(separator: "\n"), name)
+                    model.quitQuestion.answer(.cancel)
+                } else {
+                    model.compose.beginClosingWindow(editor)
+                }
+                try await QuickReplyFixtures.waitUntil { model.compose.pendingOpen == [editor.id] }
+                XCTAssertEqual(editor.attachmentNotice, lines.joined(separator: "\n"), name)
+                XCTAssertEqual(editor.draft.attachments.map(\.filename), ["notes.txt"], name)
+                XCTAssertEqual(savedFiles(editor, service), ["notes.txt"], name)
+            }
+        }
+    }
+
+    /// In an open window the line stays while files chosen with that one
+    /// arrive, and goes when the user adds or removes something after it.
+    func testTheLineGoesWhenTheUserGoesOn() async throws {
+        for removes in [false, true] {
+            let (_, _, editor) = try await makeEditor()
+            editor.beginAddition()
+            editor.beginAddition()
+            editor.additionFailed("Could not read the file")
+            editor.endAddition()
+            editor.attach([file])
+            editor.endAddition()
+            XCTAssertEqual(editor.attachmentNotice, "Could not read the file")
+            if removes {
+                editor.removeAttachment(try XCTUnwrap(editor.draft.attachments.first).id)
+            } else {
+                editor.beginAddition()
+                editor.attach([file])
+                editor.endAddition()
+            }
+            XCTAssertNil(editor.attachmentNotice, "removes: \(removes)")
+        }
+    }
+
+    /// The same for a quick reply's box, whose line is the app's notice.
+    func testTheNoticeOfAQuickReplyStays() async throws {
+        let (_, model, _) = try await makeEditor()
+        await model.perform(.reply)
+        let editor: ComposeModel = try XCTUnwrap(model.reader.quickReply).compose
+        editor.beginAddition()
+        editor.beginAddition()
+        editor.additionFailed("Could not read the file")
+        editor.endAddition()
+        editor.attach([file])
+        editor.endAddition()
+        XCTAssertEqual(model.notice, "Could not read the file")
+        editor.beginAddition()
+        editor.attach([file])
+        editor.endAddition()
+        XCTAssertNil(model.notice)
+    }
+
+    /// The closing save of a draft that has an older saved version fails, and
+    /// so does a file, before, during or after that save: the window opens again with
+    /// the unsaved text, the save's error in the bottom bar and the file's
+    /// in the title bar. Both are in the question of a quit.
+    func testAFailedSaveAndAFailedFile() async throws {
+        for moment in ["before", "during", "after"] {
+            for isSaved in [true, false] {
+                let name: String = "\(moment), saved before: \(isSaved)"
+                let (service, model, editor) = try await makeEditor(subject: "Original")
+                _ = model.compose.takePendingOpen()
+                if isSaved {
+                    await editor.saveNow()
+                }
+                editor.setSubject("Changed")
+                service.failSave(with: RimuError.Storage(message: "database or disk is full"))
+                editor.beginAddition()
+                switch moment {
+                case "before":
+                    queueFailure(editor)
+                    await model.compose.closeWindow(editor)
+                case "during":
+                    service.saveDelay = 0.1
+                    let closing: Task<Void, Never> = model.compose.beginClosingWindow(editor)
+                    try await Task.sleep(for: .milliseconds(30))
+                    queueFailure(editor)
+                    await closing.value
+                default:
+                    await model.compose.closeWindow(editor)
+                    queueFailure(editor)
+                }
+                try await QuickReplyFixtures.waitUntil {
+                    model.compose.pendingOpen == [editor.id] && editor.attachmentNotice != nil
+                }
+                XCTAssertFalse(model.compose.isKept(editor.id), name)
+                XCTAssertEqual(editor.draft.subject, "Changed", name)
+                XCTAssertEqual(editor.savedDraftID.flatMap { service.savedDraft($0) }?.subject, isSaved ? "Original" : nil, name)
+                XCTAssertNotNil(ComposeBottomBar.errorText(sendError: editor.sendError, saveError: editor.saveError), name)
+                XCTAssertEqual(
+                    ComposeTitleBar.statusText(
+                        sendError: editor.sendError, saveError: editor.saveError, attachmentNotice: editor.attachmentNotice,
+                        savedText: editor.savedText, isZen: false), "Could not read the file", name)
+                XCTAssertEqual(
+                    editor.unsavedReason(since: 0), "Not enough disk space.\nCould not read the file.", name)
+
+                // Once there is room the draft is saved, and nothing is asked.
+                _ = model.compose.takePendingOpen()
+                service.failSave(with: nil)
+                await model.compose.closeWindow(editor)
+                XCTAssertTrue(model.compose.models.isEmpty, name)
+                XCTAssertEqual(editor.savedDraftID.flatMap { service.savedDraft($0) }?.subject, "Changed", name)
+            }
+        }
+    }
+
+    /// A failed closing save alone, of a draft with an older saved version:
+    /// opening the draft from Drafts shows the unsaved text with the error. A
+    /// file that arrives after it is written with that text once there is room.
+    func testAFailedSaveOfASavedDraft() async throws {
+        for arrives in [false, true] {
+            let (service, model, editor) = try await makeEditor(subject: "Original")
+            _ = model.compose.takePendingOpen()
+            await editor.saveNow()
+            let draftID: Int64 = try XCTUnwrap(editor.savedDraftID)
+            editor.setSubject("Changed")
+            service.failSave(with: CocoaError(.fileWriteOutOfSpace))
+            if arrives {
+                editor.beginAddition()
+            }
+            await model.compose.closeWindow(editor)
+            XCTAssertTrue(model.compose.isKept(editor.id))
+            XCTAssertEqual(service.savedDraft(draftID)?.subject, "Original")
+            if arrives {
+                service.failSave(with: nil)
+                editor.attach([file])
+                editor.endAddition()
+                try await QuickReplyFixtures.waitUntil { model.compose.models.isEmpty }
+                XCTAssertEqual(service.savedDraft(draftID)?.subject, "Changed")
+                XCTAssertEqual(savedFiles(editor, service), ["notes.txt"])
+                continue
+            }
+            await model.openSavedDraft(draftID)
+            XCTAssertEqual(model.compose.takePendingOpen(), [editor.id])
+            XCTAssertEqual(editor.draft.subject, "Changed")
+            XCTAssertNotNil(ComposeBottomBar.errorText(sendError: editor.sendError, saveError: editor.saveError))
+        }
+    }
+
+    /// A quick reply that was left and is saved nowhere gets a window when that save fails.
+    func testAQuickReplyThatIsSavedNowhere() async throws {
+        for fails in [false, true] {
+            let (service, model, _) = try await makeEditor()
+            _ = model.compose.takePendingOpen()
+            await model.perform(.reply)
+            let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
+            quick.setUserText("Almost lost")
+            service.failSave(with: CocoaError(.fileWriteOutOfSpace))
+            if fails {
+                quick.compose.beginAddition()
+                queueFailure(quick.compose)
+            }
+            model.reader.clear()
+            try await QuickReplyFixtures.waitUntil { model.compose.pendingOpen == [quick.compose.id] }
+            XCTAssertTrue(quick.compose.draft.markdown.contains("Almost lost"))
+            XCTAssertNotNil(quick.compose.saveError)
+            XCTAssertEqual(quick.compose.attachmentNotice, fails ? "Could not read the file" : nil)
         }
     }
 }

@@ -3435,7 +3435,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   A saved draft has one editor: opening it where another editor holds
   it shows that editor (`AppModel.editor(ofDraft:)`, `showInWindow`),
   and an editor that closed with a save that failed stays with the
-  compose center until its text is saved or discarded. While Undo
+  compose center until its text is saved or discarded. It gets a window
+  again at once when its text is saved nowhere, or when a file could not be
+  added to it either. While Undo
   runs it owns the draft (`ComposeCenter.take`, `giveBack`), which is
   not opened. Cancel puts the forward link back on the draft from the
   conversation the message was queued in (`set_forward_target`).
@@ -3875,16 +3877,23 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   conversation or the selection therefore does so at once, and its task only
   loads what is shown (`CursorMove`): `j` and `e` in quick succession archive
   the row `j` went to. What a command changes only once the core or the list
-  has answered (Archive, Delete, Spam, a bulk action, Select All, Go to Inbox,
-  a mailbox opened from the sidebar) cannot be done at once, so a command
+  has answered (Archive, Delete, Spam, a bulk action, Select All, Undo, Go to
+  Inbox, a mailbox opened from the sidebar, a new tab, `j` past the last row
+  read so far) cannot be done at once, so a command
   given meanwhile that acts on the list, the cursor or what is open waits for
   it and takes its target only then, in the order given (`CommandOrder`, one
-  for the main window and one for each message window). It waits until the
+  for the main window and one for each message window). It takes it in the
+  very step in which the one before is done, so a click finds it either
+  waiting, and drops it, or with its target. It waits until the
   cursor is there, not until the next conversation has loaded. When the first
   one fails or does not get there, or opens a question or a picker, those
   that wait are dropped. Compose, the search field, the palette and Sync wait
   for nothing; Go to Inbox only follows what already waits, and Undo what
-  is being moved, which it is to take back. A click on a row or a tab and a mailbox chosen in
+  is being moved or marked, which it is to take back. The next command waits
+  until the list and the cursor are where Undo puts them, also when Undo was
+  given in a message window, and is dropped when Undo fails or comes too late.
+  A star or a read mark holds back only Undo and the next star or read mark.
+  A click on a row or a tab and a mailbox chosen in
   the sidebar are never held back: they drop what waits, and the commands
   after them are about what was clicked. One chosen in an open row menu acts on the menu's row in
   the mailbox tab, whichever tab is in front by then. An entry of the command

@@ -1639,6 +1639,11 @@ to a draft is waited for within the 3 s and saved with it, also when the
 draft is empty otherwise or its window just closed, even when it arrives
 while the closing window saves
 (`ComposeCenter.awaitAdditions`); one that cannot be added at any time from the quit request on counts as a failed save.
+Each file that could not be added stays on record (`ComposeModel.failureReasons`):
+the line in the window and the question below name it, a line for each, also
+when another file arrives after it, until the user adds or removes something.
+When the save of a closing window fails too, the window opens again with the
+unsaved text and both errors, also when an older version of the draft is saved.
 When a draft could not be saved, or not in time
 (`QuitPreparation`), the main window comes to the front and asks, "“Q1
 roadmap review” isn't saved" with the reason (`UnsavedReason`; Figma
