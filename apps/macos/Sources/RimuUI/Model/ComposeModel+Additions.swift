@@ -53,6 +53,7 @@ extension ComposeModel {
     /// Something is being read for the draft; `endAddition` ends it.
     func beginAddition() {
         additionsUnderWay += 1
+        additionsBegun += 1
     }
 
     /// What was read is in the draft, waits for the editor, or could not be read.
@@ -90,6 +91,11 @@ extension ComposeModel {
     /// - Returns: `true` when there was another failure.
     func hasFailedAddition(since failures: Int) -> Bool {
         isEditing && failedAdditions > failures
+    }
+
+    /// What the editor holds now, to tell whether it is still what the user chose to quit without.
+    var quitVersion: QuitVersion {
+        QuitVersion(revision: draftRevision, additions: additionsBegun, failedAdditions: failedAdditions, phase: phase)
     }
 
     /// How many failed additions the user saw or could see: all while the

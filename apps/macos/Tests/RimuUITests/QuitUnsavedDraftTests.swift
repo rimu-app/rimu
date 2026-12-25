@@ -253,6 +253,48 @@ final class QuitUnsavedDraftTests: XCTestCase {
         }
     }
 
+    /// Quit Anyway is about what the draft held then: what is typed or
+    /// added after it is saved, or asked about when that fails too.
+    func testAnEditAfterQuitAnyway() async throws {
+        for (adds, fails) in [(false, false), (true, false), (false, true)] {
+            let name: String = "adds: \(adds), fails: \(fails)"
+            let (service, model) = await makeApp()
+            let editor: ComposeModel = try await compose("Unsaved", in: model)
+            service.failSave(with: CocoaError(.fileWriteOutOfSpace))
+            whileStopping(model) {
+                if adds {
+                    editor.beginAddition()
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(50))
+                        editor.attach([IncomingFile(filename: "notes.txt", mime: "text/plain", data: Data("notes".utf8))])
+                        editor.endAddition()
+                    }
+                } else {
+                    editor.setSubject("Typed late")
+                }
+            }
+            var saved: [DraftInfo?] = []
+            let quit: QuitCoordinator = QuitCoordinator(
+                allowTermination: {}, quitAgain: { saved.append(editor.savedDraftID.flatMap { service.savedDraft($0) }) })
+            XCTAssertEqual(
+                quit.answer(.ordinary, isModal: false, work: model.quitWork(timeout: .seconds(5))), .terminateCancel)
+            try await QuickReplyFixtures.waitUntil { model.quitQuestion.question != nil }
+            service.failSave(with: fails ? CocoaError(.fileWriteOutOfSpace) : nil)
+            model.quitQuestion.answer(.quitAnyway)
+            if fails {
+                try await QuickReplyFixtures.waitUntil { model.quitQuestion.question != nil }
+                XCTAssertEqual(model.quitQuestion.question?.subject, "Typed late", name)
+                XCTAssertEqual(saved.count, 0, name)
+                model.quitQuestion.answer(.quitAnyway)
+            }
+            try await QuickReplyFixtures.waitUntil { !saved.isEmpty }
+            XCTAssertNil(model.quitQuestion.question, name)
+            XCTAssertEqual(saved.count, 1, name)
+            XCTAssertEqual(saved[0]?.subject, fails ? nil : adds ? "Unsaved" : "Typed late", name)
+            XCTAssertEqual(saved[0]?.attachments.map(\.filename), fails ? nil : adds ? ["notes.txt"] : [], name)
+        }
+    }
+
     /// Files of two drafts that could not be read: Try Again cannot read them
     /// again, so the question comes back, and the app quits only after a decision about each.
     func testTryAgainKeepsEveryFailedFile() async throws {

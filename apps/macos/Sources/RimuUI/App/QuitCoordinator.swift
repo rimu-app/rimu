@@ -46,7 +46,9 @@ enum QuitRequest: CaseIterable, Equatable {
 /// main-actor task, it is refused too.
 ///
 /// An ordinary quit that leaves a draft unsaved asks about it, one draft
-/// after another: go on without it, save it again, or stay. When the user
+/// after another: go on without it, save it again, or stay. Going on without
+/// it is about what the draft held then: a later change is saved, or asked
+/// about again (`QuitVersion`). When the user
 /// stays, the app shows the drafts, starts again what was stopped by then,
 /// and the next quit starts anew. The Mac's own request goes on whatever
 /// became of the saves; it asks nothing, and answers a question that is open.
@@ -129,7 +131,7 @@ final class QuitCoordinator {
     ///
     /// - Parameter work: The steps.
     private func carryOut(_ work: QuitWork) async {
-        var givenUp: Set<UUID> = []
+        var givenUp: [UUID: QuitVersion] = [:]
         guard await saveOrAsk(work, without: &givenUp) != nil else {
             return
         }
@@ -144,7 +146,9 @@ final class QuitCoordinator {
                 return
             }
             // The session ends whatever is unsaved: it was tried.
-            givenUp.formUnion(unsaved)
+            for editor in unsaved {
+                givenUp[editor] = work.version(editor)
+            }
         }
         finish()
     }
@@ -165,28 +169,32 @@ final class QuitCoordinator {
     ///
     /// - Parameters:
     ///   - work: The steps.
-    ///   - givenUp: The editors the user quits without; more are added.
+    ///   - givenUp: What the user quits without: the editors, with what each
+    ///     held when they were asked. More are added.
     /// - Returns: What is unsaved as the quit goes on, which is something
     ///   only when the session ends; `nil` when the app stays.
-    private func saveOrAsk(_ work: QuitWork, without givenUp: inout Set<UUID>) async -> [UUID]? {
+    private func saveOrAsk(_ work: QuitWork, without givenUp: inout [UUID: QuitVersion]) async -> [UUID]? {
         while true {
             let unsaved: [UUID] = await work.save(givenUp).unsaved
             if unsaved.isEmpty || sessionEnds {
                 return unsaved
             }
+            var answered: Set<UUID> = []
             asking: for editor in unsaved {
+                let version: QuitVersion? = work.version(editor)
                 let answer: QuitAnswer = await work.ask(editor)
                 if sessionEnds {
                     return unsaved
                 }
                 switch answer {
                 case .quitAnyway:
-                    givenUp.insert(editor)
+                    givenUp[editor] = version
+                    answered.insert(editor)
                 case .tryAgain:
                     break asking
                 case .cancel:
                     stage = .idle
-                    work.stay(unsaved.filter { !givenUp.contains($0) })
+                    work.stay(unsaved.filter { !answered.contains($0) })
                     return nil
                 }
             }
