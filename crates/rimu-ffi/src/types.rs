@@ -1248,6 +1248,11 @@ pub struct SyncSummary {
     /// names them again.
     #[uniffi(default = [])]
     pub sent_copies_unreadable: Vec<i64>,
+    /// The mailboxes in which a move left a second copy of a message, one
+    /// for each message, told once. The copies stay there: the server did not
+    /// say which ones the moves made.
+    #[uniffi(default = [])]
+    pub copies_left: Vec<i64>,
 }
 
 /// A sender whose new Inbox mail goes to Junk without a notification.

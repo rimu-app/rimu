@@ -138,25 +138,25 @@ impl Store {
     /// Inputs: the account and the mailboxes the server just listed whole. A
     /// message with a queued action waits, and so does one whose old or new
     /// mailbox is not among those. The others are forgotten; nothing is
-    /// removed. Returns the names of the mailboxes that hold a message twice
+    /// removed. Returns the mailboxes that hold a message twice
     /// because of it, or that hold it beside its original, one per message.
-    pub fn settle_unnamed_copies(&self, account: AccountId, listed: &HashSet<MailboxId>) -> Result<Vec<String>> {
+    pub fn settle_unnamed_copies(&self, account: AccountId, listed: &HashSet<MailboxId>) -> Result<Vec<MailboxId>> {
         self.write(|tx| {
             let sql = format!(
-                "SELECT c.id, c.message_id, c.source_mailbox_id, c.source_uid, d.id, d.name
+                "SELECT c.id, c.message_id, c.source_mailbox_id, c.source_uid, d.id
                  FROM copied_move c JOIN mailbox d ON d.id = c.mailbox_id
                  WHERE d.account_id = ?1 AND c.uid IS NULL AND {NOTHING_QUEUED} ORDER BY c.id"
             );
-            let notes: Vec<(CopiedMoveId, i64, MailboxId, u32, MailboxId, String)> = tx
+            let notes: Vec<(CopiedMoveId, i64, MailboxId, u32, MailboxId)> = tx
                 .prepare_cached(&sql)?
                 .query_map([account.0], |row| {
                     let (source, dest) = (MailboxId(row.get(2)?), MailboxId(row.get(4)?));
-                    Ok((CopiedMoveId(row.get(0)?), row.get(1)?, source, row.get(3)?, dest, row.get(5)?))
+                    Ok((CopiedMoveId(row.get(0)?), row.get(1)?, source, row.get(3)?, dest))
                 })?
                 .collect::<rusqlite::Result<_>>()?;
             let mut twice = Vec::new();
             let mut told = HashSet::new();
-            for (id, message, source, source_uid, dest, name) in notes {
+            for (id, message, source, source_uid, dest) in notes {
                 if !listed.contains(&source) || !listed.contains(&dest) {
                     continue;
                 }
@@ -170,7 +170,7 @@ impl Store {
                     |row| row.get(0),
                 )?;
                 if has_two && told.insert((message, dest)) {
-                    twice.push(name);
+                    twice.push(dest);
                 }
             }
             Ok(twice)

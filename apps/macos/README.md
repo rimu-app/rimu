@@ -567,7 +567,9 @@ could not be handed to the outgoing server at all, in which case the rest of
 the round still runs; a round that changed nothing logs nothing), a sent
 message whose stored file cannot be read for its copy in Sent ("Couldn't save 1
 sent message to Sent", once for each message and not every round,
-`AppModel.sentCopiesUnreadable`; the copy is made when the file is back),
+`AppModel.sentCopiesUnreadable`; the copy is made when the file is back), a
+folder in which a move left a second copy of a message ("Left a copy in
+Archive", `SyncSummary.copiesLeft`),
 failures ("Couldn't
 reach imap.example.com" for an unreachable server, named by the account's
 configured host from `accountServers`, looked up once per account; else the

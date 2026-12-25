@@ -164,7 +164,7 @@ pub(crate) async fn settle<S: ImapStream>(
     session: &mut Session<S>,
     account: AccountId,
     listed: &HashSet<MailboxId>,
-) -> Result<Vec<String>> {
+) -> Result<Vec<MailboxId>> {
     let lock = flush_lock(account);
     let _flushing = lock.lock().await;
     let refused = blocking(|| core.store().copies_of_refused_moves(account))?;

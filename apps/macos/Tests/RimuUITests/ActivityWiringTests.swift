@@ -75,6 +75,22 @@ final class ActivityWiringTests: XCTestCase {
         XCTAssertTrue(logged.allSatisfy { $0.status == .error && $0.accountID == 1 })
     }
 
+    /// Copies that moves left behind are logged once for each folder, by the
+    /// name the sidebar shows, also when the round changed nothing else.
+    func testCopiesLeftByMovesAreLogged() async {
+        let (_, model) = await makeApp()
+        var summary: SyncSummary = SyncSummary(
+            sent: 0, sendFailures: 0, newMessages: 0, actionsApplied: 0, actionsRejected: 0, indexed: 0)
+        for copies: [Int64] in [[], [11], [10, 11, 10, 99]] {
+            summary.copiesLeft = copies
+            await model.logSync(
+                SyncReport(accountID: 1, accountName: "Work", outcome: .synced(summary), duration: .seconds(1), isLarge: false))
+        }
+        XCTAssertEqual(
+            model.activity.entries.map(\.text).sorted(),
+            ["Left 2 copies in Inbox", "Left a copy in Invoices", "Left a copy in Invoices"])
+    }
+
     /// ⌥⌘0 is a menu key equivalent, so it works from any window.
     func testShortcut() {
         XCTAssertEqual(MailCommand.showActivity.menuShortcut, KeyboardShortcut("0", modifiers: [.option, .command]))

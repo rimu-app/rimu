@@ -103,6 +103,11 @@ final class ActivityReportTests: XCTestCase {
                 accountID: 1, accountName: secret, unreadable: Set(1...count), logged: [], now: now, locale: locale)
             entries.append(contentsOf: [missing].compactMap { $0 })
         }
+        for count in [1, 1200] {
+            entries.append(
+                ActivityEvents.copiesLeft(
+                    accountID: 1, accountName: secret, folder: secret, count: count, now: now, locale: locale))
+        }
         entries.append(ActivityEvents.meaningFailed(reason: secret, now: now))
         entries.append(ActivityEvents.searchModelFailed(reason: secret, now: now))
         entries.append(ActivityEvents.searchModelDownloaded(bytes: 487_352_505, now: now))

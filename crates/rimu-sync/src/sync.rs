@@ -78,10 +78,10 @@ pub struct SyncReport {
     /// Copies stored from files that were still on this Mac, after the
     /// database was made anew, instead of being downloaded.
     pub kept: usize,
-    /// The mailboxes, by their names on the server, in which moves without
-    /// `MOVE` left a copy that the server never named, one per message. The
-    /// copies stay: nothing tells them from another client's.
-    pub copies_left: Vec<String>,
+    /// The mailboxes in which moves without `MOVE` left a copy that the
+    /// server never named, one for each message. The copies stay: nothing
+    /// tells them from another client's.
+    pub copies_left: Vec<MailboxId>,
     /// Mailboxes deleted from the store because the server no longer lists
     /// them (deleted or renamed elsewhere; see `gone_from_listing`).
     pub mailboxes_retired: usize,

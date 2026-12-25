@@ -66,7 +66,7 @@ fn a_named_copy_is_kept_until_its_move_is_done() {
 /// listed and the message is there twice. It is not among those to remove.
 #[test]
 fn a_copy_without_a_name_is_told_once() {
-    for (in_archive, told) in [(&[42][..], &["Archive"][..]), (&[42, 43], &["Archive"]), (&[], &[])] {
+    for in_archive in [&[42][..], &[42, 43], &[]] {
         let (_dir, store, account, inbox, archive, action) = fixture();
         let both = HashSet::from([inbox, archive]);
         store.note_copied_move(&action, 5, 1, archive).unwrap();
@@ -79,6 +79,7 @@ fn a_copy_without_a_name_is_told_once() {
         for one in [inbox, archive] {
             assert!(store.settle_unnamed_copies(account, &HashSet::from([one])).unwrap().is_empty());
         }
+        let told: &[MailboxId] = if in_archive.is_empty() { &[] } else { &[archive] };
         assert_eq!(store.settle_unnamed_copies(account, &both).unwrap(), told, "{in_archive:?}");
         assert!(store.settle_unnamed_copies(account, &both).unwrap().is_empty(), "once");
         assert_eq!(store.mailbox_copies(archive).unwrap().len(), in_archive.len());
