@@ -19,7 +19,7 @@ struct EmptyTrashRow: View {
                 .lineLimit(1)
             Spacer(minLength: 8)
             Button {
-                Task { await model.askToEmptyTrash(scope) }
+                model.startEmptyingTrash(scope)
             } label: {
                 Text(DeletionText.emptyTrash)
                     .font(Typography.bodyMedium)

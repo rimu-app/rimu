@@ -3972,7 +3972,11 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   that wait are dropped. The palette, the Move picker, the Snooze menu and the
   field for a saved search's name open within the key press, so the next key is
   theirs; the label picker, which reads the labels first, stays closed when
-  something else was opened meanwhile. A command that does nothing where it is
+  something else was opened meanwhile. What counts or reads before it asks
+  (Empty Trash, Delete for Good, the deletion of a folder, the label picker)
+  has the window's keys from the click on (`QuestionsAhead`): a shortcut acts
+  on nothing until the question is there, or it is known that none comes.
+  A command that does nothing where it is
   given holds nothing back. Compose, the search field, the palette and Sync wait
   for nothing; Go to Inbox only follows what already waits, and Undo what
   is being moved or marked, which it is to take back. The next command waits

@@ -55,13 +55,14 @@ enum CommandOrderFixtures {
     ///   - followUp: What a send's follow-up waits (`AppModel.sendSyncDelay`).
     ///   - themes: Where imported themes are kept; `nil` for a fresh folder.
     ///   - desk: What prints and asks where to save.
+    ///   - usesLabels: Whether the account has labels, as Gmail's do.
     /// - Returns: The fake and the model.
     static func makeApp(
         sleeper: ManualSleeper = ManualSleeper(), followUp: Duration = .seconds(3600), themes: URL? = nil,
-        desk: RecordingDesk = RecordingDesk()
+        desk: RecordingDesk = RecordingDesk(), usesLabels: Bool = false
     ) async -> (FakeMailService, AppModel) {
         let service: FakeMailService = FakeMailService()
-        service.addAccount(id: 1, email: "w@work.example", displayName: "Work")
+        service.addAccount(id: 1, email: "w@work.example", displayName: "Work", usesLabels: usesLabels)
         service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
         service.addMailbox(id: 11, accountID: 1, name: "Archive", kind: .archive)
         service.addMailbox(id: 12, accountID: 1, name: "Trash", kind: .trash)

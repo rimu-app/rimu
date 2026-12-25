@@ -95,6 +95,16 @@ extension AppModel {
         }
     }
 
+    /// Carry out `askToEmptyTrash` from the menu, the palette or the link
+    /// over the list: from the click on, the keys are the question's.
+    ///
+    /// - Parameter scope: The Trash.
+    /// - Returns: The task.
+    @discardableResult
+    func startEmptyingTrash(_ scope: MailboxScope) -> Task<Void, Never> {
+        startAsking { await self.askToEmptyTrash(scope) }
+    }
+
     /// The delete command on one row: ask when it is in Trash.
     ///
     /// - Parameter target: What the command acts on.
@@ -151,7 +161,7 @@ extension AppModel {
     }
 
     /// Work out what a deletion takes, off the main thread, and open the
-    /// confirmation. When nothing can be deleted there is no question: a
+    /// confirmation. The window's shortcuts act on nothing meanwhile. When nothing can be deleted there is no question: a
     /// notice says why, if anything was left out.
     ///
     /// - Parameters:
@@ -164,10 +174,14 @@ extension AppModel {
         plan: @escaping @Sendable (MailService) throws -> DeletionPlanInfo
     ) async {
         let service: MailService = self.service
+        let windowID: UUID? = place.tab.flatMap { messageWindows.contains($0) ? $0.id : nil }
         let planned: DeletionPlanInfo
+        let question: UUID = questions.begin(in: windowID)
         do {
             planned = try await Background.run { try plan(service) }
+            questions.end(question)
         } catch {
+            questions.end(question)
             notice = DeletionText.failed(subject, reason: ErrorText.describe(error))
             return
         }
@@ -182,7 +196,7 @@ extension AppModel {
         rowMenu = nil
         deletion.request = DeletionRequest(
             subject: subject, plan: planned, rows: rows, place: place,
-            windowID: place.tab.flatMap { messageWindows.contains($0) ? $0.id : nil })
+            windowID: windowID)
     }
 
     /// What emptying a Trash deletes.

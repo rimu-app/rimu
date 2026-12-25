@@ -74,7 +74,14 @@ extension AppModel {
             case .markAllRead(let scope):
                 palette.close()
                 return startChanging(.flags) { await self.markAllRead(in: scope) }
-            case .emptyTrash, .listTemplates, .insertTemplate:
+            case .emptyTrash(let scope):
+                palette.close()
+                return startEmptyingTrash(scope)
+            case .listTemplates:
+                let text: ComposeModel? = templateTarget
+                palette.close()
+                return startAsking { await self.listTemplatesInPalette(for: text) }
+            case .insertTemplate:
                 break
             }
         }

@@ -220,7 +220,32 @@ extension AppModel {
             noteChoice(.front)
         }
         let messages: Set<UInt64> = Set(rows(of: menu.target).map(\.id))
-        return startChanging(change(by: press.item, on: menu.target), messages: messages.isEmpty ? nil : messages) { await self.carryOut(press, of: menu) }
+        // Taken before the menu's rows can change.
+        let question: UUID? = opensQuestion(press.item, on: menu.target) ? questions.begin(in: nil) : nil
+        return startChanging(change(by: press.item, on: menu.target), messages: messages.isEmpty ? nil : messages) {
+            await self.ask(question) { await self.carryOut(press, of: menu) }
+        }
+    }
+
+    /// Whether an item ends with a question, a picker or a name field on
+    /// screen: the keys after it are meant for that.
+    ///
+    /// - Parameters:
+    ///   - item: The item.
+    ///   - target: What the menu was for.
+    /// - Returns: `false` for one that acts at once.
+    private func opensQuestion(_ item: RowMenuItem, on target: RowMenuTarget) -> Bool {
+        switch item {
+        case .emptyTrash, .deleteFolder, .label, .move, .snooze, .renameSavedSearch, .newLabelInside, .newFolderInside,
+            .newLabel, .newFolder, .renameFolder:
+            return true
+        case .trash, .deleteForGood:
+            return rows(of: target).allSatisfy(isInTrash)
+        case .reply, .replyAll, .forward, .openInNewTab, .openInWindow, .markRead, .markUnread, .star, .unstar, .archive,
+            .spam, .notSpam, .unsnooze, .cancelSend, .print, .saveMessage, .showHeaders, .showRawMessage, .markAllRead,
+            .removeSavedSearch, .blockSender, .unblockSender:
+            return false
+        }
     }
 
     /// What an item changes for the commands given after it.

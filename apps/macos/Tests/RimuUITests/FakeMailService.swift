@@ -2616,7 +2616,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: Their ids, lowest first.
     func threadLabels(threadId: Int64) throws -> [Int64] {
-        try recordThrowing("threadLabels") {
+        callHold.passThrough()
+        try refuseRead("threadLabels")
+        return try recordThrowing("threadLabels") {
             mailboxList.values.joined()
                 .filter { $0.kind == .folder && !threadIDs(in: $0.id, threadId: threadId).isEmpty }
                 .map(\.id).sorted()
@@ -2762,7 +2764,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The summary.
     func mailboxDeleteSummary(mailboxId: Int64) throws -> FolderDeleteSummary {
-        try recordThrowing("mailboxDeleteSummary") {
+        callHold.passThrough()
+        try refuseRead("mailboxDeleteSummary")
+        return try recordThrowing("mailboxDeleteSummary") {
             if let summary = deleteSummaries[mailboxId] {
                 return summary
             }
@@ -4027,7 +4031,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Parameters:
     ///   - calls: The methods: `rules`, `templates`, `savedSearches`,
-    ///     `remoteSenders`, `blockedSenders`, `inviteCard` or `accounts`.
+    ///     `remoteSenders`, `blockedSenders`, `inviteCard`, `accounts`,
+    ///     `threadLabels`, `mailboxDeleteSummary`, or `plan` for the count of a deletion.
     ///   - error: What they throw.
     func failReads(of calls: Set<String>, with error: Error?) {
         locked {

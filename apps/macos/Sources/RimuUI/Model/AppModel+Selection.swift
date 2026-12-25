@@ -536,6 +536,8 @@ extension AppModel {
         let threadIDs: [Int64] = rows.map(\.threadId)
         let place: CommandPlace = given ?? commandPlace(for: rows)
         let checked: Set<Int64>
+        let question: UUID = questions.begin(in: nil)
+        defer { questions.end(question) }
         do {
             checked = try await Background.run { () throws -> Set<Int64> in
                 var common: Set<Int64>?
@@ -549,7 +551,7 @@ extension AppModel {
             notice = "\(MailCommand.label.title) failed: \(ErrorText.describe(error))"
             return
         }
-        guard !suspendsWindowShortcuts else {
+        guard !isCovered else {
             // Something else was opened meanwhile.
             return
         }
