@@ -58,16 +58,22 @@ pub struct OmittedFile {
     pub name: String,
     /// Why it was left out.
     pub reason: OmissionReason,
+    /// What it belongs to: the subject (which may be empty) of a draft or
+    /// the name of a template. Empty for a message of the outbox.
+    pub owner: String,
 }
 
 impl OmittedFile {
     /// Name the files left out of a backup.
     ///
     /// Inputs: the data the backup was made of, and the files left out, by
-    /// hash (hex). Returns them in the order the data names them, each once.
+    /// hash (hex). Returns them in the order the data names them, one for
+    /// each use: two templates may lack the same file, or files of one name.
     pub(super) fn named(data: &LocalData, left_out: &HashMap<String, OmissionReason>) -> Vec<Self> {
-        let files = data.named_files().into_iter();
-        files.filter_map(|(hash, name)| Some(Self { name: name.into(), reason: *left_out.get(hash)? })).collect()
+        let named = data.named_files().into_iter().filter_map(|file| {
+            Some(Self { name: file.name.into(), reason: *left_out.get(file.hash)?, owner: file.owner.into() })
+        });
+        named.collect()
     }
 }
 

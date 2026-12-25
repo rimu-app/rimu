@@ -92,7 +92,7 @@ fn an_export_names_the_files_it_leaves_out() {
     let id = store.drafts().unwrap()[0].id;
     let mut draft = store.draft(id).unwrap();
     let too_large = vec![0; format::MAX_FILE as usize + 1];
-    // Attached twice, it is still one file.
+    // Attached twice, it is still one file, and named both times.
     for filename in ["site-plan.mov", "copy.mov"] {
         let data = too_large.clone();
         draft.attachments.push(DraftAttachment { filename: filename.into(), data, ..DraftAttachment::default() });
@@ -101,11 +101,24 @@ fn an_export_names_the_files_it_leaves_out() {
     for gone in [&b"the plan"[..], &raw("outgoing")] {
         store.blobs.remove(&ContentHash::of(gone)).unwrap();
     }
+    for name in ["Terms", "Receipt"] {
+        let file = store.store_template_file("example.txt", "text/plain", b"the same").unwrap();
+        store.save_template(None, name, "", name, std::slice::from_ref(&file)).unwrap();
+        std::fs::remove_file(crate::templates::file_path(&store.template_files, &file.key).unwrap()).unwrap();
+    }
     let exported = store.export_backup(&path, NOW).unwrap();
-    let named: Vec<_> = exported.omitted_files.iter().map(|file| (file.name.as_str(), file.reason)).collect();
+    let named = exported.omitted_files.iter().map(|file| (&*file.owner, &*file.name, file.reason));
     use OmissionReason::{TooLarge, Unreadable};
-    assert_eq!(named, [("plan.txt", Unreadable), ("site-plan.mov", TooLarge), ("On its way", Unreadable)]);
-    assert_eq!((exported.missing_files, exported.omitted.too_large, exported.omitted.unreadable), (3, 1, 2));
+    let expected = [
+        ("Re: two", "plan.txt", Unreadable),
+        ("Re: two", "site-plan.mov", TooLarge),
+        ("Re: two", "copy.mov", TooLarge),
+        ("", "On its way", Unreadable),
+        ("Terms", "example.txt", Unreadable),
+        ("Receipt", "example.txt", Unreadable),
+    ];
+    assert_eq!(named.collect::<Vec<_>>(), expected);
+    assert_eq!((exported.missing_files, exported.omitted.too_large, exported.omitted.unreadable), (5, 1, 4));
     let read = backup_summary(&path).unwrap();
     assert_eq!(read, BackupSummary { omitted_files: Vec::new(), ..exported });
 }

@@ -300,12 +300,16 @@ pub struct OmittedFile {
     pub name: String,
     /// Why it was left out.
     pub reason: OmissionReason,
+    /// What it belongs to: the name of a template, or the subject of a
+    /// draft, which may be empty. Empty for an unsent message.
+    #[uniffi(default = "")]
+    pub owner: String,
 }
 
 impl From<rimu_core::OmittedFile> for OmittedFile {
-    /// Carry a file's name and reason across the bridge.
+    /// Carry a file's name, reason and owner across the bridge.
     fn from(file: rimu_core::OmittedFile) -> Self {
-        OmittedFile { name: file.name, reason: file.reason.into() }
+        OmittedFile { name: file.name, reason: file.reason.into(), owner: file.owner }
     }
 }
 
@@ -353,7 +357,8 @@ pub struct BackupContents {
     /// Why they are not in it.
     #[uniffi(default)]
     pub omitted: BackupOmissions,
-    /// Which files they are, each once: only from [`Rimu::export_backup`],
+    /// Which files they are, each for every draft and template that has it
+    /// (so there may be more than `missing_files`): only from [`Rimu::export_backup`],
     /// for the backup it just made. [`backup_summary`] gives none, since the
     /// file does not say.
     #[uniffi(default = [])]
@@ -704,7 +709,7 @@ mod tests {
         let omitted = BackupOmissions { unreadable: 1, ..BackupOmissions::default() };
         let lost = BackupLosses { outgoing_messages: 1, ..BackupLosses::default() };
         assert_eq!((partial.missing_files, partial.omitted, partial.without), (1, omitted, lost));
-        let message = OmittedFile { name: "Out".into(), reason: OmissionReason::Unreadable };
+        let message = OmittedFile { name: "Out".into(), reason: OmissionReason::Unreadable, owner: String::new() };
         assert_eq!((&whole.omitted_files, &partial.omitted_files), (&vec![], &vec![message]));
         let read = backup_summary(file("partial.rimubackup")).unwrap();
         assert_eq!(read, BackupContents { omitted_files: Vec::new(), ..partial }, "the file does not list names");

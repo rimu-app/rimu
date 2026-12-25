@@ -628,9 +628,11 @@ Limits: 100 MiB a file, 1 GiB and 10 000 files in all, 64 MiB of JSON. A file
 over a limit, gone from the disk or unreadable is left out and counted
 (`missing_files`), by reason (`OmittedFiles`; an earlier version noted no
 reasons). A template's file that cannot be read has no known hash and is named
-by a mark instead (`TemplateFileData::missing`). Only the result of the export that made it also names these files
-(`omitted_files`: a filename, or an unsent message's subject); the file has no
-such list and the log gets no names. A draft or template comes back without
+by a mark instead (`TemplateFileData::missing`). Only the result of the export
+that made it also names these files (`omitted_files`: a filename with the
+draft's subject or the template's name as `owner`, once for each of them that
+has the file, or an unsent message's subject); the file has no such list and
+the log gets no names. A draft or template comes back without
 such a file and a message of the outbox not at all; the summary of a file says
 how many there are (`without`), and the reports of an import and a recovery
 which were lost (`LostFile`). Those are counted by draft, by account and
@@ -656,7 +658,8 @@ An export is the same file. An import merges, in one transaction, after an
 automatic backup of the present state. What is there always wins: only empty
 names and signatures are filled, equal entries are skipped, a template whose
 name is taken becomes "Name (2)", a rule whose name is taken by a different one
-is added switched off. Importing a file twice adds nothing.
+is added switched off. Importing a file twice adds nothing; files of templates
+that neither the store nor the file has are reported each time.
 
 An imported file is untrusted. Besides the limits: addresses, host names,
 message ids, file names and MIME types are checked or cleaned, and rules are

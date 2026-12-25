@@ -431,9 +431,19 @@ fn a_templates_missing_files_are_told() {
         assert_eq!(left, ["kept.txt"]);
     }
 
-    // The template is there, as it is in the backup.
+    // The template is there, as it is in the backup, and as little whole.
+    let terms = |store: &Store| store.templates().unwrap().into_iter().filter(|t| t.name.starts_with("Terms")).count();
+    for _ in 0..2 {
+        let report = source.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+        assert_eq!((report.already_there.templates, report.added.templates), (2, 0));
+        assert_eq!((report.missing_files, LostParts::of(&report.lost)), (3, lost));
+    }
+    // One of its files is back: only the others are missing.
+    std::fs::write(path(0), b"gone.txt").unwrap();
     let report = source.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
-    assert_eq!((report.already_there.templates, report.missing_files), (2, 0));
+    assert_eq!((report.already_there.templates, report.missing_files, terms(&source)), (2, 2, 1));
+    let missing = |name: &str| LostFile::TemplateFile { template: "Terms".into(), filename: name.into() };
+    assert_eq!(report.lost, LostFiles::from_iter([missing("broken.txt"), missing("gone.txt")]));
 }
 
 /// Of what one restore lost, a later one that has the files makes good the
