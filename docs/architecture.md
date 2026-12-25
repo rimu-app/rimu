@@ -635,6 +635,9 @@ mail (`action`, `action_batch`, `copied_move`, `draft_tombstone`), because repea
 the word of an old file could undo what happened since. A message deleted or
 a draft discarded just before the damage may therefore be back.
 
+The keys of removed templates (`template_removed`) are not in a backup
+either; a recovery reads them from the damaged database.
+
 `snapshot_tests.rs` compares both lists with the schema: a new table or column
 fails the test until it is backed up or named as left out.
 
@@ -751,14 +754,18 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    tables only, the newest automatic backup that is whole. What the user
    deleted since that backup stays deleted wherever the table could be read;
    from a table that could not be read whole, deleted entries may come back.
-   Templates are two tables, and when only one is damaged the other decides
-   (`recovery_templates.rs`). The list of templates: none is added, and each
-   gets back the files the backup has for it, if the two have a file in
-   common, or the same name with the same text or with a file that is still
-   on this Mac, or the same text as no other. The list of files: a template
-   comes back when its files are listed, with the files listed now, and so
-   does one that never had any. A file that fits no template for certain is
-   told as lost.
+   Templates are two tables, put together by the permanent key that both have
+   and the backup too (`recovery_templates.rs`). One that was read gets back
+   the files the backup has for it. One that was not comes back from the
+   backup with the files still listed for it, unless `template_removed` says
+   that the user removed it. The files listed for one the backup does not know
+   are told as lost. In a database or a backup from before the keys a file
+   goes back only where all that is known agrees: to a template of the same
+   name, subject and text while every file of it is still on this Mac and no
+   other template had it, or, without the list of templates, to the one with
+   exactly the files listed when no other had any of them. Every other file is
+   told as lost and its template comes back without it: a file must not end up
+   in a template it did not belong to.
    A file that a draft, an unsent message or a template of either still names
    and that is gone or damaged on this Mac is taken from the newest automatic
    backup that has it (`fetch_files`): by its hash, or for a template's file by
@@ -2227,7 +2234,8 @@ global and local: no account, no server.
   the app shows that in the editor. Lists are ordered by `name_key`.
 - **Permanent key.** `template.key` (0075) is random and stays when the
   template is renamed, edited, or removed and put back; each of its rows in
-  `template_file` has it as `template_key`, and backups note it.
+  `template_file` has it as `template_key`, and backups note it. It is how a
+  recovery knows a template again, never by name, text or files.
   `template_removed` keeps the key of a removed template under its id, which
   is not given out again, so that `restore_template` finds it. A template from
   a chosen file gets a new key.
