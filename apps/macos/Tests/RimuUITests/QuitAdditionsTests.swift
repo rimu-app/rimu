@@ -361,4 +361,69 @@ final class QuitAdditionsTests: XCTestCase {
         let queued: Int64? = await sending.value
         XCTAssertNotNil(queued)
     }
+
+    /// Queue the failure of a file being read, as its callback does: it runs
+    /// after what is done now, and before the tasks that begins.
+    ///
+    /// - Parameter editor: The draft's editor.
+    private func queueFailure(_ editor: ComposeModel) {
+        Task { @MainActor in
+            editor.additionFailed("Could not read the file")
+            editor.endAddition()
+        }
+    }
+
+    /// A file whose failure is queued already when the app is asked to quit:
+    /// the user is asked, also about a draft that holds nothing else, in a window and in a quick reply.
+    func testAFailureQueuedAtTheQuitRequest() async throws {
+        for (subject, isReply) in [("With a file", false), (nil, false), (nil, true)] {
+            let name: String = "\(subject ?? "blank"), reply: \(isReply)"
+            let (_, model, window) = try await makeEditor(subject: subject)
+            var editor: ComposeModel = window
+            if isReply {
+                await model.perform(.reply)
+                editor = try XCTUnwrap(model.reader.quickReply).compose
+            }
+            editor.beginAddition()
+            var quits: Int = 0
+            let quit: QuitCoordinator = QuitCoordinator(allowTermination: {}, quitAgain: { quits += 1 })
+            queueFailure(editor)
+            _ = quit.answer(.ordinary, isModal: false, work: model.quitWork(timeout: .seconds(3)))
+            try await QuickReplyFixtures.waitUntil { model.quitQuestion.question != nil || quits > 0 }
+            XCTAssertEqual(quits, 0, name)
+            XCTAssertEqual(model.quitQuestion.question?.reason, "Could not read the file.", name)
+            model.quitQuestion.answer(.quitAnyway)
+            try await QuickReplyFixtures.waitUntil { quits == 1 }
+        }
+    }
+
+    /// A file whose failure is queued already when its window disappears, or
+    /// a quick reply's conversation is left: the window opens again with the
+    /// error, also when the draft holds nothing else.
+    func testAFailureQueuedAtTheClose() async throws {
+        for (text, isReply) in [("With a file", false), (nil, false), ("With a file", true), (nil, true)] {
+            let name: String = "\(text ?? "blank"), reply: \(isReply)"
+            let (_, model, window) = try await makeEditor(subject: isReply ? nil : text)
+            _ = model.compose.takePendingOpen()
+            var editor: ComposeModel = window
+            if isReply {
+                await model.perform(.reply)
+                let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
+                editor = quick.compose
+                if let text {
+                    quick.setUserText(text)
+                }
+            }
+            editor.beginAddition()
+            queueFailure(editor)
+            if isReply {
+                model.reader.clear()
+            } else {
+                model.compose.beginClosingWindow(editor)
+            }
+            try await QuickReplyFixtures.waitUntil { model.compose.pendingOpen == [editor.id] }
+            XCTAssertNotNil(model.compose.model(for: editor.id), name)
+            XCTAssertEqual(editor.attachmentNotice, "Could not read the file", name)
+        }
+    }
 }

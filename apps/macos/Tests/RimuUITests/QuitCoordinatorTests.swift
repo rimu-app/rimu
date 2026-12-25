@@ -11,6 +11,8 @@ final class QuitCoordinatorTests: XCTestCase {
     private var ended: [String] = []
     /// How often the drafts were saved.
     private var prepared: Int = 0
+    /// How often what the user has seen was noted.
+    private var begun: Int = 0
     /// The steps after a save, in order.
     private var steps: [String] = []
     /// How often something turns out to be unsaved after the services stopped.
@@ -42,6 +44,7 @@ final class QuitCoordinatorTests: XCTestCase {
     private func makeCoordinator() -> QuitCoordinator {
         ended = []
         prepared = 0
+        begun = 0
         steps = []
         stayedFor = []
         outcomes = []
@@ -69,6 +72,7 @@ final class QuitCoordinatorTests: XCTestCase {
     /// - Returns: The steps.
     private func work() -> QuitWork {
         QuitWork(
+            begin: { [self] in begun += 1 },
             save: { [self] givenUp in
                 leftOut.append(Set(givenUp.filter { $1 == version($0) }.keys))
                 try? await Task.sleep(for: .milliseconds(20))
@@ -205,6 +209,9 @@ final class QuitCoordinatorTests: XCTestCase {
             let quit: QuitCoordinator = makeCoordinator()
             outcomes = [unsaved]
             XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work()), .terminateCancel)
+            XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work()), .terminateCancel)
+            XCTAssertEqual(begun, 1, "at once, and not again for the same quit")
+            steps = []
             run(in: .default)
             XCTAssertEqual(ended, [], "the app is not asked to quit")
             XCTAssertEqual(steps, ["stay"], "and nothing was sent or stopped")
@@ -213,6 +220,7 @@ final class QuitCoordinatorTests: XCTestCase {
 
             stayedFor = []
             XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work()), .terminateCancel, "it tries again")
+            XCTAssertEqual(begun, 2)
             run(in: .default)
             XCTAssertEqual(ended, ["quit"])
             XCTAssertEqual(steps, ["stay", "send", "stop"])

@@ -307,8 +307,6 @@ final class QuitUnsavedDraftTests: XCTestCase {
         let quit: QuitCoordinator = QuitCoordinator(allowTermination: {}, quitAgain: { quits += 1 })
         let work: QuitWork = model.quitWork(timeout: .seconds(5))
         XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work), .terminateCancel)
-        // The quit waits for the files by now.
-        try await Task.sleep(for: .milliseconds(50))
         for editor in [first, second] {
             editor.additionFailed("Could not read the file")
             editor.endAddition()
@@ -337,8 +335,6 @@ final class QuitUnsavedDraftTests: XCTestCase {
         let quit: QuitCoordinator = QuitCoordinator(allowTermination: {}, quitAgain: { quits += 1 })
         let work: QuitWork = model.quitWork(timeout: .seconds(5))
         XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work), .terminateCancel)
-        // The quit waits for the files by now.
-        try await Task.sleep(for: .milliseconds(50))
         for editor in [first, second] {
             editor.additionFailed("Could not read the file")
             editor.endAddition()

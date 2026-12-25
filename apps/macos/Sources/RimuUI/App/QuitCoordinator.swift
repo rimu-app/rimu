@@ -112,6 +112,8 @@ final class QuitCoordinator {
             return .terminateNow
         case .idle:
             stage = .preparing(isHeld: holds, sessionEnds: sessionEnds)
+            // Not in the task: a file being read can fail before that runs.
+            work.begin()
             Task { @MainActor in await self.carryOut(work) }
         case .preparing(let isHeld, let ends):
             stage = .preparing(isHeld: isHeld || holds, sessionEnds: ends || sessionEnds)

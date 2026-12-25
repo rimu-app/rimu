@@ -1625,7 +1625,7 @@ by the app when it is done. A file, an image or a template still being added
 to a draft is waited for within the 3 s and saved with it, also when the
 draft is empty otherwise or its window just closed, even when it arrives
 while the closing window saves
-(`ComposeCenter.awaitAdditions`); one that cannot be added at any time during the quit counts as a failed save.
+(`ComposeCenter.awaitAdditions`); one that cannot be added at any time from the quit request on counts as a failed save.
 When a draft could not be saved, or not in time
 (`QuitPreparation`), the main window comes to the front and asks, "“Q1
 roadmap review” isn't saved" with the reason (`UnsavedReason`; Figma

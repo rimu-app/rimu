@@ -194,16 +194,28 @@ public final class ComposeCenter {
     /// A compose window closed: its editor leaves the screen, writes
     /// what it holds, and is forgotten or kept (`windowClosed`). One that
     /// something is still being added to, or was while it was written, is
-    /// forgotten after that (`awaitAdditions`).
+    /// forgotten after that (`awaitAdditions`). What the user saw of it is
+    /// noted here, not in the task: a file being read can fail before that runs.
+    ///
+    /// - Parameter model: The window's editor.
+    /// - Returns: The writing and what follows it.
+    @discardableResult
+    public func beginClosingWindow(_ model: ComposeModel) -> Task<Void, Never> {
+        model.noteLeft()
+        model.failuresWhenLeft = model.failedAdditions
+        return Task { @MainActor in
+            await model.windowDidClose()
+            if !awaitAdditions(of: model) {
+                windowClosed(model.id)
+            }
+        }
+    }
+
+    /// Close a compose window (`beginClosingWindow`) and wait until its editor is written.
     ///
     /// - Parameter model: The window's editor.
     public func closeWindow(_ model: ComposeModel) async {
-        model.noteLeft()
-        model.failuresWhenLeft = model.failedAdditions
-        await model.windowDidClose()
-        if !awaitAdditions(of: model) {
-            windowClosed(model.id)
-        }
+        await beginClosingWindow(model).value
     }
 
     /// Keep an editor nothing shows any more while a file, an image or a

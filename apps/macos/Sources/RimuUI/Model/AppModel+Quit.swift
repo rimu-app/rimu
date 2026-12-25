@@ -13,6 +13,7 @@ extension AppModel {
     /// - Returns: The steps, for `QuitCoordinator`; they hold the model weakly.
     func quitWork(timeout: Duration) -> QuitWork {
         QuitWork(
+            begin: { [weak self] in self?.noteQuitRequest() },
             save: { [weak self] in await self?.prepareForQuit(timeout: timeout, without: $0) ?? .saved },
             version: { [weak self] in self?.quitEditor($0)?.quitVersion },
             ask: { [weak self] in await self?.askAboutUnsaved($0) ?? .quitAnyway },
@@ -25,13 +26,21 @@ extension AppModel {
             stay: { [weak self] in self?.showUnsaved($0) })
     }
 
+    /// The app was asked to quit: a file that could not be added to a draft
+    /// counts from now on, or from when its editor left the screen. The
+    /// first save begins later, and one can fail in between.
+    func noteQuitRequest() {
+        failuresBeforeQuit = Dictionary(
+            uniqueKeysWithValues: quitEditors(with: compose.leftEditors).map { ($0.id, $0.failuresSeen) })
+    }
+
     /// Before quitting: save every open draft worth keeping, in a compose
     /// window or a quick reply's box, and those of boxes just left, and let
     /// an account removal under way finish, waiting at most `timeout`.
     /// Nothing else changes, so the app can stay open when a draft is not saved.
-    /// A file that could not be added counts from the first of the quit's
-    /// saves on, also when that was between two of them: the user has not decided about it.
-    /// In an editor that left the screen it counts from then on. Trying again
+    /// A file that could not be added counts from the request on
+    /// (`noteQuitRequest`), also when that was between two saves: the user has not decided about it.
+    /// Trying again
     /// does not read the file again, so it counts until the app stays
     /// (`showUnsaved`) or the user quits without that draft.
     ///
@@ -52,9 +61,10 @@ extension AppModel {
         }
         // Held here: nothing else may hold an editor whose box was left.
         let left: [ComposeModel] = compose.leftEditors
-        var failures: [UUID: Int] =
-            failuresBeforeQuit
-            ?? Dictionary(uniqueKeysWithValues: quitEditors(with: left).map { ($0.id, $0.failuresSeen) })
+        if failuresBeforeQuit == nil {
+            noteQuitRequest()
+        }
+        var failures: [UUID: Int] = failuresBeforeQuit ?? [:]
         // The user decided about those: only later ones are asked about.
         failures.merge(givenUp.mapValues(\.failedAdditions)) { max($0, $1) }
         failuresBeforeQuit = failures

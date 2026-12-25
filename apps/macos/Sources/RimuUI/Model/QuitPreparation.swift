@@ -61,6 +61,9 @@ struct QuitVersion: Equatable, Sendable {
 /// What the app does around a quit, step by step (`QuitCoordinator` decides
 /// which of them happen).
 struct QuitWork {
+    /// Note what the user has seen, at the request itself: what goes wrong
+    /// from then on they have yet to decide about.
+    let begin: @MainActor () -> Void
     /// Save the open drafts, within a time limit, but for editors that still
     /// hold just what the user quits without.
     let save: @MainActor (_ givenUp: [UUID: QuitVersion]) async -> QuitPreparation

@@ -115,12 +115,8 @@ struct ComposeWindow: View {
         .onDisappear {
             keyMonitor.stop()
             trafficLights.detach()
-            let model: ComposeModel = self.model
-            let center: ComposeCenter = self.center
             center.windowLostKeyboard(model.id)
-            Task { @MainActor in
-                await center.closeWindow(model)
-            }
+            center.beginClosingWindow(model)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             // The palette's "Insert Template…" writes into the window used last, and the
