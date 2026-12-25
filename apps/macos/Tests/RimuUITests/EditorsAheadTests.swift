@@ -11,75 +11,6 @@ import XCTest
 /// into it. All keys here are real events through the window's monitor.
 @MainActor
 final class EditorsAheadTests: XCTestCase {
-    /// A mail window with its keys, as `KeyCommands` sets it up.
-    @MainActor
-    private final class KeyWindow {
-        /// The window.
-        let window: NSWindow = KeyPresses.makeWindow()
-        /// Its monitor.
-        let monitor: KeyCommandMonitor = KeyCommandMonitor()
-        /// The text that stands for the reply box's.
-        let text: NSTextView = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 50))
-        /// The tasks of the commands given.
-        private(set) var tasks: [Task<Void, Never>] = []
-        /// The app.
-        private let model: AppModel
-
-        /// Start reading keys.
-        ///
-        /// - Parameters:
-        ///   - model: The app.
-        ///   - messageWindow: The message window it is; `nil` for the main window.
-        init(_ model: AppModel, messageWindow: UUID? = nil) {
-            self.model = model
-            window.contentView?.addSubview(text)
-            monitor.window = window
-            monitor.keepKeys(of: model, inMessageWindow: messageWindow)
-            monitor.isSuspended = {
-                messageWindow.map(model.suspendsShortcuts(inMessageWindow:)) ?? model.suspendsWindowShortcuts
-            }
-            monitor.quickReplyOwnsTyping = { model.quickReplyOwnsTyping }
-            monitor.quickReplyKey = { model.handleQuickReplyKey($0) }
-            monitor.start(
-                perform: { [weak self] in self?.tasks.append(model.start($0)) }, leaveSearch: {}, searchKey: { _ in false },
-                tabKey: { model.handleTabKey($0) }, threadKey: { _ in false })
-        }
-
-        /// Type letters, none of which reaches a text by itself.
-        ///
-        /// - Parameter letters: The letters.
-        func type(_ letters: String) throws {
-            for letter in letters {
-                try KeyPresses.press(String(letter), keyCode: letter == "#" ? kVK_ANSI_3 : kVK_ANSI_E, in: window)
-            }
-        }
-
-        /// Wait for the commands given.
-        func finish() async {
-            for task in tasks {
-                await task.value
-            }
-        }
-
-        /// Press a mouse button in the window.
-        ///
-        /// - Parameter type: Which.
-        func click(_ type: NSEvent.EventType) throws {
-            NSApplication.shared.sendEvent(
-                try XCTUnwrap(
-                    NSEvent.mouseEvent(
-                        with: type, location: NSPoint(x: 150, y: 80), modifierFlags: [],
-                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                        eventNumber: 0, clickCount: 1, pressure: 1)))
-        }
-
-        /// Stop.
-        func close() {
-            monitor.stop()
-            window.close()
-        }
-    }
-
     /// Send a reply from the box of the conversation in front and take it back.
     ///
     /// - Parameter model: The app.
@@ -106,7 +37,7 @@ final class EditorsAheadTests: XCTestCase {
         XCTAssertEqual(service.ids(in: 10), [7, 8, 9])
         XCTAssertEqual(model.activeReader.quickReply?.isOpen, true)
         XCTAssertFalse(model.menuEnables(.archive))
-        keys.window.makeFirstResponder(keys.text)
+        try keys.focusBox()
         try await QuickReplyFixtures.waitUntil { !keys.text.string.isEmpty }
         XCTAssertEqual(keys.text.string, "#e")
         XCTAssertFalse(model.suspendsWindowShortcuts)
@@ -132,7 +63,7 @@ final class EditorsAheadTests: XCTestCase {
             await keys.finish()
             try keys.type("j")
             XCTAssertEqual(model.reader.quickReply?.isOpen, true, key)
-            keys.window.makeFirstResponder(keys.text)
+            try keys.focusBox()
             // This one is the text's, which only the key window gets from the application.
             try keys.type("e")
             XCTAssertEqual(keys.text.string, "#ej", key)
@@ -157,7 +88,7 @@ final class EditorsAheadTests: XCTestCase {
         window.contentView?.addSubview(text)
         let delivery: HeldKeyDelivery = HeldKeyDelivery()
         delivery.window = window
-        delivery.take = { model.editors.takeTyped(for: id) }
+        delivery.keepKeys(of: model.editors, in: { .compose(id) })
         model.compose.windowBecameKey(id)
         XCTAssertFalse(model.suspendsWindowShortcuts)
         XCTAssertEqual(text.string, "")
@@ -225,6 +156,130 @@ final class EditorsAheadTests: XCTestCase {
         XCTAssertEqual(service.ids(in: 10), [7, 8, 9])
     }
 
+    /// The keys are for the new compose window while the reply box still has
+    /// the keyboard: it gets none of them, nor what is pasted.
+    func testAnotherBoxWithTheKeyboardGetsNothing() async throws {
+        let (service, model) = await CommandOrderFixtures.makeApp()
+        let keys: KeyWindow = KeyWindow(model)
+        defer { keys.close() }
+        await model.openQuickReply(.reply)
+        try keys.focusBox()
+        try await QuickReplyFixtures.waitUntil { !model.suspendsWindowShortcuts }
+        let composing: Task<Void, Never>? = model.startFromMenu(.compose)
+        try keys.type("x")
+        await composing?.value
+        try keys.type("#")
+        XCTAssertEqual(keys.text.string, "")
+        XCTAssertTrue(try keys.isTaken("v"), "Paste")
+        XCTAssertFalse(try keys.isTaken("n"), "New Message goes on to the menu")
+        let id: UUID = try XCTUnwrap(model.compose.pendingOpen.first)
+        XCTAssertNil(model.editors.takeNext(for: id), "its window is not in front yet")
+        model.compose.windowBecameKey(id)
+        XCTAssertEqual(model.editors.takeNext(for: id)?.characters, "x")
+        XCTAssertEqual(model.editors.takeNext(for: id)?.characters, "#")
+        XCTAssertNil(model.editors.takeNext(for: id))
+        XCTAssertEqual(service.ids(in: 10), [7, 8, 9])
+        // The box still has the keyboard of its own window.
+        XCTAssertFalse(try keys.isTaken("v"))
+    }
+
+    /// The same while another compose window has the keyboard, whose own keys
+    /// do nothing either; once the new one is in front its keys are its text's.
+    func testAnotherComposeWindowGetsNothing() async throws {
+        let (_, model) = await CommandOrderFixtures.makeApp()
+        await model.start(.compose).value
+        let old: UUID = try XCTUnwrap(model.compose.takePendingOpen().first)
+        let before: ComposeKeyWindow = ComposeKeyWindow(model, draft: old) { key in
+            XCTFail("\(key)")
+            return true
+        }
+        defer { before.close() }
+        model.compose.windowBecameKey(old)
+        before.window.makeFirstResponder(before.text)
+        try await QuickReplyFixtures.waitUntil { !model.editors.areExpected(from: .compose(old)) }
+
+        let composing: Task<Void, Never>? = model.startFromMenu(.compose)
+        for (letter, code) in [("h", kVK_ANSI_H), ("\r", kVK_Return), ("i", kVK_ANSI_I)] {
+            try KeyPresses.press(letter, keyCode: code, in: before.window)
+        }
+        XCTAssertEqual(before.text.string, "")
+        await composing?.value
+        let new: UUID = try XCTUnwrap(model.compose.takePendingOpen().first)
+        let next: ComposeKeyWindow = ComposeKeyWindow(model, draft: new)
+        defer { next.close() }
+        model.compose.windowLostKeyboard(old)
+        model.compose.windowBecameKey(new)
+        XCTAssertFalse(model.editors.areExpected(from: .compose(old)))
+        XCTAssertFalse(model.suspendsWindowShortcuts)
+        // Its text has the keyboard later than the window.
+        try KeyPresses.press("!", keyCode: kVK_ANSI_1, in: next.window)
+        next.window.makeFirstResponder(next.text)
+        try await QuickReplyFixtures.waitUntil { next.text.string.hasSuffix("!") }
+        XCTAssertEqual(next.text.string, "h\ni!")
+        XCTAssertEqual(before.text.string, "")
+        // A click in the old one is something else: the keys are its own again.
+        model.compose.windowLostKeyboard(new)
+        model.compose.windowBecameKey(old)
+        model.startFromMenu(.compose)
+        XCTAssertTrue(model.editors.areExpected(from: .compose(old)))
+        try KeyPresses.click(in: before.window)
+        XCTAssertFalse(model.editors.areExpected(from: .compose(old)))
+    }
+
+    /// In the app's own window: a reply is opened in one tab while the text of
+    /// the reply in another one still has the keyboard. That one gets nothing.
+    func testTheTextOfTheTabBeforeGetsNothing() async throws {
+        let (service, model) = await CommandOrderFixtures.makeApp()
+        let window: NSWindow = KeyPresses.makeWindow()
+        window.setContentSize(NSSize(width: 1200, height: 800))
+        window.contentView = NSHostingView(rootView: MainWindow(model: model))
+        defer { window.close() }
+        await model.openInNewTab(8)
+        await model.openQuickReply(.reply)
+        let other: QuickReplyModel = try XCTUnwrap(model.activeReader.quickReply)
+        try await QuickReplyFixtures.waitUntil { window.firstResponder is NSTextView && !model.suspendsWindowShortcuts }
+        try KeyPresses.press("o", keyCode: kVK_ANSI_O, in: window)
+        model.tabs.selectMailbox()
+        let task: Task<Void, Never> = model.start(.reply)
+        // The view of the other tab is still there, and has the keyboard.
+        XCTAssertTrue(window.firstResponder is NSTextView)
+        try KeyPresses.press("h", keyCode: kVK_ANSI_H, in: window)
+        try KeyPresses.press("i", keyCode: kVK_ANSI_I, in: window)
+        await task.value
+        try await QuickReplyFixtures.waitUntil { model.reader.quickReply?.userText.contains("hi") ?? false }
+        XCTAssertFalse(other.userText.contains("h"), other.userText)
+        XCTAssertEqual(service.ids(in: 10), [7, 8, 9])
+    }
+
+    /// In the app's own window: what is typed after Undo Send goes into the
+    /// reply that comes back, whose tab is shown again, and not into the one
+    /// to somebody else that is open in front.
+    func testUndoSendInAnotherTabTypesIntoTheReplyItRestores() async throws {
+        let (service, model) = await CommandOrderFixtures.makeApp()
+        let window: NSWindow = KeyPresses.makeWindow()
+        window.setContentSize(NSSize(width: 1200, height: 800))
+        window.contentView = NSHostingView(rootView: MainWindow(model: model))
+        window.contentView?.layoutSubtreeIfNeeded()
+        defer { window.close() }
+        await model.openQuickReply(.reply)
+        let first: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
+        first.compose.setAddresses(.to, "ann@example.com")
+        first.setUserText("a")
+        _ = await first.compose.send()
+        await model.queuedRefreshTask?.value
+        await model.openInNewTab(8)
+        await model.openQuickReply(.reply)
+        let other: QuickReplyModel = try XCTUnwrap(model.activeReader.quickReply)
+        let undoing: Task<Void, Never> = model.startUndoFromBar()
+        try KeyPresses.press("h", keyCode: kVK_ANSI_H, in: window)
+        try KeyPresses.press("i", keyCode: kVK_ANSI_I, in: window)
+        await undoing.value
+        try await QuickReplyFixtures.waitUntil { first.userText.contains("hi") }
+        XCTAssertNil(model.tabs.active)
+        XCTAssertFalse(other.userText.contains("h"), other.userText)
+        XCTAssertEqual(service.ids(in: 10), [7, 8, 9])
+    }
+
     /// A click takes the keys back, also when the editor opens only after it, and what was typed is gone.
     func testAClickHasTheKeys() async throws {
         for button in [NSEvent.EventType.leftMouseDown, .rightMouseDown] {
@@ -238,7 +293,7 @@ final class EditorsAheadTests: XCTestCase {
                     await keys.finish()
                 }
                 XCTAssertTrue(model.suspendsWindowShortcuts)
-                try keys.click(button)
+                try KeyPresses.click(button, in: keys.window)
                 await keys.finish()
                 XCTAssertFalse(model.suspendsWindowShortcuts, "before: \(isBefore)")
                 try keys.type("#")
@@ -251,19 +306,132 @@ final class EditorsAheadTests: XCTestCase {
         }
     }
 
-    /// An editor that never has the keyboard gives the keys back after a while.
-    func testTheKeysComeBackAfterAWhile() async throws {
+    /// However long the core or the system takes, no key acts on the mail,
+    /// and the text gets all of them.
+    func testTheKeysWaitAsLongAsItTakes() async throws {
         let (service, model) = await CommandOrderFixtures.makeApp()
-        XCTAssertEqual(model.editors.limit, .seconds(2))
-        model.editors.limit = .milliseconds(80)
         let keys: KeyWindow = KeyWindow(model)
         defer { keys.close() }
-        await model.start(.reply).value
-        XCTAssertTrue(model.suspendsWindowShortcuts)
-        try await QuickReplyFixtures.waitUntil { !model.suspendsWindowShortcuts }
+        service.callHold.holdNext()
+        try KeyPresses.press("r", keyCode: kVK_ANSI_R, in: keys.window)
+        try keys.type("h")
+        try await Task.sleep(for: .milliseconds(2200))
+        try keys.type("#")
+        service.callHold.cancel()
+        await keys.finish()
+        XCTAssertEqual(model.reader.quickReply?.isOpen, true)
+        try keys.type("e")
+        try await Task.sleep(for: .milliseconds(2200))
         try keys.type("#")
         await keys.finish()
-        XCTAssertEqual(service.ids(in: 10), [8, 9])
+        XCTAssertEqual(service.ids(in: 10), [7, 8, 9])
+        try keys.focusBox()
+        try await QuickReplyFixtures.waitUntil { keys.text.string == "h#e#" }
+        XCTAssertFalse(model.suspendsWindowShortcuts)
+    }
+
+    /// Esc gives the keys back, before and after the editor is there, and does nothing else.
+    func testEscGivesTheKeysBack() async throws {
+        for isBefore in [true, false] {
+            let (service, model) = await CommandOrderFixtures.makeApp()
+            let keys: KeyWindow = KeyWindow(model)
+            defer { keys.close() }
+            service.callHold.holdNext()
+            try KeyPresses.press("r", keyCode: kVK_ANSI_R, in: keys.window)
+            try keys.type("x")
+            if !isBefore {
+                service.callHold.cancel()
+                await keys.finish()
+            }
+            XCTAssertTrue(model.suspendsWindowShortcuts)
+            try KeyPresses.press("\u{1B}", keyCode: kVK_Escape, in: keys.window)
+            XCTAssertFalse(model.suspendsWindowShortcuts, "before: \(isBefore)")
+            XCTAssertEqual(model.list.selectedID, 7)
+            service.callHold.cancel()
+            await keys.finish()
+            XCTAssertFalse(model.suspendsWindowShortcuts, "before: \(isBefore)")
+            try keys.focusBox()
+            try await Task.sleep(for: .milliseconds(20))
+            XCTAssertEqual(keys.text.string, "")
+        }
+    }
+
+    /// An editor that is closed before it had the keyboard gives the keys back too.
+    func testClosingTheEditorGivesTheKeysBack() async throws {
+        let (_, model) = await CommandOrderFixtures.makeApp()
+        await model.start(.reply).value
+        XCTAssertTrue(model.suspendsWindowShortcuts)
+        model.closeQuickReply()
+        XCTAssertFalse(model.suspendsWindowShortcuts)
+        try XCTUnwrap(model.reader.quickReply).open()
+        XCTAssertFalse(model.suspendsWindowShortcuts, "opened again it is not the one waited for")
+
+        await model.start(.compose).value
+        XCTAssertTrue(model.suspendsWindowShortcuts)
+        let id: UUID = try XCTUnwrap(model.compose.takePendingOpen().first)
+        let closing: Task<Void, Never> = model.compose.beginClosingWindow(try XCTUnwrap(model.compose.model(for: id)))
+        XCTAssertFalse(model.suspendsWindowShortcuts, "at once, not when it is saved")
+        await closing.value
+
+        await model.openInWindow(8)
+        let window: UUID = try XCTUnwrap(model.messageWindows.windows.first).id
+        model.messageWindows.focus(window)
+        await model.start(.reply).value
+        XCTAssertTrue(model.suspendsShortcuts(in: .message(window)))
+        model.leaveQuestions(of: .message(window))
+        XCTAssertFalse(model.suspendsShortcuts(in: .message(window)))
+    }
+
+    /// A reply to the open row while several are selected: the reading pane
+    /// shows its box, which would never have the keyboard behind the selection.
+    func testAReplyEndsTheSelectionThatHidesIt() async throws {
+        let (service, model) = await CommandOrderFixtures.makeApp()
+        await model.start(.extendSelectionDown).value
+        XCTAssertTrue(model.showsBulkView)
+        await model.start(.reply).value
+        XCTAssertFalse(model.showsBulkView)
+        XCTAssertEqual(model.list.selectedID, 7, "the conversation answered")
+        XCTAssertTrue(model.suspendsWindowShortcuts)
+        await model.start(.trash).value
+        XCTAssertEqual(service.ids(in: 10), [7, 8, 9])
+    }
+
+    /// Every box of the app gives its text the keyboard when it opens, a
+    /// forward's its address input while it has no recipient: the keys wait for that.
+    func testEveryRealBoxTakesTheKeyboard() async throws {
+        let (service, model) = await CommandOrderFixtures.makeApp()
+        let window: NSWindow = KeyPresses.makeWindow()
+        window.setContentSize(NSSize(width: 1200, height: 800))
+        window.contentView = NSHostingView(rootView: MainWindow(model: model))
+        window.contentView?.layoutSubtreeIfNeeded()
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(200))
+        /// Type after a command, and wait for the keys to be somewhere.
+        func type(_ letters: String, after command: MailCommand, _ name: String) async throws {
+            window.makeFirstResponder(nil)
+            let task: Task<Void, Never> = model.start(command)
+            for letter in letters {
+                try KeyPresses.press(String(letter), keyCode: letter == "\t" ? kVK_Tab : kVK_ANSI_E, in: window)
+            }
+            await task.value
+            try await QuickReplyFixtures.waitUntil { !model.suspendsWindowShortcuts }
+            XCTAssertTrue(window.firstResponder is NSTextView, name)
+        }
+        try await type("anna@example.com\tHello", after: .forward, "a new forward")
+        let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
+        XCTAssertTrue(quick.userText.contains("Hello"), "what follows a Tab is typed where that leads: \(quick.userText)")
+        // A window of a test is never the key window: its Tab does not go through the box's own keys.
+        quick.compose.setAddresses(.to, "anna@example.com, ")
+        model.closeQuickReply()
+        try await type("2", after: .reply, "a closed forward with a recipient")
+        XCTAssertTrue(quick.userText.contains("2"), quick.userText)
+        _ = await quick.compose.send()
+        await model.queuedRefreshTask?.value
+        try await type("3", after: .undo, "a forward taken back")
+        XCTAssertTrue(quick.userText.contains("3"), quick.userText)
+        try await type("4", after: .replyAll, "another mode")
+        XCTAssertTrue(quick.userText.contains("4"), quick.userText)
+        XCTAssertEqual(service.ids(in: 10), [7, 8, 9])
     }
 
     /// A command that opens nothing leaves the keys to the window.
@@ -295,7 +463,7 @@ final class EditorsAheadTests: XCTestCase {
             XCTAssertNil(task, "\(command)")
         }
         XCTAssertEqual(service.ids(in: 10), [7, 8, 9])
-        keys.window.makeFirstResponder(keys.text)
+        try keys.focusBox()
         XCTAssertEqual(keys.text.string, "", "a chord types nothing")
     }
 
@@ -312,7 +480,7 @@ final class EditorsAheadTests: XCTestCase {
         }
         model.messageWindows.focus(window)
         await model.start(.reply).value
-        XCTAssertTrue(model.suspendsShortcuts(inMessageWindow: window))
+        XCTAssertTrue(model.suspendsShortcuts(in: .message(window)))
         XCTAssertFalse(model.suspendsWindowShortcuts)
         try other.type("#")
         await other.finish()
@@ -322,14 +490,14 @@ final class EditorsAheadTests: XCTestCase {
         await main.finish()
         XCTAssertEqual(service.ids(in: 10), [8, 9])
         model.messageWindows.focus(window)
-        other.window.makeFirstResponder(other.text)
+        try other.focusBox()
         try await QuickReplyFixtures.waitUntil { !other.text.string.isEmpty }
         XCTAssertEqual(other.text.string, "#")
 
         model.messageWindows.blur(window)
         await model.start(.compose).value
         XCTAssertTrue(model.suspendsWindowShortcuts)
-        XCTAssertTrue(model.suspendsShortcuts(inMessageWindow: window))
+        XCTAssertTrue(model.suspendsShortcuts(in: .message(window)))
     }
 
     /// Every other way to open an editor has the keys too, until its window has the keyboard.
@@ -383,9 +551,9 @@ final class EditorsAheadTests: XCTestCase {
     func testAQuestionInFrontKeepsNothing() async throws {
         let (_, model) = await CommandOrderFixtures.makeApp()
         await model.start(.reply).value
-        XCTAssertTrue(model.keepsKeys(ofMessageWindow: nil))
+        XCTAssertTrue(model.keepsKeys(of: model.mainWindow))
         await model.askToEmptyTrash(.smart(.trash))
-        XCTAssertFalse(model.keepsKeys(ofMessageWindow: nil))
+        XCTAssertFalse(model.keepsKeys(of: model.mainWindow))
         XCTAssertTrue(model.suspendsWindowShortcuts)
     }
 }

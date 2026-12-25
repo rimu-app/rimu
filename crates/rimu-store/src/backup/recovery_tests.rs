@@ -574,6 +574,85 @@ fn templates_come_back_for_the_files_that_are_left() {
     }
 }
 
+/// An earlier version was stopped after it had written its plan, which said
+/// less of the templates than one does now, or also after it had moved the
+/// damaged files away. The templates come back as without the stop: with the
+/// files listed for them, and with those of nobody told as lost.
+#[test]
+fn a_recovery_an_earlier_version_began_puts_the_templates_together() {
+    let mut wrong = Vec::new();
+    for keys in [false, true] {
+        for lists_files in [false, true] {
+            for is_moved in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let places = places(dir.path());
+                let store = full_store(&places.store);
+                template(&store, "Quote", &["rates.txt"]);
+                let old = template(&store, "Old", &["old.txt"]);
+                if !keys {
+                    let clear = "UPDATE template SET key = ''; UPDATE template_file SET template_key = ''";
+                    store.write(|tx| Ok(tx.execute_batch(clear)?)).unwrap();
+                }
+                store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+                store.remove_template(old).unwrap();
+                template(&store, "New", &["new.txt"]);
+                spoil_table(store, &places.store, "template");
+                let work = places.store.join(WORK_DIR);
+                crate::private_dir::create_private_dir(&work).unwrap();
+                let messages = BlobStore::open(&places.store.join(BLOBS_DIR)).unwrap();
+                let plan = salvage(&places, &work, &messages, NOW).unwrap();
+                let folder = places.damaged.join(&plan.folder);
+                if is_moved {
+                    std::fs::create_dir_all(&folder).unwrap();
+                    std::fs::rename(places.store.join(DB_NAME), folder.join(DB_NAME)).unwrap();
+                    std::fs::write(work.join(MOVED), b"").unwrap();
+                }
+                let mut json = serde_json::json!({ "folder": plan.folder, "incomplete": plan.incomplete });
+                if lists_files {
+                    let files: Vec<_> = plan.unread_templates.iter().map(|template| &template.files).collect();
+                    json["stray_template_files"] = serde_json::json!(files);
+                }
+                std::fs::write(work.join(PLAN), json.to_string()).unwrap();
+
+                let report = recover(&places, NOW).unwrap();
+                let found = templates(&Store::open(&places.store).unwrap());
+                // Without keys nobody knows whether one was removed.
+                let expected: &[(&str, &[&str])] = &[("Offer", &["price.pdf"]), ("Old", &[]), ("Quote", &["rates.txt"])];
+                let expected = list(expected).into_iter().filter(|(name, _)| !keys || name != "Old").collect::<Vec<_>>();
+                if found != expected || report.lost != lost_files(&[("", "new.txt")]) || report.damaged_files != folder {
+                    wrong.push(format!(
+                        "keys: {keys}, lists files: {lists_files}, moved: {is_moved}: {found:?}, lost {:?}",
+                        report.lost
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The copy that an earlier version made does not open any more: what it had
+/// read from it is used.
+#[test]
+fn a_recovery_an_earlier_version_began_goes_on_without_its_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let places = places(dir.path());
+    let store = full_store(&places.store);
+    template(&store, "Quote", &["rates.txt"]);
+    spoil_table(store, &places.store, "mailbox_message");
+    let work = places.store.join(WORK_DIR);
+    crate::private_dir::create_private_dir(&work).unwrap();
+    let messages = BlobStore::open(&places.store.join(BLOBS_DIR)).unwrap();
+    let plan = salvage(&places, &work, &messages, NOW).unwrap();
+    let json = serde_json::json!({ "folder": plan.folder, "incomplete": plan.incomplete });
+    std::fs::write(work.join(PLAN), json.to_string()).unwrap();
+    std::fs::write(work.join(COPY), "no database").unwrap();
+
+    recover(&places, NOW).unwrap();
+    let found = templates(&Store::open(&places.store).unwrap());
+    assert_eq!(found, list(&[("Offer", &["price.pdf"]), ("Quote", &["rates.txt"])]));
+}
+
 /// Files of a draft and parts of a rule that were lost are put back into
 /// the draft and the rule that were not.
 #[test]

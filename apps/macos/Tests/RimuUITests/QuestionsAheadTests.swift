@@ -143,14 +143,14 @@ final class QuestionsAheadTests: XCTestCase {
         service.callHold.holdNext()
         let asking: Task<Void, Never> = model.start(.trash)
         try await QuickReplyFixtures.waitUntil { service.callHold.isHolding }
-        XCTAssertTrue(model.suspendsShortcuts(inMessageWindow: window.id))
+        XCTAssertTrue(model.suspendsShortcuts(in: .message(window.id)))
         XCTAssertFalse(model.suspendsWindowShortcuts)
         service.callHold.cancel()
         await asking.value
-        XCTAssertNotNil(model.deletionRequest(inMessageWindow: window.id))
-        XCTAssertTrue(model.suspendsShortcuts(inMessageWindow: window.id))
-        model.cancelDeletion(inMessageWindow: window.id)
-        XCTAssertFalse(model.suspendsShortcuts(inMessageWindow: window.id))
+        XCTAssertNotNil(model.deletionRequest(in: .message(window.id)))
+        XCTAssertTrue(model.suspendsShortcuts(in: .message(window.id)))
+        model.cancelDeletion(in: .message(window.id))
+        XCTAssertFalse(model.suspendsShortcuts(in: .message(window.id)))
     }
 
     /// Nothing to ask about: the keys are the list's again.

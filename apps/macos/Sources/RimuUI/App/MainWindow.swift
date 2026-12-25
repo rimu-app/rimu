@@ -124,7 +124,7 @@ public struct MainWindow: View {
             }
         }
         .overlay {
-            switch model.question(inMessageWindow: nil) {
+            switch model.question(in: model.mainWindow) {
             case .quit(let question):
                 QuitQuestionDialog(model: model.quitQuestion, question: question)
             case .folderDelete(let request):
@@ -135,7 +135,7 @@ public struct MainWindow: View {
                 EmptyView()
             }
         }
-        .onDisappear { model.leaveQuestions(ofMessageWindow: nil) }
+        .onDisappear { model.leaveQuestions(of: model.mainWindow) }
         .modifier(KeyCommands(
             perform: { command in model.start(command) },
             leaveSearch: { model.startOnSearchResults() },
@@ -155,7 +155,7 @@ public struct MainWindow: View {
             // In a mail tab there is no list: Up and Down stay with the message (they scroll it).
             listArrows: { [model] in model.tabs.active == nil },
             isSuspended: { [model] in model.suspendsWindowShortcuts },
-            editors: (model, nil),
+            editors: (model, { [model] in model.mainWindow }),
             quickReplyOwnsTyping: { [model] in model.quickReplyOwnsTyping },
             quickReplyKey: { [model] key in model.handleQuickReplyKey(key) },
             findOwnsTyping: { [model] in model.findOwnsTyping },

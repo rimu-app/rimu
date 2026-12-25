@@ -176,7 +176,7 @@ final class CommandTripleTests: CommandPairTestCase {
             }
             if isAwaited {
                 await tasks[0].value
-                XCTAssertNotNil(model.deletionRequest(inMessageWindow: nil))
+                XCTAssertNotNil(model.deletionRequest(in: model.mainWindow))
             } else if index == 0, pace == .slow {
                 var isOver: Bool = false
                 let first: Task<Void, Never> = tasks[0]

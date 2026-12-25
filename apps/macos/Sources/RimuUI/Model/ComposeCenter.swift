@@ -18,7 +18,7 @@ public final class ComposeCenter {
     /// "Insert Template…" writes into it).
     public private(set) var activeID: UUID?
     /// The compose window that has the keyboard now, if one has.
-    private var keyboardID: UUID?
+    private(set) var keyboardID: UUID?
     /// How often a window was asked for.
     @ObservationIgnored private(set) var windowRequests: Int = 0
     /// The editors a command is opening, these windows among them.
@@ -304,6 +304,7 @@ public final class ComposeCenter {
     /// - Returns: The writing and what follows it.
     @discardableResult
     public func beginClosingWindow(_ model: ComposeModel) -> Task<Void, Never> {
+        editors.forget(model.id)
         model.noteLeft()
         model.failuresWhenLeft = model.failedAdditions
         model.beginWork(.saving)
@@ -505,7 +506,7 @@ public final class ComposeCenter {
             activeID = nil
         }
         windowLostKeyboard(id)
-        editors.forget(.window(id))
+        editors.forget(id)
         pendingOpen.removeAll { $0 == id }
     }
 
@@ -519,6 +520,7 @@ public final class ComposeCenter {
     ///
     /// - Parameter id: The window id.
     public func windowClosed(_ id: UUID) {
+        editors.forget(id)
         guard let model = models[id], !model.isDiscarded else {
             return
         }

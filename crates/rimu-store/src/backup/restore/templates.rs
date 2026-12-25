@@ -10,11 +10,14 @@ use super::{message_file, Origin, Restore};
 use crate::error::Result;
 use crate::templates::{insert_files, insert_template, TemplateFile, TEMPLATE_FILES_LIMIT};
 
-/// The most templates named "Name (2)", "Name (3)" and so on that are tried.
+/// The most templates named "Name (2)", "Name (3)" and so on that an import
+/// tries.
 const MAX_NAME_TRIES: usize = 1_000;
 
 /// What tells whether two templates are the same.
 struct TemplateContent {
+    /// Its permanent key; may be empty in a backup.
+    key: String,
     /// The subject.
     subject: String,
     /// The text.
@@ -128,9 +131,11 @@ enum Place {
 }
 
 impl Restore<'_> {
-    /// Add the templates. One that is there with the same content is left
-    /// alone; one with the name of another gets a number after its name. In
-    /// either case the files that are in neither place count as missing.
+    /// Add the templates. One that is there already is left alone; one with
+    /// the name of another gets a number after its name. In either case the
+    /// files that are in neither place count as missing. In a recovery only the
+    /// permanent key says that a template is there: the user may have several
+    /// that are equal. For a file the user chose the content does ([`place`]).
     pub(super) fn templates(&mut self, templates: &[TemplateData]) -> std::result::Result<(), BackupError> {
         let mut known = self.known_templates()?;
         for template in templates {
@@ -143,6 +148,7 @@ impl Restore<'_> {
                 key: file.key.clone(),
             });
             let mut content = TemplateContent {
+                key: template.key.clone(),
                 subject: template.subject.clone(),
                 markdown: template.markdown.clone(),
                 files: named.collect(),
@@ -152,7 +158,7 @@ impl Restore<'_> {
                 filename: file.filename.clone(),
             };
             let all_missing = content.lacking();
-            let (new, missing): (_, Vec<usize>) = match place(&template.name, &content, &known) {
+            let (new, missing): (_, Vec<usize>) = match self.place(&template.name, &content, &known) {
                 Place::New { name, key } => (Some((name, key)), all_missing),
                 Place::There { lacking } => (None, lacking),
                 Place::NoName => (None, all_missing),
@@ -192,6 +198,19 @@ impl Restore<'_> {
         Ok(())
     }
 
+    /// Find out where a template goes, by where the backup is from.
+    ///
+    /// Inputs: its name, its content and the store's templates by name key.
+    fn place(&self, name: &str, content: &TemplateContent, known: &HashMap<String, TemplateContent>) -> Place {
+        match self.origin {
+            Origin::Own => match known.values().find(|there| !content.key.is_empty() && there.key == content.key) {
+                Some(there) => Place::There { lacking: content.same_as(there).unwrap_or_else(|| content.lacking()) },
+                None => free_name(name, known, usize::MAX),
+            },
+            Origin::ChosenFile => place(name, content, known),
+        }
+    }
+
     /// Write a template's file.
     ///
     /// Inputs: the file as the backup has it, and its bytes. From a backup of
@@ -212,13 +231,13 @@ impl Restore<'_> {
 
     /// The store's templates by name key.
     fn known_templates(&self) -> Result<HashMap<String, TemplateContent>> {
-        let mut stmt = self.tx.prepare("SELECT id, name_key, subject, markdown FROM template")?;
+        let mut stmt = self.tx.prepare("SELECT id, name_key, subject, markdown, key FROM template")?;
         let rows = stmt
-            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, (row.get(2)?, row.get(3)?))))?
-            .collect::<rusqlite::Result<Vec<(i64, String, (String, String))>>>()?;
+            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, [row.get(2)?, row.get(3)?, row.get(4)?])))?
+            .collect::<rusqlite::Result<Vec<(i64, String, [String; 3])>>>()?;
         let mut keys = self.tx.prepare("SELECT filename, key FROM template_file WHERE template_id = ?1 ORDER BY position, id")?;
         let mut known = HashMap::new();
-        for (id, name_key, (subject, markdown)) in rows {
+        for (id, name_key, [subject, markdown, key]) in rows {
             let files = keys
                 .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
@@ -229,13 +248,13 @@ impl Restore<'_> {
                 KnownFile { name: clean_name(&name), present: hash.is_some(), hash, key }
             });
             let files = files.collect();
-            known.insert(name_key, TemplateContent { subject, markdown, files });
+            known.insert(name_key, TemplateContent { key, subject, markdown, files });
         }
         Ok(known)
     }
 }
 
-/// Find a template of a backup in the store, or a name for it that no other
+/// Find a template of an import in the store, or a name for it that no other
 /// has.
 ///
 /// Inputs: its name, its content and the store's templates by name key. It
@@ -243,16 +262,9 @@ impl Restore<'_> {
 /// on after it. Of several that it can be, it is the first with all files, or
 /// else the first of those that lack the fewest. Returns where it goes.
 fn place(name: &str, content: &TemplateContent, known: &HashMap<String, TemplateContent>) -> Place {
-    let mut free = None;
     let mut found: Option<Vec<usize>> = None;
-    for number in 1..=MAX_NAME_TRIES {
-        let name = if number == 1 { name.to_string() } else { format!("{name} ({number})") };
-        let key = crate::templates::name_key(&name);
-        let Some(there) = known.get(&key) else {
-            free.get_or_insert((name, key));
-            continue;
-        };
-        let Some(lacking) = content.same_as(there) else { continue };
+    for (_, key) in numbered(name).take(MAX_NAME_TRIES) {
+        let Some(lacking) = known.get(&key).and_then(|there| content.same_as(there)) else { continue };
         if lacking.is_empty() {
             return Place::There { lacking };
         }
@@ -260,9 +272,29 @@ fn place(name: &str, content: &TemplateContent, known: &HashMap<String, Template
             found = Some(lacking);
         }
     }
-    match (found, free) {
-        (Some(lacking), _) => Place::There { lacking },
-        (None, Some((name, key))) => Place::New { name, key },
-        (None, None) => Place::NoName,
+    match found {
+        Some(lacking) => Place::There { lacking },
+        None => free_name(name, known, MAX_NAME_TRIES),
     }
+}
+
+/// The first of the names a template may get that no other has.
+///
+/// Inputs: its own name, the store's templates by name key and how many names
+/// to try. Returns the place under that name.
+fn free_name(name: &str, known: &HashMap<String, TemplateContent>, tries: usize) -> Place {
+    match numbered(name).take(tries).find(|(_, key)| !known.contains_key(key)) {
+        Some((name, key)) => Place::New { name, key },
+        None => Place::NoName,
+    }
+}
+
+/// The names a template may get, each with its name key: its own, then with
+/// "(2)", "(3)" and so on after it. Input: its own.
+fn numbered(name: &str) -> impl Iterator<Item = (String, String)> + '_ {
+    (1_usize..).map(move |number| {
+        let name = if number == 1 { name.to_string() } else { format!("{name} ({number})") };
+        let key = crate::templates::name_key(&name);
+        (name, key)
+    })
 }

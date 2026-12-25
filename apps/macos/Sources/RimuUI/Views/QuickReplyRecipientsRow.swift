@@ -82,7 +82,7 @@ struct QuickReplyRecipientsRow: View {
         }
         .zIndex(1)
         .onAppear {
-            if quick.mode == .forward, compose.chips(in: .to).isEmpty {
+            if quick.takesRecipientFirst {
                 quick.openAddressInput(.to)
             }
         }

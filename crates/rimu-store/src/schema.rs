@@ -84,7 +84,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0077_acted_on_copies.sql"),
     include_str!("../migrations/0078_template_keys.sql"),
     include_str!("../migrations/0079_outside_only.sql"),
-    include_str!("../migrations/0080_left_drafts.sql"),
+    include_str!("../migrations/0080_named_copies_only.sql"),
+    include_str!("../migrations/0081_left_drafts.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -815,7 +816,6 @@ mod tests {
                 "stale_index_message_deleted",
                 "message_encryption_unknown",
                 "message_may_show_inside",
-                "made_copy_went",
                 "template_by_key",
             ];
             after.retain(|(name, _)| !added.contains(&name.as_str()));
@@ -1179,5 +1179,54 @@ mod tests {
         });
         assert_eq!(doubted.collect::<Vec<_>>(), [3, 4, 5]);
         assert_eq!(store.recover_interrupted_outgoing(crate::AccountId(1)).unwrap(), 1, "the one being sent");
+    }
+
+    /// Earlier versions looked for the copy a move made and kept what they had
+    /// found, or not found, in several ways. None of it is a name the server
+    /// gave: an undo that waited is given up and told, one of a finished move is
+    /// too late, and a copy that may be another client's stays.
+    #[test]
+    fn an_undo_from_before_the_upgrade_needs_a_copy_the_server_named() {
+        let before = |change: &str| MIGRATIONS.iter().position(|script| script.contains(change)).unwrap();
+        // Without the action an opposite reverses, without what the first
+        // reading showed, and with it.
+        for version in ["ADD COLUMN reverses", "ADD COLUMN made ", "DROP COLUMN made"].map(before) {
+            for found in ["NULL", "4"] {
+                let case = format!("version {version}, found: {found}");
+                let dir = tempfile::tempdir().unwrap();
+                let conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+                migrate_to(&conn, version as u32);
+                // Two messages were moved from the Inbox to Archive, where a
+                // copy of each is; the first one's undo waits.
+                conn.execute_batch(&format!(
+                    "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
+                     INSERT INTO mailbox (id, account_id, name, uidvalidity, read_at) VALUES
+                         (1, 1, 'INBOX', 1, 10), (2, 1, 'Archive', 1, 10);
+                     INSERT INTO thread (id, account_id) VALUES (1, 1);
+                     INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size) VALUES
+                         (1, 1, x'01', '1@x', 1, 1), (2, 1, x'02', '2@x', 1, 1);
+                     INSERT INTO mailbox_message (mailbox_id, uid, message_id, flags) VALUES
+                         (2, 4, 1, 1), (2, 5, 2, 0), (1, -3, 1, 0);
+                     INSERT INTO action (id, account_id, kind, mailbox_id, uid, message_id, prev_flags, dest_mailbox_id,
+                                         not_before, state, done_at, answered_at, uidvalidity, new_uid, new_uidvalidity) VALUES
+                         (1, 1, 'move', 1, 1, 1, 0, 2, 0, 'done', unixepoch(), 5, 1, {found}, 1),
+                         (2, 1, 'move', 1, 2, 2, 0, 2, 0, 'done', unixepoch(), 5, 1, {found} + 1, 1);
+                     INSERT INTO action (id, account_id, kind, mailbox_id, uid, message_id, prev_flags, dest_mailbox_id,
+                                         not_before, answered_at, new_uid, new_uidvalidity, original_uid) VALUES
+                         (3, 1, 'move', 2, 0, 1, 0, 1, 0, 5, {found}, 1, 1);"
+                ))
+                .unwrap();
+                drop(conn);
+                let store = crate::Store::open(dir.path()).unwrap();
+                let account = crate::AccountId(1);
+                let settled = store.settle_undone_actions(account).unwrap();
+                assert_eq!((settled.ready, settled.given_up), (0, 1), "{case}");
+                assert!(!store.undo_action(crate::ActionId(2)).unwrap(), "{case}: too late");
+                assert_eq!(store.reverse_action(crate::ActionId(2), 0).unwrap(), None, "{case}: too late");
+                assert_eq!(store.due_actions(account, i64::MAX).unwrap(), [], "{case}");
+                let copies = |mailbox| store.mailbox_copies(crate::MailboxId(mailbox)).unwrap();
+                assert_eq!((copies(1).len(), copies(2).len()), (0, 2), "{case}");
+            }
+        }
     }
 }

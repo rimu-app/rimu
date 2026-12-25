@@ -14,7 +14,7 @@
 //! when the template is saved, and is deleted by
 //! [`Store::collect_template_files`] only once no row refers to it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -167,6 +167,23 @@ pub(crate) fn insert_template(
     let id = tx.last_insert_rowid();
     tx.execute("UPDATE template_removed SET key = '' WHERE key = ?1", params![key])?;
     Ok(id)
+}
+
+/// Keep in a new database which templates the user removed from the old one.
+///
+/// Inputs: a transaction and their permanent keys, after every template that
+/// is left was put back. Each gets an id that no template has. The next
+/// recovery may read the same backup again.
+pub(crate) fn keep_removed_keys(tx: &Transaction<'_>, keys: &BTreeSet<String>) -> Result<()> {
+    let mut stmt = tx.prepare(
+        "INSERT INTO template_removed (id, key)
+         SELECT 1 + max(coalesce((SELECT max(id) FROM template), 0), coalesce((SELECT max(id) FROM template_removed), 0)), ?1
+         WHERE NOT EXISTS (SELECT 1 FROM template WHERE key = ?1)",
+    )?;
+    for key in keys.iter().filter(|key| valid_key(key)) {
+        stmt.execute([key])?;
+    }
+    Ok(())
 }
 
 /// Insert the file rows of a template, in order, each with the template's

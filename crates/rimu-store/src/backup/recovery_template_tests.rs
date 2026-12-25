@@ -8,7 +8,7 @@ use super::super::recovery::{recover, RecoveryPlaces, RecoveryReport};
 use crate::{SaveTemplate, Store, Template, TemplateFile, TemplateId};
 
 /// Store a file whose bytes are its name. Returns its record.
-fn file(store: &Store, name: &str) -> TemplateFile {
+pub(super) fn file(store: &Store, name: &str) -> TemplateFile {
     store.store_template_file(name, "text/plain", name.as_bytes()).unwrap()
 }
 
@@ -16,7 +16,7 @@ fn file(store: &Store, name: &str) -> TemplateFile {
 ///
 /// Inputs: the store, the template to change if any, its name, its text and
 /// its files. Returns it as stored.
-fn save(store: &Store, id: Option<TemplateId>, name: &str, text: &str, files: &[TemplateFile]) -> Template {
+pub(super) fn save(store: &Store, id: Option<TemplateId>, name: &str, text: &str, files: &[TemplateFile]) -> Template {
     match store.save_template(id, name, "", text, files).unwrap() {
         SaveTemplate::Saved(saved) => saved,
         other => panic!("{other:?}"),
@@ -85,6 +85,52 @@ fn a_deleted_template_does_not_come_back_in_place_of_one_with_its_file() {
     let (report, templates) = recovered(store, &places, "template");
     assert_eq!(templates, [one("Survivor", "Survivor text", &["shared.txt"])]);
     assert!(report.lost.is_empty(), "{:?}", report.lost);
+}
+
+/// Templates with the same text and files, whose names are numbered as an
+/// import would number them, are saved in any order. Whether or not the damage
+/// has to do with templates, and with or without a backup, each is there
+/// afterwards with its key and its name.
+#[test]
+fn equal_templates_keep_their_keys_and_names_in_any_order() {
+    let names = ["Quote", "Quote (2)", "Quote (3)"];
+    let keys = |store: &Store| -> Vec<(String, String)> {
+        let read = |conn: &rusqlite::Connection| {
+            let mut stmt = conn.prepare("SELECT name, key FROM template ORDER BY name")?;
+            let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        };
+        store.read(read).unwrap()
+    };
+    let mut wrong = Vec::new();
+    for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        for damaged in ["mailbox_message", "template", "template_file"] {
+            for (has_file, has_backup) in [(false, false), (true, true)] {
+                if damaged == "template" && !has_backup {
+                    continue;
+                }
+                let dir = tempfile::tempdir().unwrap();
+                let places = places(dir.path());
+                let store = Store::open(&places.store).unwrap();
+                let files = if has_file { vec![file(&store, "rates.txt")] } else { Vec::new() };
+                for at in order {
+                    save(&store, None, names[at], "Same text", &files);
+                }
+                let before = keys(&store);
+                if has_backup {
+                    store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+                }
+                spoil_table(store, &places.store, damaged);
+                recover(&places, NOW).unwrap();
+                let after = keys(&Store::open(&places.store).unwrap());
+                if after != before {
+                    let left: Vec<_> = after.iter().map(|(name, _)| name).collect();
+                    wrong.push(format!("{order:?} {damaged}, file: {has_file}, backup: {has_backup}: {left:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
 }
 
 /// What the two templates of a [`Case`] have in common.

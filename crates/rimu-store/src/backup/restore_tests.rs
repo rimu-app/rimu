@@ -392,9 +392,10 @@ fn a_template_files_key_is_kept_from_a_backup_of_rimus_own() {
     assert_eq!(damaged.store_template_file_as("../a", "a.txt", "text/plain", b"a").unwrap(), None);
 }
 
-/// A template keeps its permanent key from a backup of Rimu's own, unless
-/// another has it, and is then no longer known as removed. From a chosen file
-/// it is a template of its own.
+/// A template keeps its permanent key from a backup of Rimu's own and is then
+/// no longer known as removed. The one that has that key is the same one,
+/// also when it was edited since. From a chosen file it is a template of its
+/// own.
 #[test]
 fn a_templates_permanent_key_is_kept_from_a_backup_of_rimus_own() {
     let dir = tempfile::tempdir().unwrap();
@@ -418,7 +419,34 @@ fn a_templates_permanent_key_is_kept_from_a_backup_of_rimus_own() {
     let id = source.templates().unwrap()[0].id;
     source.save_template(Some(id), "Terms", "", "Other terms", &[]).unwrap();
     source.restore_backup(&backup, Origin::Own, NOW).unwrap();
-    assert_eq!((number(&source, "SELECT count(DISTINCT key) FROM template"), with_key(&source, "template")), (2, 1));
+    assert_eq!((number(&source, "SELECT count(*) FROM template"), with_key(&source, "template")), (1, 1));
+    assert_eq!(source.templates().unwrap()[0].markdown, "Other terms");
+}
+
+/// Two templates may have one name: one that was read from a damaged database
+/// and one that its backup has. The first keeps the name, and the other
+/// gets the next free number, also when both have the same text. One that is
+/// there already, by its key, is not added again.
+#[test]
+fn a_template_of_the_backup_leaves_its_name_to_one_that_was_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("store")).unwrap();
+    let data = |templates: &[(&str, &str)]| {
+        let templates = templates.iter().map(|(name, key)| TemplateData {
+            name: name.to_string(),
+            markdown: "Same text".into(),
+            key: key.to_string(),
+            ..TemplateData::default()
+        });
+        LocalData { templates: templates.collect(), ..LocalData::default() }
+    };
+    let restore = |data| store.restore_backup(&made_up(dir.path(), &data), Origin::Own, NOW).unwrap();
+    assert_eq!(restore(data(&[("Quote (2)", "a2"), ("Quote", "a1")])).added.templates, 2);
+    let report = restore(data(&[("QUOTE", "b1"), ("Quote", "a1"), ("Offer", "a2")]));
+    assert_eq!((report.added.templates, report.already_there.templates), (1, 2));
+    let sql = "SELECT group_concat(name || '=' || key, ', ') FROM (SELECT name, key FROM template ORDER BY name_key)";
+    let all: String = store.read(|conn| Ok(conn.query_row(sql, [], |row| row.get(0))?)).unwrap();
+    assert_eq!(all, "Quote=a1, Quote (2)=a2, QUOTE (3)=b1");
 }
 
 /// Files of a template that are gone or cannot be read: the export names

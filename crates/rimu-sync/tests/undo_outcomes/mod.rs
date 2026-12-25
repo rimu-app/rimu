@@ -251,19 +251,13 @@ impl Case {
         }
     }
 
-    /// Whether the undo of a change may be too late although the copy is
-    /// there, or was deleted: no name says which copy the move made, and
-    /// nobody looked yet or there may be several.
+    /// Whether the undo of a change is too late although the copy is there, or
+    /// was deleted: no name says which copy the move made.
     fn may_decline(&self, which: usize) -> bool {
         match self.changes[which] {
             Change::Delete => true,
             Change::Nothing | Change::Marks | Change::MarkAll => false,
-            Change::Move => {
-                let other = 1 - which;
-                let has_twin = self.changes[other] == Change::Move && !self.named[other];
-                let came = matches!(self.event, Event::Arrives | Event::Replaced) && self.when == When::Answered;
-                !self.named[which] && (self.early || has_twin || came)
-            }
+            Change::Move => !self.named[which],
         }
     }
 }
@@ -356,13 +350,11 @@ async fn check(count: usize, start: usize) {
     let all = cases();
     // A prime that divides no dimension, so that every step changes all.
     const STEP: usize = 7_919;
-    let turns = Arc::new(tokio::sync::Semaphore::new(12));
     let picked = (0..count.min(all.len())).map(|at| all[(start + at * STEP) % all.len()]);
     let runs: Vec<_> = picked
         .map(|case| {
-            let turns = turns.clone();
             tokio::spawn(async move {
-                let _turn = turns.acquire_owned().await.unwrap();
+                let _turn = TURNS.acquire().await.unwrap();
                 (case, wrongs(case).await)
             })
         })
@@ -480,8 +472,8 @@ async fn label_wrongs(change: LabelChange, event: LabelEvent, when: When, early:
     let told = !accepted || rejected > 0;
     let is_right = match (event, change) {
         (LabelEvent::AllGoes, _) => count("INBOX") + count("Work") + count("All Mail") == 0,
-        // Nobody can tell which copy it is until the first reading.
-        (LabelEvent::Nothing, LabelChange::Add) => count(label) == 0 || (early && !named && told && count(label) == 1),
+        // Without a name nobody can tell which copy it is.
+        (LabelEvent::Nothing, LabelChange::Add) => count(label) == if named { 0 } else { 1 } && (named || told),
         (LabelEvent::Goes, LabelChange::Add) => count(label) == 0,
         // The label of the other client stays if it is known here that it is
         // theirs. A message has a label once: the opposite cannot tell.
@@ -508,15 +500,13 @@ async fn label_wrongs(change: LabelChange, event: LabelEvent, when: When, early:
 #[tokio::test(flavor = "multi_thread")]
 async fn undone_labels_end_as_asked() {
     let mut runs = Vec::new();
-    let turns = Arc::new(tokio::sync::Semaphore::new(12));
     for change in [LabelChange::Add, LabelChange::Remove] {
         for event in [LabelEvent::Nothing, LabelEvent::Goes, LabelEvent::ComesAnew, LabelEvent::AllGoes] {
             for when in [When::Answered, When::Read, When::Undone] {
                 for (early, named) in [(true, true), (true, false), (false, true), (false, false)] {
-                    let turns = turns.clone();
                     let case = format!("{change:?} {event:?} {when:?}, early: {early}, named: {named}");
                     runs.push(tokio::spawn(async move {
-                        let _turn = turns.acquire_owned().await.unwrap();
+                        let _turn = TURNS.acquire().await.unwrap();
                         (case, label_wrongs(change, event, when, early, named).await)
                     }));
                 }

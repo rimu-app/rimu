@@ -130,7 +130,7 @@ final class AtThePressTests: XCTestCase {
             await model.selectMailbox(12)
             await model.open(31)
             await model.start(.trash).value
-            let request: DeletionRequest = try XCTUnwrap(model.deletionRequest(inMessageWindow: nil))
+            let request: DeletionRequest = try XCTUnwrap(model.deletionRequest(in: model.mainWindow))
             return (service, model, { model.startConfirmedDeletion(request) })
         case .showInOutbox:
             for id: Int64 in [61, 62] {

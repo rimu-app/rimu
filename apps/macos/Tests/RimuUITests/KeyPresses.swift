@@ -32,4 +32,18 @@ enum KeyPresses {
                 isARepeat: isARepeat, keyCode: UInt16(keyCode)))
         NSApplication.shared.sendEvent(event)
     }
+
+    /// Press a mouse button in a window.
+    ///
+    /// - Parameters:
+    ///   - type: Which.
+    ///   - window: The window.
+    static func click(_ type: NSEvent.EventType = .leftMouseDown, in window: NSWindow) throws {
+        NSApplication.shared.sendEvent(
+            try XCTUnwrap(
+                NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: 150, y: 80), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: 1)))
+    }
 }

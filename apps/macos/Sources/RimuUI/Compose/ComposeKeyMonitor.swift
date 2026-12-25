@@ -96,11 +96,18 @@ extension ComposeKey {
 @MainActor
 final class ComposeKeyMonitor {
     /// The compose window.
-    weak var window: NSWindow?
+    weak var window: NSWindow? {
+        didSet { held.window = window }
+    }
     /// The shortcut preset in use.
     var preset: KeymapPreset = .gmail
+    /// Keeps the keys meant for an editor that a command is opening, this
+    /// window's or another one, and types those for this one into its text.
+    let held: HeldKeyDelivery = HeldKeyDelivery()
     /// The installed AppKit monitor, if any.
     private var monitor: Any?
+    /// The installed mouse monitor, if any.
+    private var mouseMonitor: Any?
 
     /// Start listening.
     ///
@@ -111,7 +118,13 @@ final class ComposeKeyMonitor {
             // AppKit calls local monitors on the main thread; NSEvent is just not marked Sendable.
             nonisolated(unsafe) let event: NSEvent = event
             let handled: Bool = MainActor.assumeIsolated {
-                guard let window = self?.window, event.window === window,
+                guard let window = self?.window, event.window === window else {
+                    return false
+                }
+                if let isTaken: Bool = self?.held.keep(event) {
+                    return isTaken
+                }
+                guard
                     let key = ComposeKey.from(
                         keyCode: event.keyCode,
                         characters: event.chordCharacters,
@@ -129,6 +142,15 @@ final class ComposeKeyMonitor {
             }
             return handled ? nil : event
         }
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            nonisolated(unsafe) let event: NSEvent = event
+            MainActor.assumeIsolated {
+                if let window = self?.window, event.window === window {
+                    self?.held.clicked()
+                }
+            }
+            return event
+        }
     }
 
     /// Stop listening.
@@ -137,5 +159,9 @@ final class ComposeKeyMonitor {
             NSEvent.removeMonitor(monitor)
         }
         monitor = nil
+        if let mouseMonitor {
+            NSEvent.removeMonitor(mouseMonitor)
+        }
+        mouseMonitor = nil
     }
 }

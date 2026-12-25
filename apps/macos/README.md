@@ -2821,7 +2821,8 @@ Compose), "Full editor ⌘ O" and "Send ⌘ Enter". The box is a
 `ComposeModel` (`QuickReplyModel`): the draft is the user's text followed by
 the tail compose would start a reply with (empty lines, signature, quote),
 so it saves, sends (undo bar "Sending…", delivery, Outbox) and undoes exactly
-as compose; undo brings the box back. Only the user's part is shown
+as compose; undo brings the box back, and its tab or window in front unless
+something else was clicked or chosen since. Only the user's part is shown
 (`QuickReplyText`: a saved draft that still ends with the regenerated tail
 splits back; otherwise the box edits all of it). Send without any recipient
 sends nothing: "To" and "Add a recipient" turn red and the caret goes to the
@@ -3329,7 +3330,11 @@ Esc or `Cmd+W` closes a compose window, keeping the draft.
 
 What is typed right after a key that opens a reply box or a compose window
 goes into its text, however long that takes to appear, and never acts on the
-mail behind (`EditorsAhead`).
+mail behind (`EditorsAhead`), nor goes into another text that still has the
+keyboard. A click, choosing something else or Esc ends the wait and drops what
+was typed; from then on the keys act on the mail again, also while the editor
+is still being opened. A chord with Command or Control is not kept: New
+Message, Quit and the like work, Paste goes nowhere until the text is there.
 
 While a compose window has the keyboard (`ComposeCenter.hasKeyboard`; a file
 panel in front of it counts as the window) the menus' commands about mail,

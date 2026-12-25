@@ -175,31 +175,27 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   mailboxes. The opposite
   of a move or an added label acts on the copy that action made and on no
   other (`made_copies.rs`), whose UID is not known yet: it
-  is queued with UID 0, is not due, and gets the UID and UIDVALIDITY from
-  `COPYUID` (of `MOVE`, or of an earlier attempt's COPY) or from
-  the next sync that finds the copy (`settle_undone_actions`). Without
-  `COPYUID` that is the only copy of the message with a higher UID than any
-  known in the destination when the action was first sent
-  (`action.known_uid`, migration 0070), leaving out those that a change of
-  another copy of the message made; while it is open which one that made, it
-  may be any, and also when a UID from the mailbox's UIDNEXT of that time on
-  (`action.known_uidnext`) is gone again. The first sync that read the
-  mailbox to its end after the answer decides that for good, undone or not
-  (`action.made`, migration 0076): what comes later is another client's. With
-  several of them, none, or one that was gone before that sync was through,
-  nothing is moved: the move stands and counts among `actions_rejected`. The undo of an
-  action that is done (`reverse_action`) goes by the same rules, and is too
-  late where they name no copy. Every other undo too acts on the copy its
+  is queued with UID 0, is not due, and gets the UID and UIDVALIDITY that the
+  server names in the answer to that very command (`COPYUID`; also in the
+  answer to an earlier attempt's COPY) once the action has ended
+  (`settle_undone_actions`). Nothing else says which copy it is, and no copy
+  is searched: a new one in the destination may be another client's. So
+  without `COPYUID`, or with one that cannot be read or names a copy that was
+  known there before the command (`KnownUids`), the undo is given up at once:
+  the move or the label stands and counts among `actions_rejected`. The undo
+  of an action that is done (`reverse_action`) is too late then. That holds
+  for every move and label on a server without UIDPLUS once it was sent, and
+  for what was done before migration 0082, as earlier versions kept a copy
+  they had found like one that was named. Every other undo too acts on the copy its
   action was about, by UID and UIDVALIDITY (`exact_copy`), and is too late
   when that is gone, whatever other copies there are: flags go back on the
   copy they were changed on, and only those that were changed; a label goes
   back through the copy it was taken off through (`action.via_uid`,
-  migration 0077). Only a sync
-  that opened the mailbox after the server's last word on the action and read
-  it to the end (for a move, both
-  mailboxes; see "Order" under "Sync") can say that there is none. That is
-  looked at also when the server refused the action, since an attempt
-  without an answer may have made the copy all the same. A refusal that may pass (`refusals.rs`: a
+  migration 0077). A move that is refused in the end may have made a named
+  copy before. Whether its original is still there, so that there is nothing
+  to move back, only a sync can say that opened both mailboxes after the
+  refusal and read them to the end (see "Order" under "Sync"); the undo waits
+  for it. A refusal that may pass (`refusals.rs`: a
   response code such as `UNAVAILABLE` or `INUSE`, or words like "try again")
   leaves the action queued instead: it is sent again after a pause that grows
   from a minute to an hour (`postpone_action`, `action.refused_since`,
@@ -262,7 +258,9 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   Two more kinds work on labels there: `add_label` keeps the copy acted on
   and puts a placeholder in the label's mailbox; `remove_label` acts on the
   copy in the label's mailbox and drops only that copy. Each is undone by the
-  other once sent.
+  other once sent. A label that a sync found on the message before its turn
+  came is not added again (`Claim::HasLabel`), and an undo leaves it: another
+  client added it.
 - `action_batch` (migration 0060): actions on many messages at once ("mark
   all as read"). The batch is what the app shows and undoes; its actions are
   ordinary `action` rows with `batch_id`, one per copy, written with the
@@ -534,7 +532,7 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   what is known (`undelivered`). One that was sent is not mentioned.
   The same transaction keeps those drafts, and the saved ones that do not go
   with the account, as drafts without an account (`left_draft`,
-  `left_draft_attachment`, migration 0080; `left_drafts.rs`). They have their
+  `left_draft_attachment`, migration 0081; `left_drafts.rs`). They have their
   own tables, which no list, sync, upload or search reads, and keep the id
   they had in `draft`. One leaves in the transaction that saves it in an
   account, queues it or throws it away (`Store::save_draft`, the outbox's
@@ -681,7 +679,8 @@ the word of an old file could undo what happened since. A message deleted or
 a draft discarded just before the damage may therefore be back.
 
 The keys of removed templates (`template_removed`) are not in a backup
-either; a recovery reads them from the damaged database.
+either; a recovery reads them from the damaged database and puts them into the
+new one, since the next recovery may read the same backup.
 
 A draft without an account (its account was removed) is put back without one,
 once: not when an account has a draft with the same recipients, subject and
@@ -801,7 +800,9 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
 1. Copy the damaged database into `store/recovery/` and work on the copy. The
    full check runs; without damage recovery stops, having changed nothing.
 2. Read the local-only data from the copy, each table on its own and from both
-   ends, and write it as a backup file. Tables with missing rows are noted.
+   ends, and write it as a backup file. Tables with missing rows are noted. A
+   recovery that an earlier version began does this step again, as its plan
+   may say less.
 3. Build a new database beside it: first the salvaged data, then, for the noted
    tables only, the newest automatic backup that is whole. What the user
    deleted since that backup stays deleted wherever the table could be read;
@@ -810,7 +811,10 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    and the backup too (`recovery_templates.rs`). One that was read gets back
    the files the backup has for it. One that was not comes back from the
    backup with the files still listed for it, unless `template_removed` says
-   that the user removed it. The files listed for one the backup does not know
+   that the user removed it. No two are merged, however equal they are, as an
+   import does it: each keeps its key and its name. Only when one from the
+   backup has the name of one that was read, it gets a number after it. The
+   files listed for one the backup does not know
    are told as lost. In a database or a backup from before the keys a file
    goes back only where all that is known agrees: to a template of the same
    name, subject and text while every file of it is still on this Mac and no
@@ -4080,6 +4084,10 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   (Empty Trash, Delete for Good, the deletion of a folder, the label picker)
   has the window's keys from the click on (`QuestionsAhead`): a shortcut acts
   on nothing until the question is there, or it is known that none comes.
+  A question is asked in the window its command was given in (`MailWindow`,
+  taken with the click or key). A window that closes takes along what was asked
+  for in it, whether the command has begun, counts or asks already: nothing
+  comes up in another window, nor in the main window opened again.
   All ways to act on mail pass one gate (`AppModel+Gate`): keys, the menu bar
   with the Snooze submenu, the palette, buttons, row menus, accessibility
   actions and links. While a question is prepared for a window or is on its
@@ -4088,6 +4096,10 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   row, tab or mailbox, and a notification's actions, which name their own
   message, stay. `CommandGateTests` goes through every command and every call
   the windows make, so a new one has to be put on one side or the other.
+  The gate is about the window a command is given in. The history of Undo is
+  one for all windows: Undo given in a message window can put mail back into the
+  list of the main window while a question is open there. The question keeps
+  what it counted, and deletes only that, as far as it is still in the Trash.
   A command that does nothing where it is
   given holds nothing back. Compose, the search field, the palette and Sync wait
   for nothing; Go to Inbox only follows what already waits, and Undo what
@@ -4098,15 +4110,31 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   cannot be opened or shown again: it would act on something
   else, and take the reason off the screen. A text that Undo opens in a compose
   window or the reply box has the next key too, and what waits is dropped.
-  Every command that opens a text (Compose, the replies and Forward, Undo of a
-  send or a discarded draft, a saved draft, Edit in the Outbox, a mailto link, the
+  Every command that opens a text (Compose, the replies and Forward, also from
+  a row's menu, Undo of a send or a discarded draft, a saved draft in a list or
+  in its conversation, Edit in the Outbox, Retry of a forward, a mailto link, the
   full editor, a template put into the reply box) has the keys from its own
-  press on (`EditorsAhead`): until the text has the keyboard they act on no
+  press or click on (`EditorsAhead`; `EditorOpenersTests` goes through them,
+  and through every call in the sources that opens one): until the text has the keyboard they act on no
   mail, and what they type is kept and typed into it then
-  (`HeldKeyDelivery`). The keys are the window's again when something is
-  clicked, which also drops what was kept, when nothing opens, and after two
-  seconds. A reply box has the keys of its own window, a compose window those
-  of all. Only Undo of a folder's renaming
+  (`HeldKeyDelivery`). What waits is one draft, known by its
+  `ComposeModel.id` once it is open: another text that has the keyboard
+  meanwhile, of another reply or compose window or the search field, gets none
+  of the keys, nor Paste. In a window that shows mail an `EditorMarker` around
+  the reply box says whose the text with the keyboard is, as the model can be
+  about another conversation before the views are. The keys are the window's
+  again when something is clicked or chosen, or Esc pressed, which also drops
+  what was kept, and when nothing opens or the draft is closed. No time limit
+  gives them back: the next key would act on the mail then. While a call to the
+  core hangs, a click or Esc is the way out; the editor still opens when the
+  call returns, without what was typed for it. For the same reason every reply
+  box gives a text the keyboard when it opens, and ends a selection in the list
+  that would hide it. A
+  reply box has the keys of its own window and of the one its command was given
+  in, a compose window those of all. A reply that Undo brings back in another
+  tab or window comes in front for them (`showRestoredBox`), without that
+  counting as a choice; when something else was chosen since, it waits where it
+  is, and what was typed is dropped. Only Undo of a folder's renaming
   or deletion, and of the making of one that is not on screen, holds nothing
   back: the server takes its time for it.
   What can be taken back for a limited time only (a send, also a scheduled or

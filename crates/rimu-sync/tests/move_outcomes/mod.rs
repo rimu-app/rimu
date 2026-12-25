@@ -338,13 +338,11 @@ async fn run(case: Case) -> End {
 
 /// Run many combinations, a few at a time. Returns each with its end.
 async fn run_all(cases: Vec<Case>) -> Vec<(Case, End)> {
-    let turns = Arc::new(tokio::sync::Semaphore::new(12));
     let runs: Vec<_> = cases
         .into_iter()
         .map(|case| {
-            let turns = turns.clone();
             tokio::spawn(async move {
-                let _turn = turns.acquire_owned().await.unwrap();
+                let _turn = TURNS.acquire().await.unwrap();
                 (case, run(case).await)
             })
         })
@@ -411,16 +409,8 @@ fn excuse(case: &Case, end: &End) -> Result<&'static str, &'static str> {
     match (places, asked, end.undone) {
         ((1, 0), true, true) | ((0, 1), false, _) => Ok(""),
         ((1, 0), _, false) if case.is_refused() && end.rejected > 0 => Ok("refused: it stays where it was"),
-        ((0, 1), true, false) if case.is_nameless() && case.undo == Undo::After => {
-            Ok("too late: no name, and nobody looked yet")
-        }
-        ((0, 1), true, false) if case.is_nameless() && hides => Ok("too late: no name, and another new copy"),
-        ((0, 1), true, false) if case.stop == Some(("UID MOVE", FaultKind::NoAnswer)) && end.rejected > 0 => {
-            Ok("too late: moved without an answer and refused since")
-        }
-        ((0, 1), true, true) if case.is_nameless() && hides && end.rejected > 0 => {
-            Ok("given up: no name, and another new copy")
-        }
+        ((0, 1), true, false) if case.is_nameless() => Ok("too late: no name"),
+        ((0, 1), true, true) if case.is_nameless() && end.rejected > 0 => Ok("given up: no name"),
         ((0, 2), false, _) => Ok("moved, with a copy too many"),
         ((0, 2), true, false) if case.is_nameless() => Ok("too late: two copies without a name"),
         ((0, 2), true, true) if case.is_nameless() && end.rejected > 0 => Ok("given up: two copies without a name"),

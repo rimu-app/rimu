@@ -84,7 +84,7 @@ extension AppModel {
     /// being named in the sidebar (Return and Esc are the field's), and
     /// while a question or a window is about to come in front.
     public var suspendsWindowShortcuts: Bool {
-        isCovered || isAboutToBeCovered(nil)
+        isCovered || isAboutToBeCovered(mainWindow)
     }
 
     /// Whether something that takes the keys is open over the main window.
@@ -162,7 +162,7 @@ public enum WindowOverlay: CaseIterable, Sendable {
         case .folderDeleteDialog:
             return model.folderDelete != nil
         case .deletionDialog:
-            return model.deletionRequest(inMessageWindow: nil) != nil
+            return model.deletionRequest(in: model.mainWindow) != nil
         case .quitDialog:
             return model.quitQuestion.question != nil
         }
@@ -215,7 +215,7 @@ public enum WindowOverlay: CaseIterable, Sendable {
         case .folderDeleteDialog:
             model.cancelFolderDelete()
         case .deletionDialog:
-            model.cancelDeletion(inMessageWindow: nil)
+            model.cancelDeletion(in: model.mainWindow)
         case .quitDialog:
             model.quitQuestion.answer(.cancel)
         }

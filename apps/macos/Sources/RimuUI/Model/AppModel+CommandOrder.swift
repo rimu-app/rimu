@@ -266,9 +266,9 @@ extension AppModel {
     /// The order of the window a command was given in.
     ///
     /// - Parameter target: What the command acts on.
-    /// - Returns: The message window's, else the main window's.
+    /// - Returns: The message window's, also when that is closed by now, or the main window's.
     func order(for target: CommandTarget) -> CommandOrder {
-        guard let tab = target.place.tab, messageWindows.contains(tab) else {
+        guard target.place.window.isMessageWindow, let tab = target.place.tab else {
             return commandOrder
         }
         return tab.commandOrder
@@ -285,18 +285,18 @@ extension AppModel {
     func startInOrder(
         as command: MailCommand, _ beginning: @escaping @MainActor (CommandOrder, CommandTurn?) -> Task<Void, Never>
     ) -> Task<Void, Never> {
-        let window: MailTab? = messageWindows.focused
-        let order: CommandOrder = window?.commandOrder ?? commandOrder
+        let window: MailWindow = windowInFront
+        let order: CommandOrder = messageWindows.focused?.commandOrder ?? commandOrder
         guard mustWait(command, in: order) else {
-            return beginOnceLoaded(command, in: order, beginning)
+            return beginOnceLoaded(command, in: order, of: window, beginning)
         }
         let turn: CommandTurn = order.enqueue(historyEffect: Self.historyEffect(of: command)) { [self] turn in
             // It was meant for the window it was given in.
-            guard messageWindows.focused === window else {
+            guard windowInFront == window else {
                 order.end(turn, arrived: false)
                 return Task {}
             }
-            return beginOnceLoaded(command, in: order, as: turn, beginning)
+            return beginOnceLoaded(command, in: order, of: window, as: turn, beginning)
         }
         return Task { await turn.finished() }
     }
@@ -308,11 +308,12 @@ extension AppModel {
     /// - Parameters:
     ///   - command: The command it goes as.
     ///   - order: The order it is in.
+    ///   - window: The window it was given in: it does not begin once that is closed.
     ///   - given: Its turn, when it waited.
     ///   - beginning: How it begins (`startInOrder`).
     /// - Returns: The task.
     private func beginOnceLoaded(
-        _ command: MailCommand, in order: CommandOrder, as given: CommandTurn? = nil,
+        _ command: MailCommand, in order: CommandOrder, of window: MailWindow, as given: CommandTurn? = nil,
         _ beginning: @escaping @MainActor (CommandOrder, CommandTurn?) -> Task<Void, Never>
     ) -> Task<Void, Never> {
         let shown: ReaderModel = commandTarget().place.tab?.reader ?? reader
@@ -324,7 +325,7 @@ extension AppModel {
         let rowID: UInt64? = shown.state.row?.id
         return Task {
             await shown.finishedLoading()
-            guard turn.goesOn, shown.state.row?.id == rowID else {
+            guard turn.goesOn, isOpen(window), shown.state.row?.id == rowID else {
                 order.end(turn, arrived: false)
                 return
             }

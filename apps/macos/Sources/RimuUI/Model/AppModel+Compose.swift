@@ -107,7 +107,7 @@ extension AppModel {
     ///   - target: What it acts on.
     /// - Returns: Whether it is open; `false` leaves everything to `perform`.
     private func opensOverWindow(_ command: MailCommand, on target: CommandTarget) -> Bool {
-        guard target.sourceWindow == nil, !target.inMessageWindow, !target.isInOutbox,
+        guard target.sourceWindow == nil, !target.place.window.isMessageWindow, !target.isInOutbox,
             messageFileUnavailableReason(command) == nil
         else {
             return false
@@ -272,6 +272,15 @@ extension AppModel {
     @discardableResult
     public func openSavedDraft(_ id: Int64) async -> Bool {
         await openingEditor { await readSavedDraft(id) }
+    }
+
+    /// Carry out `openSavedDraft` from a click on its row.
+    ///
+    /// - Parameter id: The draft id.
+    /// - Returns: The task.
+    @discardableResult
+    func startOpeningSavedDraft(_ id: Int64) -> Task<Void, Never> {
+        startOpeningEditor { Task { await openSavedDraft(id) } }
     }
 
     /// Carry out `openSavedDraft`.
@@ -576,7 +585,7 @@ extension AppModel {
         if let quick = quickReply(composeID: editor.id) {
             // A quick reply comes back in its box, not in a window.
             compose.remove(editor.id)
-            showBox(quick)
+            showRestoredBox(quick)
         } else {
             compose.open(editor)
         }

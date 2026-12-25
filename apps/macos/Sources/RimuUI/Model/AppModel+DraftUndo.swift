@@ -137,7 +137,7 @@ extension AppModel {
         await model.restoreAfterDiscard()
         if let quick {
             compose.remove(id)
-            showBox(quick)
+            showRestoredBox(quick)
         } else {
             compose.requestWindow(id)
         }

@@ -62,7 +62,7 @@ extension AppModel {
     ///
     /// - Parameter shown: The conversation's reader.
     func noteChoice(in shown: ReaderModel) {
-        if !messageWindows.windows.contains(where: { $0.reader === shown }) {
+        if shown.messageWindow == nil {
             noteChoice(.front)
         }
     }

@@ -94,7 +94,7 @@ final class TabsMenuTests: XCTestCase {
             case .tabsMenu:
                 model.tabs.openMenu()
             case .movePicker:
-                model.movePicker = MovePickerModel(rows: [], accountID: 1, accountName: "Test", accountIndex: 0, destinations: [], place: CommandPlace(tab: nil, source: .none))
+                model.movePicker = MovePickerModel(rows: [], accountID: 1, accountName: "Test", accountIndex: 0, destinations: [], place: CommandPlace(tab: nil, source: .none, window: model.mainWindow))
             case .sortMenu:
                 model.sortMenu = SortMenuState(highlighted: .relevance)
             case .rowMenu:
@@ -124,7 +124,7 @@ final class TabsMenuTests: XCTestCase {
                 model.deletion.ask(
                     DeletionRequest(
                         subject: .trash, plan: DeletionPlanInfo(messages: 1, bytes: 1, skipped: 0, parts: []), rows: [],
-                        place: CommandPlace(tab: nil, source: .none), windowID: nil))
+                        place: CommandPlace(tab: nil, source: .none, window: model.mainWindow)))
             case .quitDialog:
                 Task { await model.quitQuestion.ask(QuitQuestion(subject: "Plan", reason: "Not enough disk space.")) }
                 try? await QuickReplyFixtures.waitUntil { model.quitQuestion.question != nil }

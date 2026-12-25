@@ -3029,7 +3029,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The draft set with `setDraft(_:for:)`, else `nil`.
     func draftForMessage(messageId: UInt64) throws -> Int64? {
-        record("draftForMessage") {
+        try recordThrowing("draftForMessage") {
             draftRequests.append(messageId)
             return draftsForMessages[messageId]
         }
@@ -4137,7 +4137,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameters:
     ///   - calls: The methods: `rules`, `templates`, `savedSearches`,
     ///     `remoteSenders`, `blockedSenders`, `inviteCard`, `accounts`,
-    ///     `threadLabels`, `mailboxDeleteSummary`, or `plan` for the count of a deletion.
+    ///     `threadLabels`, `mailboxDeleteSummary`, `plan` for the count of a
+    ///     deletion, or any other method that throws and is recorded.
     ///   - error: What they throw.
     func failReads(of calls: Set<String>, with error: Error?) {
         locked {
@@ -4223,6 +4224,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 mainThreadCalls += 1
             }
             defer { noteState() }
+            if let readError, unreadable.contains(name) {
+                throw readError
+            }
             return try body()
         }
     }

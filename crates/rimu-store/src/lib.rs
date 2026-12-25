@@ -70,7 +70,7 @@ mod waiting;
 mod withheld;
 
 pub use accounts::{RemovedRows, UnsentDraft};
-pub use actions::{Action, ActionId, ActionKind, ActionTarget, Refused, ToSend, UndoneActions};
+pub use actions::{Action, ActionId, ActionKind, ActionTarget, Claim, Refused, ToSend, UndoneActions};
 pub use addresses::AddressSuggestion;
 pub use backup::{
     automatic_backups, backup_summary, recover, AccountToSignIn, AutomaticBackup, Backup, BackupError, BackupFile,
@@ -96,6 +96,7 @@ pub use invite_answers::{InviteAnswer, InviteKey, StoredInviteAnswer};
 pub use invite_versions::InviteVersion;
 pub use labels::label_spelling;
 pub use left_drafts::{GoingDrafts, LeftDraft, NO_ACCOUNT};
+pub use made_copies::KnownUids;
 pub use mailbox_admin::{
     delimiter_for, is_below, subtree_of, AppliedListing, ListedMailbox, MailboxAdminEpoch, MailboxAdminGuard,
     MailboxDeleteSummary, MailboxRenamed, FALLBACK_DELIMITER,
