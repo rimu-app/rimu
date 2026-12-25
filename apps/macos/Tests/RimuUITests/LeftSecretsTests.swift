@@ -1,0 +1,167 @@
+import Foundation
+import RimuCore
+import XCTest
+
+@testable import RimuUI
+
+/// The secrets of a removed account when the Keychain does not delete all of them.
+@MainActor
+final class LeftSecretsTests: XCTestCase {
+    /// A Keychain in memory whose items can refuse to be deleted.
+    private final class Items: @unchecked Sendable {
+        /// The secrets by "service|account".
+        let stored: LockedBox<[String: String]> = LockedBox([:])
+        /// The services whose items are not deleted.
+        let refused: LockedBox<Set<String>> = LockedBox([])
+        /// Every deletion asked for, as "service|account".
+        let deletions: LockedBox<[String]> = LockedBox([])
+        /// Waited for by each deletion while set.
+        let gate: LockedBox<DispatchSemaphore?> = LockedBox(nil)
+
+        /// A store over the items.
+        var secrets: SecretStore {
+            SecretStore(
+                dataDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("rimu-none-\(UUID().uuidString)"),
+                writer: { service, account, secret in self.stored.update { $0["\(service)|\(account)"] = secret } },
+                remover: { service, account in
+                    self.deletions.update { $0.append("\(service)|\(account)") }
+                    self.gate.value?.wait()
+                    if self.refused.value.contains(service) {
+                        throw SystemKeychain.WriteError(status: errSecInteractionNotAllowed)
+                    }
+                    self.stored.update { $0["\(service)|\(account)"] = nil }
+                },
+                keychain: { service, account in self.stored.value["\(service)|\(account)"] })
+        }
+
+        /// Put a secret under every service name.
+        ///
+        /// - Parameter account: The address.
+        func fill(_ account: String) {
+            for service in LeftSecretsTests.services {
+                stored.update { $0["\(service)|\(account)"] = "s3cret" }
+            }
+        }
+    }
+
+    /// The service names a secret may be under.
+    private nonisolated static let services: [String] = [SecretStore.keychainService] + SecretStore.legacyKeychainServices
+
+    /// A model over a fake core with the accounts "one" and "two".
+    ///
+    /// - Parameters:
+    ///   - items: The Keychain.
+    ///   - preferences: The preferences, kept between launches.
+    /// - Returns: The fake and the model.
+    private func launch(_ items: Items, _ preferences: MemoryPreferences) async -> (FakeMailService, AppModel) {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "one@example.com", displayName: "One")
+        service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
+        service.addAccount(id: 2, email: "two@example.com", displayName: "Two")
+        service.addMailbox(id: 20, accountID: 2, name: "INBOX", kind: .inbox)
+        let model: AppModel = AppModel(
+            service: service, secrets: items.secrets, searchDebounce: .zero,
+            environment: AppEnvironment(
+                preferences: preferences, dock: NoDockBadge(), notifications: NoNotifications(), isAppActive: { false },
+                activateApp: {}))
+        await model.loadInitialState()
+        return (service, model)
+    }
+
+    /// Each service name is tried whichever of them fails, and the error names what is left, without the secret.
+    func testEveryServiceIsTried() {
+        for refused in Self.services {
+            let items: Items = Items()
+            items.fill("me@example.com")
+            items.refused.update { $0 = [refused] }
+            XCTAssertThrowsError(try items.secrets.remove(for: "me@example.com")) { error in
+                XCTAssertEqual((error as? SecretStore.RemovalError)?.failures.map(\.service), [refused])
+                XCTAssertTrue(error.localizedDescription.contains(refused))
+                XCTAssertFalse(error.localizedDescription.contains("s3cret"))
+                XCTAssertFalse(error.localizedDescription.contains("save"), "it was not saving")
+            }
+            XCTAssertEqual(items.deletions.value, Self.services.map { "\($0)|me@example.com" })
+            XCTAssertEqual(Array(items.stored.value.keys), ["\(refused)|me@example.com"])
+        }
+    }
+
+    /// The account is removed all the same, the Activity log says what is
+    /// left, and the next launch deletes it.
+    func testAFailureIsLoggedAndTriedAgain() async throws {
+        let items: Items = Items()
+        let preferences: MemoryPreferences = MemoryPreferences()
+        items.fill("one@example.com")
+        items.refused.update { $0 = [SecretStore.keychainService] }
+        let (service, model) = await launch(items, preferences)
+        try await model.removeAccount(1)
+        XCTAssertEqual(service.removedAccounts, [1])
+        let entry: ActivityEntry = try XCTUnwrap(model.activity.entries.first { $0.status == .error })
+        XCTAssertEqual(entry.accountName, "One")
+        XCTAssertTrue(try XCTUnwrap(entry.detail).message.contains(SecretStore.keychainService))
+        XCTAssertEqual(model.leftSecrets.addresses, ["one@example.com"])
+
+        let (next, later) = await launch(items, preferences)
+        try next.removeAccount(accountId: 1)
+        await later.leftSecrets.retry(service: next)
+        XCTAssertEqual(later.leftSecrets.addresses, ["one@example.com"], "still refused")
+        items.refused.update { $0 = [] }
+        await later.leftSecrets.retry(service: next)
+        XCTAssertEqual(items.stored.value, [:])
+        XCTAssertNil(preferences.object(forKey: LeftSecrets.addressesKey))
+    }
+
+    /// A removal that worked leaves no entry and nothing to try again.
+    func testARemovalThatWorks() async throws {
+        let items: Items = Items()
+        items.fill("one@example.com")
+        let (_, model) = await launch(items, MemoryPreferences())
+        try await model.removeAccount(1)
+        XCTAssertEqual(items.stored.value, [:])
+        XCTAssertFalse(model.activity.entries.contains { $0.status == .error })
+        XCTAssertEqual(model.leftSecrets.addresses, [])
+    }
+
+    /// An address an account uses is never cleaned, nor any when the accounts are not known.
+    func testAnAccountKeepsItsSecret() async {
+        let items: Items = Items()
+        let preferences: MemoryPreferences = MemoryPreferences()
+        preferences.set(["One@example.com"], forKey: LeftSecrets.addressesKey)
+        items.fill("One@example.com")
+        let (service, model) = await launch(items, preferences)
+        await model.leftSecrets.retry(service: service)
+        XCTAssertEqual(items.deletions.value, [])
+        XCTAssertEqual(model.leftSecrets.addresses, [])
+    }
+
+    /// Adding the address again while the retry deletes: the new secret is
+    /// stored after that, and no later retry takes it.
+    func testAddingTheAddressAgain() async throws {
+        let items: Items = Items()
+        let preferences: MemoryPreferences = MemoryPreferences()
+        preferences.set(["new@example.com"], forKey: LeftSecrets.addressesKey)
+        items.fill("new@example.com")
+        let gate: DispatchSemaphore = DispatchSemaphore(value: 0)
+        items.gate.update { $0 = gate }
+        let (service, model) = await launch(items, preferences)
+        let retry: Task<Void, Never> = Task { await model.leftSecrets.retry(service: service) }
+        try await QuickReplyFixtures.waitUntil { !items.deletions.value.isEmpty }
+
+        model.beginOnboarding()
+        let onboarding: OnboardingModel = try XCTUnwrap(model.onboarding)
+        onboarding.choose(.other)
+        onboarding.setEmail("new@example.com")
+        await onboarding.guessTask?.value
+        await onboarding.hostingTask?.value
+        onboarding.password = "fresh"
+        let adding: Task<Int64?, Never> = Task { await onboarding.connect() }
+        try await QuickReplyFixtures.waitUntil { onboarding.phase == .adding }
+        XCTAssertEqual(items.stored.value.values.filter { $0 == "fresh" }.count, 0, "it waits for the deletion")
+        items.gate.update { $0 = nil }
+        gate.signal()
+        await retry.value
+        _ = await adding.value
+        XCTAssertEqual(items.secrets.secret(for: "new@example.com"), "fresh")
+        await model.leftSecrets.retry(service: service)
+        XCTAssertEqual(items.secrets.secret(for: "new@example.com"), "fresh")
+    }
+}

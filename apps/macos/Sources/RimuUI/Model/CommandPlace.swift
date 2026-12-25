@@ -26,6 +26,12 @@ struct CommandPlace: Equatable {
         choices = tab?.choices ?? 0
     }
 
+    /// What a row the command acts on stands for: its conversation in a mail
+    /// tab, a message window and a mailbox's list, the one message in search results.
+    var scope: RowScope {
+        tab == nil ? source.rowScope : .conversation
+    }
+
     /// The same place for a command given now, in a menu opened there
     /// before: what was chosen while the menu was open came before it.
     @MainActor var now: CommandPlace {

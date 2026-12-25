@@ -300,4 +300,19 @@ public enum ActivityEvents {
             time: now, accountID: accountID, accountName: accountName, status: .done, text: "Signed in",
             result: ActivityFormat.duration(duration), detail: nil)
     }
+
+    /// "Couldn't delete the sign-in from the Keychain" of a removed account,
+    /// with the items that are left as details.
+    ///
+    /// - Parameters:
+    ///   - accountName: The name the account had.
+    ///   - reason: Which items, and why.
+    ///   - now: The time to log.
+    /// - Returns: The entry; it belongs to no account that is still there.
+    static func secretNotDeleted(accountName: String, reason: String, now: Date) -> ActivityEntry {
+        ActivityEntry(
+            time: now, accountID: nil, accountName: accountName, status: .error,
+            text: "Couldn't delete the sign-in from the Keychain", result: nil,
+            detail: ActivityErrorDetail(host: nil, message: reason, fixable: false))
+    }
 }

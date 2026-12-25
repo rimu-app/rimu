@@ -98,10 +98,14 @@ public enum SystemKeychain {
         /// The `OSStatus`.
         public let status: OSStatus
 
+        /// The Security framework's text for the status.
+        var reason: String {
+            (SecCopyErrorMessageString(status, nil) as String?) ?? "status \(status)"
+        }
+
         /// A short description from the Security framework.
         public var errorDescription: String? {
-            let message: String = (SecCopyErrorMessageString(status, nil) as String?) ?? "status \(status)"
-            return "The Keychain refused to save the sign-in (\(message))."
+            "The Keychain refused to save the sign-in (\(reason))."
         }
     }
 

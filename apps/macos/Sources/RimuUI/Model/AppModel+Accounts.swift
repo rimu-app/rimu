@@ -245,8 +245,7 @@ extension AppModel {
             return
         }
         let service: MailService = self.service
-        let secrets: SecretStore = self.secrets
-        let email: String = section.account.email
+        let account: AccountInfo = section.account
         let mailboxes: Set<Int64> = Set(section.mailboxes.map(\.id))
         let round: Task<Void, Never>? = sync.beginRemoval(accountID)
         let pass: Task<Void, Never>? = delivery.beginRemoval(accountID)
@@ -262,7 +261,11 @@ extension AppModel {
         await settleDrafts(ofRemoved: accountID, mailboxes: mailboxes)
         await round?.value
         await pass?.value
-        _ = try? await Background.run { try secrets.remove(for: email) }
+        if let error = await leftSecrets.delete(account.email) {
+            activity.record(
+                ActivityEvents.secretNotDeleted(
+                    accountName: AccountText.name(of: account), reason: ErrorText.describe(error), now: Date()))
+        }
         spotlight.schedule()
         if general.newMailAccountID == accountID {
             // "New mail from" falls back to the first remaining account.

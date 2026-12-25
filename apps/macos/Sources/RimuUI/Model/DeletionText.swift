@@ -32,8 +32,10 @@ public enum DeletionText {
         switch subject {
         case .trash:
             return "Empty the Trash?"
-        case .message:
-            return "Delete this message for good?"
+        case .messages(let count):
+            return count == 1
+                ? "Delete this message for good?"
+                : "Delete \(number(UInt32(clamping: count), locale: locale)) messages for good?"
         case .conversations(let count):
             return count == 1
                 ? "Delete this conversation for good?"
@@ -54,8 +56,8 @@ public enum DeletionText {
         switch subject {
         case .trash:
             return "\(counted) \(verb) deleted for good, on the server too."
-        case .message:
-            return "It is deleted on the server too."
+        case .messages(let count):
+            return count == 1 ? "It is deleted on the server too." : "\(counted) \(verb) deleted on the server too."
         case .conversations(let count):
             return "\(count == 1 ? "Its" : "Their") \(counted) \(verb) deleted on the server too."
         }
@@ -69,7 +71,7 @@ public enum DeletionText {
         switch subject {
         case .trash:
             return "Empty Trash"
-        case .message, .conversations:
+        case .messages, .conversations:
             return "Delete"
         }
     }
@@ -87,8 +89,10 @@ public enum DeletionText {
         switch subject {
         case .trash:
             return "Deleted \(counted(messages, "message", locale: locale))"
-        case .message, .conversations(1):
+        case .messages(1), .conversations(1):
             return "Deleted"
+        case .messages(let count):
+            return "Deleted \(counted(UInt32(clamping: count), "message", locale: locale))"
         case .conversations(let count):
             return "Deleted \(counted(UInt32(clamping: count), "conversation", locale: locale))"
         }
@@ -104,7 +108,7 @@ public enum DeletionText {
         switch subject {
         case .trash:
             return "Empty Trash failed: \(reason)"
-        case .message, .conversations:
+        case .messages, .conversations:
             return "Delete for Good failed: \(reason)"
         }
     }

@@ -8,7 +8,7 @@ public final class RimuAppDelegate: NSObject, NSApplicationDelegate {
     /// The longest a quit waits for drafts to save.
     public static let quitTimeout: Duration = .seconds(3)
     /// Saves drafts, sends waiting mail and stops live updates before quitting; set once the core is open.
-    @MainActor public static var prepareForQuit: (@MainActor () async -> Void)?
+    @MainActor static var quitWork: QuitWork?
     /// Opens a result picked in Spotlight, by its identifier; set once the core is open.
     @MainActor public static var openSpotlightItem: (@MainActor (String) -> Void)? {
         didSet { deliverPendingSpotlightItem() }
@@ -27,13 +27,13 @@ public final class RimuAppDelegate: NSObject, NSApplicationDelegate {
     }
     /// Files opened before the core was open (a file launched the app).
     @MainActor private static var pendingMessageFiles: [URL] = []
-    /// Holds or repeats a quit while `prepareForQuit` runs.
+    /// Holds or repeats a quit while `quitWork` runs.
     @MainActor private lazy var quit: QuitCoordinator = QuitCoordinator()
 
-    /// Delay quitting until open drafts are saved (bounded by `quitTimeout`
-    /// inside `prepareForQuit`) and waiting mail is sent, so nothing is lost
-    /// or left unsent, without stopping a logout, restart or shutdown
-    /// (`QuitCoordinator`).
+    /// Delay quitting until open drafts are saved (bounded by `quitTimeout`)
+    /// and waiting mail is sent, so nothing is lost or left unsent, without
+    /// stopping a logout, restart or shutdown. When a draft cannot be saved
+    /// the app stays open (`QuitCoordinator`).
     ///
     /// - Parameter sender: The application.
     /// - Returns: `.terminateNow` once all is saved; until then
@@ -41,7 +41,7 @@ public final class RimuAppDelegate: NSObject, NSApplicationDelegate {
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         quit.answer(
             QuitRequest(event: NSAppleEventManager.shared().currentAppleEvent), isModal: sender.modalWindow != nil,
-            prepare: Self.prepareForQuit)
+            work: Self.quitWork)
     }
 
     /// Become a regular app and come to the front, and start keeping

@@ -151,7 +151,7 @@ app used last.
 | --- | --- |
 | Data directory | `Application Support/Kitte` (or `Shide`, when there is no `Kitte`) is renamed to `Application Support/Rimu` (one rename, nothing is copied) when Rimu's is absent or empty. If the old and the new one both hold data neither is touched and Rimu's is used. If the rename fails, the old directory is used where it is. While the former app that owns that directory is still running the launch stops with "Kitte is still open. Quit it, then open Rimu again." A directory given with `RIMU_DATA` (or the old `KITTE_DATA` or `SHIDE_DATA`) is used as it is. |
 | Database | `store/kitte.db` (or `store/shide.db`) is renamed to `store/rimu.db` together with its `-wal` file when the store opens. |
-| Sign-ins | Every Keychain item of service `app.kitte.mail`, then of `app.shide.mail`, is copied to `app.rimu.mail`; the old items stay. macOS may ask once per item whether Rimu may read it. A refused item is skipped; it is looked up in the old services again when that account next needs it. Removing an account deletes its item under all three services. |
+| Sign-ins | Every Keychain item of service `app.kitte.mail`, then of `app.shide.mail`, is copied to `app.rimu.mail`; the old items stay. macOS may ask once per item whether Rimu may read it. A refused item is skipped; it is looked up in the old services again when that account next needs it. Removing an account deletes its item under all three services, each whatever became of the others. |
 | Settings | The defaults of `app.kitte.mail`, then those of `app.shide.mail`, are copied into Rimu's before the first window opens (window positions included). Keys Rimu already has are kept; the old files stay. The `migration.*` notes of the earlier takeover are not copied. |
 | Spotlight | Rimu's own index starts empty and is filled in the background. The entries made as Kitte or Shide can only be deleted by a process signed with that name's identifier, so `package.sh` puts one copy of a small tool per former name in the bundle (`Contents/Helpers/rimu-legacy-spotlight-kitte`, `…-shide`), each signed as that name, and the app runs each once. |
 | Notifications | Permission belongs to the bundle identifier: macOS asks again. |
@@ -738,7 +738,11 @@ The label column and the box grow with the text size.
   none is; its other drafts and quick replies go with it. If that fails, "Couldn't remove
   <Account>" with Retry shows on top and the account works as before. Asked
   again meanwhile, Remove waits for the removal under way; quitting waits
-  for it within the quit's time limit.
+  for it within the quit's time limit. A Keychain item that cannot be
+  deleted is an error in the Activity log, with its service name and the
+  Keychain's reason; the address is remembered (`LeftSecrets`) and the
+  deletion tried again, silently, at every launch until it works or the
+  address is added again.
   Removing the last account closes Settings and opens onboarding.
 - Shortcuts: the Preset control (Gmail, Apple Mail, Outlook; Gmail is the
   default, the choice is kept as `shortcuts.preset` and applies at once),
@@ -1577,9 +1581,16 @@ undo-send delay goes at once; one scheduled with Send Later keeps its time.
 The quit waits at most 10 s to reach the servers, but never breaks off a
 message being handed over; what could not be sent goes at the next launch
 (`AppModel+Quit`). An ordinary quit is refused while this runs and repeated
-by the app when it is done. A quit for a logout, restart or shutdown (told by
+by the app when it is done. A file, an image or a template still being added
+to a draft is waited for within the 3 s and saved with it, also when the
+draft is empty otherwise; one that cannot be added counts as a failed save.
+When a draft could not be saved, or not in time
+(`QuitPreparation`), it is not repeated: nothing is sent or stopped, the
+draft's window (or the tab with its quick reply) comes to the front with the
+error it shows for any failed save, and the next quit tries again, also after
+the draft was discarded. A quit for a logout, restart or shutdown (told by
 the reason in the system's quit event) is held instead, so the Mac waits for
-Rimu and goes on (`QuitCoordinator`, which says why the two differ); only
+Rimu and goes on, whatever became of the saves (`QuitCoordinator`, which says why the two differ); only
 with a modal dialog open it is refused, too.
 
 For layout checks without a person at the Mac, `RIMU_SNAPSHOT_DIR=/tmp/shots
@@ -1908,7 +1919,8 @@ and "Empty Trash confirmation"; `AppModel+Deletion`, `DeletionModel`,
 - **Delete for Good…** is what the delete command (`#`, Delete) and the row
   menu's line are for a row listed in Trash; the menu has no spam line there.
   It asks "Delete this conversation for good?" (a search result: "this
-  message"; a selection: "3 conversations"). In a selection with mail from
+  message"; a selection: "3 conversations", or "3 messages" in search
+  results). In a selection with mail from
   elsewhere the command moves that mail to Trash and leaves the rest.
 
 The dialog (`ConfirmationDialog`, shared with the folder delete
@@ -2290,8 +2302,11 @@ Cmd-click toggles a conversation (a child row's Cmd-click selects its
 conversation), Shift-click selects the range from the cursor, `x` toggles the
 cursor row, `Shift+J`/`Shift+K` and Shift+Down/Up extend or shrink from the
 anchor, and `Cmd+A` selects every conversation (loading the rest of the list
-first). Esc clears and keeps the cursor; a plain click, `j`/`k`, changing
-mailbox, searching or reloading also clear it. A selected row has the
+first; when that fails or another list is chosen meanwhile, the selection
+stays as it is). Esc clears and puts the cursor back on the conversation the reading
+pane shows (`Shift+J` and the like move the cursor without opening anything),
+or opens the cursor's row when that conversation left the list; a plain
+click, `j`/`k`, changing mailbox, searching or reloading also clear it. A selected row has the
 bg/selected fill and a 32 pt accent circle with a check in place of its
 avatar (rows without avatars show neither); the cursor keeps its outline
 (see Accessibility) and its fill only while selected. With two or more selected the reading pane shows
@@ -2302,7 +2317,12 @@ keys act on the whole selection. Each bulk action is one undo (`undoAll` over
 every action id) and one Activity row ("Archived 3 conversations", "Moved 3
 conversations to Trash", "Moved 3 conversations to Invoices", "Marked 3 as
 read", "Starred 3", singular forms for one); delivery is scheduled once per
-account. A partial failure keeps what succeeded (undoable) and shows the
+account. In search results each selected row is its one message: Archive,
+Delete, Spam and the read marks leave the rest of its conversation alone, and
+the wording counts messages ("Archived 3 messages"). What a row stands for is
+settled where the command is given (`CommandPlace.scope`, `RowScope`). Only
+Move and Label, whose picker says "conversation", take the whole conversation
+there too: the bridge has no call for one message. A partial failure keeps what succeeded (undoable) and shows the
 "<Command> failed: …" notice. After archive, delete or move the selection
 clears and the cursor goes to the row above the removed ones while unread
 mail remains above them, else to the row after the last removed one.
@@ -2382,7 +2402,8 @@ The click does not open the row, mark it read or change the selection: a row
 outside the selection gets a 2 pt accent ring and the items act on it alone.
 On the open row the items run the keys' own commands; on any other row
 Archive, Move to Trash and the read and star items run as a bulk action over
-that one row (the open conversation stays), and Reply, Reply All and Forward
+that one row (the open conversation stays; a search result is its one
+message, opened or not), and Reply, Reply All and Forward
 open a compose window. On a child row those three answer that message and
 the rest acts on its conversation. Up/Down move, Return or a click chooses,
 Esc or a click outside closes; single-key shortcuts are off while it is open.
@@ -2697,7 +2718,8 @@ typing are untouched).
 
 `e`, `#`, `Shift+I` and `Shift+U` act on the whole conversation in the
 mailbox you are in (`archiveThread`, `trashThread`, `setThreadRead`), with
-one undo for all its messages (`undoAll`); `s` stars the newest message.
+one undo for all its messages (`undoAll`); `s` stars the newest message. On a
+search result they act on that one message.
 
 Every undoable action (archive, trash, star and read changes, a removed
 sender rule, a send) goes on an undo history of the last 20 actions of this

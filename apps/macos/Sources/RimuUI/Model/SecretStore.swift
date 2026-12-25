@@ -68,17 +68,51 @@ public struct SecretStore: Sendable {
     }
 
     /// Delete an account's secret from the Keychain (a removed account),
-    /// under the current service and the ones from before the renames.
-    /// Blocks; call off the main thread. The development file is left alone.
+    /// under the current service and the ones from before the renames. Each
+    /// is tried, whatever became of the others. Blocks; call off the main thread. The development file is left alone.
     ///
     /// - Parameter email: The account's e-mail address.
-    /// - Throws: The Keychain's error; a missing item is not one.
+    /// - Throws: `RemovalError` with every item that could not be deleted; a missing one is fine.
     public func remove(for email: String) throws {
-        try remover(Self.keychainService, email)
+        var failures: [RemovalError.Failure] = []
         // Also the copies from before the renames, or the next lookup would bring one back.
-        for legacyService in Self.legacyKeychainServices {
-            try remover(legacyService, email)
+        for service in [Self.keychainService] + Self.legacyKeychainServices {
+            do {
+                try remover(service, email)
+            } catch {
+                failures.append(RemovalError.Failure(service: service, reason: Self.reason(of: error)))
+            }
         }
+        if !failures.isEmpty {
+            throw RemovalError(failures: failures)
+        }
+    }
+
+    /// Keychain items of an account that could not be deleted.
+    public struct RemovalError: LocalizedError, Equatable {
+        /// One item.
+        public struct Failure: Equatable, Sendable {
+            /// Its service name.
+            public let service: String
+            /// What the Keychain said.
+            public let reason: String
+        }
+
+        /// The items, the current service's first.
+        public let failures: [Failure]
+
+        /// A line per item: its service name, as Keychain Access shows it, and the reason.
+        public var errorDescription: String? {
+            failures.map { "\($0.service): \($0.reason)" }.joined(separator: "\n")
+        }
+    }
+
+    /// What the Keychain said about an item it did not delete.
+    ///
+    /// - Parameter error: The remover's error.
+    /// - Returns: The system's text for its status, else the error's description.
+    private static func reason(of error: Error) -> String {
+        (error as? SystemKeychain.WriteError)?.reason ?? error.localizedDescription
     }
 
     /// The secret for an account (password or refresh token). May block on

@@ -318,10 +318,12 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         draft.setSubject("Unsaved")
         service.saveDelay = 0.2
 
-        let finished: Bool = await model.prepareForQuit(timeout: .seconds(5))
+        let prepared: QuitPreparation = await model.prepareForQuit(timeout: .seconds(5))
 
-        XCTAssertTrue(finished)
+        XCTAssertEqual(prepared, .saved)
         XCTAssertNotNil(draft.savedDraftID)
+        XCTAssertFalse(service.pushing.isEmpty, "saving stops nothing yet")
+        await model.stopForQuit()
         XCTAssertTrue(service.pushing.isEmpty, "push stops on quit")
         XCTAssertNil(service.observer, "the observer is detached")
     }
@@ -335,9 +337,9 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         service.saveDelay = 2
 
         let start: Date = Date()
-        let finished: Bool = await model.prepareForQuit(timeout: .milliseconds(200))
+        let prepared: QuitPreparation = await model.prepareForQuit(timeout: .milliseconds(200))
 
-        XCTAssertFalse(finished)
+        XCTAssertEqual(prepared, .timedOut([draft.id]))
         XCTAssertLessThan(Date().timeIntervalSince(start), 1.5)
     }
 

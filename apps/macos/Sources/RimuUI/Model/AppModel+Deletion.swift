@@ -103,7 +103,7 @@ extension AppModel {
         guard let row = target.row, isInTrash(row) else {
             return false
         }
-        await askToDelete([row], wholeThread: target.wholeThread, in: target.place)
+        await askToDelete([row], in: target.place)
         return true
     }
 
@@ -111,28 +111,29 @@ extension AppModel {
     /// there; when all are in Trash already, ask to delete them for good.
     ///
     /// - Parameters:
-    ///   - rows: The conversations.
+    ///   - rows: The rows.
     ///   - place: Where the command was given.
     func trashOrDelete(_ rows: [MessageRow], in place: CommandPlace) async {
         let outside: [MessageRow] = rows.filter { !isInTrash($0) }
         if outside.isEmpty {
-            await askToDelete(rows, wholeThread: true, in: place)
+            await askToDelete(rows, in: place)
         } else {
             await runBulk(.trash, on: outside, in: place)
         }
     }
 
-    /// Ask to delete rows of a Trash for good.
+    /// Ask to delete rows of a Trash for good, each as what it stands for
+    /// where the command was given: its conversation, or the one message.
     ///
     /// - Parameters:
     ///   - rows: The rows.
-    ///   - wholeThread: Whether each stands for its conversation, else for the one message.
     ///   - place: Where the command was given.
-    private func askToDelete(_ rows: [MessageRow], wholeThread: Bool, in place: CommandPlace) async {
+    private func askToDelete(_ rows: [MessageRow], in place: CommandPlace) async {
         guard !rows.isEmpty else {
             return
         }
-        if wholeThread {
+        switch place.scope {
+        case .conversation:
             var seen: Set<ListedConversation> = []
             let listed: [ListedConversation] = rows.compactMap { row in
                 row.mailboxId.map { ListedConversation(mailboxId: $0, threadId: row.threadId) }
@@ -141,11 +142,11 @@ extension AppModel {
             await ask(.conversations(threads), rows: rows, in: place) { service in
                 try service.planDeleteConversations(conversations: listed)
             }
-        } else {
+        case .message:
             let listed: [ListedMessage] = rows.compactMap { row in
                 row.mailboxId.map { ListedMessage(mailboxId: $0, messageId: row.id) }
             }
-            await ask(.message, rows: rows, in: place) { service in try service.planDeleteMessages(messages: listed) }
+            await ask(.messages(rows.count), rows: rows, in: place) { service in try service.planDeleteMessages(messages: listed) }
         }
     }
 

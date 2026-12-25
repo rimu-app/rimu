@@ -1,7 +1,7 @@
 import Foundation
 import RimuCore
 
-/// An action on several selected conversations at once.
+/// An action on several selected rows at once.
 public enum BulkAction: Equatable, Sendable {
     /// Archive (`e`).
     case archive
@@ -31,25 +31,27 @@ public enum BulkAction: Equatable, Sendable {
     /// The undo bar's (and Activity's) wording: "Archived 3 conversations",
     /// "Marked 3 as read"; for one conversation the single-action wording.
     ///
-    /// - Parameter count: Conversations it acted on.
+    /// - Parameters:
+    ///   - count: Rows it acted on.
+    ///   - scope: What each stood for ("Archived 3 messages" for search results).
     /// - Returns: The text.
-    public func label(count: Int) -> String {
+    func label(count: Int, of scope: RowScope = .conversation) -> String {
         let plural: Bool = count != 1
         switch self {
         case .archive:
-            return plural ? "Archived \(count) conversations" : "Archived"
+            return plural ? "Archived \(scope.counted(count))" : "Archived"
         case .trash:
-            return plural ? "Moved \(count) conversations to Trash" : "Moved to Trash"
+            return plural ? "Moved \(scope.counted(count)) to Trash" : "Moved to Trash"
         case .spam:
-            return plural ? "Moved \(count) conversations to Spam" : SpamAction.moveToSpam.doneLabel
+            return plural ? "Moved \(scope.counted(count)) to Spam" : SpamAction.moveToSpam.doneLabel
         case .notSpam:
-            return plural ? "Moved \(count) conversations to Inbox" : SpamAction.notSpam.doneLabel
+            return plural ? "Moved \(scope.counted(count)) to Inbox" : SpamAction.notSpam.doneLabel
         case .move(let folder):
-            return plural ? "Moved \(count) conversations to \(folder)" : "Moved to \(folder)"
+            return plural ? "Moved \(scope.counted(count)) to \(folder)" : "Moved to \(folder)"
         case .addLabel(let name):
-            return plural ? "Added \(name) to \(count) conversations" : "Added \(name)"
+            return plural ? "Added \(name) to \(scope.counted(count))" : "Added \(name)"
         case .removeLabel(let name, _):
-            return plural ? "Removed \(name) from \(count) conversations" : "Removed \(name)"
+            return plural ? "Removed \(name) from \(scope.counted(count))" : "Removed \(name)"
         case .markRead:
             return plural ? "Marked \(count) as read" : "Marked read"
         case .markUnread:
