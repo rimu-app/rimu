@@ -783,7 +783,10 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    and the backup too (`recovery_templates.rs`). One that was read gets back
    the files the backup has for it. One that was not comes back from the
    backup with the files still listed for it, unless `template_removed` says
-   that the user removed it. The files listed for one the backup does not know
+   that the user removed it. No two are merged, however equal they are, as an
+   import does it: each keeps its key and its name. Only when one from the
+   backup has the name of one that was read, it gets a number after it. The
+   files listed for one the backup does not know
    are told as lost. In a database or a backup from before the keys a file
    goes back only where all that is known agrees: to a template of the same
    name, subject and text while every file of it is still on this Mac and no
