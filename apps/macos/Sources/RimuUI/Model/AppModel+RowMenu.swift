@@ -25,7 +25,7 @@ extension AppModel {
             return
         }
         guard tabs.active == nil, !palette.isOpen, !tabs.isMenuOpen, movePicker == nil, sortMenu == nil,
-            let (target, entries) = rowMenuContent(for: subject)
+            deletion.request == nil, let (target, entries) = rowMenuContent(for: subject)
         else {
             rowMenu = nil
             return
@@ -105,11 +105,12 @@ extension AppModel {
     ///
     /// - Parameter row: The row.
     /// - Returns: The lines.
-    private func conversationEntries(_ row: MessageRow) -> [RowMenuEntry] {
+    func conversationEntries(_ row: MessageRow) -> [RowMenuEntry] {
         let spam: (action: SpamAction, enabled: Bool) = SpamAction.resolve(rows: [row], in: sidebar.sections)
         let snooze: (action: SnoozeAction, enabled: Bool) = SnoozeAction.resolve(rows: [row], in: sidebar.sections)
         return RowMenu.conversation(
-            isRead: row.isRead, isStarred: row.isStarred, usesLabels: usesLabels(row), spam: spam.action,
+            isRead: row.isRead, isStarred: row.isStarred, usesLabels: usesLabels(row),
+            delete: isInTrash(row) ? .forGood : .toTrash, spam: spam.action,
             spamEnabled: spam.enabled, snooze: snooze.action, snoozeEnabled: snooze.enabled,
             sender: senderBlockItem(for: row))
     }
@@ -122,7 +123,8 @@ extension AppModel {
         let spam: (action: SpamAction, enabled: Bool) = SpamAction.resolve(rows: selected, in: sidebar.sections)
         let snooze: (action: SnoozeAction, enabled: Bool) = SnoozeAction.resolve(rows: selected, in: sidebar.sections)
         return RowMenu.selection(
-            bulkState, showsLabel: selected.contains(where: usesLabels), spam: spam.action, spamEnabled: spam.enabled,
+            bulkState, showsLabel: selected.contains(where: usesLabels),
+            delete: selected.allSatisfy(isInTrash) ? .forGood : .toTrash, spam: spam.action, spamEnabled: spam.enabled,
             snooze: snooze.action, snoozeEnabled: snooze.enabled)
     }
 
@@ -230,8 +232,12 @@ extension AppModel {
             await act(.unstar, command: .toggleStar, on: target)
         case .archive:
             await act(.archive, command: .archive, on: target)
-        case .trash:
-            await act(.trash, command: .trash, on: target)
+        case .trash, .deleteForGood:
+            await actTrash(on: target, in: place)
+        case .emptyTrash:
+            if let scope = mailboxScope(of: target) {
+                await askToEmptyTrash(scope)
+            }
         case .spam, .notSpam:
             if isOpenRow(target) {
                 await perform(.spam, on: openRowTarget)
@@ -385,7 +391,24 @@ extension AppModel {
         }
     }
 
-    /// Archive, Move to Trash, a read or a star change: on the open row the
+    /// Move to Trash or Delete for Good…: on the open row the key's own
+    /// command; on any other row or a selection, by where those rows are.
+    ///
+    /// - Parameters:
+    ///   - target: The menu's target.
+    ///   - place: Where the menu hangs.
+    private func actTrash(on target: RowMenuTarget, in place: CommandPlace) async {
+        if isOpenRow(target) {
+            await perform(.trash, on: openRowTarget)
+            return
+        }
+        let rows: [MessageRow] = rows(of: target)
+        if !rows.isEmpty {
+            await trashOrDelete(rows, in: place)
+        }
+    }
+
+    /// Archive, a read or a star change: on the open row the
     /// key's own command; on any other row or a selection the bulk action
     /// over those rows (one row keeps the single wording, "Archived").
     ///

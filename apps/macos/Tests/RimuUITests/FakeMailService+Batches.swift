@@ -17,6 +17,45 @@ final class FakeBatchStore: @unchecked Sendable {
     /// The batches passed to `undoBatch`, in order.
     private var undone: [Int64] = []
 
+    /// The deletions asked for, in order.
+    private var deleted: [(plan: DeletionPlanInfo, undoSeconds: UInt32)] = []
+    /// Messages whose last move the server has not confirmed.
+    private var held: Set<UInt64> = []
+    /// Whether any plan was made on the main thread.
+    private var plannedOnMain: Bool = false
+
+    /// The deletions asked for, in order.
+    var deletions: [(plan: DeletionPlanInfo, undoSeconds: UInt32)] {
+        lock.withLock { deleted }
+    }
+
+    /// Messages whose last move the server has not confirmed: plans leave them out.
+    var unconfirmed: Set<UInt64> {
+        get { lock.withLock { held } }
+        set { lock.withLock { held = newValue } }
+    }
+
+    /// Whether any plan was made on the main thread.
+    var hasPlannedOnMainThread: Bool {
+        lock.withLock { plannedOnMain }
+    }
+
+    /// Note a deletion.
+    ///
+    /// - Parameters:
+    ///   - plan: The plan passed.
+    ///   - undoSeconds: The undo window passed.
+    func recordDeletion(_ plan: DeletionPlanInfo, undoSeconds: UInt32) {
+        lock.withLock { deleted.append((plan, undoSeconds)) }
+    }
+
+    /// Note where a plan was made.
+    ///
+    /// - Parameter onMainThread: Whether it was on the main thread.
+    func countPlan(onMainThread: Bool) {
+        lock.withLock { plannedOnMain = plannedOnMain || onMainThread }
+    }
+
     /// The batches passed to `undoBatch`, in order.
     var undoCalls: [Int64] {
         lock.withLock { undone }

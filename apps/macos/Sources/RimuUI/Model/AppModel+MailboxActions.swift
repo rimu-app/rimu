@@ -3,7 +3,8 @@ import Foundation
 import RimuCore
 
 /// What the sidebar's mailbox menu does to all the mail of a row: "Mark All
-/// as Read", with its toast and its undo. It works offline: the core queues
+/// as Read", with its toast and its undo, and "Empty Trash…" (see
+/// `AppModel+Deletion`). It works offline: the core queues
 /// it and tells the server later.
 extension AppModel {
     // MARK: What a row stands for
@@ -59,9 +60,14 @@ extension AppModel {
     /// The lines about its mail in a sidebar row's menu.
     ///
     /// - Parameter target: What the menu is for.
-    /// - Returns: "Mark All as Read", or nothing for a row that lists no mail.
+    /// - Returns: "Mark All as Read" and, for a Trash, "Empty Trash…"
+    ///   (disabled while it is empty); nothing for a row that lists no mail.
     func mailboxMenuEntries(for target: RowMenuTarget) -> [RowMenuEntry] {
-        mailboxScope(of: target) == nil ? [] : [.item(.markAllRead, enabled: true)]
+        guard let scope = mailboxScope(of: target) else {
+            return []
+        }
+        let markRead: RowMenuEntry = .item(.markAllRead, enabled: true)
+        return isTrash(scope) ? [markRead, .item(.emptyTrash, enabled: messageTotal(of: scope) > 0)] : [markRead]
     }
 
     /// The lines of a unified mailbox's menu.
@@ -90,7 +96,7 @@ extension AppModel {
     ///   - point: The click, in the window's coordinates (top-left origin).
     func openSidebarMenu(_ target: RowMenuTarget, entries: [RowMenuEntry], at point: CGPoint) {
         guard !palette.isOpen, !tabs.isMenuOpen, movePicker == nil, sortMenu == nil, folderDelete == nil,
-            !entries.isEmpty
+            deletion.request == nil, !entries.isEmpty
         else {
             rowMenu = nil
             return
@@ -100,16 +106,23 @@ extension AppModel {
 
     /// The palette's entries for the shown mailbox.
     ///
-    /// - Returns: "Mark All as Read", or nothing while no mailbox is shown.
+    /// - Returns: "Mark All as Read" and, for a Trash, "Empty Trash…"; nothing while no mailbox is shown.
     func mailboxPaletteEntries() -> [PaletteEntry] {
         guard let scope = shownMailboxScope else {
             return []
         }
-        return [
+        var entries: [PaletteEntry] = [
             PaletteEntry(
                 id: "mailbox.markAllRead", title: MailboxActionText.markAllRead, icon: MailCommand.markRead.icon, shortcut: nil,
                 section: .actions, action: .markAllRead(scope), disabledReason: nil)
         ]
+        if isTrash(scope) {
+            entries.append(
+                PaletteEntry(
+                    id: "mailbox.emptyTrash", title: DeletionText.emptyTrash, icon: .trash, shortcut: nil, section: .actions,
+                    action: .emptyTrash(scope), disabledReason: messageTotal(of: scope) > 0 ? nil : "The list is empty"))
+        }
+        return entries
     }
 
     // MARK: Mark all as read
@@ -184,8 +197,10 @@ extension AppModel {
     /// - Parameters:
     ///   - batchID: The batch.
     ///   - accountIDs: The accounts it is in.
-    func undoBatch(_ batchID: Int64, accountIDs: Set<Int64>) async {
+    ///   - messageID: The row to open again when it is back in the list, unless another was opened meanwhile.
+    func undoBatch(_ batchID: Int64, accountIDs: Set<Int64>, reselecting messageID: UInt64? = nil) async {
         let service: MailService = self.service
+        let choices: Int = reader.choices
         do {
             let result: BatchUndoResult = try await Background.run { try service.undoBatch(batchId: batchID) }
             if result.tooLate > 0 || result.undone == 0 {
@@ -194,6 +209,9 @@ extension AppModel {
             if result.undone > 0 {
                 scheduleActions(of: accountIDs)
                 await refreshAfterChange()
+                if let messageID, choices == reader.choices, list.rows.contains(where: { $0.id == messageID }) {
+                    await show(messageID, markRead: false, isChoice: false)
+                }
             }
         } catch {
             notice = "Undo failed: \(ErrorText.describe(error))"

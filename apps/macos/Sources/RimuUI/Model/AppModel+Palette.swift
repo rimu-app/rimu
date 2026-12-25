@@ -100,6 +100,8 @@ extension AppModel {
             await select(selection)
         case .markAllRead(let scope):
             await markAllRead(in: scope)
+        case .emptyTrash(let scope):
+            await askToEmptyTrash(scope)
         case .listTemplates:
             await listTemplatesInPalette(for: text)
         case .insertTemplate:

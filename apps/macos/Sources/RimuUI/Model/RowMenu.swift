@@ -27,6 +27,8 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
     case archive
     /// Move to Trash.
     case trash
+    /// Delete mail in Trash for good (asking first).
+    case deleteForGood
     /// Move to Spam.
     case spam
     /// Move from Spam to the Inbox.
@@ -59,6 +61,8 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
     case unblockSender
     /// Mark everything in a sidebar mailbox read.
     case markAllRead
+    /// Delete everything in a sidebar Trash for good (asking first).
+    case emptyTrash
     /// Name a new label inside a sidebar label (Gmail).
     case newLabelInside
     /// Name a new folder inside a sidebar folder.
@@ -86,6 +90,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .unstar: return "Unstar"
         case .archive: return MailCommand.archive.title
         case .trash: return MailCommand.trash.title
+        case .deleteForGood: return DeletionText.deleteForGood
         case .spam: return SpamAction.moveToSpam.title
         case .notSpam: return SpamAction.notSpam.title
         case .snooze: return SnoozeAction.snooze.title
@@ -102,6 +107,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .renameSavedSearch: return "Rename"
         case .removeSavedSearch: return "Remove"
         case .markAllRead: return MailboxActionText.markAllRead
+        case .emptyTrash: return DeletionText.emptyTrash
         case .newLabelInside: return "New Label Inside…"
         case .newFolderInside: return "New Folder Inside…"
         case .newLabel: return "New Label…"
@@ -138,13 +144,13 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
             label = toggle.isEmpty ? MailCommand.markUnread.shortcutLabel(in: preset) : toggle
         case .star, .unstar: label = MailCommand.toggleStar.shortcutLabel(in: preset)
         case .archive: label = MailCommand.archive.shortcutLabel(in: preset)
-        case .trash: label = MailCommand.trash.shortcutLabel(in: preset)
+        case .trash, .deleteForGood: label = MailCommand.trash.shortcutLabel(in: preset)
         case .spam, .notSpam: label = MailCommand.spam.shortcutLabel(in: preset)
         case .snooze, .unsnooze: label = MailCommand.snooze.shortcutLabel(in: preset)
         case .move: label = MailCommand.move.shortcutLabel(in: preset)
         case .label: label = MailCommand.label.shortcutLabel(in: preset)
         case .print, .saveMessage, .showHeaders, .showRawMessage: return key
-        case .cancelSend, .renameSavedSearch, .removeSavedSearch, .blockSender, .unblockSender, .markAllRead, .newLabelInside,
+        case .cancelSend, .renameSavedSearch, .removeSavedSearch, .blockSender, .unblockSender, .markAllRead, .emptyTrash, .newLabelInside,
             .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder:
             return nil
         }
@@ -162,7 +168,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .markUnread: return "⇧ U"
         case .star, .unstar: return "S"
         case .archive: return "E"
-        case .trash: return "#"
+        case .trash, .deleteForGood: return "#"
         case .spam, .notSpam: return "!"
         case .snooze, .unsnooze: return "B"
         case .move: return "V"
@@ -172,7 +178,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .showHeaders: return "⇧⌘H"
         case .showRawMessage: return "⌥⌘U"
         case .openInWindow, .cancelSend, .renameSavedSearch, .removeSavedSearch, .blockSender, .unblockSender,
-            .markAllRead, .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder:
+            .markAllRead, .emptyTrash, .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder:
             return nil
         }
     }
@@ -184,6 +190,14 @@ public enum SenderBlockItem: Equatable, Sendable {
     case block
     /// "Unblock Sender": the sender is blocked.
     case unblock
+}
+
+/// What the delete line of a menu does.
+public enum DeleteLine: Equatable, Sendable {
+    /// "Move to Trash".
+    case toTrash
+    /// "Delete for Good…": the mail is in Trash already.
+    case forGood
 }
 
 /// A line of the menu: an item, or the hairline between two groups.
@@ -278,6 +292,8 @@ public enum RowMenu {
     ///   - isRead: Whether the row is read ("Mark as Unread"), else "Mark as Read".
     ///   - isStarred: Whether it is starred ("Unstar"), else "Star".
     ///   - usesLabels: Whether its account has labels (Gmail): adds "Label…".
+    ///   - delete: "Move to Trash" or, in Trash, "Delete for Good…", where
+    ///     the menu has no spam line (Figma "Menus in Trash" on 662:97744).
     ///   - spam: "Move to Spam" or, in a Spam folder, "Not Spam".
     ///   - spamEnabled: Whether that can be done (the account has the folder).
     ///   - sender: "Block Sender" or "Unblock Sender" as the last line;
@@ -285,7 +301,7 @@ public enum RowMenu {
     ///     addresses, or unknown).
     /// - Returns: The lines.
     public static func conversation(
-        isRead: Bool, isStarred: Bool, usesLabels: Bool, spam: SpamAction = .moveToSpam, spamEnabled: Bool = true,
+        isRead: Bool, isStarred: Bool, usesLabels: Bool, delete: DeleteLine = .toTrash, spam: SpamAction = .moveToSpam, spamEnabled: Bool = true,
         snooze: SnoozeAction = .snooze, snoozeEnabled: Bool = true, sender: SenderBlockItem? = nil
     ) -> [RowMenuEntry] {
         /// An enabled line.
@@ -293,7 +309,8 @@ public enum RowMenu {
             .item(item, enabled: true)
         }
         var file: [RowMenuEntry] = [
-            on(.archive), on(.trash), .item(spamItem(spam), enabled: spamEnabled),
+            on(.archive)
+        ] + deleteItems(delete, spam: .item(spamItem(spam), enabled: spamEnabled)) + [
             .item(snoozeItem(snooze), enabled: snoozeEnabled), on(.move),
         ]
         if usesLabels {
@@ -315,6 +332,19 @@ public enum RowMenu {
             }
         }
         return joined(groups)
+    }
+
+    /// The delete line with the spam line after it, which mail in Trash has not.
+    ///
+    /// - Parameters:
+    ///   - delete: What the delete line does.
+    ///   - spam: The spam line.
+    /// - Returns: The lines.
+    private static func deleteItems(_ delete: DeleteLine, spam: RowMenuEntry) -> [RowMenuEntry] {
+        switch delete {
+        case .toTrash: return [.item(.trash, enabled: true), spam]
+        case .forGood: return [.item(.deleteForGood, enabled: true)]
+        }
     }
 
     /// The menu item for a spam action.
@@ -345,15 +375,17 @@ public enum RowMenu {
     /// - Parameters:
     ///   - state: The selection's bulk state.
     ///   - showsLabel: Whether any selected conversation's account has labels.
+    ///   - delete: "Move to Trash" or, when all are in Trash, "Delete for Good…" without a spam line.
     ///   - spam: "Move to Spam" or, when all are in a Spam folder, "Not Spam".
     ///   - spamEnabled: Whether that can be done for all of them.
     /// - Returns: The lines.
     public static func selection(
-        _ state: BulkActionsState, showsLabel: Bool, spam: SpamAction = .moveToSpam, spamEnabled: Bool = true,
+        _ state: BulkActionsState, showsLabel: Bool, delete: DeleteLine = .toTrash, spam: SpamAction = .moveToSpam, spamEnabled: Bool = true,
         snooze: SnoozeAction = .snooze, snoozeEnabled: Bool = true
     ) -> [RowMenuEntry] {
         var file: [RowMenuEntry] = [
-            .item(.archive, enabled: true), .item(.trash, enabled: true), .item(spamItem(spam), enabled: spamEnabled),
+            .item(.archive, enabled: true)
+        ] + deleteItems(delete, spam: .item(spamItem(spam), enabled: spamEnabled)) + [
             .item(snoozeItem(snooze), enabled: snoozeEnabled),
             .item(.move, enabled: state.moveEnabled),
         ]

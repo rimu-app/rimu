@@ -1,8 +1,8 @@
 import RimuCore
 import SwiftUI
 
-/// The thread actions at the right of the thread header: archive, trash,
-/// spam ("Move to Spam", or "Not Spam" in a Spam folder; Figma 481:56284),
+/// The thread actions at the right of the thread header: archive, trash
+/// ("Move to Trash", or "Delete for Good…" in Trash), spam ("Move to Spam", or "Not Spam" in a Spam folder; Figma 481:56284),
 /// snooze ("Snooze", or "Unsnooze" for a snoozed conversation; a clock,
 /// Figma 496:59631, whose menu hangs under it), star and mark unread, as 28 pt icon buttons 2 apart.
 ///
@@ -22,7 +22,7 @@ struct MessageActionsBar: View {
         let places: Bool = placesSnoozeMenu
         HStack(spacing: 2) {
             button(.archive, title: "Archive", icon: .archive)
-            button(.trash, title: "Move to Trash", icon: .trash)
+            button(.trash, title: model.trashTitle, icon: .trash)
             button(.spam, title: model.spamTitle, icon: .spam)
             button(.snooze, title: model.snoozeTitle, icon: .clock)
                 .menuOpenerAccessibility(isOpen: model.snoozePicker != nil)

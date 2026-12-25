@@ -86,7 +86,7 @@ extension AppModel {
             await deleteFolder(subject)
         case .reply, .replyAll, .forward, .openInNewTab, .openInWindow, .markRead, .markUnread, .star, .unstar,
             .archive, .trash, .spam, .notSpam, .snooze, .unsnooze, .move, .label, .cancelSend, .print,
-            .saveMessage, .showHeaders, .showRawMessage, .markAllRead,
+            .saveMessage, .showHeaders, .showRawMessage, .markAllRead, .emptyTrash, .deleteForGood,
             .renameSavedSearch, .removeSavedSearch, .blockSender, .unblockSender:
             return
         }

@@ -93,6 +93,9 @@ struct MessageListView: View {
                         FirstSyncBanner(progress: banner)
                             .padding(.top, 4)
                     }
+                    if let trash = model.shownTrash, !model.list.rows.isEmpty {
+                        EmptyTrashRow(model: model, scope: trash)
+                    }
                     if !localDrafts.isEmpty {
                         groupHeader("Drafts on this Mac")
                         ForEach(localDrafts, id: \.id) { draft in

@@ -16,8 +16,8 @@ extension AppModel {
         spamState.action.title
     }
 
-    /// The title of a command as it reads now: the Spam command follows the
-    /// folder, every other command has one title.
+    /// The title of a command as it reads now: the Spam and the delete
+    /// command follow the folder, Snooze the conversation, every other command has one title.
     ///
     /// - Parameter command: The command.
     /// - Returns: The title for menus, the palette and tooltips.
@@ -25,9 +25,11 @@ extension AppModel {
         switch command {
         case .spam:
             return spamTitle
+        case .trash:
+            return trashTitle
         case .snooze:
             return snoozeTitle
-        case .next, .previous, .archive, .trash, .toggleStar, .markUnread, .markRead, .focusSearch, .clearSearch, .undo,
+        case .next, .previous, .archive, .toggleStar, .markUnread, .markRead, .focusSearch, .clearSearch, .undo,
             .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
             .openCommandPalette, .addAccount, .openInNewTab, .closeTab, .openConversation, .goToInbox, .showActivity,
             .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print,

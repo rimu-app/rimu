@@ -10,11 +10,11 @@ public enum RowAccessibility {
     public static let outboxLabel: String = "Outbox"
 
     /// The row menu's items offered as named actions on a row, in the order
-    /// VoiceOver lists them: Archive, Move to Trash, Move to Spam or Not
+    /// VoiceOver lists them: Archive, Move to Trash or Delete for Good, Move to Spam or Not
     /// Spam, Star or Unstar, Snooze or Unsnooze, Mark as Read or Unread, and
     /// an Outbox row's Cancel send.
     public static let actionOrder: [RowMenuItem] = [
-        .archive, .trash, .spam, .notSpam, .star, .unstar, .snooze, .unsnooze, .markRead, .markUnread, .cancelSend,
+        .archive, .trash, .deleteForGood, .spam, .notSpam, .star, .unstar, .snooze, .unsnooze, .markRead, .markUnread, .cancelSend,
     ]
 
     /// The spoken label of a conversation row (or a search result): "Unread"

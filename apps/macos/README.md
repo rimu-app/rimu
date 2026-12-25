@@ -1751,6 +1751,36 @@ works offline. The command palette has the same command for the shown
 mailbox. `RIMU_SNAPSHOT_MAILBOX_ACTION=mark-read` does it in a snapshot run
 (on a copy of the data).
 
+The menu of a Trash (the unified one or an account's own) also has "Empty
+Trash…", disabled while it is empty; the palette has it while a Trash shows.
+
+### Deleting for good
+
+Mail in Trash is deleted for good, and only after a question (Figma "Trash"
+and "Empty Trash confirmation"; `AppModel+Deletion`, `DeletionModel`,
+`DeletionText`, `DeletionDialog`):
+
+- **Empty Trash…** stands over the list of a Trash, right of what it holds
+  ("1,284 messages · 412 MB", counted by the core off the main thread;
+  `EmptyTrashRow`), in the sidebar menu and in the palette. It asks "Empty
+  the Trash?".
+- **Delete for Good…** is what the delete command (`#`, Delete) and the row
+  menu's line are for a row listed in Trash; the menu has no spam line there.
+  It asks "Delete this conversation for good?" (a search result: "this
+  message"; a selection: "3 conversations"). In a selection with mail from
+  elsewhere the command moves that mail to Trash and leaves the rest.
+
+The dialog (`ConfirmationDialog`, shared with the folder delete
+confirmation) shows in the window the command was given in, also a message
+window. Cancel, Esc or a click on the dim cancels; Return does nothing. What
+is deleted is the plan the dialog counted, so mail that arrives in Trash
+meanwhile stays. The rows go at once, the next conversation opens, and the
+toast ("Deleted", "Deleted 46 messages") offers Undo for its five seconds:
+the server is told after that, and then nothing brings the mail back. Mail
+whose move to Trash the server has not confirmed yet is left out.
+`RIMU_SNAPSHOT_MAILBOX_ACTION=trash` (or `empty-trash`, `delete`, `deleted`)
+shows these states in a snapshot run (on a copy of the data).
+
 ### Folders and labels
 
 Labels (Gmail) and folders (other accounts) are made, renamed and deleted
@@ -2148,6 +2178,8 @@ single-key shortcuts as keycaps and follows the theme.
   Unread, Star or Unstar | Archive, Move to Trash, Move to Spam (or Not
   Spam), Move…, Label…, by the Bulk actions' rules (Move… and Label… are
   disabled across accounts). There is no sender line.
+- In Trash both have "Delete for Good…" in place of Move to Trash and Move
+  to Spam (see Deleting for good).
 - An Outbox row that is not going out yet: Cancel send, which moves the
   message to Drafts as the pane's Cancel does. A row that reads "Sending…"
   has no menu. Drafts have none either.
@@ -2483,7 +2515,8 @@ latest action for five seconds (a send: for its undo-send delay), and its
 Undo removes that action from the history. A send can only be cancelled
 within its undo-send delay (Settings › General, five seconds by default;
 with "Off" a send is never offered for undo); after that it
-leaves the history and the next press undoes the action before it. An undo
+leaves the history and the next press undoes the action before it. So does
+mail deleted for good, after its five seconds. An undo
 the core refuses shows the failure notice and leaves the history. Removing an
 account drops its actions. There is no redo.
 
@@ -3059,7 +3092,7 @@ What VoiceOver and the keyboard get, none of it drawn:
   "Forwarded", "Has attachments"
   and the account where its icon is shown (`RowAccessibility`). Its default
   action opens it; its actions are the enabled lines of its right-click menu
-  (Archive, Move to Trash, Move to Spam or Not Spam, Star, Snooze, Mark as
+  (Archive, Move to Trash or Delete for Good…, Move to Spam or Not Spam, Star, Snooze, Mark as
   Read or Unread), "Expand" or "Collapse" for a conversation, and Show Menu.
   An action acts on its own row, whatever is selected
   (`AppModel+RowAccessibility`, `RowAccessibilityActions`). VoiceOver's
@@ -3152,7 +3185,7 @@ What VoiceOver and the keyboard get, none of it drawn:
 | `Cmd+1` … `Cmd+8` / `Cmd+9` | Show the mailbox tab or a mail tab / the last tab |
 | `Cmd+W` | Close the mail tab (on the mailbox tab: close the window) |
 | `e` | Archive |
-| `#` | Move to Trash (in the Outbox: Cancel, back to Drafts) |
+| `#` | Move to Trash (in Trash: Delete for Good…, which asks; in the Outbox: Cancel, back to Drafts) |
 | `!` | Move to Spam (in a Spam folder: Not Spam, back to the Inbox) |
 | `b` | Snooze: opens the menu of times (in Snoozed: Unsnooze, back to the Inbox at once) |
 | `s` | Star or unstar |
