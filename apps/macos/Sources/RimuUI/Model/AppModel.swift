@@ -1408,9 +1408,12 @@ public final class AppModel {
                     return try service.undoAll(actionIds: ids)
                 }
             }
-            guard undone else {
+            if !undone {
                 notice = Self.tooLateToUndo
-                return
+                guard case .group = actions else {
+                    return
+                }
+                // The rest of the conversation may have come back.
             }
             await refreshAfterChange()
             guard list.rows.contains(where: { $0.id == messageID }) else {

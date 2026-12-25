@@ -92,6 +92,23 @@ final class ThreadAndDraftTests: XCTestCase {
         XCTAssertEqual(model.list.rows.map(\.id), [1, 4, 5])
     }
 
+    /// When one message can no longer be put back, the list still shows the
+    /// ones that were, with the notice.
+    func testUndoOfPartOfAConversationShowsWhatCameBack() async throws {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
+        await model.open(1)
+        await model.perform(.archive)
+        XCTAssertFalse(model.list.rows.contains { $0.id == 1 })
+        guard case .move(.group(let actions), _) = model.undo.offer?.kind else {
+            return XCTFail("no undo of a conversation")
+        }
+        service.forgetUndo(of: actions[0])
+        await model.perform(.undo)
+        XCTAssertEqual(model.notice, AppModel.tooLateToUndo)
+        XCTAssertTrue(model.list.rows.contains { [1, 2, 3].contains($0.id) }, "\(model.list.rows.map(\.id))")
+    }
+
     /// Shift+U marks the whole conversation unread with one call and one undo.
     func testThreadMarkUnread() async {
         let service: FakeMailService = makeService()
