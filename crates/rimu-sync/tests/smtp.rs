@@ -14,9 +14,14 @@ use rimu_sync::{deliver_account, send_due, Credential, DeliveryReport, SendRepor
 
 /// Open a core with one account.
 fn core() -> (tempfile::TempDir, Core, AccountId) {
+    core_of("me@example.com")
+}
+
+/// Open a core with one account that has the given address.
+fn core_of(email: &str) -> (tempfile::TempDir, Core, AccountId) {
     let dir = tempfile::tempdir().unwrap();
     let core = Core::open(dir.path()).unwrap();
-    let account = core.store().add_account("me@example.com", "Me").unwrap();
+    let account = core.store().add_account(email, "Me").unwrap();
     (dir, core, account)
 }
 
@@ -322,30 +327,112 @@ enum Stage {
     RetriedInDoubt,
     /// As before, and a pass has it.
     ClaimedInDoubt,
+    /// The server refused it or put it off, and has not answered the RSET
+    /// that follows.
+    Answered {
+        /// What the server answered so.
+        at: Point,
+        /// Whether it refused the message for good.
+        for_good: bool,
+        /// Whether an earlier attempt had left the message in doubt.
+        doubted: bool,
+    },
+}
+
+/// A point at which a server can refuse a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Point {
+    /// MAIL FROM.
+    Sender,
+    /// RCPT TO.
+    Recipient,
+    /// DATA.
+    Data,
+    /// The final dot.
+    End,
 }
 
 impl Stage {
     /// Every stage.
-    const ALL: [Stage; 8] = [
-        Stage::Queued,
-        Stage::Claimed,
-        Stage::BodyUnderWay,
-        Stage::EndSent,
-        Stage::Refused,
-        Stage::InDoubt,
-        Stage::RetriedInDoubt,
-        Stage::ClaimedInDoubt,
-    ];
+    fn all() -> Vec<Stage> {
+        let mut stages = vec![
+            Stage::Queued,
+            Stage::Claimed,
+            Stage::BodyUnderWay,
+            Stage::EndSent,
+            Stage::Refused,
+            Stage::InDoubt,
+            Stage::RetriedInDoubt,
+            Stage::ClaimedInDoubt,
+        ];
+        for at in [Point::Sender, Point::Recipient, Point::Data, Point::End] {
+            for for_good in [true, false] {
+                stages.extend([true, false].map(|doubted| Stage::Answered { at, for_good, doubted }));
+            }
+        }
+        stages
+    }
 
-    /// The recipient whose domain makes the server take the message this far.
-    fn recipient(self) -> &'static str {
+    /// The addresses whose domains make the server take the message this far.
+    ///
+    /// Returns the sender's and the recipient's.
+    fn addresses(self) -> (String, String) {
+        let to = |recipient: &str| ("me@example.com".to_string(), recipient.to_string());
         match self {
-            Stage::Queued | Stage::RetriedInDoubt => "anna@example.com",
-            Stage::Claimed | Stage::ClaimedInDoubt => "anna@asked.example",
-            Stage::BodyUnderWay => "anna@halfway.example",
-            Stage::EndSent => "anna@gated.example",
-            Stage::Refused => "anna@slammed.example",
-            Stage::InDoubt => "anna@drop.example",
+            Stage::Queued | Stage::RetriedInDoubt => to("anna@example.com"),
+            Stage::Claimed | Stage::ClaimedInDoubt => to("anna@asked.example"),
+            Stage::BodyUnderWay => to("anna@halfway.example"),
+            Stage::EndSent => to("anna@gated.example"),
+            Stage::Refused => to("anna@slammed.example"),
+            Stage::InDoubt => to("anna@drop.example"),
+            Stage::Answered { at, for_good, doubted: _ } => {
+                let code = if for_good { 550 } else { 451 };
+                match at {
+                    Point::Sender => (format!("me@mail{code}.held.example"), "anna@example.com".to_string()),
+                    Point::Recipient => to(&format!("anna@rcpt{code}.held.example")),
+                    Point::Data => to(&format!("anna@data{code}.held.example")),
+                    Point::End => to(&format!("anna@end{code}.held.example")),
+                }
+            }
+        }
+    }
+
+    /// Whether an attempt before this one left the message in doubt.
+    fn was_in_doubt(self) -> bool {
+        match self {
+            Stage::Queued
+            | Stage::Claimed
+            | Stage::BodyUnderWay
+            | Stage::EndSent
+            | Stage::Refused
+            | Stage::InDoubt => false,
+            Stage::RetriedInDoubt | Stage::ClaimedInDoubt => true,
+            Stage::Answered { at: _, for_good: _, doubted } => doubted,
+        }
+    }
+
+    /// Whether it goes out again by itself when the program ends here.
+    fn goes_by_itself(self) -> bool {
+        match self {
+            Stage::EndSent | Stage::Refused | Stage::InDoubt => false,
+            Stage::Queued
+            | Stage::Claimed
+            | Stage::BodyUnderWay
+            | Stage::RetriedInDoubt
+            | Stage::ClaimedInDoubt => true,
+            Stage::Answered { at: _, for_good, doubted: _ } => !for_good,
+        }
+    }
+
+    /// What the outbox says of the message at this stage.
+    fn state(self) -> OutboxState {
+        match self {
+            Stage::Queued | Stage::RetriedInDoubt => OutboxState::Queued,
+            Stage::Claimed | Stage::BodyUnderWay | Stage::EndSent | Stage::ClaimedInDoubt => OutboxState::Sending,
+            Stage::Refused | Stage::InDoubt => OutboxState::Failed,
+            // The server's word is stored before anything else is waited for.
+            Stage::Answered { at: _, for_good: true, doubted: _ } => OutboxState::Failed,
+            Stage::Answered { at: _, for_good: false, doubted: _ } => OutboxState::Queued,
         }
     }
 
@@ -354,13 +441,18 @@ impl Stage {
         match self {
             Stage::Queued | Stage::Claimed | Stage::BodyUnderWay | Stage::Refused => false,
             Stage::EndSent | Stage::InDoubt | Stage::RetriedInDoubt | Stage::ClaimedInDoubt => true,
+            Stage::Answered { at: _, for_good: _, doubted } => doubted,
         }
     }
 
-    /// Whether a pass has the message.
+    /// Whether a pass waits for the server at this stage.
     fn is_under_way(self) -> bool {
         match self {
-            Stage::Claimed | Stage::BodyUnderWay | Stage::EndSent | Stage::ClaimedInDoubt => true,
+            Stage::Claimed
+            | Stage::BodyUnderWay
+            | Stage::EndSent
+            | Stage::ClaimedInDoubt
+            | Stage::Answered { .. } => true,
             Stage::Queued | Stage::Refused | Stage::InDoubt | Stage::RetriedInDoubt => false,
         }
     }
@@ -395,12 +487,13 @@ async fn pass_over_a_pipe(core: &Core, account: AccountId, bag: &Mailbag, gate: 
 /// and one the server may have never looks unsent.
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_unsent_is_lost_and_nothing_delivered_looks_unsent() {
-    for stage in Stage::ALL {
+    for stage in Stage::all() {
         for event in [Event::RemovedDuringThePass, Event::Removed, Event::Restarted, Event::RestartedAndRetried] {
             let case = format!("{stage:?}, {event:?}");
             let (bag, gate) = (Mailbag::default(), Arc::new(Gate::default()));
-            let (dir, core, account) = core();
-            let mut message = draft(account, stage.recipient(), "On its way");
+            let (from, to) = stage.addresses();
+            let (dir, core, account) = core_of(&from);
+            let mut message = draft(account, &to, "On its way");
             message.attachments.push(OutgoingAttachment {
                 filename: "photo.bin".to_string(),
                 mime: "application/octet-stream".to_string(),
@@ -408,7 +501,7 @@ async fn nothing_unsent_is_lost_and_nothing_delivered_looks_unsent() {
                 inline_cid: None,
             });
             let id = core.send(&message, Duration::ZERO).unwrap();
-            if matches!(stage, Stage::RetriedInDoubt | Stage::ClaimedInDoubt) {
+            if stage.was_in_doubt() {
                 assert!(core.store().claim_outgoing(id).unwrap());
                 assert!(core.store().doubt_outgoing(id, "No answer.").unwrap());
                 assert!(core.store().retry_outgoing(id).unwrap());
@@ -419,11 +512,11 @@ async fn nothing_unsent_is_lost_and_nothing_delivered_looks_unsent() {
                     () = &mut pass => panic!("{case}: the pass ended"),
                     () = gate.arrived.notified() => {}
                 }
-                assert_eq!(core.store().outgoing(id).unwrap().unwrap().state, OutboxState::Sending, "{case}");
             } else if matches!(stage, Stage::Refused | Stage::InDoubt) {
                 pass.as_mut().await;
-                assert_eq!(core.store().outgoing(id).unwrap().unwrap().state, OutboxState::Failed, "{case}");
             }
+            let item = core.store().outgoing(id).unwrap().unwrap();
+            assert_eq!(item.state, stage.state(), "{case}: {item:?}");
             let delivered = bag.lock().unwrap().len();
 
             let removed = match event {
@@ -446,8 +539,7 @@ async fn nothing_unsent_is_lost_and_nothing_delivered_looks_unsent() {
                     core.store().recover_interrupted_outgoing(account).unwrap();
                     let item = core.store().outgoing(id).unwrap().unwrap();
                     assert_eq!(item.delivery_doubt().is_some(), stage.may_be_delivered(), "{case}: {item:?}");
-                    let goes_by_itself = !matches!(stage, Stage::EndSent | Stage::Refused | Stage::InDoubt);
-                    assert_eq!(item.state == OutboxState::Queued, goes_by_itself, "{case}: {item:?}");
+                    assert_eq!(item.state == OutboxState::Queued, stage.goes_by_itself(), "{case}: {item:?}");
                     if event == Event::RestartedAndRetried {
                         core.store().retry_outgoing(id).unwrap();
                         core.store().claim_outgoing(id).unwrap();
