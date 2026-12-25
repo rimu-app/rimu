@@ -35,7 +35,7 @@ use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 use crate::accounts::begin_generation;
 use crate::batches::{BatchId, RENUMBERED};
-use crate::copied_moves;
+use crate::copied_moves::{self, ServerPlace};
 use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::made_copies::{self, KnownUids};
@@ -172,6 +172,18 @@ pub struct ActionTarget {
     /// The action's other mailbox: the destination of a move or an added
     /// label, or the label's own mailbox for a removed label.
     pub other_name: Option<String>,
+    /// For the undo of an added label, the copy that made: the label is taken
+    /// off only while that copy is there.
+    pub label_copy: Option<LabelCopy>,
+}
+
+/// The copy an added Gmail label made, to be taken away again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabelCopy {
+    /// Where it is on the server.
+    pub place: ServerPlace,
+    /// Gmail's id of the message, by which another copy there is found.
+    pub gmail_id: Option<u64>,
 }
 
 /// Whether and where a queued action can be sent ([`Store::action_to_send`]).
@@ -518,6 +530,7 @@ impl Store {
                     uid: action.uid,
                     uidvalidity,
                     other_name: None,
+                    label_copy: None,
                 },
                 ActionKind::Move { .. } | ActionKind::AddLabel { .. } => ActionTarget {
                     mailbox: action.mailbox,
@@ -525,6 +538,7 @@ impl Store {
                     uid: action.uid,
                     uidvalidity,
                     other_name: Some(dest_name.ok_or(StoreError::NotFound("destination mailbox"))?),
+                    label_copy: None,
                 },
                 ActionKind::RemoveLabel => match way_to_label(&tx, action)? {
                     Some(other) => ActionTarget {
@@ -532,6 +546,7 @@ impl Store {
                         mailbox_name: other.name,
                         uid: other.uid,
                         uidvalidity: other.uidvalidity,
+                        label_copy: label_copy(&tx, action, &own_name)?,
                         other_name: Some(own_name),
                     },
                     None => return Ok(ToSend::NoOtherCopy),
@@ -682,6 +697,31 @@ fn way_to_label(tx: &Transaction<'_>, action: &Action) -> Result<Option<OtherCop
             Ok(OtherCopy { mailbox, name: row.get(0)?, uid: copy.uid as u32, uidvalidity: row.get(1)? })
         })
         .optional()?)
+}
+
+/// The copy an undo takes a label off for, `None` for a removal that is no undo.
+///
+/// Inputs: the transaction, the removal and the name of the label's mailbox.
+fn label_copy(tx: &Transaction<'_>, removal: &Action, name: &str) -> Result<Option<LabelCopy>> {
+    let row = tx
+        .query_row(
+            "SELECT coalesce(a.uidvalidity, b.uidvalidity), m.gm_msgid
+             FROM action a JOIN mailbox b ON b.id = a.mailbox_id JOIN message m ON m.id = a.message_id
+             WHERE a.id = ?1 AND a.reverses IS NOT NULL",
+            [removal.id.0],
+            |row| Ok((row.get::<_, Option<u32>>(0)?, row.get::<_, Option<i64>>(1)?)),
+        )
+        .optional()?;
+    Ok(row.map(|(uidvalidity, gmail_id)| LabelCopy {
+        // No mailbox has 0: a copy whose numbering is not known is not found.
+        place: ServerPlace {
+            mailbox: removal.mailbox,
+            name: name.to_string(),
+            uidvalidity: uidvalidity.unwrap_or(0),
+            uid: removal.uid,
+        },
+        gmail_id: gmail_id.map(|id| id as u64),
+    }))
 }
 
 /// Mark a loaded action as applied by the server, in a transaction.

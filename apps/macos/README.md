@@ -2862,8 +2862,15 @@ Every undoable action (archive, trash, star and read changes, a removed
 sender rule, a send) goes on an undo history of the last 20 actions of this
 run, kept in memory only. `z`, `Cmd+Z` (Edit › Undo, "Undo <action>") and the
 palette's Undo take back its newest action with no time limit, one per press,
-restoring the list and selection as the undo bar does; the core undoes even
-changes that already reached the server. The undo bar still shows only the
+restoring the list and selection as the undo bar does. The core also undoes
+changes that already reached the server: read marks and stars, and a label
+taken off, as long as the copy they were made on is there. A move (archive,
+trash) or an added label can be undone then only if the server named the new
+copy in its answer (`COPYUID`, from servers with UIDPLUS); before it is sent,
+always. Otherwise the undo is refused. One pressed while the change is on its
+way is accepted and may still be given up, when the answer names no copy or
+that copy is gone or replaced: the change stands then, which so far only the
+count `actions_rejected` says. The undo bar still shows only the
 latest action for five seconds (a send: for its undo-send delay), and its
 Undo removes that action from the history. A send can only be cancelled
 within its undo-send delay (Settings › General, five seconds by default;

@@ -13,7 +13,7 @@ use rimu_store::{
 use crate::batches::{works, Flush, Work};
 use crate::commands;
 use crate::connect::ImapStream;
-use crate::copied_moves::{self, CopyMove};
+use crate::copied_moves::{self, CopyMove, LabelFound};
 use crate::error::{Result, SyncError};
 use crate::forwarded::{keeps_forwarded, FORWARDED_KEYWORD};
 use crate::refusals::is_temporary;
@@ -347,7 +347,9 @@ pub(crate) struct Server {
 /// is a protocol error, as for EXAMINE in the sync, never a renumbering.
 /// Last before its first command the action is claimed
 /// ([`rimu_store::Store::claim_action_for`]): one undone up to then is not
-/// sent, nor is a label the message has by then.
+/// sent, nor is a label the message has by then. The undo of an added label
+/// is sent only while the copy that made is in the label's mailbox: Gmail takes
+/// a label off the message, whichever copy stands for it.
 /// Each command's tagged answer is read: a STORE or EXPUNGE refused with NO
 /// or BAD rejects the action, a closed connection is an error. Returns
 /// whether the server applied or refused it, or that it is held or gone;
@@ -376,6 +378,15 @@ async fn send<S: ImapStream>(
         }
     };
     let (mailbox, uid) = (target.mailbox, target.uid);
+    if let Some(copy) = &target.label_copy {
+        *selected = None;
+        match copied_moves::label_still_there(session, copy).await? {
+            LabelFound::Own => {}
+            LabelFound::None => return Ok(Sent::Applied(None)),
+            LabelFound::Another => return Ok(Sent::refused_unsent("the label was given again meanwhile")),
+            LabelFound::Refused(reason) => return Ok(Sent::refused_before(reason)),
+        }
+    }
     let made = match action.kind {
         ActionKind::Move { .. } => {
             match copied_moves::copy_still_there(core, fence, session, selected, action).await? {
@@ -647,8 +658,8 @@ pub(crate) async fn copy_command<S: ImapStream>(
 /// copied. The code has two sets of UIDs as long as each other, in which the
 /// messages and their copies stand at the same places. Returns `None` for a
 /// response without that code, and `Some(None)` for one that does not say
-/// where this message went: it leaves it out or has it twice, the sets do not
-/// match, a number is 0, or it cannot be read at all.
+/// where this message went: it leaves it out, the sets do not match, a number
+/// anywhere is 0 or in its set twice, or it cannot be read at all.
 fn copied_uid(outcome: &Outcome<'_>, uid: u32) -> Option<Option<CopiedUid>> {
     let Some(ResponseCode::CopyUid(uidvalidity, from, to)) = &outcome.code else {
         // A code that cannot be read is left in the text.
@@ -666,22 +677,19 @@ fn copied_uid(outcome: &Outcome<'_>, uid: u32) -> Option<Option<CopiedUid>> {
     let (from, to) = (ranges(from), ranges(to));
     let length = |range: &std::ops::RangeInclusive<u32>| u64::from(range.end() - range.start()) + 1;
     let total = |set: &[std::ops::RangeInclusive<u32>]| set.iter().map(length).sum::<u64>();
-    let mut places = Vec::new();
-    let mut before = 0;
-    for range in &from {
-        if range.contains(&uid) {
-            places.push(before + u64::from(uid - range.start()));
-        }
-        before += length(range);
-    }
-    let [mut place] = places[..] else { return Some(None) };
-    if total(&from) != total(&to) || *uidvalidity == 0 {
+    let has_each_once = |set: &[std::ops::RangeInclusive<u32>]| {
+        let mut sorted: Vec<_> = set.iter().collect();
+        sorted.sort_by_key(|range| *range.start());
+        sorted.iter().all(|range| *range.start() > 0) && sorted.windows(2).all(|two| two[0].end() < two[1].start())
+    };
+    if total(&from) != total(&to) || !has_each_once(&from) || !has_each_once(&to) || *uidvalidity == 0 {
         return Some(None);
     }
+    let Some(at) = from.iter().position(|range| range.contains(&uid)) else { return Some(None) };
+    let mut place = total(&from[..at]) + u64::from(uid - from[at].start());
     for range in &to {
         if place < length(range) {
-            let uid = range.start() + place as u32;
-            return Some((uid != 0).then_some(CopiedUid { uidvalidity: *uidvalidity, uid }));
+            return Some(Some(CopiedUid { uidvalidity: *uidvalidity, uid: range.start() + place as u32 }));
         }
         place -= length(range);
     }
@@ -745,8 +753,18 @@ mod tests {
             (1, vec![one(5), range(4, 6)], vec![range(42, 45)], None),
             (1, vec![one(5)], vec![one(0)], None),
             (0, vec![one(5)], vec![one(42)], None),
-            (1, vec![range(0, u32::MAX), one(5)], vec![range(0, u32::MAX), one(5)], None),
-            (1, vec![range(0, u32::MAX)], vec![range(0, u32::MAX)], Some(5)),
+            (1, vec![range(1, u32::MAX), one(5)], vec![range(1, u32::MAX), one(5)], None),
+            (1, vec![range(1, u32::MAX)], vec![range(1, u32::MAX)], Some(5)),
+            // A number that is no UID, or is there twice, anywhere in a set.
+            (1, vec![one(0), one(5)], vec![one(42), one(43)], None),
+            (1, vec![range(0, 5)], vec![range(42, 47)], None),
+            (1, vec![one(5), one(6)], vec![one(42), one(0)], None),
+            (1, vec![range(5, 6)], vec![range(0, 1)], None),
+            (1, vec![one(5), one(6)], vec![one(42), one(42)], None),
+            (1, vec![one(6), one(5), one(6)], vec![range(42, 44)], None),
+            (1, vec![one(5), range(8, 9), range(9, 10)], vec![range(42, 46)], None),
+            (1, vec![range(5, 8)], vec![range(42, 44), one(43)], None),
+            (1, vec![one(5), range(7, 9)], vec![one(43), range(40, 42)], Some(43)),
         ];
         for (uidvalidity, from, to, expected) in cases {
             let case = format!("{uidvalidity} {from:?} {to:?}");

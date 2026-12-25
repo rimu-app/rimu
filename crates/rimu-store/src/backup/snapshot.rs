@@ -260,9 +260,11 @@ impl Reader<'_> {
 
 impl Snapshot {
     /// What is known of a database that cannot be read at all: nothing,
-    /// with every table missing.
-    pub(super) fn unreadable() -> Self {
-        Self { incomplete: LOCAL_TABLES.iter().map(|table| table.name).collect(), ..Self::default() }
+    /// with every table missing. Input: the templates of which the files were
+    /// read before.
+    pub(super) fn unreadable(unread_templates: Vec<TemplateData>) -> Self {
+        let incomplete = LOCAL_TABLES.iter().map(|table| table.name).collect();
+        Self { incomplete, unread_templates, ..Self::default() }
     }
 
     /// Read the local-only data of a database.
@@ -288,6 +290,21 @@ impl Snapshot {
         };
         let (ids, incomplete) = (highest_ids(conn), reader.incomplete);
         Self { data, ids, incomplete, unread_templates, removed_templates, sources }
+    }
+
+    /// Whether the templates read before, from the same database, are here too.
+    ///
+    /// Inputs: the data of that reading and the templates of which it had only
+    /// the files. Each has to have its name and files.
+    pub(super) fn has_templates_of(&self, before: &LocalData, unread: &[TemplateData]) -> bool {
+        let is_in = |old: &TemplateData, templates: &[TemplateData]| {
+            templates.iter().any(|new| {
+                let has = |file: &TemplateFileData| new.files.iter().any(|one| one.key == file.key);
+                new.name == old.name && old.files.iter().all(has)
+            })
+        };
+        before.templates.iter().all(|old| is_in(old, &self.data.templates))
+            && unread.iter().all(|old| is_in(old, &self.unread_templates))
     }
 
     /// Read a file the data names.

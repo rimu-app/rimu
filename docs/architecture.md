@@ -180,13 +180,16 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   answer to an earlier attempt's COPY) once the action has ended
   (`settle_undone_actions`). Nothing else says which copy it is, and no copy
   is searched: a new one in the destination may be another client's. So
-  without `COPYUID`, or with one that cannot be read or names a copy that was
+  without `COPYUID`, or with one that cannot be read, has a 0 or a UID twice in
+  a set (whichever message that is about), or names a copy that was
   known there before the command (`KnownUids`), the undo is given up at once:
   the move or the label stands and counts among `actions_rejected`. The undo
   of an action that is done (`reverse_action`) is too late then. That holds
   for every move and label on a server without UIDPLUS once it was sent, and
-  for what was done before migration 0082, as earlier versions kept a copy
-  they had found like one that was named. Every other undo too acts on the copy its
+  for what was done before migration 0080, as earlier versions kept a copy
+  they had found like one that was named. An undo that was queued on such a
+  copy already waits again since migration 0083, and is given up in the next
+  pass. Every other undo too acts on the copy its
   action was about, by UID and UIDVALIDITY (`exact_copy`), and is too late
   when that is gone, whatever other copies there are: flags go back on the
   copy they were changed on, and only those that were changed; a label goes
@@ -261,6 +264,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   other once sent. A label that a sync found on the message before its turn
   came is not added again (`Claim::HasLabel`), and an undo leaves it: another
   client added it.
+  Gmail takes a label off the message, whichever copy stands for it. So
+  before the undo of an added label is sent, also again after a refusal, the
+  label's mailbox is asked for the copy that label made
+  (`ActionTarget::label_copy`, `label_still_there`). With another copy in its
+  place the undo is given up; without any the label is off already.
 - `action_batch` (migration 0060): actions on many messages at once ("mark
   all as read"). The batch is what the app shows and undoes; its actions are
   ordinary `action` rows with `batch_id`, one per copy, written with the
@@ -774,9 +782,11 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
 1. Copy the damaged database into `store/recovery/` and work on the copy. The
    full check runs; without damage recovery stops, having changed nothing.
 2. Read the local-only data from the copy, each table on its own and from both
-   ends, and write it as a backup file. Tables with missing rows are noted. A
-   recovery that an earlier version began does this step again, as its plan
-   may say less.
+   ends, and write it as a backup file. Tables with missing rows are noted.
+   What was written is not replaced as long as it can be read. When an earlier
+   version began the recovery, its plan may say less of the templates, and
+   only that is read from the copy again; where the copy says less by now, the
+   files that the plan lists (`stray_template_files`) are used.
 3. Build a new database beside it: first the salvaged data, then, for the noted
    tables only, the newest automatic backup that is whole. What the user
    deleted since that backup stays deleted wherever the table could be read;

@@ -662,7 +662,7 @@ async fn wrongs_without_a_name(arrives: Arrives, others: &str, renumbered: bool,
 /// undo takes the very copy that was named or is too late.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_name_of_a_copy_is_read_wherever_the_answer_has_it() {
-    let answers: [(bool, &'static [&'static str]); 15] = [
+    let answers: [(bool, &'static [&'static str]); 17] = [
         (true, &["OK [COPYUID {v} {uid} {new}] done"]),
         (true, &["* OK [COPYUID {v} {uid} {new}] done", "OK done"]),
         (true, &["* OK [copyuid {v} {uid} {new}]", "* 1 EXPUNGE", "OK done"]),
@@ -675,6 +675,8 @@ async fn the_name_of_a_copy_is_read_wherever_the_answer_has_it() {
         (false, &["OK [COPYUID {v} {uid} {new}:9] done"]),
         (false, &["OK [COPYUID {v} 6 {new}] done"]),
         (false, &["OK [COPYUID 0 {uid} {new}] done"]),
+        (false, &["OK [COPYUID {v} 0,{uid} {new},4] done"]),
+        (false, &["OK [COPYUID {v} {uid},2 {new},{new}] done"]),
         (false, &["OK [COPYUID {v} {uid} x{new}] done"]),
         (false, &["* OK [COPYUID {v} {uid} 2] done", "OK [COPYUID {v} {uid} {new}] done"]),
         (false, &["* NO [COPYUID {v} {uid} {new}] done", "OK done"]),
@@ -743,6 +745,78 @@ async fn a_label_that_was_there_stays_after_an_undo() {
         assert_eq!(uids(&f, "INBOX").len(), usize::from(!moved), "{case}");
         assert_nothing_queued(&f, &case);
     }
+}
+
+/// The server is busy, or does not answer, when an added label is undone.
+/// Until the undo is sent again another client may have taken the label off,
+/// and given it anew. The undo is about the copy it was made for and leaves
+/// any other, whether or not a sync has shown it; then it is given up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_undo_of_a_label_leaves_a_newer_one() {
+    let mut wrong = Vec::new();
+    for change in ["nothing", "gone", "replaced", "renumbered", "unanswered"] {
+        for (meanwhile, seen) in [(false, false), (false, true), (true, false), (true, true)] {
+            let case = format!("{change}, undone meanwhile: {meanwhile}, seen: {seen}");
+            let f = gmail().await;
+            let (inbox, work) = (f.id("INBOX"), f.id("Work"));
+            let added = f.core.store().enqueue_add_label(inbox, doc(&f, inbox, "Note 1"), work, 0, 0).unwrap().unwrap();
+            let is_unanswered = change == "unanswered";
+            let interrupt = |f: &Fixture, on: bool| {
+                let fault = Fault { command: "UID STORE", kind: FaultKind::NoAnswer, pause: None };
+                for name in ["INBOX", "All Mail"] {
+                    f.on_server(name, |m| {
+                        m.busy = on && !is_unanswered;
+                        m.fault = (on && is_unanswered).then(|| fault.clone());
+                    });
+                }
+            };
+            if meanwhile {
+                let undo = |core: &Core| {
+                    interrupt(&f, true);
+                    core.undo(added).unwrap()
+                };
+                assert!(flush_and_meanwhile(&f, "INBOX", Held::Change, undo).await.1, "{case}");
+            } else {
+                f.flush().await.unwrap();
+                f.sync().await;
+                interrupt(&f, true);
+                assert!(f.core.undo(added).unwrap(), "{case}");
+            }
+            let first = f.flush().await;
+            assert_eq!(first.is_err(), is_unanswered, "{case}: {first:?}");
+            interrupt(&f, false);
+            f.on_server("Work", |m| match change {
+                "nothing" | "unanswered" => {}
+                "gone" => m.messages.clear(),
+                "replaced" => {
+                    let copy = m.messages.remove(&1).unwrap();
+                    m.messages.insert(8, copy);
+                }
+                "renumbered" => m.uidvalidity += 1,
+                other => panic!("{other}"),
+            });
+            if seen {
+                f.sync().await;
+            }
+            let sent = f.flush_at(now() + 3_601).await.unwrap();
+            f.sync().await;
+            let (left, is_refused) = match change {
+                "nothing" | "gone" | "unanswered" => (vec![], false),
+                "replaced" => (vec![8], true),
+                "renumbered" => (vec![1], true),
+                other => panic!("{other}"),
+            };
+            // The sync that finds other numbers gives the undo up itself, and
+            // one may send what the server did not answer.
+            let is_told = seen && ["renumbered", "unanswered"].contains(&change);
+            let here: Vec<u32> = f.core.store().mailbox_copies(work).unwrap().iter().map(|(uid, _)| *uid).collect();
+            if (uids(&f, "Work"), &here) != (left.clone(), &left) || (!is_told && sent.rejected != usize::from(is_refused)) {
+                wrong.push(format!("{case}: {:?} on the server, {here:?} here, {sent:?}", uids(&f, "Work")));
+            }
+            assert_nothing_queued(&f, &case);
+        }
+    }
+    assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
 }
 
 /// A flag change that was sent is undone on the copy it was made on. Another
