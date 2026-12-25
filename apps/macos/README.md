@@ -2817,7 +2817,8 @@ Compose), "Full editor ⌘ O" and "Send ⌘ Enter". The box is a
 `ComposeModel` (`QuickReplyModel`): the draft is the user's text followed by
 the tail compose would start a reply with (empty lines, signature, quote),
 so it saves, sends (undo bar "Sending…", delivery, Outbox) and undoes exactly
-as compose; undo brings the box back. Only the user's part is shown
+as compose; undo brings the box back, and its tab or window in front unless
+something else was clicked or chosen since. Only the user's part is shown
 (`QuickReplyText`: a saved draft that still ends with the regenerated tail
 splits back; otherwise the box edits all of it). Send without any recipient
 sends nothing: "To" and "Add a recipient" turn red and the caret goes to the

@@ -11,86 +11,6 @@ import XCTest
 /// into it. All keys here are real events through the window's monitor.
 @MainActor
 final class EditorsAheadTests: XCTestCase {
-    /// A mail window with its keys, as `KeyCommands` sets it up.
-    @MainActor
-    private final class KeyWindow {
-        /// The window.
-        let window: NSWindow = KeyPresses.makeWindow()
-        /// Its monitor.
-        let monitor: KeyCommandMonitor = KeyCommandMonitor()
-        /// Says whose the text is, as the reply box does.
-        let marker: EditorMarkerView = EditorMarkerView(editor: UUID())
-        /// The text that stands for the reply box's.
-        let text: NSTextView = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 50))
-        /// The tasks of the commands given.
-        private(set) var tasks: [Task<Void, Never>] = []
-        /// The app.
-        private let model: AppModel
-
-        /// Start reading keys.
-        ///
-        /// - Parameters:
-        ///   - model: The app.
-        ///   - messageWindow: The message window it is; `nil` for the main window.
-        init(_ model: AppModel, messageWindow: UUID? = nil) {
-            self.model = model
-            marker.frame = NSRect(x: 0, y: 0, width: 100, height: 50)
-            window.contentView?.addSubview(marker)
-            marker.addSubview(text)
-            monitor.window = window
-            monitor.keepKeys(of: model) { messageWindow.map(MailWindow.message) ?? model.mainWindow }
-            monitor.isSuspended = {
-                messageWindow.map { model.suspendsShortcuts(in: .message($0)) } ?? model.suspendsWindowShortcuts
-            }
-            monitor.quickReplyOwnsTyping = { model.quickReplyOwnsTyping }
-            monitor.quickReplyKey = { model.handleQuickReplyKey($0) }
-            monitor.start(
-                perform: { [weak self] in self?.tasks.append(model.start($0)) }, leaveSearch: {}, searchKey: { _ in false },
-                tabKey: { model.handleTabKey($0) }, threadKey: { _ in false })
-        }
-
-        /// Type letters, none of which reaches a text by itself.
-        ///
-        /// - Parameter letters: The letters.
-        func type(_ letters: String) throws {
-            for letter in letters {
-                try KeyPresses.press(String(letter), keyCode: letter == "#" ? kVK_ANSI_3 : kVK_ANSI_E, in: window)
-            }
-        }
-
-        /// Whether a chord with Command goes no further than the window's keys.
-        ///
-        /// - Parameter letter: Its letter.
-        /// - Returns: `false` when the menus and the text get it.
-        func isTaken(_ letter: String) throws -> Bool {
-            let event: NSEvent = try XCTUnwrap(
-                NSEvent.keyEvent(
-                    with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
-                    windowNumber: window.windowNumber, context: nil, characters: letter,
-                    charactersIgnoringModifiers: letter, isARepeat: false, keyCode: 0))
-            return monitor.held.keep(event) ?? false
-        }
-
-        /// Give the text the keyboard, as the reply box's of the conversation in front.
-        func focusBox() throws {
-            marker.editor = try XCTUnwrap(model.activeReader.quickReply).compose.id
-            window.makeFirstResponder(text)
-        }
-
-        /// Wait for the commands given.
-        func finish() async {
-            for task in tasks {
-                await task.value
-            }
-        }
-
-        /// Stop.
-        func close() {
-            monitor.stop()
-            window.close()
-        }
-    }
-
     /// Send a reply from the box of the conversation in front and take it back.
     ///
     /// - Parameter model: The app.
@@ -267,59 +187,42 @@ final class EditorsAheadTests: XCTestCase {
     /// do nothing either; once the new one is in front its keys are its text's.
     func testAnotherComposeWindowGetsNothing() async throws {
         let (_, model) = await CommandOrderFixtures.makeApp()
-        /// A compose window's keys, as `ComposeWindow` sets them up.
-        func makeWindow(_ id: UUID) -> (NSWindow, ComposeKeyMonitor, NSTextView) {
-            let window: NSWindow = KeyPresses.makeWindow()
-            let text: NSTextView = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 50))
-            window.contentView?.addSubview(text)
-            let monitor: ComposeKeyMonitor = ComposeKeyMonitor()
-            monitor.window = window
-            monitor.held.keepKeys(of: model.editors, in: { .compose(id) })
-            monitor.start { key in
-                XCTFail("\(key)")
-                return true
-            }
-            return (window, monitor, text)
-        }
         await model.start(.compose).value
         let old: UUID = try XCTUnwrap(model.compose.takePendingOpen().first)
-        let (window, monitor, text) = makeWindow(old)
-        defer {
-            monitor.stop()
-            window.close()
+        let before: ComposeKeyWindow = ComposeKeyWindow(model, draft: old) { key in
+            XCTFail("\(key)")
+            return true
         }
+        defer { before.close() }
         model.compose.windowBecameKey(old)
-        window.makeFirstResponder(text)
+        before.window.makeFirstResponder(before.text)
         try await QuickReplyFixtures.waitUntil { !model.editors.areExpected(from: .compose(old)) }
 
         let composing: Task<Void, Never>? = model.startFromMenu(.compose)
         for (letter, code) in [("h", kVK_ANSI_H), ("\r", kVK_Return), ("i", kVK_ANSI_I)] {
-            try KeyPresses.press(letter, keyCode: code, in: window)
+            try KeyPresses.press(letter, keyCode: code, in: before.window)
         }
-        XCTAssertEqual(text.string, "")
+        XCTAssertEqual(before.text.string, "")
         await composing?.value
         let new: UUID = try XCTUnwrap(model.compose.takePendingOpen().first)
-        let (newWindow, newMonitor, newText) = makeWindow(new)
-        defer {
-            newMonitor.stop()
-            newWindow.close()
-        }
+        let next: ComposeKeyWindow = ComposeKeyWindow(model, draft: new)
+        defer { next.close() }
         model.compose.windowLostKeyboard(old)
         model.compose.windowBecameKey(new)
         XCTAssertFalse(model.editors.areExpected(from: .compose(old)))
         XCTAssertFalse(model.suspendsWindowShortcuts)
         // Its text has the keyboard later than the window.
-        try KeyPresses.press("!", keyCode: kVK_ANSI_1, in: newWindow)
-        newWindow.makeFirstResponder(newText)
-        try await QuickReplyFixtures.waitUntil { newText.string.hasSuffix("!") }
-        XCTAssertEqual(newText.string, "h\ni!")
-        XCTAssertEqual(text.string, "")
+        try KeyPresses.press("!", keyCode: kVK_ANSI_1, in: next.window)
+        next.window.makeFirstResponder(next.text)
+        try await QuickReplyFixtures.waitUntil { next.text.string.hasSuffix("!") }
+        XCTAssertEqual(next.text.string, "h\ni!")
+        XCTAssertEqual(before.text.string, "")
         // A click in the old one is something else: the keys are its own again.
         model.compose.windowLostKeyboard(new)
         model.compose.windowBecameKey(old)
         model.startFromMenu(.compose)
         XCTAssertTrue(model.editors.areExpected(from: .compose(old)))
-        try KeyPresses.click(in: window)
+        try KeyPresses.click(in: before.window)
         XCTAssertFalse(model.editors.areExpected(from: .compose(old)))
     }
 
@@ -344,6 +247,35 @@ final class EditorsAheadTests: XCTestCase {
         try KeyPresses.press("i", keyCode: kVK_ANSI_I, in: window)
         await task.value
         try await QuickReplyFixtures.waitUntil { model.reader.quickReply?.userText.contains("hi") ?? false }
+        XCTAssertFalse(other.userText.contains("h"), other.userText)
+        XCTAssertEqual(service.ids(in: 10), [7, 8, 9])
+    }
+
+    /// In the app's own window: what is typed after Undo Send goes into the
+    /// reply that comes back, whose tab is shown again, and not into the one
+    /// to somebody else that is open in front.
+    func testUndoSendInAnotherTabTypesIntoTheReplyItRestores() async throws {
+        let (service, model) = await CommandOrderFixtures.makeApp()
+        let window: NSWindow = KeyPresses.makeWindow()
+        window.setContentSize(NSSize(width: 1200, height: 800))
+        window.contentView = NSHostingView(rootView: MainWindow(model: model))
+        window.contentView?.layoutSubtreeIfNeeded()
+        defer { window.close() }
+        await model.openQuickReply(.reply)
+        let first: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
+        first.compose.setAddresses(.to, "ann@example.com")
+        first.setUserText("a")
+        _ = await first.compose.send()
+        await model.queuedRefreshTask?.value
+        await model.openInNewTab(8)
+        await model.openQuickReply(.reply)
+        let other: QuickReplyModel = try XCTUnwrap(model.activeReader.quickReply)
+        let undoing: Task<Void, Never> = model.startUndoFromBar()
+        try KeyPresses.press("h", keyCode: kVK_ANSI_H, in: window)
+        try KeyPresses.press("i", keyCode: kVK_ANSI_I, in: window)
+        await undoing.value
+        try await QuickReplyFixtures.waitUntil { first.userText.contains("hi") }
+        XCTAssertNil(model.tabs.active)
         XCTAssertFalse(other.userText.contains("h"), other.userText)
         XCTAssertEqual(service.ids(in: 10), [7, 8, 9])
     }

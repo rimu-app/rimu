@@ -252,7 +252,7 @@ final class EditorOpenersTests: XCTestCase {
     /// Everything that opens an editor, or leads to it after a wait.
     private static let opening: Set<String> = [
         "openQuickReply", "openSavedDraft", "reply", "forward", "reopenDraft", "reopenIfDraft", "editOutgoing", "composeNew",
-        "openCompose", "showInWindow", "showBox", "restoreDiscardedDraft", "showSendUndone", "takeBack", "retryErrorToast",
+        "openCompose", "showInWindow", "showBox", "showRestoredBox", "restoreDiscardedDraft", "showSendUndone", "takeBack", "retryErrorToast",
         "finishDraft", "undoFromBar",
     ]
 
@@ -270,7 +270,7 @@ final class EditorOpenersTests: XCTestCase {
         "goes on with what a click or key began": [
             "openQuickReply", "reopen", "reply", "forward", "answer", "readSavedDraft",
             "composeNew", "readDraft", "reopenIfDraft", "finishDraft", "finish",
-            "openTakenBack", "outcome", "carryOut", "showSendUndone", "restoreDiscardedDraft",
+            "openTakenBack", "outcome", "carryOut", "showSendUndone", "restoreDiscardedDraft", "showRestoredBox",
         ],
         "opens by itself, with nobody waiting to type": ["settle"],
         "the Retry of a toast, begun by startRetryingError": ["reportQuickReplyFailure"],

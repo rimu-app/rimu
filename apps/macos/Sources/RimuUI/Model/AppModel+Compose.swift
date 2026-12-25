@@ -582,7 +582,7 @@ extension AppModel {
         if let quick = quickReply(composeID: editor.id) {
             // A quick reply comes back in its box, not in a window.
             compose.remove(editor.id)
-            showBox(quick)
+            showRestoredBox(quick)
         } else {
             compose.open(editor)
         }

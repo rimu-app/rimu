@@ -4071,7 +4071,10 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   box gives a text the keyboard when it opens, and ends a selection in the list
   that would hide it. A
   reply box has the keys of its own window and of the one its command was given
-  in, a compose window those of all. Only Undo of a folder's renaming
+  in, a compose window those of all. A reply that Undo brings back in another
+  tab or window comes in front for them (`showRestoredBox`), without that
+  counting as a choice; when something else was chosen since, it waits where it
+  is, and what was typed is dropped. Only Undo of a folder's renaming
   or deletion, and of the making of one that is not on screen, holds nothing
   back: the server takes its time for it.
   What can be taken back for a limited time only (a send, also a scheduled or

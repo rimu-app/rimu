@@ -111,6 +111,12 @@ final class EditorsAhead {
         coming.contains { $0.id == Self.asked }
     }
 
+    /// The window that the command of the current task was given in, while
+    /// nothing was asked for after it (`isAwaited`).
+    var awaitedWindow: MailWindow? {
+        coming.last.flatMap { $0.id == Self.asked ? $0.window : nil }
+    }
+
     /// The command is over: when it opened nothing the keys are the window's again.
     ///
     /// - Parameter id: What `begin` returned.
@@ -345,6 +351,37 @@ extension AppModel {
             quick.openAddressInput(.to)
         }
         expectKeyboard(of: quick)
+    }
+
+    /// Open the reply box of a draft that Undo brought back. Its tab or window
+    /// comes in front, so that what is typed after Undo is seen where it
+    /// goes, unless the user turned to something else since: then it waits
+    /// where it is, and nothing is typed into it.
+    ///
+    /// - Parameter quick: The box.
+    func showRestoredBox(_ quick: QuickReplyModel) {
+        if let shown = reader(holding: quick), let asked = editors.awaitedWindow, asked == windowInFront, !compose.hasKeyboard {
+            bringForward(shown, from: asked)
+        }
+        showBox(quick)
+    }
+
+    /// Bring a conversation's tab or window in front.
+    ///
+    /// - Parameters:
+    ///   - shown: The conversation's reader.
+    ///   - window: The window in front.
+    private func bringForward(_ shown: ReaderModel, from window: MailWindow) {
+        if let id = shown.messageWindow {
+            if window != .message(id) {
+                messageWindows.requestWindow(id)
+            }
+            return
+        }
+        tabs.bringForward(tabs.tabs.first { $0.reader === shown })
+        if window.isMessageWindow {
+            environment.showMainWindow()
+        }
     }
 
     /// Note that a reply box opened, and is about to have the keyboard. A
