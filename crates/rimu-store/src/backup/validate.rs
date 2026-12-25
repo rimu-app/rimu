@@ -47,6 +47,9 @@ pub(super) fn clean(data: &mut LocalData) -> Result<usize, BackupError> {
             clean_file(&mut file.filename, &mut file.mime);
         }
         template.files.retain(|file| is_hash(&file.file) || file.is_missing());
+        if !crate::templates::valid_key(&template.key) {
+            template.key.clear();
+        }
         !template.name.is_empty()
     });
     data.saved_searches.retain_mut(|search| {

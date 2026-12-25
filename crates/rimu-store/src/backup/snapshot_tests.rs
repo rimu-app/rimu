@@ -9,7 +9,7 @@ use crate::db::Store;
 
 /// Tables with nothing to back up, and why. "Mail" is made again by sync,
 /// "derived" from other tables, "fetched" is on the internet.
-const LEFT_OUT: [(&str, &str); 32] = [
+const LEFT_OUT: [(&str, &str); 33] = [
     ("account_id_floor", "in the header's ids"),
     ("action", "queued changes of mail are not repeated after a restore"),
     ("action_batch", "as `action`"),
@@ -34,6 +34,7 @@ const LEFT_OUT: [(&str, &str); 32] = [
     ("smart_member", "derived"),
     ("smart_rule", "part of the schema"),
     ("smime_certificate", "learned from mail"),
+    ("template_removed", "for undo; a recovery reads it from the damaged database"),
     ("sqlite_sequence", "SQLite's own"),
     ("sqlite_stat1", "SQLite's own"),
     ("sqlite_stat4", "SQLite's own"),

@@ -300,6 +300,11 @@ pub struct TemplateData {
     pub markdown: String,
     /// Its files, in order.
     pub files: Vec<TemplateFileData>,
+    /// Its random key, which never changes: a recovery knows the template
+    /// again by it, whatever became of its name, text and files. Empty in
+    /// files of an earlier version.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
 }
 
 /// A file of a template.

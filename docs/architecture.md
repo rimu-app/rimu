@@ -2225,6 +2225,12 @@ global and local: no account, no server.
 - **Names.** `name_key` is the trimmed name in lower case under a unique
   index; `Store::save_template` answers `NameTaken` instead of failing, and
   the app shows that in the editor. Lists are ordered by `name_key`.
+- **Permanent key.** `template.key` (0075) is random and stays when the
+  template is renamed, edited, or removed and put back; each of its rows in
+  `template_file` has it as `template_key`, and backups note it.
+  `template_removed` keeps the key of a removed template under its id, which
+  is not given out again, so that `restore_template` finds it. A template from
+  a chosen file gets a new key.
 - **Files.** The bytes are copies in `<data>/template-files/<random hex
   key>`, apart from the drafts' content-addressed files so that no other
   clean-up can delete them. `store_template_file` writes a copy before the

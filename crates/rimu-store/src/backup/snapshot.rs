@@ -118,12 +118,12 @@ pub(super) mod tables {
     };
     pub const TEMPLATE: Table = Table {
         name: "template",
-        columns: &["id", "name", "subject", "markdown"],
+        columns: &["id", "name", "subject", "markdown", "key"],
         key: &["id"],
     };
     pub const TEMPLATE_FILE: Table = Table {
         name: "template_file",
-        columns: &["id", "template_id", "position", "filename", "mime", "key"],
+        columns: &["id", "template_id", "position", "filename", "mime", "key", "template_key"],
         key: &["id"],
     };
     pub const SAVED_SEARCH: Table = Table {
@@ -603,6 +603,7 @@ fn templates(
             subject: row.text_or_empty("subject"),
             markdown: row.text_or_empty("markdown"),
             files: described(files.remove(&id).unwrap_or_default()),
+            key: row.text_or_empty("key"),
         });
     }
     let strays: BTreeMap<i64, Vec<RawRow>> = files.into_iter().collect();

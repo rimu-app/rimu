@@ -392,6 +392,35 @@ fn a_template_files_key_is_kept_from_a_backup_of_rimus_own() {
     assert_eq!(damaged.store_template_file_as("../a", "a.txt", "text/plain", b"a").unwrap(), None);
 }
 
+/// A template keeps its permanent key from a backup of Rimu's own, unless
+/// another has it, and is then no longer known as removed. From a chosen file
+/// it is a template of its own.
+#[test]
+fn a_templates_permanent_key_is_kept_from_a_backup_of_rimus_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Store::open(&dir.path().join("source")).unwrap();
+    source.save_template(None, "Terms", "", "Our terms", &[]).unwrap();
+    let backup = Backup::read(&export(&source, dir.path())).unwrap();
+    let key = backup.data.templates[0].key.clone();
+    let with_key = |store: &Store, table: &str| number(store, &format!("SELECT count(*) FROM {table} WHERE key = '{key}'"));
+    assert_eq!((key.len(), with_key(&source, "template")), (32, 1));
+
+    let other = Store::open(&dir.path().join("other")).unwrap();
+    other.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+    assert_eq!((number(&other, "SELECT count(*) FROM template"), with_key(&other, "template")), (1, 0));
+
+    let id = source.templates().unwrap()[0].id;
+    source.remove_template(id).unwrap();
+    assert_eq!(with_key(&source, "template_removed"), 1);
+    source.restore_backup(&backup, Origin::Own, NOW).unwrap();
+    assert_eq!((with_key(&source, "template"), with_key(&source, "template_removed")), (1, 0));
+
+    let id = source.templates().unwrap()[0].id;
+    source.save_template(Some(id), "Terms", "", "Other terms", &[]).unwrap();
+    source.restore_backup(&backup, Origin::Own, NOW).unwrap();
+    assert_eq!((number(&source, "SELECT count(DISTINCT key) FROM template"), with_key(&source, "template")), (2, 1));
+}
+
 /// Files of a template that are gone or cannot be read: the export names
 /// them, and it, its summary and an import count each, also two of one
 /// name. The template comes back with the files that are left.

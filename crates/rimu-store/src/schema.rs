@@ -80,6 +80,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0072_opposites.sql"),
     include_str!("../migrations/0073_made_copies.sql"),
     include_str!("../migrations/0074_acted_on_copies.sql"),
+    include_str!("../migrations/0075_template_keys.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -807,6 +808,7 @@ mod tests {
                 "waiting_draft_link_by_message",
                 "kept_file_by_size",
                 "made_copy_went",
+                "template_by_key",
             ];
             after.retain(|(name, _)| !added.contains(&name.as_str()));
             assert_eq!(after, triggers_before, "every trigger and index as it was");
@@ -990,6 +992,28 @@ mod tests {
         assert_eq!(templates.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Hi", "Thanks"]);
         assert!(templates.iter().all(|t| t.files.is_empty()));
         assert!(dir.path().join("template-files").is_dir());
+    }
+
+    /// Templates saved before the permanent keys get one each, which their
+    /// files name.
+    #[test]
+    fn templates_saved_before_the_permanent_keys_get_them() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for script in &MIGRATIONS[..38] {
+            conn.execute_batch(script).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 38).unwrap();
+        conn.execute_batch(
+            "INSERT INTO template (id, name, name_key, markdown) VALUES (1, 'A', 'a', ''), (2, 'B', 'b', '');
+             INSERT INTO template_file (template_id, position, filename, mime, size, key)
+                 VALUES (1, 0, 'a', '', 1, 'aa'), (2, 0, 'b', '', 1, 'bb'), (1, 1, 'c', '', 1, 'cc');",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let count = |sql: &str| conn.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("SELECT count(DISTINCT key) FROM template WHERE length(key) = 32"), 2);
+        let named = "SELECT count(*) FROM template_file f JOIN template t ON t.id = f.template_id AND t.key = f.template_key";
+        assert_eq!(count(named), 3);
     }
 
     /// A version-38 store with a saved draft upgrades to the signature choice
