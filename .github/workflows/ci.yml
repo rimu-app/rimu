@@ -45,6 +45,10 @@ jobs:
         run: cargo test --locked --workspace
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Documentation links and HTML
+        run: cargo doc --locked --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links -D rustdoc::private_intra_doc_links -D rustdoc::invalid_html_tags
       - name: Test the maintenance scripts
         run: |
           python3 -m unittest discover -s scripts/trackers/tests
