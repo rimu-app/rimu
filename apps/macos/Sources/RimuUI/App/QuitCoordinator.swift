@@ -45,9 +45,9 @@ enum QuitRequest: CaseIterable, Equatable {
 /// is held. Only behind a modal dialog, which may have been opened from a
 /// main-actor task, it is refused too.
 ///
-/// An ordinary quit that leaves a draft unsaved ends there: nothing was sent
-/// or stopped, the app shows the draft, and the next quit tries again. The
-/// Mac's own request goes on whatever became of the saves.
+/// An ordinary quit that leaves a draft unsaved ends there: the app shows the
+/// draft, starts again what was stopped by then, and the next quit tries
+/// again. The Mac's own request goes on whatever became of the saves.
 @MainActor
 final class QuitCoordinator {
     /// How far the quit is.
@@ -116,7 +116,9 @@ final class QuitCoordinator {
     }
 
     /// Save, send, save what was written while mail was sent, and stop; then
-    /// quit. An ordinary quit ends at a save that did not work out.
+    /// save what was written meanwhile, until there is nothing, and quit
+    /// without waiting for anything after that last look. An ordinary quit
+    /// ends at a save that did not work out.
     ///
     /// - Parameter work: The steps.
     private func carryOut(_ work: QuitWork) async {
@@ -128,6 +130,17 @@ final class QuitCoordinator {
             return
         }
         await work.stop()
+        while work.hasUnsaved() {
+            let preparation: QuitPreparation = await work.save()
+            guard goesOn(after: preparation, work) else {
+                work.resume()
+                return
+            }
+            if preparation != .saved {
+                // The session ends whatever is unsaved.
+                break
+            }
+        }
         finish()
     }
 

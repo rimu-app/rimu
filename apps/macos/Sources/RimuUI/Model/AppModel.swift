@@ -189,6 +189,8 @@ public final class AppModel {
     /// asked to quit (`ComposeModel.failedAdditions`), until the quit is
     /// given up; `nil` while nobody asked.
     @ObservationIgnored var failuresBeforeQuit: [UUID: Int]?
+    /// The start of what a quit had stopped before it was given up (`resumeAfterQuit`).
+    @ObservationIgnored var resuming: Task<Void, Never>?
     /// The background reading of scans (`startReadingScans`).
     @ObservationIgnored var scanTask: Task<Void, Never>?
     /// Reads the text in scans.

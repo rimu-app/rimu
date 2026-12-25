@@ -147,6 +147,86 @@ final class QuitUnsavedDraftTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(model.compose.model(for: editor)).draft.markdown.contains("Almost lost"))
     }
 
+    /// Do something in the middle of the quit's stop step, which ends the
+    /// reading of scans and waits for it.
+    ///
+    /// - Parameters:
+    ///   - model: The app.
+    ///   - work: What to do.
+    private func whileStopping(_ model: AppModel, _ work: @escaping @MainActor () -> Void) {
+        model.scanTask?.cancel()
+        model.scanTask = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            work()
+        }
+    }
+
+    /// What is typed or added while the quit stops the services is saved before the app ends.
+    func testAnEditWhileTheServicesStop() async throws {
+        for adds in [false, true] {
+            let (service, model) = await makeApp()
+            await model.perform(.compose)
+            let editor: ComposeModel = try XCTUnwrap(model.compose.models.values.first)
+            whileStopping(model) {
+                if adds {
+                    editor.beginAddition()
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(50))
+                        editor.attach([IncomingFile(filename: "notes.txt", mime: "text/plain", data: Data("notes".utf8))])
+                        editor.endAddition()
+                    }
+                } else {
+                    editor.setSubject("Typed late")
+                }
+            }
+            var saved: [DraftInfo?] = []
+            let quit: QuitCoordinator = QuitCoordinator(
+                allowTermination: {}, quitAgain: { saved.append(editor.savedDraftID.flatMap { service.savedDraft($0) }) })
+            XCTAssertEqual(
+                quit.answer(.ordinary, isModal: false, work: model.quitWork(timeout: .seconds(5))), .terminateCancel)
+            try await QuickReplyFixtures.waitUntil { !saved.isEmpty }
+            XCTAssertEqual(saved.count, 1)
+            XCTAssertEqual(saved[0]?.subject, adds ? "" : "Typed late")
+            XCTAssertEqual(saved[0]?.attachments.map(\.filename), adds ? ["notes.txt"] : [])
+            XCTAssertNil(service.observer)
+        }
+    }
+
+    /// When that save fails the app stays, shows the draft and goes on with
+    /// live updates and scans, and the next quit goes through.
+    func testAFailedSaveWhileTheServicesStop() async throws {
+        let (service, model) = await makeApp()
+        await model.installObserver()
+        await model.prepareLiveMail()
+        XCTAssertEqual(service.pushing, [1])
+        await model.perform(.compose)
+        let editor: ComposeModel = try XCTUnwrap(model.compose.models.values.first)
+        let recognizer: SystemTextRecognizer = model.scanRecognizer
+        whileStopping(model) {
+            editor.setSubject("Typed late")
+            service.failSave(with: CocoaError(.fileWriteOutOfSpace))
+        }
+        var quits: Int = 0
+        let quit: QuitCoordinator = QuitCoordinator(allowTermination: {}, quitAgain: { quits += 1 })
+        let work: QuitWork = model.quitWork(timeout: .seconds(5))
+        XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work), .terminateCancel)
+        try await QuickReplyFixtures.waitUntil { self.mainWindowShown == 1 }
+        XCTAssertEqual(quits, 0)
+        XCTAssertNotNil(editor.saveError)
+        try await QuickReplyFixtures.waitUntil { service.observer != nil && service.pushing == [1] }
+        XCTAssertFalse(model.scanRecognizer === recognizer, "the stopped one reads nothing more")
+        XCTAssertEqual(model.scanTask?.isCancelled, false)
+
+        service.failSave(with: nil)
+        XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work), .terminateCancel)
+        try await QuickReplyFixtures.waitUntil { quits == 1 }
+        XCTAssertEqual(service.savedDraft(try XCTUnwrap(editor.savedDraftID))?.subject, "Typed late")
+        XCTAssertNil(service.observer)
+        XCTAssertEqual(service.pushing, [])
+    }
+
     /// The whole quit over the model: refused while the draft is unsaved, with live updates going on, then let through.
     func testTheTerminationDecision() async throws {
         let (service, model) = await makeApp()

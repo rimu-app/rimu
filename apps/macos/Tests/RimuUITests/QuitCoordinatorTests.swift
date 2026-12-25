@@ -13,6 +13,8 @@ final class QuitCoordinatorTests: XCTestCase {
     private var prepared: Int = 0
     /// The steps after a save, in order.
     private var steps: [String] = []
+    /// How often something turns out to be unsaved after the services stopped.
+    private var lateEdits: Int = 0
     /// The editors the app stayed for.
     private var stayedFor: [UUID] = []
     /// How the saves end, one after another; saved once the list is empty.
@@ -27,6 +29,7 @@ final class QuitCoordinatorTests: XCTestCase {
         steps = []
         stayedFor = []
         outcomes = []
+        lateEdits = 0
         return QuitCoordinator(
             allowTermination: { [weak self] in self?.ended.append("reply") }, quitAgain: { [weak self] in self?.ended.append("quit") })
     }
@@ -44,6 +47,11 @@ final class QuitCoordinatorTests: XCTestCase {
             },
             send: { [self] in steps.append("send") },
             stop: { [self] in steps.append("stop") },
+            hasUnsaved: { [self] in
+                lateEdits -= 1
+                return lateEdits >= 0
+            },
+            resume: { [self] in steps.append("resume") },
             stay: { [self] in
                 steps.append("stay")
                 stayedFor = $0
@@ -170,6 +178,49 @@ final class QuitCoordinatorTests: XCTestCase {
         run(in: .default)
         XCTAssertEqual(ended, [])
         XCTAssertEqual(steps, ["send", "stay"], "live updates go on")
+    }
+
+    /// What is written while the services stop is saved, as often as it
+    /// takes, before the app is asked to quit.
+    func testEditsWhileTheServicesStop() {
+        let quit: QuitCoordinator = makeCoordinator()
+        lateEdits = 2
+        XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work()), .terminateCancel)
+        run(in: .default)
+        XCTAssertEqual(ended, ["quit"])
+        XCTAssertEqual(prepared, 4, "twice before the services stop, and once for each edit")
+        XCTAssertEqual(steps, ["send", "stop"])
+        XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work()), .terminateNow)
+    }
+
+    /// When that save fails an ordinary quit ends: the services start again and the next quit goes through.
+    func testAnUnsavedEditWhileTheServicesStop() {
+        let draft: UUID = UUID()
+        let quit: QuitCoordinator = makeCoordinator()
+        lateEdits = 1
+        outcomes = [.saved, .saved, .failed([draft])]
+        XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work()), .terminateCancel)
+        run(in: .default)
+        XCTAssertEqual(ended, [])
+        XCTAssertEqual(steps, ["send", "stop", "stay", "resume"])
+        XCTAssertEqual(stayedFor, [draft])
+
+        stayedFor = []
+        XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work()), .terminateCancel)
+        run(in: .default)
+        XCTAssertEqual(ended, ["quit"])
+    }
+
+    /// The end of the session tries that save once and goes on without it.
+    func testTheSessionEndsWithAnEditWhileTheServicesStop() {
+        let quit: QuitCoordinator = makeCoordinator()
+        lateEdits = 100
+        outcomes = [.saved, .saved, .failed([UUID()])]
+        XCTAssertEqual(quit.answer(.sessionEnds, isModal: false, work: work()), .terminateLater)
+        run(in: .modalPanel)
+        XCTAssertEqual(ended, ["reply"])
+        XCTAssertEqual(prepared, 3)
+        XCTAssertEqual(steps, ["send", "stop"])
     }
 
     /// The end of the session goes on whatever is unsaved, also when it comes during an ordinary quit or behind a dialog.

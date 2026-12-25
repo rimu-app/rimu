@@ -16,6 +16,8 @@ extension AppModel {
             save: { [weak self] in await self?.prepareForQuit(timeout: timeout) ?? .saved },
             send: { [weak self] in await self?.sendWaitingMail() },
             stop: { [weak self] in await self?.stopForQuit() },
+            hasUnsaved: { [weak self] in self?.hasUnsavedAtQuit ?? false },
+            resume: { [weak self] in self?.resumeAfterQuit() },
             stay: { [weak self] in self?.showUnsaved($0) })
     }
 
@@ -64,6 +66,14 @@ extension AppModel {
         return outcome
     }
 
+    /// Whether an editor holds something the quit's saves did not write,
+    /// because it came after them.
+    var hasUnsavedAtQuit: Bool {
+        quitEditors(with: compose.leftEditors).contains {
+            isUnfinished($0, failures: failuresBeforeQuit ?? [$0.id: $0.failedAdditions])
+        }
+    }
+
     /// Whether an editor keeps the app from quitting.
     ///
     /// - Parameters:
@@ -110,11 +120,27 @@ extension AppModel {
     /// The last step before quitting: stop live updates and the reading of
     /// scans, and detach the observer.
     func stopForQuit() async {
+        // A quit that was given up may still be starting them again.
+        await resuming?.value
         await push.stopAll()
         await stopReadingScans()
         let service: MailService = self.service
         _ = try? await Background.run { service.setObserver(observer: nil) }
         eventRelay = nil
+    }
+
+    /// The quit was given up after `stopForQuit`: attach the observer and
+    /// start live updates and the reading of scans again.
+    func resumeAfterQuit() {
+        // The stopped recognizer reads nothing any more.
+        scanRecognizer = SystemTextRecognizer(power: environment.power)
+        startReadingScans()
+        resuming = Task { @MainActor [weak self] in
+            await self?.installObserver()
+            for account in self?.sidebar.accounts ?? [] {
+                await self?.push.startIfNeeded(account)
+            }
+        }
     }
 
     /// The app stays open because drafts are not saved: bring them to the

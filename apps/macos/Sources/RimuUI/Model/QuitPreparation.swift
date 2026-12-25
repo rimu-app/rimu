@@ -42,8 +42,13 @@ struct QuitWork {
     let save: @MainActor () async -> QuitPreparation
     /// Send the mail that waits in the Outbox.
     let send: @MainActor () async -> Void
-    /// Stop what runs in the background. The app is not usable after it.
+    /// Stop what runs in the background. The app is not usable after it, until `resume`.
     let stop: @MainActor () async -> Void
+    /// Whether something was written since the last save. Asked right before
+    /// the app ends, with nothing in between that could change the answer.
+    let hasUnsaved: @MainActor () -> Bool
+    /// The app stays after all: start again what `stop` stopped, without waiting for it.
+    let resume: @MainActor () -> Void
     /// The app stays because of these editors: show them.
     let stay: @MainActor ([UUID]) -> Void
 }

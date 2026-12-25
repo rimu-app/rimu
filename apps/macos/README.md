@@ -1587,7 +1587,8 @@ new mail). Events of an account being removed (or removed) are dropped. On
 quit the app saves every open draft that changed (compose windows and quick
 replies) and lets an account
 removal under way finish (waiting at most 3 s), sends the mail waiting in the
-Outbox, stops live updates and detaches the observer. A message still in its
+Outbox, saves again, stops live updates and detaches the observer, and saves
+what was written meanwhile before it ends. A message still in its
 undo-send delay goes at once; one scheduled with Send Later keeps its time.
 The quit waits at most 10 s to reach the servers, but never breaks off a
 message being handed over; what could not be sent goes at the next launch
@@ -1597,7 +1598,7 @@ to a draft is waited for within the 3 s and saved with it, also when the
 draft is empty otherwise or its window just closed
 (`ComposeCenter.awaitAdditions`); one that cannot be added at any time during the quit counts as a failed save.
 When a draft could not be saved, or not in time
-(`QuitPreparation`), it is not repeated: nothing is sent or stopped, the
+(`QuitPreparation`), it is not repeated: what was stopped by then starts again, the
 draft's window (or the tab with its quick reply) comes to the front with the
 error it shows for any failed save, and the next quit tries again, also after
 the draft was discarded. A quit for a logout, restart or shutdown (told by
