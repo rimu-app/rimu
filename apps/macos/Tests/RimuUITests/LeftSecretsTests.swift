@@ -101,7 +101,7 @@ final class LeftSecretsTests: XCTestCase {
         XCTAssertEqual(model.leftSecrets.addresses, ["one@example.com"])
 
         let (next, later) = await launch(items, preferences)
-        try next.removeAccount(accountId: 1)
+        _ = try next.removeAccount(accountId: 1)
         await later.leftSecrets.retry(service: next)
         XCTAssertEqual(later.leftSecrets.addresses, ["one@example.com"], "still refused")
         items.refused.update { $0 = [] }
