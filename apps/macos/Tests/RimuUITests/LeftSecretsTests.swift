@@ -17,6 +17,8 @@ final class LeftSecretsTests: XCTestCase {
         let deletions: LockedBox<[String]> = LockedBox([])
         /// Whether nothing can be stored.
         let refusesWrites: LockedBox<Bool> = LockedBox(false)
+        /// Whether nothing can be read.
+        let refusesReads: LockedBox<Bool> = LockedBox(false)
         /// Waited for by each deletion while set.
         let gate: LockedBox<DispatchSemaphore?> = LockedBox(nil)
 
@@ -38,7 +40,12 @@ final class LeftSecretsTests: XCTestCase {
                     }
                     self.stored.update { $0["\(service)|\(account)"] = nil }
                 },
-                keychain: { service, account in self.stored.value["\(service)|\(account)"] })
+                keychain: { service, account in
+                    if self.refusesReads.value {
+                        throw SystemKeychain.ReadError(status: errSecInteractionNotAllowed)
+                    }
+                    return self.stored.value["\(service)|\(account)"]
+                })
         }
 
         /// Put a secret under every service name.
@@ -280,6 +287,120 @@ final class LeftSecretsTests: XCTestCase {
         XCTAssertEqual(items.secrets.secret(for: "one@example.com"), "s3cret")
         await model.leftSecrets.retry(service: service)
         XCTAssertEqual(items.secrets.secret(for: "one@example.com"), "s3cret")
+    }
+
+    /// Fill in the form for "one", which is being removed or signed in again.
+    ///
+    /// - Parameters:
+    ///   - model: The app.
+    ///   - address: The account's address, in any spelling.
+    /// - Returns: The form.
+    private func formForOne(in model: AppModel, address: String = "one@example.com") async throws -> OnboardingModel {
+        model.beginOnboarding()
+        let onboarding: OnboardingModel = try XCTUnwrap(model.onboarding)
+        onboarding.choose(.other)
+        onboarding.setEmail(address)
+        await onboarding.guessTask?.value
+        await onboarding.hostingTask?.value
+        onboarding.password = "fresh"
+        return onboarding
+    }
+
+    /// The address is connected again when the core has removed the account
+    /// and its open draft is still being saved in the other one: the new
+    /// account keeps its sign-in, now and after a relaunch.
+    func testAddingTheAddressDuringItsRemoval() async throws {
+        for address in ["one@example.com", "One@example.com"] {
+            try await addDuringRemoval(address)
+        }
+    }
+
+    /// Remove "one" and connect it again before its drafts are settled.
+    ///
+    /// - Parameter address: The address as it is typed then.
+    private func addDuringRemoval(_ address: String) async throws {
+        let items: Items = Items()
+        let preferences: MemoryPreferences = MemoryPreferences()
+        items.fill("one@example.com")
+        let (service, model) = await launch(items, preferences)
+        model.openCompose(ComposeDraft.new(from: try XCTUnwrap(model.sidebar.accounts.first)), focus: .to)
+        try XCTUnwrap(model.compose.models.values.first).setSubject("Kept")
+        let onboarding: OnboardingModel = try await formForOne(in: model, address: address)
+        service.saveDelay = 0.3
+        model.askToRemove(1)
+        let removal: Task<RemovalOutcome, Never> = Task { await model.confirmRemoval(keepsDrafts: true) }
+        try await QuickReplyFixtures.waitUntil { service.removedAccounts == [1] }
+        let connected: Int64? = await onboarding.connect()
+        let added: Int64 = try XCTUnwrap(connected)
+        let outcome: RemovalOutcome = await removal.value
+        XCTAssertEqual(outcome, .removed)
+        XCTAssertTrue(try service.accounts().contains { $0.id == added })
+        XCTAssertEqual(items.stored.value, ["\(SecretStore.keychainService)|\(address)": "fresh"], "only the old one went")
+        XCTAssertEqual(model.leftSecrets.addresses, [])
+
+        let (next, later) = await launch(items, preferences)
+        await later.leftSecrets.retry(service: next)
+        XCTAssertEqual(items.secrets.secret(for: address), "fresh")
+    }
+
+    /// The account is removed while a new sign-in for it is being stored:
+    /// the removal comes after that, and nothing of either is left.
+    func testRemovingAnAccountThatSignsInAgain() async throws {
+        let items: Items = Items()
+        items.fill("one@example.com")
+        let (service, model) = await launch(items, MemoryPreferences())
+        let left: [String] = await model.leftSecrets.keep("one@example.com")
+        XCTAssertEqual(left, [])
+        let removal: Task<Void, Error> = Task { try await model.removeAccount(1) }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(service.removedAccounts, [], "it waits")
+        try items.secrets.store("fresh", for: "one@example.com")
+        model.leftSecrets.settled("one@example.com")
+        try await removal.value
+        XCTAssertEqual(service.removedAccounts, [1])
+        XCTAssertEqual(items.stored.value, [:])
+    }
+
+    /// A sign-in that failed, in each way, leaves the address free.
+    func testAFailedSignInFreesTheAddress() async throws {
+        for storing in [true, false] {
+            let items: Items = Items()
+            items.fill("one@example.com")
+            let (service, model) = await launch(items, MemoryPreferences())
+            items.refusesWrites.update { $0 = !storing }
+            service.failAddAccount(with: CocoaError(.fileWriteOutOfSpace))
+            let failed: Int64? = await (try await formForOne(in: model)).connect()
+            XCTAssertNil(failed)
+            try await model.removeAccount(1)
+            XCTAssertEqual(service.removedAccounts, [1])
+        }
+    }
+
+    /// A secret that is there but cannot be read is neither replaced nor
+    /// deleted, whether the account could be updated or not, and the form
+    /// says what the Keychain said; a missing one is no error.
+    func testASecretThatCannotBeRead() async throws {
+        for updating in [false, true] {
+            let items: Items = Items()
+            items.fill("one@example.com")
+            let before: [String: String] = items.stored.value
+            let (service, model) = await launch(items, MemoryPreferences())
+            service.failAddAccount(with: updating ? nil : CocoaError(.fileWriteOutOfSpace))
+            items.refusesReads.update { $0 = true }
+            let failed: Int64? = try await connect("one@example.com", in: model)
+            XCTAssertNil(failed)
+            let reason: String = SystemKeychain.WriteError(status: errSecInteractionNotAllowed).localizedDescription
+            XCTAssertEqual(model.onboarding?.phase, .failed(.keychain(reason)))
+            XCTAssertEqual(items.stored.value, before)
+            XCTAssertEqual(items.deletions.value, [])
+
+            items.refusesReads.update { $0 = false }
+            await model.leftSecrets.retry(service: service)
+            XCTAssertEqual(items.secrets.secret(for: "one@example.com"), "s3cret")
+            service.failAddAccount(with: nil)
+            let added: Int64? = try await connect("new@example.com", in: model)
+            XCTAssertNotNil(added)
+        }
     }
 
     /// Adding the address again while the retry deletes: the new secret is

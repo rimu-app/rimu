@@ -18,6 +18,7 @@ mod error;
 mod file_messages;
 mod filters;
 mod garbled_text_repair;
+mod index_leftovers;
 mod invite;
 mod invite_versions;
 pub mod legacy;
@@ -205,6 +206,9 @@ pub struct Core {
     /// rows of encrypted messages are replaced, so that no message is
     /// indexed in a form that is being replaced.
     index_gate: Mutex<()>,
+    /// Whether the search indexes hold entries of deleted messages (see
+    /// `index_leftovers`).
+    index_leftovers: AtomicBool,
     /// Held for the whole of a [`Core::recognize_step`], so that one file at
     /// a time is recognized. Nothing else waits for it.
     recognizing: Mutex<()>,
@@ -275,6 +279,7 @@ impl Core {
         }
         let trackers = trackers::load_tracker_list(&store)?;
         let encryption = encrypted_mail::EncryptionState::new(encrypted_mail::stored_search_setting(&store)?);
+        let index_leftovers = AtomicBool::new(index_leftovers::noted(&store)?);
         let core = Self {
             store,
             index,
@@ -284,6 +289,7 @@ impl Core {
             files: file_messages::FileMessages::default(),
             encryption,
             index_gate: Mutex::new(()),
+            index_leftovers,
             recognizing: Mutex::new(()),
             closed_scans: Mutex::new(scans::ClosedMessages::default()),
         };
@@ -480,7 +486,8 @@ impl Core {
     /// (see [`Store::message_file`]). Text recognized in a message's scans
     /// earlier is indexed with it; attachments that may be scans and were
     /// not read yet are queued for [`Core::recognize_step`], which this
-    /// never waits for. Returns the number of messages taken in by this call,
+    /// never waits for. Entries of deleted messages that could not be
+    /// removed earlier are removed first. Returns the number of messages taken in by this call,
     /// deferred and skipped ones included; zero means nothing is left that
     /// can be indexed now.
     pub fn index_pending(&self, batch: usize) -> Result<usize> {
@@ -517,6 +524,7 @@ impl Core {
         parser_busy: &dyn Fn() -> bool,
     ) -> Result<usize> {
         let _gate = self.index_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.clear_index_leftovers();
         let skip: HashSet<DocId> = {
             let mut deferred = self.deferred_index.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if !deferred.is_empty() && !parser_busy() {
@@ -632,14 +640,20 @@ impl Core {
     /// holds any more, their raw files and their search index entries, and
     /// forgets its OpenPGP key (which then signs nothing, also not for
     /// another account that has the address as an alias). Mail
-    /// on the server is untouched. Returns how many messages were deleted
-    /// locally, or an error if the account does not exist.
+    /// on the server is untouched. Once the store has deleted the account it
+    /// is gone, whatever becomes of the search entries: when they cannot be
+    /// deleted that is logged, and [`Core::index_pending`] tries again (see
+    /// `index_leftovers`). Returns how many messages were deleted
+    /// locally, or an error, with nothing deleted, if the account does not
+    /// exist or the store fails.
     pub fn remove_account(&self, account: rimu_store::AccountId) -> Result<usize> {
         // Its key signs and opens nothing from now on (the app keeps the
         // stored key, for the day the account is added again).
         let ids = self.store.remove_account(account)?;
         self.forget_pgp_account(account);
-        self.forget_indexed(&ids)?;
+        if let Err(error) = self.forget_indexed(&ids) {
+            tracing::warn!(%error, "the messages of a removed account are still in the search index");
+        }
         Ok(ids.len())
     }
 
@@ -658,12 +672,21 @@ impl Core {
     /// Remove deleted messages from the keyword and semantic indexes.
     ///
     /// Input: the ids of messages the store no longer has; call it after
-    /// their rows are deleted. Does nothing for an empty list. The index
+    /// their rows are deleted. Entries that cannot be deleted are noted for
+    /// another try (`index_leftovers`), and the error is returned.
+    fn forget_indexed(&self, ids: &[DocId]) -> Result<()> {
+        self.delete_indexed(ids).inspect_err(|_| self.note_index_leftovers())
+    }
+
+    /// The body of [`Core::forget_indexed`].
+    ///
+    /// Input: the ids. Does nothing for an empty list. The index
     /// deletion is committed before the vectors are removed: background
     /// embedding writes a vector only for a message still in the committed
     /// index, under the vector store's lock, so a vector written before the
-    /// removal is removed by it and none is written after it.
-    fn forget_indexed(&self, ids: &[DocId]) -> Result<()> {
+    /// removal is removed by it and none is written after it. Returns the
+    /// first error.
+    fn delete_indexed(&self, ids: &[DocId]) -> Result<()> {
         if ids.is_empty() {
             return Ok(());
         }

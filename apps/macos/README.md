@@ -747,8 +747,9 @@ The label column and the box grow with the text size.
   the first other one; not there without another account) makes them drafts
   of that account, with its address and signature. A draft never changes
   accounts without that answer: one the dialog did not name makes it ask
-  again (`confirmRemoval`), and one opened while the removal runs stays open
-  with "Choose an account" in From. Remove first lets nothing
+  again (`confirmRemoval`); one it named is kept also when its window closes
+  before the removal is over (`AppModel+NamedDrafts`), and one opened while
+  the removal runs stays open with "Choose an account" in From. Remove first lets nothing
   new start for the account (a sync round, a delivery pass, a send, live
   updates) and drops what its running work still reports (no failure,
   Activity entry or notification), then deletes the account's local mail in
@@ -764,9 +765,12 @@ The label column and the box grow with the text size.
   Keychain's reason; the address is remembered (`LeftSecrets`, noted before
   the account is removed, in case the app ends in between) and the
   deletion tried again, silently, at every launch until it works or the
-  address is added again.
+  address is added again. A sign-in with the same address waits until the
+  removal is over, and a removal until such a sign-in is stored.
   When adding an account fails after its secret was stored, the Keychain
-  gets back what it had for the address, and a secret still to be deleted is
+  gets back what it had for the address. An item that is there but cannot be
+  read (`SecretStore.replace`) is never written over: the attempt fails with
+  the Keychain's reason. A secret still to be deleted is
   deleted or stays noted.
   Removing the last account closes Settings and opens onboarding.
 - Shortcuts: the Preset control (Gmail, Apple Mail, Outlook; Gmail is the

@@ -263,6 +263,7 @@ extension AppModel {
                 suggestedName: SuggestedName.forNewAccount(accounts: sidebar.accounts, userFullName: environment.userFullName()),
                 looksUp: environment.startsServices)
             model.willStoreSecret = { [leftSecrets] in await leftSecrets.keep($0) }
+            model.onSecretSettled = { [leftSecrets] in leftSecrets.settled($0) }
             model.onSecretsLeft = { [leftSecrets, service] in await leftSecrets.giveBack($0, service: service) }
             model.onAdded = { [weak self] id in await self?.accountAdded(id, fixed: false) }
             model.offersSearchByMeaning = { [weak self] in await self?.shouldOfferSearchByMeaning() ?? false }
@@ -307,6 +308,7 @@ extension AppModel {
         // One an import added was never signed in to here: it starts like a new one.
         let isKnown: Bool = account.canSync
         model.willStoreSecret = { [leftSecrets] in await leftSecrets.keep($0) }
+        model.onSecretSettled = { [leftSecrets] in leftSecrets.settled($0) }
         model.onSecretsLeft = { [leftSecrets, service] in await leftSecrets.giveBack($0, service: service) }
         model.onAdded = { [weak self] id in
             self?.backup.proposedServers[id] = nil

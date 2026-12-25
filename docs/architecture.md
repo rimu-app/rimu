@@ -480,7 +480,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   damaged is not noticed until something queues it again.
 - Removing an account deletes its copies, its messages and the account row
   (with everything that cascades from it) in one transaction, then the files
-  no one else uses. Before that the bridge (`Rimu::remove_account`,
+  no one else uses and the search entries. When the search index cannot be
+  written then, the account is removed all the same: the entries of deleted
+  messages are noted as left over (`index_leftovers.rs`, a setting), and the
+  next indexing, also after a restart, compares the indexes with the store
+  and deletes them. Before it deletes anything the bridge (`Rimu::remove_account`,
   `crates/rimu-ffi/src/account_work.rs`) stops the account's sync round,
   delivery pass and live connection, each dropped at its next network wait
   (the store writes in between are synchronous, so none is cut in half),

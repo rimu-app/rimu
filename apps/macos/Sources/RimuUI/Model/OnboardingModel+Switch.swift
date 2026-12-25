@@ -95,6 +95,7 @@ extension OnboardingModel {
     func restoreSecret(_ secret: String?, for address: String, left: [String]) async {
         let secrets: SecretStore = secretStore
         let isRestored: Bool = (try? await Background.run { try secrets.restore(secret, for: address) }) != nil
+        onSecretSettled?(address)
         let unused: [String] = isRestored || left.contains(address) ? left : left + [address]
         if !unused.isEmpty {
             await onSecretsLeft?(unused)
