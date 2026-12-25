@@ -1455,7 +1455,8 @@ has none of, and what is missing from it ("Missing: 2 attachments."). Return
 imports, Esc cancels. Afterwards everything an import can add is read again
 (`AppModel+Backup`). An Info banner at the top of the pane names the files an
 export left out ("Backup saved without 2 files", with the
-reason before the names, as in "Larger than 100 MB: tour.mov"; a long list is cut
+reason before the names, as in "Larger than 100 MB: tour.mov", and files of one
+name with their template or draft, "terms.pdf (Offer)"; a long list is cut
 and shows whole as a tooltip) or says that an
 import could not put an unsent message or an attachment back ("1 unsent message
 could not be restored"). A

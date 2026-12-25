@@ -75,7 +75,8 @@ enum BackupText {
     /// The banner after an export that left files out: "Backup saved without
     /// 2 files" / "Larger than 100 MB: site-plan.mov, tour.mov" (Figma
     /// 680:98402), the files of every reason after it. An unsent message is
-    /// named by its subject.
+    /// named by its subject. Files of one name are told apart by what they
+    /// belong to: "terms.pdf (Offer), terms.pdf (Welcome)".
     ///
     /// - Parameters:
     ///   - contents: What the file holds, and the files it does not hold.
@@ -88,7 +89,11 @@ enum BackupText {
         }
         let reasons: [OmissionReason] = [.tooLarge, .overTotal, .overCount, .unreadable]
         let details: [String] = reasons.compactMap { reason in
-            let names: [String] = files.filter { $0.reason == reason }.map { $0.name.isEmpty ? "(no subject)" : $0.name }
+            let names: [String] = files.filter { $0.reason == reason }.map { file in
+                let isShared: Bool = files.filter { $0.name == file.name }.count > 1
+                let name: String = file.name.isEmpty ? "(no subject)" : file.name
+                return isShared && !file.owner.isEmpty ? "\(name) (\(file.owner))" : name
+            }
             return names.isEmpty ? nil : "\(words(for: reason)): \(names.joined(separator: ", "))"
         }
         return BannerContent(
