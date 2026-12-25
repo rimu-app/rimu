@@ -2550,6 +2550,16 @@ Mail tabs show the same rows. The rows are read again with the conversation
 after each send, undo, cancel, edit, retry and delivery pass, on every core
 change and on the regular tick.
 
+### Nothing to show
+
+One state is told once (`AppModel+EmptyStates`). Without an account (Figma "No
+account yet") the list says "No account yet" over an "Add Account" button,
+which opens the Add Account window; All inboxes is drawn selected, and the
+reading pane, the status line at the bottom of the sidebar and the counts are
+empty. A search that finds nothing says so in the list only: the toolbar's
+title stays "Search" and the reading pane is empty. A failed search, one while
+mail is still downloading, and an offline or failed sync keep their own words.
+
 ### Sender avatars
 
 With Settings › Appearance › "Sender avatars" on (Figma "Main window, with
