@@ -82,6 +82,24 @@ final class BackupTextTests: XCTestCase {
         }
     }
 
+    /// The banner after an export that left thousands of files out takes no
+    /// noticeable time, whether their names are shared or not.
+    func testExportBannerForManyFiles() {
+        let count: Int = 20_000
+        let files: [OmittedFile] = (0..<count).map { index in
+            OmittedFile(name: "\(index / 2 * 2).txt", reason: .overCount, owner: "Draft \(index)")
+        } + [OmittedFile(name: "last.txt", reason: .overCount, owner: "Draft")]
+        var detail: String = ""
+        let time: Duration = ContinuousClock().measure {
+            detail =
+                BackupText.exportBanner(for: FakeBackupStore.contents(omittedFiles: files), locale: locale)?.detail ?? ""
+        }
+        XCTAssertTrue(detail.hasPrefix("Over 10,000 files: 0.txt (Draft 0), 0.txt (Draft 1), 2.txt (Draft 2)"))
+        XCTAssertTrue(detail.hasSuffix(", last.txt"))
+        // Looking through the whole list for each name would take far longer.
+        XCTAssertLessThan(time, .seconds(3))
+    }
+
     /// The banner after an import or a recovery, for one message, for several, and without a backup.
     func testLossBanner() {
         /// The banner's title and detail.

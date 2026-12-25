@@ -87,10 +87,11 @@ enum BackupText {
         guard !files.isEmpty else {
             return nil
         }
+        let counts: [String: Int] = Dictionary(files.map { ($0.name, 1) }, uniquingKeysWith: +)
         let reasons: [OmissionReason] = [.tooLarge, .overTotal, .overCount, .unreadable]
         let details: [String] = reasons.compactMap { reason in
             let names: [String] = files.filter { $0.reason == reason }.map { file in
-                let isShared: Bool = files.filter { $0.name == file.name }.count > 1
+                let isShared: Bool = (counts[file.name] ?? 0) > 1
                 let name: String = file.name.isEmpty ? "(no subject)" : file.name
                 return isShared && !file.owner.isEmpty ? "\(name) (\(file.owner))" : name
             }
