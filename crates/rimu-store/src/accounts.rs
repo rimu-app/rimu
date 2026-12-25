@@ -455,7 +455,7 @@ impl Store {
             crate::actions::drop_pending_actions_in(tx, mailbox)?;
             let removed = tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid > 0", [mailbox.0])?;
             tx.execute(
-                "UPDATE mailbox SET uidvalidity = NULL, uidnext = NULL, highestmodseq = NULL WHERE id = ?1",
+                "UPDATE mailbox SET uidvalidity = NULL, uidnext = NULL, highestmodseq = NULL, read_at = 0 WHERE id = ?1",
                 [mailbox.0],
             )?;
             Ok(removed)

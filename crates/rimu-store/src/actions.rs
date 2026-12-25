@@ -37,6 +37,8 @@ use crate::batches::{BatchId, RENUMBERED};
 use crate::copied_moves;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
+use crate::made_copies::{self, MadeCopy};
+use crate::reading_order::{next_tick, read_since};
 use crate::query::copy_elsewhere_in;
 use crate::types::{AccountId, Flags, MailboxId};
 
@@ -73,6 +75,16 @@ pub enum ActionKind {
     Delete,
 }
 
+impl ActionKind {
+    /// The mailbox this puts a copy into, if it does.
+    pub(crate) fn copies_to(self) -> Option<MailboxId> {
+        match self {
+            ActionKind::Move { dest } | ActionKind::AddLabel { label: dest } => Some(dest),
+            ActionKind::SetFlags { .. } | ActionKind::RemoveLabel | ActionKind::Delete => None,
+        }
+    }
+}
+
 /// One queued action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Action {
@@ -99,9 +111,9 @@ pub struct Action {
     /// are sent and undone together (see `batches.rs`); `None` for an action
     /// on one message.
     pub batch: Option<BatchId>,
-    /// Whether it is a flag change that takes back one the server may have
-    /// carried out or not (migration 0068). Its flags are compared with the
-    /// server's before anything is sent.
+    /// Whether it is a flag change that takes back one the server refused
+    /// and may have carried out in part (migration 0068). It has that one's
+    /// id. Its flags are compared with the server's before anything is sent.
     pub takes_back: bool,
 }
 
@@ -173,14 +185,26 @@ pub enum ToSend {
     Ready(ActionTarget),
 }
 
+/// What became of the opposites that waited for their copies
+/// ([`Store::settle_undone_actions`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UndoneActions {
+    /// Those that can be sent now.
+    pub ready: usize,
+    /// Those given up because nothing tells which copy they are about: the
+    /// undone action stands.
+    pub given_up: usize,
+}
+
 /// The stored facts about a copy that an action needs.
+#[derive(Debug)]
 pub(crate) struct CopyRow {
     /// Owning account.
-    account: i64,
+    pub(crate) account: i64,
     /// UID of the copy.
-    uid: i64,
+    pub(crate) uid: i64,
     /// Flags before the action.
-    flags: u32,
+    pub(crate) flags: u32,
 }
 
 impl CopyRow {
@@ -309,6 +333,7 @@ impl Store {
     /// queued and must not be sent.
     pub fn claim_action(&self, id: ActionId) -> Result<bool> {
         self.write(|tx| {
+            made_copies::note_what_is_known(tx, id)?;
             let sql = format!("UPDATE action SET claimed = {CLAIM} WHERE id = ?1 AND state = 'pending'");
             Ok(tx.execute(&sql, [id.0])? > 0)
         })
@@ -317,28 +342,27 @@ impl Store {
     /// Give the opposites of undone moves and added labels the copy they act
     /// on, where it is known by now.
     ///
-    /// Inputs: the account, the current time in Unix seconds, and the
-    /// mailboxes the server just listed whole, none when nothing was synced.
+    /// Inputs: the account and the current time in Unix seconds.
     /// Called before the due actions are read and at the end of a sync; see
-    /// `settle`. Returns how many can be sent now that could not before.
-    pub fn settle_undone_actions(
-        &self,
-        account: AccountId,
-        now: i64,
-        searched: &HashSet<MailboxId>,
-    ) -> Result<usize> {
+    /// `settle`. Returns how many can be sent now that could not before, and
+    /// how many were given up.
+    pub fn settle_undone_actions(&self, account: AccountId, now: i64) -> Result<UndoneActions> {
         const WAITING: &str = "SELECT id FROM action WHERE account_id = ?1 AND state = 'pending' AND uid = 0 ORDER BY id";
         if !self.read(|conn| Ok(conn.prepare_cached(WAITING)?.exists([account.0])?))? {
-            return Ok(0);
+            return Ok(UndoneActions::default());
         }
         self.write(|tx| {
             let waiting: Vec<i64> =
                 tx.prepare_cached(WAITING)?.query_map([account.0], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
-            let mut ready = 0;
+            let mut settled = UndoneActions::default();
             for id in waiting {
-                ready += usize::from(settle(tx, ActionId(id), now, searched)?);
+                match settle(tx, ActionId(id), now)? {
+                    Settled::Ready => settled.ready += 1,
+                    Settled::GivenUp => settled.given_up += 1,
+                    Settled::Waits | Settled::Pointless => {}
+                }
             }
-            Ok(ready)
+            Ok(settled)
         })
     }
 
@@ -394,7 +418,11 @@ impl Store {
     pub fn complete_action(&self, id: ActionId, new_uid: Option<u32>) -> Result<()> {
         self.write(|tx| {
             let queued = load_action(tx, id)?.ok_or(StoreError::NotFound("action"))?;
-            complete(tx, &queued.action, queued.prev_flags, new_uid)
+            let named = match (queued.action.kind.copies_to(), new_uid) {
+                (Some(dest), Some(uid)) => Some((uid, numbering(tx, dest)?)),
+                (Some(_), None) | (None, _) => None,
+            };
+            complete(tx, &queued.action, queued.prev_flags, named, new_uid)
         })
     }
 
@@ -408,20 +436,20 @@ impl Store {
     /// (see [`Store::begin_mailbox_generation`]). Otherwise (the server
     /// renumbered the destination since it was downloaded, or its numbering
     /// is unknown) the placeholder is dropped and the next sync of the
-    /// destination finds the copy. For any other kind of action the UID is
+    /// destination finds the copy. An undo knows it by both numbers either way. For any other kind of action the UID is
     /// ignored. Returns the UID recorded, if any, or [`StoreError::NotFound`]
     /// for an action that is not queued.
     pub fn complete_copied_action(&self, id: ActionId, uidvalidity: u32, uid: u32) -> Result<Option<u32>> {
         self.write(|tx| {
             let Queued { action, prev_flags, .. } = load_action(tx, id)?.ok_or(StoreError::NotFound("action"))?;
-            let new_uid = match action.kind {
-                ActionKind::Move { dest } | ActionKind::AddLabel { label: dest } => {
-                    begin_generation(tx, dest, uidvalidity, false)?.then_some(uid)
-                }
-                // None of these copies a message, so none has a destination UID.
-                ActionKind::SetFlags { .. } | ActionKind::RemoveLabel | ActionKind::Delete => None,
+            let (named, new_uid) = match action.kind.copies_to() {
+                Some(dest) => (
+                    Some((uid, Some(uidvalidity))),
+                    begin_generation(tx, dest, uidvalidity, false)?.then_some(uid),
+                ),
+                None => (None, None),
             };
-            complete(tx, &action, prev_flags, new_uid)?;
+            complete(tx, &action, prev_flags, named, new_uid)?;
             Ok(new_uid)
         })
     }
@@ -484,13 +512,14 @@ impl Store {
     ///
     /// Inputs: the action id and the current time in Unix seconds. A flag
     /// change is reversed with the opposite flag change; a move is reversed
-    /// with a move back from the destination; an added label is removed
+    /// with a move back of the copy it made (see `made_copies.rs`); an added label is removed
     /// again and a removed label is added again from another copy of the
     /// message. The opposite action is applied locally at once and sent on
     /// the next sync. Returns the id of the new
     /// action, or `None` when the action is not a completed one, changed
-    /// nothing that can be reversed, or its moved copy is not known yet (the
-    /// destination has not been synced since).
+    /// nothing that can be reversed, or its moved copy is not known: the
+    /// server did not name it and the destination has not been synced since,
+    /// or has more than one new copy.
     pub fn reverse_action(&self, id: ActionId, now: i64) -> Result<Option<ActionId>> {
         self.write(|tx| reverse_done(tx, id, now))
     }
@@ -590,47 +619,82 @@ impl Store {
 
 /// Mark a loaded action as applied by the server, in a transaction.
 ///
-/// Inputs: the transaction, the action, its copy's flags before it and the
-/// destination UID to record (see [`Store::complete_action`]). Returns an
+/// Inputs: the transaction, the action, its copy's flags before it, the
+/// destination copy the server named (its UID and UIDVALIDITY) and the UID to
+/// record for it now (see [`Store::complete_action`]). Returns an
 /// error if a statement fails.
-fn complete(tx: &Transaction<'_>, action: &Action, prev_flags: u32, new_uid: Option<u32>) -> Result<()> {
-    match action.kind {
-        ActionKind::SetFlags { .. } | ActionKind::RemoveLabel | ActionKind::Delete => {}
-        ActionKind::Move { dest } | ActionKind::AddLabel { label: dest } => {
-            tx.execute(
-                "DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2",
-                params![dest.0, -action.id.0],
-            )?;
-            if let Some(uid) = new_uid {
-                insert_copy(tx, dest, i64::from(uid), action.doc_id, prev_flags)?;
-            }
-            // The copy it made is where it belongs.
-            copied_moves::forget_named(tx, action.id)?;
+fn complete(
+    tx: &Transaction<'_>,
+    action: &Action,
+    prev_flags: u32,
+    named: Option<(u32, Option<u32>)>,
+    new_uid: Option<u32>,
+) -> Result<()> {
+    if let Some(dest) = action.kind.copies_to() {
+        delete_copy(tx, dest, -action.id.0)?;
+        if let Some(uid) = new_uid {
+            insert_copy(tx, dest, i64::from(uid), action.doc_id, prev_flags)?;
         }
+        copied_moves::came_back(tx, action.doc_id as i64, action.mailbox, dest)?;
     }
     let undone = waiting_opposite(tx, action)?;
+    let answered_at = note_last_word(tx, action, named)?;
+    // The copy it made is where it belongs.
+    copied_moves::forget_named(tx, action.id)?;
     // Keep the row as "done" so the action can still be reversed, and
     // drop completed actions older than a day.
     tx.execute(
-        "UPDATE action SET state = 'done', claimed = 0, new_uid = ?2, done_at = unixepoch() WHERE id = ?1",
-        params![action.id.0, new_uid],
+        "UPDATE action SET state = 'done', claimed = 0, done_at = unixepoch(), answered_at = ?2,
+                           new_uid = ?3, new_uidvalidity = ?4
+         WHERE id = ?1",
+        params![
+            action.id.0,
+            answered_at,
+            named.map(|(uid, _)| uid),
+            named.and_then(|(_, uidvalidity)| uidvalidity)
+        ],
     )?;
-    if let (Some(opposite), Some(_)) = (undone, new_uid) {
-        settle(tx, opposite, 0, &HashSet::new())?;
+    if let (Some(opposite), Some(_)) = (undone, named) {
+        settle(tx, opposite, 0)?;
     }
     forget_old_done(tx)
 }
 
+/// Record the server's last word on an action, in a transaction.
+///
+/// Inputs: the transaction, the action and the copy the server named, if it
+/// did. What a sync did not find in a
+/// mailbox it opened before this moment says nothing about the action
+/// ([`crate::reading_order`]): the opposite that waits for its copy and the
+/// notes about copies of the message keep it. Returns its place in the order.
+fn note_last_word(tx: &Transaction<'_>, action: &Action, named: Option<(u32, Option<u32>)>) -> Result<i64> {
+    let answered_at = next_tick(tx)?;
+    if let Some(opposite) = waiting_opposite(tx, action)? {
+        made_copies::tell(tx, action.id, opposite, answered_at, named)?;
+    }
+    match action.kind {
+        ActionKind::Move { .. } | ActionKind::AddLabel { .. } | ActionKind::RemoveLabel | ActionKind::Delete => {
+            tx.execute(
+                "UPDATE copied_move SET answered_at = ?2 WHERE message_id = ?1",
+                params![action.doc_id as i64, answered_at],
+            )?;
+        }
+        // Moves no copy.
+        ActionKind::SetFlags { .. } => {}
+    }
+    Ok(answered_at)
+}
+
 /// Drop completed actions older than a day.
 ///
-/// Input: the transaction. A deletion whose message has no copy left stays
-/// until the purge takes the message, because it is what hides the message
-/// until then. Returns an error if the statement fails.
+/// Input: the transaction. Those of a message without a copy stay until the
+/// purge takes the message or a copy is found: a deletion is what hides the
+/// message until then, and a move says where it may be. Returns an error if
+/// the statement fails.
 pub(crate) fn forget_old_done(tx: &Transaction<'_>) -> Result<()> {
     tx.execute(
         "DELETE FROM action WHERE state = 'done' AND done_at < unixepoch() - ?1
-           AND (kind <> 'delete'
-                OR EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = action.message_id))",
+           AND EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = action.message_id)",
         [DONE_RETENTION_SECS],
     )?;
     Ok(())
@@ -704,6 +768,24 @@ pub(crate) fn queue_move(
     not_before: i64,
 ) -> Result<ActionId> {
     let copy = find_copy(tx, mailbox, doc_id)?;
+    let uidvalidity = numbering(tx, mailbox)?;
+    queue_move_of(tx, &copy, uidvalidity, mailbox, doc_id, dest, not_before)
+}
+
+/// [`queue_move`] for one copy of the message.
+///
+/// Inputs: the transaction, the copy with the UIDVALIDITY its UID belongs to,
+/// and the rest as there. Under another UIDVALIDITY than the stored one the
+/// copy has no row here yet.
+fn queue_move_of(
+    tx: &Transaction<'_>,
+    copy: &CopyRow,
+    uidvalidity: Option<u32>,
+    mailbox: MailboxId,
+    doc_id: DocId,
+    dest: MailboxId,
+    not_before: i64,
+) -> Result<ActionId> {
     let dest_account: Option<i64> =
         tx.query_row("SELECT account_id FROM mailbox WHERE id = ?1", [dest.0], |row| row.get(0)).optional()?;
     if dest_account != Some(copy.account) || dest == mailbox {
@@ -712,11 +794,13 @@ pub(crate) fn queue_move(
     tx.execute(
         "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, dest_mailbox_id, not_before,
                              uidvalidity)
-         VALUES (?1, 'move', ?2, ?3, ?4, ?5, ?6, ?7, (SELECT uidvalidity FROM mailbox WHERE id = ?2))",
-        params![copy.account, mailbox.0, copy.uid, doc_id as i64, copy.flags, dest.0, not_before],
+         VALUES (?1, 'move', ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![copy.account, mailbox.0, copy.uid, doc_id as i64, copy.flags, dest.0, not_before, uidvalidity],
     )?;
     let action = tx.last_insert_rowid();
-    tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2", params![mailbox.0, copy.uid])?;
+    if is_numbered(tx, mailbox, uidvalidity)? {
+        delete_copy(tx, mailbox, copy.uid)?;
+    }
     insert_copy(tx, dest, -action, doc_id, copy.flags)?;
     // A moved conversation is no longer snoozed (undoing the move
     // does not snooze it again).
@@ -768,8 +852,9 @@ pub(crate) fn queue_add_label(
 /// [`Store::undo_action`]; false with nothing changed.
 fn undo_queued(tx: &Transaction<'_>, id: ActionId) -> Result<bool> {
     let Some(queued) = load_action(tx, id)? else { return Ok(false) };
-    // An opposite still without its copy's UID is not undone itself.
-    if queued.action.batch.is_some() || queued.action.uid == 0 {
+    // An opposite still without its copy's UID is not undone itself, nor is
+    // a change that takes back this one after a refusal.
+    if queued.action.batch.is_some() || queued.action.uid == 0 || queued.action.takes_back {
         return Ok(false);
     }
     if queued.claimed {
@@ -785,15 +870,17 @@ fn undo_queued(tx: &Transaction<'_>, id: ActionId) -> Result<bool> {
 
 /// Queue changing back on the server what a refused flag change did there.
 ///
-/// Inputs: the transaction, the action, whose change is undone here
-/// already, its copy's flags before it, and whether its second half may have
-/// been carried out as well as its first. If not, the flags it added are
-/// taken off. If so, those it removed are also put back, and the new action
-/// compares first ([`Action::takes_back`]). A change with one half was
-/// refused whole, and one that takes back another is not taken back itself;
-/// every other kind of action has its own way back. Flags that a later queued
-/// change sets anyhow are left to that one. Returns the new action, or `None`
-/// when there is nothing to change.
+/// Inputs: the transaction, the action, whose change is undone here and which
+/// is out of the queue already, its copy's flags before it, and whether its
+/// second half may have been carried out as well as its first. If not, the
+/// flags it added are taken off. If so, those it removed are also put back.
+/// Either way the server's flags are compared first ([`Action::takes_back`]).
+/// A change with one half was refused whole, and one that takes back another
+/// is not taken back itself; every other kind of action has its own way back.
+/// Flags that a later queued change sets anyhow are left to that one. The new
+/// action takes the id and so the turn of the refused one: a move queued
+/// since takes the message away only after it. Returns it, or `None` when
+/// there is nothing to change.
 fn change_back(tx: &Transaction<'_>, action: &Action, prev_flags: u32, both: bool) -> Result<Option<Action>> {
     let (added, removed) = match action.kind {
         ActionKind::SetFlags { .. } if action.takes_back => return Ok(None),
@@ -807,23 +894,24 @@ fn change_back(tx: &Transaction<'_>, action: &Action, prev_flags: u32, both: boo
         | ActionKind::RemoveLabel
         | ActionKind::Delete => return Ok(None),
     };
-    let later: Vec<u32> = tx
-        .prepare_cached(
-            "SELECT add_flags | remove_flags FROM action
-             WHERE mailbox_id = ?1 AND uid = ?2 AND kind = 'set_flags' AND state = 'pending' AND id > ?3",
-        )?
-        .query_map(params![action.mailbox.0, action.uid, action.id.0], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let set_later = Flags(later.into_iter().fold(0, |all, flags| all | flags));
+    let later = later_actions(tx, action)?;
+    let set_later = later.iter().fold(Flags::default(), |all, (_, sets)| all.with(*sets));
     let (added, removed) = (added.without(set_later), removed.without(set_later));
-    if (added == Flags::default() && removed == Flags::default()) || copy_at(tx, action.mailbox, action.uid)?.is_none() {
+    // A queued move, removed label or deletion has taken the row, not the message.
+    let is_there = copy_at(tx, action.mailbox, action.uid)?.is_some()
+        || later.iter().any(|(later, _)| match later.kind {
+            ActionKind::Move { .. } | ActionKind::RemoveLabel | ActionKind::Delete => true,
+            ActionKind::SetFlags { .. } | ActionKind::AddLabel { .. } => false,
+        });
+    if (added == Flags::default() && removed == Flags::default()) || !is_there {
         return Ok(None);
     }
     tx.execute(
-        "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, add_flags, remove_flags,
+        "INSERT INTO action (id, account_id, kind, mailbox_id, uid, message_id, prev_flags, add_flags, remove_flags,
                              not_before, uidvalidity, takes_back)
-         VALUES (?1, 'set_flags', ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9)",
+         VALUES (?1, ?2, 'set_flags', ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, 1)",
         params![
+            action.id.0,
             action.account.0,
             action.mailbox.0,
             action.uid,
@@ -833,10 +921,67 @@ fn change_back(tx: &Transaction<'_>, action: &Action, prev_flags: u32, both: boo
             removed.0,
             added.0,
             action.uidvalidity,
-            both
         ],
     )?;
-    Ok(load_action(tx, ActionId(tx.last_insert_rowid()))?.map(|queued| queued.action))
+    Ok(load_action(tx, action.id)?.map(|queued| queued.action))
+}
+
+/// The queued actions on the same copy that come after an action, in order,
+/// each with the flags it sets or takes off.
+///
+/// Inputs: the transaction and the action.
+fn later_actions(tx: &Transaction<'_>, action: &Action) -> Result<Vec<(Action, Flags)>> {
+    let sql = format!(
+        "SELECT {ACTION_COLUMNS} FROM action
+         WHERE mailbox_id = ?1 AND uid = ?2 AND state = 'pending' AND id > ?3 ORDER BY id"
+    );
+    let rows = tx
+        .prepare_cached(&sql)?
+        .query_map(params![action.mailbox.0, action.uid, action.id.0], action_from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter()
+        .map(|later| {
+            let later = later?;
+            let sets = match later.kind {
+                ActionKind::SetFlags { add, remove } => add.with(remove),
+                ActionKind::Move { .. }
+                | ActionKind::AddLabel { .. }
+                | ActionKind::RemoveLabel
+                | ActionKind::Delete => Flags::default(),
+            };
+            Ok((later, sets))
+        })
+        .collect()
+}
+
+/// Take back here what a flag change did, wherever the message shows by now.
+///
+/// Inputs: the transaction, the action, the flags it added and removed, and
+/// its copy's flags before it. Flags that a later queued change sets stay as
+/// that leaves them. A move or an added label queued since shows the message
+/// with the flags it had then, and gives them to the copy it makes, so both
+/// are put right, as are those of an opposite that waits for that copy.
+fn take_back_flags(tx: &Transaction<'_>, action: &Action, add: Flags, remove: Flags, prev_flags: u32) -> Result<()> {
+    let before = Flags(prev_flags);
+    let (mut restored, mut taken) = (Flags(remove.0 & before.0), add.without(before));
+    let mut remember = tx.prepare_cached("UPDATE action SET prev_flags = (prev_flags | ?2) & ~?3 WHERE id = ?1")?;
+    let mut show = tx.prepare_cached(
+        "UPDATE mailbox_message SET flags = (flags | ?3) & ~?4 WHERE mailbox_id = ?1 AND uid = ?2",
+    )?;
+    for (later, sets) in later_actions(tx, action)? {
+        remember.execute(params![later.id.0, restored.0, taken.0])?;
+        (restored, taken) = (restored.without(sets), taken.without(sets));
+        if let Some(dest) = later.kind.copies_to() {
+            show.execute(params![dest.0, -later.id.0, restored.0, taken.0])?;
+        }
+        if let Some(opposite) = waiting_opposite(tx, &later)? {
+            remember.execute(params![opposite.0, restored.0, taken.0])?;
+            show.execute(params![later.mailbox.0, -opposite.0, restored.0, taken.0])?;
+        }
+    }
+    change_gmail_copies(tx, action.doc_id, restored, taken)?;
+    show.execute(params![action.mailbox.0, action.uid, restored.0, taken.0])?;
+    Ok(())
 }
 
 /// Drop a flag change that waits after a passing refusal, once its opposite
@@ -867,12 +1012,24 @@ fn reverse_done(tx: &Transaction<'_>, id: ActionId, now: i64) -> Result<Option<A
     let sql = format!("SELECT {ACTION_COLUMNS} FROM action WHERE id = ?1 AND state = 'done' AND batch_id IS NULL");
     let Some(action) = tx.query_row(&sql, [id.0], action_from_row).optional()? else { return Ok(None) };
     let action = action?;
+    if action.takes_back {
+        // The server refused the change that had this id.
+        return Ok(None);
+    }
     let doc_id = action.doc_id;
     let queued = match action.kind {
         ActionKind::SetFlags { add, remove } => find_copy(tx, action.mailbox, doc_id)
             .and_then(|copy| queue_set_flags(tx, &copy, action.mailbox, doc_id, remove, add, now)),
-        ActionKind::Move { dest } => queue_move(tx, dest, doc_id, action.mailbox, now).map(Some),
-        ActionKind::AddLabel { label } => queue_remove_label(tx, label, doc_id, now).map(Some),
+        ActionKind::Move { dest } => match made_by(tx, &action, dest)? {
+            Some((copy, uidvalidity)) => {
+                queue_move_of(tx, &copy, uidvalidity, dest, doc_id, action.mailbox, now).map(Some)
+            }
+            None => Ok(None),
+        },
+        ActionKind::AddLabel { label } => match made_by(tx, &action, label)? {
+            Some((copy, uidvalidity)) => queue_remove_label_of(tx, &copy, uidvalidity, label, doc_id, now).map(Some),
+            None => Ok(None),
+        },
         ActionKind::RemoveLabel => match copy_elsewhere_in(tx, doc_id, action.mailbox)? {
             Some(other) => queue_add_label(tx, other.mailbox, doc_id, action.mailbox, now),
             None => Ok(None),
@@ -891,6 +1048,20 @@ fn reverse_done(tx: &Transaction<'_>, id: ActionId, now: i64) -> Result<Option<A
         tx.execute("DELETE FROM action WHERE id = ?1 AND state = 'done'", [id.0])?;
     }
     Ok(opposite)
+}
+
+/// The copy that a move or an added label the server applied made, if it is
+/// known.
+///
+/// Inputs: the transaction, the action and the mailbox it copied to. Returns
+/// the copy and the UIDVALIDITY its UID belongs to.
+fn made_by(tx: &Transaction<'_>, action: &Action, dest: MailboxId) -> Result<Option<(CopyRow, Option<u32>)>> {
+    let traces = made_copies::traces(tx, action.id)?;
+    let flags = tx.query_row("SELECT prev_flags FROM action WHERE id = ?1", [action.id.0], |row| row.get(0))?;
+    Ok(match made_copies::find(tx, &traces, dest, action.doc_id as i64, flags)? {
+        MadeCopy::Known(copy, uidvalidity) => Some((copy, uidvalidity)),
+        MadeCopy::NotLookedFor | MadeCopy::None | MadeCopy::NoTelling => None,
+    })
 }
 
 /// Undo a claimed action: show the message as before it and queue the
@@ -949,7 +1120,9 @@ fn queue_waiting(
          VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, unixepoch())",
         params![action.account.0, kind, mailbox.0, action.doc_id as i64, flags, back_to.map(|mailbox| mailbox.0)],
     )?;
-    Ok(ActionId(tx.last_insert_rowid()))
+    let opposite = ActionId(tx.last_insert_rowid());
+    made_copies::hand_on(tx, action.id, opposite)?;
+    Ok(opposite)
 }
 
 /// The opposite that waits for the copy a move or an added label makes.
@@ -957,10 +1130,7 @@ fn queue_waiting(
 /// Inputs: the transaction and the action. Returns the opposite, or `None`
 /// when the action was not undone after its claim or makes no copy.
 fn waiting_opposite(tx: &Transaction<'_>, action: &Action) -> Result<Option<ActionId>> {
-    let made_in = match action.kind {
-        ActionKind::Move { dest } | ActionKind::AddLabel { label: dest } => dest,
-        ActionKind::SetFlags { .. } | ActionKind::RemoveLabel | ActionKind::Delete => return Ok(None),
-    };
+    let Some(made_in) = action.kind.copies_to() else { return Ok(None) };
     Ok(tx
         .query_row(
             "SELECT id FROM action
@@ -971,26 +1141,41 @@ fn waiting_opposite(tx: &Transaction<'_>, action: &Action) -> Result<Option<Acti
         .optional()?)
 }
 
+/// What became of an opposite that waited for its copy ([`settle`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Settled {
+    /// It waits on.
+    Waits,
+    /// It can be sent now.
+    Ready,
+    /// It is dropped, and the message is where the user wants it.
+    Pointless,
+    /// It is dropped, and the action it was to reverse stands.
+    GivenUp,
+}
+
 /// Give an opposite that waits for its copy the copy's UID, or give it up.
 ///
-/// Inputs: the transaction, the opposite (UID 0, see [`queue_opposite`]),
-/// the current time in Unix seconds and the mailboxes the server just listed
-/// whole. It waits as long as the action it reverses is queued. Then, with
-/// a server copy where that action put one, it becomes an ordinary action on
-/// that copy, which leaves the list there. It is given up when the user did
-/// the same again since, and when a sync found no copy in a mailbox it could
-/// read to the end (for a move, in either of the two), a day after
-/// the undo or as soon as the server refused the action: that one may still
-/// have been carried out by an attempt without an answer. Until such a sync
-/// it waits, however long the device is offline. Returns whether the
-/// opposite can be sent now.
-fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, searched: &HashSet<MailboxId>) -> Result<bool> {
-    let Some(Queued { action, prev_flags, not_before, .. }) = load_action(tx, id)? else { return Ok(false) };
+/// Inputs: the transaction, the opposite (UID 0, see [`queue_opposite`]) and
+/// the current time in Unix seconds. It waits as long as the action it
+/// reverses is queued. Then, once the copy that action made is known
+/// ([`made_copies::find`]), it becomes an ordinary action on that copy, which
+/// leaves the list there. It is dropped when the user did the same again
+/// since, or when the server refused the action and has the message where it
+/// was. It is given up when nothing tells which copy the action made, and
+/// when there is none, a day after the undo or as soon as the server refused
+/// the action: that one may still have been carried out by an attempt without
+/// an answer. That there is none only a sync can say that opened the mailbox
+/// (for a move, both) after the server's last word on that action and read it
+/// to the end. Until then it waits, however long the device is offline.
+/// Returns what became of it.
+fn settle(tx: &Transaction<'_>, id: ActionId, now: i64) -> Result<Settled> {
+    let Some(Queued { action, prev_flags, not_before, .. }) = load_action(tx, id)? else { return Ok(Settled::Waits) };
     let back_to = match action.kind {
         ActionKind::Move { dest } => Some(dest),
         ActionKind::RemoveLabel => None,
         // Their opposites are queued on a copy that is known.
-        ActionKind::SetFlags { .. } | ActionKind::AddLabel { .. } | ActionKind::Delete => return Ok(false),
+        ActionKind::SetFlags { .. } | ActionKind::AddLabel { .. } | ActionKind::Delete => return Ok(Settled::Waits),
     };
     let made_by = "SELECT 1 FROM action WHERE message_id = ?1 AND dest_mailbox_id = ?2 AND kind IN ('move', 'add_label')";
     let (doc, mailbox) = (action.doc_id as i64, action.mailbox.0);
@@ -998,9 +1183,13 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, searched: &HashSet<Mailb
         .prepare_cached(&format!("{made_by} AND id < ?3 AND state = 'pending'"))?
         .exists(params![doc, mailbox, id.0])?
     {
-        return Ok(false);
+        return Ok(Settled::Waits);
     }
-    let synced = searched.contains(&action.mailbox) && back_to.is_none_or(|home| searched.contains(&home));
+    let traces = made_copies::traces(tx, id)?;
+    let mut looked = read_since(tx, action.mailbox, traces.answered_at)?;
+    if let Some(home) = back_to {
+        looked = looked && read_since(tx, home, traces.answered_at)?;
+    }
     // How `revert` leaves the opposite of an action the server refused.
     let refused = match back_to {
         Some(home) => copy_at(tx, home, -id.0)?.is_none(),
@@ -1008,59 +1197,57 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, searched: &HashSet<Mailb
             .prepare_cached("SELECT 1 FROM action WHERE id = ?1 AND refused_since IS NOT NULL")?
             .exists([id.0])?,
     };
-    if refused && !synced {
-        return Ok(false);
+    if refused && !looked {
+        return Ok(Settled::Waits);
     }
-    // Without a look at the mailbox, no copy only means that nobody looked.
-    let expired = synced && not_before < now - DONE_RETENTION_SECS;
     let done_again = tx.prepare_cached(&format!("{made_by} AND id > ?3"))?.exists(params![doc, mailbox, id.0])?;
-    let back_already = match back_to {
-        Some(home) => newest_server_copy(tx, home, action.doc_id)?.is_some(),
+    let stayed = match back_to {
+        Some(home) => refused && made_copies::is_home(tx, &traces, home, doc)?,
         None => false,
     };
-    let copy = newest_server_copy(tx, action.mailbox, action.doc_id)?;
-    match copy {
-        Some(copy) if !done_again && !back_already => {
-            delete_copy(tx, action.mailbox, copy.uid)?;
+    if done_again || stayed {
+        revert(tx, &action, prev_flags)?;
+        return Ok(Settled::Pointless);
+    }
+    match made_copies::find(tx, &traces, action.mailbox, doc, prev_flags)? {
+        MadeCopy::Known(copy, uidvalidity) => {
+            if is_numbered(tx, action.mailbox, uidvalidity)? {
+                delete_copy(tx, action.mailbox, copy.uid)?;
+            }
             if let Some(home) = back_to {
                 insert_copy(tx, home, -id.0, action.doc_id, copy.flags)?;
             }
             tx.execute(
-                "UPDATE action SET uid = ?2, prev_flags = ?3, not_before = 0, refused_since = NULL,
-                                   uidvalidity = (SELECT uidvalidity FROM mailbox WHERE id = action.mailbox_id)
+                "UPDATE action SET uid = ?2, prev_flags = ?3, not_before = 0, refused_since = NULL, uidvalidity = ?4,
+                                   new_uid = NULL, new_uidvalidity = NULL
                  WHERE id = ?1",
-                params![id.0, copy.uid, copy.flags],
+                params![id.0, copy.uid, copy.flags, uidvalidity],
             )?;
-            Ok(true)
+            Ok(Settled::Ready)
         }
-        Some(_) | None => {
-            if done_again || back_already || refused || expired {
-                revert(tx, &action, prev_flags)?;
+        MadeCopy::NotLookedFor => Ok(Settled::Waits),
+        MadeCopy::None => {
+            let expired = looked && not_before < now - DONE_RETENTION_SECS;
+            if !refused && !expired {
+                // The server may take a while to show it.
+                return Ok(Settled::Waits);
             }
-            Ok(false)
+            revert(tx, &action, prev_flags)?;
+            // Refused and in neither place: another client deleted it.
+            Ok(if refused { Settled::Pointless } else { Settled::GivenUp })
+        }
+        MadeCopy::NoTelling => {
+            revert(tx, &action, prev_flags)?;
+            Ok(Settled::GivenUp)
         }
     }
-}
-
-/// The copy of a message in a mailbox with the highest server UID, if any.
-///
-/// Inputs: the transaction, the mailbox and the message.
-fn newest_server_copy(tx: &Transaction<'_>, mailbox: MailboxId, doc_id: DocId) -> Result<Option<CopyRow>> {
-    Ok(tx
-        .query_row(
-            "SELECT b.account_id, mm.uid, mm.flags FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
-             WHERE mm.mailbox_id = ?1 AND mm.message_id = ?2 AND mm.uid > 0 ORDER BY mm.uid DESC LIMIT 1",
-            params![mailbox.0, doc_id as i64],
-            CopyRow::from_row,
-        )
-        .optional()?)
 }
 
 /// The copy with a UID in a mailbox, if it is there.
 ///
 /// Inputs: the transaction, the mailbox and the UID (negative for a
 /// placeholder).
-fn copy_at(tx: &Transaction<'_>, mailbox: MailboxId, uid: impl Into<i64>) -> Result<Option<CopyRow>> {
+pub(crate) fn copy_at(tx: &Transaction<'_>, mailbox: MailboxId, uid: impl Into<i64>) -> Result<Option<CopyRow>> {
     Ok(tx
         .query_row(
             "SELECT b.account_id, mm.uid, mm.flags FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
@@ -1092,14 +1279,50 @@ pub(crate) fn queue_remove_label(
     not_before: i64,
 ) -> Result<ActionId> {
     let copy = find_copy(tx, label, doc_id)?;
+    let uidvalidity = numbering(tx, label)?;
+    queue_remove_label_of(tx, &copy, uidvalidity, label, doc_id, not_before)
+}
+
+/// [`queue_remove_label`] for one copy of the message.
+///
+/// Inputs: the transaction, the copy with the UIDVALIDITY its UID belongs to
+/// (as in [`queue_move_of`]), and the rest as there. Returns the action id.
+fn queue_remove_label_of(
+    tx: &Transaction<'_>,
+    copy: &CopyRow,
+    uidvalidity: Option<u32>,
+    label: MailboxId,
+    doc_id: DocId,
+    not_before: i64,
+) -> Result<ActionId> {
     tx.execute(
         "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, not_before, uidvalidity)
-         VALUES (?1, 'remove_label', ?2, ?3, ?4, ?5, ?6, (SELECT uidvalidity FROM mailbox WHERE id = ?2))",
-        params![copy.account, label.0, copy.uid, doc_id as i64, copy.flags, not_before],
+         VALUES (?1, 'remove_label', ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![copy.account, label.0, copy.uid, doc_id as i64, copy.flags, not_before, uidvalidity],
     )?;
     let action = tx.last_insert_rowid();
-    tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2", params![label.0, copy.uid])?;
+    if is_numbered(tx, label, uidvalidity)? {
+        delete_copy(tx, label, copy.uid)?;
+    }
     Ok(ActionId(action))
+}
+
+/// Whether the copies stored for a mailbox are numbered under a UIDVALIDITY.
+///
+/// Inputs: the transaction, the mailbox and the UIDVALIDITY of an action's
+/// UID, `None` for one queued before that was recorded.
+fn is_numbered(tx: &Transaction<'_>, mailbox: MailboxId, uidvalidity: Option<u32>) -> Result<bool> {
+    let stored = numbering(tx, mailbox)?;
+    Ok(uidvalidity.is_none() || stored.is_none() || stored == uidvalidity)
+}
+
+/// The UIDVALIDITY stored for a mailbox, if it is known.
+fn numbering(tx: &Transaction<'_>, mailbox: MailboxId) -> Result<Option<u32>> {
+    Ok(tx
+        .prepare_cached("SELECT uidvalidity FROM mailbox WHERE id = ?1")?
+        .query_row([mailbox.0], |row| row.get(0))
+        .optional()?
+        .flatten())
 }
 
 /// Change the flags of every copy of a Gmail message.
@@ -1185,12 +1408,17 @@ fn drop_queued(tx: &Transaction<'_>, id: ActionId) -> Result<()> {
 /// refused action is ([`revert`]); the copies this puts back in the mailbox
 /// carry old UIDs and are for the caller to remove. A batch they belong to
 /// counts them as refused. An opposite that waits for its copy names no UID
-/// yet and stays. Returns the number of actions dropped.
+/// yet and stays, and so does the opposite of a move whose copy the server
+/// named under a UIDVALIDITY that is not the old one. Returns the number of
+/// actions dropped.
 pub(crate) fn drop_pending_actions_in(tx: &Transaction<'_>, mailbox: MailboxId) -> Result<usize> {
     let ids: Vec<i64> = {
         let mut stmt =
             tx.prepare_cached(
-                "SELECT id FROM action WHERE mailbox_id = ?1 AND state = 'pending' AND uid > 0 ORDER BY id DESC",
+                "SELECT id FROM action WHERE mailbox_id = ?1 AND state = 'pending' AND uid > 0
+                   AND NOT EXISTS (SELECT 1 FROM mailbox m
+                                   WHERE m.id = action.mailbox_id AND m.uidvalidity <> action.uidvalidity)
+                 ORDER BY id DESC",
             )?;
         let rows = stmt.query_map([mailbox.0], |row| row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         rows
@@ -1217,15 +1445,15 @@ pub(crate) fn drop_pending_actions_in(tx: &Transaction<'_>, mailbox: MailboxId) 
 /// it. It learns of this by a move's no longer showing, and by the time in
 /// `refused_since` for an added label. Returns an error if a statement fails.
 fn revert(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<()> {
+    // One without a UID was never sent.
+    if action.uid > 0 {
+        note_last_word(tx, action, None)?;
+    }
+    // A copy goes back only among those of its own numbering.
+    let had_copy = action.uid > 0 && is_numbered(tx, action.mailbox, action.uidvalidity)?;
     match action.kind {
         ActionKind::SetFlags { add, remove } => {
-            // What the action changed, the other way round.
-            let before = Flags(prev_flags);
-            change_gmail_copies(tx, action.doc_id, Flags(remove.0 & before.0), add.without(before))?;
-            tx.execute(
-                "UPDATE mailbox_message SET flags = ?3 WHERE mailbox_id = ?1 AND uid = ?2",
-                params![action.mailbox.0, action.uid, prev_flags],
-            )?;
+            take_back_flags(tx, action, add, remove, prev_flags)?;
         }
         ActionKind::Move { dest } => {
             tx.execute(
@@ -1235,7 +1463,7 @@ fn revert(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<()> 
             if let Some(opposite) = waiting_opposite(tx, action)? {
                 delete_copy(tx, action.mailbox, -opposite.0)?;
             }
-            if action.uid > 0 {
+            if had_copy {
                 insert_copy(tx, action.mailbox, i64::from(action.uid), action.doc_id, prev_flags)?;
             }
         }
@@ -1249,7 +1477,7 @@ fn revert(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<()> 
             }
         }
         ActionKind::RemoveLabel | ActionKind::Delete => {
-            if action.uid > 0 {
+            if had_copy {
                 insert_copy(tx, action.mailbox, i64::from(action.uid), action.doc_id, prev_flags)?;
             }
         }

@@ -133,6 +133,25 @@ fn pending_mail_that_left_the_inbox_is_dropped_from_the_queue() {
     assert_eq!(pending(&store, account), ["Stays"]);
 }
 
+/// Mail that goes back into the Inbox was not seen there by a look that
+/// began before: it goes on waiting for the rules until the next one.
+#[test]
+fn pending_mail_on_its_way_back_into_the_inbox_goes_on_waiting() {
+    let (_dir, store, account, inbox, all) = fixture();
+    let mail = store.ingest_as(&at(inbox, 1), b"one", &parsed("1@x", "Back"), Arrival::New).unwrap().doc_id;
+    let away = store.enqueue_move(inbox, mail, all, 0, 0).unwrap();
+    store.complete_action(away, Some(4)).unwrap();
+    let back = store.reverse_action(away, 0).unwrap().unwrap();
+    assert_eq!(store.drop_rules_pending_outside_inbox(account).unwrap(), 0, "on its way");
+    let too_early = store.start_reading().unwrap();
+    store.complete_action(back, None).unwrap();
+    let uidvalidity = store.mailbox(inbox).unwrap().uidvalidity;
+    store.mailbox_was_read(inbox, too_early, uidvalidity).unwrap();
+    assert_eq!(store.drop_rules_pending_outside_inbox(account).unwrap(), 0, "not looked for since");
+    store.mailbox_was_read(inbox, store.start_reading().unwrap(), uidvalidity).unwrap();
+    assert_eq!(store.drop_rules_pending_outside_inbox(account).unwrap(), 1);
+}
+
 #[test]
 fn inbox_messages_and_their_attachment_names_are_listed_once() {
     let (_dir, store, account, inbox, all) = fixture();

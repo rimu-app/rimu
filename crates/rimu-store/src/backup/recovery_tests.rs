@@ -8,7 +8,7 @@ use super::super::omissions::LostFile;
 use super::super::restore::ID_MARGIN;
 use super::super::summary::Counts;
 use super::*;
-use crate::{MailboxRole, OutboxState, StoreProblem};
+use crate::{MailboxRole, OutboxState, SaveTemplate, StoreProblem, TemplateId};
 
 /// The places of a recovery inside one directory.
 fn places(dir: &Path) -> RecoveryPlaces {
@@ -371,6 +371,173 @@ fn what_cannot_be_read_is_filled_from_the_backup() {
     assert_eq!(blocked, ["newer@example.net"], "what the user deleted stays deleted");
     assert_eq!(store.accounts().unwrap().len(), 1);
     assert_eq!(store.account(me).unwrap().signature, "");
+}
+
+/// Save a template whose text is `Text of <name>`, with files of one name
+/// and content each. Returns its id.
+fn template(store: &Store, name: &str, files: &[&str]) -> TemplateId {
+    let files: Vec<_> =
+        files.iter().map(|file| store.store_template_file(file, "text/plain", file.as_bytes()).unwrap()).collect();
+    match store.save_template(None, name, "", &format!("Text of {name}"), &files).unwrap() {
+        SaveTemplate::Saved(saved) => saved.id,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The templates by name, each with its files, whose bytes have to be there.
+fn templates(store: &Store) -> Vec<(String, Vec<String>)> {
+    let all = store.templates().unwrap().into_iter().map(|template| {
+        for file in template.files.iter().filter(|file| file.filename != "price.pdf") {
+            assert_eq!(store.template_file_data(&file.key).unwrap().as_deref(), Some(file.filename.as_bytes()));
+        }
+        (template.name, template.files.into_iter().map(|file| file.filename).collect())
+    });
+    all.collect()
+}
+
+/// What [`templates`] returns, written shorter.
+fn list(expected: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
+    let owned = |files: &[&str]| files.iter().map(|file| file.to_string()).collect();
+    expected.iter().map(|(name, files)| (name.to_string(), owned(files))).collect()
+}
+
+/// The losses of templates' files, each a template and a file.
+fn lost_files(expected: &[(&str, &str)]) -> LostFiles {
+    let lost = expected.iter().map(|(template, file)| LostFile::TemplateFile {
+        template: template.to_string(),
+        filename: file.to_string(),
+    });
+    LostFiles::from_iter(lost)
+}
+
+/// Only the list of templates' files is damaged. The templates are those of
+/// the damaged database, and get their files back from the backup also when
+/// renamed or edited since. One the user deleted stays deleted.
+#[test]
+fn files_go_back_to_the_templates_that_are_left() {
+    for gone_from_disk in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let store = full_store(&places.store);
+        let old = template(&store, "Old", &["old.txt"]);
+        let edited = template(&store, "Edited", &["edited.txt", "more.txt"]);
+        let renamed = template(&store, "Renamed", &["renamed.txt"]);
+        template(&store, "Plain", &[]);
+        store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+        store.remove_template(old).unwrap();
+        let files = store.templates().unwrap().into_iter().find(|template| template.id == edited).unwrap().files;
+        store.save_template(Some(edited), "Edited", "New", "Another text", &files).unwrap();
+        let files = store.templates().unwrap().into_iter().find(|template| template.id == renamed).unwrap().files;
+        store.save_template(Some(renamed), "Other", "", "Text of Renamed", &files).unwrap();
+        if gone_from_disk {
+            let path = crate::templates::file_path(&store.template_files, &files[0].key).unwrap();
+            std::fs::remove_file(path).unwrap();
+        }
+        spoil_table(store, &places.store, "template_file");
+
+        let report = recover(&places, NOW).unwrap();
+        assert!(report.lost.is_empty(), "{gone_from_disk}: {report:?}");
+        assert_eq!(report.from_backup.unwrap().added, Counts::default(), "{gone_from_disk}");
+        let store = Store::open(&places.store).unwrap();
+        let expected: &[(&str, &[&str])] = &[
+            ("Edited", &["edited.txt", "more.txt"]),
+            ("Offer", &["price.pdf"]),
+            ("Other", &["renamed.txt"]),
+            ("Plain", &[]),
+        ];
+        assert_eq!(templates(&store), list(expected), "{gone_from_disk}");
+        let edited = store.templates().unwrap().into_iter().find(|template| template.name == "Edited").unwrap();
+        assert_eq!((&*edited.subject, &*edited.markdown), ("New", "Another text"));
+    }
+}
+
+/// Where nothing says which template a file belonged to, it is told as lost
+/// and no template is added for it: one renamed and rewritten since, and a
+/// new one under the name of one that is gone, files and all.
+#[test]
+fn a_file_without_a_clear_template_is_told_as_lost() {
+    for way in ["rewritten", "made anew", "two alike"] {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let store = full_store(&places.store);
+        let old = template(&store, "Old", &["old.txt"]);
+        store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+        let files = store.templates().unwrap().into_iter().find(|template| template.id == old).unwrap().files;
+        let expected: &[&str] = match way {
+            "rewritten" => {
+                store.save_template(Some(old), "New", "", "Another text", &files).unwrap();
+                &["New", "Offer"]
+            }
+            "made anew" => {
+                store.remove_template(old).unwrap();
+                store.collect_template_files(&[]).unwrap();
+                store.save_template(None, "Old", "", "Another text", &[]).unwrap();
+                &["Offer", "Old"]
+            }
+            _ => {
+                store.save_template(Some(old), "One", "", "Text of Old", &files).unwrap();
+                store.save_template(None, "Two", "", "Text of Old", &[]).unwrap();
+                &["Offer", "One", "Two"]
+            }
+        };
+        spoil_table(store, &places.store, "template_file");
+
+        let report = recover(&places, NOW).unwrap();
+        assert_eq!(report.lost, lost_files(&[("Old", "old.txt")]), "{way}");
+        let left = templates(&Store::open(&places.store).unwrap());
+        let expected: Vec<(&str, &[&str])> =
+            expected.iter().map(|name| (*name, if *name == "Offer" { &["price.pdf"][..] } else { &[] })).collect();
+        assert_eq!(left, list(&expected), "{way}");
+    }
+}
+
+/// Only the list of templates is damaged. Those whose files are still listed
+/// come back from the backup with these files, as do those that never had
+/// one. One without its files there was deleted, and the files of one the
+/// backup does not know are lost.
+#[test]
+fn templates_come_back_for_the_files_that_are_left() {
+    for (gone_from_disk, stopped) in [(false, false), (true, false), (false, true)] {
+        let case = format!("gone from the disk: {gone_from_disk}, stopped: {stopped}");
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let store = full_store(&places.store);
+        let old = template(&store, "Old", &["old.txt"]);
+        let changed = template(&store, "Changed", &["kept.txt", "removed.txt"]);
+        template(&store, "Plain", &[]);
+        let shared = store.store_template_file("shared.txt", "text/plain", b"shared.txt").unwrap();
+        for name in ["Twin 1", "Twin 2"] {
+            store.save_template(None, name, "", name, std::slice::from_ref(&shared)).unwrap();
+        }
+        store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+        store.remove_template(old).unwrap();
+        let mut files = store.templates().unwrap().into_iter().find(|template| template.id == changed).unwrap().files;
+        files[1] = store.store_template_file("added.txt", "text/plain", b"added.txt").unwrap();
+        store.save_template(Some(changed), "Changed", "", "Text of Changed", &files).unwrap();
+        template(&store, "New", &["new.txt"]);
+        if gone_from_disk {
+            std::fs::remove_file(crate::templates::file_path(&store.template_files, &files[0].key).unwrap()).unwrap();
+        }
+        spoil_table(store, &places.store, "template");
+        if stopped {
+            let work = places.store.join(WORK_DIR);
+            crate::private_dir::create_private_dir(&work).unwrap();
+            let messages = BlobStore::open(&places.store.join(BLOBS_DIR)).unwrap();
+            salvage(&places, &work, &messages, NOW).unwrap();
+        }
+
+        let report = recover(&places, NOW).unwrap();
+        assert_eq!(report.lost, lost_files(&[("", "new.txt")]), "{case}");
+        let store = Store::open(&places.store).unwrap();
+        let expected: &[(&str, &[&str])] = &[
+            ("Changed", &["kept.txt", "added.txt"]),
+            ("Offer", &["price.pdf"]),
+            ("Plain", &[]),
+            ("Twin 1", &["shared.txt"]),
+            ("Twin 2", &["shared.txt"]),
+        ];
+        assert_eq!(templates(&store), list(expected), "{case}");
+    }
 }
 
 /// Files of a draft and parts of a rule that were lost are put back into

@@ -494,6 +494,53 @@ fn a_template_with_another_file_is_not_taken_for_the_backups() {
     }
 }
 
+/// A template whose file is gone still says what the file is called: with
+/// another name it is not the backup's, which is added beside it once. What
+/// the backup lacks is told each time.
+#[test]
+fn a_missing_file_of_another_name_makes_another_template() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Store::open(&dir.path().join("source")).unwrap();
+    let files = ["rates.txt", "terms.txt"].map(|name| source.store_template_file(name, "text/plain", name.as_bytes()).unwrap());
+    source.save_template(None, "Quote", "", "Our rates", &files).unwrap();
+    let whole = Backup::read(&export(&source, dir.path())).unwrap().data;
+    let mut unknown = whole.clone();
+    for (row, file) in unknown.templates[0].files.iter_mut().enumerate() {
+        file.file = TemplateFileData::missing(row as i64 + 1);
+    }
+    // The files the template here has, all gone, and how many templates there
+    // are then.
+    for (here, templates) in [
+        (&["invoice.txt"][..], 2),
+        (&["invoice.txt", "terms.txt"], 2),
+        (&["terms.txt", "rates.txt"], 2),
+        (&["rates.txt", "terms.txt", "invoice.txt"], 2),
+        (&["rates.txt", "terms.txt"], 1),
+        // Put back from a backup that lacked the other one.
+        (&["terms.txt"], 1),
+        (&[], 1),
+    ] {
+        for data in [&whole, &unknown] {
+            let case = format!("hashes known: {}, here: {here:?}", std::ptr::eq(data, &whole));
+            let place = tempfile::tempdir().unwrap();
+            let store = Store::open(&place.path().join("store")).unwrap();
+            let mine: Vec<_> =
+                here.iter().map(|name| store.store_template_file(name, "text/plain", b"mine").unwrap()).collect();
+            store.save_template(None, "Quote", "", "Our rates", &mine).unwrap();
+            for file in &mine {
+                std::fs::remove_file(crate::templates::file_path(&store.template_files, &file.key).unwrap()).unwrap();
+            }
+            let backup = made_up(place.path(), data);
+            for time in ["first", "second", "third"] {
+                let report = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+                assert_eq!(store.templates().unwrap().len(), templates, "{case}: {time}");
+                let lost = LostParts::of(&report.lost).template_files;
+                assert_eq!((report.missing_files, lost), (2, 2), "{case}: {time}");
+            }
+        }
+    }
+}
+
 /// Of what one restore lost, a later one that has the files makes good the
 /// drafts and the outbox.
 #[test]

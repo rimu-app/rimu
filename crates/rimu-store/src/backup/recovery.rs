@@ -32,10 +32,11 @@ use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 
 use super::automatic::{self, automatic_backups, timestamp, Files};
-use super::data::LocalData;
+use super::data::{LocalData, TemplateFileData};
 use super::error::BackupError;
 use super::format::Backup;
 use super::omissions::LostFiles;
+use super::recovery_templates;
 use super::restore::{message_file, Origin, RestoreReport};
 use super::snapshot::{tables, Snapshot};
 use crate::blobs::{BlobStore, ContentHash};
@@ -104,6 +105,9 @@ struct Plan {
     folder: String,
     /// The tables that could not be read whole.
     incomplete: BTreeSet<String>,
+    /// The files listed for templates whose own row could not be read, a list
+    /// for each.
+    stray_template_files: Vec<Vec<TemplateFileData>>,
 }
 
 /// Whether a recovery was started and has not put its new database in place.
@@ -213,6 +217,7 @@ fn salvage(places: &RecoveryPlaces, work: &Path, messages: &BlobStore, now: i64)
     let plan = Plan {
         folder: free_folder(&places.damaged, now),
         incomplete: snapshot.incomplete.iter().map(|table| table.to_string()).collect(),
+        stray_template_files: snapshot.stray_template_files,
     };
     let path = work.join(PLAN);
     let json = serde_json::to_vec(&plan).map_err(|e| BackupError::Damaged(e.to_string()))?;
@@ -308,16 +313,27 @@ fn rebuild(
     }
     let ids = backup.as_ref().map_or(salvaged.header.ids, |backup| salvaged.header.ids.max(backup.header.ids));
     store.raise_mail_ids(ids)?;
-    let mut fetched = fetch_files(&mut salvaged, messages, &places.backups)?;
+    let directory = places.store.join(TEMPLATE_FILES_DIR);
+    let lost_files = recovery_templates::settle(
+        salvaged.data_mut(),
+        backup.as_mut().map(Backup::data_mut),
+        &plan.stray_template_files,
+        &plan.incomplete,
+        &directory,
+    );
+    let mut fetched = files_on_disk(&mut salvaged, messages, &directory)?;
+    fetched.extend(fetch_files(&mut salvaged, messages, &places.backups)?);
     let salvaged_report = store.restore_backup(&salvaged, Origin::Own, now)?;
     let mut from_backup = None;
     if let Some(mut backup) = backup {
         keep_incomplete(backup.data_mut(), &salvaged.data, &plan.incomplete);
+        fetched.extend(files_on_disk(&mut backup, messages, &directory)?);
         fetched.extend(fetch_files(&mut backup, messages, &places.backups)?);
         let report = store.complete_from_backup(&backup, &plan.incomplete, now)?;
         from_backup = Some((report, backup.header.created_at));
     }
     let mut lost = salvaged_report.lost.clone();
+    lost.join(&lost_files);
     if let Some((report, _)) = &from_backup {
         lost.join(&report.lost);
         lost = store.still_lost(lost)?;
@@ -340,6 +356,37 @@ fn rebuild(
         damaged_files: places.damaged.join(&plan.folder),
         kept_files,
     })
+}
+
+/// Take the files of templates that a backup names and does not have from the
+/// directory of template files, where they are under their keys.
+///
+/// Inputs: the backup, the message files, where they go, and that directory.
+/// Returns what [`fetch_files`] does.
+fn files_on_disk(
+    backup: &mut Backup,
+    messages: &BlobStore,
+    directory: &Path,
+) -> Result<Vec<ContentHash>, BackupError> {
+    let mut fetched = Vec::new();
+    for file in backup.data.templates.iter_mut().flat_map(|template| &mut template.files) {
+        if backup.files.contains_key(&file.file) {
+            continue;
+        }
+        let Some(name) = recovery_templates::hash_on_disk(directory, file) else { continue };
+        let Some(hash) = message_file(&name).filter(|hash| !messages.holds(hash)) else {
+            file.file = name;
+            continue;
+        };
+        let bytes = crate::templates::file_path(directory, &file.key).and_then(|path| std::fs::read(path).ok());
+        if let Some(bytes) = bytes.filter(|bytes| ContentHash::of(bytes) == hash) {
+            if messages.replace(&hash, &bytes)? {
+                fetched.push(hash);
+            }
+            file.file = name;
+        }
+    }
+    Ok(fetched)
 }
 
 /// Bring back the files a backup names and that neither it nor this Mac has

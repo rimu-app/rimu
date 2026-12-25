@@ -170,11 +170,20 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   action, which the server may carry out (`undo_action`). A claim blocks
   nothing: an action whose answer was lost, or that was under way when the
   app quit, is due as before and sent again, then its opposite. The opposite
-  of a move or an added label acts on a copy whose UID is not known yet: it
-  is queued with UID 0, is not due, and gets the UID from `COPYUID` or from
-  the next sync that finds the copy (`settle_undone_actions`). Only a sync
-  that read the mailbox to the end (`Visit::Searched`; for a move, both
-  mailboxes) can say that there is none: one that finds none gives it up a day after
+  of a move or an added label acts on the copy that action made and on no
+  other (`made_copies.rs`), whose UID is not known yet: it
+  is queued with UID 0, is not due, and gets the UID and UIDVALIDITY from
+  `COPYUID` (of `MOVE`, or of an earlier attempt's COPY) or from
+  the next sync that finds the copy (`settle_undone_actions`). Without
+  `COPYUID` that is the only copy of the message with a higher UID than any
+  known in the destination when the action was first sent
+  (`action.known_uid`, migration 0070). With several of them nothing is
+  moved: the move stands and counts among `actions_rejected`. The undo of an
+  action that is done (`reverse_action`) goes by the same rules, and is too
+  late where they name no copy. Only a sync
+  that opened the mailbox after the server's last word on the action and read
+  it to the end (for a move, both
+  mailboxes; see "Order" under "Sync") can say that there is none: one that finds none gives it up a day after
   the undo, or at once when the server refused the action, since an attempt
   without an answer may have made the copy all the same. A refusal that may pass (`refusals.rs`: a
   response code such as `UNAVAILABLE` or `INUSE`, or words like "try again")
@@ -187,8 +196,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   server refuses the other half for good, the half it may have taken is
   changed back there in the same flush (`reject_sent_action`). After an
   attempt without an answer it may have taken both: the message's flags are
-  read first then, and both are changed back as far as they show that
-  (`Action::takes_back`, migration 0068). A moved
+  read first, and both are changed back as far as they show that
+  (`Action::takes_back`, migration 0068). That change takes the id of the
+  refused one, so it is sent before a move queued since, and the copy that
+  move makes gets the right flags; flags changed later stay. A moved
   message shows in its destination at once
   through a placeholder copy with a negative UID, replaced by the real UID
   from `COPYUID` when the UIDVALIDITY `COPYUID` names is the one stored for
@@ -458,7 +469,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   account's sync pass (`purge_orphans(account)`, which looks at that
   account's messages only, since other accounts sync at the same time), so
   a move seen as "expunge here, appear there" never re-downloads or
-  re-indexes. A message with a queued action stays until that is settled,
+  re-indexes. A message with a queued action stays until that is settled, one
+  the server moved until the mailbox it went to was read since,
   and after a pass that could not read every mailbox to the end so does one
   that waits for the rules or a mark (`purge_orphans_so_far`). A message row
   and its first copy are written in one transaction, so the purge never
@@ -675,7 +687,7 @@ name is taken becomes "Name (2)", a rule whose name is taken by a different one
 is added switched off. Importing a file twice adds nothing; files of templates
 that neither the store nor the file has are reported each time. Templates are
 equal only when their files are, by name and by hash; a backup may know the hash
-of bytes it lacks.
+of bytes it lacks, and a file that is gone on either side still has its name.
 
 An imported file is untrusted. Besides the limits: addresses, host names,
 message ids, file names and MIME types are checked or cleaned, and rules are
@@ -723,14 +735,25 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    ends, and write it as a backup file. Tables with missing rows are noted.
 3. Build a new database beside it: first the salvaged data, then, for the noted
    tables only, the newest automatic backup that is whole. What the user
-   deleted since that backup stays deleted wherever the table could be read.
+   deleted since that backup stays deleted wherever the table could be read;
+   from a table that could not be read whole, deleted entries may come back.
+   Templates are two tables, and when only one is damaged the other decides
+   (`recovery_templates.rs`). The list of templates: none is added, and each
+   gets back the files the backup has for it, if the two have a file in
+   common, or the same name with the same text or with a file that is still
+   on this Mac, or the same text as no other. The list of files: a template
+   comes back when its files are listed, with the files listed now, and so
+   does one that never had any. A file that fits no template for certain is
+   told as lost.
    A file that a draft, an unsent message or a template of either still names
    and that is gone or damaged on this Mac is taken from the newest automatic
    backup that has it (`fetch_files`): by its hash, or for a template's file by
    its random key, which backups note since the hash went with the file. The
    file keeps that key when it is put back, and templates that shared one go
    on sharing it, so that the same backup can give it back again; an import always gives new keys. Only
-   bytes are taken this way, no rows.
+   bytes are taken this way, no rows. The exception is a template's file that
+   can be read but has wrong bytes: nothing on this Mac knows its right hash,
+   so it stays as it is, without a word.
 4. Move the damaged files to `<data>/damaged/<time>/`, delete the search index
    and the vectors (they name messages by row id), put the new database in
    place.
@@ -1133,12 +1156,23 @@ books and hands out work; the app moves messages into the system's index.
   with the original's place, then with the UID the server names in the
   answer to it (`COPYUID`); the note goes when the move is done
   (`copied_moves.rs` in rimu-sync). Sent again, a move whose copy has a name
-  goes on after the COPY. When it was refused for good, the next sync removes
+  goes on after the COPY, also when the server has MOVE by then. When it was refused for good, the next sync removes
   that copy, but only while the server still shows the original, not marked
   deleted: without it the move was done, and the copy is the message. A copy
   the server did not name is never removed, since nothing tells it from
   another client's: a duplicate is better than lost mail. The sync reports
   its mailbox once (`SyncReport::copies_left`).
+- Order: a flush and a sync of one account overlap, so what a sync did not
+  find in a mailbox may have been put there since it opened it. Both take
+  numbers from one counter in the store, not from the clock
+  (`reading_order.rs` in rimu-store, `reading_clock`, migration 0069): a
+  mailbox keeps the number its last whole reading (`Visit::Searched`) began
+  with (`mailbox.read_at`), an action the number of the server's last word on
+  it (`action.answered_at`). Whatever is concluded from a copy that is not
+  there compares the two: an undo that waits, a copy left by a move, the
+  purge, and mail that waits for the rules. For the same reason a sync drops
+  only copies that were stored before it opened the mailbox. Drafts need no
+  number, as the server is asked again before one is dropped.
 - A mailbox's UIDVALIDITY is stored before the first copy of a download
   (`Store::begin_mailbox_generation`, with `uidnext` 0 marking the download
   unfinished, `Mailbox::download_finished`); the whole cursor is written

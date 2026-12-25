@@ -71,32 +71,51 @@ impl TemplateContent {
     /// Compare a template of a backup with one of the store.
     ///
     /// Input: the store's. The same are two with the same subject, text and
-    /// files ([`KnownFile::may_be`]). Returns the positions of the files that
-    /// the backup lacks and the store does not have for certain, or `None`
-    /// when the templates are different.
+    /// files, in order ([`KnownFile::may_be`]), except that the store may have
+    /// nothing of a file whose bytes the backup lacks: one put back from
+    /// such a backup has only the files that were in it. A file of the store
+    /// counts by its name also when its bytes are gone. Returns the positions
+    /// of the files that the backup lacks and the store does not have for
+    /// certain, as few as possible, or `None` when the templates are
+    /// different.
     fn same_as(&self, there: &Self) -> Option<Vec<usize>> {
         if (&self.subject, &self.markdown) != (&there.subject, &there.markdown) {
             return None;
         }
-        let lacking = self.lacking();
-        let in_place = self.files.len() == there.files.len()
-            && self.files.iter().zip(&there.files).all(|(file, file_there)| file.may_be(file_there));
-        if in_place {
-            return Some(lacking.into_iter().filter(|at| !self.files[*at].is_held_by(&there.files[*at])).collect());
+        let (files, stored) = (&self.files, &there.files);
+        if stored.len() > files.len() {
+            return None;
         }
-        // One put back from such a backup has only the files that were in it.
-        (self.present() == there.present()).then_some(lacking)
+        // For the files from each position on, against the store's from each
+        // position on: how many are lost, if they can be the same.
+        let mut losses = vec![vec![None; stored.len() + 1]; files.len() + 1];
+        losses[files.len()][stored.len()] = Some(0_usize);
+        let held = |at: usize, to: usize| files[at].present || files[at].is_held_by(&stored[to]);
+        let paired = |losses: &[Vec<Option<usize>>], at: usize, to: usize| {
+            let rest = if files[at].may_be(stored.get(to)?) { losses[at + 1][to + 1]? } else { return None };
+            Some(rest + usize::from(!held(at, to)))
+        };
+        for at in (0..files.len()).rev() {
+            for to in 0..=stored.len() {
+                let skipped = if files[at].present { None } else { losses[at + 1][to].map(|rest| rest + 1) };
+                losses[at][to] = [paired(&losses, at, to), skipped].into_iter().flatten().min();
+            }
+        }
+        losses[0][0]?;
+        let (mut lost, mut to) = (Vec::new(), 0);
+        for at in 0..files.len() {
+            let is_paired = paired(&losses, at, to).is_some_and(|count| Some(count) == losses[at][to]);
+            if !is_paired || !held(at, to) {
+                lost.push(at);
+            }
+            to += usize::from(is_paired);
+        }
+        Some(lost)
     }
 
     /// The positions of the files whose bytes are not there.
     fn lacking(&self) -> Vec<usize> {
         (0..self.files.len()).filter(|at| !self.files[*at].present).collect()
-    }
-
-    /// The names and hashes of the files whose bytes are there, in order.
-    fn present(&self) -> Vec<(&str, Option<&str>)> {
-        let present = self.files.iter().filter(|file| file.present);
-        present.map(|file| (file.name.as_str(), file.hash.as_deref())).collect()
     }
 }
 

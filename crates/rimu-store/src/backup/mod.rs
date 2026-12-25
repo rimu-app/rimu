@@ -16,6 +16,7 @@ mod hex;
 mod omissions;
 mod raw_table;
 mod recovery;
+mod recovery_templates;
 mod restore;
 mod snapshot;
 mod summary;

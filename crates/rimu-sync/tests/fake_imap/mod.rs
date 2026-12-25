@@ -66,6 +66,9 @@ pub struct FakeMailbox {
     pub body_fetch_pause: Option<Arc<tokio::sync::Barrier>>,
     /// When set, `UID SEARCH` in this mailbox is answered NO.
     pub refuse_search: bool,
+    /// When set, the next `UID SEARCH` in this mailbox leaves this UID out, as
+    /// on a connection that has not been told of the message yet.
+    pub not_yet_found: Option<u32>,
     /// When set, a body download (`UID FETCH` of `BODY.PEEK[]`) in this
     /// mailbox is answered NO without any message; the connection stays.
     pub refuse_body_fetch: bool,
@@ -610,11 +613,13 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
         {
             "NO [UNAVAILABLE] search failed".to_string()
         } else if upper.starts_with("UID SEARCH ") {
-            let state = mailboxes.lock().unwrap();
-            let uids: Vec<String> = state[selected.as_ref().unwrap()]
+            let mut state = mailboxes.lock().unwrap();
+            let mailbox = state.get_mut(selected.as_ref().unwrap()).unwrap();
+            let left_out = mailbox.not_yet_found.take();
+            let uids: Vec<String> = mailbox
                 .messages
                 .iter()
-                .filter(|(uid, message)| matches_search(&rest[11..], **uid, message))
+                .filter(|(uid, message)| Some(**uid) != left_out && matches_search(&rest[11..], **uid, message))
                 .map(|(uid, _)| uid.to_string())
                 .collect();
             out.extend(format!("* SEARCH {}\r\n", uids.join(" ")).trim_end().as_bytes());
