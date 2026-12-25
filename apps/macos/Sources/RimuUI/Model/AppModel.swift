@@ -1301,9 +1301,7 @@ public final class AppModel {
             }
             list.update(id) { $0.isRead = read }
             list.setChildrenRead(wholeThread ? list.children(of: id).map(\.id) : [id], read: read)
-            if reader.state.row?.id == id {
-                reader.setRead(wholeThread ? reader.state.messages.map(\.id) : [id], read: read)
-            }
+            showRead([row], read: read, scope: target.place.scope)
             if let actions {
                 offerUndo(UndoOffer(kind: .flag(actions, messageID: id), label: label, accountID: accountID))
             }

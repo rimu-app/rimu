@@ -284,6 +284,14 @@ extension AppModel {
                     }
                 }
             }
+            switch action {
+            case .markRead:
+                showRead(done, read: true, scope: scope)
+            case .markUnread:
+                showRead(done, read: false, scope: scope)
+            case .star, .unstar, .archive, .trash, .spam, .notSpam, .move, .addLabel, .removeLabel:
+                break
+            }
             labelRevision += 1
             if let updated = list.selectedRow {
                 reader.refresh(updated)
@@ -299,6 +307,28 @@ extension AppModel {
             delivery.schedule(.actions(accountID: accountID), after: DeliveryCoordinator.actionDelay)
         }
         await sidebar.load()
+    }
+
+    /// Show in the open conversations (the reading pane, the mail tabs and
+    /// the message windows) that rows were marked read or unread.
+    ///
+    /// - Parameters:
+    ///   - rows: The rows.
+    ///   - read: The new state.
+    ///   - scope: What each stood for: only that message changes, wherever
+    ///     its conversation is open, or every message of its conversation.
+    func showRead(_ rows: [MessageRow], read: Bool, scope: RowScope) {
+        let threads: Set<Int64> = Set(rows.map(\.threadId))
+        for shown in [reader] + conversationTabs.map(\.reader) {
+            switch scope {
+            case .message:
+                shown.setRead(rows.map(\.id), read: read)
+            case .conversation:
+                if let row = shown.state.row, threads.contains(row.threadId) {
+                    shown.setRead(shown.state.messages.map(\.id), read: read)
+                }
+            }
+        }
     }
 
     /// One Activity row for a bulk action ("Archived 12 conversations"), with

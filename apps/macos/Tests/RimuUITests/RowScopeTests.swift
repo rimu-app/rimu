@@ -145,6 +145,61 @@ final class RowScopeTests: XCTestCase {
         XCTAssertEqual(model.reader.state.messages.filter { $0.message.isRead }.map(\.id), [12], "the reader agrees")
     }
 
+    /// The messages of the shown conversation that read as read.
+    ///
+    /// - Parameter reader: The reader.
+    /// - Returns: Their ids.
+    private func readMessages(in reader: ReaderModel) -> [UInt64] {
+        reader.state.messages.filter(\.message.isRead).map(\.id).sorted()
+    }
+
+    /// The read marks on a hit that is not the open one but in its
+    /// conversation: the open conversation, here and in a tab, shows that
+    /// message as marked and the others as they were, also after Undo.
+    func testReadMarksOfAHitInTheOpenConversation() async throws {
+        let (service, model) = await makeApp()
+        service.setSearchHits("both", [11, 12, 14])
+        await model.applySearch("both")
+        await model.openInNewTab(12)
+        model.tabs.selectMailbox()
+        await model.open(12)
+        let tab: ReaderModel = try XCTUnwrap(model.tabs.tabs.first).reader
+        XCTAssertEqual(tab.state.messages.count, 3)
+        let before: [UInt64] = readMessages(in: model.reader)
+        XCTAssertEqual(before, [12])
+        await choose(.markRead, on: 11, in: model)
+        XCTAssertEqual([11, 12, 13].map { service.message($0)?.isRead }, [true, true, false])
+        XCTAssertEqual(readMessages(in: model.reader), [11, 12])
+        XCTAssertEqual(readMessages(in: tab), [11, 12])
+        XCTAssertEqual(model.reader.state.row?.id, 12, "the open message stays")
+        await choose(.markUnread, on: 11, in: model)
+        XCTAssertEqual(readMessages(in: model.reader), [12])
+        await model.perform(.undo)
+        XCTAssertEqual(readMessages(in: model.reader), [11, 12])
+        await model.perform(.undo)
+        XCTAssertEqual(readMessages(in: model.reader), [12])
+        XCTAssertEqual([11, 12, 13].map { service.message($0)?.isRead }, [false, true, false])
+    }
+
+    /// The same for a selection of hits, by the key.
+    func testReadMarksOfSelectedHitsInTheOpenConversation() async {
+        let (service, model) = await makeApp()
+        service.setSearchHits("both", [11, 12, 14])
+        await model.applySearch("both")
+        await model.open(12)
+        await model.toggleSelection(11)
+        await model.toggleSelection(14)
+        await model.perform(.markRead)
+        XCTAssertEqual([11, 12, 13, 14].map { service.message($0)?.isRead }, [true, true, false, true])
+        XCTAssertEqual(readMessages(in: model.reader), [11, 12])
+        await model.perform(.undo)
+        XCTAssertEqual(readMessages(in: model.reader), [12])
+        await model.perform(.markRead)
+        await model.perform(.markUnread)
+        XCTAssertEqual([11, 12, 13, 14].map { service.message($0)?.isRead }, [false, false, false, false])
+        XCTAssertEqual(readMessages(in: model.reader), [])
+    }
+
     /// In a mailbox the same commands take the whole conversation, opened or not, one or several.
     func testConversationsInAMailbox() async throws {
         let (service, model) = await makeApp()

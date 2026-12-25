@@ -2328,8 +2328,8 @@ account. In search results each selected row is its one message: Archive,
 Delete, Spam and the read marks leave the rest of its conversation alone, and
 the wording counts messages ("Archived 3 messages"). What a row stands for is
 settled where the command is given (`CommandPlace.scope`, `RowScope`). Only
-Move and Label, whose picker says "conversation", take the whole conversation
-there too: the bridge has no call for one message. A partial failure keeps what succeeded (undoable) and shows the
+Move and Label, whose picker says "conversation", and Snooze take the whole
+conversation there too: the bridge has no call for one message. A partial failure keeps what succeeded (undoable) and shows the
 "<Command> failed: …" notice. After archive, delete or move the selection
 clears and the cursor goes to the row above the removed ones while unread
 mail remains above them, else to the row after the last removed one.
