@@ -34,6 +34,7 @@ use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 use crate::accounts::begin_generation;
 use crate::batches::{BatchId, RENUMBERED};
+use crate::copied_moves;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::query::copy_elsewhere_in;
@@ -98,6 +99,22 @@ pub struct Action {
     /// are sent and undone together (see `batches.rs`); `None` for an action
     /// on one message.
     pub batch: Option<BatchId>,
+    /// Whether it is a flag change that takes back one the server may have
+    /// carried out or not (migration 0068). Its flags are compared with the
+    /// server's before anything is sent.
+    pub takes_back: bool,
+}
+
+/// What of an action the server refused, which tells what it did of the rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    /// The first of the action's own commands: this attempt changed nothing.
+    First,
+    /// A later one, after it carried out those before.
+    Later,
+    /// Something that comes before them, like opening the mailbox: this
+    /// attempt says nothing about the ones before it.
+    Before,
 }
 
 /// How long a completed action stays reversible, in seconds.
@@ -122,7 +139,7 @@ pub(crate) const UNCLAIM: &str = "CASE WHEN ?5 AND claimed <= 1 THEN 0 ELSE clai
 /// Columns selected for an [`Action`], in the order [`action_from_row`] reads them.
 const ACTION_COLUMNS: &str =
     "id, account_id, mailbox_id, uid, message_id, kind, add_flags, remove_flags, dest_mailbox_id, \
-     attempts, uidvalidity, batch_id";
+     attempts, uidvalidity, batch_id, takes_back";
 
 /// Where a queued action is sent, as [`Store::action_to_send`] read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -300,11 +317,16 @@ impl Store {
     /// Give the opposites of undone moves and added labels the copy they act
     /// on, where it is known by now.
     ///
-    /// Inputs: the account, the current time in Unix seconds, and whether
-    /// every mailbox was just synced. Called before the due actions are read
-    /// and at the end of a sync; see `settle`. Returns how many can be sent
-    /// now that could not before.
-    pub fn settle_undone_actions(&self, account: AccountId, now: i64, synced: bool) -> Result<usize> {
+    /// Inputs: the account, the current time in Unix seconds, and the
+    /// mailboxes the server just listed whole, none when nothing was synced.
+    /// Called before the due actions are read and at the end of a sync; see
+    /// `settle`. Returns how many can be sent now that could not before.
+    pub fn settle_undone_actions(
+        &self,
+        account: AccountId,
+        now: i64,
+        searched: &HashSet<MailboxId>,
+    ) -> Result<usize> {
         const WAITING: &str = "SELECT id FROM action WHERE account_id = ?1 AND state = 'pending' AND uid = 0 ORDER BY id";
         if !self.read(|conn| Ok(conn.prepare_cached(WAITING)?.exists([account.0])?))? {
             return Ok(0);
@@ -314,7 +336,7 @@ impl Store {
                 tx.prepare_cached(WAITING)?.query_map([account.0], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
             let mut ready = 0;
             for id in waiting {
-                ready += usize::from(settle(tx, ActionId(id), now, synced)?);
+                ready += usize::from(settle(tx, ActionId(id), now, searched)?);
             }
             Ok(ready)
         })
@@ -479,28 +501,35 @@ impl Store {
     /// leaves the queue. Returns
     /// [`StoreError::NotFound`] for an unknown action.
     pub fn reject_action(&self, id: ActionId) -> Result<()> {
-        self.reject_sent_action(id, true).map(drop)
+        self.reject_sent_action(id, Refused::First).map(drop)
     }
 
     /// Record that the server refused an action for good, when it may have
     /// carried out a part of it.
     ///
-    /// Inputs: the action id, and whether this attempt changed nothing,
-    /// because the first of the action's own commands was the one refused.
-    /// As [`Store::reject_action`]. Flags to add and flags to remove go in
-    /// two commands: when the first may have been carried out, now or in an
-    /// earlier attempt, the flags it added are taken off again on the server
-    /// too. Returns the change queued for that, to be sent next, if any.
-    pub fn reject_sent_action(&self, id: ActionId, tried: bool) -> Result<Option<Action>> {
+    /// Inputs: the action id, and what was refused. As
+    /// [`Store::reject_action`]. Flags to add and flags to remove go in two
+    /// commands: when only the second was refused, the flags the first added
+    /// are taken off again on the server too. When an earlier attempt had no
+    /// answer, it may have done both, and both are taken back as far as the
+    /// server's flags show them ([`Action::takes_back`]). Returns the change
+    /// queued for that, to be sent next, if any.
+    pub fn reject_sent_action(&self, id: ActionId, refused: Refused) -> Result<Option<Action>> {
         self.write(|tx| {
             let queued = load_action(tx, id)?.ok_or(StoreError::NotFound("action"))?;
             let claims: i64 = tx.query_row("SELECT claimed FROM action WHERE id = ?1", [id.0], |row| row.get(0))?;
             revert(tx, &queued.action, queued.prev_flags)?;
-            // This attempt's own claim says nothing when its first command was refused.
-            if claims > i64::from(tried) {
-                change_back_half(tx, &queued.action, queued.prev_flags)
-            } else {
-                Ok(None)
+            // The claims whose outcome this refusal does not tell.
+            let unknown = match refused {
+                Refused::First | Refused::Later => claims > 1,
+                Refused::Before => claims > 0,
+            };
+            match (unknown, refused) {
+                (true, Refused::First | Refused::Later | Refused::Before) => {
+                    change_back(tx, &queued.action, queued.prev_flags, true)
+                }
+                (false, Refused::Later) => change_back(tx, &queued.action, queued.prev_flags, false),
+                (false, Refused::First | Refused::Before) => Ok(None),
             }
         })
     }
@@ -575,6 +604,8 @@ fn complete(tx: &Transaction<'_>, action: &Action, prev_flags: u32, new_uid: Opt
             if let Some(uid) = new_uid {
                 insert_copy(tx, dest, i64::from(uid), action.doc_id, prev_flags)?;
             }
+            // The copy it made is where it belongs.
+            copied_moves::forget_named(tx, action.id)?;
         }
     }
     let undone = waiting_opposite(tx, action)?;
@@ -585,7 +616,7 @@ fn complete(tx: &Transaction<'_>, action: &Action, prev_flags: u32, new_uid: Opt
         params![action.id.0, new_uid],
     )?;
     if let (Some(opposite), Some(_)) = (undone, new_uid) {
-        settle(tx, opposite, 0, false)?;
+        settle(tx, opposite, 0, &HashSet::new())?;
     }
     forget_old_done(tx)
 }
@@ -752,17 +783,24 @@ fn undo_queued(tx: &Transaction<'_>, id: ActionId) -> Result<bool> {
     Ok(true)
 }
 
-/// Queue taking the flags off again that the first half of a refused flag
-/// change may have added on the server.
+/// Queue changing back on the server what a refused flag change did there.
 ///
 /// Inputs: the transaction, the action, whose change is undone here
-/// already, and its copy's flags before it. A change with one half was
-/// refused whole; every other kind of action has its own way back. Flags
-/// that a later queued change sets anyhow are left to that one. Returns the
-/// new action, or `None` when there is nothing to take off.
-fn change_back_half(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<Option<Action>> {
-    let added = match action.kind {
-        ActionKind::SetFlags { add, remove } if remove != Flags::default() => add.without(Flags(prev_flags)),
+/// already, its copy's flags before it, and whether its second half may have
+/// been carried out as well as its first. If not, the flags it added are
+/// taken off. If so, those it removed are also put back, and the new action
+/// compares first ([`Action::takes_back`]). A change with one half was
+/// refused whole, and one that takes back another is not taken back itself;
+/// every other kind of action has its own way back. Flags that a later queued
+/// change sets anyhow are left to that one. Returns the new action, or `None`
+/// when there is nothing to change.
+fn change_back(tx: &Transaction<'_>, action: &Action, prev_flags: u32, both: bool) -> Result<Option<Action>> {
+    let (added, removed) = match action.kind {
+        ActionKind::SetFlags { .. } if action.takes_back => return Ok(None),
+        ActionKind::SetFlags { add, remove } if add != Flags::default() && remove != Flags::default() => {
+            let removed = if both { Flags(remove.0 & prev_flags) } else { Flags::default() };
+            (add.without(Flags(prev_flags)), removed)
+        }
         ActionKind::SetFlags { .. }
         | ActionKind::Move { .. }
         | ActionKind::AddLabel { .. }
@@ -776,22 +814,26 @@ fn change_back_half(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> R
         )?
         .query_map(params![action.mailbox.0, action.uid, action.id.0], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let added = later.into_iter().fold(added, |added, set_later| added.without(Flags(set_later)));
-    if added == Flags::default() || copy_at(tx, action.mailbox, action.uid)?.is_none() {
+    let set_later = Flags(later.into_iter().fold(0, |all, flags| all | flags));
+    let (added, removed) = (added.without(set_later), removed.without(set_later));
+    if (added == Flags::default() && removed == Flags::default()) || copy_at(tx, action.mailbox, action.uid)?.is_none() {
         return Ok(None);
     }
     tx.execute(
-        "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, remove_flags, not_before, uidvalidity)
-         VALUES (?1, 'set_flags', ?2, ?3, ?4, ?5, ?6, 0, ?7)",
+        "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, add_flags, remove_flags,
+                             not_before, uidvalidity, takes_back)
+         VALUES (?1, 'set_flags', ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9)",
         params![
             action.account.0,
             action.mailbox.0,
             action.uid,
             action.doc_id as i64,
             // What the copy goes back to if this is refused as well.
-            Flags(prev_flags).with(added).0,
+            Flags(prev_flags).with(added).without(removed).0,
+            removed.0,
             added.0,
-            action.uidvalidity
+            action.uidvalidity,
+            both
         ],
     )?;
     Ok(load_action(tx, ActionId(tx.last_insert_rowid()))?.map(|queued| queued.action))
@@ -932,16 +974,17 @@ fn waiting_opposite(tx: &Transaction<'_>, action: &Action) -> Result<Option<Acti
 /// Give an opposite that waits for its copy the copy's UID, or give it up.
 ///
 /// Inputs: the transaction, the opposite (UID 0, see [`queue_opposite`]),
-/// the current time in Unix seconds and whether every mailbox was just
-/// synced. It waits as long as the action it reverses is queued. Then, with
+/// the current time in Unix seconds and the mailboxes the server just listed
+/// whole. It waits as long as the action it reverses is queued. Then, with
 /// a server copy where that action put one, it becomes an ordinary action on
 /// that copy, which leaves the list there. It is given up when the user did
-/// the same again since, and when a complete sync found no copy, a day after
+/// the same again since, and when a sync found no copy in a mailbox it could
+/// read to the end (for a move, in either of the two), a day after
 /// the undo or as soon as the server refused the action: that one may still
 /// have been carried out by an attempt without an answer. Until such a sync
 /// it waits, however long the device is offline. Returns whether the
 /// opposite can be sent now.
-fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<bool> {
+fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, searched: &HashSet<MailboxId>) -> Result<bool> {
     let Some(Queued { action, prev_flags, not_before, .. }) = load_action(tx, id)? else { return Ok(false) };
     let back_to = match action.kind {
         ActionKind::Move { dest } => Some(dest),
@@ -957,6 +1000,7 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<
     {
         return Ok(false);
     }
+    let synced = searched.contains(&action.mailbox) && back_to.is_none_or(|home| searched.contains(&home));
     // How `revert` leaves the opposite of an action the server refused.
     let refused = match back_to {
         Some(home) => copy_at(tx, home, -id.0)?.is_none(),
@@ -967,7 +1011,7 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<
     if refused && !synced {
         return Ok(false);
     }
-    // Without a sync of every mailbox, no copy only means that nobody looked.
+    // Without a look at the mailbox, no copy only means that nobody looked.
     let expired = synced && not_before < now - DONE_RETENTION_SECS;
     let done_again = tx.prepare_cached(&format!("{made_by} AND id > ?3"))?.exists(params![doc, mailbox, id.0])?;
     let back_already = match back_to {
@@ -1109,7 +1153,7 @@ fn load_action(tx: &Transaction<'_>, id: ActionId) -> Result<Option<Queued>> {
         "SELECT {ACTION_COLUMNS}, prev_flags, claimed > 0, not_before FROM action WHERE id = ?1 AND state = 'pending'"
     );
     let row = tx
-        .query_row(&sql, [id.0], |row| Ok((action_from_row(row)?, row.get(12)?, row.get(13)?, row.get(14)?)))
+        .query_row(&sql, [id.0], |row| Ok((action_from_row(row)?, row.get(13)?, row.get(14)?, row.get(15)?)))
         .optional()?;
     match row {
         Some((action, prev_flags, claimed, not_before)) => {
@@ -1240,5 +1284,6 @@ fn action_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Action>> {
         attempts: row.get(9)?,
         uidvalidity: row.get(10)?,
         batch: row.get::<_, Option<i64>>(11)?.map(BatchId),
+        takes_back: row.get(12)?,
     }))
 }

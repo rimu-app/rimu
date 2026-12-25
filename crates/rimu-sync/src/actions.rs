@@ -1,10 +1,12 @@
 //! Replaying the offline action queue to the server.
 
+use std::collections::HashSet;
+
 use async_imap::imap_proto::rfc4315::UidSetMember;
 use async_imap::imap_proto::{Response, ResponseCode, Status};
 use async_imap::Session;
 use rimu_core::Core;
-use rimu_store::{AccountId, Action, ActionKind, Fenced, Flags, MailboxId, PassFence, StoreError, Superseded, ToSend};
+use rimu_store::{AccountId, Action, ActionKind, Fenced, Flags, MailboxId, PassFence, Refused, StoreError, Superseded, ToSend};
 
 use crate::batches::{works, Flush, Work};
 use crate::commands;
@@ -13,7 +15,7 @@ use crate::copied_moves::{self, CopyMove};
 use crate::error::{Result, SyncError};
 use crate::forwarded::{keeps_forwarded, FORWARDED_KEYWORD};
 use crate::refusals::is_temporary;
-use crate::sync::account_removed;
+use crate::sync::{account_removed, flags_of};
 use crate::timeout::{self, within};
 
 /// What one replay of the queue did.
@@ -35,20 +37,16 @@ pub(crate) enum Sent {
     Rejected {
         /// The explanation.
         reason: String,
-        /// As in [`Sent::Postponed`].
-        tried: bool,
+        /// What was refused.
+        refused: Refused,
     },
     /// Refused by the server for a reason that may pass ([`is_temporary`]):
     /// it is sent again after a pause.
     Postponed {
         /// The server's explanation.
         reason: String,
-        /// Whether the first of the action's own commands was refused, so
-        /// that this attempt changed nothing. False when the refusal was of
-        /// something that comes before them, like opening the mailbox, which
-        /// says nothing of an earlier attempt, and when commands before the
-        /// refused one were carried out.
-        tried: bool,
+        /// What was refused.
+        refused: Refused,
     },
     /// Not sent, for this reason, and left queued for a later flush.
     Held(&'static str),
@@ -64,7 +62,7 @@ impl Sent {
     /// Input: the server's reason. Nothing may have been changed by the
     /// action's earlier commands ([`Sent::refused_after_change`]).
     pub(crate) fn refused(reason: String) -> Sent {
-        Sent::refused_when(reason, true)
+        Sent::refused_when(reason, Refused::First)
     }
 
     /// The outcome of a command the server refused after it carried out
@@ -73,7 +71,7 @@ impl Sent {
     /// Input: the server's reason. The action stays claimed, so that an undo
     /// sends the opposite.
     pub(crate) fn refused_after_change(reason: String) -> Sent {
-        Sent::refused_when(reason, false)
+        Sent::refused_when(reason, Refused::Later)
     }
 
     /// The outcome when the server refused what comes before an action's own
@@ -81,24 +79,24 @@ impl Sent {
     ///
     /// Input: the server's reason.
     pub(crate) fn refused_before(reason: String) -> Sent {
-        Sent::refused_when(reason, false)
+        Sent::refused_when(reason, Refused::Before)
     }
 
     /// The outcome of an action that is refused here, without a command.
     ///
     /// Input: the reason.
     pub(crate) fn refused_unsent(reason: impl Into<String>) -> Sent {
-        Sent::Rejected { reason: reason.into(), tried: false }
+        Sent::Rejected { reason: reason.into(), refused: Refused::Before }
     }
 
     /// A refusal, by whether its reason may pass.
     ///
-    /// Inputs: the server's reason, and `tried` as in [`Sent::Postponed`].
-    fn refused_when(reason: String, tried: bool) -> Sent {
+    /// Inputs: the server's reason and what it refused.
+    fn refused_when(reason: String, refused: Refused) -> Sent {
         if is_temporary(&reason) {
-            Sent::Postponed { reason, tried }
+            Sent::Postponed { reason, refused }
         } else {
-            Sent::Rejected { reason, tried }
+            Sent::Rejected { reason, refused }
         }
     }
 }
@@ -183,10 +181,9 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
     let lock = flush_lock(account);
     let _flushing = lock.lock().await;
     let mut report = FlushReport::default();
-    copied_moves::check_unanswered(core, fence, session).await?;
     let actions = blocking(|| {
         core.store().queue_waiting_marks(account, now)?;
-        core.store().settle_undone_actions(account, now, false)?;
+        core.store().settle_undone_actions(account, now, &HashSet::new())?;
         core.store().due_actions(account, now)
     })?;
     if actions.is_empty() {
@@ -196,7 +193,7 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
     let capabilities = commands::refusal(asking)?.unwrap_or_else(|reason| {
         // Without the list, nothing optional is used and labels are not removed.
         tracing::warn!(reason, "the server refused CAPABILITY; sending actions without extensions");
-        std::collections::HashSet::new()
+        HashSet::new()
     });
     let server = Server {
         can_move: capabilities.contains("MOVE"),
@@ -205,7 +202,7 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
     };
     let mut selected: Option<Opened> = None;
     // Messages with a change that waits: later changes to them wait too.
-    let mut waiting = std::collections::HashSet::new();
+    let mut waiting = HashSet::new();
 
     let mut works = std::collections::VecDeque::from(works(actions));
     while let Some(work) = works.pop_front() {
@@ -238,19 +235,19 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
                 tracing::debug!(action = action.id.0, ?copied, ?recorded, "action applied");
                 report.applied += 1;
             }
-            Ok(Sent::Rejected { reason, tried }) => {
+            Ok(Sent::Rejected { reason, refused }) => {
                 tracing::warn!(action = action.id.0, reason, "server refused an action; rolling it back");
-                let half = under_fence(core, fence, || core.store().reject_sent_action(action.id, tried))?;
+                let half = under_fence(core, fence, || core.store().reject_sent_action(action.id, refused))?;
                 works.extend(half.map(Work::One));
                 report.rejected += 1;
             }
-            Ok(Sent::Postponed { reason, tried }) => {
+            Ok(Sent::Postponed { reason, refused }) => {
                 let waits = under_fence(core, fence, || {
-                    core.store().postpone_action(action.id, &reason, tried, now).map(Some)
+                    core.store().postpone_action(action.id, &reason, refused == Refused::First, now).map(Some)
                 })?;
                 if waits == Some(false) {
                     tracing::warn!(action = action.id.0, reason, "server kept refusing an action; rolling it back");
-                    let half = under_fence(core, fence, || core.store().reject_sent_action(action.id, tried))?;
+                    let half = under_fence(core, fence, || core.store().reject_sent_action(action.id, refused))?;
                     works.extend(half.map(Work::One));
                     report.rejected += 1;
                 } else {
@@ -373,6 +370,19 @@ async fn send<S: ImapStream>(
         }
     };
     let (mailbox, uid) = (target.mailbox, target.uid);
+    let made = match action.kind {
+        ActionKind::Move { .. } if !server.can_move => {
+            match copied_moves::copy_still_there(core, fence, session, selected, action).await? {
+                Ok(made) => made,
+                Err(refused) => return Ok(refused),
+            }
+        }
+        ActionKind::Move { .. }
+        | ActionKind::SetFlags { .. }
+        | ActionKind::AddLabel { .. }
+        | ActionKind::RemoveLabel
+        | ActionKind::Delete => None,
+    };
     let opened = match open_to_change(session, selected, mailbox, &target.mailbox_name).await? {
         Ok(opened) => opened,
         Err(refused) => return Ok(refused),
@@ -388,19 +398,19 @@ async fn send<S: ImapStream>(
         Some(_) => {}
         None => return Ok(Sent::Held(NUMBERING_UNKNOWN)),
     }
-    let next = match action.kind {
-        ActionKind::Move { .. } if !server.can_move => copied_moves::next_place(session, &other_name(&target)?).await?,
-        ActionKind::Move { .. }
-        | ActionKind::SetFlags { .. }
-        | ActionKind::AddLabel { .. }
-        | ActionKind::RemoveLabel
-        | ActionKind::Delete => None,
-    };
     if under_fence(core, fence, || core.store().claim_action(action.id).map(Some))? != Some(true) {
         return Ok(Sent::Gone);
     }
     match action.kind {
         ActionKind::SetFlags { add, remove } => {
+            let (add, remove) = if action.takes_back {
+                match still_to_take_back(session, uid, add, remove).await? {
+                    Ok(left) => left,
+                    Err(reason) => return Ok(Sent::refused(reason)),
+                }
+            } else {
+                (add, remove)
+            };
             let mut changed = false;
             for (sign, flags) in [('+', add), ('-', remove)] {
                 // A server without the keyword is not asked for it: the mark
@@ -423,7 +433,8 @@ async fn send<S: ImapStream>(
             if server.can_move {
                 return copy_command(session, format!("UID MOVE {uid} {dest_name}")).await;
             }
-            let moved = CopyMove { action, uid, dest, dest_name: &dest_name, next, has_uidplus: server.has_uidplus };
+            let (made, has_uidplus) = (made.as_ref(), server.has_uidplus);
+            let moved = CopyMove { action, opened, uid, dest, dest_name: &dest_name, made, has_uidplus };
             copied_moves::copy_and_delete(core, fence, session, moved).await
         }
         ActionKind::AddLabel { .. } => {
@@ -445,6 +456,37 @@ async fn send<S: ImapStream>(
             }
         }
     }
+}
+
+/// What is left to do of a flag change that takes back another one.
+///
+/// That one added flags, then removed others, and nobody knows how far it
+/// came. Inputs: the session with the mailbox selected, the message's UID,
+/// the flags to put back and those to take off. The message's flags are read:
+/// without any of the flags to take off, the first command was not carried
+/// out (or this was done before), so the second was not either, and whatever
+/// is missing was taken off by someone else. Returns both sets without what
+/// is right already, empty ones for a message that is gone, or the reason
+/// when the server refused to say. Errors mean the connection is unusable.
+async fn still_to_take_back<S: ImapStream>(
+    session: &mut Session<S>,
+    uid: u32,
+    put_back: Flags,
+    take_off: Flags,
+) -> Result<std::result::Result<(Flags, Flags), String>> {
+    let nothing = (Flags::default(), Flags::default());
+    let answer = commands::uid_fetch(session, &uid.to_string(), "(UID FLAGS)").await?;
+    if let Some(reason) = answer.refused {
+        return Ok(Err(reason));
+    }
+    let Some(found) = answer.fetches.iter().find(|fetched| fetched.uid == Some(uid)).map(flags_of) else {
+        return Ok(Ok(nothing));
+    };
+    let there = Flags(take_off.0 & found.0);
+    if take_off != Flags::default() && there == Flags::default() {
+        return Ok(Ok(nothing));
+    }
+    Ok(Ok((put_back.without(found), there)))
 }
 
 /// The mailbox a flush has open read-write.

@@ -176,6 +176,26 @@ public enum ActivityEvents {
             detail: nil)
     }
 
+    /// The entry for a folder in which moves left second copies of messages,
+    /// because the connection broke before the server confirmed them.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - accountName: Its name.
+    ///   - folder: The folder's name.
+    ///   - count: How many copies, at least one.
+    ///   - now: The time to log.
+    ///   - locale: The locale for the count.
+    /// - Returns: The entry.
+    public static func copiesLeft(
+        accountID: Int64, accountName: String, folder: String, count: Int, now: Date, locale: Locale = .current
+    ) -> ActivityEntry {
+        let copies: String = count == 1 ? "a copy" : "\(ActivityFormat.count(UInt64(count), locale: locale)) copies"
+        return ActivityEntry(
+            time: now, accountID: accountID, accountName: accountName, status: .error, text: "Left \(copies) in \(folder)",
+            result: nil, detail: nil)
+    }
+
     /// Whether a successful round changed nothing: no mail in or out, no
     /// queued action replayed or refused, nothing indexed, and no failure
     /// to reach the outgoing server.

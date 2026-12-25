@@ -231,6 +231,40 @@ fn one_backup_gives_a_template_file_back_twice() {
     }
 }
 
+/// Two templates have one file. It goes missing time and again, and the same
+/// backup gives it back to both every time.
+#[test]
+fn one_backup_gives_a_shared_template_file_back_each_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let places = places(dir.path());
+    let store = full_store(&places.store);
+    let file = store.store_template_file("document.txt", "text/plain", b"shared").unwrap();
+    for name in ["Shared A", "Shared B"] {
+        store.save_template(None, name, "", name, std::slice::from_ref(&file)).unwrap();
+    }
+    store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+    store.close().unwrap();
+    for round in 1..=3 {
+        let store = Store::open(&places.store).unwrap();
+        if round > 1 {
+            let templates = store.templates().unwrap();
+            let last = templates.iter().find(|template| template.name == "Shared B").unwrap();
+            let path = crate::templates::file_path(&store.template_files, &last.files[0].key).unwrap();
+            std::fs::remove_file(path).unwrap();
+        }
+        spoil_table(store, &places.store, "mailbox_message");
+
+        let report = recover(&places, NOW + round).unwrap();
+        assert!(report.lost.is_empty(), "round {round}: {report:?}");
+        let store = Store::open(&places.store).unwrap();
+        for template in store.templates().unwrap().iter().filter(|template| template.name.starts_with("Shared")) {
+            let data = store.template_file_data(&template.files[0].key).unwrap();
+            assert_eq!(data.as_deref(), Some(&b"shared"[..]), "round {round}: {}", template.name);
+        }
+        store.close().unwrap();
+    }
+}
+
 /// A table that could not be read is filled from the newest good backup,
 /// and a file that one lacks comes from an older one.
 #[test]

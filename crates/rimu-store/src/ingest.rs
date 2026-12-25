@@ -353,8 +353,26 @@ impl Store {
     /// system's search index gets a removal note (see
     /// [`Store::system_search_removed`]). Returns the ids of the deleted
     /// messages, which the caller must also remove from the search indexes.
+    /// One with a queued action stays until that is settled.
     pub fn purge_orphans(&self, account: AccountId) -> Result<Vec<DocId>> {
-        let orphans = self.write(|tx| delete_orphans(tx, account))?;
+        self.purge_except(account, KEEP_QUEUED)
+    }
+
+    /// [`Store::purge_orphans`] after a sync that could not read every mailbox.
+    ///
+    /// Input: the account. A message may have a copy the sync did not see, so
+    /// one that waits for something (a forwarded or answered mark, the rules)
+    /// stays as well. Returns as [`Store::purge_orphans`].
+    pub fn purge_orphans_so_far(&self, account: AccountId) -> Result<Vec<DocId>> {
+        self.purge_except(account, KEEP_WAITING)
+    }
+
+    /// The body of [`Store::purge_orphans`].
+    ///
+    /// Inputs: the account and which messages stay, as for
+    /// [`delete_orphans_except`].
+    fn purge_except(&self, account: AccountId, keep: &str) -> Result<Vec<DocId>> {
+        let orphans = self.write(|tx| delete_orphans_except(tx, account, keep))?;
         let mut ids = Vec::with_capacity(orphans.len());
         for (id, hash) in &orphans {
             self.discard_stored_hash(hash);
@@ -363,6 +381,19 @@ impl Store {
         Ok(ids)
     }
 }
+
+/// SQL that holds for a message whose deletion for good is queued.
+const KEEP_DELETIONS: &str =
+    "EXISTS (SELECT 1 FROM action a WHERE a.message_id = message.id AND a.kind = 'delete' AND a.state = 'pending')";
+
+/// SQL that holds for a message with anything queued: deleting it would drop
+/// that too.
+const KEEP_QUEUED: &str = "EXISTS (SELECT 1 FROM action a WHERE a.message_id = message.id AND a.state = 'pending')";
+
+/// SQL that holds for a message with anything queued or waiting.
+const KEEP_WAITING: &str = "(message.marks_waiting != 0 OR message.rules_state != 0
+    OR EXISTS (SELECT 1 FROM copied_move c WHERE c.message_id = message.id)
+    OR EXISTS (SELECT 1 FROM action a WHERE a.message_id = message.id AND a.state = 'pending'))";
 
 /// Delete an account's messages that have no copy left, in a transaction.
 ///
@@ -375,14 +406,21 @@ impl Store {
 /// stored is never taken for an orphan. Returns the id and stored content
 /// hash of each deleted message; the caller deletes the files after the commit.
 pub(crate) fn delete_orphans(tx: &Transaction<'_>, account: AccountId) -> Result<Vec<(i64, Vec<u8>)>> {
-    let mut stmt = tx.prepare(
+    delete_orphans_except(tx, account, KEEP_DELETIONS)
+}
+
+/// [`delete_orphans`] with the choice which messages stay.
+///
+/// Inputs: the transaction, the account and an SQL condition on `message` that
+/// holds for those that stay without a copy. Returns as [`delete_orphans`].
+fn delete_orphans_except(tx: &Transaction<'_>, account: AccountId, keep: &str) -> Result<Vec<(i64, Vec<u8>)>> {
+    let mut stmt = tx.prepare(&format!(
         "DELETE FROM message
          WHERE account_id = ?1
            AND NOT EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = message.id)
-           AND NOT EXISTS (SELECT 1 FROM action a
-                           WHERE a.message_id = message.id AND a.kind = 'delete' AND a.state = 'pending')
-         RETURNING id, content_hash, system_search",
-    )?;
+           AND NOT {keep}
+         RETURNING id, content_hash, system_search"
+    ))?;
     let deleted: Vec<(i64, Vec<u8>, bool)> = stmt
         .query_map([account.0], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;

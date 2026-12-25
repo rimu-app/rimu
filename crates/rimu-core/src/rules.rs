@@ -205,8 +205,20 @@ impl Core {
     /// mailbox which is not there is skipped and reported. Returns what was
     /// done; the empty report when nothing was waiting, or only the count
     /// of blocked mail when the account has no enabled rule.
+    ///
+    /// Mail that is no longer in the Inbox stops waiting: call this after a
+    /// sync that read the Inbox to the end, and
+    /// [`Core::run_pending_rules_so_far`] after one that did not.
     pub fn run_pending_rules(&self, account: AccountId) -> Result<RulesReport> {
         self.store().drop_rules_pending_outside_inbox(account)?;
+        self.run_pending_rules_so_far(account)
+    }
+
+    /// [`Core::run_pending_rules`] when mail that is not in the Inbox here may
+    /// be there on the server: it goes on waiting.
+    ///
+    /// Input: the account. Returns as [`Core::run_pending_rules`].
+    pub fn run_pending_rules_so_far(&self, account: AccountId) -> Result<RulesReport> {
         let pending = self.store().rules_pending(account)?;
         if pending.is_empty() {
             return Ok(RulesReport::default());

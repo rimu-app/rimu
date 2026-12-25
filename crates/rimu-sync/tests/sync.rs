@@ -1538,6 +1538,33 @@ fn rule_on_subject(core: &Core, account: AccountId, name: &str, text: &str, acti
     core.create_rule(&draft).unwrap();
 }
 
+/// New mail seen first in another mailbox waits for the look at the Inbox.
+/// The rules run on it once the Inbox is listed, however often the server
+/// refused that before.
+#[tokio::test(flavor = "multi_thread")]
+async fn new_mail_waits_for_the_rules_until_the_inbox_is_listed() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    rule_on_subject(&core, account, "Star", "Dinner", vec![rimu_store::RuleAction::Star]);
+    sync(&core, account, addr).await;
+    {
+        let mut boxes = state.lock().unwrap();
+        let dinner = || message("", raw("6@x", "Dinner", "Pasta?"));
+        boxes.get_mut("Archive").unwrap().messages.insert(9, dinner());
+        let inbox = boxes.get_mut("INBOX").unwrap();
+        inbox.messages.insert(3, dinner());
+        inbox.refuse_search = true;
+    }
+    for _ in 0..2 {
+        assert!(sync(&core, account, addr).await.rules.rules.is_empty(), "not seen in the Inbox yet");
+    }
+    state.lock().unwrap().get_mut("INBOX").unwrap().refuse_search = false;
+    let report = sync(&core, account, addr).await;
+    assert_eq!(report.rules.rules.iter().map(|rule| rule.acted).collect::<Vec<_>>(), [1], "{report:?}");
+    assert_eq!(state.lock().unwrap()["INBOX"].messages[&3].flags, "\\Flagged");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn rules_run_on_new_inbox_mail_but_not_on_what_the_first_sync_finds() {
     use rimu_store::RuleAction;

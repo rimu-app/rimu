@@ -7,6 +7,7 @@ use rusqlite::params;
 use super::super::data::{TemplateData, TemplateFileData};
 use super::super::error::BackupError;
 use super::super::omissions::LostFile;
+use super::super::validate::clean_name;
 use super::{message_file, Origin, Restore};
 use crate::error::{Result, StoreError};
 use crate::templates::{TemplateFile, TEMPLATE_FILES_LIMIT};
@@ -20,37 +21,82 @@ struct TemplateContent {
     subject: String,
     /// The text.
     markdown: String,
-    /// The names of its files with their hashes, hex; `None` for a file that
-    /// is not there.
-    files: Vec<(String, Option<String>)>,
+    /// Its files, in order.
+    files: Vec<KnownFile>,
+}
+
+/// What is known about a file of a template.
+struct KnownFile {
+    /// Its name, as [`clean_name`] leaves it.
+    name: String,
+    /// The hash of its bytes, hex, if known: a backup may name it for bytes
+    /// it lacks.
+    hash: Option<String>,
+    /// Whether the bytes are there.
+    present: bool,
+    /// Its key; may be empty in a backup.
+    key: String,
+}
+
+impl KnownFile {
+    /// Whether this file of a backup can be the one at the same place in a
+    /// template of the store.
+    ///
+    /// Input: the store's. The names have to be the same, and the hashes
+    /// where both are known. One the store has no bytes for is the same only
+    /// if the backup has none either.
+    fn may_be(&self, there: &Self) -> bool {
+        self.name == there.name
+            && match (&self.hash, &there.hash) {
+                (Some(hash), Some(hash_there)) => hash == hash_there,
+                (Some(_), None) => !self.present,
+                (None, Some(_) | None) => true,
+            }
+    }
+
+    /// Whether the store has the bytes of this file of a backup for certain.
+    ///
+    /// Input: the store's file at the same place. Without a hash only the key
+    /// tells, which never names other bytes.
+    fn is_held_by(&self, there: &Self) -> bool {
+        there.present
+            && match &self.hash {
+                Some(_) => self.hash == there.hash,
+                None => !self.key.is_empty() && self.key == there.key,
+            }
+    }
 }
 
 impl TemplateContent {
     /// Compare a template of a backup with one of the store.
     ///
     /// Input: the store's. The same are two with the same subject, text and
-    /// files; a file the backup lacks says nothing but its name, so the
-    /// store may have it or not. Returns the positions of the files that
-    /// neither has, or `None` when the templates are different.
+    /// files ([`KnownFile::may_be`]). Returns the positions of the files that
+    /// the backup lacks and the store does not have for certain, or `None`
+    /// when the templates are different.
     fn same_as(&self, there: &Self) -> Option<Vec<usize>> {
         if (&self.subject, &self.markdown) != (&there.subject, &there.markdown) {
             return None;
         }
-        let lacking = |at: &usize| self.files[*at].1.is_none();
-        let all_lacking = (0..self.files.len()).filter(lacking);
+        let lacking = self.lacking();
         let in_place = self.files.len() == there.files.len()
-            && self.files.iter().zip(&there.files).all(|((name, hash), (name_there, hash_there))| match hash {
-                Some(_) => hash == hash_there,
-                None => name == name_there,
-            });
+            && self.files.iter().zip(&there.files).all(|(file, file_there)| file.may_be(file_there));
         if in_place {
-            return Some(all_lacking.filter(|at| there.files[*at].1.is_none()).collect());
+            return Some(lacking.into_iter().filter(|at| !self.files[*at].is_held_by(&there.files[*at])).collect());
         }
         // One put back from such a backup has only the files that were in it.
-        let present = |files: &[(String, Option<String>)]| -> Vec<String> {
-            files.iter().filter_map(|(_, hash)| hash.clone()).collect()
-        };
-        (present(&self.files) == present(&there.files)).then(|| all_lacking.collect())
+        (self.present() == there.present()).then_some(lacking)
+    }
+
+    /// The positions of the files whose bytes are not there.
+    fn lacking(&self) -> Vec<usize> {
+        (0..self.files.len()).filter(|at| !self.files[*at].present).collect()
+    }
+
+    /// The names and hashes of the files whose bytes are there, in order.
+    fn present(&self) -> Vec<(&str, Option<&str>)> {
+        let present = self.files.iter().filter(|file| file.present);
+        present.map(|file| (file.name.as_str(), file.hash.as_deref())).collect()
     }
 }
 
@@ -73,8 +119,13 @@ impl Restore<'_> {
         for template in templates {
             let has = |file: &&TemplateFileData| self.files.contains(&file.file);
             let files: Vec<&TemplateFileData> = template.files.iter().filter(has).collect();
-            let named = template.files.iter().map(|file| (file.filename.clone(), has(&file).then(|| file.file.clone())));
-            let content = TemplateContent {
+            let named = template.files.iter().map(|file| KnownFile {
+                name: clean_name(&file.filename),
+                hash: (!file.is_missing()).then(|| file.file.clone()),
+                present: has(&file),
+                key: file.key.clone(),
+            });
+            let mut content = TemplateContent {
                 subject: template.subject.clone(),
                 markdown: template.markdown.clone(),
                 files: named.collect(),
@@ -83,7 +134,7 @@ impl Restore<'_> {
                 template: template.name.clone(),
                 filename: file.filename.clone(),
             };
-            let all_missing = (0..content.files.len()).filter(|at| content.files[*at].1.is_none()).collect();
+            let all_missing = content.lacking();
             let (new, missing): (_, Vec<usize>) = match place(&template.name, &content, &known) {
                 Place::New { name, key } => (Some((name, key)), all_missing),
                 Place::There { lacking } => (None, lacking),
@@ -122,6 +173,8 @@ impl Restore<'_> {
                     )
                     .map_err(StoreError::from)?;
             }
+            // Only these files are in the store now.
+            content.files.retain(|file| file.present);
             known.insert(key, content);
             self.report.added.templates += 1;
         }
@@ -131,19 +184,14 @@ impl Restore<'_> {
     /// Write a template's file.
     ///
     /// Inputs: the file as the backup has it, and its bytes. From a backup of
-    /// Rimu's own it keeps its key when no template here has that one: the
-    /// same backup can then give the file back again, should it go missing
-    /// before the next backup. Otherwise it gets a new key. Returns the
-    /// record for its row.
+    /// Rimu's own it keeps its key, also when other templates have the same
+    /// one: the same backup can then give the file back to each of them
+    /// again, should it go missing before the next backup. Otherwise it gets a
+    /// new key. Returns the record for its row.
     fn store_file(&self, file: &TemplateFileData, bytes: &[u8]) -> Result<TemplateFile> {
-        let keeps_key = match self.origin {
-            Origin::Own => !self.tx.prepare_cached("SELECT 1 FROM template_file WHERE key = ?1")?.exists([&file.key])?,
-            Origin::ChosenFile => false,
-        };
-        let stored = if keeps_key {
-            self.store.store_template_file_as(&file.key, &file.filename, &file.mime, bytes)?
-        } else {
-            None
+        let stored = match self.origin {
+            Origin::Own => self.store.store_template_file_as(&file.key, &file.filename, &file.mime, bytes)?,
+            Origin::ChosenFile => None,
         };
         match stored {
             Some(stored) => Ok(stored),
@@ -165,7 +213,11 @@ impl Restore<'_> {
                 .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
             let path = |key: &str| crate::templates::file_path(&self.store.template_files, key);
             let hash = |key: &str| super::super::snapshot::hash_file(&path(key)?);
-            let files = files.into_iter().map(|(name, key)| (name, hash(&key))).collect();
+            let files = files.into_iter().map(|(name, key)| {
+                let hash = hash(&key);
+                KnownFile { name: clean_name(&name), present: hash.is_some(), hash, key }
+            });
+            let files = files.collect();
             known.insert(name_key, TemplateContent { subject, markdown, files });
         }
         Ok(known)

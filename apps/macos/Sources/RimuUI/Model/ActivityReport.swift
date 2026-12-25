@@ -85,6 +85,7 @@ public enum ActivityReport {
         ("(Marked \(number)as (?:read|unread)|(?:Starred|Unstarred) \(number))", "$1"),
         ("(Moved \(number)(?:messages?|conversations?)) to .*", "$1 to a folder"),
         ("Moved to .*", "Moved to a folder"),
+        ("(Left (?:a copy|\(number)copies)) in .*", "$1 in a folder"),
         ("Added .* to (\(number)(?:messages?|conversations?))", "Added a label to $1"),
         ("Added .*", "Added a label"),
         ("Removed .* from (\(number)(?:messages?|conversations?))", "Removed a label from $1"),

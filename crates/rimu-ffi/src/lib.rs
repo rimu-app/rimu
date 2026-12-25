@@ -1667,6 +1667,7 @@ impl Rimu {
             indexed: indexed as u32,
             send_error: report.send_error,
             sent_copies_unreadable: report.sync.sent_copies_unreadable.iter().map(|id| id.0).collect(),
+            copies_left: report.sync.copies_left.iter().map(|mailbox| mailbox.0).collect(),
         })
     }
 

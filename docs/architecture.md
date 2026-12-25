@@ -172,8 +172,9 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   app quit, is due as before and sent again, then its opposite. The opposite
   of a move or an added label acts on a copy whose UID is not known yet: it
   is queued with UID 0, is not due, and gets the UID from `COPYUID` or from
-  the next sync that finds the copy (`settle_undone_actions`). Only a complete
-  sync can say that there is none: one that finds none gives it up a day after
+  the next sync that finds the copy (`settle_undone_actions`). Only a sync
+  that read the mailbox to the end (`Visit::Searched`; for a move, both
+  mailboxes) can say that there is none: one that finds none gives it up a day after
   the undo, or at once when the server refused the action, since an attempt
   without an answer may have made the copy all the same. A refusal that may pass (`refusals.rs`: a
   response code such as `UNAVAILABLE` or `INUSE`, or words like "try again")
@@ -184,7 +185,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   action's first command and no earlier attempt went unanswered; undone after
   that, or after half of a flag change, the opposite is still sent. When the
   server refuses the other half for good, the half it may have taken is
-  changed back there in the same flush (`reject_sent_action`). A moved
+  changed back there in the same flush (`reject_sent_action`). After an
+  attempt without an answer it may have taken both: the message's flags are
+  read first then, and both are changed back as far as they show that
+  (`Action::takes_back`, migration 0068). A moved
   message shows in its destination at once
   through a placeholder copy with a negative UID, replaced by the real UID
   from `COPYUID` when the UIDVALIDITY `COPYUID` names is the one stored for
@@ -454,8 +458,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   account's sync pass (`purge_orphans(account)`, which looks at that
   account's messages only, since other accounts sync at the same time), so
   a move seen as "expunge here, appear there" never re-downloads or
-  re-indexes. A message row and its first copy are written in one
-  transaction, so the purge never takes a message being stored.
+  re-indexes. A message with a queued action stays until that is settled,
+  and after a pass that could not read every mailbox to the end so does one
+  that waits for the rules or a mark (`purge_orphans_so_far`). A message row
+  and its first copy are written in one transaction, so the purge never
+  takes a message being stored.
 - A content-addressed file is deleted only when no message, outbox entry or
   draft attachment uses it, checked and deleted under the write lock
   (`remove_blob_if_unused`). The launch conversion of plain `.eml` files
@@ -665,7 +672,9 @@ automatic backup of the present state. What is there always wins: only empty
 names and signatures are filled, equal entries are skipped, a template whose
 name is taken becomes "Name (2)", a rule whose name is taken by a different one
 is added switched off. Importing a file twice adds nothing; files of templates
-that neither the store nor the file has are reported each time.
+that neither the store nor the file has are reported each time. Templates are
+equal only when their files are, by name and by hash; a backup may know the hash
+of bytes it lacks.
 
 An imported file is untrusted. Besides the limits: addresses, host names,
 message ids, file names and MIME types are checked or cleaned, and rules are
@@ -718,8 +727,8 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    and that is gone or damaged on this Mac is taken from the newest automatic
    backup that has it (`fetch_files`): by its hash, or for a template's file by
    its random key, which backups note since the hash went with the file. The
-   file keeps that key when it is put back, if no other has it, so that the
-   same backup can give it back again; an import always gives new keys. Only
+   file keeps that key when it is put back, and templates that shared one go
+   on sharing it, so that the same backup can give it back again; an import always gives new keys. Only
    bytes are taken this way, no rows.
 4. Move the damaged files to `<data>/damaged/<time>/`, delete the search index
    and the vectors (they name messages by row id), put the new database in
@@ -1119,14 +1128,16 @@ books and hands out work; the app moves messages into the system's index.
   without MOVE and UIDPLUS keeps moved mail in its old mailbox that way.
 - Without MOVE a move is a COPY and then a deletion, and may stop in between:
   the answer is lost and the user undoes the move, or the deletion is refused.
-  Each such COPY is noted before it is sent (`copied_move`, migration 0066)
-  with the destination's UIDVALIDITY and UIDNEXT, then with the UID from
-  `COPYUID`. A COPY without an answer after which UIDNEXT is still the same
-  had no effect, and its note goes. After a sync of every mailbox a noted
-  copy is removed when the message has another copy, nothing is queued for
-  it, and the server shows both now with the same size and date
-  (`copied_moves.rs` in rimu-sync). In any other case it stays: a duplicate
-  is better than lost mail.
+  Each such COPY is noted before it is sent (`copied_move`, migration 0067),
+  with the original's place, then with the UID the server names in the
+  answer to it (`COPYUID`); the note goes when the move is done
+  (`copied_moves.rs` in rimu-sync). Sent again, a move whose copy has a name
+  goes on after the COPY. When it was refused for good, the next sync removes
+  that copy, but only while the server still shows the original, not marked
+  deleted: without it the move was done, and the copy is the message. A copy
+  the server did not name is never removed, since nothing tells it from
+  another client's: a duplicate is better than lost mail. The sync reports
+  its mailbox once (`SyncReport::copies_left`).
 - A mailbox's UIDVALIDITY is stored before the first copy of a download
   (`Store::begin_mailbox_generation`, with `uidnext` 0 marking the download
   unfinished, `Mailbox::download_finished`); the whole cursor is written
@@ -1583,9 +1594,9 @@ mail the user moves back into the Inbox are never pending.
 On Gmail a new message can be downloaded from All Mail a moment before a
 sync sees its Inbox copy (it arrived while a pass was between the two). A
 new message stored outside the Inbox is therefore "fresh" (`rules_state` 1)
-and becomes pending if its Inbox copy turns up; a full pass settles the
-fresh messages that existed before it looked at the Inbox and were not
-there, so an old message moved into the Inbox later is not taken for new
+and becomes pending if its Inbox copy turns up; a full pass that read the
+Inbox to the end settles the fresh messages that existed before it looked
+and were not there, so an old message moved into the Inbox later is not taken for new
 mail.
 
 Mail sent to oneself is stored before the server shows it: the copy filed

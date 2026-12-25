@@ -1,235 +1,276 @@
 //! Moves on a server without `MOVE`, and the copies they may leave behind.
 //!
 //! Such a move is a `UID COPY`, a deletion mark on the original and, where the
-//! server can, its `UID EXPUNGE`. It may stop after the COPY: the answer is
-//! lost and the user undoes the move, or the server refuses the rest. The copy
-//! is noted before it is made ([`rimu_store::Store::note_copied_move`]) and
-//! removed after a complete sync if the message is somewhere else too. A copy
-//! that cannot be told for certain to be that one stays: a duplicate is better
-//! than lost mail.
+//! server can, its `UID EXPUNGE`. Each of them may be refused, or done without
+//! an answer. The copy is noted before it is made
+//! ([`rimu_store::Store::note_copied_move`]). When the server names it
+//! (`COPYUID`), a move sent again goes on after the COPY, and one refused for
+//! good has its copy removed, as long as the original is still there. A copy
+//! the server did not name is never removed, since nothing tells it from one
+//! another client made.
 
+use std::collections::HashSet;
+
+use async_imap::types::Flag;
 use async_imap::Session;
 use rimu_core::Core;
-use rimu_store::{AccountId, Action, CopiedMoveId, ExtraCopy, MailboxId, PassFence, ServerPlace};
+use rimu_store::{AccountId, Action, CopiedMove, CopiedMoveId, MailboxId, PassFence, Refused, ServerPlace};
 
-use crate::actions::{blocking, copy_command, flush_lock, refusal, store, under_fence, Sent};
+use crate::actions::{blocking, copy_command, flush_lock, refusal, store, under_fence, CopiedUid, Opened, Sent};
 use crate::commands::{self, uid_fetch};
 use crate::connect::ImapStream;
-use crate::error::Result;
-use crate::refusals::is_temporary;
+use crate::error::{Result, SyncError};
 use crate::timeout::{self, within};
-
-/// Ask for the place the next message of a mailbox gets.
-///
-/// Inputs: the session and the mailbox's name. Returns its UIDVALIDITY and
-/// UIDNEXT, or `None` when the server refuses or does not say; other errors
-/// mean the connection is unusable.
-pub(crate) async fn next_place<S: ImapStream>(session: &mut Session<S>, name: &str) -> Result<Option<(u32, u32)>> {
-    let asking = within("asking for a mailbox's next UID", timeout::COMMAND, session.status(name, "(UIDNEXT UIDVALIDITY)"));
-    Ok(match commands::refusal(asking.await)? {
-        Ok(status) => status.uid_validity.zip(status.uid_next),
-        Err(reason) => {
-            tracing::info!(mailbox = name, reason, "the server does not say a mailbox's next UID");
-            None
-        }
-    })
-}
 
 /// What a move by COPY is sent with.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CopyMove<'a> {
     /// The move, claimed already.
     pub(crate) action: &'a Action,
-    /// The UID of the message in the selected mailbox.
+    /// The message's mailbox, which is selected.
+    pub(crate) opened: Opened,
+    /// The message's UID there.
     pub(crate) uid: u32,
     /// The mailbox it goes to.
     pub(crate) dest: MailboxId,
     /// That mailbox's name, quoted.
     pub(crate) dest_name: &'a str,
-    /// Its UIDVALIDITY and UIDNEXT from right before ([`next_place`]).
-    pub(crate) next: Option<(u32, u32)>,
+    /// The copy an earlier attempt made ([`copy_still_there`]).
+    pub(crate) made: Option<&'a CopiedMove>,
     /// Whether the server has UIDPLUS.
     pub(crate) has_uidplus: bool,
 }
 
-/// Send a move as a copy and a deletion.
+/// Find the copy an earlier attempt at a move made.
+///
+/// Inputs: the core, the flush's fence, the session, the mailbox selected
+/// read-write (none any more once the destination was looked into) and the
+/// move. A copy that is gone from the server, or
+/// marked deleted, is forgotten: the move starts anew then. Returns the copy,
+/// `None` without one, or the outcome for the move when the server refused to
+/// show it. Errors mean the connection is unusable or the account was removed.
+pub(crate) async fn copy_still_there<S: ImapStream>(
+    core: &Core,
+    fence: &PassFence,
+    session: &mut Session<S>,
+    selected: &mut Option<Opened>,
+    action: &Action,
+) -> Result<std::result::Result<Option<CopiedMove>, Sent>> {
+    let Some(made) = blocking(|| core.store().copy_made_for(action.id))? else { return Ok(Ok(None)) };
+    *selected = None;
+    match look(session, &made.copy).await? {
+        Ok(Found::There) => Ok(Ok(Some(made))),
+        Ok(Found::Marked | Found::Gone) => {
+            forget(core, fence, Some(made.id))?;
+            Ok(Ok(None))
+        }
+        Err(reason) => Ok(Err(Sent::refused_before(reason))),
+    }
+}
+
+/// Send a move as a copy and a deletion, or what is left of it.
 ///
 /// Inputs: the core, the flush's fence, the session with the message's
-/// mailbox selected, and the move. The copy is noted before the COPY is sent.
-/// The note goes when the COPY is refused and when the whole move is done; it
-/// stays when the connection breaks or the server refuses to delete the
-/// original. Returns the outcome as the action's; errors mean the connection
-/// is unusable.
+/// mailbox selected, and the move. With a copy from an earlier attempt no
+/// other one is made; when the original is gone as well, that attempt was
+/// done. So was one whose copy has no name, when its original is gone or
+/// marked. The note of a named copy stays until the move is recorded as done,
+/// the other one's when the connection breaks or the server refuses to mark
+/// the original. An original that is marked and cannot be expunged is
+/// moved all the same, as on a server without UIDPLUS. Returns the outcome as
+/// the action's; errors mean the connection is unusable.
 pub(crate) async fn copy_and_delete<S: ImapStream>(
     core: &Core,
     fence: &PassFence,
     session: &mut Session<S>,
     moved: CopyMove<'_>,
 ) -> Result<Sent> {
-    let CopyMove { action, uid, dest, dest_name, next, has_uidplus } = moved;
-    let note = match next {
-        Some((uidvalidity, uid_next)) => under_fence(core, fence, || {
-            core.store().note_copied_move(action.doc_id, dest, uidvalidity, uid_next).map(Some)
-        })?,
-        None => None,
+    let CopyMove { action, opened, uid, dest, dest_name, made, has_uidplus } = moved;
+    let (unnamed, place) = match made {
+        Some(made) => {
+            let place = CopiedUid { uidvalidity: made.copy.uidvalidity, uid: made.copy.uid };
+            match find(session, uid).await? {
+                Ok(Found::Gone) => return Ok(Sent::Applied(Some(place))),
+                Ok(Found::Marked | Found::There) => {}
+                Err(reason) => return Ok(Sent::refused_after_change(reason)),
+            }
+            (None, Some(place))
+        }
+        None => {
+            // Copying a marked message again would give a marked copy.
+            if blocking(|| core.store().was_copied_unnamed(action.id))?
+                && matches!(find(session, uid).await?, Ok(Found::Gone | Found::Marked))
+            {
+                return Ok(Sent::Applied(None));
+            }
+            let note = under_fence(core, fence, || {
+                core.store().note_copied_move(action, uid, opened.uidvalidity, dest).map(Some)
+            })?;
+            let copied = copy_command(session, format!("UID COPY {uid} {dest_name}")).await?;
+            let Sent::Applied(place) = copied else {
+                forget(core, fence, note)?;
+                return Ok(copied);
+            };
+            match (note, place) {
+                (Some(note), Some(place)) => {
+                    under_fence(core, fence, || {
+                        core.store().name_copied_move(note, place.uidvalidity, place.uid).map(Some)
+                    })?;
+                    (None, Some(place))
+                }
+                (note, place) => (note, place),
+            }
+        }
     };
-    let forget = || match note {
-        Some(note) => under_fence(core, fence, || core.store().forget_copied_move(note).map(Some)).map(drop),
-        None => Ok(()),
-    };
-    let copied = copy_command(session, format!("UID COPY {uid} {dest_name}")).await?;
-    let Sent::Applied(place) = copied else {
-        forget()?;
-        return Ok(copied);
-    };
-    if let Some(note) = note {
-        let place = place.map(|place| (place.uidvalidity, place.uid));
-        under_fence(core, fence, || core.store().copied_move_made(note, place).map(Some))?;
-    }
-    // Mark the original deleted, and expunge just that message where UIDPLUS
-    // allows it.
     if let Some(reason) = refusal(store(session, uid, "+FLAGS.SILENT (\\Deleted)").await)? {
-        return Ok(Sent::Rejected { reason, tried: false });
+        // Sent again, a move whose copy has no name would make another one.
+        return Ok(match place {
+            Some(_) => Sent::refused_after_change(reason),
+            None => Sent::Rejected { reason, refused: Refused::Later },
+        });
     }
     if has_uidplus {
-        let expunged = session.run_command_and_check_ok(format!("UID EXPUNGE {uid}")).await;
-        if let Some(reason) = refusal(expunged)? {
-            return Ok(Sent::Rejected { reason, tried: false });
-        }
+        expunge(session, uid).await?;
     }
-    forget()?;
-    Ok(copied)
+    forget(core, fence, unnamed)?;
+    Ok(Sent::Applied(place))
 }
 
-/// Find out which unanswered copies the server never made.
+/// Forget a note, if there is one.
 ///
-/// Inputs: the core, the flush's fence and the session, before anything is
-/// sent on it. Where the destination's next UID is still the one from before
-/// the COPY, or the mailbox was renumbered, the note is forgotten, so that a
-/// copy someone else puts there later is not taken for ours. Returns an error
-/// when the connection is unusable or the account was removed.
-pub(crate) async fn check_unanswered<S: ImapStream>(
-    core: &Core,
-    fence: &PassFence,
-    session: &mut Session<S>,
-) -> Result<()> {
-    for (note, place) in blocking(|| core.store().unanswered_copied_moves(fence.account()))? {
-        let Some((uidvalidity, uid_next)) = next_place(session, &place.name).await? else { continue };
-        let may_be_there = uidvalidity == place.uidvalidity && uid_next > place.uid;
-        under_fence(core, fence, || {
-            let store = core.store();
-            let recorded =
-                if may_be_there { store.copied_move_made(note, None) } else { store.forget_copied_move(note) };
-            recorded.map(Some)
-        })?;
+/// Inputs: the core, the fence and the note. An error means the account was
+/// removed or the store failed.
+fn forget(core: &Core, fence: &PassFence, note: Option<CopiedMoveId>) -> Result<()> {
+    if let Some(note) = note {
+        under_fence(core, fence, || core.store().forget_copied_move(note).map(Some))?;
     }
     Ok(())
 }
 
-/// Remove the copies that moves left behind, after a complete sync.
+/// Settle what moves left behind, after a sync.
 ///
-/// Inputs: the core, the pass's fence, the session, the account, the newest
-/// note from before the pass and whether the server has UIDPLUS (without it
-/// the copy is only marked deleted, as the original of a move is). No action
-/// is sent meanwhile. A copy is removed only when the server shows it and the
-/// other one now, neither marked deleted, with the same size and date. When
-/// that is not so, or the server refuses for good, the copy stays and the note
-/// goes. Returns how many were removed; errors mean the connection is
-/// unusable or the account was removed.
-pub(crate) async fn remove_extra<S: ImapStream>(
+/// Inputs: the core, the pass's fence, the session, the account and the
+/// mailboxes the server listed whole in this pass. No action is sent
+/// meanwhile. The copy of a move that was refused for good is removed when
+/// the server named it to that move and still has the original, unmarked;
+/// without the original the move was done after all, and the copy is the
+/// message. What the server refuses is tried again after the next sync.
+/// Returns the mailboxes in which a copy stays that nobody can tell to be the
+/// move's ([`rimu_store::Store::settle_unnamed_copies`]); errors mean the
+/// connection is unusable or the account was removed.
+pub(crate) async fn settle<S: ImapStream>(
     core: &Core,
     fence: &PassFence,
     session: &mut Session<S>,
     account: AccountId,
-    up_to: CopiedMoveId,
-) -> Result<usize> {
+    listed: &HashSet<MailboxId>,
+) -> Result<Vec<MailboxId>> {
     let lock = flush_lock(account);
     let _flushing = lock.lock().await;
-    let copies = under_fence(core, fence, || core.store().extra_copies(account, up_to).map(Some))?.unwrap_or_default();
-    if copies.is_empty() {
-        return Ok(0);
-    }
-    let asking = within("asking for capabilities", timeout::COMMAND, commands::capabilities(session)).await;
-    let has_uidplus = commands::refusal(asking)?.is_ok_and(|capabilities| capabilities.contains("UIDPLUS"));
-    let mut removed = 0;
-    for copy in copies {
-        let removing = within("removing an extra copy", timeout::COMMAND, remove(session, &copy, has_uidplus)).await?;
-        match removing {
-            Ok(true) => {
-                under_fence(core, fence, || core.store().extra_copy_removed(&copy).map(Some))?;
-                removed += 1;
-                tracing::info!(mailbox = copy.extra.name, uid = copy.extra.uid, "removed the copy an undone move left");
-            }
-            Err(reason) if is_temporary(&reason) => {
-                tracing::info!(mailbox = copy.extra.name, reason, "an extra copy waits for the next sync");
-            }
-            Ok(false) | Err(_) => {
-                tracing::info!(mailbox = copy.extra.name, uid = copy.extra.uid, ?removing, "an extra copy stays");
-                under_fence(core, fence, || core.store().forget_copied_move(copy.id).map(Some))?;
-            }
+    let refused = blocking(|| core.store().copies_of_refused_moves(account))?;
+    if !refused.is_empty() {
+        let asking = within("asking for capabilities", timeout::COMMAND, commands::capabilities(session)).await;
+        let has_uidplus = commands::refusal(asking)?.is_ok_and(|capabilities| capabilities.contains("UIDPLUS"));
+        for copied in &refused {
+            remove_unwanted(core, fence, session, copied, has_uidplus).await?;
         }
     }
-    Ok(removed)
+    let twice = under_fence(core, fence, || core.store().settle_unnamed_copies(account, listed).map(Some))?;
+    Ok(twice.unwrap_or_default())
 }
 
-/// Remove one extra copy, if the server still shows both.
+/// Remove the copy of a refused move, if its original is there.
 ///
-/// Inputs: the session, the copy and whether the server has UIDPLUS. Returns
-/// whether it was removed (a refused EXPUNGE leaves it marked deleted, which
-/// counts), or the server's reason for refusing; errors mean the connection
-/// is unusable.
-async fn remove<S: ImapStream>(
+/// Inputs: the core, the pass's fence, the session, the copy and whether the
+/// server has UIDPLUS (without it the copy is only marked deleted, as the
+/// original of a move is). Errors mean the connection is unusable or the
+/// account was removed.
+async fn remove_unwanted<S: ImapStream>(
+    core: &Core,
+    fence: &PassFence,
     session: &mut Session<S>,
-    copy: &ExtraCopy,
+    copied: &CopiedMove,
     has_uidplus: bool,
-) -> Result<std::result::Result<bool, String>> {
-    let mut looks = Vec::new();
-    // The extra copy last: its mailbox stays open for the removal.
-    for place in [&copy.other, &copy.extra] {
-        match look(session, place).await? {
-            Ok(Some(look)) => looks.push(look),
-            Ok(None) => return Ok(Ok(false)),
-            Err(reason) => return Ok(Err(reason)),
-        }
+) -> Result<()> {
+    let CopiedMove { id, original, copy } = copied;
+    let mut there = look(session, original).await?;
+    if there == Ok(Found::There) {
+        // Last, so that its mailbox stays open for the removal.
+        there = look(session, copy).await?;
     }
-    if looks[0] != looks[1] {
-        return Ok(Ok(false));
-    }
-    let uid = copy.extra.uid;
-    if let Some(reason) = refusal(store(session, uid, "+FLAGS.SILENT (\\Deleted)").await)? {
-        return Ok(Err(reason));
+    let marked = match there {
+        Ok(Found::There) => refusal(store(session, copy.uid, "+FLAGS.SILENT (\\Deleted)").await)?,
+        Ok(Found::Marked | Found::Gone) => return forget(core, fence, Some(*id)),
+        Err(reason) => Some(reason),
+    };
+    if let Some(reason) = marked {
+        tracing::info!(mailbox = copy.name, reason, "the copy of a refused move waits for the next sync");
+        return Ok(());
     }
     if has_uidplus {
-        if let Some(reason) = refusal(session.run_command_and_check_ok(format!("UID EXPUNGE {uid}")).await)? {
-            tracing::info!(reason, "an extra copy is only marked deleted");
-        }
+        expunge(session, copy.uid).await?;
     }
-    Ok(Ok(true))
+    tracing::info!(mailbox = copy.name, uid = copy.uid, "removed the copy of a refused move");
+    under_fence(core, fence, || core.store().copied_move_removed(copied).map(Some))?;
+    Ok(())
 }
 
-/// Look at a copy on the server.
+/// Expunge one message that is marked deleted.
 ///
-/// Inputs: the session (the copy's mailbox is selected and stays so) and the
-/// place. Returns the message's size and date; `None` when it is not there,
-/// is marked deleted, or the server does not give both; or the reason of a
-/// refusal. Errors mean the connection is unusable.
+/// Inputs: the session with its mailbox selected, on a server with UIDPLUS,
+/// and the UID. A refusal is logged: the mark alone hides the message.
+/// Errors mean the connection is unusable.
+async fn expunge<S: ImapStream>(session: &mut Session<S>, uid: u32) -> Result<()> {
+    if let Some(reason) = refusal(session.run_command_and_check_ok(format!("UID EXPUNGE {uid}")).await)? {
+        tracing::info!(reason, "a moved message is only marked deleted");
+    }
+    Ok(())
+}
+
+/// What the server has under a UID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Found {
+    /// The message.
+    There,
+    /// The message, marked deleted.
+    Marked,
+    /// Nothing, or nothing it can be told by: the mailbox was renumbered.
+    Gone,
+}
+
+/// Look for the message at a place on the server.
+///
+/// Inputs: the session (the mailbox is selected and stays so) and the place.
+/// Returns what is there, or the reason when the server refused to say.
+/// Errors mean the connection is unusable.
 async fn look<S: ImapStream>(
     session: &mut Session<S>,
     place: &ServerPlace,
-) -> Result<std::result::Result<Option<(u32, i64)>, String>> {
-    let opened = match commands::refusal(session.select(&place.name).await.map_err(Into::into))? {
-        Ok(opened) => opened,
-        Err(reason) => return Ok(Err(reason)),
-    };
-    if opened.uid_validity != Some(place.uidvalidity) {
-        return Ok(Ok(None));
+) -> Result<std::result::Result<Found, String>> {
+    match commands::refusal(session.select(&place.name).await.map_err(Into::into))? {
+        Ok(opened) if opened.uid_validity == Some(place.uidvalidity) => find(session, place.uid).await,
+        Ok(opened) if opened.uid_validity.is_none() => Err(SyncError::Protocol(format!(
+            // Reads like this when the connection closed during SELECT.
+            "no UIDVALIDITY for the mailbox {}",
+            place.name
+        ))),
+        Ok(_) => Ok(Ok(Found::Gone)),
+        Err(reason) => Ok(Err(reason)),
     }
-    let answer = uid_fetch(session, &place.uid.to_string(), "(UID FLAGS RFC822.SIZE INTERNALDATE)").await?;
+}
+
+/// Look for a message in the selected mailbox.
+///
+/// Inputs: the session and the UID. Returns what is there, or the reason when
+/// the server refused to say. Errors mean the connection is unusable.
+async fn find<S: ImapStream>(session: &mut Session<S>, uid: u32) -> Result<std::result::Result<Found, String>> {
+    let answer = uid_fetch(session, &uid.to_string(), "(UID FLAGS)").await?;
     if let Some(reason) = answer.refused {
         return Ok(Err(reason));
     }
-    let found = answer.fetches.iter().find(|fetched| fetched.uid == Some(place.uid));
-    Ok(Ok(found
-        .filter(|fetched| !fetched.flags().any(|flag| *flag == async_imap::types::Flag::Deleted))
-        .and_then(|fetched| fetched.size.zip(fetched.received))))
+    Ok(Ok(match answer.fetches.iter().find(|fetched| fetched.uid == Some(uid)) {
+        Some(fetched) if fetched.flags().any(|flag| *flag == Flag::Deleted) => Found::Marked,
+        Some(_) => Found::There,
+        None => Found::Gone,
+    }))
 }

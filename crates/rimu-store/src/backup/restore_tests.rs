@@ -352,10 +352,11 @@ fn what_is_lost_with_a_missing_file_is_told() {
 }
 
 /// The key of a template's file is taken over from a backup of Rimu's own
-/// only, and only when it is free: not one another template has, not one
-/// that names other bytes, and not one that is no key at all.
+/// only, also when another template has it. A damaged file under it is
+/// replaced. A key that is none, or whose file cannot be replaced, is not
+/// kept.
 #[test]
-fn a_template_files_key_is_kept_only_when_it_is_free() {
+fn a_template_files_key_is_kept_from_a_backup_of_rimus_own() {
     let dir = tempfile::tempdir().unwrap();
     let source = Store::open(&dir.path().join("source")).unwrap();
     let file = source.store_template_file("a.txt", "text/plain", b"a").unwrap();
@@ -376,20 +377,19 @@ fn a_template_files_key_is_kept_only_when_it_is_free() {
     let mine = taken.store_template_file_as(&file.key, "a.txt", "text/plain", b"a").unwrap().unwrap();
     taken.save_template(None, "Mine", "", "Mine", &[mine]).unwrap();
     taken.restore_backup(&backup, Origin::Own, NOW).unwrap();
-    assert!(keys(&taken)[0] == file.key && keys(&taken)[1] != file.key, "{:?}", keys(&taken));
+    assert_eq!(keys(&taken), [&*file.key, &*file.key], "shared, as the bytes are");
 
-    let other = Store::open(&dir.path().join("other")).unwrap();
-    other.store_template_file_as(&file.key, "b.txt", "text/plain", b"b").unwrap().unwrap();
-    other.restore_backup(&backup, Origin::Own, NOW).unwrap();
-    assert_eq!(bytes(&other, &file.key), Some(b"b".to_vec()), "left as it was");
-    assert_eq!(bytes(&other, &keys(&other)[0]), Some(b"a".to_vec()));
+    let damaged = Store::open(&dir.path().join("damaged")).unwrap();
+    damaged.store_template_file_as(&file.key, "a.txt", "text/plain", b"\0").unwrap().unwrap();
+    damaged.restore_backup(&backup, Origin::Own, NOW).unwrap();
+    assert_eq!((&keys(&damaged)[0], bytes(&damaged, &file.key)), (&file.key, Some(b"a".to_vec())));
 
     let unreadable = Store::open(&dir.path().join("unreadable")).unwrap();
     let path = crate::templates::file_path(&unreadable.template_files, &file.key).unwrap();
     std::fs::create_dir_all(path).unwrap();
     unreadable.restore_backup(&backup, Origin::Own, NOW).unwrap();
     assert_eq!(bytes(&unreadable, &keys(&unreadable)[0]), Some(b"a".to_vec()));
-    assert_eq!(other.store_template_file_as("../a", "a.txt", "text/plain", b"a").unwrap(), None);
+    assert_eq!(damaged.store_template_file_as("../a", "a.txt", "text/plain", b"a").unwrap(), None);
 }
 
 /// Files of a template that are gone or cannot be read: the export names
@@ -444,6 +444,54 @@ fn a_templates_missing_files_are_told() {
     assert_eq!((report.already_there.templates, report.missing_files, terms(&source)), (2, 2, 1));
     let missing = |name: &str| LostFile::TemplateFile { template: "Terms".into(), filename: name.into() };
     assert_eq!(report.lost, LostFiles::from_iter([missing("broken.txt"), missing("gone.txt")]));
+}
+
+/// A template of the same name and text whose file has another name or other
+/// bytes is not the one in the backup: that one is added beside it. The bytes
+/// the backup lacks are missing unless they are certainly here.
+#[test]
+fn a_template_with_another_file_is_not_taken_for_the_backups() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Store::open(&dir.path().join("source")).unwrap();
+    let file = source.store_template_file("rates.txt", "text/plain", b"rates").unwrap();
+    source.save_template(None, "Quote", "", "Our rates", &[file]).unwrap();
+    let whole = Backup::read(&export(&source, dir.path())).unwrap().data;
+    let mut unknown = whole.clone();
+    unknown.templates[0].files[0].file = TemplateFileData::missing(1);
+
+    let hash = ContentHash::of(b"rates").to_hex();
+    // The backup, whether it has the bytes, the file here, and then how many
+    // templates there are and how many files are missing.
+    for (data, has_bytes, name, bytes, templates, missing) in [
+        (&whole, true, "rates.txt", b"rates", 1, 0),
+        (&whole, false, "rates.txt", b"rates", 1, 0),
+        (&whole, true, "rates.txt", b"other", 2, 0),
+        (&whole, false, "rates.txt", b"other", 2, 1),
+        (&whole, true, "invoice.txt", b"rates", 2, 0),
+        (&whole, false, "invoice.txt", b"rates", 2, 1),
+        // Nobody knows what the bytes were.
+        (&unknown, false, "rates.txt", b"other", 1, 1),
+    ] {
+        let case = format!("hash known: {}, bytes: {has_bytes}, here: {name}", std::ptr::eq(data, &whole));
+        let here = tempfile::tempdir().unwrap();
+        let store = Store::open(&here.path().join("store")).unwrap();
+        let mine = store.store_template_file(name, "text/plain", bytes).unwrap();
+        store.save_template(None, "Quote", "", "Our rates", &[mine]).unwrap();
+        let mut backup = made_up(here.path(), data);
+        if has_bytes {
+            backup = Backup::read(&export(&source, here.path())).unwrap();
+            assert!(backup.files.contains_key(&hash));
+        }
+        for time in ["first", "second"] {
+            let report = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+            assert_eq!(store.templates().unwrap().len(), templates, "{case}: {time}");
+            assert_eq!((report.missing_files, LostParts::of(&report.lost).template_files), (missing, missing), "{case}: {time}");
+        }
+        let names: Vec<String> =
+            store.templates().unwrap().iter().flat_map(|template| &template.files).map(|file| file.filename.clone()).collect();
+        let both = has_bytes && templates == 2;
+        assert_eq!(names, if both { vec![name, "rates.txt"] } else { vec![name] }, "{case}");
+    }
 }
 
 /// Of what one restore lost, a later one that has the files makes good the

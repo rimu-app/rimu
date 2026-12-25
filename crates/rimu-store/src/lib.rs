@@ -64,7 +64,7 @@ mod unreadable_files;
 mod unsubscribe_requests;
 mod waiting;
 
-pub use actions::{Action, ActionId, ActionKind, ActionTarget, ToSend};
+pub use actions::{Action, ActionId, ActionKind, ActionTarget, Refused, ToSend};
 pub use addresses::AddressSuggestion;
 pub use backup::{
     automatic_backups, backup_summary, recover, AccountToSignIn, AutomaticBackup, Backup, BackupError, BackupFile,
@@ -76,7 +76,7 @@ pub use batches::{BatchId, BatchKind, BatchStatus, BatchTarget, BatchUndo, Queue
 pub use blobs::{CompressionPass, ContentHash};
 pub use blocked_senders::BlockedSender;
 pub use conversations::{Conversation, ConversationFilter, Scope};
-pub use copied_moves::{CopiedMoveId, ExtraCopy, ServerPlace};
+pub use copied_moves::{CopiedMove, CopiedMoveId, ServerPlace};
 pub use damage::StoreProblem;
 pub use db::Store;
 pub use deletions::{may_delete_for_good, DeletionPart, DeletionPlan, DeletionScope, OtherCopy};
