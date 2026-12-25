@@ -418,20 +418,21 @@ fn mark_original(core: &Core, item: &OutboxItem, now: i64) {
     }
 }
 
-/// Why a claimed message could not be read for sending.
-enum ReadFailure {
+/// Why an outgoing message could not be read, for sending or for its copy in
+/// the Sent mailbox.
+pub(crate) enum ReadFailure {
     /// Its outbox entry is gone (removed with its account): nothing to send.
     Gone,
-    /// Its stored file is missing or damaged: it can never be sent as it is.
+    /// Its stored file is missing or damaged; other messages are not affected.
     Unreadable,
     /// The database failed: the pass cannot go on.
     Store,
 }
 
-/// Classify an error from reading a claimed message.
+/// Classify an error from reading an outgoing message.
 ///
 /// Input: the store's error. Returns what it means for that message.
-fn read_failure(error: &StoreError) -> ReadFailure {
+pub(crate) fn read_failure(error: &StoreError) -> ReadFailure {
     match error {
         StoreError::NotFound(_) => ReadFailure::Gone,
         StoreError::Io { .. } | StoreError::Corrupt(_) => ReadFailure::Unreadable,

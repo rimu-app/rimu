@@ -1150,8 +1150,10 @@ books and hands out work; the app moves messages into the system's index.
   hidden; it stays while its placeholder waits): without a listed Sent the
   message waits for a later pass, and only an account that never had a
   Sent mailbox drops the copy. An append refused before or after the
-  message went leaves it waiting for the next pass and the pass goes on;
-  a lost connection or time limit ends the pass. Right before
+  message went leaves it waiting for the next pass and the pass goes on,
+  as does a message whose stored file is missing or damaged
+  (`SyncReport::sent_copies_unreadable`; its entry stays in the outbox as
+  sent); a lost connection or time limit ends the pass. Right before
   its SMTP transaction a message is claimed: queued becomes sending in one
   `UPDATE ... WHERE state = 'queued'`, and only the pass whose claim changed
   the row sends it; Cancel, Edit (`CoreError::AlreadySending`, no draft
