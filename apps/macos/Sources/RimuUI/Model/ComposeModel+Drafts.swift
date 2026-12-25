@@ -404,6 +404,35 @@ extension ComposeModel {
         }
     }
 
+    /// Whether the editor holds something of the user's that is saved
+    /// nowhere yet. Not a reply the user emptied or a draft they threw
+    /// away, also when the saved draft could not be deleted: nothing of
+    /// theirs is lost with it.
+    var holdsUnsaved: Bool {
+        shouldSave && hasUnsavedEdit && !isErasedAnswer && !owesDiscard
+    }
+
+    /// Write what the editor holds before the app quits, also what is typed
+    /// meanwhile, after a close already under way.
+    ///
+    /// - Parameter end: When to give up; a save that runs is not broken off.
+    /// - Returns: How it ended (`saveError` says why it failed).
+    func saveForQuit(until end: ContinuousClock.Instant) async -> QuitPreparation.DraftOutcome {
+        await closeFinished()
+        while true {
+            await writeOrDrop()
+            if !holdsUnsaved {
+                return .saved
+            }
+            if saveError != nil {
+                return .failed
+            }
+            guard ContinuousClock.now < end else {
+                return .timedOut
+            }
+        }
+    }
+
     /// Close an editor nothing shows any more (a quick reply whose reader
     /// moved on or closed): `windowDidClose` runs in a task of its own,
     /// which `closeFinished()` waits for.

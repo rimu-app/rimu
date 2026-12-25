@@ -1538,9 +1538,13 @@ undo-send delay goes at once; one scheduled with Send Later keeps its time.
 The quit waits at most 10 s to reach the servers, but never breaks off a
 message being handed over; what could not be sent goes at the next launch
 (`AppModel+Quit`). An ordinary quit is refused while this runs and repeated
-by the app when it is done. A quit for a logout, restart or shutdown (told by
+by the app when it is done. When a draft could not be saved, or not in time
+(`QuitPreparation`), it is not repeated: nothing is sent or stopped, the
+draft's window (or the tab with its quick reply) comes to the front with the
+error it shows for any failed save, and the next quit tries again, also after
+the draft was discarded. A quit for a logout, restart or shutdown (told by
 the reason in the system's quit event) is held instead, so the Mac waits for
-Rimu and goes on (`QuitCoordinator`, which says why the two differ); only
+Rimu and goes on, whatever became of the saves (`QuitCoordinator`, which says why the two differ); only
 with a modal dialog open it is refused, too.
 
 For layout checks without a person at the Mac, `RIMU_SNAPSHOT_DIR=/tmp/shots

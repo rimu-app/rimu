@@ -150,6 +150,12 @@ public final class ComposeCenter {
         }
     }
 
+    /// The editors whose box was left (`ComposeModel.beginClose`) and that
+    /// are still there, as while they write what they hold.
+    var leftEditors: [ComposeModel] {
+        made.compactMap(\.model).filter { $0.closing != nil }
+    }
+
     /// Keep an editor that closed with a save that failed: it stays
     /// registered, so opening its draft brings the text back and Undo of
     /// Cancel saves it first, but it has no window, so it is not where

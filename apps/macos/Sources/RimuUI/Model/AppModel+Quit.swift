@@ -7,35 +7,115 @@ extension AppModel {
     /// message already being handed over is waited for beyond it.
     public static let quitSendTimeout: Duration = .seconds(10)
 
-    /// Before quitting: save every open draft worth keeping, in a compose
-    /// window or a quick reply's box, wait for boxes just left, let an account removal under way finish, waiting at most `timeout`; send the
-    /// mail waiting in the Outbox (`sendWaitingMail`); then stop live
-    /// updates and the reading of scans, and detach the observer.
+    /// The steps of a quit.
     ///
-    /// - Parameters:
-    ///   - timeout: The longest the quit may wait for saves.
-    ///   - sendTimeout: The longest it waits to reach the servers with waiting mail.
-    /// - Returns: `true` when every save finished in time.
-    public func prepareForQuit(timeout: Duration, sendTimeout: Duration = AppModel.quitSendTimeout) async -> Bool {
-        let drafts: [ComposeModel] = openDrafts.filter(\.shouldSave)
+    /// - Parameter timeout: The longest it may wait for saves.
+    /// - Returns: The steps, for `QuitCoordinator`; they hold the model weakly.
+    func quitWork(timeout: Duration) -> QuitWork {
+        QuitWork(
+            save: { [weak self] in await self?.prepareForQuit(timeout: timeout) ?? .saved },
+            send: { [weak self] in await self?.sendWaitingMail() },
+            stop: { [weak self] in await self?.stopForQuit() },
+            stay: { [weak self] in self?.showUnsaved($0) })
+    }
+
+    /// Before quitting: save every open draft worth keeping, in a compose
+    /// window or a quick reply's box, and those of boxes just left, and let
+    /// an account removal under way finish, waiting at most `timeout`.
+    /// Nothing else changes, so the app can stay open when a draft is not saved.
+    ///
+    /// - Parameter timeout: The longest the quit may wait for saves.
+    /// - Returns: Whether everything is saved now; if not, which editors
+    ///   hold something unsaved. An account removal that is not over does not count.
+    func prepareForQuit(timeout: Duration) async -> QuitPreparation {
+        let end: ContinuousClock.Instant = .now + timeout
         let removals: [Task<Void, Error>] = Array(accountRemovals.values)
-        let saving: Task<Void, Never> = Task { @MainActor in
-            for draft in drafts {
-                await draft.writeOrDrop()
-            }
-            await compose.closingFinished()
+        let removing: Task<Void, Never> = Task { @MainActor in
             for removal in removals {
                 _ = try? await removal.value
             }
         }
-        let finished: Bool = await Deadline.wait(for: saving, timeout: timeout)
-        await sendWaitingMail(timeout: sendTimeout)
+        // Held here: nothing else may hold an editor whose box was left.
+        let left: [ComposeModel] = compose.leftEditors
+        var editors: [ComposeModel] = quitEditors(with: left).filter { $0.shouldSave || $0.holdsUnsaved }
+        var outcome: QuitPreparation
+        repeat {
+            outcome = await save(editors, until: end)
+            _ = await Deadline.wait(for: removing, timeout: end - .now)
+            // An edit made meanwhile, or a draft moved off a removed account.
+            editors = quitEditors(with: left).filter(\.holdsUnsaved)
+        } while outcome == .saved && !editors.isEmpty
+        for editor in left
+        where editor.holdsUnsaved && quickReply(composeID: editor.id) == nil && compose.model(for: editor.id) == nil {
+            compose.keepUnsaved(editor)
+        }
+        return outcome
+    }
+
+    /// The editors a quit looks at.
+    ///
+    /// - Parameter left: Editors whose box was left.
+    /// - Returns: Those and every open one, each once.
+    private func quitEditors(with left: [ComposeModel]) -> [ComposeModel] {
+        var seen: Set<UUID> = []
+        return (openDrafts + left).filter { seen.insert($0.id).inserted }
+    }
+
+    /// Save some editors side by side, so that one that hangs keeps no other from it.
+    ///
+    /// - Parameters:
+    ///   - editors: The editors.
+    ///   - end: When to give up.
+    /// - Returns: How it ended.
+    private func save(_ editors: [ComposeModel], until end: ContinuousClock.Instant) async -> QuitPreparation {
+        var outcomes: [UUID: QuitPreparation.DraftOutcome] = [:]
+        let saving: [Task<Void, Never>] = editors.map { editor in
+            Task { @MainActor in outcomes[editor.id] = await editor.saveForQuit(until: end) }
+        }
+        let all: Task<Void, Never> = Task {
+            for save in saving {
+                await save.value
+            }
+        }
+        _ = await Deadline.wait(for: all, timeout: end - .now)
+        return QuitPreparation.of(editors.map { ($0.id, outcomes[$0.id] ?? .timedOut) })
+    }
+
+    /// The last step before quitting: stop live updates and the reading of
+    /// scans, and detach the observer.
+    func stopForQuit() async {
         await push.stopAll()
         await stopReadingScans()
         let service: MailService = self.service
         _ = try? await Background.run { service.setObserver(observer: nil) }
         eventRelay = nil
-        return finished
+    }
+
+    /// The app stays open because drafts are not saved: bring them to the
+    /// front, the first on top, each where it is written and with the error
+    /// it shows there.
+    ///
+    /// - Parameter ids: The editors.
+    func showUnsaved(_ ids: [UUID]) {
+        environment.activateApp()
+        // Every other window is opened from the main one, which may be the one just closed.
+        environment.showMainWindow()
+        for id in ids.reversed() {
+            guard let quick = quickReply(composeID: id) else {
+                compose.requestWindow(id)
+                continue
+            }
+            if !quick.isOpen {
+                quick.open()
+            }
+            if let window = messageWindows.windows.first(where: { $0.reader.quickReply === quick }) {
+                messageWindows.requestWindow(window.id)
+            } else if let tab = tabs.tabs.first(where: { $0.reader.quickReply === quick }) {
+                tabs.activate(tab)
+            } else {
+                tabs.selectMailbox()
+            }
+        }
     }
 
     /// Send what waits in the Outbox now: a message still in its undo-send
@@ -49,7 +129,7 @@ extension AppModel {
     /// for the next launch.
     ///
     /// - Parameter timeout: The longest wait to reach the servers.
-    private func sendWaitingMail(timeout: Duration) async {
+    func sendWaitingMail(timeout: Duration = AppModel.quitSendTimeout) async {
         let waiting: [OutboxEntry] = await waitingMailToSend()
         guard !waiting.isEmpty else {
             return
