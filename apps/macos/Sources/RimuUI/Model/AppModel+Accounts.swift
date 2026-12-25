@@ -314,7 +314,9 @@ extension AppModel {
         try await removal.value
     }
 
-    /// The body of `removeAccount`. First nothing new may start for the
+    /// The body of `removeAccount`. It begins once a sign-in with the
+    /// account's address that is being stored is settled, and one begun
+    /// later waits until the account's own is deleted (`LeftSecrets`). First nothing new may start for the
     /// account (a round, a delivery pass, a send, live updates) and what its
     /// running work reports is dropped (no failure, Activity entry or
     /// notification); the core's removal stops that work and waits for it
@@ -338,10 +340,10 @@ extension AppModel {
         let service: MailService = self.service
         let account: AccountInfo = section.account
         let mailboxes: Set<Int64> = Set(section.mailboxes.map(\.id))
+        await leftSecrets.beginRemoval(account.email)
         let round: Task<Void, Never>? = sync.beginRemoval(accountID)
         let pass: Task<Void, Never>? = delivery.beginRemoval(accountID)
         push.beginRemoval(accountID)
-        leftSecrets.beginRemoval(account.email)
         do {
             _ = try await Background.run { try service.removeAccount(accountId: accountID) }
         } catch {
