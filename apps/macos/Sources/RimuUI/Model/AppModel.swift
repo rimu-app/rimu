@@ -817,6 +817,10 @@ public final class AppModel {
         switch command {
         case .next, .previous, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp:
+            guard CommandTurn.Scope.current?.isRunning ?? true else {
+                // The user went somewhere else before this began: it is not about that.
+                return
+            }
             if stepNeedsMoreRows(command) {
                 guard await readRowsForStep() else {
                     return
