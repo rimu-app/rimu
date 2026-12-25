@@ -80,7 +80,9 @@ extension AppModel {
                     return vanished.contains(id)
                 case .goTo(.labelGroup(let accountID, let path)):
                     return sidebar.labelGroupMailboxIDs(accountID: accountID, path: path).isEmpty
-                case .goTo(.smart), .goTo(.outbox), .command, .listTemplates, .insertTemplate:
+                case .markAllRead(.mailboxes(let ids)):
+                    return ids.contains(where: vanished.contains)
+                case .markAllRead(.smart), .goTo(.smart), .goTo(.outbox), .command, .listTemplates, .insertTemplate:
                     return false
                 }
             }
@@ -97,6 +99,8 @@ extension AppModel {
         switch subject {
         case .folder(_, let mailboxID), .role(_, let mailboxID):
             return vanished.contains(mailboxID)
+        case .labelGroup(let accountID, let path):
+            return sidebar.labelGroupMailboxIDs(accountID: accountID, path: path).isEmpty
         case .folderList(let accountID), .account(let accountID):
             return !sidebar.sections.contains { $0.id == accountID }
         }
@@ -178,7 +182,7 @@ extension UndoOffer {
     /// would delete or rename whatever has its id now), a deleted folder
     /// whose parent went (it would be made inside another folder), a
     /// removed rule that files mail into one that went (it would file into
-    /// another folder). Moves and flags are kept: the core drops a done
+    /// another folder). Moves, flags and batches are kept: the core drops a done
     /// action with its mailbox, so their undo reports "Too late to undo"
     /// without acting.
     ///
@@ -192,7 +196,7 @@ extension UndoOffer {
             return deleted.parentID.map(vanished.contains) ?? false
         case .ruleRemoved(let removed):
             return removed.rule.actions.contains { $0.mailboxId.map(vanished.contains) == true }
-        case .move, .flag, .send, .remoteSender, .senderBlock, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
+        case .move, .flag, .markedAllRead, .send, .remoteSender, .senderBlock, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
             .scheduledSend, .done, .savedFiles, .templateRemoved, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved,
             .savedSearchRemoved:
             return false

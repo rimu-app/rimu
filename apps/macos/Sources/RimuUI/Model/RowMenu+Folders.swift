@@ -7,6 +7,9 @@ public enum FolderMenuSubject: Hashable, Sendable {
     /// One of the account's own mailboxes listed above the header (Inbox,
     /// Starred, Drafts, Sent, Archive or All Mail, Spam, Trash).
     case role(accountID: Int64, mailboxID: Int64)
+    /// A parent row that is no label or folder of its own: it stands for
+    /// the folders under it.
+    case labelGroup(accountID: Int64, path: String)
     /// The account's "Labels" or "Folders" header.
     case folderList(accountID: Int64)
     /// The account's row.
@@ -15,7 +18,8 @@ public enum FolderMenuSubject: Hashable, Sendable {
     /// The account the row belongs to.
     public var accountID: Int64 {
         switch self {
-        case .folder(let accountID, _), .role(let accountID, _), .folderList(let accountID):
+        case .folder(let accountID, _), .role(let accountID, _), .labelGroup(let accountID, _),
+            .folderList(let accountID):
             return accountID
         case .account(let accountID):
             return accountID
@@ -29,6 +33,8 @@ public enum FolderMenuSubject: Hashable, Sendable {
             return .ordinary
         case .role:
             return .role
+        case .labelGroup:
+            return .group
         case .folderList:
             return .header
         case .account:
@@ -43,6 +49,8 @@ public enum FolderRowKind: CaseIterable, Sendable {
     case ordinary
     /// One of the account's own mailboxes (cannot be renamed or deleted).
     case role
+    /// A parent row that is no label or folder of its own.
+    case group
     /// The "Labels" or "Folders" header.
     case header
     /// The account's row.
@@ -50,11 +58,11 @@ public enum FolderRowKind: CaseIterable, Sendable {
 }
 
 extension RowMenu {
-    /// The lines of a sidebar row's folder menu (Figma "Folder management ·
+    /// The lines about folders in a sidebar row's menu (Figma "Folder management ·
     /// states", "Right-click menus"): a label or folder has "New Label
     /// Inside…" (Gmail) or "New Folder Inside…", "Rename" and "Delete…"; an
-    /// account's own mailbox has only "New Folder Inside…", and no menu on
-    /// Gmail; the Labels / Folders header and the account row have "New
+    /// account's own mailbox has only "New Folder Inside…", and none on
+    /// Gmail; a parent that is no folder of its own has none; the Labels / Folders header and the account row have "New
     /// Label…" or "New Folder…". Every line is disabled while the account
     /// cannot reach its server.
     ///
@@ -62,7 +70,7 @@ extension RowMenu {
     ///   - kind: The row.
     ///   - usesLabels: Whether the account has labels (Gmail).
     ///   - isAvailable: Whether the account is online and connected.
-    /// - Returns: The lines; empty when the row has no menu.
+    /// - Returns: The lines; empty when the row has none of them.
     public static func folder(_ kind: FolderRowKind, usesLabels: Bool, isAvailable: Bool) -> [RowMenuEntry] {
         let items: [RowMenuItem]
         switch kind {
@@ -70,6 +78,8 @@ extension RowMenu {
             items = [usesLabels ? .newLabelInside : .newFolderInside, .renameFolder, .deleteFolder]
         case .role:
             items = usesLabels ? [] : [.newFolderInside]
+        case .group:
+            items = []
         case .header, .account:
             items = [usesLabels ? .newLabel : .newFolder]
         }

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Gives a sidebar row with the folder menu its accessibility actions: the
-/// menu's enabled lines ("New Label Inside…", "Rename", "Delete…"; "New
+/// Gives a sidebar row with a menu its accessibility actions: the
+/// menu's enabled lines ("Mark All as Read", "New Label Inside…", "Rename", "Delete…"; "New
 /// Folder…" on a header), each acting on that row as the menu would, and
 /// Show Menu, which opens the menu over the row. VoiceOver goes back to the
 /// row when the delete confirmation it opened closes. Nothing is drawn and
@@ -10,7 +10,7 @@ struct SidebarFolderAccessibility: ViewModifier {
     /// The main window model.
     let model: AppModel
     /// The row.
-    let subject: FolderMenuSubject
+    let subject: RowMenuSubject
 
     /// Where the row is in its window, for the menu Show Menu opens.
     @State private var anchor: RowAnchor = RowAnchor()
@@ -20,7 +20,7 @@ struct SidebarFolderAccessibility: ViewModifier {
     /// - Parameter content: The row.
     /// - Returns: The row with an invisible anchor behind it and its actions.
     func body(content: Content) -> some View {
-        let row: RowMenuSubject = .folder(subject)
+        let row: RowMenuSubject = subject
         let items: [RowMenuItem] = model.rowAccessibilityActions(for: row)
         let model: AppModel = self.model
         let anchor: RowAnchor = self.anchor
@@ -42,9 +42,10 @@ struct SidebarFolderAccessibility: ViewModifier {
     /// Whether the delete confirmation is open for this row's folder.
     private var isDeleteOpen: Bool {
         switch subject {
-        case .folder(_, let mailboxID):
+        case .folder(.folder(_, let mailboxID)):
             return model.folderDelete?.mailboxID == mailboxID
-        case .role, .folderList, .account:
+        case .folder(.role), .folder(.labelGroup), .folder(.folderList), .folder(.account), .smartMailbox, .conversation,
+            .child, .outgoing, .savedSearch:
             return false
         }
     }
@@ -58,6 +59,16 @@ extension View {
     ///   - subject: The row.
     /// - Returns: The row.
     func sidebarFolderAccessibility(model: AppModel, subject: FolderMenuSubject) -> some View {
+        sidebarRowAccessibility(model: model, subject: .folder(subject))
+    }
+
+    /// Give a sidebar row its menu's accessibility actions (`SidebarFolderAccessibility`).
+    ///
+    /// - Parameters:
+    ///   - model: The main window model.
+    ///   - subject: The row.
+    /// - Returns: The row.
+    func sidebarRowAccessibility(model: AppModel, subject: RowMenuSubject) -> some View {
         modifier(SidebarFolderAccessibility(model: model, subject: subject))
     }
 }

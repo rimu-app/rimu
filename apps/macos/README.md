@@ -282,6 +282,7 @@ Commands that cannot run now are dimmed with the reason. `MailCommand` is
 the single source for titles, icons, shortcuts, menus and palette entries.
 "Insert Template…" is an entry of the palette alone: it lists the templates
 by name and puts the chosen one into the text being written (see Templates).
+So is "Mark All as Read", for the shown mailbox (see Mailbox menu).
 
 ### Download progress
 
@@ -1737,24 +1738,38 @@ Choosing a mailbox shows it; the toolbar reads "Work · Invoices".
 `RIMU_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`, `virtual`)
 shows the Figma sample labels in memory for a snapshot.
 
+### Mailbox menu
+
+A right-click on a sidebar row that lists mail (a unified mailbox, an
+account's own mailbox, a label or folder, a parent row) has "Mark All as
+Read" at the top of its menu (Figma "Message list, answered marks and mailbox
+menu"; `AppModel+MailboxActions`, `MailboxScope`), above the folder lines
+where the row has them. It marks every unread message the row lists at that
+moment, as one batch of the core (`BatchService`): the toast says "Marked 24
+as read" and Undo takes back the whole batch, also once the server knows. It
+works offline. The command palette has the same command for the shown
+mailbox. `RIMU_SNAPSHOT_MAILBOX_ACTION=mark-read` does it in a snapshot run
+(on a copy of the data).
+
 ### Folders and labels
 
 Labels (Gmail) and folders (other accounts) are made, renamed and deleted
 from the sidebar (Figma "35 · Folder management"; `AppModel+Folders`,
 `RowMenu+Folders`, `FolderEditModel`, `FolderDeleteText`,
 `FolderDeleteDialog`). A right-click opens the app's row menu, with a 2 pt
-accent ring on the row:
+accent ring on the row. Under "Mark All as Read" (see Mailbox menu) it has:
 
 - a label or folder: "New Label Inside…" ("New Folder Inside…"), "Rename",
   "Delete…";
 - Inbox, Sent, Drafts, Archive, Spam, Trash and All Mail cannot be renamed or
-  deleted: on Gmail they have no menu, elsewhere only "New Folder Inside…";
+  deleted: on Gmail they have no folder lines, elsewhere only "New Folder
+  Inside…";
 - the "Labels" or "Folders" header and the account row: "New Label…"
   ("New Folder…").
 
 These changes are made on the server and only while the account is
 connected: offline, while the account's live connection is down or its
-sign-in has expired, every line is shown disabled. Nothing is queued.
+sign-in has expired, every folder line is shown disabled. Nothing is queued.
 
 **Naming.** "New … Inside…" and "New …" open a row in place (the parent and
 the list open to show it) holding "New Label" or "New Folder", selected;
@@ -3055,8 +3070,8 @@ What VoiceOver and the keyboard get, none of it drawn:
   spoken with its time or key, and the current value reads "checked"
   (`MenuAccessibility`, `Announcer`). A Settings pop-up button reads the
   setting's name and its value.
-- **Sidebar folders.** A label or folder row, the "Labels"/"Folders" header
-  and the account row have the enabled lines of their right-click menu as
+- **Sidebar rows.** A mailbox, label or folder row, the "Labels"/"Folders"
+  header and the account row have the enabled lines of their right-click menu as
   actions, and Show Menu; the delete confirmation is a labelled modal group
   (see Folders and labels).
 - **Actions shown on hover** are also accessibility actions: "Remove" on a

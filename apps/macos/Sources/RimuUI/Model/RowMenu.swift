@@ -57,6 +57,8 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
     case blockSender
     /// Take the row's sender off the blocked list.
     case unblockSender
+    /// Mark everything in a sidebar mailbox read.
+    case markAllRead
     /// Name a new label inside a sidebar label (Gmail).
     case newLabelInside
     /// Name a new folder inside a sidebar folder.
@@ -99,6 +101,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .showRawMessage: return MailCommand.showRawMessage.title
         case .renameSavedSearch: return "Rename"
         case .removeSavedSearch: return "Remove"
+        case .markAllRead: return MailboxActionText.markAllRead
         case .newLabelInside: return "New Label Inside…"
         case .newFolderInside: return "New Folder Inside…"
         case .newLabel: return "New Label…"
@@ -141,7 +144,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .move: label = MailCommand.move.shortcutLabel(in: preset)
         case .label: label = MailCommand.label.shortcutLabel(in: preset)
         case .print, .saveMessage, .showHeaders, .showRawMessage: return key
-        case .cancelSend, .renameSavedSearch, .removeSavedSearch, .blockSender, .unblockSender, .newLabelInside,
+        case .cancelSend, .renameSavedSearch, .removeSavedSearch, .blockSender, .unblockSender, .markAllRead, .newLabelInside,
             .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder:
             return nil
         }
@@ -169,7 +172,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .showHeaders: return "⇧⌘H"
         case .showRawMessage: return "⌥⌘U"
         case .openInWindow, .cancelSend, .renameSavedSearch, .removeSavedSearch, .blockSender, .unblockSender,
-            .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder:
+            .markAllRead, .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder:
             return nil
         }
     }
@@ -203,6 +206,8 @@ public enum RowMenuSubject: Hashable, Sendable {
     case savedSearch(Int64)
     /// A label or folder row of the sidebar, its Labels / Folders header or an account row.
     case folder(FolderMenuSubject)
+    /// A unified mailbox at the top of the sidebar.
+    case smartMailbox(SmartMailbox)
 }
 
 /// What the open menu acts on.
@@ -220,6 +225,8 @@ public enum RowMenuTarget: Equatable, Sendable {
     case savedSearch(Int64)
     /// A label or folder row of the sidebar, its Labels / Folders header or an account row.
     case folder(FolderMenuSubject)
+    /// A unified mailbox at the top of the sidebar.
+    case smartMailbox(SmartMailbox)
 }
 
 /// The open menu.

@@ -18,11 +18,13 @@ extension AppModel {
         guard let (_, entries) = accessibilityMenu(for: subject) else {
             return []
         }
-        if case .folder = subject {
-            // A sidebar folder row offers every enabled line of its menu, in the menu's order.
+        switch subject {
+        case .folder, .smartMailbox:
+            // A sidebar row offers every enabled line of its menu, in the menu's order.
             return RowAccessibility.enabledItems(of: entries)
+        case .conversation, .child, .outgoing, .savedSearch:
+            return RowAccessibility.actions(from: entries)
         }
-        return RowAccessibility.actions(from: entries)
     }
 
     /// Carry out a named action on one row, as its right-click menu would
@@ -52,7 +54,7 @@ extension AppModel {
             await childClicked(row: row, message: message, .activate)
         case .outgoing(let id):
             outbox.select(id)
-        case .savedSearch, .folder:
+        case .savedSearch, .folder, .smartMailbox:
             // Sidebar rows activate as their own buttons do.
             return
         }
@@ -88,6 +90,8 @@ extension AppModel {
         case .folder(let folder):
             let entries: [RowMenuEntry] = folderMenuEntries(for: folder)
             return entries.isEmpty ? nil : (.folder(folder), entries)
+        case .smartMailbox(let kind):
+            return (.smartMailbox(kind), smartMailboxMenuEntries(for: kind))
         }
     }
 

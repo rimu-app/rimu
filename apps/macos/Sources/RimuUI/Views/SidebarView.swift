@@ -57,7 +57,7 @@ struct SidebarView: View {
         .onAppear(perform: watchRightClicks)
     }
 
-    /// Open a saved search's or a folder row's menu for a right-click on its row. The menu
+    /// Open a mailbox's, a saved search's or a folder row's menu for a right-click on its row. The menu
     /// opens after every other click watcher has seen the click, so the
     /// message list's "a right-click elsewhere closes the menu" does not
     /// close this one.
@@ -75,6 +75,10 @@ struct SidebarView: View {
             case .folder(let folder):
                 DispatchQueue.main.async {
                     model.openFolderMenu(folder, at: point)
+                }
+            case .smartMailbox(let kind):
+                DispatchQueue.main.async {
+                    model.openSmartMailboxMenu(kind, at: point)
                 }
             case .conversation, .child, .outgoing:
                 return
@@ -112,6 +116,10 @@ struct SidebarView: View {
                     action: { choose(selection) },
                     leading: { IconView(SmartMailboxText.icon(of: smart.kind)) }
                 )
+                .rowMenu(
+                    .smartMailbox(smart.kind), clicks: rightClicks, ringed: model.rowMenuRing == .smartMailbox(smart.kind),
+                    cornerRadius: 6)
+                .sidebarRowAccessibility(model: model, subject: .smartMailbox(smart.kind))
                 if smart.kind == .sent && model.showsOutboxRow {
                     outboxRow
                 }

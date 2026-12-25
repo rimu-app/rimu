@@ -3,8 +3,8 @@ import SwiftUI
 
 /// An expanded account's items in the sidebar: its own mailboxes, then the
 /// "Labels" or "Folders" header with the label tree, indented 14, 1 apart.
-/// Every row but a parent that is not a folder of its own answers a
-/// right-click with the folder menu (Figma "35 · Folder management"), and a
+/// Every row answers a right-click with its menu: what acts on its mail,
+/// then the folder lines (Figma "35 · Folder management"); a
 /// folder being named or renamed shows as the name field in its place.
 struct SidebarAccountItems: View {
     /// The main window model.
@@ -138,7 +138,7 @@ struct SidebarAccountItems: View {
 
     /// One label or folder row: a label selects its mailbox and has the
     /// folder menu; a parent that is not a label of its own selects the
-    /// mail of every label under it and has no menu.
+    /// mail of every label under it, which is what its menu acts on.
     ///
     /// - Parameter row: The row.
     /// - Returns: The item, or the name field while it is being renamed.
@@ -154,7 +154,10 @@ struct SidebarAccountItems: View {
                 .rowMenu(.folder(subject), clicks: rightClicks, ringed: model.rowMenuRing == .folder(subject), cornerRadius: 6)
                 .sidebarFolderAccessibility(model: model, subject: subject)
         } else {
+            let subject: FolderMenuSubject = .labelGroup(accountID: section.id, path: row.path)
             labelButton(row)
+                .rowMenu(.folder(subject), clicks: rightClicks, ringed: model.rowMenuRing == .folder(subject), cornerRadius: 6)
+                .sidebarFolderAccessibility(model: model, subject: subject)
         }
     }
 
@@ -176,29 +179,22 @@ struct SidebarAccountItems: View {
         )
     }
 
-    /// One of the account's own mailboxes; outside Gmail it has the folder
-    /// menu with "New Folder Inside…".
+    /// One of the account's own mailboxes; outside Gmail its menu has "New
+    /// Folder Inside…" too.
     ///
     /// - Parameter mailbox: The mailbox.
     /// - Returns: The item.
-    @ViewBuilder
     private func item(_ mailbox: MailboxInfo) -> some View {
         let selection: SidebarSelection = .mailbox(id: mailbox.id)
-        let button = SidebarItem(
+        let subject: FolderMenuSubject = .role(accountID: section.id, mailboxID: mailbox.id)
+        return SidebarItem(
             title: MailboxOrdering.sidebarTitle(of: mailbox),
             count: mailbox.unread,
             isSelected: model.sidebar.selection == selection,
             action: { choose(selection) },
             leading: { IconView(section.icon(of: mailbox)) }
         )
-        if section.account.usesLabels {
-            // Gmail's own mailboxes have no menu.
-            button
-        } else {
-            let subject: FolderMenuSubject = .role(accountID: section.id, mailboxID: mailbox.id)
-            button
-                .rowMenu(.folder(subject), clicks: rightClicks, ringed: model.rowMenuRing == .folder(subject), cornerRadius: 6)
-                .sidebarFolderAccessibility(model: model, subject: subject)
-        }
+        .rowMenu(.folder(subject), clicks: rightClicks, ringed: model.rowMenuRing == .folder(subject), cornerRadius: 6)
+        .sidebarFolderAccessibility(model: model, subject: subject)
     }
 }
