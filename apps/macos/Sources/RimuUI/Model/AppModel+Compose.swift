@@ -261,6 +261,9 @@ extension AppModel {
     ///
     /// - Parameter editor: The editor.
     func showInWindow(_ editor: ComposeModel) {
+        // The compose window shows the whole text: the attachment check reads all of it.
+        editor.attachmentWarning.ownText = nil
+        editor.templates.fillsLater = true
         if compose.model(for: editor.id) != nil {
             compose.requestWindow(editor.id)
             return
@@ -268,9 +271,6 @@ extension AppModel {
         for reader in [reader] + conversationTabs.map(\.reader) where reader.quickReply?.compose === editor {
             reader.quickReply = nil
         }
-        // The compose window shows the whole text: the attachment check reads all of it.
-        editor.attachmentWarning.ownText = nil
-        editor.templates.fillsLater = true
         compose.open(editor)
     }
 
@@ -316,8 +316,11 @@ extension AppModel {
         model.giveDraftBack = { [weak self] id, token in
             self?.compose.giveBack(id, token)
         }
-        model.onDraftTouched = { [weak self] id in
+        model.onDraftTouched = { [weak self, weak model] id in
             self?.draftChanged(id)
+            if let model {
+                self?.noteWritten(model)
+            }
         }
         model.onDraftGone = { [weak self] id in
             self?.draftGone(id)

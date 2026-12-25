@@ -42,6 +42,8 @@ public final class ComposeCenter {
     /// The editors kept after they closed because their last save
     /// failed: registered, with no window and no keyboard.
     @ObservationIgnored private var kept: Set<UUID> = []
+    /// The windows that were closed and whose editors still write what they hold.
+    @ObservationIgnored private var closingWindows: [UUID: Task<Void, Never>] = [:]
 
     /// A weak reference to an editor.
     private struct WeakEditor {
@@ -214,12 +216,23 @@ public final class ComposeCenter {
     public func beginClosingWindow(_ model: ComposeModel) -> Task<Void, Never> {
         model.noteLeft()
         model.failuresWhenLeft = model.failedAdditions
-        return Task { @MainActor in
+        let closing: Task<Void, Never> = Task { @MainActor in
             await model.windowDidClose()
             if !awaitAdditions(of: model) {
                 windowClosed(model.id)
             }
+            closingWindows[model.id] = nil
         }
+        closingWindows[model.id] = closing
+        return closing
+    }
+
+    /// Wait until a compose window that is closing, if it is, has written
+    /// what it holds and is forgotten, kept or open again.
+    ///
+    /// - Parameter id: The window id.
+    func windowClosingFinished(_ id: UUID) async {
+        await closingWindows[id]?.value
     }
 
     /// Close a compose window (`beginClosingWindow`) and wait until its editor is written.

@@ -4,13 +4,16 @@ import Foundation
 /// last for it. An editor holds all of a draft: what it saved, what it has
 /// not saved, the account chosen in it. A saved draft has one editor at a
 /// time, so the last one has the last version, whether it is open, idle or
-/// closed. The editors are held here, so none is lost by closing.
+/// closed. The editors are held here, so none is lost by closing. So are
+/// those of drafts written while the removal runs, which no dialog named.
 @MainActor
 struct NamedDrafts {
     /// What dialogs named that were not decided against.
     private var asked: [Int64: [ComposeModel]] = [:]
     /// What the answer was about, for each removal that runs.
     private var answered: [Int64: [ComposeModel]] = [:]
+    /// What was written for an account while its removal runs, also when it was closed since.
+    private var written: [Int64: [ComposeModel]] = [:]
 
     /// The drafts dialogs named for an account.
     ///
@@ -46,6 +49,33 @@ struct NamedDrafts {
         answered[accountID] = named(for: accountID).filter { ids.contains($0.id) }
     }
 
+    /// The drafts written for an account since its removal began: nobody was
+    /// asked about them, unless they were named before.
+    ///
+    /// - Parameter accountID: The account being removed.
+    /// - Returns: Their editors, also those that have closed.
+    func written(for accountID: Int64) -> [ComposeModel] {
+        written[accountID] ?? []
+    }
+
+    /// A draft was written for an account that is being removed: its saved
+    /// version may go with the account, so the editor is held.
+    ///
+    /// - Parameters:
+    ///   - editor: The editor.
+    ///   - accountID: The account.
+    mutating func noteWritten(_ editor: ComposeModel, of accountID: Int64) {
+        written[accountID] = Self.union(written[accountID] ?? [], [editor])
+    }
+
+    /// No removal of the account runs any more: what was written meanwhile
+    /// is settled, or saved in the account as any draft.
+    ///
+    /// - Parameter accountID: The account.
+    mutating func letGoOfWritten(_ accountID: Int64) {
+        written[accountID] = nil
+    }
+
     /// The user decided against removing an account. A removal that runs keeps its drafts.
     ///
     /// - Parameter accountID: The account.
@@ -79,6 +109,7 @@ struct NamedDrafts {
         }
         asked = asked.mapValues(replacing)
         answered = answered.mapValues(replacing)
+        written = written.mapValues(replacing)
     }
 
     /// Two lists of editors as one.

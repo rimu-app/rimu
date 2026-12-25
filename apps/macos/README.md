@@ -753,8 +753,9 @@ The label column and the box grow with the text size.
   accounts without that answer: one the dialog did not name makes it ask
   again (`confirmRemoval`); one it named counts until it is discarded or
   sent, whatever becomes of its window (`NamedDrafts`): it is kept in its
-  last version, or in the account chosen in it meanwhile. One opened while
-  the removal runs stays open with "Choose an account" in From. Cancel
+  last version, or in the account chosen in it meanwhile. One opened or
+  written while the removal runs stays with "Choose an account" in From; if
+  it was closed by then, its window opens again. Cancel
   counts until the core starts deleting. Remove first lets nothing
   new start for the account (a sync round, a delivery pass, a send, live
   updates) and drops what its running work still reports (no failure,

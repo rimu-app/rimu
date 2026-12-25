@@ -53,9 +53,10 @@ extension AppModel {
     /// is removed now. A named draft goes, or becomes a new draft of the
     /// other account and is saved there, in the version its last editor has,
     /// also when that has closed. One the user gave another account since is
-    /// that account's. One that was not named (opened
-    /// while the account was being removed) stays open as it is, without an
-    /// account until the user chooses one in its From field. A quick reply
+    /// that account's. One that was not named (opened or written while the
+    /// account was being removed) stays as it is, without an account until
+    /// the user chooses one in its From field; when it was closed by then its
+    /// window opens again. A quick reply
     /// that stays after its conversation went moves to a compose window; one
     /// of another account is saved there as a draft. An editor with nothing
     /// in it closes. Drafts of other accounts that answer a deleted message
@@ -67,7 +68,7 @@ extension AppModel {
     ///   - chosen: The user's choice for the drafts the dialog named.
     func settleDrafts(ofRemoved accountID: Int64, mailboxes: Set<Int64>, chosen: RemovedDrafts) async {
         let open: [ComposeModel] = openDrafts
-        for editor in settings.namedDrafts.answered(for: accountID)
+        for editor in settings.namedDrafts.answered(for: accountID) + settings.namedDrafts.written(for: accountID)
         where editor.draft.accountID == accountID && isDraftLeft(editor) && !open.contains(where: { $0 === editor }) {
             // Closed: whoever opens the draft from here on gets this editor.
             compose.keepUnsaved(editor)
@@ -92,6 +93,7 @@ extension AppModel {
         _ editor: ComposeModel, ofRemoved accountID: Int64, mailboxes: Set<Int64>, chosen: RemovedDrafts
     ) async {
         let deleted: Set<UInt64> = await deletedMessages(of: editor)
+        await compose.windowClosingFinished(editor.id)
         await editor.closeFinished()
         await editor.saveFinished()
         guard !editor.isDiscarded else {
@@ -112,11 +114,15 @@ extension AppModel {
         let isOfRemoved: Bool = editor.draft.accountID == accountID
         let hadSavedDraft: Bool = editor.savedDraftID != nil
         noteDeletedRow(of: editor, ofRemoved: accountID)
+        let box: QuickReplyModel? = reader?.quickReply
+        let isRegistered: Bool = compose.model(for: editor.id) != nil
+        let isShown: Bool = (isRegistered && !compose.isKept(editor.id)) || box?.isOpen == true
         var destination: Int64?
         if isOfRemoved {
             let isNamed: Bool = settings.namedDrafts.answered(for: accountID).contains { $0 === editor }
-            // A quick reply's box may have been closed since it was named.
-            let stays: Bool = isOpenDraft(editor) || (isNamed && editor.isWorthKeeping)
+            let isWritten: Bool = settings.namedDrafts.written(for: accountID).contains { $0 === editor }
+            let isOpen: Bool = (isRegistered || box != nil) && isOpenDraft(editor)
+            let stays: Bool = isOpen || ((isNamed || isWritten) && editor.isWorthKeeping)
             guard stays, !(isNamed && chosen == .delete) else {
                 editor.abandon()
                 reader?.quickReply = nil
@@ -127,7 +133,7 @@ extension AppModel {
         }
         editor.leaveRemovedAccount(
             accountID, for: sidebar.accounts.filter { $0.id != accountID }, withoutMessages: deleted, movingTo: destination)
-        if isOfRemoved, losesConversation || (destination == nil && compose.isKept(editor.id)) {
+        if isOfRemoved, losesConversation || (destination == nil && !isShown) {
             showInWindow(editor)
         }
         // Also one given another account, but not saved there before the old one went.
@@ -229,7 +235,8 @@ extension ComposeModel {
     }
 
     /// Go on without a removed account: links to deleted messages go. A
-    /// draft stored in it has no saved draft any more. A draft of it becomes
+    /// draft stored in it has no saved draft any more, so all of its text
+    /// counts as unsaved, also in one opened and not changed. A draft of it becomes
     /// one of another account, with that account's signature in place of an
     /// untouched one, only when that account is given.
     ///
@@ -265,6 +272,9 @@ extension ComposeModel {
         }
         guard hasLostRow || (isOfRemoved && savedDraftID == nil) else {
             return
+        }
+        if hasLostRow, wasUntouched, !startsFresh {
+            initialDraft = ComposeDraft(accountID: removed, to: "", subject: "", markdown: "")
         }
         savedDraftID = nil
         savedContent = nil
