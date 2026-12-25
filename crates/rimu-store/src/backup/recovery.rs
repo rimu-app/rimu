@@ -9,7 +9,8 @@
 //! 2. What can be read from the copy is written as a backup file
 //!    (`salvaged`), and then `plan` is, which says what was missing from it
 //!    and which automatic backup fills that. From here a recovery that was
-//!    interrupted goes on with step 3.
+//!    interrupted goes on with step 3, unless an earlier version wrote the
+//!    plan: that may say less, so the copy is read again.
 //! 3. A new database is made beside the old one (`new.db`), and both are put
 //!    into it, the salvaged data first: it is newer. A file either names
 //!    that is not on this Mac is taken from the newest automatic backup that
@@ -97,9 +98,9 @@ pub struct RecoveryReport {
     pub kept_files: usize,
 }
 
-/// What steps 1 and 2 found out, kept for a recovery that is interrupted.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
+/// What steps 1 and 2 found out, kept for a recovery that is interrupted. One
+/// without all of these fields is an [`EarlierPlan`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Plan {
     /// The name of the directory the damaged files go to.
     folder: String,
@@ -110,6 +111,15 @@ struct Plan {
     unread_templates: Vec<TemplateData>,
     /// The keys of the templates the user removed.
     removed_templates: BTreeSet<String>,
+}
+
+/// What the plan of every version says.
+#[derive(Debug, Clone, Default, Deserialize)]
+struct EarlierPlan {
+    /// As in [`Plan`].
+    folder: String,
+    /// As in [`Plan`].
+    incomplete: BTreeSet<String>,
 }
 
 /// Whether a recovery was started and has not put its new database in place.
@@ -146,9 +156,18 @@ pub fn recover(places: &RecoveryPlaces, now: i64) -> Result<RecoveryReport, Back
     crate::private_dir::create_private_dir(&work)?;
     let _lock = lock(&work)?;
     let messages = BlobStore::open(&places.store.join(BLOBS_DIR))?;
-    let plan = match read_plan(&work) {
-        Some(plan) => plan,
-        None => match salvage(places, &work, &messages, now) {
+    let plan = match (read_plan(&work), read_earlier_plan(&work)) {
+        (Some(plan), _) => plan,
+        // A copy that does not open now tells no more than was read from it.
+        (None, Some(earlier)) if open_copy(&work).is_none() && Backup::read(&work.join(SALVAGED)).is_ok() => Plan {
+            folder: earlier.folder,
+            incomplete: earlier.incomplete,
+            unread_templates: Vec::new(),
+            removed_templates: BTreeSet::new(),
+        },
+        // The damaged files may have been moved, but their copy is here.
+        (None, Some(earlier)) => read_damaged(places, &work, &messages, earlier, now)?,
+        (None, None) => match salvage(places, &work, &messages, now) {
             Ok(plan) => plan,
             Err(error) => {
                 // Nothing was moved yet: the next try starts afresh, and a
@@ -179,11 +198,18 @@ fn lock(work: &Path) -> Result<File, BackupError> {
     }
 }
 
-/// The plan of an interrupted recovery whose salvaged data is whole.
+/// The plan of an interrupted recovery whose salvaged data is whole. Input:
+/// the working directory. Returns `None` also for one that says less.
 fn read_plan(work: &Path) -> Option<Plan> {
     let plan: Plan = serde_json::from_slice(&std::fs::read(work.join(PLAN)).ok()?).ok()?;
     Backup::read(&work.join(SALVAGED)).ok()?;
     Some(plan)
+}
+
+/// What a plan that [`read_plan`] cannot use says all the same. Input: the
+/// working directory.
+fn read_earlier_plan(work: &Path) -> Option<EarlierPlan> {
+    serde_json::from_slice(&std::fs::read(work.join(PLAN)).ok()?).ok()
 }
 
 /// Steps 1 and 2: read what can be read from a copy of the damaged files.
@@ -204,6 +230,22 @@ fn salvage(places: &RecoveryPlaces, work: &Path, messages: &BlobStore, now: i64)
     }
     let _ = std::fs::remove_file(with_suffix(&work.join(COPY), "-shm"));
     check_damaged(&original, &work.join(COPY), &places.store.join(BLOBS_DIR))?;
+    let start = EarlierPlan { folder: free_folder(&places.damaged, now), incomplete: BTreeSet::new() };
+    read_damaged(places, work, messages, start, now)
+}
+
+/// Step 2: read what can be read from the copy.
+///
+/// Inputs: the places, the working directory, the message files, the directory
+/// for the damaged files with the tables that are known to be damaged, and the
+/// time. Returns the plan, which is on disk by then.
+fn read_damaged(
+    places: &RecoveryPlaces,
+    work: &Path,
+    messages: &BlobStore,
+    earlier: EarlierPlan,
+    now: i64,
+) -> Result<Plan, BackupError> {
     let templates = places.store.join(TEMPLATE_FILES_DIR);
     let (snapshot, version) = match open_copy(work) {
         Some(conn) => match crate::schema::version_of(&conn) {
@@ -217,8 +259,8 @@ fn salvage(places: &RecoveryPlaces, work: &Path, messages: &BlobStore, now: i64)
     let data = automatic::to_json(&snapshot)?;
     automatic::write_snapshot(&snapshot, &data, files, &work.join(SALVAGED), version, now)?;
     let plan = Plan {
-        folder: free_folder(&places.damaged, now),
-        incomplete: snapshot.incomplete.iter().map(|table| table.to_string()).collect(),
+        folder: earlier.folder,
+        incomplete: snapshot.incomplete.iter().map(|table| table.to_string()).chain(earlier.incomplete).collect(),
         unread_templates: snapshot.unread_templates,
         removed_templates: snapshot.removed_templates,
     };
