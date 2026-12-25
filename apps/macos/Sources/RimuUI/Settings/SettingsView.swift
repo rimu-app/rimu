@@ -60,6 +60,11 @@ public struct SettingsView: View {
                     }
                 }
                 .overlay {
+                    if let request = model.backup.importRequest {
+                        ImportBackupDialog(model: model, request: request)
+                    }
+                }
+                .overlay {
                     if let editor = model.rules.editor {
                         RuleEditorDialog(model: model, editor: editor)
                     }

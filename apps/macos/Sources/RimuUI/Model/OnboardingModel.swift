@@ -135,6 +135,12 @@ public final class OnboardingModel {
     public private(set) var accountName: String = ""
     /// How the account being fixed signs in today; `nil` when adding an account.
     public let fixingAuth: AuthMethod?
+    /// Whether the account being fixed was never signed in to on this Mac
+    /// (an import added it), so no saved password was refused.
+    let isFirstSignIn: Bool
+    /// The servers an imported file names for the account, put into the form
+    /// for the user to check.
+    @ObservationIgnored private let proposed: ServerInfo?
     /// Whether the form is switching an account that signs in with Google to
     /// an app password (`OnboardingModel+Switch.swift`).
     public internal(set) var switchingToAppPassword: Bool = false
@@ -205,6 +211,8 @@ public final class OnboardingModel {
         self.opener = opener
         self.fixingAccountID = nil
         self.fixingAuth = nil
+        self.isFirstSignIn = false
+        self.proposed = nil
         self.editsServers = false
         self.step = .welcome
         checkGoogleAvailability()
@@ -221,18 +229,22 @@ public final class OnboardingModel {
     ///   - account: The account.
     ///   - editsServers: Whether its servers are being edited rather than its
     ///     sign-in fixed (accounts that sign in with a password only).
+    ///   - proposed: The servers an imported file names, for an account that
+    ///     has none yet; `nil` to guess them. Gmail's always become its own.
     ///   - service: The mail core.
     ///   - secrets: Where the secret is stored.
     ///   - opener: Opens the Google sign-in page in the browser.
     public init(
-        fixing account: AccountInfo, editsServers: Bool = false, service: MailService, secrets: SecretStore,
-        opener: UrlOpener
+        fixing account: AccountInfo, editsServers: Bool = false, proposed: ServerInfo? = nil, service: MailService,
+        secrets: SecretStore, opener: UrlOpener
     ) {
         self.service = service
         self.secrets = secrets
         self.opener = opener
         self.fixingAccountID = account.id
         self.fixingAuth = account.auth
+        self.isFirstSignIn = !account.canSync
+        self.proposed = proposed
         self.editsServers = editsServers
         self.accountName = AccountText.name(of: account)
         self.name = account.displayName
@@ -249,6 +261,9 @@ public final class OnboardingModel {
             self.provider = .outlook
         case .password:
             self.step = .form
+            if let proposed, GmailSetup.isGoogleHost(proposed.imapHost) {
+                self.provider = .gmail
+            }
         }
         if editsServers {
             checkSavedPassword()
@@ -342,7 +357,7 @@ public final class OnboardingModel {
             return Self.switchSubtitle
         }
         if editsServers {
-            return accountName == email ? email : "\(accountName) · \(email)"
+            return accountLine
         }
         let domain: String = email.split(separator: "@").last.map(String.init) ?? ""
         switch provider {
@@ -361,6 +376,9 @@ public final class OnboardingModel {
             if filledGoogleServers {
                 return "\(domain) gets its mail through Google, so we filled in Gmail’s servers. Check the rest."
             }
+            if isFirstSignIn {
+                return accountLine
+            }
             if fixingAccountID != nil {
                 return "The server refused the saved password. Enter it again."
             }
@@ -368,6 +386,11 @@ public final class OnboardingModel {
                 ? "Enter your address and we fill in what we can find. Check the rest."
                 : "We filled in what we could find for \(domain). Check the rest."
         }
+    }
+
+    /// The account being fixed: "Personal · me@example.org", or its address alone.
+    private var accountLine: String {
+        accountName == email ? email : "\(accountName) · \(email)"
     }
 
     /// The title of the form.
@@ -605,6 +628,11 @@ public final class OnboardingModel {
         guessTask?.cancel()
         let address: String = providerAddress
         guard address.contains("@") else {
+            return
+        }
+        if let proposed {
+            hasStoredServers = true
+            fill(proposed)
             return
         }
         let service: MailService = self.service

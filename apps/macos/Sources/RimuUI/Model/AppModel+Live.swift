@@ -299,8 +299,14 @@ extension AppModel {
     ///   - editsServers: Whether its servers are to be edited rather than its sign-in fixed.
     func beginSignInFix(account: AccountInfo, editsServers: Bool = false) {
         let model: OnboardingModel = OnboardingModel(
-            fixing: account, editsServers: editsServers, service: service, secrets: secrets, opener: environment.urlOpener)
-        model.onAdded = { [weak self] id in await self?.accountAdded(id, fixed: true) }
+            fixing: account, editsServers: editsServers, proposed: account.canSync ? nil : backup.proposedServers[account.id],
+            service: service, secrets: secrets, opener: environment.urlOpener)
+        // One an import added was never signed in to here: it starts like a new one.
+        let isKnown: Bool = account.canSync
+        model.onAdded = { [weak self] id in
+            self?.backup.proposedServers[id] = nil
+            await self?.accountAdded(id, fixed: isKnown)
+        }
         onboarding = model
         wantsOnboardingWindow = true
     }
@@ -315,7 +321,9 @@ extension AppModel {
     public func onboardingClosed() {
         onboarding?.cancelBrowserSignIn()
         onboarding?.password = ""
+        let closed: OnboardingModel? = onboarding
         onboarding = nil
+        continueImportedSignIns(after: closed)
     }
 
     /// After an account was added or its password fixed: load it, sync it

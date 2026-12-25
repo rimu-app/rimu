@@ -21,6 +21,10 @@ struct MessageListView: View {
             if let error = model.list.loadError {
                 errorBanner(error)
             }
+            if let banner = model.heldMessagesBanner {
+                StatusBanner(content: banner, icon: .draft) { Task { await model.showHeldMessages() } }
+                    .padding(8)
+            }
             content
         }
         .background(Palette.window)

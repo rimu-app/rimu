@@ -18,10 +18,10 @@ struct RimuApp: App {
         LegacyMigration.adoptSettingsIfNeeded()
     }
 
-    /// The main window and its menu commands, then the onboarding, settings,
-    /// activity, compose, message and message source windows.
+    /// The main window and its menu commands, then the recovery, onboarding,
+    /// settings, activity, compose, message and message source windows.
     var body: some Scene {
-        Window("Rimu", id: "main") {
+        Window("Rimu", id: RootView.sceneID) {
             RootView(launcher: launcher)
         }
         .windowStyle(.hiddenTitleBar)
@@ -29,6 +29,13 @@ struct RimuApp: App {
         .commands {
             RimuCommands(launcher: launcher, preset: KeymapPreset(rawValue: presetName) ?? .gmail)
         }
+        Window("Rimu", id: RecoveryWindow.sceneID) {
+            RecoveryWindow(launcher: launcher)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
+        // It opens by itself only: no item in the Window menu.
+        .commandsRemoved()
         Window("Add Account", id: OnboardingWindow.sceneID) {
             OnboardingWindow(launcher: launcher)
         }

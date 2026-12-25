@@ -597,7 +597,8 @@ The label column and the box grow with the text size.
   links), "New mail from:", "Undo send:", "Show quoted messages:",
   "Compose:" with "Warn about missing attachments" and under it "Reduce
   file size of new images", "Search:" with "Show
-  mail in Spotlight" and under it "Search by meaning", "Updates:" with
+  mail in Spotlight" and under it "Search by meaning", "Backup:" (see
+  Backup and recovery), "Updates:" with
   "Update automatically" and under it the version and "Check for Updates"
   (see Updates). "New mail from", a pop-up of the accounts in sidebar order
   (icon and name; the `general.newMailAccount` preference, the first account
@@ -1339,6 +1340,61 @@ Snapshot runs: `RIMU_SNAPSHOT_SETTINGS=templates` with
 `fields`, `menu` or `taken`; `RIMU_SNAPSHOT_COMPOSE_TEMPLATES=1` (or
 `empty`) opens a compose window with the Templates menu open. All in memory.
 
+### Backup and recovery
+
+What exists only on this Mac is backed up by the core every day (see "Backup
+and recovery" in `docs/architecture.md`). The app shows it in three places.
+
+**Settings › General, "Backup:"** (`BackupRow`): "Last backup today at 09:12"
+(the newest automatic backup; "No backup yet" without one), "Export…" and
+"Import…". Export asks for a place ("Rimu backup 2026-12-25.rimubackup") and
+writes the file. Import asks for a file, reads it and opens "Import this
+backup?" (`ImportBackupDialog`) with its date and its rules, templates,
+signatures, saved searches and drafts, without the kinds it has none of.
+Return imports, Esc cancels. Afterwards everything an import can add is read
+again (`AppModel+Backup`). A failure is a Danger banner at the top of the pane
+("Couldn't read <file>", "Couldn't export the backup", "Couldn't import the
+backup") with a short reason (`BackupFailure.reason`), until the next attempt
+or until the pane is left.
+
+**Accounts of an import** have no servers in the core, because a file must not
+decide where a password goes. For each, one after another, the "Sign in
+again" window opens with the servers the file names filled in
+(`BackupModel.proposedServers`), for the user to check; a password saved for
+that address is not used, one has to be typed. Gmail and Microsoft accounts
+get their own screens, whose servers are fixed. Closing the window without
+signing in ends the round; "Sign in again" in Settings › Accounts still fills
+in the file's servers until Rimu quits.
+
+**When the database cannot be opened.** `AppLauncher` opens the core with
+`openChecked`. Three errors have a `StartProblem` and a window of their own in
+place of the main one (`RecoveryWindow`, 560x220): a damaged database
+(Restore), one from a newer Rimu (Check for Updates) and a full disk (Try
+Again). The other errors are shown as text in the main window. The damaged
+window names the time of the newest backup that can be read; without one it
+says that the data is restored if it can be read. Restore runs
+`recoverDataDirectory`, then opens the core. If it fails, the reason stands
+beside the buttons and Restore can be pressed again; quitting halfway is safe.
+`WindowHandover` closes one window only once the other is on screen, because
+the app quits when its last window closes.
+
+The app does not ask `databaseDamaged()`: damage met while Rimu runs is
+noted by the core, and the next start checks the whole database and shows the
+damaged window.
+
+**Unsent messages** that a restore or an import puts into the Outbox are held
+there. Until the Outbox is shown, a banner over the list says so ("3 unsent
+messages are in the Outbox", "Show").
+
+`LaunchSteps` holds what launching asks of the core, so tests start
+`AppLauncher` on a fake (`AppLauncherTests`) or on the real core in a
+temporary directory (`RealCoreBackupTests`).
+
+Snapshot runs, all in memory: `RIMU_SNAPSHOT_RECOVERY` = `damaged`,
+`damaged-no-backup`, `restoring`, `failed`, `newer` or `disk`;
+`RIMU_SNAPSHOT_SETTINGS=general` with `RIMU_SNAPSHOT_BACKUP` = `row`,
+`import` or `failed`; `RIMU_SNAPSHOT_BACKUP=banner`.
+
 ### Spotlight
 
 Stored mail is listed in Spotlight (Core Spotlight, index `mail`, one item
@@ -1508,6 +1564,7 @@ collapsed message from you in its place.
 | `Sources/RimuUI/Views` | Sidebar (account rows, items, section headers, status line), toolbar and search field, tab bar, message list and rows, sender avatars (`SenderAvatar`), reading pane, also used by mail tabs (thread header, pinned header, From row, recipients, attachments, quick reply), undo bar, keycaps, icon buttons, empty states |
 | `Sources/RimuUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance, Reading and Notifications panes, settings rows and the form row (`FormRow`) |
 | `Sources/RimuUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box, the "Search by meaning" step |
+| `Sources/RimuUI/Recovery` | The window shown when the database cannot be opened, and the change between it and the main window |
 | `Sources/RimuUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
 | `Sources/RimuUI/Scans` | Reading the text in pictures and scanned PDFs: the background loop (`AppModel+Scans`), the recognizer (`SystemTextRecognizer`) and its pages (`ScanPages`) |
 | `Sources/RimuUI/Web` | The message web view's security: `rimu-cid` scheme handler, navigation policy and guard, locked-down configuration, the pool of reusable message web views (`MessageWebViewPool`), link cleaner, the isolated-world link hover script, the isolated-world script that darkens light-only mail (`DarkenScript`) and the native lifting of its dark logos (`ImageLifter`, `ImageLift`), the image context menu (`ImageMenuController`, `MessageImageActions`), the printer (`WebMessagePrinter`) |
