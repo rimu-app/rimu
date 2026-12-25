@@ -302,7 +302,7 @@ impl Store {
     ///
     /// Inputs: the account, the current time in Unix seconds, and whether
     /// every mailbox was just synced. Called before the due actions are read
-    /// and at the end of a sync; see [`settle`]. Returns how many can be sent
+    /// and at the end of a sync; see `settle`. Returns how many can be sent
     /// now that could not before.
     pub fn settle_undone_actions(&self, account: AccountId, now: i64, synced: bool) -> Result<usize> {
         const WAITING: &str = "SELECT id FROM action WHERE account_id = ?1 AND state = 'pending' AND uid = 0 ORDER BY id";
@@ -326,7 +326,8 @@ impl Store {
     /// still inside their undo window are left out, and so are those waiting
     /// after a passing refusal ([`Store::postpone_action`]) with every later
     /// action on the same message, since changes to a message keep their
-    /// order, and an opposite whose copy is not known yet ([`settle`]).
+    /// order, and an opposite whose copy is not known yet
+    /// ([`Store::settle_undone_actions`]).
     pub fn due_actions(&self, account: AccountId, now: i64) -> Result<Vec<Action>> {
         self.read(|conn| {
             let sql =
