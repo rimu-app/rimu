@@ -5,6 +5,7 @@ from __future__ import annotations
 import pathlib
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -92,20 +93,65 @@ class HistoryTests(unittest.TestCase):
 class PublishTests(unittest.TestCase):
     """Replacing the feed."""
 
+    def setUp(self) -> None:
+        """Lay out a folder for the feeds of two releases and the published one."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name)
+        self.destination = self.folder / "site" / "appcast.xml"
+
+    def write(self, name: str, text: str) -> pathlib.Path:
+        """Write a file in the folder. Inputs: its name and text. Returns its path."""
+        path = self.folder / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_a_slower_release_does_not_replace_a_newer_feed(self) -> None:
+        """Of two releases made from one feed, or from none, the second to finish is refused."""
+        for start in ("1", None):
+            with self.subTest(start=start):
+                self.destination.unlink(missing_ok=True)
+                saved = self.folder / "nothing.xml"
+                if start:
+                    self.destination.parent.mkdir(exist_ok=True)
+                    self.destination.write_text(start, encoding="utf-8")
+                    saved = self.write("saved.xml", start)
+                release_feed.publish(self.write("three.xml", "3 1"), saved, self.destination)
+                with self.assertRaises(release_feed.FeedError):
+                    release_feed.publish(self.write("two.xml", "2 1"), saved, self.destination)
+                self.assertEqual(self.destination.read_text(encoding="utf-8"), "3 1")
+
+    def test_releases_at_the_same_moment_take_turns(self) -> None:
+        """Exactly one of many that started from the same feed is published."""
+        done: list[str] = []
+
+        def release(name: str) -> None:
+            """Publish one feed and note it when it was not refused."""
+            try:
+                release_feed.publish(self.write(f"{name}.xml", name), self.folder / "nothing.xml", self.destination)
+            except release_feed.FeedError:
+                return
+            done.append(name)
+
+        threads = [threading.Thread(target=release, args=(str(number),)) for number in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(len(done), 1)
+        self.assertEqual(self.destination.read_text(encoding="utf-8"), done[0])
+
     def test_a_failure_leaves_the_old_feed(self) -> None:
         """When the rename fails the old feed is whole and no partial copy stays beside it."""
-        with tempfile.TemporaryDirectory() as name:
-            folder = pathlib.Path(name)
-            (folder / "new.xml").write_text("new", encoding="utf-8")
-            destination = folder / "site" / "appcast.xml"
-            destination.parent.mkdir()
-            destination.write_text("old", encoding="utf-8")
-            with mock.patch("os.replace", side_effect=OSError("no")), self.assertRaises(OSError):
-                release_feed.publish(folder / "new.xml", destination)
-            self.assertEqual(destination.read_text(encoding="utf-8"), "old")
-            self.assertEqual(list(destination.parent.iterdir()), [destination])
-            release_feed.publish(folder / "new.xml", destination)
-            self.assertEqual(destination.read_text(encoding="utf-8"), "new")
+        new, saved = self.write("new.xml", "new"), self.write("saved.xml", "old")
+        self.destination.parent.mkdir()
+        self.destination.write_text("old", encoding="utf-8")
+        with mock.patch("os.replace", side_effect=OSError("no")), self.assertRaises(OSError):
+            release_feed.publish(new, saved, self.destination)
+        self.assertEqual(self.destination.read_text(encoding="utf-8"), "old")
+        self.assertEqual(list(self.destination.parent.iterdir()), [self.destination])
+        release_feed.publish(new, saved, self.destination)
+        self.assertEqual(self.destination.read_text(encoding="utf-8"), "new")
 
 
 if __name__ == "__main__":

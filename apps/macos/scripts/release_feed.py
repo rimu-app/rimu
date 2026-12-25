@@ -4,12 +4,13 @@
     release_feed.py check-build --feed appcast.xml --build 171
     release_feed.py verify --feed new.xml --previous appcast.xml --archive Rimu.zip \\
         --app-version 1.0 --build 171 --url https://... --public-key KEY
-    release_feed.py publish --feed new.xml --destination appcast.xml
+    release_feed.py publish --feed new.xml --previous saved.xml --destination appcast.xml
 
 ``check-build`` refuses a build number that is not larger than every one in
 the feed. ``verify`` reads the entry of the new build out of the new feed and
 compares it with the archive, and makes sure the older entries are still
-there unchanged. ``publish`` puts the new feed in place in one step. A feed
+there unchanged. ``publish`` puts the new feed in place in one step, unless
+the published one is no longer the one the new feed was made from. A feed
 that does not exist yet counts as empty. Only the Python standard library is
 used; it runs with the Python 3.9 of Xcode.
 """
@@ -17,13 +18,15 @@ used; it runs with the Python 3.9 of Xcode.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import os
 import pathlib
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ElementTree
-from typing import NamedTuple
+from typing import Iterator, NamedTuple, Optional
 
 SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 VERIFIER = pathlib.Path(__file__).resolve().parent / "verify_signature.swift"
@@ -164,26 +167,55 @@ def verify_release(
         raise FeedError("the older entries of the feed changed")
 
 
-def publish(feed: pathlib.Path, destination: pathlib.Path) -> None:
-    """Replace the published feed in one step.
+@contextlib.contextmanager
+def locked(folder: pathlib.Path) -> Iterator[None]:
+    """Hold a folder for one release at a time.
 
-    Inputs: the new feed and the path it goes to. Returns nothing. The copy
-    is made beside the destination and renamed over it, so a failure at any
-    point leaves the old feed whole.
+    Input: the folder. Waits while another process holds it; nothing is
+    written, and the lock ends with the block or the process.
+    """
+    handle = os.open(folder, os.O_RDONLY)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(handle)
+
+
+def feed_bytes(path: pathlib.Path) -> Optional[bytes]:
+    """The content of the feed at a path. Input: the path. Returns None when there is no such file."""
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def publish(feed: pathlib.Path, previous: pathlib.Path, destination: pathlib.Path) -> None:
+    """Replace the published feed in one step, if it is still the one the new feed was made from.
+
+    Inputs: the new feed, the saved copy of the feed it was made from (no
+    such file when there was none) and the path it goes to. Returns nothing.
+    Raises FeedError when another release changed the published feed
+    meanwhile. Comparing and replacing happen under a lock. The copy is made
+    beside the destination and renamed over it, so a failure at any point
+    leaves the old feed whole.
     """
     destination.parent.mkdir(parents=True, exist_ok=True)
-    handle, name = tempfile.mkstemp(prefix=f".{destination.name}.", dir=destination.parent)
-    incoming = pathlib.Path(name)
-    try:
-        with os.fdopen(handle, "wb") as output:
-            output.write(feed.read_bytes())
-            output.flush()
-            os.fsync(output.fileno())
-        incoming.chmod(0o644)
-        os.replace(incoming, destination)
-    except BaseException:
-        incoming.unlink(missing_ok=True)
-        raise
+    with locked(destination.parent):
+        if feed_bytes(destination) != feed_bytes(previous):
+            raise FeedError(f"{destination} changed while this release was made: run the release again")
+        handle, name = tempfile.mkstemp(prefix=f".{destination.name}.", dir=destination.parent)
+        incoming = pathlib.Path(name)
+        try:
+            with os.fdopen(handle, "wb") as output:
+                output.write(feed.read_bytes())
+                output.flush()
+                os.fsync(output.fileno())
+            incoming.chmod(0o644)
+            os.replace(incoming, destination)
+        except BaseException:
+            incoming.unlink(missing_ok=True)
+            raise
 
 
 def main(argv: list[str]) -> int:
@@ -207,6 +239,7 @@ def main(argv: list[str]) -> int:
     verify.add_argument("--public-key", required=True)
     put = commands.add_parser("publish", help="replace the feed in one step")
     put.add_argument("--feed", type=pathlib.Path, required=True)
+    put.add_argument("--previous", type=pathlib.Path, required=True)
     put.add_argument("--destination", type=pathlib.Path, required=True)
     args = parser.parse_args(argv)
     try:
@@ -217,7 +250,7 @@ def main(argv: list[str]) -> int:
             expected = Entry(args.build, args.app_version, args.url, length, signature="")
             verify_release(read_feed(args.feed), read_feed(args.previous), expected, args.archive, args.public_key)
         elif args.command == "publish":
-            publish(args.feed, args.destination)
+            publish(args.feed, args.previous, args.destination)
         else:
             raise ValueError(f"Unhandled command: {args.command!r}")
     except (FeedError, OSError) as problem:

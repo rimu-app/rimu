@@ -3631,8 +3631,9 @@ It runs `package.sh` (signed, notarized, stapled), zips the app as
 [rimu-app/website](https://github.com/rimu-app/website) (older entries are
 kept). Before it writes the feed it reads the new entry back and compares its
 version, address, length and signature with the archive, using the public key
-in the app (`scripts/release_feed.py`); if anything differs the old feed
-stays. If a release was prepared but never published, restore the feed in the
+in the app (`scripts/release_feed.py`); if anything differs, an older entry
+changed in any way, or another release replaced the feed meanwhile, the old
+feed stays. If a release was prepared but never published, restore the feed in the
 website's checkout before running the script again for the same commit. It
 expects the website's repository checked out next to this one, as
 `../website` from the root of this repository; `RIMU_RELEASE_SITE` names its
