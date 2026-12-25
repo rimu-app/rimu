@@ -705,6 +705,8 @@ is added switched off. Importing a file twice adds nothing; files of templates
 that neither the store nor the file has are reported each time. Templates are
 equal only when their files are, by name and by hash; a backup may know the hash
 of bytes it lacks, and a file that is gone on either side still has its name.
+Among "Name", "Name (2)" and so on, one with all the files comes before one
+that lacks some.
 
 An imported file is untrusted. Besides the limits: addresses, host names,
 message ids, file names and MIME types are checked or cleaned, and rules are

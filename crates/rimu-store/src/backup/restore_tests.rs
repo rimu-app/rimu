@@ -523,6 +523,36 @@ fn a_template_with_another_file_is_not_taken_for_the_backups() {
     }
 }
 
+/// The backup lacks a file's bytes, and so does the template of its name
+/// here. One with a number after the name has them, also when the numbers
+/// before it are free: that one is the backup's, and nothing is lost.
+#[test]
+fn a_numbered_template_with_the_bytes_comes_before_one_without() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Store::open(&dir.path().join("source")).unwrap();
+    let file = source.store_template_file("rates.txt", "text/plain", b"rates").unwrap();
+    source.save_template(None, "Quote", "", "Our rates", &[file]).unwrap();
+    let data = Backup::read(&export(&source, dir.path())).unwrap().data;
+    for (copy, lost) in [("Quote (2)", 0), ("Quote (4)", 0), ("Another", 1)] {
+        let here = tempfile::tempdir().unwrap();
+        let store = Store::open(&here.path().join("store")).unwrap();
+        for name in ["Quote", copy] {
+            let file = store.store_template_file("rates.txt", "text/plain", b"rates").unwrap();
+            store.save_template(None, name, "", "Our rates", std::slice::from_ref(&file)).unwrap();
+            if name == "Quote" {
+                std::fs::remove_file(crate::templates::file_path(&store.template_files, &file.key).unwrap()).unwrap();
+            }
+        }
+        let backup = made_up(here.path(), &data);
+        for time in ["first", "second"] {
+            let report = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+            assert_eq!(report.already_there.templates, 1, "{copy}: {time}");
+            assert_eq!(LostParts::of(&report.lost).template_files, lost, "{copy}: {time}");
+            assert_eq!(store.templates().unwrap().len(), 2, "{copy}: {time}");
+        }
+    }
+}
+
 /// A template whose file is gone still says what the file is called: with
 /// another name it is not the backup's, which is added beside it once. What
 /// the backup lacks is told each time.

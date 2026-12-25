@@ -240,15 +240,29 @@ impl Restore<'_> {
 ///
 /// Inputs: its name, its content and the store's templates by name key. It
 /// is looked for, and named, under its own name and with "(2)", "(3)" and so
-/// on after it. Returns where it goes.
+/// on after it. Of several that it can be, it is the first with all files, or
+/// else the first of those that lack the fewest. Returns where it goes.
 fn place(name: &str, content: &TemplateContent, known: &HashMap<String, TemplateContent>) -> Place {
+    let mut free = None;
+    let mut found: Option<Vec<usize>> = None;
     for number in 1..=MAX_NAME_TRIES {
         let name = if number == 1 { name.to_string() } else { format!("{name} ({number})") };
         let key = crate::templates::name_key(&name);
-        let Some(there) = known.get(&key) else { return Place::New { name, key } };
-        if let Some(lacking) = content.same_as(there) {
+        let Some(there) = known.get(&key) else {
+            free.get_or_insert((name, key));
+            continue;
+        };
+        let Some(lacking) = content.same_as(there) else { continue };
+        if lacking.is_empty() {
             return Place::There { lacking };
         }
+        if found.as_ref().is_none_or(|best| lacking.len() < best.len()) {
+            found = Some(lacking);
+        }
     }
-    Place::NoName
+    match (found, free) {
+        (Some(lacking), _) => Place::There { lacking },
+        (None, Some((name, key))) => Place::New { name, key },
+        (None, None) => Place::NoName,
+    }
 }
