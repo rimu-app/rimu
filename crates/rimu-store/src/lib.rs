@@ -12,6 +12,7 @@ mod backup;
 mod batches;
 mod blobs;
 mod blocked_senders;
+mod conversation_actions;
 mod conversations;
 mod counts;
 mod damage;

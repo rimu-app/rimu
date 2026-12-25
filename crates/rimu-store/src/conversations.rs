@@ -1,6 +1,7 @@
 //! Conversation lists: one row per thread instead of one per message.
 
-use rusqlite::{params, OptionalExtension};
+use rimu_model::DocId;
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::db::Store;
 use crate::draft_copies::shown_as_local_draft;
@@ -306,6 +307,23 @@ pub(crate) fn marks_sql(listing: &Listing) -> String {
     )
 }
 
+/// The messages of a thread that have a server-confirmed copy in a mailbox,
+/// for [`Store::thread_members_in`] and the actions on whole conversations.
+///
+/// Inputs: the connection (or transaction), the mailbox and the thread.
+/// Returns the message ids, oldest first.
+pub(crate) fn members_in(conn: &Connection, mailbox: MailboxId, thread: ThreadId) -> Result<Vec<DocId>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT DISTINCT m.id FROM mailbox_message mm JOIN message m ON m.id = mm.message_id
+         WHERE mm.mailbox_id = ?1 AND m.thread_id = ?2 AND mm.uid > 0
+         ORDER BY m.date, m.id",
+    )?;
+    let rows = stmt
+        .query_map(params![mailbox.0, thread.0], |row| row.get::<_, i64>(0).map(|id| id as DocId))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 impl Store {
     /// The messages of a thread that have a server-confirmed copy in a mailbox.
     ///
@@ -317,17 +335,7 @@ impl Store {
         mailbox: MailboxId,
         thread: crate::types::ThreadId,
     ) -> Result<Vec<rimu_model::DocId>> {
-        self.read(|conn| {
-            let mut stmt = conn.prepare_cached(
-                "SELECT DISTINCT m.id FROM mailbox_message mm JOIN message m ON m.id = mm.message_id
-                 WHERE mm.mailbox_id = ?1 AND m.thread_id = ?2 AND mm.uid > 0
-                 ORDER BY m.date, m.id",
-            )?;
-            let rows = stmt
-                .query_map(params![mailbox.0, thread.0], |row| row.get::<_, i64>(0).map(|id| id as rimu_model::DocId))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
-        })
+        self.read(|conn| members_in(conn, mailbox, thread))
     }
 
     /// The mailboxes without a special role that hold a copy of any message
