@@ -203,13 +203,15 @@ final class EditorsAhead {
     }
 
     /// Hand over the next key kept for an editor whose text has the
-    /// keyboard now. After the last one nothing waits for it any more.
+    /// keyboard now. After the last one nothing waits for it any more. What
+    /// was typed for a box that was closed since is dropped: opened again it is another one.
     ///
     /// - Parameters:
     ///   - editor: Its `ComposeModel.id`.
     ///   - source: The window its text is in.
     /// - Returns: The key; `nil` when none is left, or its window is not in front yet.
     func takeNext(for editor: UUID, in source: KeySource) -> HeldKey? {
+        remove { $0.place?.editor == editor && !isStillThere($0) }
         if let index = coming.firstIndex(where: { Self.isReady($0, editor, in: source) && !$0.typed.isEmpty }) {
             return coming[index].typed.removeFirst()
         }

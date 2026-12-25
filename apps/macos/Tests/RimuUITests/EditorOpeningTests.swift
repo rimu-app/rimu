@@ -7,7 +7,7 @@ import XCTest
 @testable import RimuUI
 
 /// What is typed early belongs to one opening of an editor: not to the
-/// text a draft is moving away from.
+/// text a draft is moving away from, nor to the same draft opened again.
 @MainActor
 final class EditorOpeningTests: XCTestCase {
     /// A reply to message 1 of the conversation, with "a" in it.
@@ -92,6 +92,24 @@ final class EditorOpeningTests: XCTestCase {
         model.compose.windowBecameKey(id)
         own.window.makeFirstResponder(own.text)
         try await QuickReplyFixtures.waitUntil { own.text.string == "12" }
+    }
+
+    /// A reply closed before it had the keyboard and opened again: only what
+    /// was typed for this opening is in it.
+    func testAReplyOpenedAgainGetsNothingOfTheTimeBefore() async throws {
+        let service: FakeMailService = QuickReplyFixtures.makeService()
+        let (model, quick) = try await makeReply(service, isOpen: false)
+        let keys: KeyWindow = KeyWindow(model)
+        defer { keys.close() }
+        await model.start(.reply).value
+        XCTAssertTrue(model.reader.quickReply === quick)
+        try keys.type("old")
+        model.closeQuickReply()
+        await model.start(.reply).value
+        try keys.type("new")
+        try keys.focusBox()
+        try await QuickReplyFixtures.waitUntil { !model.suspendsWindowShortcuts }
+        XCTAssertEqual(keys.text.string, "new")
     }
 
     /// The app's main window, off screen.
