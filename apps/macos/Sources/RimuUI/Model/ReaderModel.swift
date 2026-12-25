@@ -129,6 +129,8 @@ public final class ReaderModel {
             }
         }
     }
+    /// When a message was last expanded here, or a conversation opened.
+    @ObservationIgnored private(set) var expandedAt: ContinuousClock.Instant = .now
     /// Those who wait until nothing is being loaded (`finishedLoading`).
     @ObservationIgnored private var waitingForLoad: [CheckedContinuation<Void, Never>] = []
     /// The thread's focused message: where `n`/`p` move from (and, once they
@@ -520,6 +522,7 @@ public final class ReaderModel {
         _ row: MessageRow, conversation: Bool, expanding target: UInt64? = nil, highlight: SearchHighlight? = nil,
         opening: ReaderOpening = .ofRow, isChoice: Bool = true
     ) -> ReaderLoad {
+        expandedAt = .now
         loadingMailbox = row.mailboxId
         switch opening {
         case .ofRow:
@@ -722,6 +725,9 @@ public final class ReaderModel {
         }
         if focusing {
             focusedID = id
+        }
+        if focusing {
+            expandedAt = .now
         }
         update(id) { $0.isExpanded = true }
         return FocusMove(id: id, wasExpanded: message.isExpanded)

@@ -78,6 +78,7 @@ extension AppModel {
         guard let change = change(by: command, on: target), let turn = takeTurn(change, in: order, as: given) else {
             return beginning(as: given) { await self.perform(command, from: origin, on: target) }
         }
+        turn.historyEffect = Self.historyEffect(of: command)
         return Task { await run(command, from: origin, on: target, as: turn, in: order) }
     }
 
@@ -122,13 +123,15 @@ extension AppModel {
     ///   - target: What it acts on.
     private func noteAtPress(_ command: MailCommand, on target: CommandTarget) {
         switch command {
+        case .markUnread, .markRead, .toggleRead:
+            noteMarks(target.rows)
         case .goToInbox, .filterUnread, .filterStarred, .filterAttachments:
             // They bring the mailbox tab in front.
             if change(by: command, on: target) != nil {
                 tabs.noteChoice()
             }
-        case .next, .previous, .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .markUnread, .markRead,
-            .toggleRead, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread,
+        case .next, .previous, .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .focusSearch, .clearSearch,
+            .undo, .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread,
             .firstInThread, .openCommandPalette, .addAccount, .openInNewTab, .openInNewWindow, .closeTab,
             .openConversation, .showActivity, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll,
             .print, .printConversation, .saveSearch, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,

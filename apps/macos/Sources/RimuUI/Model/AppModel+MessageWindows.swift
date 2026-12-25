@@ -48,6 +48,7 @@ extension AppModel {
         if let existing = messageWindows.window(forThread: row.threadId) {
             messageWindows.requestWindow(existing.id)
             await openAgain(existing, from: row, expanding: list.showsConversations ? nil : row.id, highlight: searchHighlight(for: row))
+            runningTurn?.arrive()
             return
         }
         notice = nil
@@ -59,6 +60,8 @@ extension AppModel {
         messageWindows.open(window)
         let hit: UInt64? = list.showsConversations ? nil : row.id
         await markExpandedRead(await window.load(row, expanding: hit, highlight: searchHighlight(for: row)), in: window.reader)
+        // A mark given right after comes after the one it got by being opened.
+        runningTurn?.arrive()
     }
 
     /// Whether a command can run while a message window has the keyboard:

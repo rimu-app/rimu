@@ -247,6 +247,8 @@ extension AppModel {
         var ids: [Int64] = []
         var done: [MessageRow] = []
         var failure: String?
+        // A mark comes after the one a message got by being expanded.
+        _ = await markingExpanded?.result
         for row in rows {
             guard let mailbox = row.mailboxId, actionMailboxIsListed(row) else {
                 failure = failure ?? Self.noMailboxForActions

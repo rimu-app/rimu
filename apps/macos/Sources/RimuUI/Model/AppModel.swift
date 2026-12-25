@@ -53,6 +53,11 @@ public final class AppModel {
     public let compose: ComposeCenter
     /// The outbox summary.
     public let outbox: OutboxModel
+    /// When the user last marked a conversation read or unread, by its thread.
+    @ObservationIgnored private var marked: [Int64: ContinuousClock.Instant] = [:]
+    /// Storing that expanded messages are read (`markExpandedRead`): the last
+    /// time, which is over once those before it are.
+    @ObservationIgnored var markingExpanded: Task<Void, Error>?
     /// Live inbox updates per account.
     public let push: PushCoordinator
     /// Sending queued mail and applying queued actions between sync rounds.
@@ -1193,11 +1198,13 @@ public final class AppModel {
     ///   - messages: The messages the reader expanded.
     ///   - shown: The reader that expanded them; the mailbox tab's when `nil`.
     func markExpandedRead(_ messages: [MessageRow], in shown: ReaderModel? = nil) async {
-        let unread: [MessageRow] = messages.filter { !$0.isRead && $0.mailboxId != nil }
+        let target: ReaderModel = shown ?? reader
+        let unread: [MessageRow] = messages.filter { message in
+            !message.isRead && message.mailboxId != nil && !(marked[message.threadId].map { $0 > target.expandedAt } ?? false)
+        }
         guard !unread.isEmpty else {
             return
         }
-        let target: ReaderModel = shown ?? reader
         let isMailboxReader: Bool = target === reader
         let service: MailService = self.service
         let targets: [(Int64, UInt64)] = unread.compactMap { row in row.mailboxId.map { ($0, row.id) } }
@@ -1207,12 +1214,18 @@ public final class AppModel {
         if isMailboxReader {
             updateRowReadState()
         }
-        do {
+        let earlier: Task<Void, Error>? = markingExpanded
+        let marking: Task<Void, Error> = Task {
+            _ = await earlier?.result
             try await Background.run {
                 for (mailbox, message) in targets {
                     _ = try service.setRead(mailboxId: mailbox, messageId: message, read: true)
                 }
             }
+        }
+        markingExpanded = marking
+        do {
+            try await marking.value
             await sidebar.load()
             if !isMailboxReader {
                 await list.reload()
@@ -1224,6 +1237,16 @@ public final class AppModel {
                 updateRowReadState()
             }
             notice = "Could not mark as read: \(ErrorText.describe(error))"
+        }
+    }
+
+    /// The user marks conversations read or unread: a message of theirs
+    /// expanded before that is not marked read any more.
+    ///
+    /// - Parameter rows: Their rows.
+    func noteMarks(_ rows: [MessageRow]) {
+        for row in rows {
+            marked[row.threadId] = .now
         }
     }
 
@@ -1374,6 +1397,8 @@ public final class AppModel {
         let tab: MailTab? = target.place.tab
         let accountID: Int64? = sidebar.account(owning: mailbox)?.id
         let label: String = read ? "Marked read" : "Marked unread"
+        // It comes after the mark a message got by being expanded.
+        _ = await markingExpanded?.result
         let failure: String = read ? MailCommand.markRead.title : MailCommand.markUnread.title
         do {
             let actions: UndoOffer.Actions? = try await Background.run {

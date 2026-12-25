@@ -37,7 +37,7 @@ extension AppModel {
         case .always:
             switch running.change {
             case .flags:
-                return order.hasWaiting || Self.marksRows(command)
+                return order.hasWaiting || Self.dependsOnMarks(command)
             case .rows, .selection, .list, .place, .cursor, .undone, nil:
                 return true
             }
@@ -48,20 +48,24 @@ extension AppModel {
         }
     }
 
-    /// Whether a command stars or marks rows: `s` twice does so and takes it back.
+    /// Whether a command comes out otherwise when a star or a read mark given
+    /// before it is not stored yet: `s` twice takes it back, a mark finds no
+    /// message that has left its mailbox, a conversation opens on its first
+    /// unread message.
     ///
     /// - Parameter command: The command.
-    /// - Returns: `true` for Star, Mark Read and their opposites.
-    private static func marksRows(_ command: MailCommand) -> Bool {
+    /// - Returns: `false` for one that can go ahead.
+    private static func dependsOnMarks(_ command: MailCommand) -> Bool {
         switch command {
-        case .toggleStar, .markUnread, .markRead, .toggleRead:
+        case .toggleStar, .markUnread, .markRead, .toggleRead, .archive, .trash, .spam, .openInNewTab, .openInNewWindow,
+            .openConversation, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .filterUnread,
+            .filterStarred:
             return true
-        case .next, .previous, .archive, .trash, .spam, .snooze, .move, .label, .focusSearch, .clearSearch, .undo, .sync,
-            .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
-            .openCommandPalette, .addAccount, .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox,
-            .showActivity, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .print,
-            .printConversation, .saveSearch, .filterUnread, .filterStarred, .filterAttachments, .saveMessage,
-            .showHeaders, .showRawMessage, .saveAllAttachments, .findInMessage, .findNextMatch, .findPreviousMatch:
+        case .next, .previous, .snooze, .move, .label, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply,
+            .replyAll, .forward, .openCommandPalette, .addAccount, .closeTab, .goToInbox, .showActivity, .toggleSelection,
+            .extendSelectionDown, .extendSelectionUp, .selectAll, .print, .printConversation, .saveSearch,
+            .filterAttachments, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments, .findInMessage,
+            .findNextMatch, .findPreviousMatch:
             return false
         }
     }
@@ -149,6 +153,9 @@ extension AppModel {
             return .place
         case .openInNewTab:
             return target.place.tab == nil && target.row != nil ? .place : nil
+        case .openInNewWindow:
+            // Opened there, its message is marked read: the next mark comes after that.
+            return target.place.tab == nil && target.row != nil ? .flags : nil
         case .undo:
             return .undone
         case .toggleStar, .markUnread, .markRead, .toggleRead:
@@ -156,7 +163,7 @@ extension AppModel {
         case .next, .extendSelectionDown:
             return stepNeedsMoreRows(command) ? .cursor : nil
         case .previous, .focusSearch, .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread,
-            .lastInThread, .firstInThread, .openCommandPalette, .addAccount, .openInNewWindow, .showActivity,
+            .lastInThread, .firstInThread, .openCommandPalette, .addAccount, .showActivity,
             .toggleSelection, .extendSelectionUp, .print, .printConversation, .saveSearch, .saveMessage, .showHeaders,
             .showRawMessage, .saveAllAttachments, .findInMessage, .findNextMatch, .findPreviousMatch, .openConversation:
             return nil

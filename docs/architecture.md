@@ -3923,7 +3923,16 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   (`UndoRequest`); only what it changes on screen comes in its turn, also when
   that turn is dropped. Which action `z` is about is told from the order in
   which the actions and the commands under way came.
-  A star or a read mark holds back only Undo and the next star or read mark.
+  An action goes into the history by when its command was given, not by when
+  the core was done with it, and `z` after a click is still about an action
+  that was under way at the click.
+  A star or a read mark holds back only Undo, the next star or read mark, and
+  what comes out otherwise without it: Archive, Delete and Spam, the Unread
+  and Starred filters, and what opens or steps through the conversation.
+  A conversation opened marks what it expands read by itself; a mark given
+  after that wins, however late the other is stored (`AppModel.noteMarks`).
+  What is about the messages of the open conversation (`n`, `p`, Find, Print,
+  Save, the source) waits while they are read, and a click drops it.
   So does whatever else can be undone but leaves the cursor alone (a row menu's
   item on another row, a blocked sender, an answer to an invitation, an
   unsubscribe mail): `z` right after it is about it.
