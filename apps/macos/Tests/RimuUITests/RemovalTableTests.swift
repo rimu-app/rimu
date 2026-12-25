@@ -345,6 +345,78 @@ final class RemovalTableTests: XCTestCase {
         XCTAssertNil(rig.model.notice)
     }
 
+    /// What the app reads again after Cancel took a message out of the Outbox.
+    private enum Reading: String, CaseIterable {
+        /// The Outbox.
+        case outbox
+        /// The list and the open conversation.
+        case list
+        /// The drafts.
+        case drafts
+    }
+
+    /// A message that Cancel took back, whose account is removed before the
+    /// lists show it: the dialog names nothing, so it comes back in a window.
+    /// After a removal that fails it is a saved draft.
+    func testACancelledMessageThatIsNotListedYet() async throws {
+        for reading in Reading.allCases {
+            for fails in [false, true] {
+                let name: String = "\(reading.rawValue), \(fails ? "fails" : "works")"
+                let service: FakeMailService = FakeMailService()
+                for (id, label) in [(1, "Work"), (2, "Personal")] as [(Int64, String)] {
+                    service.addAccount(id: id, email: "\(label.lowercased())@example.com", displayName: label)
+                    service.addMailbox(id: id * 10, accountID: id, name: "INBOX", kind: .inbox)
+                }
+                service.addMessages([1, 2, 3], to: 10, read: true)
+                service.addOutboxEntry(
+                    id: 30, accountID: 1, subject: "Waiting", to: [Person(name: "Ann", email: "ann@example.com")],
+                    notBefore: Int64(Date().timeIntervalSince1970) + 3600, attachments: ["notes.txt"])
+                let model: AppModel = await QuickReplyFixtures.makeModel(service)
+                await model.outbox.refresh()
+                service.hold("outgoingToDraft", .after)
+                let cancelling: Task<Void, Never> = Task { await model.cancelOutgoing(30) }
+                try await QuickReplyFixtures.waitUntil { service.isHolding }
+                service.letGo()
+                switch reading {
+                case .outbox: service.hold("waitingOutbox", .after)
+                case .list: service.listHold.holdNext()
+                case .drafts: service.hold("drafts", .before)
+                }
+                try await QuickReplyFixtures.waitUntil { service.isHolding || service.listHold.isHolding }
+                model.askToRemove(1)
+                XCTAssertNil(model.settings.removalRequest?.draftsText, name)
+                service.failRemove(with: fails ? RimuError.Storage(message: "database is locked") : nil)
+                service.holdRemoval()
+                let removal: Task<RemovalOutcome, Never> = Task { await model.confirmRemoval() }
+                try await QuickReplyFixtures.waitUntil { service.isRemoving(1) }
+                service.releaseRemoval()
+                try await QuickReplyFixtures.waitUntil { !service.isRemoving(1) }
+                try await Task.sleep(for: .milliseconds(40))
+                service.letGo()
+                service.listHold.cancel()
+                await cancelling.value
+                let outcome: RemovalOutcome = await removal.value
+                XCTAssertEqual(outcome, fails ? .failed : .removed, name)
+                XCTAssertTrue(model.takenBack.isEmpty, name)
+                XCTAssertEqual(try service.waitingOutbox().count, 0, name)
+                if fails {
+                    XCTAssertEqual(try service.drafts().map(\.accountId), [1], name)
+                    XCTAssertTrue(model.compose.models.isEmpty, name)
+                    continue
+                }
+                XCTAssertEqual(try service.drafts().count, 0, name)
+                XCTAssertNil(model.undo.offer, name)
+                XCTAssertEqual(model.compose.models.count, 1, name)
+                let editor: ComposeModel = try XCTUnwrap(model.compose.models.values.first, name)
+                XCTAssertEqual(model.compose.takePendingOpen(), [editor.id], name)
+                XCTAssertTrue(editor.draft.markdown.contains("Body of Waiting"), name)
+                XCTAssertEqual(editor.draft.attachments.map(\.filename), ["notes.txt"], name)
+                XCTAssertNil(editor.currentFrom, name)
+                XCTAssertTrue(editor.holdsUnsaved, name)
+            }
+        }
+    }
+
     /// What nobody touches in the Outbox: it comes back when it was surely
     /// not sent, and is named in the Activity log when the server may have it.
     func testTheOutbox() async throws {

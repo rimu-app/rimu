@@ -322,6 +322,7 @@ extension AppModel {
         push.beginRemoval(accountID)
         // What has begun is not named by the dialog; what begins from here on is noted then.
         compose.storingEditors.forEach(noteWritten)
+        holdTakenBack(of: accountID)
         let removed: RemovedAccount
         do {
             removed = try await Background.run { try service.removeAccount(accountId: accountID) }

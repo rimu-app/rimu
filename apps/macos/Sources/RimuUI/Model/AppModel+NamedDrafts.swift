@@ -78,6 +78,21 @@ extension AppModel {
         return editor
     }
 
+    /// Give the messages that Cancel took out of the Outbox, and that no list
+    /// shows yet, an editor when their account is being removed: no dialog
+    /// could name them, and they are settled as what is written meanwhile.
+    /// One that was opened or changed since is a draft like any other.
+    ///
+    /// - Parameter accountID: The account.
+    func holdTakenBack(of accountID: Int64) {
+        guard accountRemovals[accountID] != nil else {
+            return
+        }
+        for taken in takenBack.values where taken.draft.accountId == accountID && compose.timesChanged(taken.draftId) == 0 {
+            makeEditor(of: taken).map(noteWritten)
+        }
+    }
+
     /// Wait until nothing is under way that may still bring a draft or a
     /// message of an account being removed: a save, a close or a send of an
     /// editor, a message being taken back, a draft being opened.

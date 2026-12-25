@@ -886,8 +886,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     }
 
     /// Hold the next call of a method at a point until `letGo`: `saveDraft`,
-    /// `send`, `sendScheduled`, `outgoingToDraft`, `cancelSend`, `loadDraft`
-    /// or `removeAccount`.
+    /// `send`, `sendScheduled`, `outgoingToDraft`, `cancelSend`, `loadDraft`,
+    /// `waitingOutbox`, `drafts` or `removeAccount`.
     ///
     /// - Parameters:
     ///   - call: The method.
@@ -1514,7 +1514,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: Queued, sending and failed messages of all accounts, newest first.
     func waitingOutbox() throws -> [OutboxEntry] {
-        record("waitingOutbox") {
+        defer { pass("waitingOutbox", .after) }
+        pass("waitingOutbox", .before)
+        return record("waitingOutbox") {
             outboxEntries.map(\.entry).filter { entry in
                 switch entry.status {
                 case .queued, .sending, .failed: return true
@@ -2869,6 +2871,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
             Thread.sleep(forTimeInterval: delay)
         }
         let returnDelay: TimeInterval = locked { draftsReturnDelay }
+        defer { pass("drafts", .after) }
+        pass("drafts", .before)
         let read: [DraftEntry] = record("drafts") {
             savedDrafts
                 .sorted { $0.value.updatedAt > $1.value.updatedAt }

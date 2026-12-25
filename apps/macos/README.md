@@ -770,7 +770,8 @@ The label column and the box grow with the text size.
   (`ComposeModel.beginWork`, `WorkUnderWay`), and the removal waits for it
   once the core has deleted the account. A message that was waiting in the
   Outbox, or was sent or scheduled meanwhile, comes back the same way, as a
-  draft with "Choose an account" (`takeIn`); an invite answer does as the
+  draft with "Choose an account" (`takeIn`), and so does one that Cancel took
+  out of the Outbox and no list shows yet (`takenBack`); an invite answer does as the
   plain mail that Cancel in the Outbox makes of it. One the server may have
   already does not come back: Activity shows "Couldn't send 1 message" with
   its subject. Cancel
