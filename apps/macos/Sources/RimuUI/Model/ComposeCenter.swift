@@ -269,6 +269,7 @@ public final class ComposeCenter {
     /// - Returns: The writing and what follows it.
     @discardableResult
     public func beginClosingWindow(_ model: ComposeModel) -> Task<Void, Never> {
+        editors.forget(model.id)
         model.noteLeft()
         model.failuresWhenLeft = model.failedAdditions
         model.beginWork(.saving)

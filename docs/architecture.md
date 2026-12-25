@@ -4063,8 +4063,13 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   of the keys, nor Paste. In a window that shows mail an `EditorMarker` around
   the reply box says whose the text with the keyboard is, as the model can be
   about another conversation before the views are. The keys are the window's
-  again when something is clicked, or Esc pressed, which also drops what was
-  kept, when nothing opens or the draft is closed, and after two seconds. A
+  again when something is clicked or chosen, or Esc pressed, which also drops
+  what was kept, and when nothing opens or the draft is closed. No time limit
+  gives them back: the next key would act on the mail then. While a call to the
+  core hangs, a click or Esc is the way out; the editor still opens when the
+  call returns, without what was typed for it. For the same reason every reply
+  box gives a text the keyboard when it opens, and ends a selection in the list
+  that would hide it. A
   reply box has the keys of its own window and of the one its command was given
   in, a compose window those of all. Only Undo of a folder's renaming
   or deletion, and of the making of one that is not on screen, holds nothing

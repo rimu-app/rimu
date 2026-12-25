@@ -144,7 +144,7 @@ extension AppModel {
     /// - Parameter shown: The reader's row.
     /// - Returns: The same row, or its conversation's when that stands for
     ///   another message by now; `nil` when neither is listed.
-    private func listRow(showing shown: MessageRow) -> MessageRow? {
+    func listRow(showing shown: MessageRow) -> MessageRow? {
         list.rows.first { $0.id == shown.id }
             ?? (list.showsConversations ? list.rows.first { $0.threadId == shown.threadId } : nil)
     }

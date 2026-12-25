@@ -45,10 +45,11 @@ struct HeldKey: Equatable, Sendable {
 /// that has no keyboard yet. The keys from the command on are meant for the
 /// one asked for last. They act on nothing in the window they are pressed in,
 /// also when another text has the keyboard there; what they type is kept, and
-/// typed into the text of that very editor once it has the keyboard. That
+/// typed into the text of that very editor once it has the keyboard, however
+/// long the core takes to answer or the system to give it the keyboard. That
 /// ends when the user clicks something, chooses something else or presses
-/// Esc, when nothing opens, when the editor is closed, and after `limit`,
-/// should the system not give it the keyboard.
+/// Esc, when nothing opens, and when the editor is closed; never because time
+/// passed, as the next key would act on the mail then.
 @MainActor
 @Observable
 final class EditorsAhead {
@@ -64,18 +65,12 @@ final class EditorsAhead {
         var place: EditorPlace?
         /// Whether it is a compose window that has the keyboard, which its text may not have yet.
         var isInFront: Bool = false
-        /// Whether `limit` has passed: the keys are the window's again.
-        var isOverdue: Bool = false
-        /// Tells one count of `limit` from the next.
-        var count: Int = 0
         /// The keys kept for it.
         var typed: [HeldKey] = []
     }
 
     /// The editors, the one asked for last at the end.
     private var coming: [Coming] = []
-    /// How long the keys wait for an editor, from its command and again from its opening.
-    @ObservationIgnored var limit: Duration = .seconds(2)
     /// Whether an editor that was opened is still there, on screen; every one is while unset.
     @ObservationIgnored var isThere: (@MainActor (EditorPlace) -> Bool)?
 
@@ -93,10 +88,8 @@ final class EditorsAhead {
         if let asked = Self.asked {
             return asked
         }
-        coming.removeAll(where: \.isOverdue)
         let editor: Coming = Coming(id: UUID(), window: window, compose: compose)
         coming.append(editor)
-        countDown(editor.id)
         return editor.id
     }
 
@@ -110,8 +103,12 @@ final class EditorsAhead {
             return
         }
         coming[index].place = place
-        coming[index].isOverdue = false
-        countDown(coming[index].id)
+    }
+
+    /// Whether the keys are still for the editor that the current task was to
+    /// open: not once the user has turned to something else, nor when it opens by itself.
+    var isAwaited: Bool {
+        coming.contains { $0.id == Self.asked }
     }
 
     /// The command is over: when it opened nothing the keys are the window's again.
@@ -233,7 +230,7 @@ final class EditorsAhead {
     /// - Returns: Its index in `coming`.
     private func next(from source: KeySource) -> Int? {
         coming.lastIndex { coming in
-            guard !coming.isOverdue, coming.place.map({ isThere?($0) ?? true }) ?? true else {
+            guard coming.place.map({ isThere?($0) ?? true }) ?? true else {
                 return false
             }
             switch (coming.place, source) {
@@ -257,25 +254,6 @@ final class EditorsAhead {
     private func remove(_ isIt: (Coming) -> Bool) {
         if coming.contains(where: isIt) {
             coming.removeAll(where: isIt)
-        }
-    }
-
-    /// Give the keys back to the window once `limit` has passed from now.
-    /// What was typed is still the editor's, should it come after all.
-    ///
-    /// - Parameter id: The editor.
-    private func countDown(_ id: UUID) {
-        guard let index = coming.firstIndex(where: { $0.id == id }) else {
-            return
-        }
-        coming[index].count += 1
-        let count: Int = coming[index].count
-        let limit: Duration = self.limit
-        Task { [weak self] in
-            try? await Task.sleep(for: limit)
-            if let self, let index = self.coming.firstIndex(where: { $0.id == id && $0.count == count }) {
-                self.coming[index].isOverdue = true
-            }
         }
     }
 }
@@ -363,15 +341,29 @@ extension AppModel {
     /// - Parameter quick: The box.
     func showBox(_ quick: QuickReplyModel) {
         quick.open()
+        if quick.takesRecipientFirst {
+            quick.openAddressInput(.to)
+        }
         expectKeyboard(of: quick)
     }
 
-    /// Note that a reply box opened, and is about to have the keyboard. One
+    /// Note that a reply box opened, and is about to have the keyboard. A
+    /// selection in the list, which hides the reading pane, ends for it. One
     /// that is not on screen, in a tab behind another say, does not get it: nothing is typed for it.
     ///
     /// - Parameter quick: The box.
     func expectKeyboard(of quick: QuickReplyModel) {
-        if let shown = reader(holding: quick), isOnScreen(shown) {
+        guard let shown = reader(holding: quick), editors.isAwaited else {
+            return
+        }
+        if shown === reader, showsBulkView {
+            clearSelection()
+            // As with Esc, the cursor is on what the pane shows again.
+            if let row = shown.state.row.flatMap(listRow(showing:)) {
+                list.select(row.id)
+            }
+        }
+        if isOnScreen(shown) {
             editors.opens(.box(quick.compose.id, closings: quick.closings, in: window(of: shown)))
         }
     }

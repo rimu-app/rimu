@@ -69,7 +69,7 @@ struct QuickReplyBox: View {
         let compose: ComposeModel = quick.compose
         return MarkdownEditor(
             text: quick.userText,
-            focusAtStart: quick.mode != .forward,
+            focusAtStart: !quick.takesRecipientFirst,
             focusToken: quick.bodyFocusRequests,
             insertion: compose.nextInsertion,
             onInsertionHandled: { compose.insertionHandled($0) },
