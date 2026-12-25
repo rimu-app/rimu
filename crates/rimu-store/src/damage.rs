@@ -106,7 +106,7 @@ fn sqlite_problem(error: &rusqlite::Error) -> Option<StoreProblem> {
 ///
 /// Inputs: the database file and the directory of message files. Returns
 /// [`StoreError::Damaged`] when the file is missing or empty although there
-/// is mail.
+/// is mail, or the I/O error when it cannot be told whether there is.
 pub(crate) fn check_file(db: &Path, messages: &Path) -> Result<()> {
     let length = match std::fs::metadata(db) {
         Ok(found) => found.len(),
@@ -116,15 +116,26 @@ pub(crate) fn check_file(db: &Path, messages: &Path) -> Result<()> {
     if length > 0 {
         return Ok(());
     }
-    let has_mail = match std::fs::read_dir(messages) {
-        Ok(entries) => entries.flatten().any(|entry| entry.path().is_dir()),
-        Err(_) => false,
-    };
+    let mut has_mail = false;
+    match std::fs::read_dir(messages) {
+        Ok(entries) => {
+            for entry in entries {
+                let kind = entry.and_then(|entry| entry.file_type()).map_err(|e| StoreError::io(messages, e))?;
+                has_mail |= kind.is_dir();
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(StoreError::io(messages, e)),
+    }
     // An empty file with a log beside it is a database whose first commits
     // are still in the log.
     let mut log = db.as_os_str().to_os_string();
     log.push("-wal");
-    let has_log = std::fs::metadata(log).is_ok_and(|log| log.len() > 0);
+    let has_log = match std::fs::metadata(&log) {
+        Ok(log) => log.len() > 0,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(StoreError::io(Path::new(&log), e)),
+    };
     if has_mail && !has_log {
         return Err(StoreError::Damaged("the database file is missing or empty, but there is mail".into()));
     }
@@ -228,5 +239,25 @@ mod tests {
         ] {
             assert_eq!(other.problem(), None, "{other:?}");
         }
+    }
+
+    /// Without a database, a directory of messages that cannot be read is
+    /// not one without mail.
+    #[cfg(unix)]
+    #[test]
+    fn messages_that_cannot_be_read_are_not_no_messages() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (db, messages) = (dir.path().join("rimu.db"), dir.path().join("messages"));
+        check_file(&db, &messages).unwrap();
+        std::fs::create_dir(&messages).unwrap();
+        check_file(&db, &messages).unwrap();
+        let mode = |mode| std::fs::set_permissions(&messages, std::fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o000);
+        let refused = check_file(&db, &messages).unwrap_err();
+        mode(0o700);
+        assert_eq!(refused.problem(), Some(StoreProblem::NoPermission), "{refused:?}");
+        std::fs::create_dir(messages.join("ab")).unwrap();
+        assert_eq!(check_file(&db, &messages).unwrap_err().problem(), Some(StoreProblem::Damaged));
     }
 }

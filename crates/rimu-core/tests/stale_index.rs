@@ -195,3 +195,73 @@ fn a_vector_that_was_being_made_is_not_kept() {
     drop(core);
     assert!(closeness(dir.path(), doc) < 0.05);
 }
+
+/// What the user does while something cannot be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Meanwhile {
+    /// Turn "Search encrypted mail" off.
+    OptsOut,
+    /// Remove the account.
+    RemovesTheAccount,
+    /// Nothing that concerns the message.
+    Nothing,
+}
+
+/// Something of the data directory cannot be read when the core is opened
+/// without the embedder, and can be later: what the user chose meanwhile
+/// holds for it all the same, whether the program was started again before
+/// or after, and what they did not touch is still there.
+#[test]
+fn what_cannot_be_read_at_opening_is_not_taken_for_empty() {
+    let set_mode = |path: &Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    for (unreadable, readable_mode) in
+        [("vectors", 0o700), ("vectors/vectors.seg", 0o600), ("index", 0o700), ("store/messages", 0o700)]
+    {
+        for meanwhile in [Meanwhile::OptsOut, Meanwhile::RemovesTheAccount, Meanwhile::Nothing] {
+            for restarts in [false, true] {
+                let case = format!("{unreadable}, {meanwhile:?}, restarts: {restarts}");
+                let (dir, doc) = searchable();
+                let path = dir.path().join(unreadable);
+                set_mode(&path, 0o000);
+                let mut opened = Core::open(dir.path()).ok();
+                assert_eq!(opened.is_none(), unreadable == "index", "{case}: no index is made in place of one");
+                if opened.is_none() {
+                    set_mode(&path, readable_mode);
+                    opened = Some(open(dir.path(), false));
+                }
+                let core = opened.unwrap();
+                match meanwhile {
+                    Meanwhile::OptsOut => {
+                        let _ = core.set_search_encrypted_mail(false);
+                        assert!(!core.search_encrypted_mail(), "{case}");
+                        let row = core.store().summaries(&[doc]).unwrap().remove(0);
+                        assert!(!format!("{row:?}").contains(INSIDE), "{case}: {row:?}");
+                    }
+                    Meanwhile::RemovesTheAccount => {
+                        core.remove_account(core.store().accounts().unwrap()[0].id).unwrap();
+                    }
+                    Meanwhile::Nothing => {}
+                }
+                let expected = usize::from(meanwhile == Meanwhile::Nothing);
+                assert_eq!(found(&core), expected, "{case}: at once");
+                let _ = core.index_pending(10);
+                drop(core);
+                if restarts {
+                    let core = open(dir.path(), false);
+                    let _ = core.index_pending(10);
+                    assert_eq!(found(&core), expected, "{case}: after a restart");
+                }
+                set_mode(&path, readable_mode);
+                let core = open(dir.path(), true);
+                assert_eq!(found(&core), expected, "{case}: once it can be read");
+                core.relist_encrypted_mail().unwrap();
+                settle(&core);
+                let by_word = core.search(INSIDE, 10, 0).unwrap().rows.iter().filter(|row| !row.meaning_only).count();
+                assert_eq!(by_word, expected, "{case}: indexed again");
+                drop(core);
+                let close = closeness(dir.path(), doc);
+                assert_eq!(close > 0.2, meanwhile == Meanwhile::Nothing, "{case}: {close}");
+            }
+        }
+    }
+}

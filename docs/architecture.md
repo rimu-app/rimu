@@ -536,7 +536,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   names the change it is about, so a later one stays noted. A vector made
   from a text read before such a removal is thrown away. A core without an
   embedder (the CLI by default) cannot open the vectors: their flags stay
-  until one with an embedder has followed them. An index deletion noted by no
+  until one with an embedder has followed them, also when it cannot be told
+  whether there are vectors (only a directory that is missing, or was read
+  and is empty, has none). An encrypted message whose file cannot be read
+  when search of its inside is turned off loses subject and preview in the
+  list until a later relisting can read it. An index deletion noted by no
   row (versions before migration 0071) is looked for once, by comparing the
   ids in the indexes with the store's.
 - Fences (`fence.rs`). Sync passes of an account overlap (a full pass, the

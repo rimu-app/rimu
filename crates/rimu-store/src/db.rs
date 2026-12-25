@@ -264,16 +264,25 @@ fn back_up_before_update(conn: &Connection, files: (&BlobStore, &Path), backups:
 /// newest former name that exists is taken) and no `rimu.db`, the database
 /// is renamed together with its write-ahead log, so commits that only the
 /// log holds come along. A directory that already has `rimu.db` is left
-/// alone. Returns an error when a file cannot be renamed; the store is then
-/// not opened, so a new empty database never takes the place of the
-/// existing one.
+/// alone. Returns an error when a file cannot be renamed or looked for; the
+/// store is then not opened, so a new empty database never takes the place
+/// of the existing one.
 pub(crate) fn adopt_legacy_database(dir: &Path) -> Result<()> {
-    if dir.join(DB_NAME).exists() {
+    let is_there = |name: &str| {
+        let path = dir.join(name);
+        path.try_exists().map_err(|e| StoreError::io(&path, e))
+    };
+    if is_there(DB_NAME)? {
         return Ok(());
     }
-    let Some(legacy_name) = LEGACY_DB_NAMES.into_iter().find(|name| dir.join(name).exists()) else {
-        return Ok(());
-    };
+    let mut found = None;
+    for name in LEGACY_DB_NAMES {
+        if is_there(name)? {
+            found = Some(name);
+            break;
+        }
+    }
+    let Some(legacy_name) = found else { return Ok(()) };
     for suffix in DB_FILE_SUFFIXES {
         let from = dir.join(format!("{legacy_name}{suffix}"));
         let to = dir.join(format!("{DB_NAME}{suffix}"));

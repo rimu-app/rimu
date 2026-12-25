@@ -26,11 +26,21 @@ use crate::Core;
 /// noted one by one.
 const LEFTOVERS_SETTING: &str = "index-leftovers";
 
-/// Whether a data directory holds vectors.
+/// Whether a data directory may hold vectors.
 ///
-/// Input: the vector store's directory.
+/// Input: the vector store's directory. Returns false only when it surely
+/// has none: it does not exist, or it was read and is empty. One that cannot
+/// be looked at now may be readable, vectors and all, at a later start.
 pub(crate) fn has_vectors(dir: &Path) -> bool {
-    std::fs::read_dir(dir).is_ok_and(|mut files| files.next().is_some())
+    match std::fs::read_dir(dir) {
+        // An entry that cannot be read is an entry.
+        Ok(mut files) => files.next().is_some(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => {
+            tracing::warn!(%error, "cannot tell whether there are vectors");
+            true
+        }
+    }
 }
 
 impl Core {
@@ -94,7 +104,7 @@ impl Core {
     /// Delete messages from the vector store and write that to disk.
     ///
     /// Input: the ids. Returns whether they are gone from it: not when there
-    /// are vectors on disk and no embedder to open them with; or the store's
+    /// may be vectors on disk and no embedder to open them with; or the store's
     /// error, after which they are gone in memory only.
     fn delete_vectors(&self, ids: &[DocId]) -> Result<bool> {
         let Some(semantic) = &self.semantic else {
