@@ -79,6 +79,7 @@ const MIGRATIONS: &[&str] = &[
     "",
     include_str!("../migrations/0072_opposites.sql"),
     include_str!("../migrations/0073_made_copies.sql"),
+    include_str!("../migrations/0074_acted_on_copies.sql"),
 ];
 
 /// The newest schema version this build knows.

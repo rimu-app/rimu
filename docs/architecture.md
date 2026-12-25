@@ -189,7 +189,12 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   several of them, none, or one that was gone before that sync was through,
   nothing is moved: the move stands and counts among `actions_rejected`. The undo of an
   action that is done (`reverse_action`) goes by the same rules, and is too
-  late where they name no copy. Only a sync
+  late where they name no copy. Every other undo too acts on the copy its
+  action was about, by UID and UIDVALIDITY (`exact_copy`), and is too late
+  when that is gone, whatever other copies there are: flags go back on the
+  copy they were changed on, and only those that were changed; a label goes
+  back through the copy it was taken off through (`action.via_uid`,
+  migration 0074). Only a sync
   that opened the mailbox after the server's last word on the action and read
   it to the end (for a move, both
   mailboxes; see "Order" under "Sync") can say that there is none. That is

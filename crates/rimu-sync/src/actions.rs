@@ -395,7 +395,7 @@ async fn send<S: ImapStream>(
         Some(_) => {}
         None => return Ok(Sent::Held(NUMBERING_UNKNOWN)),
     }
-    if under_fence(core, fence, || core.store().claim_action(action.id).map(Some))? != Some(true) {
+    if under_fence(core, fence, || core.store().claim_action_for(action.id, &target).map(Some))? != Some(true) {
         return Ok(Sent::Gone);
     }
     match action.kind {

@@ -13,7 +13,7 @@
 
 use rusqlite::{params, OptionalExtension, Transaction};
 
-use crate::actions::{copy_at, ActionId, CopyRow};
+use crate::actions::{copy_at, is_numbered, ActionId, CopyRow};
 use crate::copied_moves;
 use crate::error::{Result, StoreError};
 use crate::reading_order::read_since;
@@ -27,10 +27,9 @@ pub(crate) struct Traces {
     named: Option<(u32, Option<u32>)>,
     /// What the first whole reading of the destination since showed.
     finding: Finding,
-    /// The highest UID known then in the mailbox the message came from.
-    known_home_uid: u32,
-    /// The UID the message had there; only on an opposite.
-    original_uid: Option<u32>,
+    /// The UID the message had where it came from, with its UIDVALIDITY; only
+    /// on an opposite.
+    original: Option<(u32, Option<u32>)>,
     /// When the server had its last word on the action.
     pub(crate) answered_at: i64,
 }
@@ -92,21 +91,23 @@ pub(crate) enum MadeCopy {
 ///
 /// Inputs: the transaction and the action, or the opposite that waits.
 pub(crate) fn traces(tx: &Transaction<'_>, id: ActionId) -> Result<Traces> {
-    let (named, finding, known_home_uid, original_uid, answered_at) = tx.query_row(
-        "SELECT new_uid, new_uidvalidity, made, coalesce(known_home_uid, 0), original_uid, answered_at
+    let (named, finding, original, answered_at) = tx.query_row(
+        "SELECT new_uid, new_uidvalidity, made, original_uid, original_uidvalidity, answered_at
          FROM action WHERE id = ?1",
         [id.0],
         |row| {
             let named: Option<u32> = row.get(0)?;
             let uidvalidity: Option<u32> = row.get(1)?;
             let named = named.map(|uid| (uid, uidvalidity));
-            Ok((named, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
+            let original: Option<u32> = row.get(3)?;
+            let numbered: Option<u32> = row.get(4)?;
+            Ok((named, row.get(2)?, original.map(|uid| (uid, numbered)), row.get(5)?))
         },
     )?;
-    Ok(Traces { named, finding: Finding::parse(finding)?, known_home_uid, original_uid, answered_at })
+    Ok(Traces { named, finding: Finding::parse(finding)?, original, answered_at })
 }
 
-/// Note how far both mailboxes of a move or an added label are known, right
+/// Note how far the destination of a move or an added label is known, right
 /// before it is sent for the first time.
 ///
 /// Inputs: the transaction and the action, not claimed yet. Nothing happens
@@ -117,7 +118,6 @@ pub(crate) fn note_what_is_known(tx: &Transaction<'_>, id: ActionId) -> Result<(
         "UPDATE action SET made = 0,
              known_uidvalidity = (SELECT uidvalidity FROM mailbox WHERE id = action.dest_mailbox_id),
              known_uid = (SELECT max(uid) FROM mailbox_message WHERE mailbox_id = action.dest_mailbox_id AND uid > 0),
-             known_home_uid = (SELECT max(uid) FROM mailbox_message WHERE mailbox_id = action.mailbox_id AND uid > 0),
              known_uidnext = (SELECT nullif(uidnext, 0) FROM mailbox WHERE id = action.dest_mailbox_id)
          WHERE id = ?1 AND state = 'pending' AND claimed = 0 AND dest_mailbox_id IS NOT NULL",
         [id.0],
@@ -131,8 +131,8 @@ pub(crate) fn note_what_is_known(tx: &Transaction<'_>, id: ActionId) -> Result<(
 /// Inputs: the transaction, the action and the opposite.
 pub(crate) fn hand_on(tx: &Transaction<'_>, undone: ActionId, opposite: ActionId) -> Result<()> {
     tx.execute(
-        "UPDATE action SET (known_uidvalidity, known_uid, known_home_uid, known_uidnext, original_uid, made) =
-             (SELECT known_uidvalidity, known_uid, known_home_uid, known_uidnext, uid, made FROM action WHERE id = ?1)
+        "UPDATE action SET (known_uidvalidity, known_uid, known_uidnext, original_uid, original_uidvalidity, made) =
+             (SELECT known_uidvalidity, known_uid, known_uidnext, uid, uidvalidity, made FROM action WHERE id = ?1)
          WHERE id = ?2",
         params![undone.0, opposite.0],
     )?;
@@ -285,9 +285,9 @@ pub(crate) fn find(
     };
     if let Some((uid, uidvalidity)) = traces.named {
         if stored == uidvalidity {
-            return Ok(match copy_at(tx, mailbox, uid)? {
-                Some(copy) if holds(tx, mailbox, uid, message)? => MadeCopy::Known(copy, stored),
-                Some(_) | None => MadeCopy::NoTelling,
+            return Ok(match exact_copy(tx, mailbox, uid, uidvalidity, message)? {
+                Some(copy) => MadeCopy::Known(copy, stored),
+                None => MadeCopy::NoTelling,
             });
         }
         // Either Rimu has not seen the new numbering, or the name is an old one.
@@ -305,25 +305,72 @@ pub(crate) fn find(
     })
 }
 
-/// Whether the message of a refused move is where it came from: there still,
-/// or put back since.
+/// Whether the message of a refused move is where it was before.
 ///
 /// Inputs: the transaction, what is recorded on the opposite, the mailbox and
-/// the message. A copy that was known beside the original does not count.
+/// the message. Another copy of the message in that mailbox is not it.
 pub(crate) fn is_home(tx: &Transaction<'_>, traces: &Traces, home: MailboxId, message: i64) -> Result<bool> {
-    Ok(tx
-        .prepare_cached(
-            "SELECT 1 FROM mailbox_message
-             WHERE mailbox_id = ?1 AND message_id = ?2 AND uid > 0 AND (?3 IS NULL OR uid = ?3 OR uid > ?4)",
-        )?
-        .exists(params![home.0, message, traces.original_uid, traces.known_home_uid])?)
+    match traces.original {
+        Some((uid, uidvalidity)) => Ok(exact_copy(tx, home, uid, uidvalidity, message)?.is_some()),
+        None => Ok(false),
+    }
 }
 
-/// Whether a UID in a mailbox is a copy of a message.
-fn holds(tx: &Transaction<'_>, mailbox: MailboxId, uid: u32, message: i64) -> Result<bool> {
-    Ok(tx
+/// The copy of a message with a UID under a UIDVALIDITY, if it is there.
+///
+/// Inputs: the transaction, the mailbox, the UID, its UIDVALIDITY (`None` when
+/// it was not known) and the message. An undo acts on the very copy the action
+/// was about: any other of the message, also a newer one in the same mailbox,
+/// may be another client's. Returns `None` when that one is gone or the
+/// mailbox was renumbered.
+pub(crate) fn exact_copy(
+    tx: &Transaction<'_>,
+    mailbox: MailboxId,
+    uid: u32,
+    uidvalidity: Option<u32>,
+    message: i64,
+) -> Result<Option<CopyRow>> {
+    if !is_numbered(tx, mailbox, uidvalidity)? {
+        return Ok(None);
+    }
+    let is_there = tx
         .prepare_cached("SELECT 1 FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2 AND message_id = ?3")?
-        .exists(params![mailbox.0, uid, message])?)
+        .exists(params![mailbox.0, uid, message])?;
+    if is_there { copy_at(tx, mailbox, uid) } else { Ok(None) }
+}
+
+/// Record through which copy a label is taken off, or was.
+///
+/// Inputs: the transaction, the removal, and that copy's mailbox, UID and
+/// UIDVALIDITY.
+pub(crate) fn note_way(
+    tx: &Transaction<'_>,
+    removal: ActionId,
+    mailbox: MailboxId,
+    uid: u32,
+    uidvalidity: Option<u32>,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE action SET via_mailbox_id = ?2, via_uid = ?3, via_uidvalidity = ?4
+         WHERE id = ?1 AND kind = 'remove_label'",
+        params![removal.0, mailbox.0, uid, uidvalidity],
+    )?;
+    Ok(())
+}
+
+/// The copy through which a label is taken off, or was ([`note_way`]).
+///
+/// Inputs: the transaction, the removal and its message. Returns the copy with
+/// its mailbox, or `None` when none is recorded or it is gone.
+pub(crate) fn way_of(tx: &Transaction<'_>, removal: ActionId, message: i64) -> Result<Option<(MailboxId, CopyRow)>> {
+    type Way = (Option<i64>, Option<u32>, Option<u32>);
+    let way: Way =
+        tx.query_row("SELECT via_mailbox_id, via_uid, via_uidvalidity FROM action WHERE id = ?1", [removal.0], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+    let (Some(mailbox), Some(uid), uidvalidity) = way else { return Ok(None) };
+    let mailbox = MailboxId(mailbox);
+    Ok(exact_copy(tx, mailbox, uid, uidvalidity, message)?.map(|copy| (mailbox, copy)))
 }
 
 #[cfg(test)]

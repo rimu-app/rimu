@@ -708,6 +708,68 @@ async fn a_moves_copy_is_not_taken_for_that_of_another_move() {
     }
 }
 
+/// A flag change that was sent is undone on the copy it was made on. Another
+/// client's copy beside it, which is newer, keeps its flags, also when the
+/// other one is gone: then it is too late.
+#[tokio::test(flavor = "multi_thread")]
+async fn marks_are_undone_on_the_copy_they_were_made_on() {
+    for batch in [false, true] {
+        for gone in [false, true] {
+            let case = format!("batch: {batch}, gone: {gone}");
+            let f = account().await;
+            let inbox = f.id("INBOX");
+            let note = doc(&f, inbox, "Note 1");
+            let marked = if batch {
+                Err(f.core.mark_all_read(Scope::Mailbox(inbox), Duration::ZERO).unwrap().batch.unwrap())
+            } else {
+                Ok(f.core.set_flags(inbox, note, Flags::SEEN, Flags::default(), Duration::ZERO).unwrap().unwrap())
+            };
+            assert_eq!(f.flush().await.unwrap().applied, 1, "{case}");
+            f.on_server("INBOX", |m| {
+                m.messages.insert(8, message(1, "\\Seen \\Answered"));
+                if gone {
+                    m.messages.remove(&1);
+                }
+            });
+            f.sync().await;
+            let undone = match marked {
+                Ok(action) => f.core.undo(action).unwrap(),
+                Err(batch) => f.core.undo_batch(batch).unwrap().undone == 1,
+            };
+            assert_eq!(undone, !gone, "{case}");
+            f.flush().await.unwrap();
+            f.sync().await;
+            assert_eq!(flags_of(&f, "INBOX", 8), "\\Seen \\Answered", "{case}");
+            assert_eq!(uids(&f, "INBOX"), if gone { vec![8] } else { vec![1, 8] }, "{case}");
+            assert!(gone || flags_of(&f, "INBOX", 1) == "\\Flagged", "{case}");
+            assert_nothing_queued(&f, &case);
+        }
+    }
+}
+
+/// A move that was carried out without an answer is refused then and was
+/// undone meanwhile. Its own copy comes back, although another client put one
+/// into the Inbox since.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_copy_at_home_is_not_the_message_coming_back() {
+    let f = account_with_another().await;
+    let archived = archive(&f);
+    f.on_server("INBOX", |m| m.drop_after_change = true);
+    f.flush().await.unwrap_err();
+    assert!(f.core.undo(archived).unwrap());
+    f.on_server("INBOX", |m| {
+        (m.drop_after_change, m.refuse_next_select) = (false, true);
+        m.messages.insert(8, message(1, "\\Seen"));
+    });
+    f.flush().await.unwrap();
+    for _ in 0..2 {
+        f.sync().await;
+    }
+    assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), (vec![7, 8, 9], vec![2]));
+    assert_eq!((flags_of(&f, "INBOX", 8), flags_of(&f, "INBOX", 9)), ("\\Seen".into(), "\\Flagged".into()));
+    assert_nothing_queued(&f, "another copy at home");
+}
+
 /// The first look into Archive after the move shows no copy: the undo that
 /// waits is given up then and told, and does not take the copy another client
 /// makes there later.

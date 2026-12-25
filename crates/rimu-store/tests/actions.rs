@@ -174,6 +174,74 @@ fn a_way_back_without_a_copy_is_given_up_at_the_first_look() {
     assert!(flags_in(&store, inbox).is_empty() && store.pending_uids(archive).unwrap().is_empty());
 }
 
+/// Undoing a change that set two flags, of which one was set before, takes
+/// off the other one, before the server's answer and after it.
+#[test]
+fn an_undone_flag_change_leaves_what_was_set_before() {
+    for done in [false, true] {
+        let (_dir, store, inbox, _) = fixture();
+        store.set_flags(inbox, 5, Flags::FLAGGED, None).unwrap();
+        let both = Flags::FLAGGED.with(Flags::SEEN);
+        let id = store.enqueue_set_flags(inbox, 1, both, Flags::default(), 0, 0).unwrap().unwrap();
+        assert!(store.claim_action(id).unwrap());
+        if done {
+            store.complete_action(id, None).unwrap();
+        }
+        assert!(store.undo_actions(&[id], 0).unwrap(), "done: {done}");
+        assert_eq!(flags_in(&store, inbox), [Flags::FLAGGED], "done: {done}");
+    }
+}
+
+/// A label goes back through the copy it was taken off through, and an added
+/// one is taken off through the copy that got it, whatever other copies there
+/// are. Without that copy a removed label stays off.
+#[test]
+fn a_label_is_undone_through_the_copy_it_was_changed_through() {
+    for done in [false, true] {
+        for gone in [false, true] {
+            let case = format!("done: {done}, gone: {gone}");
+            let (_dir, store, _, label) = fixture();
+            let account = store.accounts().unwrap()[0].id;
+            let all = store.upsert_mailbox(account, "All Mail", Some(MailboxRole::All)).unwrap();
+            let copy = |mailbox, uid| Location { mailbox, uid, flags: Flags::default(), modseq: None };
+            for (mailbox, uid) in [(all, 90), (label, 40)] {
+                store.link_copy(&copy(mailbox, uid), 1).unwrap();
+            }
+            let removed = store.enqueue_remove_label(label, 1, 0, 0).unwrap();
+            let ToSend::Ready(target) = store.action_to_send(&store.due_actions(account, 0).unwrap()[0]).unwrap() else {
+                panic!("{case}: not ready")
+            };
+            assert_eq!((target.mailbox, target.uid), (all, 90), "{case}");
+            assert!(store.claim_action_for(removed, &target).unwrap());
+            if done {
+                store.complete_action(removed, None).unwrap();
+            }
+            store.link_copy(&copy(all, 91), 1).unwrap();
+            if gone {
+                store.remove_copy(all, 90).unwrap();
+            }
+            assert_eq!(store.undo_actions(&[removed], 0).unwrap(), !gone, "{case}");
+            if gone {
+                assert!(flags_in(&store, label).is_empty(), "{case}");
+                continue;
+            }
+            let back = store.due_actions(account, 0).unwrap().pop().unwrap();
+            assert_eq!((back.mailbox, back.uid, back.kind), (all, 90, ActionKind::AddLabel { label }), "{case}");
+
+            // And the other way round.
+            if !done {
+                store.complete_action(removed, None).unwrap();
+            }
+            store.complete_action(back.id, Some(41)).unwrap();
+            let added = store.reverse_action(back.id, 0).unwrap().unwrap();
+            let due = store.due_actions(account, 0).unwrap().pop().unwrap();
+            assert_eq!((due.id, due.mailbox, due.uid, due.kind), (added, label, 41, ActionKind::RemoveLabel), "{case}");
+            let ToSend::Ready(target) = store.action_to_send(&due).unwrap() else { panic!("{case}: not ready") };
+            assert_eq!((target.mailbox, target.uid), (all, 90), "{case}");
+        }
+    }
+}
+
 /// A copy that may be the moved one goes away before anybody read the mailbox
 /// to its end, while the move is on its way or after it. What is there then
 /// may be another client's, so it is not moved back.
