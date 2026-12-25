@@ -49,7 +49,7 @@ fn a_named_copy_is_kept_until_its_move_is_done() {
         assert!(store.copies_of_refused_moves(account).unwrap().is_empty(), "still queued");
         if refused {
             store.reject_action(action.id).unwrap();
-            assert_eq!(store.copies_of_refused_moves(account).unwrap(), [made.clone()]);
+            assert_eq!(store.copies_of_refused_moves(account).unwrap(), std::slice::from_ref(&made));
             store.link_copy(&at(archive, 42), 1).unwrap();
             store.copied_move_removed(&made).unwrap();
             assert!(store.mailbox_copies(archive).unwrap().is_empty());
