@@ -3984,7 +3984,10 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   given in a message window, and is dropped when Undo, of whatever kind, fails
   or comes too late, also for a part (`UndoOutcome`), or when what came back
   cannot be opened or shown again: it would act on something
-  else, and take the reason off the screen. Only Undo of a folder's renaming
+  else, and take the reason off the screen. A text that Undo opens in a compose
+  window or the reply box has the next key too: what waits is dropped, and
+  shortcuts act on nothing until that window has the keyboard
+  (`ComposeCenter.expectKeyboard`) or something is clicked. Only Undo of a folder's renaming
   or deletion, and of the making of one that is not on screen, holds nothing
   back: the server takes its time for it.
   What can be taken back for a limited time only (a send, also a scheduled or

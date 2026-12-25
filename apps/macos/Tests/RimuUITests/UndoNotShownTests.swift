@@ -153,4 +153,98 @@ final class UndoNotShownTests: XCTestCase {
         XCTAssertEqual(try service.drafts().count, 0)
         XCTAssertNil(model.notice)
     }
+
+    /// What an Undo opens in a window of its own.
+    private enum Opened: String, CaseIterable {
+        case send, scheduled, discarded
+    }
+
+    /// Write a message, and send, schedule or discard it.
+    ///
+    /// - Parameters:
+    ///   - opened: What becomes of it.
+    ///   - model: The app.
+    /// - Returns: Its editor.
+    private func finishWriting(_ opened: Opened, _ model: AppModel) async throws -> ComposeModel {
+        await model.start(.compose).value
+        let written: ComposeModel = try XCTUnwrap(model.compose.models.values.first)
+        _ = model.compose.takePendingOpen()
+        model.compose.windowBecameKey(written.id)
+        written.setAddresses(.to, "anna@example.com")
+        written.setSubject("Later")
+        switch opened {
+        case .send:
+            _ = await written.send()
+        case .scheduled:
+            _ = await written.send(at: Date(timeIntervalSince1970: 1_900_000_000))
+        case .discarded:
+            await written.discard()
+        }
+        await model.queuedRefreshTask?.value
+        model.compose.windowLostKeyboard(written.id)
+        return written
+    }
+
+    /// Undo opens a compose window: a command for the mail behind it, given
+    /// at once or before the window has the keyboard, acts on nothing. Once
+    /// the user is back in the list it acts again.
+    func testWhatUndoOpensHasTheKeys() async throws {
+        let commands: [MailCommand] = [
+            .trash, .archive, .spam, .snooze, .move, .label, .toggleStar, .markUnread, .next, .undo, .closeTab,
+        ]
+        for opened in Opened.allCases {
+            for command in commands {
+                for isAtOnce in [true, false] {
+                    let name: String = "\(opened.rawValue), \(command), at once: \(isAtOnce)"
+                    let (service, model) = await CommandOrderFixtures.makeApp(usesLabels: true)
+                    await model.start(.archive).value
+                    _ = try await finishWriting(opened, model)
+                    let undoing: Task<Void, Never> = model.start(.undo)
+                    if !isAtOnce {
+                        await undoing.value
+                        XCTAssertTrue(model.suspendsWindowShortcuts, name)
+                    }
+                    await model.start(command).value
+                    await undoing.value
+                    XCTAssertEqual(service.ids(in: 10), [8, 9], name)
+                    XCTAssertEqual(model.list.selectedID, 8, name)
+                    XCTAssertEqual(service.message(8)?.isStarred, false, name)
+                    XCTAssertEqual(service.message(8)?.isRead, true, name)
+                    XCTAssertFalse(model.isCovered, name)
+                    let window: UUID = try XCTUnwrap(model.compose.pendingOpen.last, name)
+                    model.compose.windowBecameKey(window)
+                    XCTAssertFalse(model.suspendsWindowShortcuts, name)
+                    model.compose.windowLostKeyboard(window)
+                    await model.start(.trash).value
+                    XCTAssertEqual(service.ids(in: 10), [9], name)
+                }
+            }
+        }
+    }
+
+    /// A row clicked before the window is there has the keys.
+    func testARowClickedBeforeTheWindowOpensHasTheKeys() async throws {
+        let (service, model) = await CommandOrderFixtures.makeApp()
+        _ = try await finishWriting(.send, model)
+        await model.start(.undo).value
+        let click: Task<Void, Never> = model.startClick(9, .activate)
+        await model.start(.trash).value
+        await click.value
+        XCTAssertEqual(service.ids(in: 10), [7, 8])
+    }
+
+    /// Undo opens the reply box again: Delete given at once is not about the conversation it is in.
+    func testAReplyBoxThatComesBackDropsTheNext() async throws {
+        let (service, model) = await CommandOrderFixtures.makeApp()
+        await model.openQuickReply(.reply)
+        let editor: ComposeModel = try XCTUnwrap(model.reader.quickReply?.compose)
+        editor.setAddresses(.to, "anna@example.com")
+        _ = await editor.send()
+        await model.queuedRefreshTask?.value
+        let undoing: Task<Void, Never> = model.start(.undo)
+        await model.start(.trash).value
+        await undoing.value
+        XCTAssertEqual(service.ids(in: 10), [7, 8, 9])
+        XCTAssertEqual(model.reader.quickReply?.isOpen, true)
+    }
 }

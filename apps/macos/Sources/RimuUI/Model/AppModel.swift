@@ -1470,7 +1470,8 @@ public final class AppModel {
     /// batch that an error kept from being undone stays there for another try.
     /// The next command can begin when the list and the cursor are where this
     /// puts them, and not at all when what was to come back did not: it would
-    /// act on something else, and hide why.
+    /// act on something else, and hide why. Nor when a text came back in a
+    /// window or in the reply box: the keys belong to that, and not to the mail behind it.
     ///
     /// - Parameter request: What to take back, asked of the core already
     ///   when that has a time limit.
@@ -1480,11 +1481,18 @@ public final class AppModel {
         if waitsForServer(offer) {
             CommandTurn.Scope.current?.arrive()
         }
+        let windowRequests: Int = compose.windowRequests
+        let box: QuickReplyModel? = openQuickReplyBox
         let outcome: UndoOutcome = await outcome(of: request, answer: await request.answer?.value ?? .notAsked)
         undo.undoEnded(offer, failed: outcome == .failed)
         switch outcome {
         case .takenBack:
-            if movesCursorBack(offer) {
+            if compose.windowRequests != windowRequests {
+                compose.expectKeyboard()
+            } else if let opened = openQuickReplyBox, opened !== box {
+                // The keys after it are the text's.
+                break
+            } else if movesCursorBack(offer) {
                 undoArrived()
             } else {
                 CommandTurn.Scope.current?.arrive()
@@ -1496,6 +1504,11 @@ public final class AppModel {
         case .failed:
             break
         }
+    }
+
+    /// The reply box that is open and written in in the conversation in front, if one is.
+    private var openQuickReplyBox: QuickReplyModel? {
+        activeReader.quickReply.flatMap { $0.isOpen && $0.compose.isEditing ? $0 : nil }
     }
 
     /// Whether Undo of an action is a call to the mail server that changes

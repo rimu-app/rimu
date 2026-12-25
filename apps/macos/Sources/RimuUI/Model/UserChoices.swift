@@ -54,6 +54,7 @@ extension AppModel {
     func noteChoice(_ kind: UserChoices.Kind) {
         if CommandTurn.Scope.current == nil, WindowPlace.left == nil {
             choices.note(kind)
+            compose.stopExpectingKeyboard()
         }
     }
 

@@ -19,6 +19,12 @@ public final class ComposeCenter {
     public private(set) var activeID: UUID?
     /// The compose window that has the keyboard now, if one has.
     private var keyboardID: UUID?
+    /// How often a window was asked for.
+    @ObservationIgnored private(set) var windowRequests: Int = 0
+    /// The window asked for last that has not had the keyboard since.
+    @ObservationIgnored private var comingID: UUID?
+    /// Until when the keys belong to that window (`expectKeyboard`).
+    @ObservationIgnored private var expectedUntil: ContinuousClock.Instant?
 
     /// Every editor the app made, held weakly: compose windows, quick
     /// replies, and editors that closed and are still saving (their
@@ -391,6 +397,8 @@ public final class ComposeCenter {
             return
         }
         kept.remove(id)
+        windowRequests += 1
+        comingID = id == keyboardID ? nil : id
         if !pendingOpen.contains(id) {
             pendingOpen.append(id)
         }
@@ -416,6 +424,7 @@ public final class ComposeCenter {
         if models[id] != nil {
             activeID = id
             keyboardID = id
+            comingID = nil
         }
     }
 
@@ -435,6 +444,22 @@ public final class ComposeCenter {
     /// mail behind it alone (`AppModel.menuEnables`).
     public var hasKeyboard: Bool {
         keyboardID != nil
+    }
+
+    /// Whether the keys belong to a compose window that is about to open.
+    var awaitsKeyboard: Bool {
+        comingID != nil && expectedUntil.map { .now < $0 } ?? false
+    }
+
+    /// Keep the keys for the window asked for last until it has the
+    /// keyboard: at most two seconds, should the system not give it that.
+    func expectKeyboard() {
+        expectedUntil = .now + .seconds(2)
+    }
+
+    /// The user chose something in another window: the keys are for that.
+    func stopExpectingKeyboard() {
+        expectedUntil = nil
     }
 
     /// The draft of the compose window that had the keyboard last, while it
@@ -461,6 +486,9 @@ public final class ComposeCenter {
             activeID = nil
         }
         windowLostKeyboard(id)
+        if comingID == id {
+            comingID = nil
+        }
         pendingOpen.removeAll { $0 == id }
     }
 
