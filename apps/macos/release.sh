@@ -19,10 +19,15 @@
 # (Packaging/sparkle-public-key.txt or RIMU_SPARKLE_PUBLIC_KEY, see package.sh).
 #
 #   RIMU_RELEASE_NOTES=notes.md ...   release notes (Markdown, HTML or text) shown in the update window
-#   RIMU_RELEASE_UNSIGNED=1 ...       try the script with an ad-hoc signed build. Such a
-#                                     build must not be published: other Macs refuse it.
-#   RIMU_RELEASE_SITE=dir ...         write appcast.xml to dir: the public folder of a website
-#                                     checkout that is somewhere else, or any folder for trying
+#   RIMU_RELEASE_SITE=dir ...         the folder of appcast.xml: the public folder of a website
+#                                     checkout that is somewhere else
+#   RIMU_RELEASE_UNSIGNED=1 ...       try the script with an ad-hoc signed build and a throwaway
+#                                     key, which RIMU_SPARKLE_PUBLIC_KEY and RIMU_SPARKLE_KEY_FILE
+#                                     must name. Everything a trial writes, the app included unless
+#                                     RIMU_PACKAGE_DIR names a folder for it, goes to a new
+#                                     temporary folder: the feed in RIMU_RELEASE_SITE is only read,
+#                                     and build/updates is not touched. A trial build must not be
+#                                     published: other Macs refuse it.
 set -eu
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -33,22 +38,35 @@ releases_url="https://github.com/rimu-app/rimu/releases/download"
 site_dir="${RIMU_RELEASE_SITE:-$root/../website/public}"
 tools="$here/.build/artifacts/sparkle/Sparkle/bin"
 
-# The feed so far is in the website's repository; without it a release would
-# start a new feed. A folder named by RIMU_RELEASE_SITE is made if missing.
-if [ -z "${RIMU_RELEASE_SITE:-}" ] && [ ! -d "$site_dir" ]; then
-    echo "A release needs the website's repository (rimu-app/website) checked out at $root/../website, or RIMU_RELEASE_SITE naming its public folder." >&2
-    exit 1
-fi
-
-if [ "${RIMU_RELEASE_UNSIGNED:-}" != "1" ]; then
+if [ "${RIMU_RELEASE_UNSIGNED:-}" = "1" ]; then
+    if [ -z "${RIMU_SPARKLE_PUBLIC_KEY:-}" ] || [ -z "${RIMU_SPARKLE_KEY_FILE:-}" ]; then
+        echo "A trial needs a throwaway key: RIMU_SPARKLE_PUBLIC_KEY and RIMU_SPARKLE_KEY_FILE." >&2
+        exit 1
+    fi
+    # Never the real certificate, also when the shell has it set.
+    unset RIMU_SIGN_IDENTITY RIMU_NOTARY_PROFILE
+    output="$(mktemp -d "${TMPDIR:-/tmp}/rimu-release-trial.XXXXXX")"
+    RIMU_PACKAGE_DIR="${RIMU_PACKAGE_DIR:-$output}"
+    export RIMU_PACKAGE_DIR
+    updates="$output/updates"
+    new_feed="$output/appcast.xml"
+else
+    # The feed so far is in the website's repository; without it a release would
+    # start a new feed. A folder named by RIMU_RELEASE_SITE is made if missing.
+    if [ -z "${RIMU_RELEASE_SITE:-}" ] && [ ! -d "$site_dir" ]; then
+        echo "A release needs the website's repository (rimu-app/website) checked out at $root/../website, or RIMU_RELEASE_SITE naming its public folder." >&2
+        exit 1
+    fi
     if [ -z "${RIMU_SIGN_IDENTITY:-}" ] || [ -z "${RIMU_NOTARY_PROFILE:-}" ]; then
         echo "A release needs RIMU_SIGN_IDENTITY (a Developer ID Application certificate) and RIMU_NOTARY_PROFILE." >&2
         exit 1
     fi
-fi
-if [ -z "${RIMU_SPARKLE_PUBLIC_KEY:-}" ] && [ ! -s "$here/Packaging/sparkle-public-key.txt" ]; then
-    echo "A release needs the Sparkle public key: Packaging/sparkle-public-key.txt or RIMU_SPARKLE_PUBLIC_KEY." >&2
-    exit 1
+    if [ -z "${RIMU_SPARKLE_PUBLIC_KEY:-}" ] && [ ! -s "$here/Packaging/sparkle-public-key.txt" ]; then
+        echo "A release needs the Sparkle public key: Packaging/sparkle-public-key.txt or RIMU_SPARKLE_PUBLIC_KEY." >&2
+        exit 1
+    fi
+    updates="$here/build/updates"
+    new_feed="$site_dir/appcast.xml"
 fi
 
 ./package.sh
@@ -65,32 +83,39 @@ name="Rimu-$version-$build_number"
 tag="v$version-$build_number"
 
 # generate_appcast works on a folder: the new archive, its notes, and the
-# feed so far, whose entries it keeps.
-updates="$here/build/updates"
-rm -rf "$updates"
+# feed so far, whose entries it keeps. That folder is new for each run, and
+# inside $updates so that the checked archive only has to be renamed; archives
+# of earlier runs in $updates stay.
 mkdir -p "$updates"
+staging="$(mktemp -d "$updates/.staging.XXXXXX")"
+trap 'rm -rf "$staging"' EXIT
 if [ -f "$site_dir/appcast.xml" ]; then
-    cp "$site_dir/appcast.xml" "$updates/appcast.xml"
+    cp "$site_dir/appcast.xml" "$staging/appcast.xml"
 fi
-ditto -c -k --sequesterRsrc --keepParent "$app" "$updates/$name.zip"
+ditto -c -k --sequesterRsrc --keepParent "$app" "$staging/$name.zip"
 if [ -n "${RIMU_RELEASE_NOTES:-}" ]; then
-    cp "$RIMU_RELEASE_NOTES" "$updates/$name.${RIMU_RELEASE_NOTES##*.}"
+    cp "$RIMU_RELEASE_NOTES" "$staging/$name.${RIMU_RELEASE_NOTES##*.}"
 fi
 
 set -- --download-url-prefix "$releases_url/$tag/" --link "https://rimu.email/" \
-    --embed-release-notes --maximum-deltas 0 --maximum-versions 0 -o "$updates/appcast.xml"
+    --embed-release-notes --maximum-deltas 0 --maximum-versions 0 -o "$staging/appcast.xml"
 if [ -n "${RIMU_SPARKLE_KEY_FILE:-}" ]; then
     set -- --ed-key-file "$RIMU_SPARKLE_KEY_FILE" "$@"
 fi
-"$tools/generate_appcast" "$@" "$updates"
+"$tools/generate_appcast" "$@" "$staging"
 
-if ! grep -q "$releases_url/$tag/$name.zip" "$updates/appcast.xml"; then
+if ! grep -q "$releases_url/$tag/$name.zip" "$staging/appcast.xml"; then
     echo "The feed does not name $name.zip: is build $build_number newer than the feed's latest?" >&2
     exit 1
 fi
-mkdir -p "$site_dir"
-cp "$updates/appcast.xml" "$site_dir/appcast.xml"
+mv -f "$staging/$name.zip" "$updates/$name.zip"
+mkdir -p "$(dirname "$new_feed")"
+cp "$staging/appcast.xml" "$new_feed"
 
 echo "Archive: $updates/$name.zip"
-echo "Feed:    $site_dir/appcast.xml"
-echo "Next: create the release $tag (a tag on this commit) in rimu-app/rimu with the archive as its asset, then commit and push the feed in the website's repository."
+echo "Feed:    $new_feed"
+if [ "${RIMU_RELEASE_UNSIGNED:-}" = "1" ]; then
+    echo "This was a trial: publish neither. Delete $output when done."
+else
+    echo "Next: create the release $tag (a tag on this commit) in rimu-app/rimu with the archive as its asset, then commit and push the feed in the website's repository."
+fi

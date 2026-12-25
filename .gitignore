@@ -2,6 +2,7 @@
 .DS_Store
 *.xcuserstate
 xcuserdata/
+__pycache__/
 # macOS app: build output and generated UniFFI bindings (see apps/macos/build-core.sh)
 /apps/macos/.build
 /apps/macos/Generated

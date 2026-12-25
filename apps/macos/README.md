@@ -3577,11 +3577,24 @@ uploads nothing. Then:
    `https://rimu.email/appcast.xml`. Do this after the asset is up: apps
    start downloading as soon as the feed names it.
 
-`RIMU_RELEASE_UNSIGNED=1` with `RIMU_PACKAGE_DIR`, `RIMU_RELEASE_SITE`,
-`RIMU_SPARKLE_PUBLIC_KEY` and `RIMU_SPARKLE_KEY_FILE` tries the script with
-an ad-hoc signed build and a throwaway key, away from `build/Rimu.app` and
-the site; such a build must not be published. The build is for Apple
-silicon only, as `package.sh` builds for the Mac it runs on.
+Archives of earlier releases stay in `build/updates`; delete them by hand.
+
+To try the script, set `RIMU_RELEASE_UNSIGNED=1` and a throwaway key
+(`RIMU_SPARKLE_PUBLIC_KEY` and `RIMU_SPARKLE_KEY_FILE`; without them it
+stops). A trial is ad-hoc signed, reads the website's feed if there is one,
+and writes the app, the archive and the new feed to a new temporary folder
+that it names at the end; `RIMU_PACKAGE_DIR` moves only the app. It never
+writes to `build/updates` or the website. Such a build must not be
+published. The build is for Apple silicon only, as `package.sh` builds for
+the Mac it runs on.
+
+The tests of these scripts run them in a temporary checkout with stand-ins
+for the compilers, the signing tools and Sparkle's generator (from this
+directory):
+
+```bash
+python3 -m unittest discover -s scripts/tests
+```
 
 ## Not built yet
 
