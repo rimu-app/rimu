@@ -259,4 +259,24 @@ extension AppModel {
         indexing.record(unindexed: counts.unindexed)
         activity.indexing = indexing
     }
+
+    /// Write the Activity window's text to a file, off the main thread. A
+    /// failure leaves what was there.
+    ///
+    /// - Parameters:
+    ///   - text: The text.
+    ///   - destination: The file to write.
+    /// - Returns: Whether the file was written (a notice says why not).
+    @discardableResult
+    func saveActivityText(_ text: String, to destination: URL) async -> Bool {
+        do {
+            try await Background.run {
+                try text.write(to: destination, atomically: true, encoding: .utf8)
+            }
+            return true
+        } catch {
+            notice = "Could not save the log: \(ErrorText.describe(error))"
+            return false
+        }
+    }
 }

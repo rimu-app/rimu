@@ -533,7 +533,9 @@ core checks at most once a day and does nothing until a list URL is
 configured, so an unchanged list or an unconfigured build logs nothing. An error row's
 "Details" shows the account and host, then the raw server message, with "Fix" for a
 refused sign-in and "Copy details". "Copy log" copies what is shown as plain
-text; "Export log…" saves the whole log as a text file. The footer shows the
+text and "Export log…" saves the same text as a file: both follow the account
+and segment filters, and both hold every shown error's details, open or not. A
+file that cannot be written is reported in the main window. The footer shows the
 store's message count and size. The line is there as soon as the window
 opens: the last measured figures are remembered in
 `<data dir>/storage-stats.json` (`StorageStatsMemory`) and shown at launch,
@@ -543,9 +545,10 @@ window opens and after each sync round, never twice at once; during a round
 the samples read only `messageCounts`, because measuring the size walks
 every file of the store. With nothing remembered yet (the first launch) the
 footer shows the count alone, "237,276 messages", until the size is measured. The log is kept as JSON Lines in
-`<data dir>/activity.log` for seven days; it holds no message bodies,
-subjects, correspondents' addresses, passwords or tokens (an error keeps the
-server's message as its detail). `RIMU_SNAPSHOT_ACTIVITY=1` opens the window
+`<data dir>/activity.log` for seven days; the app writes no
+message bodies, subjects, correspondents' addresses, passwords or tokens into
+it, but an error keeps the server's message word for word, which can name an
+address or a host: read the text before sharing it. `RIMU_SNAPSHOT_ACTIVITY=1` opens the window
 in a snapshot run; `RIMU_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`,
 `running`, `idle`, `empty`) first fills the log, in memory only, with the
 Figma frame's example rows; `trackers` (or `tracker-details`, with the

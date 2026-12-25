@@ -61,10 +61,7 @@ public struct ActivityWindow: View {
     ///
     /// - Parameter model: The window model.
     private func copyLog(_ model: AppModel) {
-        let log: ActivityLog = model.activity
-        let text: String = ActivityFormat.plainText(
-            operations: log.showsRunning ? model.activityOperations : nil, sections: log.showsLog ? log.sections() : [])
-        Self.copy(text)
+        Self.copy(model.activity.visibleText(operations: model.activityOperations))
     }
 
     /// Copy an error's details (account and host, then the raw message).
@@ -82,11 +79,12 @@ public struct ActivityWindow: View {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    /// Save the whole log as a text file through the standard save panel.
+    /// Save what the window shows, the text Copy log copies, as a text file
+    /// through the standard save panel.
     ///
     /// - Parameter model: The window model.
     private func exportLog(_ model: AppModel) {
-        let text: String = model.activity.exportText()
+        let text: String = model.activity.visibleText(operations: model.activityOperations)
         let panel: NSSavePanel = NSSavePanel()
         panel.nameFieldStringValue = "Rimu Activity.txt"
         panel.allowedContentTypes = [.plainText]
@@ -95,7 +93,9 @@ public struct ActivityWindow: View {
             guard response == .OK, let url = panel.url else {
                 return
             }
-            try? text.write(to: url, atomically: true, encoding: .utf8)
+            Task { @MainActor in
+                await model.saveActivityText(text, to: url)
+            }
         }
     }
 }

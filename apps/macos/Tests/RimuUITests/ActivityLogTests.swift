@@ -449,6 +449,40 @@ final class ActivityLogTests: XCTestCase {
             ActivityFormat.plainText(operations: [], sections: [], calendar: calendar, locale: locale),
             "RUNNING\nNothing running\n")
     }
+
+    /// The text to copy or export follows the account and segment filters;
+    /// a closed error's details stay with their account.
+    func testVisibleTextFollowsTheFilters() {
+        let log: ActivityLog = makeLog()
+        log.record(
+            ActivityEntry(
+                time: now.addingTimeInterval(-15), accountID: 3, accountName: "OSS", status: .error, text: "Sign-in failed",
+                result: nil,
+                detail: ActivityErrorDetail(host: "mail.example.org", message: "no user robin@example.org", fixable: true)))
+        for (id, name) in [(Int64(1), "Work"), (Int64(3), "OSS")] {
+            log.record(
+                ActivityEntry(
+                    time: now, accountID: id, accountName: name, status: .done, text: "New mail in Inbox", result: nil,
+                    detail: nil))
+        }
+        let operations: [ActivityOperation] = [
+            ActivityOperation(accountID: 1, accountName: "Work", task: .downloading, done: 1, total: 2)
+        ]
+        func text() -> String { log.visibleText(operations: operations, calendar: calendar, locale: locale) }
+
+        XCTAssertTrue(text().contains("Work") && text().contains("OSS") && text().contains("RUNNING"))
+        XCTAssertTrue(text().contains("robin@example.org"), "details are kept while their row is closed")
+        log.accountFilter = 1
+        XCTAssertFalse(text().contains("OSS") || text().contains("example.org"))
+        log.filter = .errors
+        XCTAssertEqual(text(), "", "Work has no errors")
+        log.accountFilter = 3
+        XCTAssertTrue(text().contains("robin@example.org"))
+        XCTAssertFalse(text().contains("New mail") || text().contains("Work"))
+        log.filter = .running
+        XCTAssertTrue(text().hasPrefix("RUNNING\n"))
+        XCTAssertFalse(text().contains("Sign-in failed"))
+    }
 }
 
 extension String {
