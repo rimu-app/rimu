@@ -69,7 +69,7 @@ extension AppModel {
     }
 
     /// Recompute the panel's list for the text at the caret; looks people up
-    /// (as recipient autocomplete does) for a `from:`/`to:`/`cc:` value.
+    /// (as recipient autocomplete does) for a `from:`/`to:`/`cc:`/`bcc:` value.
     ///
     /// - Parameters:
     ///   - textChanged: Whether the text itself changed (reopens a panel Esc closed).
@@ -101,9 +101,9 @@ extension AppModel {
     private func lookUpPeople(for context: SearchHintContext) {
         let partial: String?
         switch context {
-        case .value(let name, let value) where ["from", "to", "cc"].contains(name) && !value.isEmpty:
+        case .value(let name, let value) where FilterOperator.named(name)?.takesPerson == true && !value.isEmpty:
             partial = value
-        case .none, .operators, .value:
+        case .none, .operators, .groupStart, .value:
             partial = nil
         }
         guard partial != hintPeopleQuery else {

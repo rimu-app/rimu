@@ -25,6 +25,8 @@ public struct MainWindow: View {
     @State private var listKeyboard: ListKeyboardObserver = ListKeyboardObserver()
     /// The window showing this view, for handing keyboard focus back from text fields.
     @State private var hostWindow: NSWindow?
+    /// The height of the window's content, which the search hint panel stays inside.
+    @State private var windowHeight: CGFloat = .infinity
     /// Opens compose and message windows.
     @Environment(\.openWindow) private var openWindow: OpenWindowAction
 
@@ -71,6 +73,8 @@ public struct MainWindow: View {
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
             columns.windowResized(to: width)
         }
+        .environment(\.mainWindowHeight, windowHeight)
+        .onGeometryChange(for: CGFloat.self, of: \.size.height) { windowHeight = $0 }
         .ignoresSafeArea(.container, edges: .top)
         .quickLookPreview(quickLookBinding)
         .background(Palette.window)

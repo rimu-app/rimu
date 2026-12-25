@@ -4,7 +4,9 @@ import Foundation
 /// pure edits in UTF-16 offsets like the field editor's.
 public enum FilterChipEdits {
     /// Delete a token and one space next to it (the following one, or the
-    /// preceding one at the end of the text).
+    /// preceding one at the end of the text). A token right before another
+    /// (`from:"anna"budget`) leaves the space before it, which keeps the
+    /// words around it apart.
     ///
     /// - Parameters:
     ///   - token: The token's UTF-16 range.
@@ -16,7 +18,7 @@ public enum FilterChipEdits {
         var end: Int = min(token.upperBound, units.count)
         if end < units.count, units[end] == 0x20 {
             end += 1
-        } else if start > 0, units[start - 1] == 0x20 {
+        } else if end == units.count, start > 0, units[start - 1] == 0x20 {
             start -= 1
         }
         let result: [UInt16] = Array(units[..<start]) + Array(units[end...])

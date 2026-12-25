@@ -146,7 +146,7 @@ final class GmailAppPasswordTests: XCTestCase {
         XCTAssertEqual(rig.service.checkedUsernames, ["gleb@workspace.example"], "the user name is the address")
         XCTAssertEqual(rig.service.checkedAuth, [.password])
         XCTAssertEqual(rig.keychain.read(service: SecretStore.keychainService, account: "gleb@workspace.example"), joined)
-        XCTAssertEqual(rig.service.hostingLookupAddresses, [], "the Gmail form looks no domain up")
+        XCTAssertEqual(rig.service.serverSearches.addresses, [], "the Gmail form looks no domain up")
         XCTAssertEqual(rig.service.mainThreadCalls, 0)
     }
 
@@ -275,13 +275,13 @@ final class GmailAppPasswordTests: XCTestCase {
         XCTAssertEqual(model.passwordLabel, "App password")
         XCTAssertEqual(
             model.subtitle, "Acme.example gets its mail through Google, so we filled in Gmail’s servers. Check the rest.")
-        XCTAssertEqual(rig.service.hostingLookupAddresses, ["Gleb@Acme.example"])
-        XCTAssertEqual(rig.service.mainThreadCalls, 0)
+        XCTAssertEqual(rig.service.serverSearches.addresses, ["Gleb@Acme.example"])
+        XCTAssertEqual(rig.service.mainThreadCalls + rig.service.serverSearches.mainThreadCalls, 0)
 
         model.setEmail("gleb2@acme.example")
         await settle(model)
         XCTAssertTrue(model.googleHosted, "the same domain is not asked about again")
-        XCTAssertEqual(rig.service.hostingLookupAddresses.count, 1)
+        XCTAssertEqual(rig.service.serverSearches.addresses.count, 1)
         XCTAssertEqual(model.imapHost, "imap.gmail.com")
 
         model.setEmail("gleb@plain.example")
@@ -347,13 +347,13 @@ final class GmailAppPasswordTests: XCTestCase {
         await settle(model)
         model.setEmail("gleb")
         await settle(model)
-        XCTAssertEqual(rig.service.hostingLookupAddresses, [])
+        XCTAssertEqual(rig.service.serverSearches.addresses, [])
         XCTAssertFalse(model.googleHosted)
 
         let gmail: OnboardingModel = makeForm(rig, .gmail)
         gmail.setEmail("gleb@acme.example")
         await settle(gmail)
-        XCTAssertEqual(rig.service.hostingLookupAddresses, [])
+        XCTAssertEqual(rig.service.serverSearches.addresses, [])
         XCTAssertFalse(gmail.showsGoogleNotice)
     }
 
@@ -454,6 +454,13 @@ final class GmailAppPasswordTests: XCTestCase {
             case .other:
                 XCTAssertFalse(onboarding.usesGmailGuide)
                 XCTAssertFalse(onboarding.showsGoogleNotice)
+            case .startTls, .startTlsMenu:
+                await settle(onboarding)
+                XCTAssertEqual(onboarding.imapHost, "mail.example.org")
+                XCTAssertEqual(onboarding.imapPort, "143")
+                XCTAssertEqual(onboarding.imapSecurity, .startTls)
+                XCTAssertTrue(onboarding.canConnect)
+                XCTAssertTrue(rig.service.serverSearches.addresses.isEmpty)
             case .gmail:
                 XCTAssertTrue(onboarding.usesGmailGuide)
                 XCTAssertNil(onboarding.connectBlocker)

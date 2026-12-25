@@ -1,130 +1,6 @@
 import Foundation
 import RimuCore
 
-/// A search operator that gets a filter chip, under its canonical name
-/// (aliases such as `f:`, `folder:` or `since:` map to these, as in the
-/// core's query parser).
-public enum FilterOperator: CaseIterable, Equatable, Sendable {
-    /// `from:` (alias `f:`).
-    case from
-    /// `to:` (alias `t:`).
-    case to
-    /// `cc:`.
-    case cc
-    /// `subject:` (alias `s:`).
-    case subject
-    /// `body:`.
-    case body
-    /// `attachment:` (alias `att:`).
-    case attachment
-    /// `filename:` (alias `file:`).
-    case filename
-    /// `has:attachment`.
-    case has
-    /// `in:` (alias `folder:`).
-    case inFolder
-    /// `account:`.
-    case account
-    /// `after:` (alias `since:`).
-    case after
-    /// `before:` (alias `until:`).
-    case before
-    /// `is:`.
-    case isFlag
-
-    /// The canonical name, without the colon.
-    public var name: String {
-        switch self {
-        case .from: return "from"
-        case .to: return "to"
-        case .cc: return "cc"
-        case .subject: return "subject"
-        case .body: return "body"
-        case .attachment: return "attachment"
-        case .filename: return "filename"
-        case .has: return "has"
-        case .inFolder: return "in"
-        case .account: return "account"
-        case .after: return "after"
-        case .before: return "before"
-        case .isFlag: return "is"
-        }
-    }
-
-    /// Whether clicking its chip selects the value and opens the value list
-    /// (people, dates, folders, accounts, flags); otherwise the click only
-    /// selects the token (`has:attachment` and the free-text operators).
-    public var opensValueList: Bool {
-        switch self {
-        case .from, .to, .cc, .inFolder, .account, .after, .before, .isFlag:
-            return true
-        case .subject, .body, .attachment, .filename, .has:
-            return false
-        }
-    }
-
-    /// Whether parentheses after it make a group (`from:(anna OR bob)`): the
-    /// operators that search text. After the others they are part of the value.
-    var takesGroup: Bool {
-        switch self {
-        case .from, .to, .cc, .subject, .body, .attachment, .filename:
-            return true
-        case .has, .inFolder, .account, .after, .before, .isFlag:
-            return false
-        }
-    }
-
-    /// The operator a typed (lower-case) prefix names, valid value or not.
-    ///
-    /// - Parameter prefix: The text before the colon, lower-cased.
-    /// - Returns: The operator, or `nil`. `date:` and `on:` count as `after:`
-    ///   here (they set it), so they hide the "after: any time" chip. The
-    ///   prefix is arbitrary user text, so the last arm is a deliberate
-    ///   fallback for an open domain.
-    static func named(_ prefix: String) -> FilterOperator? {
-        switch prefix {
-        case "from", "f": return .from
-        case "to", "t": return .to
-        case "cc": return .cc
-        case "subject", "s": return .subject
-        case "body": return .body
-        case "attachment", "att": return .attachment
-        case "filename", "file": return .filename
-        case "has": return .has
-        case "in", "folder": return .inFolder
-        case "account": return .account
-        case "after", "since", "date", "on": return .after
-        case "before", "until": return .before
-        case "is": return .isFlag
-        default: return nil
-        }
-    }
-
-    /// The operator a typed prefix stands for when its value is valid, as the
-    /// core parses it (an invalid value makes the token plain text).
-    ///
-    /// - Parameters:
-    ///   - prefix: The text before the colon, lower-cased.
-    ///   - value: The value, without quotes.
-    /// - Returns: The operator, or `nil` when the token is no chip operator.
-    static func parsed(prefix: String, value: String) -> FilterOperator? {
-        let lower: String = value.lowercased()
-        guard prefix != "date", prefix != "on", let op = named(prefix), !value.trimmingCharacters(in: .whitespaces).isEmpty else {
-            return nil
-        }
-        switch op {
-        case .from, .to, .cc, .subject, .body, .attachment, .filename, .inFolder, .account:
-            return op
-        case .has:
-            return ["attachment", "attachments", "att"].contains(lower) ? op : nil
-        case .after, .before:
-            return FilterChips.isDate(lower) ? op : nil
-        case .isFlag:
-            return ["unread", "read", "starred", "flagged"].contains(lower) ? op : nil
-        }
-    }
-}
-
 /// One chip of the search filter bar.
 public struct FilterChip: Equatable, Identifiable, Sendable {
     /// What the chip stands for.
@@ -178,6 +54,10 @@ public struct FilterChipSet: Equatable, Sendable {
 }
 
 /// Derives the filter chips from the search text, always (spec items 1, 5, 6).
+///
+/// A chip stands for a term that holds for the whole query on its own, so
+/// that changing or removing it touches nothing else. Parts of a group, of an
+/// `OR` and of an exclusion get none and stay as typed.
 public enum FilterChips {
     /// The right group's operators and values, in order.
     static let suggestionOrder: [(FilterOperator, String)] = [
@@ -194,35 +74,35 @@ public enum FilterChips {
     ///   chip per corrected word still typed, in typing order) and the grey
     ///   chips whose operator is not in the text.
     public static func chips(text: String, corrections: [SearchCorrection], accountCount: Int) -> FilterChipSet {
-        let tokens: [SearchToken] = SearchHints.tokens(in: text)
-        let joined: Set<Int> = orNeighbours(tokens)
-        let excluded: Set<Int> = notPairs(tokens)
-        let grouped: Set<Int> = groupMembers(tokens, excluded: excluded)
+        let terms: [SearchTerm] = SearchQueryReader.terms(in: text)
+        let joined: Set<Int> = orNeighbours(terms)
         var query: [FilterChip] = []
         var present: Set<FilterOperator> = []
-        var plainWords: [(index: Int, token: SearchToken)] = []
-        for (index, token) in tokens.enumerated() {
-            let parts: TokenParts = TokenParts(token)
-            if let name = parts.prefix ?? parts.bareOperator, let op = FilterOperator.named(name) {
+        var plainWords: [SearchTerm] = []
+        for (index, term) in terms.enumerated() {
+            if let name = term.operatorName, let op = FilterOperator.named(name) {
                 present.insert(op)
             }
-            guard !excluded.contains(index), !grouped.contains(index) else {
+            guard term.place == .free, !term.negated, !term.isBare("OR") else {
                 continue
             }
-            if parts.prefix == nil, !parts.negated, !parts.quoted, token.text != "OR" {
-                plainWords.append((index, token))
-            }
-            guard !parts.negated, !joined.contains(index), let prefix = parts.prefix,
-                let op = FilterOperator.parsed(prefix: prefix, value: parts.value)
-            else {
+            guard let prefix = term.prefix else {
+                if !term.quoted {
+                    plainWords.append(term)
+                }
                 continue
             }
-            let shown: String = op == .has ? "attachment" : parts.value
-            query.append(FilterChip(kind: .query(op, token: token.start..<token.end, value: parts.valueRange), operatorLabel: op.name + ":", value: shown))
+            guard !joined.contains(index), let op = FilterOperator.parsed(prefix: prefix, value: term.value) else {
+                continue
+            }
+            let shown: String = op == .has ? "attachment" : term.value
+            query.append(
+                FilterChip(kind: .query(op, token: term.range, value: term.valueRange), operatorLabel: op.name + ":", value: shown))
         }
         query.append(contentsOf: correctionChips(corrections, words: plainWords))
         let suggestions: [FilterChip] = suggestionOrder.compactMap { op, value in
-            guard !present.contains(op), op != .account || accountCount >= 2 else {
+            let isTyped: Bool = op.limitsDate ? present.contains(where: \.limitsDate) : present.contains(op)
+            guard !isTyped, op != .account || accountCount >= 2 else {
                 return nil
             }
             return FilterChip(kind: .suggestion(op), operatorLabel: op.name + ":", value: value)
@@ -235,181 +115,54 @@ public enum FilterChips {
     ///
     /// - Parameters:
     ///   - corrections: The core's corrections.
-    ///   - words: The plain-word tokens with their positions.
+    ///   - words: The plain words, in the order they are typed.
     /// - Returns: The chips.
-    private static func correctionChips(_ corrections: [SearchCorrection], words: [(index: Int, token: SearchToken)]) -> [FilterChip] {
+    private static func correctionChips(_ corrections: [SearchCorrection], words: [SearchTerm]) -> [FilterChip] {
         var used: Set<Int> = []
-        var found: [(Int, FilterChip)] = []
+        var found: [(position: Int, chip: FilterChip)] = []
         for correction in corrections {
-            guard let word = words.first(where: { $0.token.text == correction.typed && !used.contains($0.index) }) else {
+            guard let word = words.first(where: { $0.value == correction.typed && !used.contains($0.range.lowerBound) }) else {
                 continue
             }
-            used.insert(word.index)
+            used.insert(word.range.lowerBound)
             let chip: FilterChip = FilterChip(
-                kind: .correction(typed: correction.typed, used: correction.used, token: word.token.start..<word.token.end),
+                kind: .correction(typed: correction.typed, used: correction.used, token: word.range),
                 operatorLabel: "", value: "\(correction.typed) → \(correction.used)")
-            found.append((word.index, chip))
+            found.append((word.range.lowerBound, chip))
         }
-        return found.sorted { $0.0 < $1.0 }.map(\.1)
+        return found.sorted { $0.position < $1.position }.map(\.chip)
     }
 
-    /// The tokens joined by `OR`: the ones just before and after each `OR`.
+    /// The terms joined by `OR`: the ones just before and after each `OR`,
+    /// and the last words to be found before it. The core drops an `OR`
+    /// beside a filter, and what follows it then becomes an alternative to
+    /// those (`from:anna in:work OR bob` finds Anna's mail or "bob").
     ///
-    /// - Parameter tokens: The tokens.
+    /// - Parameter terms: The terms.
     /// - Returns: Their indices.
-    private static func orNeighbours(_ tokens: [SearchToken]) -> Set<Int> {
+    private static func orNeighbours(_ terms: [SearchTerm]) -> Set<Int> {
         var out: Set<Int> = []
-        for (index, token) in tokens.enumerated() where token.text == "OR" {
+        for (index, term) in terms.enumerated() where term.isOr {
             out.insert(index - 1)
-            out.insert(index + 1)
+            // An empty term (two quotes) is nothing to the core.
+            let isEmpty: (SearchTerm) -> Bool = { $0.value.allSatisfy(\.isWhitespace) }
+            out.formUnion(index + 1...(terms[(index + 1)...].firstIndex { !isEmpty($0) } ?? terms.count))
+            if let words = terms[..<index].lastIndex(where: isFoundText) {
+                out.insert(words)
+            }
         }
         return out
     }
 
-    /// Every `NOT` that excludes the token after it, and that token. A `NOT`
-    /// at the end or before an `OR` is a word, as in the core.
+    /// Whether the core looks for a term in the text of the mail, on its own.
     ///
-    /// - Parameter tokens: The tokens.
-    /// - Returns: Their indices.
-    private static func notPairs(_ tokens: [SearchToken]) -> Set<Int> {
-        var out: Set<Int> = []
-        for (index, token) in tokens.enumerated() where token.text == "NOT" && !out.contains(index) {
-            guard index + 1 < tokens.count, tokens[index + 1].text != "OR" else {
-                continue
-            }
-            out.formUnion([index, index + 1])
-        }
-        return out
-    }
-
-    /// The tokens of groups in parentheses: `from:(anna OR bob)`,
-    /// `-(draft OR plan)` and `NOT (draft OR plan)`. Such a group is one
-    /// filter written over several tokens, so none of them stands for itself.
-    ///
-    /// - Parameters:
-    ///   - tokens: The tokens.
-    ///   - excluded: Each `NOT` with the token after it.
-    /// - Returns: Their indices.
-    private static func groupMembers(_ tokens: [SearchToken], excluded: Set<Int>) -> Set<Int> {
-        var out: Set<Int> = []
-        for (index, token) in tokens.enumerated() where !out.contains(index) {
-            let parts: TokenParts = TokenParts(token)
-            let opens: Bool
-            if let prefix = parts.prefix {
-                opens = FilterOperator.named(prefix)?.takesGroup ?? false
-            } else {
-                opens = parts.negated || excluded.contains(index)
-            }
-            guard opens, !parts.quoted, parts.value.hasPrefix("("),
-                let last = tokens[index...].firstIndex(where: { $0.text.hasSuffix(")") })
-            else {
-                continue
-            }
-            out.formUnion(index...last)
-        }
-        return out
-    }
-
-    /// Whether a date operator's value is valid, as the core reads it:
-    /// `today`, `yesterday`, `Nd`, `YYYY`, `YYYY-MM` or `YYYY-MM-DD` (also
-    /// with `/` or `.`), or with the year last `D.M.YYYY`, `M/D/YYYY` and,
-    /// when the first number can only be the day, `D/M/YYYY`.
-    ///
-    /// - Parameter value: The value, lower-cased.
-    /// - Returns: `true` when the core accepts it.
-    static func isDate(_ value: String) -> Bool {
-        if value == "today" || value == "yesterday" {
-            return true
-        }
-        if value.hasSuffix("d"), let days = Int(value.dropLast()), (0...36_500).contains(days) {
-            return true
-        }
-        let parts: [Substring] = value.split(omittingEmptySubsequences: false, whereSeparator: { "-/.".contains($0) })
-        if parts.count == 3, parts[2].count == 4, Int(parts[2]) != nil, let first = Int(parts[0]), let second = Int(parts[1]) {
-            let separators: String = value.filter { "-/.".contains($0) }
-            let dayFirst: Bool = separators == ".." || (separators == "//" && first > 12)
-            guard dayFirst || separators == "//" else {
-                return false
-            }
-            let (day, month): (Int, Int) = dayFirst ? (first, second) : (second, first)
-            return (1...12).contains(month) && (1...31).contains(day)
-        }
-        guard let year = parts.first, year.count == 4, Int(year) != nil, parts.count <= 3 else {
+    /// - Parameter term: The term.
+    /// - Returns: `false` for a filter, an exclusion and a part of a group.
+    private static func isFoundText(_ term: SearchTerm) -> Bool {
+        guard term.place == .free, !term.negated, !term.isBare("OR") else {
             return false
         }
-        if parts.count >= 2 {
-            guard let month = Int(parts[1]), (1...12).contains(month) else {
-                return false
-            }
-        }
-        if parts.count == 3 {
-            guard let day = Int(parts[2]), (1...31).contains(day) else {
-                return false
-            }
-        }
-        return true
-    }
-}
-
-/// A token split as the core's tokenizer reads it: a leading `-`, an
-/// optional `prefix:` and the value (quotes removed).
-struct TokenParts {
-    /// Preceded by `-`.
-    let negated: Bool
-    /// The lower-cased operator before the colon, if any.
-    let prefix: String?
-    /// The value, without quotes.
-    let value: String
-    /// The value was double-quoted.
-    let quoted: Bool
-    /// The value's UTF-16 range in the search text (inside the quotes).
-    let valueRange: Range<Int>
-    /// For an operator with nothing after its colon yet ("in:"), its
-    /// lower-cased name; the core reads such a token as a word.
-    let bareOperator: String?
-
-    /// Split a token.
-    ///
-    /// - Parameter token: The token.
-    init(_ token: SearchToken) {
-        let units: [UInt16] = Array(token.text.utf16)
-        var index: Int = 0
-        negated = units.count > 1 && units[0] == 0x2D
-        if negated {
-            index = 1
-        }
-        var end: Int = index
-        while end < units.count, Self.isWordUnit(units[end]) {
-            end += 1
-        }
-        let name: String = String(decoding: units[index..<end], as: UTF16.self).lowercased()
-        if end > index, end + 1 < units.count, units[end] == 0x3A {
-            prefix = name
-            bareOperator = nil
-            index = end + 1
-        } else {
-            prefix = nil
-            bareOperator = end > index && end + 1 == units.count && units[end] == 0x3A ? name : nil
-        }
-        quoted = index < units.count && units[index] == 0x22
-        var valueStart: Int = index
-        var valueEnd: Int = units.count
-        if quoted {
-            valueStart = index + 1
-            valueEnd = units[valueStart...].firstIndex(of: 0x22) ?? units.count
-        }
-        value = String(decoding: units[min(valueStart, valueEnd)..<valueEnd], as: UTF16.self)
-        valueRange = (token.start + valueStart)..<(token.start + max(valueStart, valueEnd))
-    }
-
-    /// Whether a UTF-16 unit may be part of an operator name (letters, digits, `_`).
-    ///
-    /// - Parameter unit: The unit.
-    /// - Returns: `true` for an operator name character.
-    private static func isWordUnit(_ unit: UInt16) -> Bool {
-        guard let scalar = Unicode.Scalar(unit) else {
-            return false
-        }
-        return scalar == "_" || scalar.properties.isAlphabetic || scalar.properties.numericType != nil
+        let op: FilterOperator? = term.prefix.flatMap { FilterOperator.parsed(prefix: $0, value: term.value) }
+        return op?.takesGroup ?? true
     }
 }

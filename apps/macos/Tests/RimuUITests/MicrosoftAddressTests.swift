@@ -7,7 +7,7 @@ import XCTest
 /// Microsoft addresses in the "Other IMAP account" form (Figma "Onboarding ·
 /// Microsoft address, sign-in offered — Light"): the notice in the checks
 /// box's place and "Continue with Microsoft" in Connect's while the IMAP host
-/// is Microsoft's, and the MX lookup for a custom domain on Microsoft 365.
+/// is Microsoft's, and the search for the servers of a custom domain on Microsoft 365.
 /// All fakes: no network, no Keychain.
 @MainActor
 final class MicrosoftAddressTests: XCTestCase {
@@ -122,8 +122,7 @@ final class MicrosoftAddressTests: XCTestCase {
         model.setEmail("gleb@contoso.example")
         await settle(model)
 
-        XCTAssertEqual(service.microsoftLookupAddresses, ["gleb@contoso.example"])
-        XCTAssertEqual(service.hostingLookupAddresses, ["gleb@contoso.example"], "Google is asked as before")
+        XCTAssertEqual(service.serverSearches.addresses, ["gleb@contoso.example"])
         XCTAssertEqual(model.imapHost, "outlook.office365.com")
         XCTAssertEqual(model.smtpHost, "smtp-mail.outlook.com")
         XCTAssertEqual(model.smtpPort, "587")
@@ -131,7 +130,7 @@ final class MicrosoftAddressTests: XCTestCase {
         XCTAssertTrue(model.showsMicrosoftNotice)
         XCTAssertFalse(model.googleHosted)
         XCTAssertEqual(model.subtitle, "We filled in what we could find for contoso.example. Check the rest.")
-        XCTAssertEqual(service.mainThreadCalls, 0)
+        XCTAssertEqual(service.mainThreadCalls + service.serverSearches.mainThreadCalls, 0)
 
         model.setEmail("gleb@plain.example")
         await settle(model)
@@ -190,7 +189,7 @@ final class MicrosoftAddressTests: XCTestCase {
         XCTAssertEqual(model.imapHost, "outlook.office365.com")
         XCTAssertFalse(model.showsMicrosoftNotice)
         XCTAssertFalse(model.usesMicrosoftSignIn)
-        XCTAssertTrue(service.microsoftLookupAddresses.isEmpty)
+        XCTAssertTrue(service.serverSearches.addresses.isEmpty)
         model.password = "secret"
         XCTAssertTrue(model.canConnect)
     }

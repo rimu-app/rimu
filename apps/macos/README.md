@@ -134,9 +134,10 @@ those ids are stored and thread the mail already there.
 The "Add Account" window follows the Figma "Onboarding" frames: a welcome
 screen (Sign in with Gmail, Sign in with Outlook, Other IMAP account…), then
 one form with the account (name, address, password) beside the servers,
-which are guessed from the address (`guessServers`) until you edit them,
-and the user name, which follows the address until you edit it (clearing it
-follows the address again; Google sign-in always uses the address).
+which are filled in from the address until you edit them (see "Finding the
+servers" below), and the user name, which follows the address, or is the one
+found with the servers, until you edit it (clearing it follows the address
+again; Google sign-in always uses the address).
 Name starts as the name of the first account that has one, else as the
 Mac user's full name (`SuggestedName`), and each of these screens opens with
 the cursor in the first empty field: Name, then the address, then the
@@ -158,10 +159,32 @@ its spaces before it is sent to one of Google's IMAP hosts
 same one); passwords for other hosts keep their inner spaces. When Google
 refuses, the message says whether what was typed looked like an app password
 (16 letters) or like a normal Google password; the password itself is never
-kept. In the "Other IMAP account…" form, a valid address's
-domain is looked up (`mailHostedByGoogle`: its MX records, off the main
-thread, at most three seconds, after the address has rested for 0.4 s). When
-the mail turns out to be Google's (Google Workspace), unedited servers become
+kept.
+
+Finding the servers (`OnboardingModel+FindServers`): in the "Other IMAP
+account…" form the guess for the domain (`guessServers`, no lookup) shows
+while you type, and a complete address is looked up (`findServers`, up to
+five seconds, off the main thread) once it has rested for 0.4 s or the cursor
+leaves the field, never on each key. The answer fills in the servers, how
+IMAP is encrypted and the user name. It is dropped when the address changed
+meanwhile, and never replaces servers or a user name you typed. Another name
+at the same domain is looked up again only when the answer had a user name of
+its own. What is found may name anybody's servers, so you see them before a
+password goes to them: until the answer is in the fields, Connect and
+"Continue with Microsoft" are off (Connect with a spinner once nothing else
+is missing), unless you typed the servers yourself, and Connect uses exactly
+what the fields hold.
+
+A server is one line, "host · port · security" (Figma "Onboarding · Manual
+IMAP, STARTTLS" 662:97029; `ServerRow`). The IMAP security opens a menu with
+TLS and STARTTLS (`ImapSecurityMenu`); the port follows it between 993 and 143
+unless it is a port of your own, and typing 993 or 143 chooses the security
+that port stands for (`OnboardingModel+ImapSecurity`). SMTP has no choice: 465
+is TLS, every other port STARTTLS. "Edit servers…" and "Sign in again" keep
+the account's security. `RIMU_SNAPSHOT_ONBOARDING=starttls` photographs the
+form and `starttls-menu` its menu; snapshots look nothing up.
+
+When the mail turns out to be Google's (Google Workspace), unedited servers become
 Gmail's, the password field is labelled "App password", and a notice with
 "How to get one" shows in the checks box's place; the button switches to the
 Gmail form, keeping what was typed.
@@ -193,10 +216,8 @@ and "Continue with Microsoft" takes Connect's place. It needs no password and
 runs the same flow with the servers and the user name as the form holds them
 (the user name is also what Microsoft's page is pre-filled with); another
 server brings the password field and Connect back. An outlook.com,
-hotmail.com, live.com or msn.com address gets those servers from the guess. A
-custom domain is looked up at the same time as Google's
-(`mailHostedByMicrosoft`: MX records under `outlook.com`); when it is
-Microsoft's, unedited servers become Outlook's, so the form offers the
+hotmail.com, live.com or msn.com address gets those servers from the guess, and
+a custom domain on Microsoft 365 from the lookup, so the form offers the
 sign-in. "Sign in again" for a password account has no such notice and no
 such lookup.
 
@@ -663,7 +684,7 @@ The label column and the box grow with the text size.
   accounts with a password that are not Gmail) opens the same form on the
   account's servers and user name (`OnboardingModel+EditServers`): an empty
   password field keeps the saved password, shown as dots, and Save checks
-  the login on the new servers before anything changes.
+  the login on the new servers before anything changes. Nothing is looked up.
   `RIMU_SNAPSHOT_ONBOARDING=edit-servers` photographs it. "Remove account…" asks "Remove <Account>?" over the window
   (Esc or Cancel keep it; Return does nothing); Remove first lets nothing
   new start for the account (a sync round, a delivery pass, a send, live
@@ -1967,22 +1988,33 @@ the list and opens the first result; the query and results stay, and `j`/`k`
 or the arrow keys move through them.
 
 While the field has the keyboard, a hint panel opens under it (as wide as
-the field, after the Figma "Search, operator hints", "completing a person"
-and "date values" frames). Empty, or after `/`, it lists the operators
-("FILTERS": `from:`, `to:` (To or Cc), `subject:`, `has:attachment`,
-`filename:`, `after:`/`before:`, `in:`, `account:`, `is:unread`/`is:starred`,
-`"exact phrase"`, `-word`, `a OR b`); Enter or a click inserts the operator
-part (`from:`, `has:attachment` whole, the quotes with the caret between
+the field, after the Figma "Search, operator hints with the new filters",
+"completing a person" and "date values" frames). Empty, or after `/`, it
+lists the operators ("FILTERS": `from:`, `to:` (To or Cc), `bcc:`,
+`subject:`, `has:attachment`, `filename:`, `after:`/`before:`,
+`older_than:`/`newer_than:` (by age), `larger:`/`smaller:` (by size), `in:`,
+`account:`, `is:unread`/`is:starred`, `is:answered`/`is:forwarded`,
+`is:snoozed`, `"exact phrase"`, `-word`, `a OR b`, `(a OR b) -c`); Enter or
+a click inserts the operator part (`from:`, `has:attachment` and
+`is:snoozed` whole, the quotes or the parentheses with the caret between
 them, `-`, ` OR `) and keeps the keyboard in the field. Typing the start of
 an operator narrows the list; anything else closes it. After an operator
-the panel lists values: people from mail history for `from:`, `to:` and
-`cc:` ("PEOPLE", ranked as recipient autocomplete, 80 ms after typing; the
+the panel lists values: people from mail history for `from:`, `to:`, `cc:`
+and `bcc:` ("PEOPLE", ranked as recipient autocomplete, 80 ms after typing; the
 address is inserted), `today`, `yesterday`, `7d`, `30d` and the current
-month, day and year for `after:`/`before:`, the folders and labels of all
-accounts (those of an `account:` already typed) plus `all` for `in:`, the
-account addresses for `account:` (the core matches an address fragment),
-`unread`/`read`/`starred` for `is:` and `attachment` for `has:`. Enter, Tab or a
-click completes the highlighted value (quoted when it has a space) and adds a space.
+month, day and year for `after:`/`before:`, a few ages and sizes for
+`older_than:`/`newer_than:` and `larger:`/`smaller:`, the folders and labels
+of all accounts (those of an `account:` already typed and not excluded) for
+`label:`, and the same plus `all` for `in:`, the account addresses for
+`account:` (the core matches an address fragment), the states for `is:` and
+`attachment` for `has:`; an alias (`since:`, `folder:`, `size:`) has the
+values of its operator. Enter, Tab or a click completes the highlighted value
+(quoted when it has a space or a parenthesis) and adds a space.
+In a group the panel works as outside it: it opens after `(` with every
+operator, the parentheses at the edges of a word stay when it is completed,
+and the caret stays inside. Behind a text operator (`from:(anna OR …`) every
+word is a value of that operator (`SearchHintWord`). In a window too low for
+the whole list its rows scroll (`SearchHintRowsView`).
 Up/Down move in the panel; Esc closes it (typing opens it again) and a
 second Esc clears the search as before; with the panel closed Arrow Down
 goes to the results. With no panel open, Enter runs the search at once with the text as typed
@@ -2018,19 +2050,26 @@ opens the menu in a snapshot run.
 The filter bar's chips (Figma "Filter chip", states board "Search · chips,
 groups and footer states") are always derived from the field's text
 (`FilterChips`, pure): on the left one accent chip per operator in order of
-appearance (`from`, `to`, `cc`, `subject`, `body`, `attachment`,
-`filename`, `has:attachment`, `in`, `account`, `after`, `before`, `is`;
-aliases such as `f:`, `folder:` or `since:` show the canonical name; words,
-phrases, exclusions with `-` or `NOT`, groups in parentheses, invalid
-values and anything joined by `OR` get none), then one "typed → used" chip per word the core corrected. The x
+appearance (`from`, `to`, `cc`, `bcc`, `subject`, `body`, `attachment`,
+`filename`, `has:attachment`, `in`, `label`, `account`, `after`, `before`,
+`newer_than`, `older_than`, `larger`, `smaller`, `is`;
+aliases such as `f:`, `folder:`, `since:`, `newer:` or `size:` show the
+canonical name). A chip stands for a filter that holds on its own, so taking
+it out changes nothing else: words, phrases, exclusions with `-` or `NOT`,
+everything in parentheses, values the core does not accept (they are searched
+as text) and anything joined by `OR` get none and stay as typed.
+`SearchQueryReader` reads the text for this as the core's lexer does
+(`crates/rimu-search/src/lexer.rs`; change both together), also with
+parentheses and quotes that do not match. After the operators comes one
+"typed → used" chip per word the core corrected. The x
 removes the operator from the text (a correction's x puts the word back
 quoted, so it is searched as typed); the search runs again as when typing.
 Clicking a chip selects its value in the field and opens its value list
-(people, dates, folders, accounts, flags), or for `has:attachment` and the
+(people, dates, ages, sizes, folders, accounts, flags), or for `has:attachment` and the
 free-text operators selects the token; a correction's body puts the
 corrected word in. After a 1×16 divider come grey chips "has: attachment",
 "in: any folder", "account: all" (two or more accounts) and "after: any
-time", each hidden once its operator is typed: `has` adds `has:attachment`,
+time" (no operator for dates or ages typed), each hidden once its operator is typed: `has` adds `has:attachment`,
 the others add the bare operator and open its list. The bar stays one
 line: grey chips drop from the end first, then the query chips scroll,
 clipped 10 before Sort (`FilterBarLayout`). Chips are mouse-only.

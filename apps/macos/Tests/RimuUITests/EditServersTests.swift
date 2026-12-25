@@ -10,7 +10,7 @@ import XCTest
 final class EditServersTests: XCTestCase {
     /// The servers the account has before editing.
     private let stored: ServerInfo = ServerInfo(
-        imapHost: "mail.example.org", imapPort: 1993, smtpHost: "out.example.org", smtpPort: 587)
+        imapHost: "mail.example.org", imapPort: 1993, smtpHost: "out.example.org", smtpPort: 587, imapSecurity: .startTls)
 
     /// A fake core and keychain holding a password account, and the form on it.
     private struct Rig {
@@ -100,6 +100,9 @@ final class EditServersTests: XCTestCase {
         XCTAssertEqual(rig.service.checkedServers.map(\.imapHost), ["new.example.org"])
         XCTAssertEqual(rig.service.addedServers.map(\.imapHost), ["new.example.org"])
         XCTAssertEqual(rig.service.addedServers.map(\.imapPort), [1993])
+        XCTAssertEqual(rig.service.checkedServers.map(\.imapSecurity), [.startTls])
+        XCTAssertEqual(rig.service.addedServers.map(\.imapSecurity), [.startTls], "the account keeps STARTTLS")
+        XCTAssertTrue(rig.service.serverSearches.addresses.isEmpty, "nothing is looked up")
         XCTAssertEqual(savedPassword(rig), "old")
         XCTAssertTrue(rig.model.isFinished)
     }

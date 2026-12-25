@@ -18,6 +18,8 @@ public enum SearchHintContext: Equatable, Sendable {
     case none
     /// Operators starting with `prefix` (empty: all of them).
     case operators(prefix: String)
+    /// Any operator, at the start of a group in parentheses.
+    case groupStart
     /// Values of `operator` (lower-cased, without the colon) starting with `partial`.
     case value(operator: String, partial: String)
 }
@@ -114,23 +116,26 @@ public struct SearchHintList: Equatable, Sendable {
 /// The pure rules of the search hint panel: the token at the caret, which
 /// list to show, and what choosing a row does to the text.
 public enum SearchHints {
-    /// Operators whose values the panel lists.
-    static let valueOperators: Set<String> = ["from", "to", "cc", "after", "before", "in", "account", "is", "has"]
-
-    /// The Figma "Search, operator hints" rows, in order.
+    /// The Figma "Search, operator hints with the new filters" rows, in order.
     static let operatorRows: [SearchHintRow] = [
         row("from", ["from:anna"], "From a person", insert: ["from:"]),
         row("to", ["to:mira"], "To or Cc", insert: ["to:"]),
+        row("bcc", ["bcc:mira"], "In Bcc", insert: ["bcc:"]),
         row("subject", ["subject:invoice"], "In the subject", insert: ["subject:"]),
         row("has", ["has:attachment"], "With an attachment", insert: ["has:attachment"]),
         row("filename", ["filename:pdf"], "Attachment name", insert: ["filename:"]),
         row("dates", ["after:2026-11", "before:2026-12"], "Between dates", insert: ["after:", "before:"]),
+        row("ages", ["older_than:3m", "newer_than:2d"], "By age", insert: ["older_than:", "newer_than:"]),
+        row("sizes", ["larger:5m", "smaller:200k"], "By size", insert: ["larger:", "smaller:"]),
         row("in", ["in:archive"], "In a folder or label", insert: ["in:"]),
         row("account", ["account:work"], "One account", insert: ["account:"]),
         row("is", ["is:unread", "is:starred"], "Unread or starred", insert: ["is:"]),
+        row("answered", ["is:answered", "is:forwarded"], "Answered or forwarded", insert: ["is:"]),
+        row("snoozed", ["is:snoozed"], "Snoozed", insert: ["is:snoozed"]),
         row("phrase", ["\"exact phrase\""], "Words in this order", insert: ["\"\""], caretFromEnd: 1),
         row("without", ["-word"], "Without this word", insert: ["-"]),
         row("or", ["a OR b"], "Either one", insert: [" OR "]),
+        row("group", ["(a OR b) -c"], "Grouped", insert: ["()"], caretFromEnd: 1),
     ]
 
     /// An operator row.
@@ -146,43 +151,6 @@ public enum SearchHints {
         SearchHintRow(id: id, chips: chips, detail: detail, person: nil, choice: .insert(operators: insert, caretFromEnd: caretFromEnd))
     }
 
-    /// Split the text into tokens (double quotes keep spaces inside, an
-    /// unterminated quote runs to the end).
-    ///
-    /// - Parameter text: The search text.
-    /// - Returns: The tokens with UTF-16 ranges, in order.
-    static func tokens(in text: String) -> [SearchToken] {
-        let units: [UInt16] = Array(text.utf16)
-        var tokens: [SearchToken] = []
-        var index: Int = 0
-        while index < units.count {
-            while index < units.count, isSpace(units[index]) {
-                index += 1
-            }
-            guard index < units.count else {
-                break
-            }
-            let start: Int = index
-            var quoted: Bool = false
-            while index < units.count, quoted || !isSpace(units[index]) {
-                if units[index] == 0x22 {
-                    quoted.toggle()
-                }
-                index += 1
-            }
-            tokens.append(SearchToken(start: start, end: index, text: String(utf16CodeUnits: Array(units[start..<index]), count: index - start)))
-        }
-        return tokens
-    }
-
-    /// Whether a UTF-16 unit separates tokens.
-    ///
-    /// - Parameter unit: The unit.
-    /// - Returns: `true` for a space, tab or line break.
-    private static func isSpace(_ unit: UInt16) -> Bool {
-        unit == 0x20 || unit == 0x09 || unit == 0x0A || unit == 0x0D
-    }
-
     /// The token the caret is in or touches (an empty one at the caret between words).
     ///
     /// - Parameters:
@@ -190,47 +158,56 @@ public enum SearchHints {
     ///   - caret: The caret, a UTF-16 offset.
     /// - Returns: The token.
     public static func token(in text: String, caret: Int) -> SearchToken {
-        let all: [SearchToken] = tokens(in: text)
-        if let hit = all.first(where: { $0.start <= caret && caret <= $0.end }) {
-            return hit
-        }
-        return SearchToken(start: caret, end: caret, text: "")
+        word(in: SearchHintWord.words(in: text), caret: caret).token
+    }
+
+    /// The word the caret is in or touches (an empty one at the caret between words).
+    ///
+    /// - Parameters:
+    ///   - words: The words of the search text.
+    ///   - caret: The caret, a UTF-16 offset.
+    /// - Returns: The word.
+    private static func word(in words: [SearchHintWord], caret: Int) -> SearchHintWord {
+        words.first { $0.token.start <= caret && caret <= $0.token.end } ?? SearchHintWord(emptyAt: caret)
     }
 
     /// What the token before the caret asks for.
+    ///
+    /// Parentheses (and a `-`) at the edges of the token belong to a group
+    /// around it, not to the operator or the value. In a group behind an
+    /// operator (`from:(anna OR `) every word is a value of that operator.
     ///
     /// - Parameters:
     ///   - text: The search text.
     ///   - caret: The caret, a UTF-16 offset.
     /// - Returns: The context.
     public static func context(text: String, caret: Int) -> SearchHintContext {
-        let token: SearchToken = token(in: text, caret: caret)
-        let typedUnits: Int = max(0, min(caret, token.end) - token.start)
-        var typed: Substring = Substring(String(token.text.utf16.prefix(typedUnits)) ?? token.text)
-        if typed.hasPrefix("-") {
-            typed = typed.dropFirst()
-        }
-        guard let colon = typed.firstIndex(of: ":") else {
-            let prefix: String = typed.lowercased()
-            if prefix.isEmpty || operatorRows.contains(where: { matches($0, prefix: prefix) }) {
-                return .operators(prefix: prefix)
-            }
+        let words: [SearchHintWord] = SearchHintWord.words(in: text)
+        let word: SearchHintWord = word(in: words, caret: caret)
+        guard caret <= word.token.start + (word.lead + word.head + word.body).utf16.count else {
+            // After the parenthesis that ends the group.
             return .none
         }
-        let name: String = typed[..<colon].lowercased()
-        guard valueOperators.contains(name) else {
-            return .none
+        if let name = word.operatorName, caret >= word.operatorEnd {
+            let typed: String = word.typedValue(upTo: caret)
+            return FilterOperator.named(name)?.hasHintValues == true ? .value(operator: name, partial: typed) : .none
         }
-        var partial: Substring = typed[typed.index(after: colon)...]
-        if partial.hasPrefix("\"") {
-            partial = partial.dropFirst()
+        let typed: String = word.typedName(upTo: caret)
+        if let group = SearchHintWord.enclosingOperator(at: word.token.start, in: words) {
+            let isValue: Bool = word.operatorName == nil && !["OR", "NOT"].contains(typed)
+            return isValue && FilterOperator.named(group)?.hasHintValues == true
+                ? .value(operator: group, partial: word.typedValue(upTo: caret)) : .none
         }
-        return .value(operator: name, partial: String(partial))
+        if typed.isEmpty {
+            return word.opensGroup && caret == word.valueStart ? .groupStart : .operators(prefix: "")
+        }
+        let prefix: String = typed.lowercased()
+        return operatorRows.contains { matches($0, prefix: prefix) } ? .operators(prefix: prefix) : .none
     }
 
     /// What the field asks for with a selection: as `context(text:caret:)`
     /// at the selection's start, except that a selected people value
-    /// (`from:`, `to:`, `cc:`) is the partial value, so its people are
+    /// (`from:`, `to:`, `cc:`, `bcc:`) is the partial value, so its people are
     /// listed (a filter chip's click selects the value to show its list).
     ///
     /// - Parameters:
@@ -240,7 +217,7 @@ public enum SearchHints {
     /// - Returns: The context.
     public static func context(text: String, caret: Int, selectionLength: Int) -> SearchHintContext {
         let base: SearchHintContext = context(text: text, caret: caret)
-        guard selectionLength > 0, case .value(let name, _) = base, ["from", "to", "cc"].contains(name) else {
+        guard selectionLength > 0, case .value(let name, _) = base, FilterOperator.named(name)?.takesPerson == true else {
             return base
         }
         let units: [UInt16] = Array(text.utf16)
@@ -280,6 +257,8 @@ public enum SearchHints {
         switch context {
         case .none:
             list = nil
+        case .groupStart:
+            list = SearchHintList(header: "FILTERS", rows: operatorRows, mode: .operators)
         case .operators(let prefix):
             if prefix.isEmpty {
                 // The whole list is for an empty field only. After other
@@ -321,8 +300,11 @@ public enum SearchHints {
                 .map { value, detail in SearchHintRow(id: value, chips: [value], detail: detail, person: nil, choice: .value(value)) }
             return SearchHintList(header: header, rows: rows, mode: .values)
         }
-        switch name {
-        case "from", "to", "cc":
+        guard let op = FilterOperator.named(name) else {
+            return nil
+        }
+        switch op {
+        case .from, .to, .cc, .bcc:
             let rows: [SearchHintRow] = sources.people.map { person in
                 SearchHintRow(
                     id: person.email, chips: [], detail: nil,
@@ -330,28 +312,42 @@ public enum SearchHints {
                     choice: .value(person.email))
             }
             return SearchHintList(header: "PEOPLE", rows: rows, mode: .values)
-        case "after", "before":
+        case .after, .before:
             return values(dateValues(now: now, calendar: calendar), header: name.uppercased())
-        case "in":
-            let scope: [String] = accountFilters(in: text)
-            var seen: Set<String> = []
-            var names: [(String, String?)] = [("all", nil)]
-            for mailbox in sources.mailboxes where scope.isEmpty || scope.contains(where: { mailbox.accountEmail.lowercased().contains($0) }) {
-                if seen.insert(mailbox.name).inserted {
-                    names.append((mailbox.name, nil))
-                }
-            }
-            return values(names, header: nil)
-        case "account":
+        case .newerThan, .olderThan:
+            return values(["1d", "7d", "1m", "3m", "1y"].map { ($0, nil) }, header: nil)
+        case .larger, .smaller:
+            return values(["200k", "1m", "5m", "20m"].map { ($0, nil) }, header: nil)
+        case .inFolder:
+            return values([("all", nil)] + mailboxNames(in: sources, text: text).map { ($0, nil) }, header: nil)
+        case .label:
+            return values(mailboxNames(in: sources, text: text).map { ($0, nil) }, header: nil)
+        case .account:
             return values(sources.accountEmails.map { ($0, nil) }, header: nil)
-        case "is":
-            return values([("unread", nil), ("read", nil), ("starred", nil)], header: nil)
-        case "has":
+        case .isFlag:
+            return values(["unread", "read", "starred", "answered", "forwarded", "snoozed"].map { ($0, nil) }, header: nil)
+        case .has:
             return values([("attachment", nil)], header: nil)
-        default:
-            // Deliberate fallback: `context` only produces the operators above.
+        case .subject, .body, .attachment, .filename:
             return nil
         }
+    }
+
+    /// The folders and labels of the accounts the text asks for (of all when
+    /// it names none), each name once.
+    ///
+    /// - Parameters:
+    ///   - sources: Mailboxes and accounts.
+    ///   - text: The whole search text.
+    /// - Returns: The names in sidebar order, without those a query cannot hold (with a double quote).
+    private static func mailboxNames(in sources: SearchHintSources, text: String) -> [String] {
+        let scope: [String] = SearchHintWord.accounts(in: text)
+        var seen: Set<String> = []
+        return sources.mailboxes.filter { mailbox in
+            scope.isEmpty || scope.contains { mailbox.accountEmail.lowercased().contains($0) }
+        }
+        .map(\.name)
+        .filter { !$0.contains("\"") && seen.insert($0).inserted }
     }
 
     /// Whether a value starts with the typed part, or one of its path parts does.
@@ -363,21 +359,6 @@ public enum SearchHints {
     private static func startsWith(_ value: String, _ needle: String) -> Bool {
         let lower: String = value.lowercased()
         return needle.isEmpty || lower.hasPrefix(needle) || lower.split(separator: "/").contains { $0.hasPrefix(needle) }
-    }
-
-    /// The `account:` values typed in the text, lower-case.
-    ///
-    /// - Parameter text: The search text.
-    /// - Returns: The values.
-    private static func accountFilters(in text: String) -> [String] {
-        tokens(in: text).compactMap { token in
-            let lower: String = token.text.lowercased()
-            guard lower.hasPrefix("account:") else {
-                return nil
-            }
-            let value: String = String(lower.dropFirst("account:".count)).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
-            return value.isEmpty ? nil : value
-        }
     }
 
     /// The Figma "Search, date values" rows for today.
@@ -399,7 +380,8 @@ public enum SearchHints {
 
     /// Apply a chosen row to the text: operators are inserted in place of the
     /// typed prefix; values complete the token (quoted when they contain a
-    /// space) followed by a space.
+    /// space or a parenthesis) followed by a space. Parentheses at the edges
+    /// of the token stay, with the caret inside the group.
     ///
     /// - Parameters:
     ///   - row: The chosen row.
@@ -408,10 +390,10 @@ public enum SearchHints {
     ///   - context: The context the row was listed for.
     /// - Returns: The new text and caret.
     public static func choose(_ row: SearchHintRow, in text: String, caret: Int, context: SearchHintContext) -> SearchEdit {
-        let token: SearchToken = token(in: text, caret: caret)
+        let word: SearchHintWord = word(in: SearchHintWord.words(in: text), caret: caret)
         let units: [UInt16] = Array(text.utf16)
-        let before: [UInt16] = Array(units[..<token.start])
-        let after: [UInt16] = Array(units[token.end...])
+        let before: String = String(decoding: units[..<word.token.start], as: UTF16.self) + word.lead
+        let after: String = word.trail + String(decoding: units[word.token.end...], as: UTF16.self)
         var insertion: String
         var caretFromEnd: Int = 0
         switch row.choice {
@@ -420,24 +402,23 @@ public enum SearchHints {
             switch context {
             case .operators(let typed):
                 prefix = typed
-            case .none, .value:
+            case .none, .groupStart, .value:
                 prefix = ""
             }
             insertion = operators.first { !prefix.isEmpty && $0.hasPrefix(prefix) } ?? operators.first ?? ""
-            if token.text.hasPrefix("-") && insertion != "-" {
-                insertion = "-" + insertion
+            if insertion == "-", before.hasSuffix("-") {
+                insertion = ""
             }
-            if insertion.hasPrefix(" "), before.last.map(isSpace) ?? true {
+            if insertion.hasPrefix(" "), before.last.map({ $0.isWhitespace || $0 == "(" }) ?? true {
                 insertion.removeFirst()
             }
             caretFromEnd = fromEnd
         case .value(let value):
-            let head: String = token.text.firstIndex(of: ":").map { String(token.text[...$0]) } ?? ""
-            let quoted: String = value.contains(" ") ? "\"\(value)\"" : value
-            insertion = head + quoted + " "
+            let needsQuotes: Bool = value.contains { $0.isWhitespace || $0 == "(" || $0 == ")" }
+            insertion = word.head + (needsQuotes ? "\"\(value)\"" : value) + " "
         }
-        let newText: String = String(decoding: before, as: UTF16.self) + insertion + String(decoding: after, as: UTF16.self)
-        return SearchEdit(text: newText, caret: before.count + insertion.utf16.count - caretFromEnd)
+        let start: String = before + insertion
+        return SearchEdit(text: start + after, caret: start.utf16.count - caretFromEnd)
     }
 }
 

@@ -10,6 +10,8 @@ public enum OnboardingFocus: Hashable, Sendable {
     case password
     /// The IMAP server (the form only).
     case imapHost
+    /// The SMTP server (the form only).
+    case smtpHost
 }
 
 extension OnboardingModel {

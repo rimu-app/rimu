@@ -4,7 +4,7 @@ import XCTest
 
 @testable import RimuUI
 
-/// The search field's hint panel (Figma "Search, operator hints" 156:17971,
+/// The search field's hint panel (Figma "Search, operator hints with the new filters" 662:96739,
 /// "Search, completing a person" 156:18540, "Search, date values" 156:19008).
 final class SearchHintsTests: XCTestCase {
     /// Fixed sources: two accounts with a few mailboxes.
@@ -63,28 +63,33 @@ final class SearchHintsTests: XCTestCase {
         XCTAssertEqual(list.header, "FILTERS")
         XCTAssertEqual(list.mode, .operators)
         XCTAssertEqual(list.rows.map(\.chips), [
-            ["from:anna"], ["to:mira"], ["subject:invoice"], ["has:attachment"], ["filename:pdf"],
-            ["after:2026-11", "before:2026-12"], ["in:archive"], ["account:work"], ["is:unread", "is:starred"],
-            ["\"exact phrase\""], ["-word"], ["a OR b"],
+            ["from:anna"], ["to:mira"], ["bcc:mira"], ["subject:invoice"], ["has:attachment"], ["filename:pdf"],
+            ["after:2026-11", "before:2026-12"], ["older_than:3m", "newer_than:2d"], ["larger:5m", "smaller:200k"],
+            ["in:archive"], ["account:work"], ["is:unread", "is:starred"], ["is:answered", "is:forwarded"], ["is:snoozed"],
+            ["\"exact phrase\""], ["-word"], ["a OR b"], ["(a OR b) -c"],
         ])
         XCTAssertEqual(list.rows.map(\.detail), [
-            "From a person", "To or Cc", "In the subject", "With an attachment", "Attachment name", "Between dates",
-            "In a folder or label", "One account", "Unread or starred", "Words in this order", "Without this word", "Either one",
+            "From a person", "To or Cc", "In Bcc", "In the subject", "With an attachment", "Attachment name", "Between dates",
+            "By age", "By size", "In a folder or label", "One account", "Unread or starred", "Answered or forwarded", "Snoozed",
+            "Words in this order", "Without this word", "Either one", "Grouped",
         ])
     }
 
     /// A prefix shows the operators starting with it; anything else closes the panel.
     func testPrefixMatch() {
         XCTAssertEqual(list("fr")?.rows.map(\.chips), [["from:anna"]])
+        XCTAssertEqual(list("bc")?.rows.map(\.chips), [["bcc:mira"]])
+        XCTAssertEqual(list("ol")?.rows.map(\.chips), [["older_than:3m", "newer_than:2d"]])
+        XCTAssertEqual(list("sm")?.rows.map(\.chips), [["larger:5m", "smaller:200k"]])
         XCTAssertEqual(list("a")?.rows.map(\.chips), [["after:2026-11", "before:2026-12"], ["account:work"]])
         XCTAssertEqual(list("be")?.rows.map(\.chips), [["after:2026-11", "before:2026-12"]])
         XCTAssertNil(list("invoice"))
         XCTAssertEqual(list("from")?.rows.map(\.chips), [["from:anna"]])
     }
 
-    /// from:, to: and cc: list people with the header PEOPLE.
+    /// from:, to:, cc: and bcc: list people with the header PEOPLE.
     func testPeople() throws {
-        for op in ["from", "to", "cc"] {
+        for op in ["from", "to", "cc", "bcc"] {
             let list: SearchHintList = try XCTUnwrap(self.list("\(op):an"))
             XCTAssertEqual(list.header, "PEOPLE")
             XCTAssertEqual(list.mode, .values)
@@ -114,8 +119,9 @@ final class SearchHintsTests: XCTestCase {
     /// account:, is: and has: list their values.
     func testOtherValues() {
         XCTAssertEqual(list("account:")?.rows.map(\.chips), [["me@work.example"], ["me@home.example"]])
-        XCTAssertEqual(list("is:")?.rows.map(\.chips), [["unread"], ["read"], ["starred"]])
-        XCTAssertEqual(list("is:s")?.rows.map(\.chips), [["starred"]])
+        XCTAssertEqual(
+            list("is:")?.rows.map(\.chips), [["unread"], ["read"], ["starred"], ["answered"], ["forwarded"], ["snoozed"]])
+        XCTAssertEqual(list("is:s")?.rows.map(\.chips), [["starred"], ["snoozed"]])
         XCTAssertEqual(list("has:")?.rows.map(\.chips), [["attachment"]])
         // A value typed in full has nothing left to complete.
         XCTAssertNil(list("has:attachment"))
@@ -126,18 +132,23 @@ final class SearchHintsTests: XCTestCase {
     /// Choosing an operator inserts only its operator part at the token, caret after it.
     func testOperatorInsertion() throws {
         let rows: [SearchHintRow] = try XCTUnwrap(list("")).rows
-        func insert(_ index: Int, into text: String = "", caret: Int = 0) -> SearchEdit {
-            SearchHints.choose(rows[index], in: text, caret: caret, context: SearchHints.context(text: text, caret: caret))
+        func insert(_ id: String, into text: String = "", caret: Int = 0) throws -> SearchEdit {
+            let row: SearchHintRow = try XCTUnwrap(rows.first { $0.id == id })
+            return SearchHints.choose(row, in: text, caret: caret, context: SearchHints.context(text: text, caret: caret))
         }
-        XCTAssertEqual(insert(0), SearchEdit(text: "from:", caret: 5))
-        XCTAssertEqual(insert(1), SearchEdit(text: "to:", caret: 3))
-        XCTAssertEqual(insert(3), SearchEdit(text: "has:attachment", caret: 14))
-        XCTAssertEqual(insert(5), SearchEdit(text: "after:", caret: 6))
-        XCTAssertEqual(insert(8), SearchEdit(text: "is:", caret: 3))
-        XCTAssertEqual(insert(9), SearchEdit(text: "\"\"", caret: 1))
-        XCTAssertEqual(insert(10), SearchEdit(text: "-", caret: 1))
-        XCTAssertEqual(insert(11, into: "invoice ", caret: 8), SearchEdit(text: "invoice OR ", caret: 11))
-        XCTAssertEqual(insert(0, into: "invoice ", caret: 8), SearchEdit(text: "invoice from:", caret: 13))
+        XCTAssertEqual(try insert("from"), SearchEdit(text: "from:", caret: 5))
+        XCTAssertEqual(try insert("to"), SearchEdit(text: "to:", caret: 3))
+        XCTAssertEqual(try insert("has"), SearchEdit(text: "has:attachment", caret: 14))
+        XCTAssertEqual(try insert("dates"), SearchEdit(text: "after:", caret: 6))
+        XCTAssertEqual(try insert("is"), SearchEdit(text: "is:", caret: 3))
+        XCTAssertEqual(try insert("phrase"), SearchEdit(text: "\"\"", caret: 1))
+        XCTAssertEqual(try insert("without"), SearchEdit(text: "-", caret: 1))
+        XCTAssertEqual(try insert("or", into: "invoice ", caret: 8), SearchEdit(text: "invoice OR ", caret: 11))
+        XCTAssertEqual(try insert("from", into: "invoice ", caret: 8), SearchEdit(text: "invoice from:", caret: 13))
+        XCTAssertEqual(try insert("answered"), SearchEdit(text: "is:", caret: 3))
+        XCTAssertEqual(try insert("snoozed"), SearchEdit(text: "is:snoozed", caret: 10))
+        XCTAssertEqual(try insert("ages"), SearchEdit(text: "older_than:", caret: 11))
+        XCTAssertEqual(try insert("group"), SearchEdit(text: "()", caret: 1))
         // A typed prefix is replaced; "be" picks before: of the two-chip row.
         let be: SearchHintRow = try XCTUnwrap(list("be")?.rows.first)
         XCTAssertEqual(SearchHints.choose(be, in: "x be", caret: 4, context: .operators(prefix: "be")), SearchEdit(text: "x before:", caret: 9))

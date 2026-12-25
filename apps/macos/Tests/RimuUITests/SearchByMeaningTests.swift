@@ -227,6 +227,7 @@ final class SearchByMeaningTests: XCTestCase {
         onboarding.name = "Gleb"
         onboarding.setEmail("gleb@example.org")
         await onboarding.guessTask?.value
+        await onboarding.hostingTask?.value
         onboarding.password = "s3cret-pass"
         let id: Int64? = await onboarding.connect()
         XCTAssertNotNil(id)

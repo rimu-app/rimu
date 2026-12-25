@@ -134,7 +134,7 @@ final class MicrosoftSignInTests: XCTestCase {
         await onboarding.guessTask?.value
         await onboarding.hostingTask?.value
         XCTAssertFalse(rig.service.calls.contains("guessServers"), "the step shows no servers")
-        XCTAssertFalse(rig.service.calls.contains("mailHostedByMicrosoft"))
+        XCTAssertTrue(rig.service.serverSearches.addresses.isEmpty)
 
         onboarding.back()
         XCTAssertEqual(onboarding.step, .welcome)
@@ -205,7 +205,7 @@ final class MicrosoftSignInTests: XCTestCase {
         XCTAssertEqual(
             steps(rig, since: before), ["signInWithMicrosoft", "checkLogin", "keychain", "addAccount", "startPush", "sync"])
         let typed: ServerInfo = ServerInfo(
-            imapHost: "outlook.office365.com", imapPort: 993, smtpHost: "smtp.office365.com", smtpPort: 587)
+            imapHost: "outlook.office365.com", imapPort: 993, smtpHost: "smtp.office365.com", smtpPort: 587, imapSecurity: .tls)
         XCTAssertEqual(rig.service.checkedServers, [typed])
         XCTAssertEqual(rig.service.addedServers, [typed])
         XCTAssertEqual(rig.service.microsoftHints, ["gleb.v@outlook.com"])
@@ -319,7 +319,7 @@ final class MicrosoftSignInTests: XCTestCase {
     /// and push restarted. No switch to an app password is offered.
     func testFixForMicrosoftAccount() async throws {
         let kept: ServerInfo = ServerInfo(
-            imapHost: "outlook.office365.com", imapPort: 993, smtpHost: "smtp.office365.com", smtpPort: 587)
+            imapHost: "outlook.office365.com", imapPort: 993, smtpHost: "smtp.office365.com", smtpPort: 587, imapSecurity: .tls)
         let rig: Rig = await makeRig { service, keychain in
             service.addAccount(id: 1, email: "gleb@contoso.example", auth: .microsoft, username: "gleb@contoso.onmicrosoft.com")
             service.setAccountServers(kept, for: 1)
