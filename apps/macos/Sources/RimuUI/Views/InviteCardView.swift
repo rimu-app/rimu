@@ -1,17 +1,17 @@
 import SwiftUI
 
 /// The invitation card of an expanded message (Figma "33 · Calendar
-/// invites"), between the sender row (and its note) and the body: bg/window,
-/// radius 8, no stroke, padding 12/14, lines 6 apart, leading-aligned. In
-/// order: the first line of an updated or cancelled event (Regular 12/22,
-/// text/tertiary), the title (Headline, 18 high), the date line, the repeat
-/// line and the location (Regular 13/22, text/primary; the location on one
-/// truncated line), the guests (Regular 12/22, text/tertiary, one line
-/// truncated at the end), then the actions 6 further down: Accept, Maybe and
-/// Decline as push buttons and "Add to Calendar" for an unanswered or
-/// updated event; the answer, "Change" and "Add to Calendar" for an answered
-/// one; "Add to Calendar" alone for one that cannot be answered; nothing
-/// for a cancelled one. VoiceOver reads it as the group "Invitation".
+/// invites"), between the sender row (and its note) and the body.
+///
+/// It shows what the invitation says and nothing it leaves out: what changed
+/// for an updated or cancelled event, the title, the date, the repeat line,
+/// the location and the guests, each on one line cut at its end. The actions
+/// follow the state: Accept, Maybe, Decline and "Add to Calendar" for an
+/// unanswered or updated event; the answer, "Change" and "Add to Calendar"
+/// for an answered one; "Add to Calendar" alone for one that cannot be
+/// answered; nothing for a cancelled one. Action titles are never cut: those
+/// that do not fit beside the others go on a line below. VoiceOver reads the
+/// card as the group "Invitation".
 struct InviteCardView: View {
     /// What the card shows.
     let card: InviteCard

@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// The "Send status" strip of a waiting message (Figma 149:15372): radius 8,
-/// padding 8/12, 10 apart; a 14 pt icon, the text (Callout, filling) and
-/// the links (Body Medium, text/accent, 10 apart). Failed: status/danger-soft
-/// with icon/alert in status/danger; offline: status/warning-soft with
-/// icon/cloud-off in status/warning; queued or sending: bg/window with
-/// icon/clock in text/secondary.
+/// The "Send status" strip of a waiting message (Figma 149:15372): an icon,
+/// what the message waits for or why it failed, and what can be done about it.
+///
+/// Its colours and icon tell a failed message, one that waits for the
+/// connection and one that is queued, sending or scheduled apart; the text
+/// says the same in words. The text is cut at its end where it is too long.
+/// The links never are: where they would leave the text too little of the
+/// line, they go on a line below it.
 struct SendStatusStrip: View {
     /// What it shows.
     let state: SendStatusStripState
