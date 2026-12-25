@@ -487,6 +487,17 @@ final class ActivityLogTests: XCTestCase {
         XCTAssertFalse(text().contains("Work"))
         log.accountFilter = 1
         XCTAssertTrue(text().contains("Downloading"))
+
+        /// The report under the same filters.
+        func report() -> String {
+            log.reportText(operations: operations, accountIDs: [1, 2, 3], calendar: calendar, locale: locale)
+        }
+        XCTAssertTrue(report().contains("Downloading messages · Account 1"))
+        XCTAssertFalse(report().contains("Account 2") || report().contains("Account 3"))
+        XCTAssertTrue(log.showsAnything(operations: operations))
+        log.accountFilter = 99
+        XCTAssertEqual(report(), "")
+        XCTAssertFalse(log.showsAnything(operations: operations))
     }
 }
 

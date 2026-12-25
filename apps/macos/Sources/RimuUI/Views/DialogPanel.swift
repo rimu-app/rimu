@@ -28,10 +28,16 @@ struct DialogPanel: View {
 
     /// The question.
     let title: String
+    /// Lines shown before the text, a blank line apart; a long list scrolls.
+    var preview: String?
     /// What it is about; empty for no second line.
     let message: String
     /// The buttons, left to right.
     let buttons: [DialogButton]
+    /// The most preview lines shown without scrolling.
+    private static let previewLines: Int = 8
+    /// The height of a preview that scrolls.
+    private static let previewHeight: CGFloat = 130
 
     /// The panel.
     var body: some View {
@@ -41,11 +47,18 @@ struct DialogPanel: View {
                 .foregroundStyle(Palette.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            if !message.isEmpty {
-                Text(message)
-                    .font(Typography.callout)
-                    .foregroundStyle(Palette.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: Metrics.scaled(14)) {
+                if let preview {
+                    if preview.split(separator: "\n").count > Self.previewLines {
+                        ScrollView { text(preview) }
+                            .frame(height: Metrics.scaled(Self.previewHeight))
+                    } else {
+                        text(preview)
+                    }
+                }
+                if !message.isEmpty {
+                    text(message)
+                }
             }
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
@@ -66,5 +79,17 @@ struct DialogPanel: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
         .compositingGroup()
         .popoverShadow()
+    }
+
+    /// Text of the panel, as wide as it is.
+    ///
+    /// - Parameter content: The words.
+    /// - Returns: The text (Callout, text/secondary).
+    private func text(_ content: String) -> some View {
+        Text(content)
+            .font(Typography.callout)
+            .foregroundStyle(Palette.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

@@ -16,6 +16,8 @@ struct ConfirmationDialog: View {
 
     /// The question.
     let title: String
+    /// Lines shown before the message, if any (`DialogPanel.preview`).
+    let preview: String?
     /// What it takes with it; empty for no second line.
     let message: String
     /// The buttons, left to right.
@@ -31,15 +33,17 @@ struct ConfirmationDialog: View {
     ///
     /// - Parameters:
     ///   - title: The question.
+    ///   - preview: Lines shown before the message, if any.
     ///   - message: What it is about; empty for no second line.
     ///   - buttons: The buttons, left to right.
     ///   - cancel: Called for a click on the scrim.
     ///   - handleKey: Called for Esc and Return; returns whether the key was taken.
     init(
-        title: String, message: String, buttons: [DialogButton], cancel: @escaping @MainActor () -> Void,
+        title: String, preview: String? = nil, message: String, buttons: [DialogButton], cancel: @escaping @MainActor () -> Void,
         handleKey: @escaping @MainActor (PaletteKey) -> Bool
     ) {
         self.title = title
+        self.preview = preview
         self.message = message
         self.buttons = buttons
         self.cancel = cancel
@@ -98,7 +102,7 @@ struct ConfirmationDialog: View {
 
     /// The panel.
     private var panel: some View {
-        DialogPanel(title: title, message: message, buttons: buttons)
+        DialogPanel(title: title, preview: preview, message: message, buttons: buttons)
             .menuAccessibility(label: title, focusesCard: true)
     }
 }

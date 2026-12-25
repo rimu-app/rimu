@@ -54,6 +54,8 @@ public final class ActivityLog {
     public internal(set) var storage: StorageStats?
     /// The message count alone, for the footer while there are no statistics yet.
     public internal(set) var messageCount: UInt64?
+    /// The text the "Copy for a bug report" dialog shows, while it is open.
+    var report: String?
     /// Development snapshots only: operations shown instead of the real ones.
     public internal(set) var snapshotOperations: [ActivityOperation]?
     /// Development snapshots only: what the "Search by meaning" row shows instead of the real state.
@@ -224,6 +226,32 @@ public final class ActivityLog {
     ) -> String {
         ActivityFormat.plainText(
             operations: showsRunning ? visibleOperations(operations) : nil, sections: sections(calendar: calendar, locale: locale),
+            calendar: calendar, locale: locale)
+    }
+
+    /// Whether the window shows a running operation or an entry under the current filters.
+    ///
+    /// - Parameter operations: What is running.
+    /// - Returns: `false` when there is nothing to report.
+    public func showsAnything(operations: [ActivityOperation]) -> Bool {
+        (showsRunning && !visibleOperations(operations).isEmpty) || !sections().isEmpty
+    }
+
+    /// What the window shows under the current filters, for a bug report:
+    /// without addresses, servers and other names (`ActivityReport`).
+    ///
+    /// - Parameters:
+    ///   - operations: What is running; the filters apply to it too.
+    ///   - accountIDs: The accounts in the sidebar's order.
+    ///   - calendar: The calendar and time zone.
+    ///   - locale: The locale.
+    /// - Returns: The text; empty when nothing is shown.
+    public func reportText(
+        operations: [ActivityOperation], accountIDs: [Int64], calendar: Calendar = .current, locale: Locale = .current
+    ) -> String {
+        ActivityReport.text(
+            operations: showsRunning ? visibleOperations(operations) : [],
+            entries: sections(calendar: calendar, locale: locale).flatMap(\.entries), accountIDs: accountIDs, now: now(),
             calendar: calendar, locale: locale)
     }
 

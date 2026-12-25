@@ -32,7 +32,8 @@ public struct ActivityWindow: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 ActivityFooter(
                     storage: model.activity.storage, messageCount: model.activity.messageCount,
-                    onExport: { exportLog(model) }
+                    canReport: model.activity.showsAnything(operations: model.activityOperations),
+                    onReport: { model.activity.report = reportText(model) }, onExport: { exportLog(model) }
                 )
                     .task { await model.trackActivityWindow() }
             } else {
@@ -43,6 +44,11 @@ public struct ActivityWindow: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.window)
         .ignoresSafeArea(.container, edges: .top)
+        .overlay {
+            if let log = launcher.model?.activity, let report = log.report {
+                ActivityReportDialog(report: report, copy: Self.copy, close: { log.report = nil })
+            }
+        }
         .frame(minWidth: 640, minHeight: 400)
         .background(WindowReader { window in trafficLights.attach(to: window) })
         .tint(Palette.accent)
@@ -62,6 +68,14 @@ public struct ActivityWindow: View {
     /// - Parameter model: The window model.
     private func copyLog(_ model: AppModel) {
         Self.copy(model.activity.visibleText(operations: model.activityOperations))
+    }
+
+    /// What the window shows, for a bug report.
+    ///
+    /// - Parameter model: The window model.
+    /// - Returns: The text, without names, addresses and servers.
+    private func reportText(_ model: AppModel) -> String {
+        model.activity.reportText(operations: model.activityOperations, accountIDs: model.sidebar.accounts.map(\.id))
     }
 
     /// Copy an error's details (account and host, then the raw message).

@@ -590,9 +590,13 @@ footer shows the count alone, "237,276 messages", until the size is measured. Th
 `<data dir>/activity.log` for seven days; the app writes no
 message bodies, subjects, correspondents' addresses, passwords or tokens into
 it, but an error keeps the server's message word for word, which can name an
-address or a host: read the text before sharing it. `RIMU_SNAPSHOT_ACTIVITY=1` opens the window
+address or a host: read the text before sharing it. "Copy for a bug report…"
+in the footer makes a text without them: it shows the newest 100 lines of what
+the window shows, with accounts as "Account 1" and only phrases the app knows
+(`ActivityReport`), and copies exactly that after a click on Copy. A new kind of
+log entry must be added to its list of phrases, else it reads "Other event". `RIMU_SNAPSHOT_ACTIVITY=1` opens the window
 in a snapshot run; `RIMU_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`,
-`running`, `idle`, `empty`) first fills the log, in memory only, with the
+`running`, `idle`, `empty`, `report`) first fills the log, in memory only, with the
 Figma frame's example rows; `trackers` (or `tracker-details`, with the
 failure's details open) shows the two tracker list rows of Figma 201:24178.
 Rows that belong to no account (the tracker list, indexing meaning, the
