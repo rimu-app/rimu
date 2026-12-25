@@ -759,7 +759,8 @@ impl Core {
         Ok(())
     }
 
-    /// Take a message back out of the outbox (undo send).
+    /// Take a message back out of the outbox and keep nothing of it. What
+    /// the user wrote is taken back with [`Core::outgoing_to_draft`].
     ///
     /// Input: the outbox id. Returns true when the message had not been sent
     /// and is now discarded, false when it is already on its way (being

@@ -7,9 +7,9 @@ enum TimedUndoAnswer: Sendable {
     case notAsked
     /// Whether a queued message was still there to be cancelled.
     case cancelled(Bool)
-    /// A send was cancelled: its text is saved again, in the editor it was sent from.
+    /// A send was taken back: it is a saved draft again, in the editor it was sent from.
     case reopened(ComposeModel)
-    /// The saved draft a scheduled message became; `nil` when it had left the Outbox.
+    /// The saved draft a message became that has no editor; `nil` when it had left the Outbox.
     case draft(TakenBack?)
     /// What came back of a deletion.
     case batch(BatchUndoResult)
@@ -250,7 +250,7 @@ extension AppModel {
         case .deletedForGood(let batchID, _, _):
             return Self.answer { .batch(try service.undoBatch(batchId: batchID)) }
         case .scheduledSend(let outboxID):
-            return Self.answer { .draft(try service.outgoingToDraft(outboxId: outboxID)) }
+            return Self.answer { try Self.takeBackAsDraft(outboxID, from: service) }
         case .move, .flag, .markedAllRead, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled,
             .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .snooze, .unsnooze, .done,
             .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
@@ -262,10 +262,11 @@ extension AppModel {
     /// to the editor it was sent from, which may send again: its editor is
     /// the one whose newest send it is, it stays until the answer is here
     /// (`ComposeCenter.forget(sentAs:)`), and only while it is still about
-    /// this message is it written in again. The core deleted the saved draft
-    /// when the message was queued, so it is saved again at once, before
-    /// anything that takes longer. Without an editor the core makes the
-    /// message a saved draft itself.
+    /// this message is it written in again. The core makes the message a
+    /// saved draft in the step that takes it out of the Outbox, so it is
+    /// stored whatever happens next. That draft becomes the editor's, which
+    /// writes its own text over it. Without an editor, or when the draft was
+    /// opened from a list before the answer was here, the draft opens by itself.
     ///
     /// - Parameters:
     ///   - outboxID: The message.
@@ -273,25 +274,52 @@ extension AppModel {
     /// - Returns: The answer.
     private func askToTakeBackSend(_ outboxID: Int64, of accountID: Int64?) -> Task<TimedUndoAnswer, Never> {
         let service: MailService = self.service
+        let taking: Task<TimedUndoAnswer, Never> = askToCancel(outboxID, of: accountID) {
+            try Self.takeBackAsDraft(outboxID, from: service)
+        }
         guard let editor = compose.editor(sentAs: outboxID) else {
-            return askToCancel(outboxID, of: accountID) { .draft(try service.outgoingToDraft(outboxId: outboxID)) }
+            return taking
         }
         compose.beginTakingBack(outboxID)
-        let cancelling: Task<TimedUndoAnswer, Never> = askToCancel(outboxID, of: accountID) {
-            .cancelled(try service.cancelSend(outboxId: outboxID))
-        }
         return Task {
-            let answer: TimedUndoAnswer = await cancelling.value
-            guard case .cancelled(true) = answer else {
+            let answer: TimedUndoAnswer = await taking.value
+            guard case .draft(let taken?) = answer, editor.phase == .sent(outboxID: outboxID),
+                compose.editors(ofDraft: taken.draftId).isEmpty, !compose.isGone(taken.draftId)
+            else {
                 compose.endTakingBack(outboxID, isTakenBack: false)
+                if case .draft(_?) = answer {
+                    compose.forget(sentAs: outboxID)
+                }
                 return answer
             }
             compose.endTakingBack(outboxID, isTakenBack: true)
-            if editor.phase == .sent(outboxID: outboxID) {
-                editor.reopenAfterUndo()
-                await editor.saveNow(force: true)
-            }
+            await editor.goOn(asDraft: taken.draftId)
             return .reopened(editor)
+        }
+    }
+
+    /// Make a queued message a saved draft, in one step of the core.
+    ///
+    /// - Parameters:
+    ///   - outboxID: The message.
+    ///   - service: The core.
+    /// - Returns: The draft; none when the message is being sent, or was
+    ///   sent or cancelled.
+    /// - Throws: The core's error, when the message waits as before.
+    nonisolated private static func takeBackAsDraft(_ outboxID: Int64, from service: MailService) throws -> TimedUndoAnswer {
+        do {
+            return .draft(try service.outgoingToDraft(outboxId: outboxID))
+        } catch {
+            // The core refuses one that is being sent with an error like any other.
+            guard let waiting = try? service.waitingOutbox() else {
+                throw error
+            }
+            switch waiting.first(where: { $0.id == outboxID })?.status {
+            case nil, .sending, .sent:
+                return .draft(nil)
+            case .queued, .failed:
+                throw error
+            }
         }
     }
 

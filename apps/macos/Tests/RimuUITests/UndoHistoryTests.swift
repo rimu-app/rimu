@@ -182,7 +182,7 @@ final class UndoHistoryTests: XCTestCase {
         clock.now = start.addingTimeInterval(10)
         await model.perform(.undo)
         XCTAssertEqual(service.ids(in: 10), [1, 2, 3, 4, 5])
-        XCTAssertFalse(service.calls.contains("cancelSend"))
+        XCTAssertFalse(service.calls.contains("outgoingToDraft"))
     }
 
     /// An undo the core rejects is dropped with the failure notice; the next press goes on.

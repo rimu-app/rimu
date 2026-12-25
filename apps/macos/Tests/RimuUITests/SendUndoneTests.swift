@@ -69,7 +69,7 @@ final class SendUndoneTests: XCTestCase {
         for origin in Origin.allCases {
             let (service, model) = await CommandOrderFixtures.makeApp(followUp: .milliseconds(40))
             let editor: ComposeModel = try await write(in: origin, model)
-            service.hold("cancelSend", .after)
+            service.hold("outgoingToDraft", .after)
             _ = try await send(editor, model)
             let undoing: Task<Void, Never> = model.startUndoFromBar()
             try await QuickReplyFixtures.waitUntil { service.isHolding }
@@ -91,7 +91,7 @@ final class SendUndoneTests: XCTestCase {
         let editor: ComposeModel = try await write(in: .window, model)
         let sent: Int64 = try await send(editor, model)
         service.markOutgoing(sent, as: .sending)
-        service.hold("cancelSend", .after)
+        service.hold("outgoingToDraft", .after)
         let undoing: Task<Void, Never> = model.startUndoFromBar()
         try await QuickReplyFixtures.waitUntil { service.isHolding }
         await model.sendFollowUpTask?.value

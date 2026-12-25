@@ -4077,8 +4077,13 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   send's. What clears up after a send (`ComposeCenter.forget(sentAs:)`) lets go
   of an editor only while that send is its newest, and never while its Undo is
   asked; that Undo opens the editor unless it was sent again or thrown away
-  since, so the newest text is there once, in the Outbox or in an editor. When
-  no editor has the text any more the core makes the message a saved draft.
+  since, so the newest text is there once, in the Outbox or in an editor. The
+  core makes the message a saved draft in the transaction that takes it out of
+  the Outbox (`outgoing_to_draft`), so it is stored at every moment, also when
+  the disk is full or the app ends right then; the editor takes that draft over
+  and saves its own text into it (`ComposeModel.goOn(asDraft:)`). `cancel_send`,
+  which keeps nothing, is only for mail the user did not write: an unsubscribe
+  message.
   Which action `z` is about is told from the order in
   which the actions and the commands under way came.
   An action goes into the history by when its command was given, not by when

@@ -363,11 +363,12 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     ///   - draft: The message.
     ///   - savedDraftId: Its saved draft, deleted once queued; `nil` if never saved.
     ///   - undoSeconds: How long it waits in the outbox before it may be sent (0: at once).
-    /// - Returns: The outbox id for `cancelSend(outboxId:)`.
+    /// - Returns: The outbox id for `outgoingToDraft(outboxId:)`.
     /// - Throws: `RimuError.Invalid` for a draft the core refuses, others on failure.
     func send(draft: DraftInfo, savedDraftId: Int64?, undoSeconds: UInt32) throws -> Int64
 
-    /// Take a message back out of the outbox.
+    /// Take a message back out of the outbox and keep nothing of it. What the
+    /// user wrote is taken back with `outgoingToDraft(outboxId:)`.
     ///
     /// - Parameter outboxId: The id `send(draft:)` returned.
     /// - Returns: `true` when cancelled, `false` when it was already sent.

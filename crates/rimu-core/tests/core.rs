@@ -1067,6 +1067,61 @@ fn a_message_taken_back_comes_with_its_draft() {
     assert!(core.take_back_outgoing(id).unwrap().is_none());
 }
 
+/// Undo Send with the editor still there: the message is a draft from the
+/// moment it leaves the outbox, also when the program ends right then, and
+/// what the editor saves afterwards goes into that draft, with its file once.
+#[test]
+fn an_undone_send_is_stored_before_its_editor_saves_it_again() {
+    for ends in [false, true] {
+        for text in ["Hello", "Hello again"] {
+            let (dir, mut core, ..) = fixture();
+            let account = core.store().accounts().unwrap()[0].id;
+            let file = rimu_store::DraftAttachment {
+                filename: "a.pdf".into(),
+                mime: "application/pdf".into(),
+                data: b"pdf".to_vec(),
+                ..Default::default()
+            };
+            let message = rimu_core::Draft {
+                account,
+                from: None,
+                to: vec![rimu_model::Address { name: None, email: Some("bob@example.com".into()) }],
+                cc: Vec::new(),
+                bcc: Vec::new(),
+                subject: "Undone".into(),
+                markdown: "Hello".into(),
+                in_reply_to: None,
+                forward_of: None,
+                quoted: None,
+                attachments: vec![rimu_core::OutgoingAttachment {
+                    filename: file.filename.clone(),
+                    mime: file.mime.clone(),
+                    data: file.data.clone(),
+                    inline_cid: None,
+                }],
+                adds_signature: None,
+            };
+            let id = core.send(&message, std::time::Duration::from_secs(60)).unwrap();
+            let (draft, content) = core.take_back_outgoing(id).unwrap().expect("still waiting");
+            if ends {
+                drop(core);
+                core = Core::open(dir.path()).unwrap();
+            }
+            assert!(core.store().outbox(account).unwrap().is_empty());
+            let kept = core.store().draft(draft).unwrap();
+            assert_eq!((kept.markdown.trim_end(), kept.attachments.len()), ("Hello", 1));
+
+            let newer = rimu_store::DraftContent { markdown: text.into(), ..content };
+            assert_eq!(core.store().save_draft(Some(draft), &newer, 5).unwrap(), draft);
+            let drafts: Vec<_> = core.store().drafts().unwrap().iter().map(|summary| summary.id).collect();
+            assert_eq!(drafts, [draft]);
+            let kept = core.store().draft(draft).unwrap();
+            assert_eq!(kept.markdown, text);
+            assert_eq!(kept.attachments, std::slice::from_ref(&file));
+        }
+    }
+}
+
 #[test]
 fn a_message_being_sent_cannot_be_taken_back_and_leaves_no_draft() {
     let (_dir, core, ..) = fixture();

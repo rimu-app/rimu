@@ -63,7 +63,7 @@ extension ComposeModel {
     /// Save now (off the main thread), after any save already running.
     ///
     /// - Parameter force: Save even when `shouldSave` is false (after an undone
-    ///   send, whose saved draft the core deleted).
+    ///   discard, whose saved draft is deleted) or the draft holds the text.
     public func saveNow(force: Bool = false) async {
         beginWork(.saving)
         defer { endWork(.saving) }
@@ -258,6 +258,23 @@ extension ComposeModel {
         if save {
             await saveNow(force: true)
         }
+    }
+
+    /// Edit a message again that was taken back out of the Outbox, where the
+    /// core made it a saved draft. That draft is this editor's from here on,
+    /// also when the save that follows fails or never comes.
+    /// The editor's own text is written over it: the core read the draft from
+    /// the message, where a picture may be a smaller copy.
+    ///
+    /// - Parameter draftID: The saved draft.
+    func goOn(asDraft draftID: Int64) async {
+        reopenAfterUndo()
+        savedDraftID = draftID
+        savedContent = nil
+        lastSavedAt = Date()
+        onDraftTouched?(draftID)
+        onDraftsChanged?()
+        await saveNow(force: true)
     }
 
     /// Whether the user emptied this saved reply or forward, so that its
