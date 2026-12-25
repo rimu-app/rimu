@@ -259,10 +259,10 @@ final class CommandGateTests: XCTestCase {
         XCTAssertTrue(model.menuEnables(.archive))
         await model.startFromMenu(.archive)?.value
         XCTAssertEqual(service.ids(in: 10), [8])
-        XCTAssertNotNil(model.deletionRequest(inMessageWindow: window))
+        XCTAssertNotNil(model.deletionRequest(in: .message(window)))
         await model.startEmptyingTrash(.smart(.trash)).value
         XCTAssertFalse(model.menuEnables(.archive))
-        model.cancelDeletion(inMessageWindow: window)
+        model.cancelDeletion(in: .message(window))
         model.messageWindows.focus(window)
         XCTAssertTrue(model.menuEnables(.archive), "the main window's question is not this one's")
         await end()

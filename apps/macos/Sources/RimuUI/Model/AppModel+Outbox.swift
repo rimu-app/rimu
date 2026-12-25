@@ -177,7 +177,7 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     func startStatusLink(_ link: SendStatusLink, for id: Int64) -> Task<Void, Never> {
-        guard acceptsClick(inMessageWindow: nil) else {
+        guard acceptsClick(in: mainWindow) else {
             return Task {}
         }
         switch link {

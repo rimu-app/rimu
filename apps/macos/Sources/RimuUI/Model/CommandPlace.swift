@@ -11,6 +11,8 @@ struct CommandPlace: Equatable {
     let tab: MailTab?
     /// What the mailbox tab's list showed.
     let source: ListSource
+    /// The window it was given in: a question it leads to is asked there, or, once that is closed, not at all.
+    let window: MailWindow
     /// The tab's `MailTab.choices` then.
     private let choices: Int
 
@@ -19,10 +21,12 @@ struct CommandPlace: Equatable {
     /// - Parameters:
     ///   - tab: The tab or window; `nil` for the mailbox tab.
     ///   - source: What the mailbox tab's list shows.
+    ///   - window: The window it is given in.
     @MainActor
-    init(tab: MailTab?, source: ListSource) {
+    init(tab: MailTab?, source: ListSource, window: MailWindow) {
         self.tab = tab
         self.source = source
+        self.window = window
         choices = tab?.choices ?? 0
     }
 
@@ -35,7 +39,7 @@ struct CommandPlace: Equatable {
     /// The same place for a command given now, in a menu opened there
     /// before: what was chosen while the menu was open came before it.
     @MainActor var now: CommandPlace {
-        CommandPlace(tab: tab, source: source)
+        CommandPlace(tab: tab, source: source, window: window)
     }
 
     /// The tab or window to close once the command has ended: `nil` when it was
@@ -61,8 +65,8 @@ extension AppModel {
     /// - Parameter rows: The conversations.
     /// - Returns: The tab or window in front when it shows one of them, else the mailbox tab.
     func commandPlace(for rows: [MessageRow]) -> CommandPlace {
-        CommandPlace(
-            tab: detached.flatMap { tab in rows.contains { $0.threadId == tab.threadID } ? tab : nil }, source: list.source)
+        let tab: MailTab? = detached.flatMap { tab in rows.contains { $0.threadId == tab.threadID } ? tab : nil }
+        return CommandPlace(tab: tab, source: list.source, window: tab.map { window(of: $0.reader) } ?? mainWindow)
     }
 
     /// Whether a command that has ended can take its rows out of the list

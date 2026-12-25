@@ -193,7 +193,7 @@ extension AppModel {
             closeSortMenu()
             return
         }
-        if acceptsClick(inMessageWindow: nil) {
+        if acceptsClick(in: mainWindow) {
             sortMenu = SortMenuState(highlighted: searchSort)
         }
     }

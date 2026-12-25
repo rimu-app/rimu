@@ -23,10 +23,8 @@ struct DeletionRequest: Equatable, Identifiable {
     let plan: DeletionPlanInfo
     /// The list rows that go; none when a Trash is emptied.
     let rows: [MessageRow]
-    /// Where the command was given.
+    /// Where the command was given; the question is asked in its window.
     let place: CommandPlace
-    /// The message window it was given in; `nil` for the main window.
-    let windowID: UUID?
 
     /// The dialog's title.
     var title: String {
@@ -71,7 +69,7 @@ struct TrashContentsKey: Equatable, Sendable {
 @Observable
 final class DeletionModel {
     /// The open confirmations: each window has its own, with its own answer.
-    private(set) var requests: [UUID?: DeletionRequest] = [:]
+    private(set) var requests: [MailWindow: DeletionRequest] = [:]
     /// What the shown Trash holds, once counted.
     var contents: TrashContents?
 
@@ -83,8 +81,8 @@ final class DeletionModel {
     ///
     /// - Parameter request: The question.
     func ask(_ request: DeletionRequest) {
-        if requests[request.windowID] == nil {
-            requests[request.windowID] = request
+        if requests[request.place.window] == nil {
+            requests[request.place.window] = request
         }
     }
 
@@ -94,10 +92,10 @@ final class DeletionModel {
     /// - Returns: Whether it was there: only then its answer counts.
     @discardableResult
     func end(_ request: DeletionRequest) -> Bool {
-        guard requests[request.windowID]?.id == request.id else {
+        guard requests[request.place.window]?.id == request.id else {
             return false
         }
-        requests.removeValue(forKey: request.windowID)
+        requests.removeValue(forKey: request.place.window)
         return true
     }
 }

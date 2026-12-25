@@ -5,8 +5,8 @@ import Observation
 enum EditorPlace: Hashable {
     /// A compose window.
     case window(UUID)
-    /// The reply box under a conversation, in a message window or, with `nil`, in the main window.
-    case box(inMessageWindow: UUID?)
+    /// The reply box under a conversation, in a window.
+    case box(in: MailWindow)
 }
 
 /// A key pressed for an editor that was not there yet, to be typed into it.
@@ -36,8 +36,8 @@ final class EditorsAhead {
     private struct Coming {
         /// What `begin` returned.
         let id: UUID
-        /// The window its command was given in; `nil` for the main window.
-        let window: UUID?
+        /// The window its command was given in.
+        let window: MailWindow
         /// Where it is, once it was opened.
         var place: EditorPlace?
         /// Whether `limit` has passed: the keys are the window's again.
@@ -61,9 +61,9 @@ final class EditorsAhead {
     /// Note that a command opens an editor, or go on with the one the
     /// current task was started for.
     ///
-    /// - Parameter window: The message window it was given in; `nil` for the main window.
+    /// - Parameter window:  for the main window.
     /// - Returns: What `finish` takes, for `asked` while the command runs.
-    func begin(in window: UUID?) -> UUID {
+    func begin(in window: MailWindow) -> UUID {
         if let asked = Self.asked {
             return asked
         }
@@ -116,9 +116,9 @@ final class EditorsAhead {
     /// Whether the next key in a window is meant for an editor to come. A
     /// compose window takes the keyboard from every window, a box only from its own.
     ///
-    /// - Parameter window: The message window; `nil` for the main window.
+    /// - Parameter window: The window.
     /// - Returns: `true` while a key there must act on nothing.
-    func areExpected(in window: UUID?) -> Bool {
+    func areExpected(in window: MailWindow) -> Bool {
         coming.contains { !$0.isOverdue && Self.takesKeys($0, of: window) }
     }
 
@@ -127,7 +127,7 @@ final class EditorsAhead {
     /// - Parameters:
     ///   - key: The key. The repeats of the key that gave the command type nothing.
     ///   - window: The message window it was pressed in; `nil` for the main window.
-    func hold(_ key: HeldKey, in window: UUID?) {
+    func hold(_ key: HeldKey, in window: MailWindow) {
         guard let index = coming.lastIndex(where: { !$0.isOverdue && Self.takesKeys($0, of: window) }),
             !key.isARepeat || coming[index].typed.last?.keyCode == key.keyCode
         else {
@@ -140,8 +140,8 @@ final class EditorsAhead {
     ///
     /// - Parameter window: The message window it is in; `nil` for the main window.
     /// - Returns: What was typed for it meanwhile.
-    func boxTookKeyboard(in window: UUID?) -> [HeldKey] {
-        let place: EditorPlace = .box(inMessageWindow: window)
+    func boxTookKeyboard(in window: MailWindow) -> [HeldKey] {
+        let place: EditorPlace = .box(in: window)
         return take { $0.place == place || $0.place == nil && $0.window == window }
     }
 
@@ -167,9 +167,9 @@ final class EditorsAhead {
     ///
     /// - Parameters:
     ///   - editor: The editor.
-    ///   - window: The message window; `nil` for the main window.
+    ///   - window: The window.
     /// - Returns: `true` when it does.
-    private static func takesKeys(_ editor: Coming, of window: UUID?) -> Bool {
+    private static func takesKeys(_ editor: Coming, of window: MailWindow) -> Bool {
         switch editor.place {
         case .window:
             return true
@@ -243,7 +243,7 @@ extension AppModel {
     /// - Parameter start: Starts it. A task made in it is known to open the editor.
     /// - Returns: The task.
     func startOpeningEditor(_ start: () -> Task<Void, Never>) -> Task<Void, Never> {
-        let editor: UUID = editors.begin(in: messageWindows.focused?.id)
+        let editor: UUID = editors.begin(in: windowInFront)
         let task: Task<Void, Never> = EditorsAhead.$asked.withValue(editor) { start() }
         return Task {
             await task.value
@@ -259,7 +259,7 @@ extension AppModel {
         guard EditorsAhead.asked == nil else {
             return await work()
         }
-        let editor: UUID = editors.begin(in: messageWindows.focused?.id)
+        let editor: UUID = editors.begin(in: windowInFront)
         let result: Result = await EditorsAhead.$asked.withValue(editor) { await work() }
         editors.finish(editor)
         return result
@@ -269,7 +269,7 @@ extension AppModel {
     ///
     /// - Parameter open: Opens it.
     func openNow(_ open: () -> Void) {
-        let editor: UUID = editors.begin(in: messageWindows.focused?.id)
+        let editor: UUID = editors.begin(in: windowInFront)
         EditorsAhead.$asked.withValue(editor) { open() }
         editors.finish(editor)
     }
@@ -286,17 +286,16 @@ extension AppModel {
     ///
     /// - Parameter quick: The box.
     func expectKeyboard(of quick: QuickReplyModel) {
-        editors.opens(
-            .box(inMessageWindow: messageWindows.windows.first { $0.reader.quickReply === quick }?.id))
+        editors.opens(.box(in: reader(holding: quick).map(window(of:)) ?? mainWindow))
     }
 
     /// Whether a key pressed in a window is typed into the editor to come:
     /// one does, and no question, menu or picker is in front there.
     ///
-    /// - Parameter window: The message window; `nil` for the main window.
+    /// - Parameter window: The window.
     /// - Returns: `true` when the key is to be kept (`EditorsAhead.hold`).
-    func keepsKeys(ofMessageWindow window: UUID?) -> Bool {
-        editors.areExpected(in: window) && question(inMessageWindow: window) == nil
-            && !questions.areExpected(in: window) && (window != nil || !isCovered)
+    func keepsKeys(of window: MailWindow) -> Bool {
+        editors.areExpected(in: window) && question(in: window) == nil
+            && !questions.areExpected(in: window) && (window.isMessageWindow || !isCovered)
     }
 }

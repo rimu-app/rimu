@@ -207,11 +207,11 @@ final class KeyCommandMonitor {
     ///
     /// - Parameters:
     ///   - model: The app.
-    ///   - messageWindow: The message window the keys are read in; `nil` for the main window.
-    func keepKeys(of model: AppModel, inMessageWindow messageWindow: UUID?) {
-        keepsKeys = { [weak model] in model?.keepsKeys(ofMessageWindow: messageWindow) ?? false }
-        keepKey = { [weak model] in model?.editors.hold($0, in: messageWindow) }
-        boxTookKeyboard = { [weak model] in model?.editors.boxTookKeyboard(in: messageWindow) ?? [] }
+    ///   - window: The window the keys are read in.
+    func keepKeys(of model: AppModel, in window: @escaping @MainActor () -> MailWindow) {
+        keepsKeys = { [weak model] in model?.keepsKeys(of: window()) ?? false }
+        keepKey = { [weak model] in model?.editors.hold($0, in: window()) }
+        boxTookKeyboard = { [weak model] in model?.editors.boxTookKeyboard(in: window()) ?? [] }
         clicked = { [weak model] in model?.editors.giveUp() }
     }
 
@@ -514,9 +514,8 @@ struct KeyCommands: ViewModifier {
     var listArrows: (@MainActor () -> Bool)?
     /// While this returns `true`, shortcuts are off (the palette handles keys).
     var isSuspended: (@MainActor () -> Bool)?
-    /// The app and the message window the keys are read in (`nil` for the
-    /// main window), for the keys pressed while a command opens an editor (`EditorsAhead`).
-    var editors: (model: AppModel, messageWindow: UUID?)?
+    /// The app and the window the keys are read in, for the keys pressed while a command opens an editor (`EditorsAhead`).
+    var editors: (model: AppModel, window: @MainActor () -> MailWindow)?
     /// Whether the open quick-reply box takes typing keys.
     var quickReplyOwnsTyping: (@MainActor () -> Bool)?
     /// Called for the quick-reply box's keys; returns whether the key was used.
@@ -537,8 +536,8 @@ struct KeyCommands: ViewModifier {
             .background(WindowReader { window in monitor.window = window })
             .onAppear {
                 monitor.isSuspended = isSuspended
-                if let (model, messageWindow) = editors {
-                    monitor.keepKeys(of: model, inMessageWindow: messageWindow)
+                if let (model, window) = editors {
+                    monitor.keepKeys(of: model, in: window)
                 }
                 monitor.preset = preset
                 monitor.listArrows = listArrows

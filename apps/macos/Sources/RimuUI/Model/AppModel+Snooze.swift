@@ -76,7 +76,7 @@ extension AppModel {
     ///   the conversations back instead.
     func openSnoozePicker(on target: CommandTarget) -> Bool {
         let state: (action: SnoozeAction, enabled: Bool) = SnoozeAction.resolve(rows: target.rows, in: sidebar.sections)
-        guard state.enabled, state.action == .snooze, question(inMessageWindow: nil) == nil else {
+        guard state.enabled, state.action == .snooze, isOpen(target.place.window), question(in: mainWindow) == nil else {
             return false
         }
         snoozePicker = SnoozePickerState(
@@ -99,6 +99,9 @@ extension AppModel {
         }
         switch state.action {
         case .snooze:
+            guard isOpen(given.window) else {
+                return
+            }
             snoozePicker = SnoozePickerState(rows: rows, place: place, now: environment.now(), given: given)
         case .unsnooze:
             await unsnooze(rows, in: given)
@@ -167,7 +170,7 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     func startChosenSnooze(until date: Date) -> Task<Void, Never> {
-        guard let picker = snoozePicker, acceptsClick(inMessageWindow: nil) else {
+        guard let picker = snoozePicker, acceptsClick(in: mainWindow) else {
             return Task {}
         }
         snoozePicker = nil

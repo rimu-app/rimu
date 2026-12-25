@@ -37,7 +37,7 @@ extension AppModel {
     ///   or one that `perform` has something else to do with here.
     func moveCursorNow(_ command: MailCommand) -> CursorMove? {
         let target: CommandTarget = commandTarget()
-        guard messageFileUnavailableReason(command) == nil, !target.inMessageWindow || Self.runsInMessageWindow(command) else {
+        guard messageFileUnavailableReason(command) == nil, !target.place.window.isMessageWindow || Self.runsInMessageWindow(command) else {
             return nil
         }
         if target.isInOutbox {

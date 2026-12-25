@@ -34,9 +34,9 @@ final class EditorsAheadTests: XCTestCase {
             self.model = model
             window.contentView?.addSubview(text)
             monitor.window = window
-            monitor.keepKeys(of: model, inMessageWindow: messageWindow)
+            monitor.keepKeys(of: model) { messageWindow.map(MailWindow.message) ?? model.mainWindow }
             monitor.isSuspended = {
-                messageWindow.map(model.suspendsShortcuts(inMessageWindow:)) ?? model.suspendsWindowShortcuts
+                messageWindow.map { model.suspendsShortcuts(in: .message($0)) } ?? model.suspendsWindowShortcuts
             }
             monitor.quickReplyOwnsTyping = { model.quickReplyOwnsTyping }
             monitor.quickReplyKey = { model.handleQuickReplyKey($0) }
@@ -312,7 +312,7 @@ final class EditorsAheadTests: XCTestCase {
         }
         model.messageWindows.focus(window)
         await model.start(.reply).value
-        XCTAssertTrue(model.suspendsShortcuts(inMessageWindow: window))
+        XCTAssertTrue(model.suspendsShortcuts(in: .message(window)))
         XCTAssertFalse(model.suspendsWindowShortcuts)
         try other.type("#")
         await other.finish()
@@ -329,7 +329,7 @@ final class EditorsAheadTests: XCTestCase {
         model.messageWindows.blur(window)
         await model.start(.compose).value
         XCTAssertTrue(model.suspendsWindowShortcuts)
-        XCTAssertTrue(model.suspendsShortcuts(inMessageWindow: window))
+        XCTAssertTrue(model.suspendsShortcuts(in: .message(window)))
     }
 
     /// Every other way to open an editor has the keys too, until its window has the keyboard.
@@ -383,9 +383,9 @@ final class EditorsAheadTests: XCTestCase {
     func testAQuestionInFrontKeepsNothing() async throws {
         let (_, model) = await CommandOrderFixtures.makeApp()
         await model.start(.reply).value
-        XCTAssertTrue(model.keepsKeys(ofMessageWindow: nil))
+        XCTAssertTrue(model.keepsKeys(of: model.mainWindow))
         await model.askToEmptyTrash(.smart(.trash))
-        XCTAssertFalse(model.keepsKeys(ofMessageWindow: nil))
+        XCTAssertFalse(model.keepsKeys(of: model.mainWindow))
         XCTAssertTrue(model.suspendsWindowShortcuts)
     }
 }

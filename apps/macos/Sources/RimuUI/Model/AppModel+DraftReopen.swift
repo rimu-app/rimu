@@ -46,13 +46,13 @@ extension AppModel {
         case .conversation(let id):
             if let row = list.rows.first(where: { $0.id == id }), isDraft(row) {
                 list.select(id)
-                return .draft(row, at: item, editor: editors.begin(in: nil))
+                return .draft(row, at: item, editor: editors.begin(in: mainWindow))
             }
             return beginShow(id, markRead: true)
         case .child(let id, let messageID):
             if let message = list.children(of: id).first(where: { $0.id == messageID }), isDraft(message) {
                 list.selectChild(row: id, message: messageID)
-                return .draft(message, at: item, editor: editors.begin(in: nil))
+                return .draft(message, at: item, editor: editors.begin(in: mainWindow))
             }
             return beginShow(id, markRead: true, child: messageID)
         }

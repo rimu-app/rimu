@@ -85,12 +85,14 @@ extension AppModel {
     /// "Empty Trash…": count what is in a Trash now and ask. Nothing
     /// happens for mail that is no Trash or for an empty one.
     ///
-    /// - Parameter scope: The Trash.
-    func askToEmptyTrash(_ scope: MailboxScope) async {
+    /// - Parameters:
+    ///   - scope: The Trash.
+    ///   - window: The main window as it was open when this was chosen; `nil` for now.
+    func askToEmptyTrash(_ scope: MailboxScope, in window: MailWindow? = nil) async {
         guard isTrash(scope) else {
             return
         }
-        await ask(.trash, rows: [], in: CommandPlace(tab: nil, source: list.source)) { service in
+        await ask(.trash, rows: [], in: CommandPlace(tab: nil, source: list.source, window: window ?? mainWindow)) { service in
             try Self.planEmptying(scope, service: service)
         }
     }
@@ -102,7 +104,7 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     func startEmptyingTrash(_ scope: MailboxScope) -> Task<Void, Never> {
-        startAsking { await self.askToEmptyTrash(scope) }
+        startAsking { window in await self.askToEmptyTrash(scope, in: window) }
     }
 
     /// The delete command on one row: ask when it is in Trash.
@@ -162,7 +164,8 @@ extension AppModel {
 
     /// Work out what a deletion takes, off the main thread, and open the
     /// confirmation. The window's shortcuts act on nothing meanwhile. When nothing can be deleted there is no question: a
-    /// notice says why, if anything was left out.
+    /// notice says why, if anything was left out; nor when the window was
+    /// closed since the command was given, before, while or after it was counted for.
     ///
     /// - Parameters:
     ///   - subject: What is deleted.
@@ -173,10 +176,12 @@ extension AppModel {
         _ subject: DeletionSubject, rows: [MessageRow], in place: CommandPlace,
         plan: @escaping @Sendable (MailService) throws -> DeletionPlanInfo
     ) async {
+        guard isOpen(place.window) else {
+            return
+        }
         let service: MailService = self.service
-        let windowID: UUID? = place.tab.flatMap { messageWindows.contains($0) ? $0.id : nil }
         let planned: DeletionPlanInfo
-        let question: UUID = questions.begin(in: windowID)
+        let question: UUID = questions.begin(in: place.window)
         do {
             planned = try await Background.run { try plan(service) }
             guard questions.end(question) else {
@@ -199,7 +204,7 @@ extension AppModel {
             return
         }
         rowMenu = nil
-        deletion.ask(DeletionRequest(subject: subject, plan: planned, rows: rows, place: place, windowID: windowID))
+        deletion.ask(DeletionRequest(subject: subject, plan: planned, rows: rows, place: place))
     }
 
     /// What emptying a Trash deletes.
@@ -223,18 +228,18 @@ extension AppModel {
     /// The confirmation to show in a window: the question goes to the
     /// window the command was given in.
     ///
-    /// - Parameter windowID: A message window; `nil` for the main window.
+    /// - Parameter window: The window.
     /// - Returns: The request, or `nil` when that window has none.
-    func deletionRequest(inMessageWindow windowID: UUID?) -> DeletionRequest? {
-        deletion.requests[windowID]
+    func deletionRequest(in window: MailWindow) -> DeletionRequest? {
+        deletion.requests[window]
     }
 
     /// The confirmation's "Cancel", Esc, or a click on the dimmed window:
     /// nothing is deleted. A question in another window stays.
     ///
-    /// - Parameter windowID: The message window it is in; `nil` for the main window.
-    func cancelDeletion(inMessageWindow windowID: UUID?) {
-        deletionRequest(inMessageWindow: windowID).map { _ = deletion.end($0) }
+    /// - Parameter window: The window it is in.
+    func cancelDeletion(in window: MailWindow) {
+        deletionRequest(in: window).map { _ = deletion.end($0) }
     }
 
     /// A key while the confirmation is open: Esc cancels; Return is taken
@@ -242,12 +247,12 @@ extension AppModel {
     ///
     /// - Parameters:
     ///   - key: The key.
-    ///   - windowID: The message window it is in; `nil` for the main window.
+    ///   - window: The window it is in.
     /// - Returns: Whether the key was taken.
-    func handleDeletionKey(_ key: PaletteKey, inMessageWindow windowID: UUID?) -> Bool {
+    func handleDeletionKey(_ key: PaletteKey, in window: MailWindow) -> Bool {
         switch key {
         case .close:
-            cancelDeletion(inMessageWindow: windowID)
+            cancelDeletion(in: window)
             return true
         case .run:
             return true

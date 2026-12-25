@@ -107,7 +107,7 @@ extension AppModel {
     ///   - target: What it acts on.
     /// - Returns: Whether it is open; `false` leaves everything to `perform`.
     private func opensOverWindow(_ command: MailCommand, on target: CommandTarget) -> Bool {
-        guard target.sourceWindow == nil, !target.inMessageWindow, !target.isInOutbox,
+        guard target.sourceWindow == nil, !target.place.window.isMessageWindow, !target.isInOutbox,
             messageFileUnavailableReason(command) == nil
         else {
             return false

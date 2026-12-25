@@ -129,6 +129,9 @@ public final class ReaderModel {
             }
         }
     }
+    /// The message window it is in for good (`MailTab.id`), also once that is
+    /// closed; `nil` for the main window's reading pane and mail tabs.
+    @ObservationIgnored var messageWindow: UUID?
     /// When a message was last expanded here, or a conversation opened.
     @ObservationIgnored private(set) var expandedAt: ContinuousClock.Instant = .now
     /// Those who wait until nothing is being loaded (`finishedLoading`).

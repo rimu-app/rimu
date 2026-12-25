@@ -9,8 +9,6 @@ struct CommandTarget {
     let selection: [MessageRow]?
     /// Where the command was given.
     let place: CommandPlace
-    /// Whether a message window had the keyboard.
-    let inMessageWindow: Bool
     /// The message selected in the Outbox, for a command given there.
     let outgoingID: Int64?
     /// What is open there, to print or to save.
@@ -23,7 +21,7 @@ struct CommandTarget {
     /// Whether the command was given in the Outbox, which has its own
     /// meaning for some: not when a mail tab or a window was in front of it.
     var isInOutbox: Bool {
-        !inMessageWindow && place.tab == nil && place.source == .outbox
+        !place.window.isMessageWindow && place.tab == nil && place.source == .outbox
     }
 
     /// Whether the row stands for its whole conversation, else for the one message.
@@ -49,7 +47,7 @@ extension AppModel {
     func commandTarget() -> CommandTarget {
         CommandTarget(
             row: actionRow, selection: bulkTargets,
-            place: CommandPlace(tab: detached, source: list.source), inMessageWindow: messageWindows.focused != nil,
+            place: CommandPlace(tab: detached, source: list.source, window: detached.map { window(of: $0.reader) } ?? mainWindow),
             outgoingID: outbox.selectedID, open: openTarget,
             openFind: openFind,
             sourceWindow: sources.focused)

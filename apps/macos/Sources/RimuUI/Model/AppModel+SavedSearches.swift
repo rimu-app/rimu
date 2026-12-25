@@ -41,7 +41,7 @@ extension AppModel {
     /// sidebar and open a new row at the end of its Saved searches, the name
     /// field holding the query. Nothing is stored until the name is confirmed.
     public func beginSavingSearch() {
-        guard showsSaveSearch, acceptsClick(inMessageWindow: nil), case .search(let query, let sort) = list.source else {
+        guard showsSaveSearch, acceptsClick(in: mainWindow), case .search(let query, let sort) = list.source else {
             return
         }
         rowMenu = nil
@@ -107,7 +107,7 @@ extension AppModel {
     ///   - point: The click, in the window's coordinates (top-left origin).
     public func openSavedSearchMenu(_ id: Int64, at point: CGPoint) {
         guard !palette.isOpen, !tabs.isMenuOpen, movePicker == nil, sortMenu == nil,
-            acceptsClick(inMessageWindow: nil), savedSearches.items.contains(where: { $0.id == id })
+            acceptsClick(in: mainWindow), savedSearches.items.contains(where: { $0.id == id })
         else {
             rowMenu = nil
             return

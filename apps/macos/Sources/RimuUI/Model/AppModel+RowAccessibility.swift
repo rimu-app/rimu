@@ -50,7 +50,7 @@ extension AppModel {
     func startRowAccessibilityAction(
         _ item: RowMenuItem, on subject: RowMenuSubject, at point: CGPoint
     ) -> Task<Void, Never> {
-        guard acceptsClick(inMessageWindow: nil), let (target, entries) = accessibilityMenu(for: subject),
+        guard acceptsClick(in: mainWindow), let (target, entries) = accessibilityMenu(for: subject),
             entries.contains(.item(item, enabled: true))
         else {
             return Task {}
