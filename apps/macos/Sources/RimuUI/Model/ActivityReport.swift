@@ -79,6 +79,7 @@ public enum ActivityReport {
                 + "|Couldn't delete the sign-in from the Keychain)", "$1"
         ),
         ("((?:Sent|Couldn't send|Indexed) \(number)messages?)", "$1"),
+        ("(Couldn't save \(number)sent messages? to Sent)", "$1"),
         ("((?:Archived|Deleted) \(number)(?:messages?|conversations?))", "$1"),
         ("(Moved \(number)(?:messages?|conversations?) to (?:Trash|Spam|Inbox))", "$1"),
         ("(Marked \(number)as (?:read|unread)|(?:Starred|Unstarred) \(number))", "$1"),

@@ -1243,6 +1243,10 @@ pub struct SyncSummary {
     /// this error on it, and the rest of the round ran anyway.
     #[uniffi(default = None)]
     pub send_error: Option<String>,
+    /// Sent messages that still wait for their copy in the Sent mailbox
+    /// because their stored file cannot be read. Every round counts them again.
+    #[uniffi(default)]
+    pub sent_copies_unreadable: u32,
 }
 
 /// A sender whose new Inbox mail goes to Junk without a notification.

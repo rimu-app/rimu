@@ -149,6 +149,31 @@ public enum ActivityEvents {
         }
     }
 
+    /// The entry for sent messages whose copy cannot go to the Sent mailbox,
+    /// since their stored file cannot be read. Every round counts them again,
+    /// so only the ones that were not logged yet give an entry.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - accountName: Its name.
+    ///   - count: How many there are now.
+    ///   - logged: How many the round before found.
+    ///   - now: The time to log.
+    ///   - locale: The locale for the count.
+    /// - Returns: The entry, or `nil` when there is none to add.
+    public static func sentCopiesUnreadable(
+        accountID: Int64, accountName: String, count: UInt32, logged: UInt32, now: Date, locale: Locale = .current
+    ) -> ActivityEntry? {
+        guard count > logged else {
+            return nil
+        }
+        let number: String = ActivityFormat.count(UInt64(count - logged), locale: locale)
+        return ActivityEntry(
+            time: now, accountID: accountID, accountName: accountName, status: .error,
+            text: "Couldn't save \(number) sent \(count - logged == 1 ? "message" : "messages") to Sent", result: nil,
+            detail: nil)
+    }
+
     /// Whether a successful round changed nothing: no mail in or out, no
     /// queued action replayed or refused, nothing indexed, and no failure
     /// to reach the outgoing server.

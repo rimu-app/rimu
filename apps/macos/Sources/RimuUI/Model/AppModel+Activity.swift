@@ -45,6 +45,13 @@ extension AppModel {
         if case .synced(let summary) = report.outcome {
             // A round sends what its rules queued by itself; only the lines are left to write.
             logRuleRuns(summary.rules, accountID: report.accountID)
+            if let entry = ActivityEvents.sentCopiesUnreadable(
+                accountID: report.accountID, accountName: report.accountName, count: summary.sentCopiesUnreadable,
+                logged: sentCopiesUnreadable[report.accountID] ?? 0, now: Date())
+            {
+                activity.record(entry)
+            }
+            sentCopiesUnreadable[report.accountID] = summary.sentCopiesUnreadable
         }
     }
 

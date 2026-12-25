@@ -52,6 +52,25 @@ final class ActivityWiringTests: XCTestCase {
         XCTAssertEqual(model.notice?.hasPrefix("Could not save the log: "), true)
     }
 
+    /// A sent message that cannot be copied to Sent is logged once, although
+    /// every round counts it, and again when there is another one or it
+    /// happens anew.
+    func testAnUnreadableSentCopyIsLoggedOnce() async {
+        let (_, model) = await makeApp()
+        for unreadable: UInt32 in [0, 1, 1, 3, 0, 1] {
+            var summary: SyncSummary = SyncSummary(
+                sent: 0, sendFailures: 0, newMessages: 0, actionsApplied: 0, actionsRejected: 0, indexed: 0)
+            summary.sentCopiesUnreadable = unreadable
+            await model.logSync(
+                SyncReport(accountID: 1, accountName: "Work", outcome: .synced(summary), duration: .seconds(1), isLarge: false))
+        }
+        let logged: [ActivityEntry] = model.activity.entries.filter { $0.text.hasPrefix("Couldn't save") }
+        XCTAssertEqual(
+            Set(logged.map(\.text)), ["Couldn't save 1 sent message to Sent", "Couldn't save 2 sent messages to Sent"])
+        XCTAssertEqual(logged.count, 3)
+        XCTAssertTrue(logged.allSatisfy { $0.status == .error && $0.accountID == 1 })
+    }
+
     /// ⌥⌘0 is a menu key equivalent, so it works from any window.
     func testShortcut() {
         XCTAssertEqual(MailCommand.showActivity.menuShortcut, KeyboardShortcut("0", modifiers: [.option, .command]))

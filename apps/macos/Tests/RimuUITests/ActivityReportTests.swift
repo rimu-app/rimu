@@ -98,6 +98,11 @@ final class ActivityReportTests: XCTestCase {
                 ActivityEvents.moved(
                     move, conversation: true, accountID: 1, accountName: secret, duration: .seconds(1), now: now))
         }
+        for count: UInt32 in [1, 1200] {
+            let missing: ActivityEntry? = ActivityEvents.sentCopiesUnreadable(
+                accountID: 1, accountName: secret, count: count, logged: 0, now: now, locale: locale)
+            entries.append(contentsOf: [missing].compactMap { $0 })
+        }
         entries.append(ActivityEvents.meaningFailed(reason: secret, now: now))
         entries.append(ActivityEvents.searchModelFailed(reason: secret, now: now))
         entries.append(ActivityEvents.searchModelDownloaded(bytes: 487_352_505, now: now))

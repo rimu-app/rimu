@@ -193,6 +193,9 @@ public final class AppModel {
     @ObservationIgnored var failuresBeforeQuit: [UUID: Int]?
     /// The start of what a quit had stopped before it was given up (`resumeAfterQuit`).
     @ObservationIgnored var resuming: Task<Void, Never>?
+    /// How many sent messages have no copy in Sent because their file cannot
+    /// be read, by account, as the last sync counted them (`logSyncRound`).
+    @ObservationIgnored var sentCopiesUnreadable: [Int64: UInt32] = [:]
     /// The background reading of scans (`startReadingScans`).
     @ObservationIgnored var scanTask: Task<Void, Never>?
     /// Reads the text in scans.
