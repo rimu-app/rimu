@@ -1,7 +1,5 @@
 //! What is kept about the copies of a move without `MOVE`, and for how long.
 
-use std::collections::HashSet;
-
 use rimu_model::ParsedMessage;
 use rimu_store::{
     AccountId, Action, Flags, Location, MailboxId, MailboxRole, ServerPlace, Store, SyncCursor,
@@ -63,25 +61,30 @@ fn a_named_copy_is_kept_until_its_move_is_done() {
 }
 
 /// A copy that was never named is told about once, when both mailboxes were
-/// listed and the message is there twice. It is not among those to remove.
+/// read since the move was refused and the message is there twice. It is not among those to remove.
 #[test]
 fn a_copy_without_a_name_is_told_once() {
     for in_archive in [&[42][..], &[42, 43], &[]] {
         let (_dir, store, account, inbox, archive, action) = fixture();
-        let both = HashSet::from([inbox, archive]);
+        let read = |mailbox| store.mailbox_was_read(mailbox, store.start_reading().unwrap(), Some(1)).unwrap();
+        let too_early = store.start_reading().unwrap();
         store.note_copied_move(&action, 5, 1, archive).unwrap();
-        assert!(store.settle_unnamed_copies(account, &both).unwrap().is_empty(), "still queued");
+        assert!(store.settle_unnamed_copies(account).unwrap().is_empty(), "still queued");
         store.reject_action(action.id).unwrap();
         for uid in in_archive {
             store.link_copy(&at(archive, *uid), 1).unwrap();
         }
         assert!(store.copies_of_refused_moves(account).unwrap().is_empty());
-        for one in [inbox, archive] {
-            assert!(store.settle_unnamed_copies(account, &HashSet::from([one])).unwrap().is_empty());
+        for mailbox in [inbox, archive] {
+            store.mailbox_was_read(mailbox, too_early, Some(1)).unwrap();
         }
+        assert!(store.settle_unnamed_copies(account).unwrap().is_empty(), "read before the refusal");
+        read(archive);
+        assert!(store.settle_unnamed_copies(account).unwrap().is_empty(), "the Inbox was not read since");
+        read(inbox);
         let told: &[MailboxId] = if in_archive.is_empty() { &[] } else { &[archive] };
-        assert_eq!(store.settle_unnamed_copies(account, &both).unwrap(), told, "{in_archive:?}");
-        assert!(store.settle_unnamed_copies(account, &both).unwrap().is_empty(), "once");
+        assert_eq!(store.settle_unnamed_copies(account).unwrap(), told, "{in_archive:?}");
+        assert!(store.settle_unnamed_copies(account).unwrap().is_empty(), "once");
         assert_eq!(store.mailbox_copies(archive).unwrap().len(), in_archive.len());
     }
 }

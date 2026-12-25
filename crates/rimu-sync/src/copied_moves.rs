@@ -9,8 +9,6 @@
 //! the server did not name is never removed, since nothing tells it from one
 //! another client made.
 
-use std::collections::HashSet;
-
 use async_imap::types::Flag;
 use async_imap::Session;
 use rimu_core::Core;
@@ -149,8 +147,8 @@ fn forget(core: &Core, fence: &PassFence, note: Option<CopiedMoveId>) -> Result<
 
 /// Settle what moves left behind, after a sync.
 ///
-/// Inputs: the core, the pass's fence, the session, the account and the
-/// mailboxes the server listed whole in this pass. No action is sent
+/// Inputs: the core, the pass's fence, the session, the account and whether
+/// copies that stay are to be told now. No action is sent
 /// meanwhile. The copy of a move that was refused for good is removed when
 /// the server named it to that move and still has the original, unmarked;
 /// without the original the move was done after all, and the copy is the
@@ -163,7 +161,7 @@ pub(crate) async fn settle<S: ImapStream>(
     fence: &PassFence,
     session: &mut Session<S>,
     account: AccountId,
-    listed: &HashSet<MailboxId>,
+    tells: bool,
 ) -> Result<Vec<MailboxId>> {
     let lock = flush_lock(account);
     let _flushing = lock.lock().await;
@@ -175,7 +173,10 @@ pub(crate) async fn settle<S: ImapStream>(
             remove_unwanted(core, fence, session, copied, has_uidplus).await?;
         }
     }
-    let twice = under_fence(core, fence, || core.store().settle_unnamed_copies(account, listed).map(Some))?;
+    if !tells {
+        return Ok(Vec::new());
+    }
+    let twice = under_fence(core, fence, || core.store().settle_unnamed_copies(account).map(Some))?;
     Ok(twice.unwrap_or_default())
 }
 

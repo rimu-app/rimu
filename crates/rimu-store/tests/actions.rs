@@ -1,7 +1,5 @@
 //! Integration tests for the offline action queue.
 
-use std::collections::HashSet;
-
 use rimu_model::ParsedMessage;
 use rimu_store::{ActionKind, Arrival, Flags, Location, MailboxId, MailboxRole, Refused, Store, StoreError, ToSend};
 
@@ -16,6 +14,13 @@ fn fixture() -> (tempfile::TempDir, Store, MailboxId, MailboxId) {
         ParsedMessage { message_id: "a@x".into(), subject: "Hi".into(), date: Some(100), ..Default::default() };
     store.ingest(&Location { mailbox: inbox, uid: 5, flags: Flags::default(), modseq: None }, b"raw", &parsed).unwrap();
     (dir, store, inbox, archive)
+}
+
+/// Record that mailboxes without a UIDVALIDITY were read to their end now.
+fn read(store: &Store, mailboxes: &[MailboxId]) {
+    for mailbox in mailboxes {
+        store.mailbox_was_read(*mailbox, store.start_reading().unwrap(), None).unwrap();
+    }
 }
 
 /// Flags of the only message in a mailbox list.
@@ -126,12 +131,12 @@ fn a_claimed_move_goes_back_once_its_new_copy_is_known() {
     let (_dir, store, inbox, archive) = fixture();
     let account = store.accounts().unwrap()[0].id;
     let id = store.enqueue_move(inbox, 1, archive, 0, 0).unwrap();
-    let both = HashSet::from([inbox, archive]);
     assert!(store.claim_action(id).unwrap() && store.undo_action(id).unwrap());
+    read(&store, &[inbox, archive]);
     assert_eq!((flags_in(&store, inbox).len(), flags_in(&store, archive).len()), (1, 0), "back at once");
     let due: Vec<_> = store.due_actions(account, i64::MAX).unwrap().iter().map(|a| a.id).collect();
     assert_eq!(due, [id], "the way back is not due yet");
-    assert_eq!(store.settle_undone_actions(account, i64::MAX, &both).unwrap(), 0, "nor given up");
+    assert_eq!(store.settle_undone_actions(account, i64::MAX).unwrap(), 0, "nor given up");
 
     store.complete_action(id, Some(42)).unwrap();
     let due = store.due_actions(account, 0).unwrap();
@@ -144,23 +149,31 @@ fn a_claimed_move_goes_back_once_its_new_copy_is_known() {
 
 /// A way back whose copy never turns up does not stay for ever, and neither
 /// does the placeholder that stands for it. Only a sync that read both mailboxes
-/// can tell that there is no copy.
+/// after the server's last word can tell that there is no copy.
 #[test]
 fn a_way_back_without_a_copy_is_given_up_after_a_day() {
     let (_dir, store, inbox, archive) = fixture();
     let account = store.accounts().unwrap()[0].id;
     let id = store.enqueue_move(inbox, 1, archive, 0, 0).unwrap();
     assert!(store.claim_action(id).unwrap() && store.undo_action(id).unwrap());
+    let too_early = store.start_reading().unwrap();
     store.complete_action(id, None).unwrap();
-    let both = HashSet::from([inbox, archive]);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
-    assert_eq!(store.settle_undone_actions(account, now + 3_600, &both).unwrap(), 0);
-    assert_eq!(flags_in(&store, inbox).len(), 1, "still waiting");
-    for some in [HashSet::new(), HashSet::from([inbox]), HashSet::from([archive])] {
-        assert_eq!(store.settle_undone_actions(account, now + 90_000, &some).unwrap(), 0);
-        assert_eq!(flags_in(&store, inbox).len(), 1, "nobody looked into both: {some:?}");
+    for mailbox in [inbox, archive] {
+        store.mailbox_was_read(mailbox, too_early, None).unwrap();
     }
-    assert_eq!(store.settle_undone_actions(account, now + 90_000, &both).unwrap(), 0);
+    for looked_into in ["both, but too early", "the Inbox", "a renumbered Archive"] {
+        assert_eq!(store.settle_undone_actions(account, now + 90_000).unwrap(), 0);
+        assert_eq!(flags_in(&store, inbox).len(), 1, "{looked_into}");
+        match looked_into {
+            "both, but too early" => read(&store, &[inbox]),
+            _ => store.mailbox_was_read(archive, store.start_reading().unwrap(), Some(7)).unwrap(),
+        }
+    }
+    read(&store, &[archive]);
+    assert_eq!(store.settle_undone_actions(account, now + 3_600).unwrap(), 0);
+    assert_eq!(flags_in(&store, inbox).len(), 1, "still waiting");
+    assert_eq!(store.settle_undone_actions(account, now + 90_000).unwrap(), 0);
     assert!(flags_in(&store, inbox).is_empty() && store.pending_uids(archive).unwrap().is_empty());
 }
 
@@ -191,9 +204,11 @@ fn a_message_without_a_copy_stays_while_something_waits_for_it() {
     store.reject_sent_action(id, Refused::Before).unwrap();
     store.remove_copy(inbox, 5).unwrap();
     assert!(store.purge_orphans(account).unwrap().is_empty(), "the way back waits");
-    store.settle_undone_actions(account, 0, &HashSet::from([inbox])).unwrap();
+    read(&store, &[inbox]);
+    store.settle_undone_actions(account, 0).unwrap();
     assert!(store.purge_orphans(account).unwrap().is_empty(), "nobody looked into Archive");
-    store.settle_undone_actions(account, 0, &HashSet::from([inbox, archive])).unwrap();
+    read(&store, &[archive]);
+    store.settle_undone_actions(account, 0).unwrap();
     assert_eq!(store.purge_orphans(account).unwrap(), [1]);
 
     let parsed = ParsedMessage { message_id: "b@x".into(), ..Default::default() };
@@ -202,6 +217,22 @@ fn a_message_without_a_copy_stays_while_something_waits_for_it() {
     store.remove_copy(archive, 7).unwrap();
     assert!(store.purge_orphans_so_far(account).unwrap().is_empty());
     assert_eq!(store.purge_orphans(account).unwrap(), [fresh]);
+}
+
+/// A message moved to where nobody looked since is not taken for deleted,
+/// however long that takes; one that is not there then is.
+#[test]
+fn a_moved_message_stays_until_its_new_mailbox_was_read() {
+    let (_dir, store, inbox, archive) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    let id = store.enqueue_move(inbox, 1, archive, 0, 0).unwrap();
+    let too_early = store.start_reading().unwrap();
+    store.complete_action(id, None).unwrap();
+    store.mailbox_was_read(archive, too_early, None).unwrap();
+    assert!(store.purge_orphans(account).unwrap().is_empty());
+    assert!(store.purge_orphans_so_far(account).unwrap().is_empty());
+    read(&store, &[archive]);
+    assert_eq!(store.purge_orphans(account).unwrap(), [1]);
 }
 
 #[test]

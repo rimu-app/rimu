@@ -135,17 +135,17 @@ impl Store {
 
     /// Settle the copies the server did not name, once their moves are over.
     ///
-    /// Inputs: the account and the mailboxes the server just listed whole. A
-    /// message with a queued action waits, and so does one whose old or new
-    /// mailbox is not among those. The others are forgotten; nothing is
-    /// removed. Returns the mailboxes that hold a message twice
+    /// Input: the account. A message with a queued action waits, and so does
+    /// one whose old or new mailbox was not read to its end since the server's
+    /// last word on it. The others are forgotten; nothing is removed. Returns the mailboxes that hold a message twice
     /// because of it, or that hold it beside its original, one per message.
-    pub fn settle_unnamed_copies(&self, account: AccountId, listed: &HashSet<MailboxId>) -> Result<Vec<MailboxId>> {
+    pub fn settle_unnamed_copies(&self, account: AccountId) -> Result<Vec<MailboxId>> {
         self.write(|tx| {
             let sql = format!(
                 "SELECT c.id, c.message_id, c.source_mailbox_id, c.source_uid, d.id
-                 FROM copied_move c JOIN mailbox d ON d.id = c.mailbox_id
-                 WHERE d.account_id = ?1 AND c.uid IS NULL AND {NOTHING_QUEUED} ORDER BY c.id"
+                 FROM copied_move c JOIN mailbox d ON d.id = c.mailbox_id JOIN mailbox s ON s.id = c.source_mailbox_id
+                 WHERE d.account_id = ?1 AND c.uid IS NULL AND {NOTHING_QUEUED}
+                   AND d.read_at > c.answered_at AND s.read_at > c.answered_at ORDER BY c.id"
             );
             let notes: Vec<(CopiedMoveId, i64, MailboxId, u32, MailboxId)> = tx
                 .prepare_cached(&sql)?
@@ -157,9 +157,6 @@ impl Store {
             let mut twice = Vec::new();
             let mut told = HashSet::new();
             for (id, message, source, source_uid, dest) in notes {
-                if !listed.contains(&source) || !listed.contains(&dest) {
-                    continue;
-                }
                 forget(tx, id)?;
                 let has_two: bool = tx.query_row(
                     "SELECT count(*) + (count(*) > 0 AND EXISTS (SELECT 1 FROM mailbox_message

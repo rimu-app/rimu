@@ -37,6 +37,7 @@ use crate::batches::{BatchId, RENUMBERED};
 use crate::copied_moves;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
+use crate::reading_order::{next_tick, read_since};
 use crate::query::copy_elsewhere_in;
 use crate::types::{AccountId, Flags, MailboxId};
 
@@ -317,16 +318,10 @@ impl Store {
     /// Give the opposites of undone moves and added labels the copy they act
     /// on, where it is known by now.
     ///
-    /// Inputs: the account, the current time in Unix seconds, and the
-    /// mailboxes the server just listed whole, none when nothing was synced.
+    /// Inputs: the account and the current time in Unix seconds.
     /// Called before the due actions are read and at the end of a sync; see
     /// `settle`. Returns how many can be sent now that could not before.
-    pub fn settle_undone_actions(
-        &self,
-        account: AccountId,
-        now: i64,
-        searched: &HashSet<MailboxId>,
-    ) -> Result<usize> {
+    pub fn settle_undone_actions(&self, account: AccountId, now: i64) -> Result<usize> {
         const WAITING: &str = "SELECT id FROM action WHERE account_id = ?1 AND state = 'pending' AND uid = 0 ORDER BY id";
         if !self.read(|conn| Ok(conn.prepare_cached(WAITING)?.exists([account.0])?))? {
             return Ok(0);
@@ -336,7 +331,7 @@ impl Store {
                 tx.prepare_cached(WAITING)?.query_map([account.0], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
             let mut ready = 0;
             for id in waiting {
-                ready += usize::from(settle(tx, ActionId(id), now, searched)?);
+                ready += usize::from(settle(tx, ActionId(id), now)?);
             }
             Ok(ready)
         })
@@ -609,28 +604,54 @@ fn complete(tx: &Transaction<'_>, action: &Action, prev_flags: u32, new_uid: Opt
         }
     }
     let undone = waiting_opposite(tx, action)?;
+    let answered_at = note_last_word(tx, action)?;
     // Keep the row as "done" so the action can still be reversed, and
     // drop completed actions older than a day.
     tx.execute(
-        "UPDATE action SET state = 'done', claimed = 0, new_uid = ?2, done_at = unixepoch() WHERE id = ?1",
-        params![action.id.0, new_uid],
+        "UPDATE action SET state = 'done', claimed = 0, new_uid = ?2, done_at = unixepoch(), answered_at = ?3
+         WHERE id = ?1",
+        params![action.id.0, new_uid, answered_at],
     )?;
     if let (Some(opposite), Some(_)) = (undone, new_uid) {
-        settle(tx, opposite, 0, &HashSet::new())?;
+        settle(tx, opposite, 0)?;
     }
     forget_old_done(tx)
 }
 
+/// Record the server's last word on an action, in a transaction.
+///
+/// Inputs: the transaction and the action. What a sync did not find in a
+/// mailbox it opened before this moment says nothing about the action
+/// ([`crate::reading_order`]): the opposite that waits for its copy and the
+/// notes about copies of the message keep it. Returns its place in the order.
+fn note_last_word(tx: &Transaction<'_>, action: &Action) -> Result<i64> {
+    let answered_at = next_tick(tx)?;
+    if let Some(opposite) = waiting_opposite(tx, action)? {
+        tx.execute("UPDATE action SET answered_at = ?2 WHERE id = ?1", params![opposite.0, answered_at])?;
+    }
+    match action.kind {
+        ActionKind::Move { .. } | ActionKind::AddLabel { .. } | ActionKind::RemoveLabel | ActionKind::Delete => {
+            tx.execute(
+                "UPDATE copied_move SET answered_at = ?2 WHERE message_id = ?1",
+                params![action.doc_id as i64, answered_at],
+            )?;
+        }
+        // Moves no copy.
+        ActionKind::SetFlags { .. } => {}
+    }
+    Ok(answered_at)
+}
+
 /// Drop completed actions older than a day.
 ///
-/// Input: the transaction. A deletion whose message has no copy left stays
-/// until the purge takes the message, because it is what hides the message
-/// until then. Returns an error if the statement fails.
+/// Input: the transaction. Those of a message without a copy stay until the
+/// purge takes the message or a copy is found: a deletion is what hides the
+/// message until then, and a move says where it may be. Returns an error if
+/// the statement fails.
 pub(crate) fn forget_old_done(tx: &Transaction<'_>) -> Result<()> {
     tx.execute(
         "DELETE FROM action WHERE state = 'done' AND done_at < unixepoch() - ?1
-           AND (kind <> 'delete'
-                OR EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = action.message_id))",
+           AND EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = action.message_id)",
         [DONE_RETENTION_SECS],
     )?;
     Ok(())
@@ -973,18 +994,18 @@ fn waiting_opposite(tx: &Transaction<'_>, action: &Action) -> Result<Option<Acti
 
 /// Give an opposite that waits for its copy the copy's UID, or give it up.
 ///
-/// Inputs: the transaction, the opposite (UID 0, see [`queue_opposite`]),
-/// the current time in Unix seconds and the mailboxes the server just listed
-/// whole. It waits as long as the action it reverses is queued. Then, with
+/// Inputs: the transaction, the opposite (UID 0, see [`queue_opposite`]) and
+/// the current time in Unix seconds. It waits as long as the action it reverses is queued. Then, with
 /// a server copy where that action put one, it becomes an ordinary action on
 /// that copy, which leaves the list there. It is given up when the user did
-/// the same again since, and when a sync found no copy in a mailbox it could
+/// the same again since, and when a sync found no copy in a mailbox it opened
+/// after the server's last word on that action and could
 /// read to the end (for a move, in either of the two), a day after
 /// the undo or as soon as the server refused the action: that one may still
 /// have been carried out by an attempt without an answer. Until such a sync
 /// it waits, however long the device is offline. Returns whether the
 /// opposite can be sent now.
-fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, searched: &HashSet<MailboxId>) -> Result<bool> {
+fn settle(tx: &Transaction<'_>, id: ActionId, now: i64) -> Result<bool> {
     let Some(Queued { action, prev_flags, not_before, .. }) = load_action(tx, id)? else { return Ok(false) };
     let back_to = match action.kind {
         ActionKind::Move { dest } => Some(dest),
@@ -1000,7 +1021,11 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, searched: &HashSet<Mailb
     {
         return Ok(false);
     }
-    let synced = searched.contains(&action.mailbox) && back_to.is_none_or(|home| searched.contains(&home));
+    let answered_at: i64 = tx.query_row("SELECT answered_at FROM action WHERE id = ?1", [id.0], |row| row.get(0))?;
+    let mut synced = read_since(tx, action.mailbox, answered_at)?;
+    if let Some(home) = back_to {
+        synced = synced && read_since(tx, home, answered_at)?;
+    }
     // How `revert` leaves the opposite of an action the server refused.
     let refused = match back_to {
         Some(home) => copy_at(tx, home, -id.0)?.is_none(),
@@ -1217,6 +1242,10 @@ pub(crate) fn drop_pending_actions_in(tx: &Transaction<'_>, mailbox: MailboxId) 
 /// it. It learns of this by a move's no longer showing, and by the time in
 /// `refused_since` for an added label. Returns an error if a statement fails.
 fn revert(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<()> {
+    // One without a UID was never sent.
+    if action.uid > 0 {
+        note_last_word(tx, action)?;
+    }
     match action.kind {
         ActionKind::SetFlags { add, remove } => {
             // What the action changed, the other way round.

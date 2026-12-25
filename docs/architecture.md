@@ -173,8 +173,9 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   of a move or an added label acts on a copy whose UID is not known yet: it
   is queued with UID 0, is not due, and gets the UID from `COPYUID` or from
   the next sync that finds the copy (`settle_undone_actions`). Only a sync
-  that read the mailbox to the end (`Visit::Searched`; for a move, both
-  mailboxes) can say that there is none: one that finds none gives it up a day after
+  that opened the mailbox after the server's last word on the action and read
+  it to the end (for a move, both
+  mailboxes; see "Order" under "Sync") can say that there is none: one that finds none gives it up a day after
   the undo, or at once when the server refused the action, since an attempt
   without an answer may have made the copy all the same. A refusal that may pass (`refusals.rs`: a
   response code such as `UNAVAILABLE` or `INUSE`, or words like "try again")
@@ -458,7 +459,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   account's sync pass (`purge_orphans(account)`, which looks at that
   account's messages only, since other accounts sync at the same time), so
   a move seen as "expunge here, appear there" never re-downloads or
-  re-indexes. A message with a queued action stays until that is settled,
+  re-indexes. A message with a queued action stays until that is settled, one
+  the server moved until the mailbox it went to was read since,
   and after a pass that could not read every mailbox to the end so does one
   that waits for the rules or a mark (`purge_orphans_so_far`). A message row
   and its first copy are written in one transaction, so the purge never
@@ -1138,6 +1140,17 @@ books and hands out work; the app moves messages into the system's index.
   the server did not name is never removed, since nothing tells it from
   another client's: a duplicate is better than lost mail. The sync reports
   its mailbox once (`SyncReport::copies_left`).
+- Order: a flush and a sync of one account overlap, so what a sync did not
+  find in a mailbox may have been put there since it opened it. Both take
+  numbers from one counter in the store, not from the clock
+  (`reading_order.rs` in rimu-store, `reading_clock`, migration 0069): a
+  mailbox keeps the number its last whole reading (`Visit::Searched`) began
+  with (`mailbox.read_at`), an action the number of the server's last word on
+  it (`action.answered_at`). Whatever is concluded from a copy that is not
+  there compares the two: an undo that waits, a copy left by a move, the
+  purge, and mail that waits for the rules. For the same reason a sync drops
+  only copies that were stored before it opened the mailbox. Drafts need no
+  number, as the server is asked again before one is dropped.
 - A mailbox's UIDVALIDITY is stored before the first copy of a download
   (`Store::begin_mailbox_generation`, with `uidnext` 0 marking the download
   unfinished, `Mailbox::download_finished`); the whole cursor is written

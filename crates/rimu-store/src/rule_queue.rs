@@ -232,14 +232,20 @@ impl Store {
     /// Settle pending messages of an account that are no longer in its
     /// Inbox (moved or deleted before the rules step got to them).
     ///
-    /// Input: the account. Returns how many were settled.
+    /// Input: the account. One that is on its way back into the Inbox, or
+    /// was moved there since the Inbox was last read to its end, goes on
+    /// waiting. Returns how many were settled.
     pub fn drop_rules_pending_outside_inbox(&self, account: AccountId) -> Result<usize> {
         self.write(|tx| {
             Ok(tx.execute(
                 "UPDATE message SET rules_state = ?2
                  WHERE account_id = ?1 AND rules_state != 0 AND rules_state = ?3 AND NOT EXISTS (
                      SELECT 1 FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
-                     WHERE mm.message_id = message.id AND b.role = 'inbox' AND mm.uid > 0)",
+                     WHERE mm.message_id = message.id AND b.role = 'inbox' AND mm.uid > 0)
+                   AND NOT EXISTS (
+                     SELECT 1 FROM action a JOIN mailbox b ON b.id = a.dest_mailbox_id
+                     WHERE a.message_id = message.id AND b.role = 'inbox'
+                       AND (a.state = 'pending' OR a.answered_at >= b.read_at))",
                 params![account.0, SETTLED, PENDING],
             )?)
         })

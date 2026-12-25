@@ -5,12 +5,13 @@
 mod fake_imap;
 mod synced_account;
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
 use rimu_core::Core;
 use rimu_store::{ActionId, ActionKind, BatchUndo, Flags, MailboxId, Scope};
-use rimu_sync::FlushReport;
+use rimu_sync::{FlushReport, SyncReport};
 use synced_account::{mailbox, message, now, Fixture};
 use tokio::sync::Barrier;
 
@@ -64,6 +65,22 @@ async fn flush_and_meanwhile<T>(f: &Fixture, name: &str, held: Held, meanwhile: 
     };
     let (flushed, done) = tokio::join!(f.flush(), acting);
     (flushed.unwrap(), done)
+}
+
+/// Run a sync and do something else while it opens a mailbox.
+///
+/// Inputs: the account, the mailbox and what happens meanwhile. The sync has
+/// read the mailboxes before that one by then. Returns its report.
+async fn sync_and_meanwhile(f: &Fixture, name: &str, meanwhile: impl Future<Output = ()>) -> SyncReport {
+    let pause = Arc::new(Barrier::new(2));
+    f.on_server(name, |m| m.examine_pause = Some(pause.clone()));
+    let acting = async {
+        pause.wait().await;
+        f.on_server(name, |m| m.examine_pause = None);
+        meanwhile.await;
+        pause.wait().await;
+    };
+    tokio::join!(f.sync(), acting).0
 }
 
 /// The numbers of the messages in a mailbox on the server, sorted.
@@ -339,6 +356,96 @@ async fn an_undo_that_waits_for_a_sync_does_not_expire_before_it() {
         assert_eq!((here(&f, "INBOX"), here(&f, "Work")), (own(&["Note 1"]), own(&[])), "{case}");
         assert_nothing_queued(&f, &case);
     }
+}
+
+/// [`account`] with an empty Junk, which a sync reads last.
+async fn account_with_junk() -> Fixture {
+    Fixture::new(vec![
+        ("INBOX", mailbox("", [(1, message(1, "\\Flagged"))])),
+        ("Archive", mailbox("\\Archive", [(2, message(2, ""))])),
+        ("Junk", mailbox("\\Junk", [])),
+    ])
+    .await
+}
+
+/// A sync has read Inbox and Work when a move or a label is sent, its answer
+/// is lost, it is undone and refused then. What that sync saw is older than
+/// all of this, so the undo waits for the next one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sync_that_read_too_early_does_not_end_an_undo() {
+    for label in [true, false] {
+        let f = gmail().await;
+        let store = f.core.store();
+        let (inbox, work) = (f.id("INBOX"), f.id("Work"));
+        let note = doc(&f, inbox, "Note 1");
+        sync_and_meanwhile(&f, "All Mail", async {
+            let action = if label {
+                store.enqueue_add_label(inbox, note, work, 0, 0).unwrap().unwrap()
+            } else {
+                store.enqueue_move(inbox, note, work, 0, 0).unwrap()
+            };
+            f.on_server("INBOX", |m| m.drop_after_change = true);
+            f.flush().await.unwrap_err();
+            f.on_server("INBOX", |m| (m.drop_after_change, m.refuse_next_select) = (false, true));
+            assert!(f.core.undo(action).unwrap(), "label: {label}");
+            assert_eq!(f.flush().await.unwrap().rejected, 1, "label: {label}");
+        })
+        .await;
+        assert_eq!(on_server(&f, "Work"), ["Note 1"], "label: {label}: carried out");
+        for _ in 0..2 {
+            f.sync().await;
+        }
+        assert_eq!((on_server(&f, "INBOX"), here(&f, "INBOX")), (own(&["Note 1"]), own(&["Note 1"])), "label: {label}");
+        assert_eq!((on_server(&f, "Work"), here(&f, "Work")), (own(&[]), own(&[])), "label: {label}");
+        assert_nothing_queued(&f, "read too early");
+    }
+}
+
+/// The same for a message moved without `COPYUID`, which has no copy here
+/// until Archive is read again: it is not taken for deleted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sync_that_read_too_early_does_not_drop_a_moved_message() {
+    let f = account_with_junk().await;
+    let note = doc(&f, f.id("INBOX"), "Note 1");
+    sync_and_meanwhile(&f, "Junk", async {
+        f.on_server("INBOX", |m| m.no_copyuid = true);
+        archive(&f);
+        assert_eq!(f.flush().await.unwrap().applied, 1);
+    })
+    .await;
+    f.sync().await;
+    assert_eq!(here(&f, "Archive"), ["Note 1", "Note 2"]);
+    assert_eq!(doc(&f, f.id("Archive"), "Note 1"), note, "the same message, with what is kept about it here");
+}
+
+/// The same for a copy that nobody can tell to be the move's: it is told by
+/// the sync that finds it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_left_by_a_move_is_told_by_the_sync_that_finds_it() {
+    let f = account_with_junk().await;
+    let first = sync_and_meanwhile(&f, "Junk", async {
+        archive_with_fault(&f, "UID COPY", FaultKind::NoAnswer).await;
+        f.on_server("INBOX", |m| m.refuse_next_select = true);
+        assert_eq!(f.flush().await.unwrap().rejected, 1);
+    })
+    .await;
+    assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), (vec![1], vec![2, 3]));
+    let later = [f.sync().await, f.sync().await].map(|report| report.copies_left);
+    assert_eq!((first.copies_left, later), (vec![], [vec![f.id("Archive")], vec![]]));
+}
+
+/// The server does not name a copy to a connection that opened the mailbox
+/// before the copy was made. One recorded here meanwhile stays all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_recorded_while_its_mailbox_is_opened_stays() {
+    let f = account().await;
+    sync_and_meanwhile(&f, "Archive", async {
+        archive(&f);
+        assert_eq!(f.flush().await.unwrap().applied, 1);
+        f.on_server("Archive", |m| m.not_yet_found = Some(3));
+    })
+    .await;
+    assert_eq!(here(&f, "Archive"), ["Note 1", "Note 2"]);
 }
 
 /// The UIDs a mailbox has on the server, without those marked deleted.

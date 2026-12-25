@@ -73,6 +73,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0066_copied_moves.sql"),
     include_str!("../migrations/0067_copies_of_moves.sql"),
     include_str!("../migrations/0068_flags_compared.sql"),
+    include_str!("../migrations/0069_reading_order.sql"),
 ];
 
 /// The newest schema version this build knows.

@@ -43,6 +43,7 @@ mod private_file;
 mod query;
 #[cfg(test)]
 mod query_plans;
+mod reading_order;
 mod remote_senders;
 mod rule_queue;
 mod rules;
@@ -97,6 +98,7 @@ pub use mailbox_name::{decode_mailbox_name, encode_mailbox_name};
 pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState, MAY_HAVE_BEEN_DELIVERED};
 pub use outgoing_signing::OutgoingSigning;
 pub use private_dir::{create_private_dir, restrict_to_owner};
+pub use reading_order::ReadingStart;
 pub use rule_queue::{Arrival, InboxMessage};
 pub use rules::{
     MatchMode, Rule, RuleAction, RuleActionKind, RuleCondition, RuleDraft, RuleError, RuleField, RuleId, RuleProblem,
