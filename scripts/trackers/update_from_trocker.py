@@ -20,7 +20,9 @@ What it does, in order:
    and updates what names it: the commit in ``THIRD_PARTY_NOTICES.md``, and
    the commit, checksum, revision, date and counts of the recipe in this
    folder's ``README.md``. When one of those places cannot be found it
-   writes nothing.
+   writes nothing. The list is replaced last, and each file in one step: a
+   run that was cut short leaves the old list, so running it again finishes
+   the work.
 
 Afterwards run ``cargo test -p rimu-render`` (the bundled list must parse)
 and review ``git diff`` before committing. ``--check`` reports what would
@@ -33,6 +35,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import os
 import pathlib
 import re
 import sys
@@ -116,6 +119,27 @@ def next_revision(current: int, today: datetime.date) -> int:
     return max(int(today.strftime("%Y%m%d")) * 100, current + 1)
 
 
+def replace_files(contents: list[tuple[pathlib.Path, str]]) -> None:
+    """Replace several files, each in one step and in the given order.
+
+    Input: each file with its new text. Returns nothing. All new texts are
+    on disk beside their files before the first one is replaced, so a full
+    disk changes nothing. Raises OSError when a file cannot be written; those
+    after it are then as before.
+    """
+    staged: list[tuple[pathlib.Path, pathlib.Path]] = []
+    try:
+        for path, text in contents:
+            incoming = path.with_name(f".{path.name}.new")
+            staged.append((incoming, path))
+            incoming.write_text(text, encoding="utf-8")
+        for incoming, path in staged:
+            os.replace(incoming, path)
+    finally:
+        for incoming, _ in staged:
+            incoming.unlink(missing_ok=True)
+
+
 def main(argv: list[str]) -> int:
     """Run the refresh.
 
@@ -180,9 +204,12 @@ def main(argv: list[str]) -> int:
     except ValueError as problem:
         print(f"error: {problem}. Nothing written.", file=sys.stderr)
         return 2
-    LIST_PATH.write_text(new_text, encoding="utf-8")
-    GUIDE_PATH.write_text(guide, encoding="utf-8")
-    NOTICES_PATH.write_text(notices, encoding="utf-8")
+    try:
+        # The list last: while it is the old one, the next run does all of this again.
+        replace_files([(GUIDE_PATH, guide), (NOTICES_PATH, notices), (LIST_PATH, new_text)])
+    except OSError as problem:
+        print(f"error: {problem}. The list is unchanged: run this again.", file=sys.stderr)
+        return 2
     print(f"Wrote {LIST_PATH.relative_to(ROOT)}. Now run: cargo test -p rimu-render, then review git diff.")
     return 0
 

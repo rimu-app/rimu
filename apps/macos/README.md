@@ -171,7 +171,7 @@ those ids are stored and thread the mail already there.
 ### Adding an account
 
 The "Add Account" window follows the Figma "Onboarding" frames: a welcome
-screen (Sign in with Gmail, Sign in with Outlook, Other IMAP account…), then
+screen (Gmail with an app password, Sign in with Outlook, Other IMAP account…), then
 one form with the account (name, address, password) beside the servers,
 which are filled in from the address until you edit them (see "Finding the
 servers" below), and the user name, which follows the address, or is the one
@@ -187,7 +187,7 @@ removed as they are set, a pasted password loses whitespace at both ends,
 ports keep digits only, and every value is trimmed when it is used.
 "Sign in again" and "Edit servers…" start with the servers the account has
 (`accountServers`), not with a guess.
-"Sign in with Gmail" is an app-password form (Figma "Onboarding · Gmail app
+"Gmail with an app password" is a form (Figma "Onboarding · Gmail app
 password"): name, Gmail address and app password on the left, and on the
 right, in place of the servers, a guide: three steps, "Open App passwords"
 and "2-Step Verification" (they open Google's pages in the browser), and the
@@ -243,8 +243,11 @@ step uses Outlook's servers (`microsoftServers`: `outlook.office365.com:993`,
 `smtp-mail.outlook.com:587` with STARTTLS), whatever the address's domain, and
 the address as the user name. A sign-in that was cancelled or refused says
 "Microsoft sign-in did not complete: it was cancelled, or Microsoft refused
-it. Try again."; a build without a Microsoft client id says "Sign in with
-Microsoft isn’t available in this build of Rimu." and opens no page.
+it. Try again.". In a build without a Microsoft client id the welcome screen's
+button reads "Outlook, not in this build" and is disabled (`offersOutlook`,
+asked as the window opens). The "Other IMAP account…" form then shows "Sign in
+with Microsoft isn’t available in this build of Rimu." as its notice, with the
+button disabled; "Sign in again" says the same when pressed and opens no page.
 
 The "Other IMAP account…" form offers the same sign-in while its IMAP server
 is Microsoft's (`outlook.office365.com`, `outlook.office.com`,
@@ -572,7 +575,9 @@ core checks at most once a day and does nothing until a list URL is
 configured, so an unchanged list or an unconfigured build logs nothing. An error row's
 "Details" shows the account and host, then the raw server message, with "Fix" for a
 refused sign-in and "Copy details". "Copy log" copies what is shown as plain
-text; "Export log…" saves the whole log as a text file. The footer shows the
+text and "Export log…" saves the same text as a file: both follow the account
+and segment filters, and both hold every shown error's details, open or not. A
+file that cannot be written is reported in the main window. The footer shows the
 store's message count and size. The line is there as soon as the window
 opens: the last measured figures are remembered in
 `<data dir>/storage-stats.json` (`StorageStatsMemory`) and shown at launch,
@@ -582,9 +587,10 @@ window opens and after each sync round, never twice at once; during a round
 the samples read only `messageCounts`, because measuring the size walks
 every file of the store. With nothing remembered yet (the first launch) the
 footer shows the count alone, "237,276 messages", until the size is measured. The log is kept as JSON Lines in
-`<data dir>/activity.log` for seven days; it holds no message bodies,
-subjects, correspondents' addresses, passwords or tokens (an error keeps the
-server's message as its detail). `RIMU_SNAPSHOT_ACTIVITY=1` opens the window
+`<data dir>/activity.log` for seven days; the app writes no
+message bodies, subjects, correspondents' addresses, passwords or tokens into
+it, but an error keeps the server's message word for word, which can name an
+address or a host: read the text before sharing it. `RIMU_SNAPSHOT_ACTIVITY=1` opens the window
 in a snapshot run; `RIMU_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`,
 `running`, `idle`, `empty`) first fills the log, in memory only, with the
 Figma frame's example rows; `trackers` (or `tracker-details`, with the
@@ -786,7 +792,8 @@ The label column and the box grow with the text size.
   for a snapshot run, in memory. Then Theme (see Themes),
   "Show snippets in the list"
   (off: rows without the snippet line) and "Group by day" (off: no day
-  headers), "Sender avatars" (on by default; see Sender avatars) and
+  headers), "Sender avatars" and "Company logos" (both on by default, the
+  second disabled while the first is off; see Sender avatars) and
   "Darken light emails" (on by default; off, HTML mail made for a white page
   is shown on the light paper card in a dark colour set; see Reading).
 - Reading (Figma "Settings · Reading, form with one control edge",
@@ -804,8 +811,11 @@ The label column and the box grow with the text size.
   only), "Unread count in the dock", and on/off per account (checkbox, icon,
   name): the only place for these settings. When macOS does not allow Rimu's notifications, a
   banner says so with "Open" (System Settings).
-- Remote content: "Blocked by default. Trackers are always blocked.", then
-  "Update the tracker list automatically" (on by default, the
+- Remote content: "Images are blocked by default. Known trackers stay
+  blocked.", then the tracker list. While the core has no address to update it
+  from (`TRACKER_LIST_URL` in `rimu-trackers`; the list's facts tell,
+  `TrackerListInfo.hasAddress`) that is "Tracker list" with "Built in · <the list's
+  date>" and no checkbox. With an address it is "Update the tracker list automatically" (on by default, the
   `privacy.updatesTrackerList` preference) with the caption "Updated
   <date>" (the list's `updatedAt`, read with `trackerListInfo` when the pane
   opens and after each check, in the Accounts pane's sync wording: "just
@@ -1605,8 +1615,8 @@ Rimu and goes on, whatever became of the saves, without a question, also when
 one is open (`QuitCoordinator`, which says why the two differ); only
 with a modal dialog open it is refused, too.
 
-For layout checks without a person at the Mac, `RIMU_SNAPSHOT_DIR=/tmp/shots
-RIMU_SNAPSHOT_KEYS=jc swift run Rimu` photographs the window, types the keys
+For layout checks without a person at the Mac, `RIMU_DATA="$(mktemp -d)"
+RIMU_SNAPSHOT_DIR=/tmp/shots RIMU_SNAPSHOT_KEYS=jc swift run Rimu` photographs the window, types the keys
 (`j` opens the first message, `c` opens compose; `↓`/`↑` type the arrow keys
 and `⌘` holds Command for the next key, as in `⌘2`), photographs every window
 again (each with its child windows, such as the recipient suggestions, drawn
@@ -1616,8 +1626,24 @@ missing from the window pictures) and quits. `RIMU_SNAPSHOT_SETTLE=1` shortens t
 `RIMU_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance. `RIMU_SNAPSHOT_SIGNATURE=<text>` sets every account's signature in the data
 directory first (use a copy). `RIMU_SNAPSHOT_UNREAD=1` marks
 the list's first conversation unread in the data directory before the keys
-(use a copy), to photograph a long thread with every message expanded. To photograph the empty states without touching your mail, point
-`RIMU_DATA` at an empty temporary directory.
+(use a copy), to photograph a long thread with every message expanded.
+
+A snapshot run is kept apart from the app in daily use (`SnapshotMode`,
+`LaunchSteps.snapshot`). It needs `RIMU_DATA`: an empty directory for the
+empty states, or a copy of a data directory, since several sample states
+change what they show. Without it, or when it names the app's own directory
+(also under a former name, through a link or inside it), the run ends with
+the reason on standard error. Its preferences start empty, are kept in memory
+(`MemoryDefaults`) and are gone when it quits. It reads no password, sign-in
+token or key from the Keychain or `dev-secrets`, and starts no sync,
+delivery, live updates, tracker list refresh, search model download, logo
+lookup, background indexing, notifications or Spotlight, whatever is queued
+in the data (`AppEnvironment.startsServices`). Two things can still use the network, both
+only when asked for: `RIMU_SNAPSHOT_TRANSLATION=translate` downloads
+a missing language model, and pictures load in mail from a sender the data
+directory always loads them for.
+
+More variables of a snapshot run:
 `RIMU_SNAPSHOT_LOGOS=<directory>` seeds sender logos (see Sender avatars).
 `RIMU_SNAPSHOT_DOUBLE_CLICK=1` double-clicks the first list row after the
 keys, so its message window is photographed with the other windows.
@@ -1815,7 +1841,9 @@ icon/facet) and lines (stroked 1.25, mitred, butt caps). To refresh the icons,
 read every `icon/*` component on the Components page with the Figma plugin API
 (child vectors' `name`, `x`, `y` and `vectorPaths[].data`, skipping the
 "v1"/"unused" sets) into `scripts/icons.json`, then run
-`python3 scripts/gen_icons.py scripts/icons.json > Sources/RimuUI/Design/Icons/Icon.swift`.
+`python3 scripts/gen_icons.py`, which replaces `Icon.swift` once the new file is
+complete. Do not edit `Icon.swift` by hand: a test compares it with the
+generator's output.
 
 ### Account icons
 
@@ -1867,11 +1895,15 @@ sidebar order (`-` keeps the icon) in a snapshot run, in memory.
 
 Whether the sidebar shows, its width (200 to 320, 232 at first) and the
 message list's (280 to 560, 380 at first) are kept in the app's preferences
-(`MainColumns`) and are the same at the next launch. A snapshot run has the
-first ones and changes nothing.
+(`MainColumns`) and are the same at the next launch.
 
 In a window narrower than 1100 (Figma "Reading view, small window") the
-sidebar has no column, so the list and the message keep their room. The
+sidebar has no column, so the list and the message keep their room; at the
+larger text sizes that width grows with what the message needs (about 1246 at
+Larger). A list dragged wide is drawn narrower while the message would not be
+readable beside it. In a narrow message an invitation's actions wrap, the
+Outbox strip's links go under its text, and the reply row drops its keycaps
+before it cuts a title. The
 toolbar's sidebar button opens it over the list; the button in the sidebar,
 a click beside it, Esc and choosing a mailbox or saved search close it. The
 choice made in a wider window comes back with the room. The window's
@@ -2617,6 +2649,16 @@ Mail tabs show the same rows. The rows are read again with the conversation
 after each send, undo, cancel, edit, retry and delivery pass, on every core
 change and on the regular tick.
 
+### Nothing to show
+
+One state is told once (`AppModel+EmptyStates`). Without an account (Figma "No
+account yet") the list says "No account yet" over an "Add Account" button,
+which opens the Add Account window; All inboxes is drawn selected, and the
+reading pane, the status line at the bottom of the sidebar and the counts are
+empty. A search that finds nothing says so in the list only: the toolbar's
+title stays "Search" and the reading pane is empty. A failed search, one while
+mail is still downloading, and an offline or failed sync keep their own words.
+
 ### Sender avatars
 
 With Settings › Appearance › "Sender avatars" on (Figma "Main window, with
@@ -2631,13 +2673,17 @@ built-in set each of the eight fills stands at least 0.03 in OKLab from the
 fills it is drawn on (bg/window, bg/surface, bg/elevated, bg/hover and
 bg/selected), so the circle shows on a selected row too
 (`AvatarVisibilityTests`; Mono's avatar grey is #D4D4D4 in light and #404040
-in dark). A company gets
+in dark). With "Company logos" on as well (Figma "Settings · Appearance,
+company logos") a company gets
 its logo: 18 pt, radius 4, in a bg/surface circle with a 1 pt border/subtle
-edge. The reading pane follows the same switch: the From row's 32 pt avatar
+edge. The reading pane follows the same switches: the From row's 32 pt avatar
 (logo too), the collapsed messages' 24 pt and the folded senders' 22 pt
-avatars (initials only) take the colours. Off, the list has no avatars and
-looks exactly as before, the reading pane keeps its plain bg/inset initials,
-and no logo is looked up.
+avatars (initials only) take the colours. With "Company logos" off every
+avatar shows initials. With avatars off, the list has no avatars and
+looks exactly as before, and the reading pane keeps its plain bg/inset
+initials. Either way no logo is looked up. Someone who had turned avatars
+off when that was one switch for both keeps logos off
+(`appearance.companyLogos`).
 
 Logos come from the core (`senderLogoDomain`, `senderLogo`,
 `fetchSenderLogo`; see "Sender logos" in `docs/architecture.md`): personal
@@ -2657,8 +2703,8 @@ initials. Small favicons are drawn at 18 pt like any logo.
 named after their domain (`github.com.png`, `linear.app.svg`, `.ico`,
 `.gif`, `.jpg`, `.webp`) before the first picture, so a snapshot run without
 network shows logos, for every sender (use a data copy: they are written into the store).
-Launching with `-appearance.senderAvatars '<false/>'` turns the switch off for
-one run without changing the saved preference.
+Launching with `-appearance.senderAvatars '<false/>'` (or
+`-appearance.companyLogos '<false/>'`) turns the switch off for one run without changing the saved preference.
 
 ### Quick reply
 
@@ -3643,8 +3689,9 @@ It runs `package.sh` (signed, notarized, stapled), zips the app as
 [rimu-app/website](https://github.com/rimu-app/website) (older entries are
 kept). Before it writes the feed it reads the new entry back and compares its
 version, address, length and signature with the archive, using the public key
-in the app (`scripts/release_feed.py`); if anything differs the old feed
-stays. If a release was prepared but never published, restore the feed in the
+in the app (`scripts/release_feed.py`); if anything differs, an older entry
+changed in any way, or another release replaced the feed meanwhile, the old
+feed stays. If a release was prepared but never published, restore the feed in the
 website's checkout before running the script again for the same commit. It
 expects the website's repository checked out next to this one, as
 `../website` from the root of this repository; `RIMU_RELEASE_SITE` names its

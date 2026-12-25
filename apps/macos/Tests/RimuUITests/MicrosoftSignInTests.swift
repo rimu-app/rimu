@@ -110,6 +110,52 @@ final class MicrosoftSignInTests: XCTestCase {
         return texts
     }
 
+    /// The welcome screen offers Outlook only in a build with a Microsoft
+    /// client, whether or not it has a Google one, and knows that before a
+    /// provider is chosen or anything is typed; Gmail always needs an app password.
+    func testWelcomeButtonsFollowTheBuild() async throws {
+        for google: Bool in [true, false] {
+            for microsoft: Bool in [true, false] {
+                let rig: Rig = await makeRig { service, _ in
+                    service.scriptGoogle([], available: google)
+                    service.scriptMicrosoft([], available: microsoft)
+                }
+                rig.model.beginOnboarding()
+                let onboarding: OnboardingModel = try XCTUnwrap(rig.model.onboarding)
+                await onboarding.availabilityTask?.value
+                XCTAssertEqual(onboarding.step, .welcome)
+                XCTAssertEqual(onboarding.microsoftAvailable, microsoft)
+                XCTAssertEqual(onboarding.offersOutlook, microsoft)
+                XCTAssertEqual(
+                    onboarding.outlookButtonTitle, microsoft ? "Sign in with Outlook" : "Outlook, not in this build")
+                XCTAssertEqual(GmailSetup.buttonTitle, "Gmail with an app password")
+            }
+        }
+    }
+
+    /// In a build without a Microsoft client the "Other IMAP account" form
+    /// says so for a Microsoft host and does not offer the sign-in.
+    func testFormWithMicrosoftHostFollowsTheBuild() async throws {
+        for available: Bool in [true, false] {
+            let rig: Rig = await makeRig { service, _ in service.scriptMicrosoft([.success(self.token)], available: available) }
+            rig.model.beginOnboarding()
+            let onboarding: OnboardingModel = try XCTUnwrap(rig.model.onboarding)
+            await onboarding.availabilityTask?.value
+            onboarding.choose(.other)
+            onboarding.setEmail("gleb@outlook.com")
+            onboarding.imapHost = "outlook.office365.com"
+            onboarding.smtpHost = "smtp-mail.outlook.com"
+            onboarding.smtpPort = "587"
+            XCTAssertTrue(onboarding.showsMicrosoftNotice)
+            XCTAssertEqual(onboarding.canContinueWithMicrosoft, available)
+            XCTAssertEqual(
+                onboarding.microsoftNotice, available ? MicrosoftSetup.notice : OnboardingError.microsoftUnavailable.text)
+            let id: Int64? = await onboarding.continueWithMicrosoft()
+            XCTAssertEqual(id != nil, available)
+            XCTAssertEqual(rig.service.calls.contains("signInWithMicrosoft"), available)
+        }
+    }
+
     /// "Sign in with Outlook" opens the Microsoft step with the frame's
     /// words; Back returns to the welcome screen.
     func testOutlookButtonOpensTheMicrosoftStep() async throws {

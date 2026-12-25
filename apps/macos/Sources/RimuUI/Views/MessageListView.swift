@@ -54,15 +54,8 @@ struct MessageListView: View {
     @ViewBuilder
     private var content: some View {
         let list: MessageListModel = model.list
-        if model.sidebar.hasLoaded && model.sidebar.sections.isEmpty && model.sidebar.loadError == nil {
-            VStack(spacing: 12) {
-                EmptyStateView(icon: .user, title: "No accounts yet", message: "Add your first account to start.")
-                    .frame(maxHeight: 140)
-                RimuButton(title: "Add Account…", kind: .primary) {
-                    Task { await model.perform(.addAccount) }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        if model.hasNoAccount {
+            NoAccountView { model.beginOnboarding() }
         } else if list.source == .outbox {
             OutboxListView(model: model, focus: focus, rightClicks: rightClicks)
         } else if list.rows.isEmpty && !list.isLoading && list.loadError == nil && localDrafts.isEmpty

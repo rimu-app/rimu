@@ -42,13 +42,14 @@ extension AppModel {
     }
 
     /// The mailbox tab's title: the selected mailbox's ("Work · Invoices"),
-    /// the result count of a search, or "Rimu" with nothing selected.
+    /// the result count of a search ("Search" while there are none, which the
+    /// list says), "All inboxes" without an account, or "Rimu" with nothing selected.
     public var mailboxTabTitle: String {
         switch list.source {
         case .none:
-            return "Rimu"
+            return hasNoAccount ? SmartMailboxText.title(of: .allInboxes) : "Rimu"
         case .search:
-            guard let total = list.searchTotal else {
+            guard let total = list.searchTotal, total > 0 else {
                 return "Search"
             }
             return total == 1 ? "1 result" : "\(total) results"

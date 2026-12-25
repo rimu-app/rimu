@@ -56,6 +56,6 @@ extension DevSnapshot {
     /// - Parameter environment: The process environment.
     /// - Returns: `true` when `RIMU_SNAPSHOT_DIR` is set and not empty.
     private static func isSnapshotRun(_ environment: [String: String]) -> Bool {
-        environment["RIMU_SNAPSHOT_DIR"].map { !$0.isEmpty } ?? false
+        SnapshotMode.isOn(environment: environment)
     }
 }

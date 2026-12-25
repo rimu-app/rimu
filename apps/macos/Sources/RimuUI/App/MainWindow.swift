@@ -7,11 +7,11 @@ import SwiftUI
 /// (380 wide) and the reading pane. With mail tabs open, a tab bar sits
 /// under the toolbar and a mail tab shows the same reading pane, over its own
 /// reader and without the list. Columns resize by dragging their right
-/// edges and stay as they were left (`MainColumns`). A window under 1100
-/// has no sidebar column: the toolbar's button opens the sidebar over the
-/// list (Figma "Reading view, small window"), and a click beside it, Esc or
-/// choosing a mailbox closes it. The window's title bar is hidden; the traffic lights sit in the
-/// sidebar's 52 pt title bar row.
+/// edges and stay as they were left (`MainColumns`). A window under 1100, or
+/// more at a larger text size, has no sidebar column: the toolbar's button
+/// opens the sidebar over the list (Figma "Reading view, small window"), and
+/// a click beside it, Esc or choosing a mailbox closes it. The window's title
+/// bar is hidden; the traffic lights sit in the sidebar's 52 pt title bar row.
 public struct MainWindow: View {
     /// The window model.
     let model: AppModel
@@ -69,6 +69,9 @@ public struct MainWindow: View {
                 }
             }
         }
+        // The window's width, also when the columns ask for more: measured as
+        // the columns' own width, a window too small for them never counts as small.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .topLeading) { sidebarOverList }
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
             columns.windowResized(to: width)
@@ -200,12 +203,15 @@ public struct MainWindow: View {
 
     /// Tab 1, the mailbox: the message list and the reading pane.
     private var mailboxTab: some View {
-        @Bindable var columns: MainColumns = model.columns
+        let columns: MainColumns = model.columns
         return HStack(spacing: 0) {
             MessageListView(model: model, focus: $focus)
-                .frame(width: columns.listWidth)
+                .frame(width: columns.shownListWidth)
                 .overlay(alignment: .trailing) {
-                    ResizeHandle(width: $columns.listWidth, range: MainColumns.listWidths, onEnded: columns.saveWidths)
+                    // Drags start at the width that is drawn, which can be less than the kept one.
+                    ResizeHandle(
+                        width: Binding(get: { columns.shownListWidth }, set: { columns.listWidth = $0 }),
+                        range: columns.listLimits, onEnded: columns.saveWidths)
                         .offset(x: 3)
                 }
             if model.list.source == .outbox {

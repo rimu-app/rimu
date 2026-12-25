@@ -52,7 +52,9 @@ final class AttachmentPromiseProvider: NSFilePromiseProvider, NSFilePromiseProvi
         lock.withLock { staged }
     }
 
-    /// Write the copy for apps that read file URLs. Called when a drag starts.
+    /// Write the copy for apps that read file URLs. Called when a drag
+    /// starts, by the view that starts it, so on the main actor.
+    @MainActor
     func stageFile() async {
         let url: URL? = await stage()
         lock.withLock { staged = url }

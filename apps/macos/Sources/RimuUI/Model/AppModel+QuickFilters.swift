@@ -21,8 +21,9 @@ extension AppModel {
 
     /// Whether the toolbar shows the filter buttons: the list takes filters
     /// and the toolbar's title is the mailbox's, not a mail tab's subject.
+    /// Not without an account.
     public var showsQuickFilterButtons: Bool {
-        tabs.active == nil && showsQuickFilters
+        tabs.active == nil && showsQuickFilters && !hasNoAccount
     }
 
     /// Whether a unified mailbox takes quick filters.

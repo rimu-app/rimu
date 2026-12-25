@@ -54,6 +54,7 @@ if [ "${RIMU_RELEASE_UNSIGNED:-}" = "1" ]; then
     updates="$output/updates"
     build_number="$(scripts/build_number.sh)"
     new_feed="$output/appcast.xml"
+    replaces=none.xml
 else
     # The feed so far is in the website's repository; without it a release would
     # start a new feed. A folder named by RIMU_RELEASE_SITE is made if missing.
@@ -72,6 +73,7 @@ else
     updates="$here/build/updates"
     build_number="$(scripts/build_number.sh --signed)"
     new_feed="$site_dir/appcast.xml"
+    replaces=previous.xml
 fi
 
 # Sparkle offers only a build with a larger number than the installed one.
@@ -122,8 +124,11 @@ fi
 scripts/release_feed.py verify --feed "$new/appcast.xml" --previous "$staging/previous.xml" \
     --archive "$new/$name.zip" --app-version "$version" --build "$build_number" \
     --url "$releases_url/$tag/$name.zip" --public-key "$public_key"
-mv -f "$new/$name.zip" "$updates/$name.zip"
-scripts/release_feed.py publish --feed "$new/appcast.xml" --destination "$new_feed"
+# Refused, with neither file moved, when another release replaced the feed since
+# it was copied above. A trial's feed is new: nothing is there yet
+# ($staging/none.xml does not exist).
+scripts/release_feed.py publish --feed "$new/appcast.xml" --previous "$staging/$replaces" --destination "$new_feed" \
+    --archive "$new/$name.zip" --updates "$updates"
 
 echo "Archive: $updates/$name.zip"
 echo "Feed:    $new_feed"

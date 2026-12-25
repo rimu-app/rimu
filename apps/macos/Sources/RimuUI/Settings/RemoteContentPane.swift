@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The Remote content pane (Figma 121:9449): "Blocked by default. Trackers
-/// are always blocked." (Body, text/secondary), the row "Update the tracker
-/// list automatically" (`TrackerListRow`), "ALWAYS LOAD FOR", then the
+/// The Remote content pane (Figma 121:9449): "Images are blocked by
+/// default. Known trackers stay blocked." (Body, text/secondary), the
+/// tracker list's row (`TrackerListRow`), "ALWAYS LOAD FOR", then the
 /// senders whose remote content always loads, A to Z, in a bordered list
 /// (radius 10, 1 pt border/subtle), each with "Remove"; "No senders" (Body,
 /// text/tertiary) when there are none. Above 8 senders the "Filter senders"
@@ -24,7 +24,7 @@ struct RemoteContentPane: View {
                     Task { await model.retryRemoteSenderRemoval() }
                 }
             }
-            Text("Blocked by default. Trackers are always blocked.")
+            Text("Images are blocked by default. Known trackers stay blocked.")
                 .font(Typography.body)
                 .foregroundStyle(Palette.textSecondary)
                 .frame(height: Metrics.scaled(18))

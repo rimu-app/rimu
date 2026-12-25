@@ -96,6 +96,9 @@ extension AppModel {
     /// - Parameter pauses: The rest after each kind of round.
     func startReadingScans(pauses: ScanPauses = .standard) {
         scanTask?.cancel()
+        guard environment.startsServices else {
+            return
+        }
         scanTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let round = await self?.scanRound() else {

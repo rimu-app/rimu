@@ -4,6 +4,11 @@ import WebKit
 
 /// Development aid: lets the app photograph its own window.
 ///
+/// Such a run is kept apart from the app in daily use (`SnapshotMode`,
+/// `LaunchSteps.snapshot`): it needs `RIMU_DATA` and refuses the app's own
+/// data directory, starts with empty preferences in memory, reads no
+/// credentials and starts no service, whatever is set or queued.
+///
 /// With `RIMU_SNAPSHOT_DIR` set, the app waits for the window to settle,
 /// saves a picture of it, types the keys in `RIMU_SNAPSHOT_KEYS` (for example
 /// `j` to open the first message), saves a second picture and one of the
@@ -281,6 +286,8 @@ public enum DevSnapshot {
                 await LogoSnapshotSample.seed(from: logos)
             }
             try? await Task.sleep(for: .seconds(0.5))
+            // The size of a picture is not the size the user left the window at.
+            topLevelWindows.first?.setFrameAutosaveName("")
             TrackersSnapshotSample.sizeWindow(environment: environment)
             try? await Task.sleep(for: .seconds(settleSeconds))
             AccountShapeSnapshotSample.apply(environment: environment)

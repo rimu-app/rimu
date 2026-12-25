@@ -1,7 +1,8 @@
 import Foundation
 
 /// Snapshot aid: seeds sender logos into the core's cache from files, so a
-/// snapshot run (which has no network) can show logos. Each file is named
+/// snapshot run (which reads the cache but looks nothing up on the network,
+/// see `AppEnvironment.startsServices`) can show logos. Each file is named
 /// after the domain it stands for and typed by its extension:
 /// `github.com.png`, `linear.app.svg`, `example.org.ico` (also `.gif`,
 /// `.jpg`, `.jpeg`, `.webp`). Use it on a data copy only: the logos are

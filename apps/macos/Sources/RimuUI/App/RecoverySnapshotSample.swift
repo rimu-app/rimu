@@ -23,7 +23,7 @@ enum RecoverySnapshotSample {
         /// - Parameter environment: The process environment.
         /// - Returns: The state; `nil` outside a snapshot run, or when unset or unknown.
         static func requested(environment: [String: String] = ProcessInfo.processInfo.environment) -> State? {
-            guard environment["RIMU_SNAPSHOT_DIR"].map({ !$0.isEmpty }) ?? false else {
+            guard SnapshotMode.isOn(environment: environment) else {
                 return nil
             }
             return environment["RIMU_SNAPSHOT_RECOVERY"].flatMap(State.init(rawValue:))

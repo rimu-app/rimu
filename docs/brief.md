@@ -104,7 +104,7 @@ The design should cover these screens on macOS, in light and dark mode.
 | Compose | Markdown editor with toggle or side preview; To/Cc/Bcc, from-account picker, attachments |
 | Zen compose | Full screen, only the draft text and a faint subject line; recipients and send on hover or shortcut |
 | Command palette | Cmd+K list of actions with their shortcuts, fuzzy filter |
-| Onboarding | Add account (Gmail and Outlook OAuth, manual IMAP/SMTP), first-sync progress, search ready while sync runs. Since Dec 5, 2026 Gmail is added with an app password; sign-in with Microsoft needs a client id in the build |
+| Onboarding | Add account (Gmail and Outlook OAuth, manual IMAP/SMTP), first-sync progress, search ready while sync runs. Since Dec 5, 2026 Gmail is added with an app password; sign-in with Microsoft needs a client id, from the build or from a file on the Mac |
 | Settings | Accounts, shortcuts list, appearance; a placeholder for content policy |
 | Notifications and undo | New-mail notification; undo bar after archive, delete and send; outbox state when offline |
 | Error and empty states | Offline, expired login, sync failure, send failure, no search results, empty inbox |

@@ -70,11 +70,24 @@ public final class AppearanceSettings {
         didSet { store.set(groupsByDay, forKey: Keys.groupsByDay) }
     }
     /// Whether senders get avatars: initials on a colour picked from the
-    /// address, or the company's logo (looked up from the sender's domain).
+    /// address, or the company's logo while `showsCompanyLogos` is on.
     /// Off, the list has no avatars, the reading pane keeps its plain ones
     /// and no logo is looked up.
     public var showsSenderAvatars: Bool {
-        didSet { store.set(showsSenderAvatars, forKey: Keys.showsSenderAvatars) }
+        didSet {
+            store.set(showsSenderAvatars, forKey: Keys.showsSenderAvatars)
+            // Stored with it: without a stored choice, avatars being off means that logos are off too (`init`).
+            store.set(showsCompanyLogos, forKey: Keys.showsCompanyLogos)
+        }
+    }
+    /// Whether avatars show the company's logo, which is looked up from the
+    /// sender's domain. Off, avatars show initials and nothing is looked up.
+    public var showsCompanyLogos: Bool {
+        didSet { store.set(showsCompanyLogos, forKey: Keys.showsCompanyLogos) }
+    }
+    /// Whether logos are shown and looked up at all: only on an avatar.
+    public var usesCompanyLogos: Bool {
+        showsSenderAvatars && showsCompanyLogos
     }
 
     /// Whether HTML mail made for a white page is darkened while the colour
@@ -99,12 +112,16 @@ public final class AppearanceSettings {
         static let groupsByDay: String = "appearance.groupsByDay"
         /// Whether sender avatars show.
         static let showsSenderAvatars: String = "appearance.senderAvatars"
+        /// Whether avatars show company logos.
+        static let showsCompanyLogos: String = "appearance.companyLogos"
         /// Whether light emails are darkened.
         static let darkensLightEmails: String = "appearance.darkensLightEmails"
     }
 
     /// Read the preferences (System, Default text size, snippets on, grouped by day, sender
-    /// avatars on, light emails darkened when unset).
+    /// avatars on, light emails darkened when unset). Company logos are on
+    /// when unset, but off for someone who turned sender avatars off when
+    /// that switch was also the one for logos.
     ///
     /// - Parameter store: Where they live.
     public init(store: PreferenceStore) {
@@ -113,7 +130,9 @@ public final class AppearanceSettings {
         self.textSize = (store.object(forKey: Keys.textSize) as? String).flatMap(TextSize.init(rawValue:)) ?? .default
         self.showsSnippets = store.object(forKey: Keys.showsSnippets) as? Bool ?? true
         self.groupsByDay = store.object(forKey: Keys.groupsByDay) as? Bool ?? true
-        self.showsSenderAvatars = store.object(forKey: Keys.showsSenderAvatars) as? Bool ?? true
+        let showsAvatars: Bool = store.object(forKey: Keys.showsSenderAvatars) as? Bool ?? true
+        self.showsSenderAvatars = showsAvatars
+        self.showsCompanyLogos = store.object(forKey: Keys.showsCompanyLogos) as? Bool ?? showsAvatars
         self.darkensLightEmails = store.object(forKey: Keys.darkensLightEmails) as? Bool ?? true
     }
 

@@ -9,13 +9,19 @@ struct RimuApp: App {
     /// Opens the core and owns the window model.
     @State private var launcher: AppLauncher = AppLauncher()
     /// The stored shortcut preset (`KeymapSettings`), read here so the menus
-    /// carry its keys from launch and are rebuilt when it changes.
-    @AppStorage(KeymapSettings.presetKey) private var presetName: String = KeymapPreset.gmail.rawValue
+    /// carry its keys from launch and are rebuilt when it changes. A
+    /// snapshot run has preferences of its own.
+    @AppStorage(KeymapSettings.presetKey, store: SnapshotMode.preferences) private var presetName: String = KeymapPreset.gmail.rawValue
 
     /// Bring the settings over from the app's former name before any window
-    /// is made, so window positions are restored on the first launch too.
+    /// is made, so window positions are restored on the first launch too. A
+    /// snapshot run leaves the settings alone and ends here when it was not
+    /// given a data directory of its own.
     init() {
-        LegacyMigration.adoptSettingsIfNeeded()
+        SnapshotMode.exitIfRefused()
+        if !SnapshotMode.isOn() {
+            LegacyMigration.adoptSettingsIfNeeded()
+        }
     }
 
     /// The main window and its menu commands, then the recovery, onboarding,

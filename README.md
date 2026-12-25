@@ -29,7 +29,7 @@ Exchange (EWS), Gmail API or JMAP.
 
 | Account | How you sign in | Limits |
 | --- | --- | --- |
-| Gmail, Google Workspace | An app password, which needs 2-Step Verification | A Workspace administrator can switch app passwords or IMAP off |
+| Gmail, Google Workspace | An app password, which needs 2-Step Verification. An account that already signs in on Google's page keeps doing so | A Workspace administrator can switch app passwords or IMAP off |
 | Outlook.com, Microsoft 365 | On Microsoft's page in the browser | A build from this repository has no client id: you register [one of your own](apps/macos/README.md#adding-an-account) |
 | iCloud, Fastmail, Yahoo, Yandex, Mail.ru | A password for apps, made on the provider's site | The servers are filled in |
 | Any other IMAP account | Its password | The servers are looked up; you check them before signing in |
@@ -56,6 +56,7 @@ connects to:
 | Where | When | Default |
 | --- | --- | --- |
 | Your mail servers | Syncing and sending | on |
+| Microsoft's or Google's sign-in service | When you sign in on their page, and to renew that sign-in while Rimu is open | only for such accounts |
 | A sender's web domain and DNS, for its logo | Once per company domain; only the domain is named ([more](#sender-avatars-and-privacy)) | on |
 | DNS, the domain and, if needed, Mozilla's database, to find servers | While you add an account ([more](#finding-mail-servers-and-privacy)) | on |
 | The servers of a message's images | After "Load once" or "Always for this sender" ([more](#trackers-and-links)) | off |
@@ -307,14 +308,14 @@ backup holds, [docs/architecture.md](docs/architecture.md#backup-and-recovery).
 ## Sender avatars and privacy
 
 With "Sender avatars" on (Settings › Appearance, on by default) the message
-list shows each sender's initials on a colour picked from the address, or a
-company's logo. For a sender whose domain is not a personal mail provider
+list shows each sender's initials on a colour picked from the address. With
+"Company logos" on as well (also on by default), a company gets its logo. For a sender whose domain is not a personal mail provider
 (Gmail, iCloud, Outlook, Yahoo, Proton and the like), the app looks the logo
 up once and caches it: a DNS TXT query for `default._bimi.<domain>` (BIMI),
 then an HTTPS request for the logo it names or for
 `https://<domain>/favicon.ico`. Only the domain is used, never the address
-or anything about you; your own addresses are never looked up. Turning the
-switch off stops all lookups. Details in
+or anything about you; your own addresses are never looked up. Turning
+either switch off stops all lookups. Details in
 [architecture](docs/architecture.md#sender-logos).
 
 ## Finding mail servers and privacy

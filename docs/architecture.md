@@ -3916,7 +3916,8 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
 - Sync and sending are tested against scripted in-process IMAP and SMTP
   servers (`crates/rimu-sync/tests/fake_imap`, `fake_smtp`). Tests against a
   real server such as Dovecot are planned; there are none yet. The tests
-  marked `#[ignore]` are measurements and ones that need the search model.
+  marked `#[ignore]` are measurements, ones that need the search model, and
+  the one that wrote the frozen backup file of the first format version.
 - Sanitizer tests use a corpus of known XSS and tracking payloads.
 - The macOS app has XCTest suites for its models, views, web view and the
   bridge: `./build-core.sh`, then `swift test`, both from `apps/macos`. There

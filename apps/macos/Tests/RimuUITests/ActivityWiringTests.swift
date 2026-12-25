@@ -36,6 +36,22 @@ final class ActivityWiringTests: XCTestCase {
         }
     }
 
+    /// Exporting writes the text; a file that cannot be written says so.
+    func testExportReportsAFailedWrite() async throws {
+        let (_, model) = await makeApp()
+        let folder: URL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file: URL = folder.appendingPathComponent("log.txt")
+        let saved: Bool = await model.saveActivityText("LOG", to: file)
+        XCTAssertTrue(saved)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "LOG")
+        XCTAssertNil(model.notice)
+        let failed: Bool = await model.saveActivityText("LOG", to: folder.appendingPathComponent("missing/log.txt"))
+        XCTAssertFalse(failed)
+        XCTAssertEqual(model.notice?.hasPrefix("Could not save the log: "), true)
+    }
+
     /// ⌥⌘0 is a menu key equivalent, so it works from any window.
     func testShortcut() {
         XCTAssertEqual(MailCommand.showActivity.menuShortcut, KeyboardShortcut("0", modifiers: [.option, .command]))

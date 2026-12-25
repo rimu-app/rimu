@@ -197,16 +197,20 @@ public final class ActivityLog {
         return ActivityFormat.dayTitle(kind, day: now(), now: now(), calendar: calendar, locale: locale)
     }
 
-    /// Plain text of the whole log, for Export log… (no filters, no running section).
+    /// Plain text of what the window shows under the current filters, for
+    /// Copy log and Export log…. An error's details are in it whether or not
+    /// its row is open.
     ///
     /// - Parameters:
+    ///   - operations: What is running, left out under Errors.
     ///   - calendar: The calendar and time zone.
     ///   - locale: The locale.
     /// - Returns: The text.
-    public func exportText(calendar: Calendar = .current, locale: Locale = .current) -> String {
+    public func visibleText(
+        operations: [ActivityOperation], calendar: Calendar = .current, locale: Locale = .current
+    ) -> String {
         ActivityFormat.plainText(
-            operations: nil,
-            sections: ActivityFormat.sections(entries, kind: .log, now: now(), calendar: calendar, locale: locale),
+            operations: showsRunning ? operations : nil, sections: sections(calendar: calendar, locale: locale),
             calendar: calendar, locale: locale)
     }
 

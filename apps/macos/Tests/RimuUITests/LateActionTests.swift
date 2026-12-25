@@ -39,7 +39,7 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
     ///   - hold: What it waits for; `nil` for nothing any more.
     ///   - service: The fake.
     private func hold(_ command: Command, with hold: HeldCall?, in service: FakeMailService) {
-        let hook: (@Sendable () -> Void)? = hold.map { hold in { hold.wait() } }
+        let hook: (@Sendable () -> Void)? = hold.map { hold in { @Sendable in hold.wait() } }
         switch command {
         case .archive:
             service.archiveThreadHook = hook

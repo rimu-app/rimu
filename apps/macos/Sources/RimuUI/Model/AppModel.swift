@@ -351,7 +351,8 @@ public final class AppModel {
         pgpKeys: PgpKeyStore = .none()
     ) {
         self.pgpKeys = pgpKeys
-        self.delivery = DeliveryCoordinator(service: service, secrets: secrets, sleep: deliverySleep)
+        self.delivery = DeliveryCoordinator(
+            service: service, secrets: secrets, isOn: environment.startsServices, sleep: deliverySleep)
         self.activity = ActivityLog(storage: activityStorage, statsMemory: storageStatsMemory)
         self.progressRefreshInterval = progressRefreshInterval
         self.environment = environment
@@ -364,7 +365,8 @@ public final class AppModel {
                 ?? FileManager.default.temporaryDirectory.appendingPathComponent(
                     "rimu-themes-\(UUID().uuidString)", isDirectory: true),
             store: environment.preferences)
-        self.logos = SenderLogoStore(service: service, isEnabled: { appearance.showsSenderAvatars })
+        self.logos = SenderLogoStore(
+            service: service, asksNetwork: environment.startsServices, isEnabled: { appearance.usesCompanyLogos })
         self.settings = SettingsModel()
         self.privacy = PrivacySettings(store: environment.preferences)
         let general: GeneralSettings = GeneralSettings(store: environment.preferences)
@@ -374,7 +376,7 @@ public final class AppModel {
         let simplified: SimplifiedChoices = SimplifiedChoices(simplifiesByDefault: { reading.simplifiesEmails })
         self.simplified = simplified
         self.keymap = KeymapSettings(store: environment.preferences)
-        self.columns = MainColumns(store: environment.columnPreferences)
+        self.columns = MainColumns(store: environment.preferences)
         self.spotlight = SpotlightCoordinator(service: service, index: environment.systemSearch, settings: general)
         self.remoteSenders = RemoteSendersModel(service: service)
         self.blockedSenders = BlockedSendersModel(service: service)
@@ -409,8 +411,8 @@ public final class AppModel {
         self.tabs = TabsModel()
         self.messageWindows = MessageWindowCenter()
         self.undo = undo
-        self.sync = SyncCoordinator(service: service, secrets: secrets)
-        self.push = PushCoordinator(service: service, secrets: secrets)
+        self.sync = SyncCoordinator(service: service, secrets: secrets, isOn: environment.startsServices)
+        self.push = PushCoordinator(service: service, secrets: secrets, isOn: environment.startsServices)
         self.palette = PaletteModel()
         self.secrets = secrets
         self.leftSecrets = LeftSecrets(preferences: environment.preferences, secrets: secrets)

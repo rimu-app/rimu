@@ -17,7 +17,7 @@ extension DevSnapshot {
     ///   - model: The window model.
     ///   - environment: The process environment.
     static func seedThemes(_ model: AppModel, environment: [String: String] = ProcessInfo.processInfo.environment) {
-        guard let path = environment["RIMU_SNAPSHOT_DIR"], !path.isEmpty else { return }
+        guard SnapshotMode.isOn(environment: environment) else { return }
         model.themes.persistsSelection = false
         if let file = environment["RIMU_SNAPSHOT_THEME_IMPORT"], !file.isEmpty {
             model.themes.importFile(at: URL(fileURLWithPath: (file as NSString).expandingTildeInPath))

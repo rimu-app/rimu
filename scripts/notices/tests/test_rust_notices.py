@@ -70,6 +70,25 @@ class TextTests(unittest.TestCase):
         self.assertEqual(self.names(["Apache-2.0"]), ["NOTICE", "library/LICENSE"])
         self.assertEqual(self.names(["MIT"]), ["LICENSE-MIT", "NOTICE", "library/LICENSE"])
 
+    def test_keeps_what_follows_a_shared_licence(self) -> None:
+        """Of the Apache License and the MPL only what a file adds is kept: further licences and a filled-in credit."""
+        go = "Parts are under the Go license:\n\nCopyright (c) 2009 The Go Authors. All rights reserved."
+        for name in ("Apache-2.0.txt", "MPL-2.0.txt"):
+            shared = (rust_notices.LICENCES / name).read_text(encoding="utf-8")
+            with self.subTest(licence=name):
+                reflowed = "\n\n".join(" ".join(part.split()) for part in shared.split("\n\n"))
+                for text, kept in ((shared, None), (reflowed.replace("http:", "https:"), None), (f"{shared}\n\n{go}\n", go)):
+                    (self.folder / "LICENSE-APACHE").write_text(text, encoding="utf-8")
+                    found = dict(rust_notices.licence_texts(self.folder, ["Apache-2.0"]))
+                    self.assertEqual(found.get("LICENSE-APACHE"), kept)
+        apache = (rust_notices.LICENCES / "Apache-2.0.txt").read_text(encoding="utf-8")
+        filled = apache.replace("Copyright {yyyy} {name of copyright owner}", "Copyright 2019 A. Author")
+        self.assertNotEqual(filled, apache)
+        (self.folder / "LICENSE-APACHE").write_text(filled, encoding="utf-8")
+        self.assertEqual(
+            dict(rust_notices.licence_texts(self.folder, ["Apache-2.0"]))["LICENSE-APACHE"], "Copyright 2019 A. Author"
+        )
+
     def test_the_document_has_each_text_once_and_names_what_is_missing(self) -> None:
         """Two crates with one text share it, and a crate without its text is listed."""
         text = [("LICENSE", "MIT License\n```\nCopyright A")]

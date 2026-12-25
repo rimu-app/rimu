@@ -240,7 +240,7 @@ final class SimplifyTests: XCTestCase {
     func testTranslationKeepsTheLayout() async throws {
         let fake: FakeMailService = service()
         fake.languagesByMessage = [1: "ru"]
-        try fake.downloadTranslationModels(from: "ru", to: "en", progress: { _, _ in })
+        _ = try fake.downloadTranslationModels(from: "ru", to: "en", progress: { _, _ in })
         var simplifies: Bool = true
         let reader: ReaderModel = ReaderModel(
             service: fake, translationTarget: { "en" }, simplifies: { _ in simplifies })
