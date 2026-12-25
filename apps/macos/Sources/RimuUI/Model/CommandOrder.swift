@@ -123,7 +123,8 @@ final class CommandTurn {
     /// - Returns: `false` when neither has to do with the other.
     fileprivate func concerns(_ chosen: WindowPlace, showing shown: Set<UInt64>) -> Bool {
         guard !place.isSame(as: chosen) else {
-            return true
+            // Undo of a send changes nothing that is chosen in the list.
+            return !(change == .undone && messages?.isEmpty == true)
         }
         switch change {
         case .rows, .place, .undone, .flags:
