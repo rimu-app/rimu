@@ -102,7 +102,9 @@ final class SnapshotModeTests: XCTestCase {
         await model.logos.load("example.com")
         // Long enough for a loop that did start to make its first call.
         try await Task.sleep(for: .milliseconds(300))
-        _ = await model.prepareForQuit(timeout: .seconds(1), sendTimeout: .milliseconds(100))
+        _ = await model.prepareForQuit(timeout: .seconds(1))
+        await model.sendWaitingMail(timeout: .milliseconds(100))
+        await model.stopForQuit()
 
         let reachingOut: Set<String> = [
             "sync", "startPush", "refreshPush", "refreshTrackerList", "searchModelReady", "downloadSearchModel", "embedStep",
