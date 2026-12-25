@@ -313,6 +313,11 @@ pub struct TemplateFileData {
     /// The hash of its bytes, hex; or, when they could not be read, a mark
     /// in place of the hash nobody knows ([`TemplateFileData::missing`]).
     pub file: String,
+    /// The random key the store has it under, which never names other bytes:
+    /// a recovery finds a missing file by it in an older backup. Empty in
+    /// files of an earlier version.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
 }
 
 /// How the mark of a template's file whose bytes could not be read starts.

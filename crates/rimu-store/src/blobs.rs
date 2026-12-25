@@ -150,6 +150,14 @@ impl BlobStore {
         }
     }
 
+    /// Whether a raw message is stored whole.
+    ///
+    /// Input: its content hash. Reads the file: returns false when it is
+    /// missing, cannot be read or has other content.
+    pub(crate) fn holds(&self, hash: &ContentHash) -> bool {
+        self.get(hash).is_ok_and(|raw| ContentHash::of(&raw) == *hash)
+    }
+
     /// Read the start of a raw message, without decompressing the rest.
     ///
     /// Inputs: its content hash and the most bytes wanted. For a pass that

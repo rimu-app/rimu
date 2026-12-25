@@ -124,7 +124,8 @@ pub(super) fn full_store(dir: &Path) -> Store {
 }
 
 /// The local-only data of a store without what differs by design between a
-/// store and one it was restored into: account ids and the outbox's state.
+/// store and one it was restored into: account ids, the outbox's state and
+/// the random keys of templates' files.
 pub(super) fn comparable(store: &Store) -> super::data::LocalData {
     let snapshot = store.read(|conn| Ok(super::snapshot::Snapshot::read(conn, &store.template_files))).unwrap();
     assert!(snapshot.incomplete.is_empty(), "{:?}", snapshot.incomplete);
@@ -135,6 +136,9 @@ pub(super) fn comparable(store: &Store) -> super::data::LocalData {
             message.state.clear();
             message.last_error = None;
         }
+    }
+    for template in &mut data.templates {
+        template.files.iter_mut().for_each(|file| file.key.clear());
     }
     data
 }

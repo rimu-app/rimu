@@ -580,18 +580,16 @@ fn templates(
         files.sort_by_key(|file| (file.int("position"), file.int("id")));
         let files = files.iter().filter_map(|file| {
             let missing = TemplateFileData::missing(file.int("id")?);
-            let source = file.text("key").and_then(|key| {
-                Some((hash_file(&crate::templates::file_path(template_files, &key)?)?, key))
-            });
-            let hash = match source {
-                Some((hash, key)) => {
-                    sources.entry(hash.clone()).or_insert(FileSource::Template(key));
+            let key = file.text_or_empty("key");
+            let hash = match crate::templates::file_path(template_files, &key).and_then(|path| hash_file(&path)) {
+                Some(hash) => {
+                    sources.entry(hash.clone()).or_insert_with(|| FileSource::Template(key.clone()));
                     hash
                 }
                 None => missing,
             };
             let (filename, mime) = (file.text_or_empty("filename"), file.text_or_empty("mime"));
-            Some(TemplateFileData { filename, mime, file: hash })
+            Some(TemplateFileData { filename, mime, file: hash, key })
         });
         templates.push(TemplateData {
             name,

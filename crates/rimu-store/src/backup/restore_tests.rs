@@ -269,6 +269,7 @@ fn a_hostile_file_does_no_harm() {
         filename: filename.into(),
         mime: "text/plain\r\nX: y".into(),
         file: "../../../../etc/passwd".into(),
+        key: "../../../../etc/passwd".into(),
     };
     let rule = |kind: &str| RuleData {
         name: "r".into(),

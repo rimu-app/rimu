@@ -632,8 +632,9 @@ such list and the log gets no names. A draft or template comes back without
 such a file and a message of the outbox not at all; the summary of a file says
 how many there are (`without`), and the reports of an import and a recovery
 which were lost (`LostFile`). Those are counted by draft, by account and
-message, and by template, not by file: several may have shared one. Rimu's own backup is completed with files still on this Mac, so
-in a recovery only what is on neither side is lost.
+message, and by template, not by file: several may have shared one. Rimu's own
+backup is completed with files still on this Mac, and in a recovery with those
+of the automatic backups, so only what is in none of these is lost.
 
 ### Automatic backups
 
@@ -702,6 +703,11 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
 3. Build a new database beside it: first the salvaged data, then, for the noted
    tables only, the newest automatic backup that is whole. What the user
    deleted since that backup stays deleted wherever the table could be read.
+   A file that a draft, an unsent message or a template of either still names
+   and that is gone or damaged on this Mac is taken from the newest automatic
+   backup that has it (`fetch_files`): by its hash, or for a template's file by
+   its random key, which backups note since the hash went with the file. Only
+   bytes are taken this way, no rows.
 4. Move the damaged files to `<data>/damaged/<time>/`, delete the search index
    and the vectors (they name messages by row id), put the new database in
    place.
