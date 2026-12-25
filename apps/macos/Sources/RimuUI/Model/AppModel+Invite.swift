@@ -66,10 +66,12 @@ extension AppModel {
     /// - Parameters:
     ///   - messageID: The message carrying the invitation.
     ///   - answer: What the core said.
-    func showInviteAnswerUndone(messageID: UInt64, answer: TimedUndoAnswer) async {
-        _ = tellWhetherCancelled(answer)
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func showInviteAnswerUndone(messageID: UInt64, answer: TimedUndoAnswer) async -> Bool {
+        let isCancelled: Bool = tellWhetherCancelled(answer)
         await outbox.refresh()
         await invites.loadCard(for: messageID, reload: true)
+        return isCancelled
     }
 
     /// "Add to Calendar": write the message's invitation to a new

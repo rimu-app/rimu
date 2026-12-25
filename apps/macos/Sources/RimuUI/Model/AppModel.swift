@@ -1377,68 +1377,106 @@ public final class AppModel {
     /// notice, and the action is gone from the history. A move, a flag or a
     /// batch that an error kept from being undone stays there for another try.
     /// The next command can begin when the list and the cursor are where this
-    /// puts them, and not at all when mail that was to come back did not.
+    /// puts them, and not at all when what was to come back did not: it would
+    /// act on something else, and hide why.
     ///
     /// - Parameter request: What to take back, asked of the core already
     ///   when that has a time limit.
     func takeBack(_ request: UndoRequest) async {
         let offer: UndoOffer = request.offer
-        let answer: TimedUndoAnswer = await request.answer?.value ?? .notAsked
-        if !movesCursorBack(offer) {
+        if waitsForServer(offer) {
             CommandTurn.Scope.current?.arrive()
         }
-        var failed: Bool = false
-        defer { undo.undoEnded(offer, failed: failed) }
+        let outcome: UndoOutcome = await outcome(of: request, answer: await request.answer?.value ?? .notAsked)
+        undo.undoEnded(offer, failed: outcome == .failed)
+        switch outcome {
+        case .takenBack:
+            if movesCursorBack(offer) {
+                undoArrived()
+            } else {
+                CommandTurn.Scope.current?.arrive()
+            }
+        case .refused, .failed:
+            break
+        }
+    }
+
+    /// Whether Undo of an action is a call to the mail server that changes
+    /// nothing the next command acts on: that one is not held up for as long as the server takes.
+    ///
+    /// - Parameter offer: The action.
+    /// - Returns: `false` for everything else.
+    func waitsForServer(_ offer: UndoOffer) -> Bool {
         switch offer.kind {
+        case .folderCreated:
+            return !movesCursorBack(offer)
+        case .folderRenamed, .folderDeleted:
+            return true
+        case .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress,
+            .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved,
+            .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles:
+            return false
+        }
+    }
+
+    /// Carry out `takeBack`.
+    ///
+    /// - Parameters:
+    ///   - request: What to take back.
+    ///   - answer: What the core said, when it was asked already.
+    /// - Returns: What became of it.
+    private func outcome(of request: UndoRequest, answer: TimedUndoAnswer) async -> UndoOutcome {
+        switch request.offer.kind {
         case .move(let actions, let messageID):
-            failed = await !undoAction(actions, messageID: messageID, reselect: true)
+            return await undoAction(actions, messageID: messageID, reselect: true)
         case .flag(let actions, let messageID):
-            failed = await !undoAction(actions, messageID: messageID, reselect: false)
+            return await undoAction(actions, messageID: messageID, reselect: false)
         case .markedAllRead(let batchID, let accountIDs):
-            failed = await !undoBatch(batchID, accountIDs: accountIDs)
+            return await undoBatch(batchID, accountIDs: accountIDs)
         case .deletedForGood(_, let messageID, let accountIDs):
-            failed = await !showBatchUndone(answer, accountIDs: accountIDs, reselecting: messageID)
+            return await showBatchUndone(answer, accountIDs: accountIDs, reselecting: messageID)
         case .send(_, let draftID):
-            await showSendUndone(draftID: draftID, answer: answer)
-            CommandTurn.Scope.current?.arrive()
+            return .of(await showSendUndone(draftID: draftID, answer: answer))
         case .remoteSender(let address):
-            await restoreRemoteSender(address)
+            return .of(await restoreRemoteSender(address))
         case .senderBlock(let address, let wasBlocked, _):
-            await restoreSenderBlock(address, blocked: wasBlocked)
+            return .of(await restoreSenderBlock(address, blocked: wasBlocked))
         case .senderAddress(let accountID, let email, let displayName, let wasDefault):
-            await restoreSenderAddress(email, displayName: displayName, wasDefault: wasDefault, account: accountID)
+            return .of(
+                await restoreSenderAddress(email, displayName: displayName, wasDefault: wasDefault, account: accountID))
         case .outgoingCancelled(let draftID, let accountID):
-            await sendCancelledAgain(draftID: draftID, accountID: accountID)
+            return .of(await sendCancelledAgain(draftID: draftID, accountID: accountID))
         case .draftDiscarded(let draftID):
-            await restoreDiscardedDraft(draftID)
+            return .of(await restoreDiscardedDraft(draftID))
         case .themeRemoved(let removed):
-            restoreTheme(removed)
+            return .of(restoreTheme(removed))
         case .ruleRemoved(let removed):
-            await restoreRule(removed)
+            return .of(await restoreRule(removed))
         case .templateRemoved(let removed):
-            await restoreTemplate(removed)
+            return .of(await restoreTemplate(removed))
         case .savedSearchRemoved(let removed):
-            await restoreSavedSearch(removed)
+            return .of(await restoreSavedSearch(removed))
         case .unsubscribeEmail(_, let sender):
-            await showUnsubscribeUndone(sender: sender, answer: answer)
+            return .of(await showUnsubscribeUndone(sender: sender, answer: answer))
         case .inviteAnswer(_, let messageID, _):
-            await showInviteAnswerUndone(messageID: messageID, answer: answer)
+            return .of(await showInviteAnswerUndone(messageID: messageID, answer: answer))
         case .snooze(let threadIDs):
-            await undoSnooze(threadIDs: threadIDs)
+            return .of(await undoSnooze(threadIDs: threadIDs))
         case .unsnooze(let records):
-            await undoUnsnooze(records)
+            return .of(await undoUnsnooze(records))
         case .scheduledSend:
-            await showScheduledSendUndone(answer: answer)
-            CommandTurn.Scope.current?.arrive()
+            return .of(await showScheduledSendUndone(answer: answer))
         case .folderCreated(let accountID, let mailboxID, let name, let isLabel):
-            await undoFolderCreated(accountID: accountID, mailboxID: mailboxID, name: name, isLabel: isLabel)
+            return .of(await undoFolderCreated(accountID: accountID, mailboxID: mailboxID, name: name, isLabel: isLabel))
         case .folderRenamed(let accountID, let mailboxID, let path, let from, let to):
             await undoFolderRenamed(accountID: accountID, mailboxID: mailboxID, path: path, from: from, to: to)
+            return .takenBack
         case .folderDeleted(let deleted):
             await undoFolderDeleted(deleted)
+            return .takenBack
         case .done, .savedFiles:
             // Nothing to take back: the bar only said that something was done.
-            break
+            return .takenBack
         }
     }
 
@@ -1450,8 +1488,9 @@ public final class AppModel {
     ///   - messageID: The row it changed.
     ///   - reselect: Whether to open the row again (it came back to the
     ///     list), unless something else was opened meanwhile.
-    /// - Returns: `false` when an error changed nothing; it can be tried again.
-    private func undoAction(_ actions: UndoOffer.Actions, messageID: UInt64, reselect: Bool) async -> Bool {
+    /// - Returns: What became of it: `.failed` when an error changed
+    ///   nothing, `.refused` when some or all of it came too late.
+    private func undoAction(_ actions: UndoOffer.Actions, messageID: UInt64, reselect: Bool) async -> UndoOutcome {
         let service: MailService = self.service
         let choices: Int = reader.choices
         do {
@@ -1463,13 +1502,11 @@ public final class AppModel {
                     return try service.undoAll(actionIds: ids)
                 }
             }
-            if !undone {
+            if !undone, case .single = actions {
                 notice = Self.tooLateToUndo
-                guard case .group = actions else {
-                    return true
-                }
-                // The rest of the conversation may have come back.
+                return .refused
             }
+            // Of a conversation the rest may have come back.
             await refreshAfterChange()
             var opening: CursorMove = .nothing
             if reselect, choices == reader.choices, list.rows.contains(where: { $0.id == messageID }) {
@@ -1479,12 +1516,15 @@ public final class AppModel {
             }
             if undone {
                 undoArrived()
+            } else {
+                // Opening the row took the last notice away.
+                notice = Self.tooLateToUndo
             }
             await finish(opening)
-            return true
+            return undone ? .takenBack : .refused
         } catch {
             notice = "Undo failed: \(ErrorText.describe(error))"
-            return false
+            return .failed
         }
     }
 

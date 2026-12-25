@@ -77,9 +77,16 @@ extension AppModel {
     /// Undo a theme removal: the theme comes back, and the selection when it was selected.
     ///
     /// - Parameter removed: The removal.
-    func restoreTheme(_ removed: RemovedTheme) {
-        themes.restore(removed)
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func restoreTheme(_ removed: RemovedTheme) -> Bool {
+        do {
+            try themes.restore(removed)
+        } catch {
+            notice = "Undo failed: \(ErrorText.describe(error))"
+            return false
+        }
         applyAppearance()
+        return true
     }
 
     /// Import a theme file (from the open panel or a drop); a success selects

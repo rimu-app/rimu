@@ -194,7 +194,8 @@ extension AppModel {
     /// Take back a snooze: the conversations are in the Inbox again.
     ///
     /// - Parameter threadIDs: The conversations.
-    func undoSnooze(threadIDs: [Int64]) async {
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func undoSnooze(threadIDs: [Int64]) async -> Bool {
         let service: MailService = self.service
         var isBack: Bool = true
         do {
@@ -212,12 +213,14 @@ extension AppModel {
             undoArrived()
         }
         await armDueTimer()
+        return isBack
     }
 
     /// Take back an "Unsnooze": the conversations are snoozed again until the time they had.
     ///
     /// - Parameter records: The conversations with their times.
-    func undoUnsnooze(_ records: [SnoozeRecord]) async {
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func undoUnsnooze(_ records: [SnoozeRecord]) async -> Bool {
         let service: MailService = self.service
         var isBack: Bool = true
         do {
@@ -235,6 +238,7 @@ extension AppModel {
             undoArrived()
         }
         await armDueTimer()
+        return isBack
     }
 
     /// After conversations were snoozed or unsnoozed: the open one gives

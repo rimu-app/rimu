@@ -23,37 +23,6 @@ final class UndoInTimeTests: XCTestCase {
         case keyInLine
     }
 
-    /// An account with 7, 8 and 9 in its Inbox (10), 31 and 32 in its Trash
-    /// (12) and a delivery timer moved by hand.
-    ///
-    /// - Parameters:
-    ///   - sleeper: The delivery timer's sleep.
-    ///   - followUp: What a send's follow-up waits (`AppModel.sendSyncDelay`).
-    /// - Returns: The fake and the model.
-    private func makeApp(_ sleeper: ManualSleeper, followUp: Duration = .seconds(3600)) async -> (FakeMailService, AppModel) {
-        let service: FakeMailService = FakeMailService()
-        service.addAccount(id: 1, email: "w@work.example", displayName: "Work")
-        service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
-        service.addMailbox(id: 11, accountID: 1, name: "Archive", kind: .archive)
-        service.addMailbox(id: 12, accountID: 1, name: "Trash", kind: .trash)
-        service.addMessages([7, 8, 9], to: 10, read: true)
-        service.addMessages([31, 32], to: 12, read: true)
-        let model: AppModel = AppModel(
-            service: service,
-            secrets: SecretStore(
-                dataDirectory: FileManager.default.temporaryDirectory, writer: { _, _, _ in }, remover: { _, _ in },
-                keychain: { _, _ in "pw" }),
-            searchDebounce: .zero, undo: UndoModel(window: .seconds(60)), sendSyncDelay: followUp,
-            environment: AppEnvironment(
-                preferences: MemoryPreferences(), dock: NoDockBadge(), notifications: NoNotifications(),
-                isAppActive: { false }, activateApp: {}),
-            deliverySleep: { try await sleeper.sleep($0) })
-        await model.loadInitialState()
-        await model.selectMailbox(10)
-        await model.open(7)
-        return (service, model)
-    }
-
     /// Do something that can be taken back for a limited time.
     ///
     /// - Parameters:
@@ -117,7 +86,7 @@ final class UndoInTimeTests: XCTestCase {
                 for isClicked in [false, true] {
                     let name: String = "\(kind.rawValue), \(way.rawValue), clicked: \(isClicked)"
                     let sleeper: ManualSleeper = ManualSleeper()
-                    let (service, model) = await makeApp(sleeper)
+                    let (service, model) = await CommandOrderFixtures.makeApp(sleeper: sleeper)
                     let hold: HeldCall = HeldCall()
                     service.archiveThreadHook = { hold.wait() }
                     var tasks: [Task<Void, Never>] = [model.start(.archive)]
@@ -158,7 +127,7 @@ final class UndoInTimeTests: XCTestCase {
     /// `z` twice while an Archive runs: the first is about that, the second
     /// about the send before it, which does not go out meanwhile.
     func testTheSecondUndoIsAboutTheSend() async throws {
-        let (service, model) = await makeApp(ManualSleeper())
+        let (service, model) = await CommandOrderFixtures.makeApp()
         try await offer(.send, service, model)
         let hold: HeldCall = HeldCall()
         service.archiveThreadHook = { hold.wait() }
@@ -180,7 +149,7 @@ final class UndoInTimeTests: XCTestCase {
     /// The draft of a cancelled send is saved again at once: it is there also
     /// when the send's follow-up, which drops sent drafts, comes before the Archive ends.
     func testTheDraftIsSafeWhileItWaits() async throws {
-        let (service, model) = await makeApp(ManualSleeper(), followUp: .milliseconds(60))
+        let (service, model) = await CommandOrderFixtures.makeApp(followUp: .milliseconds(60))
         let hold: HeldCall = HeldCall()
         service.archiveThreadHook = { hold.wait() }
         let moving: Task<Void, Never> = model.start(.archive)
@@ -198,7 +167,7 @@ final class UndoInTimeTests: XCTestCase {
 
     /// The core can not be asked: the message is still queued, and its timer runs again.
     func testAFailureLeavesTheTimer() async throws {
-        let (service, model) = await makeApp(ManualSleeper())
+        let (service, model) = await CommandOrderFixtures.makeApp()
         try await offer(.inviteAnswer, service, model)
         service.failInviteUndo(with: CocoaError(.fileReadUnknown))
         await model.startUndoFromBar().value

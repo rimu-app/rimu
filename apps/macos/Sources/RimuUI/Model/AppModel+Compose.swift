@@ -448,15 +448,16 @@ extension AppModel {
     /// - Parameters:
     ///   - draftID: The compose window id.
     ///   - answer: What the core said.
-    func showSendUndone(draftID: UUID, answer: TimedUndoAnswer) async {
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func showSendUndone(draftID: UUID, answer: TimedUndoAnswer) async -> Bool {
         await outbox.refresh()
         await refreshLive()
         guard tellWhetherCancelled(answer) else {
-            return
+            return false
         }
         guard compose.model(for: draftID) != nil else {
             notice = "The send was cancelled, but its draft is gone."
-            return
+            return false
         }
         if let quick = quickReply(composeID: draftID) {
             // A quick reply comes back in its box, not in a window.
@@ -465,6 +466,7 @@ extension AppModel {
         } else {
             compose.requestWindow(draftID)
         }
+        return true
     }
 }
 

@@ -197,8 +197,9 @@ extension AppModel {
     /// - Parameters:
     ///   - batchID: The batch.
     ///   - accountIDs: The accounts it is in.
-    /// - Returns: `false` when an error changed nothing; it can be tried again.
-    func undoBatch(_ batchID: Int64, accountIDs: Set<Int64>) async -> Bool {
+    /// - Returns: What became of it: `.failed` when an error changed
+    ///   nothing, `.refused` when some or all of it came too late.
+    func undoBatch(_ batchID: Int64, accountIDs: Set<Int64>) async -> UndoOutcome {
         let service: MailService = self.service
         let answer: TimedUndoAnswer
         do {
@@ -215,10 +216,11 @@ extension AppModel {
     ///   - answer: What the core said.
     ///   - accountIDs: The accounts it is in.
     ///   - messageID: The row to open again when it is back in the list, unless another was opened meanwhile.
-    /// - Returns: `false` when an error changed nothing; it can be tried again.
+    /// - Returns: What became of it: `.failed` when an error changed
+    ///   nothing, `.refused` when some or all of it came too late.
     func showBatchUndone(
         _ answer: TimedUndoAnswer, accountIDs: Set<Int64>, reselecting messageID: UInt64? = nil
-    ) async -> Bool {
+    ) async -> UndoOutcome {
         let choices: Int = reader.choices
         let result: BatchUndoResult
         switch answer {
@@ -226,15 +228,13 @@ extension AppModel {
             result = undone
         case .failed(let reason):
             notice = "Undo failed: \(reason)"
-            return false
+            return .failed
         case .cancelled, .draft, .notAsked:
-            return false
-        }
-        if result.tooLate > 0 || result.undone == 0 {
-            notice = Self.tooLateToUndo
+            return .failed
         }
         guard result.undone > 0 else {
-            return true
+            notice = Self.tooLateToUndo
+            return .refused
         }
         scheduleActions(of: accountIDs)
         await refreshAfterChange()
@@ -244,8 +244,11 @@ extension AppModel {
         }
         if result.tooLate == 0 {
             undoArrived()
+        } else {
+            // Opening the row took the last notice away.
+            notice = Self.tooLateToUndo
         }
         await finish(opening)
-        return true
+        return result.tooLate == 0 ? .takenBack : .refused
     }
 }

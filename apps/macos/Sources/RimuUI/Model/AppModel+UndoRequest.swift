@@ -15,6 +15,24 @@ enum TimedUndoAnswer: Sendable {
     case failed(String)
 }
 
+/// What became of an Undo.
+enum UndoOutcome {
+    /// It is as it was before.
+    case takenBack
+    /// It is not, or not all of it, and can not be tried again; something on screen says why.
+    case refused
+    /// An error kept it from being undone, with nothing changed: it can be tried again.
+    case failed
+
+    /// The outcome of an Undo that is not tried again.
+    ///
+    /// - Parameter isTakenBack: Whether it was taken back.
+    /// - Returns: `.takenBack` or `.refused`.
+    static func of(_ isTakenBack: Bool) -> UndoOutcome {
+        isTakenBack ? .takenBack : .refused
+    }
+}
+
 /// An Undo somebody asked for.
 struct UndoRequest {
     /// What to take back.
@@ -88,7 +106,7 @@ extension AppModel {
     @discardableResult
     func startUndo(of offer: UndoOffer) -> Task<Void, Never> {
         let request: UndoRequest = undoRequest(for: offer)
-        guard movesCursorBack(offer) else {
+        guard !waitsForServer(offer) else {
             return Task { await takeBack(request) }
         }
         return beginUndo(request, in: commandOrder)

@@ -125,17 +125,20 @@ extension AppModel {
     /// - Parameters:
     ///   - sender: The list's sender address.
     ///   - answer: What the core said (`askToTakeBack`).
-    func showUnsubscribeUndone(sender: String, answer: TimedUndoAnswer) async {
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func showUnsubscribeUndone(sender: String, answer: TimedUndoAnswer) async -> Bool {
         await outbox.refresh()
         guard tellWhetherCancelled(answer) else {
-            return
+            return false
         }
         let service: MailService = self.service
         do {
             try await Background.run { try service.setUnsubscribeRequested(address: sender, requested: false) }
             unsubscribe.mark(sender, requested: false)
+            return true
         } catch {
             notice = "Undo failed: \(ErrorText.describe(error))"
+            return false
         }
     }
 }

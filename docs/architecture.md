@@ -3902,7 +3902,11 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   for nothing; Go to Inbox only follows what already waits, and Undo what
   is being moved or marked, which it is to take back. The next command waits
   until the list and the cursor are where Undo puts them, also when Undo was
-  given in a message window, and is dropped when Undo fails or comes too late.
+  given in a message window, and is dropped when Undo, of whatever kind, fails
+  or comes too late, also for a part (`UndoOutcome`): it would act on something
+  else, and take the reason off the screen. Only Undo of a folder's renaming
+  or deletion, and of the making of one that is not on screen, holds nothing
+  back: the server takes its time for it.
   What can be taken back for a limited time only (a send, also a scheduled or
   an unsubscribe one, an answer to an invitation, a deletion for good) is
   asked of the core at the click or key, before any of that is waited for

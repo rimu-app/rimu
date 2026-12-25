@@ -82,11 +82,14 @@ extension AppModel {
     /// - Parameters:
     ///   - address: The sender's address.
     ///   - blocked: Whether it was blocked before.
-    func restoreSenderBlock(_ address: String, blocked: Bool) async {
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func restoreSenderBlock(_ address: String, blocked: Bool) async -> Bool {
         do {
             try await storeSenderBlocked(address, blocked: blocked)
+            return true
         } catch {
             notice = "Could not change the blocked sender: \(ErrorText.describe(error))"
+            return false
         }
     }
 
