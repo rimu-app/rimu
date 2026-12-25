@@ -74,6 +74,8 @@ pub struct FakeMailbox {
     pub drop_during_body_fetch: bool,
     /// When set, SELECT of this mailbox is answered NO.
     pub refuse_select: bool,
+    /// When set, the next SELECT of this mailbox is answered NO, for good.
+    pub refuse_next_select: bool,
     /// The INTERNALDATE of every message here, in place of 3 March 2026.
     pub received: Option<&'static str>,
     /// When set, SELECT and STORE in this mailbox are answered NO because the
@@ -510,11 +512,15 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 let _ = write.write_all(format!("* {count} EXISTS\r\n").as_bytes()).await;
                 return;
             }
+            let refuse_next = |mailbox: &mut FakeMailbox| {
+                upper.starts_with("SELECT ") && std::mem::take(&mut mailbox.refuse_next_select)
+            };
+            let refused_once = mailboxes.lock().unwrap().get_mut(&name).is_some_and(refuse_next);
             match mailboxes.lock().unwrap().get(&name) {
                 Some(mailbox) if mailbox.busy && upper.starts_with("SELECT ") => {
                     "NO [UNAVAILABLE] try again later".to_string()
                 }
-                Some(mailbox) if mailbox.refuse_select && upper.starts_with("SELECT ") => {
+                Some(mailbox) if (mailbox.refuse_select || refused_once) && upper.starts_with("SELECT ") => {
                     "NO [NOPERM] mailbox cannot be opened for writing".to_string()
                 }
                 Some(FakeMailbox { refuse_examine: Some(answer), .. }) if upper.starts_with("EXAMINE ") => {

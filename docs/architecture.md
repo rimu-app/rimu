@@ -173,7 +173,9 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   of a move or an added label acts on a copy whose UID is not known yet: it
   is queued with UID 0, is not due, and gets the UID from `COPYUID` or from
   the next sync that finds the copy (`settle_undone_actions`); without one it
-  is given up after a day. A refusal that may pass (`refusals.rs`: a
+  is given up after a day, or after the next complete sync when the server
+  refused the action: an attempt without an answer may have made the copy all
+  the same. A refusal that may pass (`refusals.rs`: a
   response code such as `UNAVAILABLE` or `INUSE`, or words like "try again")
   leaves the action queued instead: it is sent again after a pause that grows
   from a minute to an hour (`postpone_action`, `action.refused_since`,

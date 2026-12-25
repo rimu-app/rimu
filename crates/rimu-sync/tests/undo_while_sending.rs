@@ -199,6 +199,76 @@ async fn a_move_undone_after_its_answer_was_lost_is_moved_back() {
     assert_back_in_inbox(&f, "after the sync");
 }
 
+/// The connection breaks at the copy that adds a label, and the server
+/// refuses the attempt after the undo for good. Whether the first one was
+/// carried out shows once the label's mailbox is synced: the label goes, the
+/// copy in the Inbox stays, and nothing waits any longer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_label_undone_after_its_answer_was_lost_goes_although_the_retry_is_refused() {
+    for carried_out in [true, false] {
+        let case = format!("carried out: {carried_out}");
+        let f = gmail().await;
+        let (inbox, work) = (f.id("INBOX"), f.id("Work"));
+        let added = f.core.store().enqueue_add_label(inbox, doc(&f, inbox, "Note 1"), work, 0, 0).unwrap().unwrap();
+        f.on_server("INBOX", |m| m.drop_after_change = true);
+        f.flush().await.unwrap_err();
+        f.on_server("INBOX", |m| (m.drop_after_change, m.refuse_select) = (false, true));
+        if !carried_out {
+            f.on_server("Work", |m| m.messages.clear());
+        }
+        assert!(f.core.undo(added).unwrap(), "{case}");
+        assert_eq!(f.flush().await.unwrap(), FlushReport { applied: 0, rejected: 1 }, "{case}");
+        assert!(here(&f, "Work").is_empty(), "{case}");
+        f.on_server("INBOX", |m| m.refuse_select = false);
+        f.sync().await;
+        for name in ["Work", "INBOX"] {
+            let expected: &[&str] = if name == "INBOX" { &["Note 1"] } else { &[] };
+            assert_eq!((on_server(&f, name), here(&f, name)), (own(expected), own(expected)), "{case}: {name}");
+        }
+        assert_nothing_queued(&f, &case);
+    }
+}
+
+/// The same with every other action: its answer is lost, it is undone, and
+/// the attempt after that is refused for good. The message is back as it was
+/// on both sides after one sync, with nothing left to send.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_undone_after_a_lost_answer_is_undone_although_the_retry_is_refused() {
+    for kind in ["flags", "remove label", "move", "batch"] {
+        let f = gmail().await;
+        let store = f.core.store();
+        let (inbox, work) = (f.id("INBOX"), f.id("Work"));
+        let note = doc(&f, inbox, "Note 1");
+        // A removed label is taken off through the copy in All Mail.
+        let opened = if kind == "remove label" { "All Mail" } else { "INBOX" };
+        let (single, batch) = match kind {
+            "flags" => (store.enqueue_set_flags(inbox, note, Flags::SEEN, Flags::default(), 0, 0).unwrap(), None),
+            "remove label" => (Some(store.enqueue_remove_label(inbox, note, 0, 0).unwrap()), None),
+            "move" => (Some(store.enqueue_move(inbox, note, work, 0, 0).unwrap()), None),
+            "batch" => (None, store.enqueue_mark_all_read(Scope::Mailbox(inbox), 0, 0).unwrap().batch),
+            other => unreachable!("{other}"),
+        };
+        f.on_server(opened, |m| m.drop_after_change = true);
+        f.flush().await.unwrap_err();
+        f.on_server(opened, |m| (m.drop_after_change, m.refuse_next_select) = (false, true));
+        assert!(single.is_none_or(|action| f.core.undo(action).unwrap()), "{kind}");
+        assert!(batch.is_none_or(|batch| f.core.undo_batch(batch).unwrap().undone == 1), "{kind}");
+        assert_eq!(f.flush().await.unwrap().rejected, 1, "{kind}");
+        f.sync().await;
+        assert_eq!((on_server(&f, "INBOX"), here(&f, "INBOX")), (own(&["Note 1"]), own(&["Note 1"])), "{kind}");
+        assert!(on_server(&f, "Work").is_empty() && here(&f, "Work").is_empty(), "{kind}");
+        let seen = f.on_server("INBOX", |m| m.messages.values().any(|m| m.flags.contains("\\Seen")));
+        let read_here = store.mailbox_copies(inbox).unwrap().iter().any(|(_, flags)| flags.contains(Flags::SEEN));
+        assert!(!seen && !read_here, "{kind}");
+        assert_nothing_queued(&f, kind);
+    }
+}
+
+/// Texts as strings.
+fn own(texts: &[&str]) -> Vec<String> {
+    texts.iter().map(|text| text.to_string()).collect()
+}
+
 /// A move the server refuses, for good or for now: undone during the
 /// command, the message stays where it is and nothing is tried again.
 #[tokio::test(flavor = "multi_thread")]

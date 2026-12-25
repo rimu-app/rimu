@@ -848,7 +848,7 @@ fn waiting_opposite(tx: &Transaction<'_>, action: &Action) -> Result<Option<Acti
 /// the same again since, when no copy turned up within a day, and when the
 /// server refused the action: that one may still have been carried out by an
 /// attempt without an answer, so this is decided by where the next complete
-/// sync finds the message. Returns whether the opposite can be sent now.
+/// sync, if there is one within that day, finds the message. Returns whether the opposite can be sent now.
 fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<bool> {
     let Some(Queued { action, prev_flags, not_before, .. }) = load_action(tx, id)? else { return Ok(false) };
     let back_to = match action.kind {
@@ -865,12 +865,18 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<
     {
         return Ok(false);
     }
-    // The placeholder goes when the server refuses the move (see `revert`).
+    // How `revert` leaves the opposite of an action the server refused.
     let refused = match back_to {
         Some(home) => copy_at(tx, home, -id.0)?.is_none(),
-        None => false,
+        None => tx
+            .prepare_cached("SELECT 1 FROM action WHERE id = ?1 AND refused_since IS NOT NULL")?
+            .exists([id.0])?,
     };
+    let expired = not_before < now - DONE_RETENTION_SECS;
     if refused && !synced {
+        if expired {
+            revert(tx, &action, prev_flags)?;
+        }
         return Ok(false);
     }
     let done_again = tx.prepare_cached(&format!("{made_by} AND id > ?3"))?.exists(params![doc, mailbox, id.0])?;
@@ -886,7 +892,7 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<
                 insert_copy(tx, home, -id.0, action.doc_id, copy.flags)?;
             }
             tx.execute(
-                "UPDATE action SET uid = ?2, prev_flags = ?3, not_before = 0,
+                "UPDATE action SET uid = ?2, prev_flags = ?3, not_before = 0, refused_since = NULL,
                                    uidvalidity = (SELECT uidvalidity FROM mailbox WHERE id = action.mailbox_id)
                  WHERE id = ?1",
                 params![id.0, copy.uid, copy.flags],
@@ -894,7 +900,7 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<
             Ok(true)
         }
         Some(_) | None => {
-            if done_again || back_already || refused || not_before < now - DONE_RETENTION_SECS {
+            if done_again || back_already || refused || expired {
                 revert(tx, &action, prev_flags)?;
             }
             Ok(false)
@@ -1072,9 +1078,10 @@ pub(crate) fn drop_pending_actions_in(tx: &Transaction<'_>, mailbox: MailboxId) 
 /// Put the local rows back to their state before an action and delete it.
 ///
 /// Inputs: the transaction, the action and the copy's flags before it. An
-/// opposite of it that waits for the copy it was to make goes too, except
-/// that of a move, which only stops showing: [`settle`] decides on it.
-/// Returns an error if a statement fails.
+/// opposite of it that waits for the copy it was to make stays, since an
+/// attempt without an answer may have made that copy: [`settle`] decides on
+/// it. It learns of this by a move's no longer showing, and by the time in
+/// `refused_since` for an added label. Returns an error if a statement fails.
 fn revert(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<()> {
     match action.kind {
         ActionKind::SetFlags { add, remove } => {
@@ -1104,7 +1111,7 @@ fn revert(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<()> 
                 params![label.0, -action.id.0],
             )?;
             if let Some(opposite) = waiting_opposite(tx, action)? {
-                drop_queued(tx, opposite)?;
+                tx.execute("UPDATE action SET refused_since = unixepoch() WHERE id = ?1", [opposite.0])?;
             }
         }
         ActionKind::RemoveLabel | ActionKind::Delete => {
