@@ -180,7 +180,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   answer to an earlier attempt's COPY) once the action has ended
   (`settle_undone_actions`). Nothing else says which copy it is, and no copy
   is searched: a new one in the destination may be another client's. So
-  without `COPYUID`, or with one that cannot be read or names a copy that was
+  without `COPYUID`, or with one that cannot be read, has a 0 or a UID twice in
+  a set (whichever message that is about), or names a copy that was
   known there before the command (`KnownUids`), the undo is given up at once:
   the move or the label stands and counts among `actions_rejected`. The undo
   of an action that is done (`reverse_action`) is too late then. That holds

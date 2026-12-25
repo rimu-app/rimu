@@ -662,7 +662,7 @@ async fn wrongs_without_a_name(arrives: Arrives, others: &str, renumbered: bool,
 /// undo takes the very copy that was named or is too late.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_name_of_a_copy_is_read_wherever_the_answer_has_it() {
-    let answers: [(bool, &'static [&'static str]); 15] = [
+    let answers: [(bool, &'static [&'static str]); 17] = [
         (true, &["OK [COPYUID {v} {uid} {new}] done"]),
         (true, &["* OK [COPYUID {v} {uid} {new}] done", "OK done"]),
         (true, &["* OK [copyuid {v} {uid} {new}]", "* 1 EXPUNGE", "OK done"]),
@@ -675,6 +675,8 @@ async fn the_name_of_a_copy_is_read_wherever_the_answer_has_it() {
         (false, &["OK [COPYUID {v} {uid} {new}:9] done"]),
         (false, &["OK [COPYUID {v} 6 {new}] done"]),
         (false, &["OK [COPYUID 0 {uid} {new}] done"]),
+        (false, &["OK [COPYUID {v} 0,{uid} {new},4] done"]),
+        (false, &["OK [COPYUID {v} {uid},2 {new},{new}] done"]),
         (false, &["OK [COPYUID {v} {uid} x{new}] done"]),
         (false, &["* OK [COPYUID {v} {uid} 2] done", "OK [COPYUID {v} {uid} {new}] done"]),
         (false, &["* NO [COPYUID {v} {uid} {new}] done", "OK done"]),
