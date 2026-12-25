@@ -65,6 +65,12 @@ final class BackupTextTests: XCTestCase {
                 kind: .info, title: "Backup saved without 2 files", detail: "Larger than 100 MB: site-plan.mov, tour.mov",
                 action: ""))
         XCTAssertEqual(banner([plan])?.title, "Backup saved without 1 file")
+        let shared: [OmittedFile] = ["Offer", "Welcome", ""].map {
+            OmittedFile(name: "terms.pdf", reason: .unreadable, owner: $0)
+        }
+        XCTAssertEqual(
+            banner(shared + [OmittedFile(name: "a.txt", reason: .unreadable, owner: "Offer")])?.detail,
+            "Missing: terms.pdf (Offer), terms.pdf (Welcome), terms.pdf, a.txt")
         let others: [(reason: OmissionReason, words: String)] = [
             (.overTotal, "Over 1 GB together"), (.overCount, "Over 10,000 files"), (.unreadable, "Missing"),
         ]

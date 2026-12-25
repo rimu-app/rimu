@@ -1083,6 +1083,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             accountList.removeAll { $0.id == accountId }
             pushing.remove(accountId)
             removedAccounts.append(accountId)
+            savedDrafts = savedDrafts.filter { $0.value.draft.accountId != accountId }
             return UInt64(ids.count)
         }
     }

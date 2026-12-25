@@ -101,6 +101,13 @@ pub struct FakeMailbox {
     /// When set, a flag change whose text starts with this (such as `-FLAGS`)
     /// is answered NO because the server is busy, and changes nothing.
     pub busy_for: Option<&'static str>,
+    /// When set on any mailbox, the server does not have `MOVE`.
+    pub no_move: bool,
+    /// When set, the connection drops when `UID COPY` from this mailbox
+    /// arrives, before anything is copied.
+    pub drop_before_copy: bool,
+    /// The same as `busy_for`, but refused for good.
+    pub refuse_for: Option<&'static str>,
     /// When set, a `UID FETCH` of `ENVELOPE` in this mailbox (the check of
     /// stored copies) is answered NO without any message.
     pub refuse_envelope_fetch: bool,
@@ -320,7 +327,8 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 mailboxes.lock().unwrap().values().any(|m| m.messages.values().any(|msg| msg.gmail_id.is_some()));
             let extra = if gmail { " X-GM-EXT-1" } else { "" };
             let uidplus = if mailboxes.lock().unwrap().values().any(|m| m.no_uidplus) { "" } else { " UIDPLUS" };
-            out.extend(format!("* CAPABILITY IMAP4rev1 IDLE MOVE{uidplus}{extra}\r\n").as_bytes());
+            let moves = if mailboxes.lock().unwrap().values().any(|m| m.no_move) { "" } else { " MOVE" };
+            out.extend(format!("* CAPABILITY IMAP4rev1 IDLE{moves}{uidplus}{extra}\r\n").as_bytes());
             "OK CAPABILITY done".to_string()
         } else if upper.starts_with("UID STORE ") && upper.contains(" -X-GM-LABELS ") {
             // UID STORE <uid> -X-GM-LABELS ("Label"): Gmail only; the message
@@ -411,6 +419,9 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let (uid, dest) = rest[9..].split_once(' ').unwrap();
             let (uid, dest) = (uid.parse::<u32>().unwrap(), dest.trim_matches('"').to_string());
             let mut state = mailboxes.lock().unwrap();
+            if state[selected.as_ref().unwrap()].drop_before_copy {
+                return;
+            }
             if !state.contains_key(&dest) {
                 "NO [TRYCREATE] no such destination".to_string()
             } else {
@@ -444,7 +455,8 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             });
             // Refused: nothing is touched.
             let busy = mailbox.busy_for.is_some_and(|change| mode.starts_with(change));
-            let refused = mailbox.refuse_store || unknown_keyword || busy;
+            let refused_for = mailbox.refuse_for.is_some_and(|change| format!("{mode} ({names})").starts_with(change));
+            let refused = mailbox.refuse_store || unknown_keyword || busy || refused_for;
             let mut touched = if refused { None } else { Some(0) };
             for (uid, message) in mailbox.messages.iter_mut().filter(|_| !refused) {
                 if !in_set(&set, *uid) {
@@ -583,7 +595,13 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             match mailboxes.lock().unwrap().get(&name) {
                 Some(mailbox) if mailbox.refuse_status => "NO [NOPERM] no access".to_string(),
                 Some(mailbox) => {
-                    out.extend(format!("* STATUS \"{name}\" (MESSAGES {})\r\n", mailbox.messages.len()).as_bytes());
+                    let next = mailbox.messages.keys().next_back().map_or(1, |last| last + 1);
+                    let items = if upper.contains("UIDNEXT") {
+                        format!("UIDNEXT {next} UIDVALIDITY {}", mailbox.uidvalidity)
+                    } else {
+                        format!("MESSAGES {}", mailbox.messages.len())
+                    };
+                    out.extend(format!("* STATUS \"{name}\" ({items})\r\n").as_bytes());
                     "OK STATUS done".to_string()
                 }
                 None => "NO no such mailbox".to_string(),

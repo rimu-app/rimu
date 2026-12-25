@@ -13,8 +13,9 @@ import Foundation
 /// `<dataDir>/dev-secrets/<email>` with trailing newlines trimmed. Writing:
 /// only the Keychain. Secrets are never logged or shown.
 public struct SecretStore: Sendable {
-    /// Looks up a generic password: (service, account) to password, or `nil`.
-    public typealias KeychainLookup = @Sendable (_ service: String, _ account: String) -> String?
+    /// Looks up a generic password: (service, account) to password, or `nil`
+    /// when there is no such item; one that cannot be read is an error.
+    public typealias KeychainLookup = @Sendable (_ service: String, _ account: String) throws -> String?
     /// Stores a generic password: (service, account, password), adding or updating the item.
     public typealias KeychainWriter = @Sendable (_ service: String, _ account: String, _ password: String) throws -> Void
     /// Deletes a generic password item: (service, account); deleting a missing item is not an error.
@@ -37,18 +38,27 @@ public struct SecretStore: Sendable {
     /// The Keychain remover; injected for the same reason.
     private let remover: KeychainRemover
 
-    /// Create a store.
+    /// The app's store, in the system Keychain.
+    ///
+    /// - Parameter dataDirectory: The Rimu data directory.
+    /// - Returns: The store.
+    public static func system(dataDirectory: URL) -> SecretStore {
+        SecretStore(
+            dataDirectory: dataDirectory, writer: SystemKeychain.setGenericPassword,
+            remover: SystemKeychain.deleteGenericPassword, keychain: SystemKeychain.genericPasswordIfPresent)
+    }
+
+    /// Create a store. Each operation is named, so that none reaches the
+    /// system Keychain because it was left out (`system(dataDirectory:)`).
     ///
     /// - Parameters:
     ///   - dataDirectory: The Rimu data directory.
-    ///   - writer: The Keychain writer; defaults to the system Keychain.
-    ///   - remover: The Keychain remover; defaults to the system Keychain.
-    ///   - keychain: The Keychain lookup; defaults to the system Keychain.
+    ///   - writer: The Keychain writer.
+    ///   - remover: The Keychain remover.
+    ///   - keychain: The Keychain lookup.
     public init(
-        dataDirectory: URL,
-        writer: @escaping KeychainWriter = SystemKeychain.setGenericPassword,
-        remover: @escaping KeychainRemover = SystemKeychain.deleteGenericPassword,
-        keychain: @escaping KeychainLookup = SystemKeychain.genericPassword
+        dataDirectory: URL, writer: @escaping KeychainWriter, remover: @escaping KeychainRemover,
+        keychain: @escaping KeychainLookup
     ) {
         self.dataDirectory = dataDirectory
         self.writer = writer
@@ -67,16 +77,27 @@ public struct SecretStore: Sendable {
         try writer(Self.keychainService, email, secret)
     }
 
-    /// What the Keychain has under the current service, looking nowhere else
-    /// and copying nothing (see `secret(for:)`). Blocks; call off the main thread.
+    /// Store an account's secret in place of the one the Keychain has under
+    /// the current service. One that is there but cannot be read could not be
+    /// put back later, so it is left as it is. Blocks; call off the main thread.
     ///
-    /// - Parameter email: The account's e-mail address.
-    /// - Returns: The secret, or `nil` when there is no such item.
-    func currentSecret(for email: String) -> String? {
-        keychain(Self.keychainService, email)
+    /// - Parameters:
+    ///   - secret: The password or refresh token.
+    ///   - email: The account's e-mail address.
+    /// - Returns: What was there, for `restore(_:for:)`; `nil` when there was no such item.
+    /// - Throws: The Keychain's error, with nothing changed; no secret is part of it.
+    func replace(with secret: String, for email: String) throws -> String? {
+        let previous: String?
+        do {
+            previous = try keychain(Self.keychainService, email)
+        } catch let error as SystemKeychain.ReadError {
+            throw error.asWriteError
+        }
+        try store(secret, for: email)
+        return previous
     }
 
-    /// Put back what `currentSecret(for:)` returned before `store(_:for:)`.
+    /// Put back what `replace(with:for:)` returned.
     /// Items from before the renames were not touched and stay. Blocks; call
     /// off the main thread.
     ///
@@ -140,20 +161,29 @@ public struct SecretStore: Sendable {
         (error as? SystemKeychain.WriteError)?.reason ?? error.localizedDescription
     }
 
-    /// The secret for an account (password or refresh token). May block on
+    /// The secret for an account (password or refresh token). An item that
+    /// cannot be read counts as none, but is not written over. May block on
     /// the Keychain; call off the main thread.
     ///
     /// - Parameter email: The account's e-mail address.
     /// - Returns: The secret, or `nil` when neither source has one.
     public func secret(for email: String) -> String? {
-        if let stored = keychain(Self.keychainService, email), !stored.isEmpty {
-            return stored
+        let isReadable: Bool
+        do {
+            if let stored = try keychain(Self.keychainService, email), !stored.isEmpty {
+                return stored
+            }
+            isReadable = true
+        } catch {
+            isReadable = false
         }
         for legacyService in Self.legacyKeychainServices {
-            if let legacy = keychain(legacyService, email), !legacy.isEmpty {
+            if let legacy = try? keychain(legacyService, email), !legacy.isEmpty {
                 // Stored under a former name: keep a copy under the current
                 // service, so the old item is asked for only once.
-                try? writer(Self.keychainService, email, legacy)
+                if isReadable {
+                    try? writer(Self.keychainService, email, legacy)
+                }
                 return legacy
             }
         }

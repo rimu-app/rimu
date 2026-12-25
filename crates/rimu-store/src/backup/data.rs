@@ -409,23 +409,40 @@ impl LocalData {
     ///
     /// Returns them as hex.
     pub(crate) fn file_hashes(&self) -> Vec<&str> {
-        self.named_files().into_iter().map(|(hash, _)| hash).collect()
+        let mut seen = std::collections::HashSet::new();
+        self.named_files().into_iter().map(|file| file.hash).filter(|hash| seen.insert(*hash)).collect()
     }
 
-    /// The files the data refers to, each once, in the order they are first
-    /// named, with what the user knows them by.
+    /// Every use of a file in the data, with what the user knows it by:
+    /// those of drafts, of the outbox and of templates.
     ///
-    /// Returns the hash (hex; of a template's file it may be the mark of a
-    /// missing one) and the name: a draft's or template's file has
-    /// its filename, a message of the outbox its subject.
-    pub(crate) fn named_files(&self) -> Vec<(&str, &str)> {
-        let mut seen = std::collections::HashSet::new();
+    /// Returns a file once for each draft, message or template that has it,
+    /// and as often as that one has it.
+    pub(crate) fn named_files(&self) -> Vec<NamedFile<'_>> {
         let drafts = self.accounts.iter().flat_map(|account| &account.drafts);
-        let attachments = drafts.flat_map(|draft| &draft.attachments).map(|file| (&*file.file, &*file.filename));
+        let attachments = drafts.flat_map(|draft| {
+            let owner = &*draft.subject;
+            draft.attachments.iter().map(move |file| NamedFile { hash: &file.file, name: &file.filename, owner })
+        });
         let outbox = self.accounts.iter().flat_map(|account| &account.outbox);
-        let outbox = outbox.map(|message| (&*message.file, &*message.subject));
-        let templates = self.templates.iter().flat_map(|template| &template.files);
-        let templates = templates.map(|file| (&*file.file, &*file.filename));
-        attachments.chain(outbox).chain(templates).filter(|(hash, _)| seen.insert(*hash)).collect()
+        let outbox = outbox.map(|message| NamedFile { hash: &message.file, name: &message.subject, owner: "" });
+        let templates = self.templates.iter().flat_map(|template| {
+            let owner = &*template.name;
+            template.files.iter().map(move |file| NamedFile { hash: &file.file, name: &file.filename, owner })
+        });
+        attachments.chain(outbox).chain(templates).collect()
     }
+}
+
+/// A file as something in the data uses it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NamedFile<'a> {
+    /// Its hash, hex; of a template's file it may be the mark of a missing one.
+    pub(crate) hash: &'a str,
+    /// The filename of a draft's or template's file; the subject of a
+    /// message of the outbox, which is the file.
+    pub(crate) name: &'a str,
+    /// The subject of the draft or the name of the template; empty for a
+    /// message of the outbox.
+    pub(crate) owner: &'a str,
 }

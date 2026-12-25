@@ -86,7 +86,7 @@ extension LaunchSteps {
     private static func makeLiveModel(service: MailService, directory: DataDirectory) -> AppModel {
         let model: AppModel = AppModel(
             service: service,
-            secrets: SecretStore(dataDirectory: directory.url),
+            secrets: SecretStore.system(dataDirectory: directory.url),
             environment: .live(),
             activityStorage: FileActivityLogStorage(directory: directory.url),
             storageStatsMemory: FileStorageStatsMemory(directory: directory.url),

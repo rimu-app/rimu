@@ -25,13 +25,14 @@ extension AppModel {
     ///
     /// - Parameter accountID: The account.
     public func askToRemove(_ accountID: Int64) {
-        settings.askToRemove(removalRequest(for: accountID))
+        ask(removalRequest(for: accountID))
     }
 
     /// Remove the account the Remove dialog asks about ("Remove", "Keep
     /// Draft in <Account>"). An answer counts only for the drafts the dialog
     /// named: with another one open by now it asks again, and so it does
-    /// when the account to keep them is another one by now.
+    /// when the account to keep them is another one by now. A draft it named
+    /// whose editor closed meanwhile is kept or goes like the others.
     ///
     /// - Parameter keepsDrafts: Whether the open drafts go to the account the dialog names.
     /// - Returns: How it ended; nothing happens without an open dialog.
@@ -46,16 +47,50 @@ extension AppModel {
         guard settings.removalRequest == asked else {
             return .notRemoved
         }
-        let now: RemovalRequest = removalRequest(for: asked.accountID)
+        let held: [ComposeModel] = settings.namedEditors[asked.accountID] ?? []
+        let now: RemovalRequest = removalRequest(for: asked.accountID, named: held)
         guard asked.covers(now), !keepsDrafts || now.keeper?.accountID == asked.keeper?.accountID else {
-            settings.askToRemove(now)
+            ask(now)
             return .notRemoved
         }
-        let named: Set<UUID> = Set(asked.drafts.map(\.id))
         if keepsDrafts, let keeper = asked.keeper {
-            return await remove(asked.accountID, drafts: .move(named, to: keeper.accountID))
+            return await removeKeepingDrafts(asked, held: held, in: keeper.accountID)
         }
-        return await remove(asked.accountID, drafts: .delete(named))
+        return await remove(asked.accountID, drafts: .delete(Set(asked.drafts.map(\.id))), held: held)
+    }
+
+    /// Remove an account whose named drafts go to another one. Those whose
+    /// editors have closed are read from the store first; when that cannot
+    /// be done nothing is removed.
+    ///
+    /// - Parameters:
+    ///   - asked: What the dialog asked.
+    ///   - held: The editors of the drafts it named.
+    ///   - keeper: The account that keeps them.
+    /// - Returns: How it ended.
+    private func removeKeepingDrafts(
+        _ asked: RemovalRequest, held: [ComposeModel], in keeper: Int64
+    ) async -> RemovalOutcome {
+        let closed: [ComposeModel] = held.filter(isClosedDraft)
+        let reopened: [ComposeModel]
+        do {
+            reopened = try await reopenWithoutWindow(closed, of: asked.accountID)
+        } catch {
+            settings.removalEnded(failure(removing: asked.accountID), of: asked.accountID)
+            return .failed
+        }
+        let named: [ComposeModel] = held.filter { editor in !closed.contains { $0 === editor } } + reopened
+        let ids: Set<UUID> = Set(named.map(\.id))
+        let now: RemovalRequest = removalRequest(for: asked.accountID, named: named)
+        guard now.drafts.allSatisfy({ ids.contains($0.id) }) else {
+            // Another draft was opened while they were read.
+            letGo(of: reopened)
+            ask(removalRequest(for: asked.accountID, named: held))
+            return .notRemoved
+        }
+        let outcome: RemovalOutcome = await remove(asked.accountID, drafts: .move(ids, to: keeper), held: named)
+        letGo(of: reopened)
+        return outcome
     }
 
     /// Try the failed removal again (the banner's Retry). With open drafts
@@ -67,9 +102,9 @@ extension AppModel {
         guard let accountID = settings.removalFailure?.accountID else {
             return .failed
         }
-        let request: RemovalRequest = removalRequest(for: accountID)
+        let request: RemovalRequest = removalRequest(for: accountID, named: settings.namedEditors[accountID] ?? [])
         guard request.drafts.isEmpty else {
-            settings.askToRemove(request)
+            ask(request)
             return .notRemoved
         }
         return await remove(accountID, drafts: .delete([]))
@@ -80,17 +115,27 @@ extension AppModel {
     /// - Parameters:
     ///   - accountID: The account.
     ///   - drafts: What becomes of its open drafts.
+    ///   - held: The editors of the drafts the dialog named.
     /// - Returns: How it ended.
-    private func remove(_ accountID: Int64, drafts: RemovedDrafts) async -> RemovalOutcome {
-        let name: String = sidebar.accounts.first { $0.id == accountID }.map(AccountText.name(of:)) ?? ""
+    private func remove(_ accountID: Int64, drafts: RemovedDrafts, held: [ComposeModel] = []) async -> RemovalOutcome {
+        let failure: RemovalFailure = failure(removing: accountID)
         do {
-            try await removeAccount(accountID, drafts: drafts)
+            try await removeAccount(accountID, drafts: drafts, held: held)
         } catch {
-            settings.removalEnded(RemovalFailure(accountID: accountID, name: name))
+            settings.removalEnded(failure, of: accountID)
             return .failed
         }
-        settings.removalEnded(nil)
+        settings.removalEnded(nil, of: accountID)
         return sidebar.accounts.isEmpty ? .removedLast : .removed
+    }
+
+    /// The banner for an account that could not be removed.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: The failure, with the account's name while it is known.
+    private func failure(removing accountID: Int64) -> RemovalFailure {
+        RemovalFailure(
+            accountID: accountID, name: sidebar.accounts.first { $0.id == accountID }.map(AccountText.name(of:)) ?? "")
     }
 
     /// An editor for an account's details, or `nil` for an unknown account.
@@ -252,21 +297,26 @@ extension AppModel {
     ///   - accountID: The account.
     ///   - drafts: What the user chose for its open drafts; one that is not
     ///     named stays open, without an account.
+    ///   - held: The editors of the drafts that were named, which may close meanwhile.
     /// - Throws: The core's error; nothing is changed then.
-    func removeAccount(_ accountID: Int64, drafts: RemovedDrafts = .delete([])) async throws {
+    func removeAccount(
+        _ accountID: Int64, drafts: RemovedDrafts = .delete([]), held: [ComposeModel] = []
+    ) async throws {
         if let removal = accountRemovals[accountID] {
             try await removal.value
             return
         }
         let removal: Task<Void, Error> = Task { @MainActor in
-            try await self.performRemoval(of: accountID, drafts: drafts)
+            try await self.performRemoval(of: accountID, drafts: drafts, held: held)
         }
         accountRemovals[accountID] = removal
         defer { accountRemovals[accountID] = nil }
         try await removal.value
     }
 
-    /// The body of `removeAccount`. First nothing new may start for the
+    /// The body of `removeAccount`. It begins once a sign-in with the
+    /// account's address that is being stored is settled, and one begun
+    /// later waits until the account's own is deleted (`LeftSecrets`). First nothing new may start for the
     /// account (a round, a delivery pass, a send, live updates) and what its
     /// running work reports is dropped (no failure, Activity entry or
     /// notification); the core's removal stops that work and waits for it
@@ -281,18 +331,19 @@ extension AppModel {
     /// - Parameters:
     ///   - accountID: The account.
     ///   - drafts: What becomes of its open drafts.
+    ///   - held: The editors of the drafts that were named.
     /// - Throws: The core's error; nothing is changed then.
-    private func performRemoval(of accountID: Int64, drafts: RemovedDrafts) async throws {
+    private func performRemoval(of accountID: Int64, drafts: RemovedDrafts, held: [ComposeModel]) async throws {
         guard let section = sidebar.sections.first(where: { $0.id == accountID }) else {
             return
         }
         let service: MailService = self.service
         let account: AccountInfo = section.account
         let mailboxes: Set<Int64> = Set(section.mailboxes.map(\.id))
+        await leftSecrets.beginRemoval(account.email)
         let round: Task<Void, Never>? = sync.beginRemoval(accountID)
         let pass: Task<Void, Never>? = delivery.beginRemoval(accountID)
         push.beginRemoval(accountID)
-        leftSecrets.beginRemoval(account.email)
         do {
             _ = try await Background.run { try service.removeAccount(accountId: accountID) }
         } catch {
@@ -302,7 +353,7 @@ extension AppModel {
             leftSecrets.cancelRemoval(account.email)
             throw error
         }
-        await settleDrafts(ofRemoved: accountID, mailboxes: mailboxes, chosen: drafts)
+        await settleDrafts(ofRemoved: accountID, mailboxes: mailboxes, chosen: drafts, held: held)
         await round?.value
         await pass?.value
         if let error = await leftSecrets.delete(account.email) {

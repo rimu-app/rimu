@@ -4,6 +4,8 @@ import RimuCore
 /// Deletes the secrets of removed accounts from the Keychain, and remembers
 /// the addresses (never the secrets) of those that could not be deleted, or
 /// whose deletion was cut short by a quit, for another try at the next launch.
+/// The removal of an account and a sign-in for the same address take turns:
+/// each has the address to itself from its first step to its last.
 @MainActor
 final class LeftSecrets {
     /// The preference with the addresses whose secrets are still to be deleted.
@@ -13,9 +15,10 @@ final class LeftSecrets {
     private let preferences: PreferenceStore
     /// Where the secrets are.
     private let secrets: SecretStore
-    /// The accounts being removed, by address in lower case: until the
-    /// removal is over their secrets are neither deleted by a retry nor let go of.
-    private var removing: Set<String> = []
+    /// The addresses, in lower case, a removal or a sign-in has now, each
+    /// with those that wait for it, first come first served. A retry
+    /// neither deletes the secret of such an address nor lets go of it.
+    private var turns: [String: [CheckedContinuation<Void, Never>]] = [:]
     /// The deletion started last; each waits for the one before it.
     private var deletion: Task<Error?, Never>?
 
@@ -37,10 +40,12 @@ final class LeftSecrets {
 
     /// An account is about to be removed: note its address first, so that
     /// its secret is deleted at the next launch when the app ends in between.
+    /// Waits for a sign-in with the address that is being stored. Ends with
+    /// `cancelRemoval(_:)` or `delete(_:)`.
     ///
     /// - Parameter address: The account's address.
-    func beginRemoval(_ address: String) {
-        removing.insert(address.lowercased())
+    func beginRemoval(_ address: String) async {
+        await takeTurn(address)
         list(address)
     }
 
@@ -48,17 +53,17 @@ final class LeftSecrets {
     ///
     /// - Parameter address: The account's address.
     func cancelRemoval(_ address: String) {
-        removing.remove(address.lowercased())
         forget(address)
+        endTurn(address)
     }
 
-    /// Delete the secret of an account that was removed.
+    /// Delete the secret of an account that was removed; a sign-in with the
+    /// address may be stored after that.
     ///
     /// - Parameter address: The account's address.
     /// - Returns: What failed; it is tried again at the next launch.
     func delete(_ address: String) async -> Error? {
-        removing.remove(address.lowercased())
-        list(address)
+        defer { endTurn(address) }
         return await deleteListed(address)
     }
 
@@ -70,26 +75,36 @@ final class LeftSecrets {
         guard !addresses.isEmpty, let accounts = try? await Background.run({ try service.accounts() }) else {
             return
         }
-        for account in accounts where !removing.contains(account.email.lowercased()) {
+        for account in accounts where turns[account.email.lowercased()] == nil {
             forget(account.email)
         }
-        for address in addresses where !removing.contains(address.lowercased()) {
+        for address in addresses where turns[address.lowercased()] == nil {
             // Said in the Activity log when the account was removed.
             _ = await deleteListed(address)
         }
     }
 
     /// A secret is about to be stored for an address again: no deletion may
-    /// come after that. Waits for one under way.
+    /// come after that. Waits for one under way, and for the whole removal
+    /// of an account with the address. Ends with `settled(_:)`.
     ///
     /// - Parameter address: The address.
     /// - Returns: The addresses let go of, for `giveBack(_:service:)` when
     ///   no account uses the new secret in the end.
     func keep(_ address: String) async -> [String] {
+        await takeTurn(address)
         let left: [String] = addresses.filter { $0.lowercased() == address.lowercased() }
         forget(address)
         _ = await deletion?.value
         return left
+    }
+
+    /// The account a secret was stored for is added, or could not be and the
+    /// Keychain is as it was before: the address is free again.
+    ///
+    /// - Parameter address: The address given to `keep(_:)`.
+    func settled(_ address: String) {
+        endTurn(address)
     }
 
     /// Secrets that no account uses, since adding one failed: try to delete
@@ -125,6 +140,31 @@ final class LeftSecrets {
         }
         deletion = next
         return await next.value
+    }
+
+    /// Have an address to oneself, after whoever has it now.
+    ///
+    /// - Parameter address: The address.
+    private func takeTurn(_ address: String) async {
+        let key: String = address.lowercased()
+        guard turns[key] != nil else {
+            turns[key] = []
+            return
+        }
+        await withCheckedContinuation { turns[key]?.append($0) }
+    }
+
+    /// Give an address to the one that waits longest for it, if any does.
+    ///
+    /// - Parameter address: The address.
+    private func endTurn(_ address: String) {
+        let key: String = address.lowercased()
+        guard let waiting = turns[key], !waiting.isEmpty else {
+            turns[key] = nil
+            return
+        }
+        turns[key]?.removeFirst()
+        waiting[0].resume()
     }
 
     /// Put an address on the list, once.

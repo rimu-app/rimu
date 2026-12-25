@@ -181,6 +181,9 @@ public final class OnboardingModel {
     @ObservationIgnored private let secrets: SecretStore
     /// Awaited before a secret is stored, with the address it is for.
     @ObservationIgnored var willStoreSecret: (@MainActor (String) async -> [String])?
+    /// Called once the account is added with the secret stored after
+    /// `willStoreSecret`, or could not be and the secret is dealt with, with the address.
+    @ObservationIgnored var onSecretSettled: (@MainActor (String) -> Void)?
     /// Called with addresses whose secrets no account uses, since adding one
     /// failed: they are to be deleted (`LeftSecrets.giveBack`).
     @ObservationIgnored var onSecretsLeft: (@MainActor ([String]) async -> Void)?
@@ -596,12 +599,11 @@ public final class OnboardingModel {
         do {
             // The Keychain key stays the address, so secrets saved before keep working.
             replaced = try await Background.run {
-                let previous: String? = secrets.currentSecret(for: address)
                 // The check may already have traded a refresh token for a newer one: keep that one.
-                try secrets.store(SecretRotation.newest(of: secret, auth: auth, service: service), for: address)
-                return previous
+                try secrets.replace(with: SecretRotation.newest(of: secret, auth: auth, service: service), for: address)
             }
         } catch {
+            onSecretSettled?(address)
             if !left.isEmpty {
                 await onSecretsLeft?(left)
             }
@@ -618,6 +620,7 @@ public final class OnboardingModel {
             if fixingAccountID != nil, !switchingToAppPassword, !editsServers {
                 // The account's old password was refused and this one works: it
                 // stays, unless the account is gone by now.
+                onSecretSettled?(address)
                 await onSecretsLeft?([address])
             } else {
                 await restoreSecret(replaced, for: address, left: left)
@@ -625,6 +628,7 @@ public final class OnboardingModel {
             phase = .failed(OnboardingError.classify(error, auth: auth, appPasswordShape: appPasswordShape))
             return nil
         }
+        onSecretSettled?(address)
         phase = .added(accountID: accountID)
         if await offersSearchByMeaning?() == true {
             step = .meaning

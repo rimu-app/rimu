@@ -322,7 +322,8 @@ fn rebuild(
         lost.join(&report.lost);
         lost = store.still_lost(lost)?;
     }
-    // Those of templates, which are stored elsewhere by now.
+    // Those of templates, which are stored elsewhere by now. What was there
+    // before may be a message's file, which is listed below.
     for hash in &fetched {
         store.discard_blob_if_unused(hash);
     }
@@ -348,9 +349,9 @@ fn rebuild(
 /// of automatic backups. A file is known by its hash. That of a template's
 /// file that could not be read is not known: it is found by its key and
 /// written into the data. Nothing but bytes is taken, so what the user
-/// deleted since stays deleted. Returns the files that nothing may refer to
-/// once the backup is put back, or the error of writing one; a backup that
-/// cannot be read is passed over.
+/// deleted since stays deleted. Returns the message files that were not
+/// there before, to which nothing may refer once the backup is put back, or
+/// the error of writing one; a backup that cannot be read is passed over.
 fn fetch_files(backup: &mut Backup, messages: &BlobStore, backups: &Path) -> Result<Vec<ContentHash>, BackupError> {
     let absent = |hash: &str| message_file(hash).filter(|hash| !messages.holds(hash));
     let named = backup.data.file_hashes().into_iter().filter(|hash| !backup.files.contains_key(*hash));
@@ -372,7 +373,6 @@ fn fetch_files(backup: &mut Backup, messages: &BlobStore, backups: &Path) -> Res
         for file in &mut unknown {
             let Some(name) = known.get(file.key.as_str()) else { continue };
             file.file = name.to_string();
-            fetched.extend(message_file(name));
             if let Some(hash) = absent(name) {
                 wanted.insert(name.to_string(), hash);
             }
@@ -382,8 +382,9 @@ fn fetch_files(backup: &mut Backup, messages: &BlobStore, backups: &Path) -> Res
         }
         let read = older.for_each_file(&mut |name, bytes| {
             if let Some(hash) = wanted.remove(name) {
-                messages.replace(&hash, &bytes)?;
-                fetched.push(hash);
+                if messages.replace(&hash, &bytes)? {
+                    fetched.push(hash);
+                }
             }
             Ok(())
         });

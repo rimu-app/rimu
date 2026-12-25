@@ -172,17 +172,19 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   app quit, is due as before and sent again, then its opposite. The opposite
   of a move or an added label acts on a copy whose UID is not known yet: it
   is queued with UID 0, is not due, and gets the UID from `COPYUID` or from
-  the next sync that finds the copy (`settle_undone_actions`); without one it
-  is given up after a day, or after the next complete sync when the server
-  refused the action: an attempt without an answer may have made the copy all
-  the same. A refusal that may pass (`refusals.rs`: a
+  the next sync that finds the copy (`settle_undone_actions`). Only a complete
+  sync can say that there is none: one that finds none gives it up a day after
+  the undo, or at once when the server refused the action, since an attempt
+  without an answer may have made the copy all the same. A refusal that may pass (`refusals.rs`: a
   response code such as `UNAVAILABLE` or `INUSE`, or words like "try again")
   leaves the action queued instead: it is sent again after a pause that grows
   from a minute to an hour (`postpone_action`, `action.refused_since`,
   migration 0054), later changes to the same message wait for it, and after
   a day it is rolled back. A refusal ends the claim only when it was of the
   action's first command and no earlier attempt went unanswered; undone after
-  that, or after half of a flag change, the opposite is still sent. A moved
+  that, or after half of a flag change, the opposite is still sent. When the
+  server refuses the other half for good, the half it may have taken is
+  changed back there in the same flush (`reject_sent_action`). A moved
   message shows in its destination at once
   through a placeholder copy with a negative UID, replaced by the real UID
   from `COPYUID` when the UIDVALIDITY `COPYUID` names is the one stored for
@@ -480,7 +482,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   damaged is not noticed until something queues it again.
 - Removing an account deletes its copies, its messages and the account row
   (with everything that cascades from it) in one transaction, then the files
-  no one else uses. Before that the bridge (`Rimu::remove_account`,
+  no one else uses and the search entries. When the search index cannot be
+  written then, the account is removed all the same: the entries of deleted
+  messages are noted as left over (`index_leftovers.rs`, a setting), and the
+  next indexing, also after a restart, compares the indexes with the store
+  and deletes them. Before it deletes anything the bridge (`Rimu::remove_account`,
   `crates/rimu-ffi/src/account_work.rs`) stops the account's sync round,
   delivery pass and live connection, each dropped at its next network wait
   (the store writes in between are synchronous, so none is cut in half),
@@ -589,7 +595,7 @@ Everything else is left out on purpose: mail and what is derived from it
 counters, index queues), with the marks for answered and forwarded mail that
 only this Mac has when a server cannot keep them;
 what is fetched again (`sender_logo`, `tracker_list`); and queued changes of
-mail (`action`, `action_batch`, `draft_tombstone`), because repeating a delete or a move on
+mail (`action`, `action_batch`, `copied_move`, `draft_tombstone`), because repeating a delete or a move on
 the word of an old file could undo what happened since. A message deleted or
 a draft discarded just before the damage may therefore be back.
 
@@ -626,9 +632,11 @@ Limits: 100 MiB a file, 1 GiB and 10 000 files in all, 64 MiB of JSON. A file
 over a limit, gone from the disk or unreadable is left out and counted
 (`missing_files`), by reason (`OmittedFiles`; an earlier version noted no
 reasons). A template's file that cannot be read has no known hash and is named
-by a mark instead (`TemplateFileData::missing`). Only the result of the export that made it also names these files
-(`omitted_files`: a filename, or an unsent message's subject); the file has no
-such list and the log gets no names. A draft or template comes back without
+by a mark instead (`TemplateFileData::missing`). Only the result of the export
+that made it also names these files (`omitted_files`: a filename with the
+draft's subject or the template's name as `owner`, once for each of them that
+has the file, or an unsent message's subject); the file has no such list and
+the log gets no names. A draft or template comes back without
 such a file and a message of the outbox not at all; the summary of a file says
 how many there are (`without`), and the reports of an import and a recovery
 which were lost (`LostFile`). Those are counted by draft, by account and
@@ -654,7 +662,8 @@ An export is the same file. An import merges, in one transaction, after an
 automatic backup of the present state. What is there always wins: only empty
 names and signatures are filled, equal entries are skipped, a template whose
 name is taken becomes "Name (2)", a rule whose name is taken by a different one
-is added switched off. Importing a file twice adds nothing.
+is added switched off. Importing a file twice adds nothing; files of templates
+that neither the store nor the file has are reported each time.
 
 An imported file is untrusted. Besides the limits: addresses, host names,
 message ids, file names and MIME types are checked or cleaned, and rules are
@@ -706,7 +715,9 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    A file that a draft, an unsent message or a template of either still names
    and that is gone or damaged on this Mac is taken from the newest automatic
    backup that has it (`fetch_files`): by its hash, or for a template's file by
-   its random key, which backups note since the hash went with the file. Only
+   its random key, which backups note since the hash went with the file. The
+   file keeps that key when it is put back, if no other has it, so that the
+   same backup can give it back again; an import always gives new keys. Only
    bytes are taken this way, no rows.
 4. Move the damaged files to `<data>/damaged/<time>/`, delete the search index
    and the vectors (they name messages by row id), put the new database in
@@ -1104,6 +1115,16 @@ books and hands out work; the app moves messages into the system's index.
   neither sinks to the bottom nor stays on top.
 - A copy marked `\Deleted` counts as gone (`UID SEARCH UNDELETED`): a server
   without MOVE and UIDPLUS keeps moved mail in its old mailbox that way.
+- Without MOVE a move is a COPY and then a deletion, and may stop in between:
+  the answer is lost and the user undoes the move, or the deletion is refused.
+  Each such COPY is noted before it is sent (`copied_move`, migration 0066)
+  with the destination's UIDVALIDITY and UIDNEXT, then with the UID from
+  `COPYUID`. A COPY without an answer after which UIDNEXT is still the same
+  had no effect, and its note goes. After a sync of every mailbox a noted
+  copy is removed when the message has another copy, nothing is queued for
+  it, and the server shows both now with the same size and date
+  (`copied_moves.rs` in rimu-sync). In any other case it stays: a duplicate
+  is better than lost mail.
 - A mailbox's UIDVALIDITY is stored before the first copy of a download
   (`Store::begin_mailbox_generation`, with `uidnext` 0 marking the download
   unfinished, `Mailbox::download_finished`); the whole cursor is written

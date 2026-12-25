@@ -9,12 +9,13 @@ use crate::db::Store;
 
 /// Tables with nothing to back up, and why. "Mail" is made again by sync,
 /// "derived" from other tables, "fetched" is on the internet.
-const LEFT_OUT: [(&str, &str); 30] = [
+const LEFT_OUT: [(&str, &str); 31] = [
     ("account_id_floor", "in the header's ids"),
     ("action", "queued changes of mail are not repeated after a restore"),
     ("action_batch", "as `action`"),
     ("address", "derived from mail"),
     ("attachment", "mail"),
+    ("copied_move", "as `action`"),
     ("draft_dropped", "for windows open right now"),
     ("draft_tombstone", "a queued deletion on the server, as `action`"),
     ("garbled_text", "a repair of old rows"),
