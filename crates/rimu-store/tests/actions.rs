@@ -1,7 +1,7 @@
 //! Integration tests for the offline action queue.
 
 use rimu_model::ParsedMessage;
-use rimu_store::{ActionKind, Arrival, Flags, Location, MailboxId, MailboxRole, Refused, Store, StoreError, ToSend};
+use rimu_store::{ActionKind, Arrival, Flags, Location, MailboxId, MailboxRole, Refused, Store, StoreError, SyncCursor, ToSend};
 
 /// A store with an inbox holding message 1 (uid 5, unread) and an empty archive.
 fn fixture() -> (tempfile::TempDir, Store, MailboxId, MailboxId) {
@@ -136,7 +136,7 @@ fn a_claimed_move_goes_back_once_its_new_copy_is_known() {
     assert_eq!((flags_in(&store, inbox).len(), flags_in(&store, archive).len()), (1, 0), "back at once");
     let due: Vec<_> = store.due_actions(account, i64::MAX).unwrap().iter().map(|a| a.id).collect();
     assert_eq!(due, [id], "the way back is not due yet");
-    assert_eq!(store.settle_undone_actions(account, i64::MAX).unwrap(), 0, "nor given up");
+    assert_eq!(store.settle_undone_actions(account, i64::MAX).unwrap().ready, 0, "nor given up");
 
     store.complete_action(id, Some(42)).unwrap();
     let due = store.due_actions(account, 0).unwrap();
@@ -163,7 +163,7 @@ fn a_way_back_without_a_copy_is_given_up_after_a_day() {
         store.mailbox_was_read(mailbox, too_early, None).unwrap();
     }
     for looked_into in ["both, but too early", "the Inbox", "a renumbered Archive"] {
-        assert_eq!(store.settle_undone_actions(account, now + 90_000).unwrap(), 0);
+        assert_eq!(store.settle_undone_actions(account, now + 90_000).unwrap().ready, 0);
         assert_eq!(flags_in(&store, inbox).len(), 1, "{looked_into}");
         match looked_into {
             "both, but too early" => read(&store, &[inbox]),
@@ -171,10 +171,34 @@ fn a_way_back_without_a_copy_is_given_up_after_a_day() {
         }
     }
     read(&store, &[archive]);
-    assert_eq!(store.settle_undone_actions(account, now + 3_600).unwrap(), 0);
+    assert_eq!(store.settle_undone_actions(account, now + 3_600).unwrap().ready, 0);
     assert_eq!(flags_in(&store, inbox).len(), 1, "still waiting");
-    assert_eq!(store.settle_undone_actions(account, now + 90_000).unwrap(), 0);
+    assert_eq!(store.settle_undone_actions(account, now + 90_000).unwrap().ready, 0);
     assert!(flags_in(&store, inbox).is_empty() && store.pending_uids(archive).unwrap().is_empty());
+}
+
+/// A copy the server named under numbers not seen here yet is moved back by
+/// those, also when the sync that sees them resets the mailbox first. Refused
+/// before that, it does not turn up among copies of the old numbering.
+#[test]
+fn a_copy_named_under_new_numbers_is_moved_back_by_them() {
+    for reset in [false, true] {
+        let (_dir, store, inbox, archive) = fixture();
+        let account = store.accounts().unwrap()[0].id;
+        let cursor = SyncCursor { uidvalidity: Some(1), uidnext: Some(1), highestmodseq: None };
+        store.set_sync_cursor(archive, cursor).unwrap();
+        let id = store.enqueue_move(inbox, 1, archive, 0, 0).unwrap();
+        assert_eq!(store.complete_copied_action(id, 2, 3).unwrap(), None);
+        let back = store.reverse_action(id, 0).unwrap().unwrap();
+        if reset {
+            store.reset_mailbox(archive).unwrap();
+            assert!(store.begin_mailbox_generation(archive, 2, true).unwrap());
+        }
+        let due = store.due_actions(account, 0).unwrap();
+        assert_eq!((due[0].id, due[0].uid, due[0].uidvalidity), (back, 3, Some(2)), "reset: {reset}");
+        store.reject_action(back).unwrap();
+        assert_eq!(store.mailbox_copies(archive).unwrap().len(), usize::from(reset), "reset: {reset}");
+    }
 }
 
 /// A label undone during its command and given again is not taken off.

@@ -466,6 +466,128 @@ async fn archive_with_fault(f: &Fixture, command: &'static str, kind: FaultKind)
     archived
 }
 
+/// [`account`] with message 7 in the Inbox too, so that a message coming back
+/// gets another UID than it had.
+async fn account_with_another() -> Fixture {
+    Fixture::new(vec![
+        ("INBOX", mailbox("", [(1, message(1, "\\Flagged")), (7, message(7, ""))])),
+        ("Archive", mailbox("\\Archive", [(2, message(2, ""))])),
+    ])
+    .await
+}
+
+/// The flags of a message by its UID in a mailbox on the server.
+fn flags_of(f: &Fixture, name: &str, uid: u32) -> String {
+    f.on_server(name, |m| m.messages[&uid].flags.replace("\\Deleted", "").trim().to_string())
+}
+
+/// Another client puts a second copy into Archive, read, after the flagged
+/// one the move made. An undo takes the move's own, which the server named:
+/// after the move, by `MOVE` or by COPY, and after a move whose last answer
+/// was lost and which was refused then.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undo_takes_the_copy_its_move_made() {
+    for way in ["MOVE", "COPY", "refused in the end"] {
+        let f = account_with_another().await;
+        let archived = if way == "refused in the end" {
+            archive_with_fault(&f, "UID EXPUNGE", FaultKind::NoAnswer).await
+        } else {
+            f.on_server("INBOX", |m| m.no_move = way == "COPY");
+            let archived = archive(&f);
+            assert_eq!(f.flush().await.unwrap().applied, 1, "{way}");
+            archived
+        };
+        f.on_server("Archive", |m| m.messages.insert(4, message(1, "\\Seen")));
+        if way != "refused in the end" {
+            f.sync().await;
+        }
+        assert!(f.core.undo(archived).unwrap(), "{way}");
+        f.on_server("INBOX", |m| m.refuse_next_select = way == "refused in the end");
+        f.flush().await.unwrap();
+        for _ in 0..2 {
+            f.sync().await;
+        }
+        assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), (vec![7, 8], vec![2, 4]), "{way}");
+        assert_eq!((flags_of(&f, "INBOX", 8), flags_of(&f, "Archive", 4)), ("\\Flagged".into(), "\\Seen".into()), "{way}");
+        assert_eq!((here(&f, "INBOX"), here(&f, "Archive")), (own(&["Note 1", "Note 7"]), own(&["Note 1", "Note 2"])));
+        assert_nothing_queued(&f, way);
+    }
+}
+
+/// The server does not name the copy. It is the one that was not known in
+/// Archive before the move and is there after a sync; until then nothing is
+/// moved, and with two such copies nothing is moved at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undo_without_a_named_copy_takes_the_only_new_one() {
+    for meanwhile in [true, false] {
+        for others in [[true, false], [false, true], [true, true]] {
+            let case = format!("undone meanwhile: {meanwhile}, other copies before and after: {others:?}");
+            let f = account_with_another().await;
+            if others[0] {
+                f.on_server("Archive", |m| m.messages.insert(3, message(1, "\\Seen")));
+                f.sync().await;
+            }
+            f.on_server("INBOX", |m| m.no_copyuid = true);
+            let archived = archive(&f);
+            if meanwhile {
+                let undone = flush_and_meanwhile(&f, "INBOX", Held::Change, |core| core.undo(archived).unwrap()).await.1;
+                assert!(undone, "{case}");
+            } else {
+                assert_eq!(f.flush().await.unwrap().applied, 1, "{case}");
+                assert!(!f.core.undo(archived).unwrap(), "{case}: not known yet");
+            }
+            let before = uids(&f, "Archive");
+            assert_eq!(f.flush().await.unwrap(), FlushReport::default(), "{case}");
+            assert_eq!(uids(&f, "Archive"), before, "{case}: nobody looked yet");
+            if others[1] {
+                f.on_server("Archive", |m| m.messages.insert(before[before.len() - 1] + 1, message(1, "\\Seen")));
+            }
+            let report = f.sync().await;
+            if !meanwhile {
+                assert_eq!(f.core.undo(archived).unwrap(), !others[1], "{case}");
+            } else {
+                assert_eq!(report.actions_rejected, usize::from(others[1]), "{case}");
+            }
+            for _ in 0..2 {
+                f.sync().await;
+            }
+            if others[1] {
+                assert_eq!(uids(&f, "INBOX"), [7], "{case}: too late");
+                assert_eq!(uids(&f, "Archive").len(), before.len() + 1, "{case}");
+                assert_eq!(here(&f, "INBOX"), ["Note 7"], "{case}");
+            } else {
+                assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), (vec![7, 8], vec![2, 3]), "{case}");
+                assert_eq!((flags_of(&f, "INBOX", 8), flags_of(&f, "Archive", 3)), ("\\Flagged".into(), "\\Seen".into()));
+            }
+            assert_nothing_queued(&f, &case);
+        }
+    }
+}
+
+/// The server renumbered Archive since it was read here, and `COPYUID` names
+/// the copy by the new numbers: the undo goes by those, before the next sync
+/// and after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undo_takes_a_copy_named_under_a_numbering_not_seen_yet() {
+    for synced in [false, true] {
+        let f = account_with_another().await;
+        f.on_server("Archive", |m| m.uidvalidity = 9);
+        let archived = archive(&f);
+        assert_eq!(f.flush().await.unwrap().applied, 1);
+        if synced {
+            f.sync().await;
+        }
+        assert!(f.core.undo(archived).unwrap(), "synced: {synced}");
+        assert_eq!(here(&f, "INBOX"), ["Note 1", "Note 7"], "synced: {synced}: at once");
+        for _ in 0..2 {
+            f.sync().await;
+        }
+        assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), (vec![7, 8], vec![2]), "synced: {synced}");
+        assert_eq!((here(&f, "INBOX"), here(&f, "Archive")), (own(&["Note 1", "Note 7"]), own(&["Note 2"])));
+        assert_nothing_queued(&f, "renumbered");
+    }
+}
+
 /// The COPY of a move never arrives, the user undoes the move, and another
 /// client copies the message to where that COPY would have put it. That copy
 /// stays: only one the server named to the move is the move's own.
@@ -549,7 +671,8 @@ const MOVED_TWICE: (usize, usize) = (0, 2);
 ///
 /// Message 1 is never lost, and both sides agree after two syncs with nothing
 /// left to send. A second copy stays only where the server did not name the
-/// first one, and is told once.
+/// first one, and is told once. Where it named neither of two, nothing tells
+/// which one an undo is about, and the move stands.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_move_by_copy_ends_well_wherever_it_stops() {
     use FaultKind::{NoAnswer, NotArrived, Refused};
@@ -567,9 +690,9 @@ async fn a_move_by_copy_ends_well_wherever_it_stops() {
         ("UID EXPUNGE", NoAnswer, true, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
         ("UID EXPUNGE", Refused, true, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
         ("UID COPY", NotArrived, false, [MOVED, IN_PLACE, IN_PLACE, IN_PLACE]),
-        ("UID COPY", NoAnswer, false, [MOVED_TWICE, IN_BOTH, IN_BOTH, IN_BOTH]),
+        ("UID COPY", NoAnswer, false, [MOVED_TWICE, IN_BOTH, MOVED_TWICE, IN_BOTH]),
         ("UID COPY", Refused, false, [IN_PLACE; 4]),
-        ("UID STORE", NotArrived, false, [MOVED_TWICE, IN_BOTH, IN_BOTH, IN_BOTH]),
+        ("UID STORE", NotArrived, false, [MOVED_TWICE, IN_BOTH, MOVED_TWICE, IN_BOTH]),
         ("UID STORE", NoAnswer, false, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
         ("UID STORE", Refused, false, [IN_BOTH; 4]),
         ("UID EXPUNGE", NotArrived, false, [MOVED, MOVED, IN_PLACE, IN_PLACE]),

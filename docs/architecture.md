@@ -170,9 +170,17 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   action, which the server may carry out (`undo_action`). A claim blocks
   nothing: an action whose answer was lost, or that was under way when the
   app quit, is due as before and sent again, then its opposite. The opposite
-  of a move or an added label acts on a copy whose UID is not known yet: it
-  is queued with UID 0, is not due, and gets the UID from `COPYUID` or from
-  the next sync that finds the copy (`settle_undone_actions`). Only a sync
+  of a move or an added label acts on the copy that action made and on no
+  other (`made_copies.rs`), whose UID is not known yet: it
+  is queued with UID 0, is not due, and gets the UID and UIDVALIDITY from
+  `COPYUID` (of `MOVE`, or of an earlier attempt's COPY) or from
+  the next sync that finds the copy (`settle_undone_actions`). Without
+  `COPYUID` that is the only copy of the message with a higher UID than any
+  known in the destination when the action was first sent
+  (`action.known_uid`, migration 0070). With several of them nothing is
+  moved: the move stands and counts among `actions_rejected`. The undo of an
+  action that is done (`reverse_action`) goes by the same rules, and is too
+  late where they name no copy. Only a sync
   that opened the mailbox after the server's last word on the action and read
   it to the end (for a move, both
   mailboxes; see "Order" under "Sync") can say that there is none: one that finds none gives it up a day after

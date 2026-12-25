@@ -60,7 +60,8 @@ pub struct SyncReport {
     pub unparseable: usize,
     /// Queued user actions the server accepted.
     pub actions_applied: usize,
-    /// Queued user actions the server refused (rolled back locally).
+    /// Queued user actions the server refused (rolled back locally), and
+    /// undone ones that stand because nothing told which copy they had made.
     pub actions_rejected: usize,
     /// Sent messages copied into the Sent mailbox.
     pub sent_copies: usize,
@@ -372,7 +373,9 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
         report.mailboxes += 1;
     }
     // A move undone while it was sent goes back once its new place is known.
-    if account_write(core, fence, || core.store().settle_undone_actions(account, unix_now()))? > 0 {
+    let undone = account_write(core, fence, || core.store().settle_undone_actions(account, unix_now()))?;
+    report.actions_rejected += undone.given_up;
+    if undone.ready > 0 {
         let flushed = flush_fenced(core, fence, session, unix_now()).await?;
         report.actions_applied += flushed.applied;
         report.actions_rejected += flushed.rejected;

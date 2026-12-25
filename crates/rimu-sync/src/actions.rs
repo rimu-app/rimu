@@ -183,7 +183,7 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
     let mut report = FlushReport::default();
     let actions = blocking(|| {
         core.store().queue_waiting_marks(account, now)?;
-        core.store().settle_undone_actions(account, now)?;
+        report.rejected += core.store().settle_undone_actions(account, now)?.given_up;
         core.store().due_actions(account, now)
     })?;
     if actions.is_empty() {

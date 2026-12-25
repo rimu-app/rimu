@@ -193,6 +193,19 @@ fn forget(tx: &Transaction<'_>, id: CopiedMoveId) -> Result<()> {
     Ok(())
 }
 
+/// The newest copy the server named to a move, as its UID and UIDVALIDITY.
+///
+/// Inputs: the transaction and the move.
+pub(crate) fn named_copy(tx: &Transaction<'_>, action: ActionId) -> Result<Option<(u32, u32)>> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT uid, uidvalidity FROM copied_move
+             WHERE action_id = ?1 AND uid IS NOT NULL AND uidvalidity IS NOT NULL ORDER BY id DESC LIMIT 1",
+        )?
+        .query_row([action.0], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?)
+}
+
 /// Forget the copies the server named to a move that is done.
 ///
 /// Inputs: the transaction and the move. One it did not name may be there
