@@ -8,7 +8,10 @@ use rimu_mime::{
 };
 use rimu_model::{Address, DocId, QuotedOriginal};
 use rimu_render::markdown_to_email;
-use rimu_store::{AccountId, DraftId, MailKind, NewOutgoing, OriginalMark, OutboxId, SentMark, SignaturePlacement};
+use rimu_store::{
+    AccountId, DraftId, InviteKey, MailKind, NewOutgoing, OriginalMark, OutboxId, SentMark, SignaturePlacement,
+    StoredInviteAnswer,
+};
 
 use crate::actions::unix_now;
 use crate::error::{CoreError, Result};
@@ -81,6 +84,7 @@ enum Signing {
 type ReadAt = (i64, Option<DocId>);
 
 /// Where a message being queued comes from.
+#[derive(Clone, Copy)]
 struct QueueSource<'a> {
     /// The saved draft it replaces, with the revision and forward link
     /// the draft was read at (`None` for whatever it has).
@@ -90,6 +94,46 @@ struct QueueSource<'a> {
     conversation: Option<&'a str>,
     /// The sender the message must have, if the user was shown one.
     expected: Option<&'a ExpectedSender>,
+}
+
+/// A message built from a draft, ready for the outbox.
+struct BuiltOutgoing {
+    /// The complete raw message.
+    raw: Vec<u8>,
+    /// Envelope sender address.
+    mail_from: String,
+    /// Envelope recipient addresses.
+    rcpt_to: Vec<String>,
+    /// The Message-ID that anchors its conversation, if any.
+    anchor: Option<String>,
+    /// The start of its text.
+    preview: String,
+    /// How it is to be signed, if it is.
+    sign: Option<rimu_store::OutgoingSigning>,
+    /// The signature put after its quoted original, empty for none.
+    footer: String,
+    /// The message to mark once this one was sent, if any.
+    marks: Option<OriginalMark>,
+}
+
+impl BuiltOutgoing {
+    /// The message as the store queues it.
+    ///
+    /// Input: the draft it was built from. Returns the outbox entry to add.
+    fn outgoing<'a>(&'a self, draft: &'a Draft) -> NewOutgoing<'a> {
+        NewOutgoing {
+            account: draft.account,
+            raw: &self.raw,
+            mail_from: &self.mail_from,
+            rcpt_to: &self.rcpt_to,
+            subject: &draft.subject,
+            thread_anchor: self.anchor.as_deref(),
+            preview: &self.preview,
+            sign: self.sign,
+            footer: Some(&self.footer),
+            marks: self.marks,
+        }
+    }
 }
 
 /// Which signature follows the quoted original of a message being built.
@@ -226,20 +270,33 @@ impl Core {
     }
 
     /// Put a draft in the outbox with an iCalendar object as the last
-    /// alternative of its body (an answer to an invitation).
+    /// alternative of its body (an answer to an invitation) and remember the
+    /// answer, in one store transaction: either both happen or neither does.
     ///
-    /// Inputs: the draft, the undo-send delay, the calendar and the current
-    /// time, Unix seconds (the message's date and the start of the delay).
-    /// Otherwise as [`Core::send`]. Returns the outbox id, or
-    /// [`CoreError::NoRecipients`].
-    pub(crate) fn send_with_calendar(
+    /// Inputs: the draft, the undo-send delay, the calendar, the event and
+    /// the answer to remember for it; `answered_at` is the current time (the
+    /// message's date and the start of the delay). Otherwise as
+    /// [`Core::send`]. Returns the outbox id and the answer remembered
+    /// before, or [`CoreError::NoRecipients`].
+    pub(crate) fn send_invite_answer(
         &self,
         draft: &Draft,
         undo_window: Duration,
         calendar: OutgoingCalendar,
-        now: i64,
-    ) -> Result<OutboxId> {
-        self.queue_message(draft, None, SendTime::AfterUndo(undo_window), now, Some(calendar), None)
+        event: &InviteKey<'_>,
+        answer: &StoredInviteAnswer,
+    ) -> Result<(OutboxId, Option<StoredInviteAnswer>)> {
+        let now = answer.answered_at;
+        let source = QueueSource { saved: None, conversation: None, expected: None };
+        let built = self.build_to_queue(
+            draft,
+            &source,
+            now,
+            Some(calendar),
+            Signing::AsTheAccountSays,
+            &Footer::AsTheAccountSays,
+        )?;
+        Ok(self.store().enqueue_invite_answer(&built.outgoing(draft), event, answer, now, undo_window.as_secs() as i64)?)
     }
 
     /// The body of [`Core::send_replacing`] and [`Core::send_at`]: queue a
@@ -257,7 +314,7 @@ impl Core {
         now: i64,
         expected: Option<&ExpectedSender>,
     ) -> Result<OutboxId> {
-        self.queue_message(draft, saved, when, now, None, expected)
+        self.queue_message(draft, saved, when, now, expected)
     }
 
     /// Queue again a message that was taken back out of the Outbox with
@@ -327,7 +384,7 @@ impl Core {
             let draft = self.draft_to_queue(saved, version.content, version.forward_of);
             let when = SendTime::AfterUndo(undo_window);
             let source = QueueSource { saved: Some((saved, Some(read_at))), conversation: conversation.as_deref(), expected: None };
-            let queued = self.queue_message_with(&draft, source, when, unix_now(), None, signing, &footer)?;
+            let queued = self.queue_message_with(&draft, source, when, unix_now(), signing, &footer)?;
             if let Some(id) = queued {
                 return Ok(id);
             }
@@ -372,9 +429,8 @@ impl Core {
     /// Build a draft's message and queue it.
     ///
     /// Inputs: the draft, the saved draft to delete (or `None`), when to
-    /// send it, the current time, Unix seconds, an iCalendar object for
-    /// the body, if any, and the sender the user saw, if any. It is
-    /// signed as the account says. The
+    /// send it, the current time, Unix seconds, and the sender the user
+    /// saw, if any. It is signed as the account says. The
     /// sending address is resolved once: the `From` field, the envelope
     /// sender and the signing decision all use it. Returns the outbox id,
     /// [`CoreError::NoRecipients`], [`CoreError::SenderChanged`], or
@@ -386,7 +442,6 @@ impl Core {
         saved: Option<DraftId>,
         when: SendTime,
         now: i64,
-        calendar: Option<OutgoingCalendar>,
         expected: Option<&ExpectedSender>,
     ) -> Result<OutboxId> {
         let source = QueueSource { saved: saved.map(|saved| (saved, None)), conversation: None, expected };
@@ -395,7 +450,6 @@ impl Core {
             source,
             when,
             now,
-            calendar,
             Signing::AsTheAccountSays,
             &Footer::AsTheAccountSays,
         )?;
@@ -414,18 +468,57 @@ impl Core {
     /// Returns as [`Core::queue_message`], or `None`, with nothing
     /// queued and the saved draft as it is, when that draft is not at
     /// the revision given, or has another link, by now.
-    #[allow(clippy::too_many_arguments)]
     fn queue_message_with(
         &self,
         draft: &Draft,
         source: QueueSource<'_>,
         when: SendTime,
         now: i64,
-        calendar: Option<OutgoingCalendar>,
         signing: Signing,
         footer: &Footer,
     ) -> Result<Option<OutboxId>> {
-        let QueueSource { saved, conversation, expected } = source;
+        let date = match when {
+            SendTime::AfterUndo(_) => now,
+            SendTime::At(at) => at.max(now),
+        };
+        let built = self.build_to_queue(draft, &source, date, None, signing, footer)?;
+        let outgoing = built.outgoing(draft);
+        let queued = match (when, source.saved) {
+            (SendTime::AfterUndo(undo_window), Some((saved, Some(read_at)))) => self
+                .store()
+                .enqueue_outgoing_replacing_version(&outgoing, saved, read_at, now, undo_window.as_secs() as i64)?,
+            (SendTime::AfterUndo(undo_window), Some((saved, None))) => {
+                Some(self.store().enqueue_outgoing_replacing(&outgoing, Some(saved), now, undo_window.as_secs() as i64)?)
+            }
+            (SendTime::AfterUndo(undo_window), None) => {
+                Some(self.store().enqueue_outgoing_replacing(&outgoing, None, now, undo_window.as_secs() as i64)?)
+            }
+            // A time the user chose is given to a draft as it is sent, never to a version read earlier.
+            (SendTime::At(at), saved) => {
+                Some(self.store().enqueue_outgoing_scheduled(&outgoing, saved.map(|(saved, _)| saved), now, at)?)
+            }
+        };
+        Ok(queued)
+    }
+
+    /// Build a draft's message with everything the outbox keeps about it.
+    ///
+    /// Inputs: the draft, where the message comes from, its date, Unix
+    /// seconds, an iCalendar object for the body, if any, how it is decided
+    /// whether it is to be signed and which signature follows the quoted
+    /// original. Nothing is queued. Returns the message, or
+    /// [`CoreError::NoRecipients`], [`CoreError::SenderChanged`] or
+    /// [`CoreError::SigningUnavailable`] (see [`Core::signs_from`]).
+    fn build_to_queue(
+        &self,
+        draft: &Draft,
+        source: &QueueSource<'_>,
+        date: i64,
+        calendar: Option<OutgoingCalendar>,
+        signing: Signing,
+        footer: &Footer,
+    ) -> Result<BuiltOutgoing> {
+        let QueueSource { saved, conversation, expected } = *source;
         let sender = self.store().sender_for(draft.account, draft.from.as_deref())?;
         // What is compared here is what is queued below: the address and
         // the way of signing are not looked up again. The address comes
@@ -443,10 +536,6 @@ impl Core {
         }
         let clock = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         let message_id = new_message_id(&sender.email, clock.as_nanos());
-        let date = match when {
-            SendTime::AfterUndo(_) => now,
-            SendTime::At(at) => at.max(now),
-        };
         let (message, footer) = self.outgoing_message_from(draft, &sender, message_id, date, footer)?;
         let mut message = OutgoingMessage { calendar, ..message };
         if let Some((saved, _)) = saved {
@@ -471,34 +560,7 @@ impl Core {
             (None, Some(original)) => Some(OriginalMark { original: Some(original), mark: SentMark::Forwarded }),
             (None, None) => None,
         };
-        let outgoing = NewOutgoing {
-            account: draft.account,
-            raw: &raw,
-            mail_from: &sender.email,
-            rcpt_to: &recipients,
-            subject: &draft.subject,
-            thread_anchor: anchor.as_deref(),
-            preview: &preview,
-            sign,
-            footer: Some(&footer),
-            marks,
-        };
-        let queued = match (when, saved) {
-            (SendTime::AfterUndo(undo_window), Some((saved, Some(read_at)))) => self
-                .store()
-                .enqueue_outgoing_replacing_version(&outgoing, saved, read_at, now, undo_window.as_secs() as i64)?,
-            (SendTime::AfterUndo(undo_window), Some((saved, None))) => {
-                Some(self.store().enqueue_outgoing_replacing(&outgoing, Some(saved), now, undo_window.as_secs() as i64)?)
-            }
-            (SendTime::AfterUndo(undo_window), None) => {
-                Some(self.store().enqueue_outgoing_replacing(&outgoing, None, now, undo_window.as_secs() as i64)?)
-            }
-            // A time the user chose is given to a draft as it is sent, never to a version read earlier.
-            (SendTime::At(at), saved) => {
-                Some(self.store().enqueue_outgoing_scheduled(&outgoing, saved.map(|(saved, _)| saved), now, at)?)
-            }
-        };
-        Ok(queued)
+        Ok(BuiltOutgoing { raw, mail_from: sender.email, rcpt_to: recipients, anchor, preview, sign, footer, marks })
     }
 
     /// Build the message for a draft.

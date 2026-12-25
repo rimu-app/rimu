@@ -2858,13 +2858,15 @@ and acting works it out again rather than taking anything from the app.
   `rimu-store/src/invite_answers.rs`), one row per account, `UID` and
   `RECURRENCE-ID` (empty for the whole event) with the answered
   `SEQUENCE`, the answer and the time; it goes with its account. It is
-  written when the answer is queued, and the previous row is returned.
-  Undo is the app's `cancel_send` followed by `restore_invite_answer`
-  with that previous row, which writes it back or deletes the row.
+  written in the transaction that queues the answer, and the previous row
+  is returned. `undo_invite_answer` cancels the queued answer and writes
+  that previous row back (or deletes the row), also in one transaction; the
+  app still does the two with `cancel_send` and `restore_invite_answer`.
 - "Add to Calendar": `Core::invite_ics` returns the calendar bytes
   whenever there is a card; the app hands them to the system.
 - Across the bridge (`rimu-ffi/src/invite.rs`): `invite_card`,
   `answer_invite(message_id, answer, undo_seconds)`,
+  `undo_invite_answer(message_id, outbox_id, previous)`,
   `restore_invite_answer(message_id, previous)`, `invite_ics`, and the
   records and enums `InviteCard`, `InviteTime`, `InviteState`,
   `InviteAnswer`, `InviteReply`, `StoredInviteAnswer`.

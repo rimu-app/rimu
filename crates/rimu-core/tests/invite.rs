@@ -8,7 +8,7 @@ use std::time::Duration;
 use rimu_calendar::{parse_invite, Method, PartStat};
 use rimu_core::{Core, CoreError, InviteAnswer, InviteCard, InviteState, InviteTime, StoredInviteAnswer};
 use rimu_model::DocId;
-use rimu_store::{AccountId, Flags, Location, MailboxId, MailboxRole};
+use rimu_store::{AccountId, Flags, Location, MailboxId, MailboxRole, OutboxId};
 
 /// Google's invitation: Maya invites `Gleb@Example.org` and Tomás.
 const GOOGLE: &str = include_str!("../../rimu-calendar/tests/fixtures/google_request_utc.ics");
@@ -81,8 +81,8 @@ const CHINEDU: &str = "\"Okafor, Chinedu\" <Chinedu.Okafor@contoso.com>";
 
 /// An account on Gmail's IMAP host with an Inbox, Junk, Sent and Drafts.
 struct Fixture {
-    /// Keeps the data directory alive.
-    _dir: tempfile::TempDir,
+    /// Holds the data directory.
+    dir: tempfile::TempDir,
     /// The core under test.
     core: Core,
     /// The account.
@@ -112,12 +112,19 @@ impl Fixture {
         let junk = add("[Gmail]/Spam", MailboxRole::Junk);
         let sent = add("[Gmail]/Sent Mail", MailboxRole::Sent);
         let drafts = add("[Gmail]/Drafts", MailboxRole::Drafts);
-        Self { _dir: dir, core, account, inbox, junk, sent, drafts, next_uid: 1 }
+        Self { dir, core, account, inbox, junk, sent, drafts, next_uid: 1 }
     }
 
     /// The usual fixture: the account `gleb@example.org`, "Gleb".
     fn new() -> Self {
         Self::with_account("gleb@example.org", "Gleb")
+    }
+
+    /// Run SQL on the store's database from another connection. Input: the
+    /// statements.
+    fn sql(&self, statements: &str) {
+        let path = self.dir.path().join("store").join("rimu.db");
+        rusqlite::Connection::open(path).unwrap().execute_batch(statements).unwrap();
     }
 
     /// Store a message in a mailbox the way sync does. Returns its id.
@@ -479,6 +486,51 @@ fn undo_takes_the_reply_back_and_restores_the_answer() {
     assert_eq!(fx.state(doc), InviteState::Answered(InviteAnswer::Accepted));
 }
 
+/// The reply and the remembered answer are stored together: a failure
+/// between them leaves neither, so answering again queues one reply.
+#[test]
+fn an_answer_that_cannot_be_remembered_queues_no_reply() {
+    let mut fx = Fixture::new();
+    let doc = fx.google(GOOGLE);
+    fx.sql("CREATE TRIGGER refuse BEFORE INSERT ON invite_answer BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    assert!(fx.core.answer_invite(doc, InviteAnswer::Accepted, Duration::ZERO, NOW).is_err());
+    assert!(fx.core.store().outbox(fx.account).unwrap().is_empty());
+    assert_eq!(fx.state(doc), InviteState::Unanswered);
+
+    fx.sql("DROP TRIGGER refuse");
+    let reply = fx.core.answer_invite(doc, InviteAnswer::Accepted, Duration::ZERO, NOW + 1).unwrap();
+    let queued = fx.core.store().outbox(fx.account).unwrap();
+    assert_eq!(queued.iter().map(|item| item.id).collect::<Vec<_>>(), [reply.outbox_id]);
+    assert_eq!(fx.state(doc), InviteState::Answered(InviteAnswer::Accepted));
+}
+
+/// Undo cancels the reply and puts the answer back together, or does
+/// neither; a reply on its way keeps its answer.
+#[test]
+fn undoing_an_answer_happens_whole_or_not_at_all() {
+    let mut fx = Fixture::new();
+    let doc = fx.google(GOOGLE);
+    let first = fx.core.answer_invite(doc, InviteAnswer::Accepted, Duration::from_secs(30), NOW).unwrap();
+    fx.sql("CREATE TRIGGER refuse BEFORE DELETE ON invite_answer BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    assert!(fx.core.undo_invite_answer(doc, first.outbox_id, first.previous).is_err());
+    assert_eq!(fx.core.store().outbox(fx.account).unwrap().len(), 1, "the reply still goes out");
+    assert_eq!(fx.state(doc), InviteState::Answered(InviteAnswer::Accepted), "and the card says so");
+    fx.sql("DROP TRIGGER refuse");
+    assert!(fx.core.undo_invite_answer(doc, first.outbox_id, first.previous).unwrap());
+    assert!(fx.core.store().outbox(fx.account).unwrap().is_empty());
+    assert_eq!(fx.state(doc), InviteState::Unanswered);
+    assert!(!fx.core.undo_invite_answer(doc, first.outbox_id, first.previous).unwrap(), "undone already");
+
+    fx.core.answer_invite(doc, InviteAnswer::Accepted, Duration::ZERO, NOW).unwrap();
+    let declined = fx.core.answer_invite(doc, InviteAnswer::Declined, Duration::ZERO, NOW + 5).unwrap();
+    fx.sql(&format!("UPDATE outbox SET state = 'sending' WHERE id = {}", declined.outbox_id.0));
+    assert!(!fx.core.undo_invite_answer(doc, declined.outbox_id, declined.previous).unwrap(), "too late");
+    assert_eq!(fx.state(doc), InviteState::Answered(InviteAnswer::Declined));
+    fx.sql(&format!("UPDATE outbox SET state = 'queued' WHERE id = {}", declined.outbox_id.0));
+    assert!(fx.core.undo_invite_answer(doc, declined.outbox_id, declined.previous).unwrap());
+    assert_eq!(fx.state(doc), InviteState::Answered(InviteAnswer::Accepted));
+}
+
 #[test]
 fn nothing_but_an_open_invitation_is_answered_or_restored() {
     let mut fx = Fixture::new();
@@ -494,6 +546,8 @@ fn nothing_but_an_open_invitation_is_answered_or_restored() {
         assert!(matches!(refused, Err(CoreError::InviteNotAnswerable)), "{refused:?}");
     }
     assert!(matches!(fx.core.restore_invite_answer(plain, None), Err(CoreError::InviteNotAnswerable)));
+    let undone = fx.core.undo_invite_answer(plain, OutboxId(1), None);
+    assert!(matches!(undone, Err(CoreError::InviteNotAnswerable)), "{undone:?}");
     assert!(fx.core.store().outbox(fx.account).unwrap().is_empty());
 }
 
