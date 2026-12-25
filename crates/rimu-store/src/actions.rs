@@ -261,17 +261,24 @@ impl Store {
     /// cannot be reversed, or belongs to a batch, which is undone as a whole
     /// ([`Store::undo_batch`]).
     pub fn undo_action(&self, id: ActionId) -> Result<bool> {
+        self.write(|tx| undo_queued(tx, id))
+    }
+
+    /// Undo several actions as one, such as those of a whole conversation.
+    ///
+    /// Inputs: the action ids in the order they were made, and the current
+    /// time in Unix seconds. The newest is undone first: one still queued as
+    /// by [`Store::undo_action`], one the server has applied as by
+    /// [`Store::reverse_action`]. One that can no longer be undone either way
+    /// stays as it is and does not keep the others from it. Returns true only
+    /// if every one was undone, or an error with none of them undone.
+    pub fn undo_actions(&self, ids: &[ActionId], now: i64) -> Result<bool> {
         self.write(|tx| {
-            let Some(queued) = load_action(tx, id)? else { return Ok(false) };
-            // An opposite still without its copy's UID is not undone itself.
-            if queued.action.batch.is_some() || queued.action.uid == 0 {
-                return Ok(false);
+            let mut all = true;
+            for id in ids.iter().rev() {
+                all &= undo_queued(tx, *id)? || reverse_done(tx, *id, now)?.is_some();
             }
-            if queued.claimed {
-                return queue_opposite(tx, &queued.action, queued.prev_flags);
-            }
-            revert(tx, &queued.action, queued.prev_flags)?;
-            Ok(true)
+            Ok(all)
         })
     }
 
@@ -462,63 +469,7 @@ impl Store {
     /// nothing that can be reversed, or its moved copy is not known yet (the
     /// destination has not been synced since).
     pub fn reverse_action(&self, id: ActionId, now: i64) -> Result<Option<ActionId>> {
-        let done: Option<Action> = self.read(|conn| {
-            let sql = format!(
-                "SELECT {ACTION_COLUMNS} FROM action WHERE id = ?1 AND state = 'done' AND batch_id IS NULL"
-            );
-            match conn.query_row(&sql, [id.0], action_from_row).optional()? {
-                Some(action) => Ok(Some(action?)),
-                None => Ok(None),
-            }
-        })?;
-        let Some(action) = done else { return Ok(None) };
-        let reversed = match action.kind {
-            ActionKind::SetFlags { add, remove } => {
-                match self.enqueue_set_flags(action.mailbox, action.doc_id, remove, add, now, 0) {
-                    Ok(opposite) => opposite,
-                    Err(StoreError::NotFound(_) | StoreError::MovePending) => None,
-                    Err(e) => return Err(e),
-                }
-            }
-            ActionKind::Move { dest } => match self.enqueue_move(dest, action.doc_id, action.mailbox, now, 0) {
-                Ok(opposite) => Some(opposite),
-                Err(StoreError::NotFound(_) | StoreError::MovePending) => None,
-                Err(e) => return Err(e),
-            },
-            ActionKind::AddLabel { label } => match self.enqueue_remove_label(label, action.doc_id, now, 0) {
-                Ok(opposite) => Some(opposite),
-                Err(StoreError::NotFound(_) | StoreError::MovePending) => None,
-                Err(e) => return Err(e),
-            },
-            ActionKind::RemoveLabel => {
-                let elsewhere: Option<i64> = self.read(|conn| {
-                    Ok(conn
-                        .query_row(
-                            "SELECT mailbox_id FROM mailbox_message
-                             WHERE message_id = ?1 AND uid > 0 AND mailbox_id != ?2 ORDER BY mailbox_id LIMIT 1",
-                            params![action.doc_id as i64, action.mailbox.0],
-                            |row| row.get(0),
-                        )
-                        .optional()?)
-                })?;
-                match elsewhere {
-                    Some(other) => {
-                        match self.enqueue_add_label(MailboxId(other), action.doc_id, action.mailbox, now, 0) {
-                            Ok(opposite) => opposite,
-                            Err(StoreError::NotFound(_) | StoreError::MovePending) => None,
-                            Err(e) => return Err(e),
-                        }
-                    }
-                    None => None,
-                }
-            }
-            // The server does not have the message any more.
-            ActionKind::Delete => None,
-        };
-        if reversed.is_some() {
-            self.write(|tx| Ok(tx.execute("DELETE FROM action WHERE id = ?1 AND state = 'done'", [id.0])?))?;
-        }
-        Ok(reversed)
+        self.write(|tx| reverse_done(tx, id, now))
     }
 
     /// Record that the server refused an action for good.
@@ -756,6 +707,57 @@ pub(crate) fn queue_add_label(
     let action = tx.last_insert_rowid();
     insert_copy(tx, label, -action, doc_id, copy.flags)?;
     Ok(Some(ActionId(action)))
+}
+
+/// Undo an action that is still queued, in a transaction.
+///
+/// Inputs: the transaction and the action id. Returns as
+/// [`Store::undo_action`]; false with nothing changed.
+fn undo_queued(tx: &Transaction<'_>, id: ActionId) -> Result<bool> {
+    let Some(queued) = load_action(tx, id)? else { return Ok(false) };
+    // An opposite still without its copy's UID is not undone itself.
+    if queued.action.batch.is_some() || queued.action.uid == 0 {
+        return Ok(false);
+    }
+    if queued.claimed {
+        return queue_opposite(tx, &queued.action, queued.prev_flags);
+    }
+    revert(tx, &queued.action, queued.prev_flags)?;
+    Ok(true)
+}
+
+/// Queue the opposite of an action the server has applied, in a transaction.
+///
+/// Inputs: the transaction, the action id and the current time in Unix
+/// seconds. Returns as [`Store::reverse_action`]; `None` with nothing changed.
+fn reverse_done(tx: &Transaction<'_>, id: ActionId, now: i64) -> Result<Option<ActionId>> {
+    let sql = format!("SELECT {ACTION_COLUMNS} FROM action WHERE id = ?1 AND state = 'done' AND batch_id IS NULL");
+    let Some(action) = tx.query_row(&sql, [id.0], action_from_row).optional()? else { return Ok(None) };
+    let action = action?;
+    let doc_id = action.doc_id;
+    let queued = match action.kind {
+        ActionKind::SetFlags { add, remove } => find_copy(tx, action.mailbox, doc_id)
+            .and_then(|copy| queue_set_flags(tx, &copy, action.mailbox, doc_id, remove, add, now)),
+        ActionKind::Move { dest } => queue_move(tx, dest, doc_id, action.mailbox, now).map(Some),
+        ActionKind::AddLabel { label } => queue_remove_label(tx, label, doc_id, now).map(Some),
+        ActionKind::RemoveLabel => match copy_elsewhere_in(tx, doc_id, action.mailbox)? {
+            Some(other) => queue_add_label(tx, other.mailbox, doc_id, action.mailbox, now),
+            None => Ok(None),
+        },
+        // The server does not have the message any more.
+        ActionKind::Delete => Ok(None),
+    };
+    let opposite = match queued {
+        Ok(opposite) => opposite,
+        // The copy is not where the action left it, or not known yet. These
+        // are found out before anything is changed.
+        Err(StoreError::NotFound(_) | StoreError::MovePending) => None,
+        Err(error) => return Err(error),
+    };
+    if opposite.is_some() {
+        tx.execute("DELETE FROM action WHERE id = ?1 AND state = 'done'", [id.0])?;
+    }
+    Ok(opposite)
 }
 
 /// Undo a claimed action: show the message as before it and queue the

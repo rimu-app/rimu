@@ -3857,8 +3857,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   draft opened from another mailbox: on Gmail All Mail lists them.
 - Every row names the mailbox to act on, so actions work from unified
   mailboxes and from search. Whole-conversation actions return several action
-  ids that are undone together. Actions on a whole mailbox (`batches.rs`)
-  return one batch id, for undo and for progress. Deleting for good
+  ids that are undone together, in one transaction (`undo_all`). Actions on a
+  whole mailbox (`batches.rs`) return one batch id, for undo and for progress.
+  Deleting for good
   (`deletions.rs`) first returns a plan with the number and size for the
   question, and deletes only what that plan names.
 - Message bodies cross the bridge as complete, sanitized HTML documents;
