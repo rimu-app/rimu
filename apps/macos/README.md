@@ -1770,7 +1770,9 @@ icon/facet) and lines (stroked 1.25, mitred, butt caps). To refresh the icons,
 read every `icon/*` component on the Components page with the Figma plugin API
 (child vectors' `name`, `x`, `y` and `vectorPaths[].data`, skipping the
 "v1"/"unused" sets) into `scripts/icons.json`, then run
-`python3 scripts/gen_icons.py scripts/icons.json > Sources/RimuUI/Design/Icons/Icon.swift`.
+`python3 scripts/gen_icons.py`, which replaces `Icon.swift` once the new file is
+complete. Do not edit `Icon.swift` by hand: a test compares it with the
+generator's output.
 
 ### Account icons
 
