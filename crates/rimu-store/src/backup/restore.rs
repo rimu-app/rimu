@@ -200,14 +200,18 @@ impl Store {
             // Under the write lock, so no cleanup takes a file before its row.
             let mut files = HashSet::new();
             backup.for_each_file(&mut |name, bytes| {
-                put.push(self.blobs.put(&bytes)?);
+                let hash = ContentHash::of(&bytes);
+                if !self.blobs.holds(&hash) {
+                    self.blobs.replace(&hash, &bytes)?;
+                }
+                put.push(hash);
                 files.insert(name.to_string());
                 Ok(())
             })?;
             if origin == Origin::Own {
                 // A file too large for the backup may still be on this Mac.
                 for name in data.file_hashes().into_iter().filter(|name| !backup.files.contains_key(*name)) {
-                    if message_file(name).is_some_and(|hash| self.blobs.get(&hash).is_ok()) {
+                    if message_file(name).is_some_and(|hash| self.blobs.holds(&hash)) {
                         files.insert(name.to_string());
                     }
                 }
@@ -250,7 +254,7 @@ impl Store {
 }
 
 /// The content hash a backup's file name stands for.
-fn message_file(name: &str) -> Option<ContentHash> {
+pub(super) fn message_file(name: &str) -> Option<ContentHash> {
     ContentHash::from_slice(&hex::decode(name)?).ok()
 }
 

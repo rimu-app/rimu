@@ -468,6 +468,7 @@ mod tests {
                     filename: "a.txt".into(),
                     mime: "text/plain".into(),
                     file: file.into(),
+                    key: String::new(),
                 }],
                 ..Default::default()
             }],

@@ -6,6 +6,7 @@ use mail_send::{Credentials, SmtpClient, SmtpClientBuilder};
 use rimu_core::{Core, SignedForSending};
 use std::collections::HashSet;
 use std::future::Future;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use rimu_store::{AccountId, OutboxId, OutboxItem, StoreError, MAY_HAVE_BEEN_DELIVERED};
@@ -84,6 +85,15 @@ pub struct SendReport {
     pub failed: usize,
     /// Messages hit by a temporary error; they will be tried again.
     pub deferred: usize,
+}
+
+impl SendReport {
+    /// Add the counts of another part of the same pass.
+    fn add(&mut self, part: SendReport) {
+        self.sent += part.sent;
+        self.failed += part.failed;
+        self.deferred += part.deferred;
+    }
 }
 
 /// How one attempt to send ended.
@@ -201,7 +211,8 @@ fn submission<'a>(
 /// outbox as failed, and so does one that was to be signed and cannot be
 /// (nothing of it is sent); a temporary refusal leaves it queued. Either
 /// stands whatever becomes of the connection: when the server hangs up after
-/// it, the pass ends there and the messages not tried yet stay queued. A connection that breaks
+/// it, the pass ends there and the messages not tried yet stay queued. An
+/// error comes without the counts so far. A connection that breaks
 /// before the end of the message data went out ends the pass with an error
 /// and leaves the message queued; one that breaks after that ends the pass with an
 /// error and parks the message as failed with an error text starting with
@@ -219,14 +230,16 @@ pub async fn send_due<T>(
 where
     T: AsyncRead + AsyncWrite + Unpin,
 {
-    send_untried(core, account, client, needs_copy, now, &mut HashSet::new()).await.map(|(report, _)| report)
+    let mut report = SendReport::default();
+    send_untried(core, account, client, needs_copy, now, &mut HashSet::new(), &mut report).await?;
+    Ok(report)
 }
 
 /// [`send_due`] for one of several connections of the same pass.
 ///
 /// Inputs: as [`send_due`], plus the messages the pass tried already, which
-/// are left out; those tried here are added. Returns the counts and whether
-/// the connection can still be used. When it cannot, at least one message
+/// are left out, and its counts; those tried here are added to both, also
+/// before an error. Returns whether the connection can still be used. When it cannot, at least one message
 /// was tried, so a caller that connects again for the rest comes to an end.
 pub(crate) async fn send_untried<T>(
     core: &Core,
@@ -235,11 +248,11 @@ pub(crate) async fn send_untried<T>(
     needs_copy: bool,
     now: i64,
     tried: &mut HashSet<OutboxId>,
-) -> Result<(SendReport, Line)>
+    report: &mut SendReport,
+) -> Result<Line>
 where
     T: AsyncRead + AsyncWrite + Unpin,
 {
-    let mut report = SendReport::default();
     let mut due = blocking(|| core.store().due_outgoing(account, now))?;
     due.retain(|item| !tried.contains(&item.id));
     due.sort_by_key(|item| item.attempts);
@@ -346,40 +359,41 @@ where
             Line::Open => {}
             Line::Closed => {
                 tracing::info!(outbox = item.id.0, "the server closed the connection after its answer");
-                return Ok((report, Line::Closed));
+                return Ok(Line::Closed);
             }
         }
     }
-    Ok((report, Line::Open))
+    Ok(Line::Open)
 }
 
 /// Send every due message of an account, connecting as often as it takes.
 ///
 /// Inputs: the core, the account, whether sent mail still needs a copy in
-/// the Sent mailbox and how to connect. A server that hangs up after it
+/// the Sent mailbox, how to connect and the counts, to which every outcome is
+/// added as it is known: they hold also when this ends with an error. A server that hangs up after it
 /// refused a message is connected to again for the others, each of which is
 /// tried once. Nothing due means no connection. When one cannot be opened,
 /// the messages not tried yet stay queued with the reason on them. Call it
-/// while holding the account's send lock. Returns the counts, or that error
-/// or the one that broke a connection.
+/// while holding the account's send lock. Returns that error or the one that
+/// broke a connection.
 pub(crate) async fn send_connecting<T, C, F>(
     core: &Core,
     account: AccountId,
     needs_copy: bool,
     connect: C,
-) -> Result<SendReport>
+    report: &Mutex<SendReport>,
+) -> Result<()>
 where
     T: AsyncRead + AsyncWrite + Unpin,
     C: Fn() -> F,
     F: Future<Output = Result<SmtpClient<T>>>,
 {
-    let mut report = SendReport::default();
     let mut tried = HashSet::new();
     loop {
         let mut due = blocking(|| core.store().due_outgoing(account, unix_now()))?;
         due.retain(|item| !tried.contains(&item.id));
         if due.is_empty() {
-            return Ok(report);
+            return Ok(());
         }
         let mut client = match connect().await {
             Ok(client) => client,
@@ -391,15 +405,14 @@ where
                 return Err(e);
             }
         };
-        let (part, line) = send_untried(core, account, &mut client, needs_copy, unix_now(), &mut tried).await?;
-        report.sent += part.sent;
-        report.failed += part.failed;
-        report.deferred += part.deferred;
-        match line {
+        let mut part = SendReport::default();
+        let sending = send_untried(core, account, &mut client, needs_copy, unix_now(), &mut tried, &mut part).await;
+        report.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).add(part);
+        match sending? {
             Line::Open => {
                 // A failed QUIT loses nothing: the messages are already accepted.
                 let _ = client.quit().await;
-                return Ok(report);
+                return Ok(());
             }
             Line::Closed => {}
         }
@@ -624,6 +637,24 @@ mod tests {
         assert!(!name.is_empty() && !sent.data.to_ascii_lowercase().contains(&name), "{}", sent.data);
     }
 
+    /// A short message to one address, which is also its subject.
+    fn note(account: AccountId, to: &str) -> rimu_core::Draft {
+        rimu_core::Draft {
+            account,
+            from: None,
+            to: vec![rimu_model::Address { name: None, email: Some(to.to_string()) }],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: to.to_string(),
+            markdown: "Hello.".to_string(),
+            in_reply_to: None,
+            forward_of: None,
+            quoted: None,
+            attachments: Vec::new(),
+            adds_signature: None,
+        }
+    }
+
     /// A server that hangs up after refusing a message is connected to again
     /// for the others, and each message is tried once.
     #[tokio::test(flavor = "multi_thread")]
@@ -634,21 +665,7 @@ mod tests {
         let core = Core::open(dir.path()).unwrap();
         let account = core.store().add_account("me@example.com", "Me").unwrap();
         for to in ["a@slammed.example", "b@example.com", "c@busyslam.example", "d@toobig.example", "e@example.com"] {
-            let draft = rimu_core::Draft {
-                account,
-                from: None,
-                to: vec![rimu_model::Address { name: None, email: Some(to.to_string()) }],
-                cc: Vec::new(),
-                bcc: Vec::new(),
-                subject: to.to_string(),
-                markdown: "Hello.".to_string(),
-                in_reply_to: None,
-                forward_of: None,
-                quoted: None,
-                attachments: Vec::new(),
-                adds_signature: None,
-            };
-            core.send(&draft, std::time::Duration::ZERO).unwrap();
+            core.send(&note(account, to), Duration::ZERO).unwrap();
         }
         let server = SmtpServer { host: "127.0.0.1".to_string(), port: addr.port() };
         let password = Credential::Password("test-password".to_string());
@@ -658,11 +675,57 @@ mod tests {
             Ok(submission(&server, "me@example.com", &password).unwrap().connect_plain().await.unwrap())
         };
 
-        let report = send_connecting(&core, account, false, connect).await.unwrap();
-        assert_eq!(report, SendReport { sent: 2, failed: 2, deferred: 1 });
+        let report = Mutex::default();
+        send_connecting(&core, account, false, connect, &report).await.unwrap();
+        assert_eq!(report.into_inner().unwrap(), SendReport { sent: 2, failed: 2, deferred: 1 });
         assert_eq!(connections.into_inner(), 4);
         let sent: Vec<String> = bag.lock().unwrap().iter().flat_map(|sent| sent.rcpt_to.clone()).collect();
         assert_eq!(sent, ["b@example.com", "e@example.com"]);
+    }
+
+    /// The first message is sent, the second refused with a hang-up, and the
+    /// server cannot be reached again (or breaks off) for the third: the
+    /// error comes with the counts so far, and the next pass sends only the
+    /// third.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_was_sent_and_refused_counts_although_the_rest_cannot_go() {
+        for reached in [false, true] {
+            let bag = fake_smtp::Mailbag::default();
+            let addr = fake_smtp::start(bag.clone()).await;
+            let dir = tempfile::tempdir().unwrap();
+            let core = Core::open(dir.path()).unwrap();
+            let account = core.store().add_account("me@example.com", "Me").unwrap();
+            let last = if reached { "c@cut.example" } else { "c@example.com" };
+            for to in ["a@example.com", "b@slammed.example", last] {
+                core.send(&note(account, to), Duration::ZERO).unwrap();
+            }
+            let server = SmtpServer { host: "127.0.0.1".to_string(), port: addr.port() };
+            let password = Credential::Password("test-password".to_string());
+            let connections = std::sync::atomic::AtomicUsize::new(0);
+            let connect = || async {
+                if connections.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 1 && !reached {
+                    return Err(SyncError::Smtp("no route".to_string()));
+                }
+                Ok(submission(&server, "me@example.com", &password).unwrap().connect_plain().await.unwrap())
+            };
+
+            let report = Mutex::default();
+            let error = send_connecting(&core, account, false, connect, &report).await.unwrap_err().to_string();
+            assert_eq!(report.into_inner().unwrap(), SendReport { sent: 1, failed: 1, deferred: 0 }, "{reached}");
+            let outbox = core.store().outbox(account).unwrap();
+            let states: Vec<_> = outbox.iter().map(|item| (item.subject.as_str(), item.state, item.attempts)).collect();
+            let (failed, queued) = (rimu_store::OutboxState::Failed, rimu_store::OutboxState::Queued);
+            assert_eq!(states, [("b@slammed.example", failed, 1), (last, queued, 1)], "{reached}");
+            assert_eq!(outbox[1].last_error.as_deref(), Some(error.as_str()), "{reached}");
+
+            if !reached {
+                let report = Mutex::default();
+                send_connecting(&core, account, false, connect, &report).await.unwrap();
+                assert_eq!(report.into_inner().unwrap(), SendReport { sent: 1, ..Default::default() });
+                let sent: Vec<String> = bag.lock().unwrap().iter().flat_map(|sent| sent.rcpt_to.clone()).collect();
+                assert_eq!(sent, ["a@example.com", last]);
+            }
+        }
     }
 
     #[test]

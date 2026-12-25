@@ -106,6 +106,90 @@ fn a_message_that_could_not_be_put_back_is_told() {
     assert_eq!(report.lost, LostFiles::from_iter([message]));
 }
 
+/// A draft's file, an unsent message and a template's file are gone or
+/// damaged on the disk, while every table can be read: they come from the
+/// newest automatic backup that has them. What the user deleted since that
+/// backup stays deleted, and the message is held for the user to look at.
+#[test]
+fn files_that_are_gone_come_from_a_backup() {
+    /// What happened to the files.
+    #[derive(Debug, Clone, Copy)]
+    enum Way {
+        Gone,
+        /// The newest good backup was made without them.
+        GoneSinceLong,
+        Damaged,
+    }
+    for way in [Way::Gone, Way::GoneSinceLong, Way::Damaged] {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let store = full_store(&places.store);
+        let expected = comparable(&store);
+        let me = store.accounts().unwrap()[0].id;
+        // In the backup, and deleted by the user after it.
+        let mut draft = store.draft(store.drafts().unwrap()[0].id).unwrap();
+        draft.subject = "Thrown away".into();
+        draft.attachments[0].data = b"thrown away".to_vec();
+        let draft = store.save_draft(None, &draft, NOW - 50).unwrap();
+        let file = store.store_template_file("old.txt", "text/plain", b"old").unwrap();
+        store.save_template(None, "Old", "", "Old", &[file]).unwrap();
+        let old = store.templates().unwrap().into_iter().find(|template| template.name == "Old").unwrap().id;
+        store.back_up_now(&places.backups, NOW - 180_000).unwrap();
+        store.delete_draft(draft).unwrap();
+        store.remove_template(old).unwrap();
+
+        let hashes = [ContentHash::of(b"the plan"), ContentHash::of(&raw("outgoing"))];
+        for hash in &hashes {
+            match way {
+                Way::Gone | Way::GoneSinceLong => store.blobs.remove(hash).unwrap(),
+                Way::Damaged => std::fs::write(store.blobs.path_of(hash), b"garbage").unwrap(),
+            }
+        }
+        let key = store.templates().unwrap()[0].files[0].key.clone();
+        std::fs::remove_file(crate::templates::file_path(&store.template_files, &key).unwrap()).unwrap();
+        match way {
+            Way::GoneSinceLong => {
+                store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+            }
+            Way::Gone | Way::Damaged => {}
+        }
+        std::fs::write(places.backups.join("rimu-20270101-000000.rimubackup"), b"RIMUBKUPgarbage").unwrap();
+        let backups = contents(&places.backups);
+        spoil_table(store, &places.store, "mailbox_message");
+
+        let report = recover(&places, NOW).unwrap();
+        assert!(report.salvaged_all && report.from_backup.is_none(), "{way:?}: {report:?}");
+        assert!(report.lost.is_empty(), "{way:?}: {report:?}");
+        assert_eq!(contents(&places.backups), backups, "{way:?}: backups are only read");
+        let store = Store::open(&places.store).unwrap();
+        assert_eq!(comparable(&store), expected, "{way:?}");
+        let held = &store.outbox(me).unwrap()[0];
+        assert_eq!(held.state, OutboxState::Failed, "{way:?}");
+        assert!(held.last_error.as_deref().unwrap().starts_with(crate::MAY_HAVE_BEEN_DELIVERED), "{way:?}");
+        assert!(store.blobs.get(&ContentHash::of(b"prices")).is_err(), "{way:?}: a template's file is no message file");
+    }
+}
+
+/// A table that could not be read is filled from the newest good backup,
+/// and a file that one lacks comes from an older one.
+#[test]
+fn a_file_the_newest_backup_lacks_comes_from_an_older_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let places = places(dir.path());
+    let store = full_store(&places.store);
+    let expected = comparable(&store);
+    store.back_up_now(&places.backups, NOW - 180_000).unwrap();
+    store.blobs.remove(&ContentHash::of(&raw("outgoing"))).unwrap();
+    store.block_sender("newer@example.net", NOW).unwrap();
+    store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+    store.unblock_sender("newer@example.net").unwrap();
+    spoil_table(store, &places.store, "outbox");
+    let report = recover(&places, NOW).unwrap();
+    assert_eq!(report.backup_created_at, Some(NOW - 90_000));
+    assert!(report.lost.is_empty(), "{report:?}");
+    assert_eq!(comparable(&Store::open(&places.store).unwrap()), expected);
+}
+
 /// The ids of a store's accounts and of their mailboxes.
 fn ids(store: &Store) -> (Vec<i64>, Vec<i64>) {
     let accounts: Vec<_> = store.accounts().unwrap().iter().map(|account| account.id).collect();

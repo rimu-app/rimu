@@ -37,8 +37,11 @@ pub(crate) enum Sent {
     Postponed {
         /// The server's explanation.
         reason: String,
-        /// Whether one of the action's own commands was refused, and not
-        /// something that comes before them, like opening the mailbox.
+        /// Whether the first of the action's own commands was refused, so
+        /// that this attempt changed nothing. False when the refusal was of
+        /// something that comes before them, like opening the mailbox, which
+        /// says nothing of an earlier attempt, and when commands before the
+        /// refused one were carried out.
         tried: bool,
     },
     /// Not sent, for this reason, and left queued for a later flush.
@@ -53,10 +56,23 @@ impl Sent {
     /// The outcome of a command the server refused.
     ///
     /// Input: the server's reason. Nothing may have been changed by the
-    /// action's earlier commands, since it may be sent again from the start.
+    /// action's earlier commands ([`Sent::refused_after_change`]).
     pub(crate) fn refused(reason: String) -> Sent {
         if is_temporary(&reason) {
             Sent::Postponed { reason, tried: true }
+        } else {
+            Sent::Rejected(reason)
+        }
+    }
+
+    /// The outcome of a command the server refused after it carried out
+    /// others of the same action, all of them harmless to repeat.
+    ///
+    /// Input: the server's reason. The action stays claimed, so that an undo
+    /// sends the opposite.
+    pub(crate) fn refused_after_change(reason: String) -> Sent {
+        if is_temporary(&reason) {
+            Sent::Postponed { reason, tried: false }
         } else {
             Sent::Rejected(reason)
         }
@@ -359,6 +375,7 @@ async fn send<S: ImapStream>(
     }
     match action.kind {
         ActionKind::SetFlags { add, remove } => {
+            let mut changed = false;
             for (sign, flags) in [('+', add), ('-', remove)] {
                 // A server without the keyword is not asked for it: the mark
                 // is kept here (`Store::mark_original`).
@@ -369,8 +386,9 @@ async fn send<S: ImapStream>(
                 let query = format!("{sign}FLAGS.SILENT ({})", flag_names(flags));
                 if let Some(reason) = refusal(store(session, uid, &query).await)? {
                     // A STORE that was done already is harmless to repeat.
-                    return Ok(Sent::refused(reason));
+                    return Ok(if changed { Sent::refused_after_change(reason) } else { Sent::refused(reason) });
                 }
+                changed = true;
             }
             Ok(Sent::Applied(None))
         }

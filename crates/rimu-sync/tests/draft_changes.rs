@@ -33,11 +33,32 @@ struct Setup {
     account: AccountId,
 }
 
+/// An account on a server of its own (see [`Setup::turn_to`]).
+struct Elsewhere {
+    /// The server's mailboxes.
+    state: Mailboxes,
+    /// Its address.
+    addr: SocketAddr,
+    /// The account.
+    account: AccountId,
+}
+
 impl Setup {
     /// Start the server and sync the empty account once.
     ///
     /// Returns the setup.
     async fn new() -> Self {
+        let (state, addr) = Self::server().await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path()).unwrap();
+        let account = core.store().add_account("me@example.com", "Me").unwrap();
+        let setup = Setup { state, addr, _dir: dir, core, account };
+        setup.sync().await;
+        setup
+    }
+
+    /// Start a server with the empty mailboxes. Returns them and its address.
+    async fn server() -> (Mailboxes, SocketAddr) {
         let mailbox =
             |attributes: &str| FakeMailbox { attributes: attributes.into(), uidvalidity: 1, ..Default::default() };
         let state: Mailboxes = Arc::new(Mutex::new(BTreeMap::from([
@@ -47,12 +68,20 @@ impl Setup {
             ("Trash".to_string(), mailbox("\\Trash")),
         ])));
         let addr = fake_imap::start(state.clone(), PASSWORD).await;
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(dir.path()).unwrap();
-        let account = core.store().add_account("me@example.com", "Me").unwrap();
-        let setup = Setup { state, addr, _dir: dir, core, account };
-        setup.sync().await;
-        setup
+        (state, addr)
+    }
+
+    /// Turn to another account of the same core, on a server of its own:
+    /// everything here then means that one, until this is called again with
+    /// what it returned.
+    ///
+    /// Input: the account to turn to. Returns the one it was.
+    fn turn_to(&mut self, other: Elsewhere) -> Elsewhere {
+        Elsewhere {
+            state: std::mem::replace(&mut self.state, other.state),
+            addr: std::mem::replace(&mut self.addr, other.addr),
+            account: std::mem::replace(&mut self.account, other.account),
+        }
     }
 
     /// Run one sync pass. Returns its report.
@@ -320,6 +349,70 @@ async fn only_an_older_draft_owns_versions_nobody_recorded() {
         let left: &[&str] = if older { &[] } else { &["first text", "second text"] };
         assert_eq!(setup.live_drafts(), left);
         assert!(setup.core.store().draft_tombstones(setup.account).unwrap().is_empty());
+    }
+}
+
+/// An older draft moved to another account owns nothing there: another
+/// client's version with its Message-ID stays when it is discarded, whichever
+/// account is synced first, and its copies in the old account go.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_draft_moved_to_another_account_owns_nothing_there() {
+    for old_account_first in [false, true] {
+        let mut setup = Setup::new().await;
+        let draft = setup.save(None, "first text");
+        setup.sync().await;
+        let id = setup.newest_id();
+        setup.forget_copies();
+        let (state, addr) = Setup::server().await;
+        let account = setup.core.store().add_account("me@work.example", "Me").unwrap();
+        let old = setup.turn_to(Elsewhere { state, addr, account });
+        setup.other_client_saves(&id, "second text");
+        setup.save(Some(draft), "first text");
+        setup.core.store().delete_draft(draft).unwrap();
+
+        let mut other = old;
+        for sync_old in [old_account_first, !old_account_first] {
+            if sync_old {
+                other = setup.turn_to(other);
+                assert_eq!(setup.sync().await.drafts_removed, 1, "old account first: {old_account_first}");
+                assert!(setup.live_drafts().is_empty(), "old account first: {old_account_first}");
+                other = setup.turn_to(other);
+            } else {
+                assert_eq!(setup.sync().await.drafts_removed, 0, "old account first: {old_account_first}");
+                assert_eq!(setup.live_drafts(), ["second text"], "old account first: {old_account_first}");
+            }
+        }
+        for account in [setup.account, other.account] {
+            assert!(setup.core.store().draft_tombstones(account).unwrap().is_empty());
+        }
+    }
+}
+
+/// An older draft moved away and back before either account was synced
+/// owns its unrecorded copies again; once the old account removed them, a
+/// version that turns up there later is not the draft's.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_draft_moved_back_owns_what_it_did() {
+    for synced_between in [false, true] {
+        let mut setup = Setup::new().await;
+        let draft = setup.save(None, "first text");
+        setup.sync().await;
+        let id = setup.newest_id();
+        setup.forget_copies();
+        let (state, addr) = Setup::server().await;
+        let account = setup.core.store().add_account("me@work.example", "Me").unwrap();
+        let old = setup.turn_to(Elsewhere { state, addr, account });
+        setup.save(Some(draft), "first text");
+        setup.turn_to(old);
+        if synced_between {
+            assert_eq!(setup.sync().await.drafts_removed, 1);
+            setup.other_client_saves(&id, "second text");
+        }
+        setup.save(Some(draft), "first text");
+        setup.core.store().delete_draft(draft).unwrap();
+        setup.sync().await;
+        let left: &[&str] = if synced_between { &["second text"] } else { &[] };
+        assert_eq!(setup.live_drafts(), left, "synced between: {synced_between}");
     }
 }
 

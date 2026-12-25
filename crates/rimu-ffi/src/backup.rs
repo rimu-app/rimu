@@ -487,7 +487,7 @@ pub struct RecoveryResult {
     /// How many messages on this Mac need not be downloaded again.
     pub kept_messages: u32,
     /// What was not put back, or put back without a file, because the file
-    /// is neither on this Mac nor in that backup.
+    /// is neither on this Mac nor in any automatic backup.
     #[uniffi(default)]
     pub lost: BackupLosses,
 }

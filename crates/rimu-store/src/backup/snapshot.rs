@@ -564,7 +564,8 @@ fn message_file(stored: &[u8], sources: &mut HashMap<String, FileSource>) -> Opt
 }
 
 /// The templates, by id. Their files are hashed here: the store names them
-/// by random keys. A file that is gone is left out of its template.
+/// by random keys. A file that is gone or cannot be read is still named, by
+/// a mark in place of its hash ([`TemplateFileData::missing`]).
 fn templates(
     reader: &mut Reader<'_>,
     template_files: &Path,
@@ -578,11 +579,17 @@ fn templates(
         let mut files = files.remove(&id).unwrap_or_default();
         files.sort_by_key(|file| (file.int("position"), file.int("id")));
         let files = files.iter().filter_map(|file| {
-            let key = file.text("key")?;
-            let hash = hash_file(&crate::templates::file_path(template_files, &key)?)?;
-            sources.entry(hash.clone()).or_insert(FileSource::Template(key));
+            let missing = TemplateFileData::missing(file.int("id")?);
+            let key = file.text_or_empty("key");
+            let hash = match crate::templates::file_path(template_files, &key).and_then(|path| hash_file(&path)) {
+                Some(hash) => {
+                    sources.entry(hash.clone()).or_insert_with(|| FileSource::Template(key.clone()));
+                    hash
+                }
+                None => missing,
+            };
             let (filename, mime) = (file.text_or_empty("filename"), file.text_or_empty("mime"));
-            Some(TemplateFileData { filename, mime, file: hash })
+            Some(TemplateFileData { filename, mime, file: hash, key })
         });
         templates.push(TemplateData {
             name,

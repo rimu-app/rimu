@@ -11,7 +11,9 @@
 //!    and which automatic backup fills that. From here a recovery that was
 //!    interrupted goes on with step 3.
 //! 3. A new database is made beside the old one (`new.db`), and both are put
-//!    into it, the salvaged data first: it is newer.
+//!    into it, the salvaged data first: it is newer. A file either names
+//!    that is not on this Mac is taken from the newest automatic backup that
+//!    has it.
 //! 4. The damaged files are moved into a dated directory, `moved` is
 //!    written, and the new database takes their place.
 //!
@@ -22,7 +24,7 @@
 //! Mail is downloaded again; the message files on disk are listed in the new
 //! database so that sync takes them from there (`kept_files.rs`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
@@ -34,7 +36,7 @@ use super::data::LocalData;
 use super::error::BackupError;
 use super::format::Backup;
 use super::omissions::LostFiles;
-use super::restore::{Origin, RestoreReport};
+use super::restore::{message_file, Origin, RestoreReport};
 use super::snapshot::{tables, Snapshot};
 use crate::blobs::{BlobStore, ContentHash};
 use crate::db::{Store, BLOBS_DIR, DB_NAME, TEMPLATE_FILES_DIR};
@@ -80,12 +82,13 @@ pub struct RecoveryReport {
     /// Whether all of the local-only data could be read from it.
     pub salvaged_all: bool,
     /// What was put back from an automatic backup, if one was needed and
-    /// there was a good one.
+    /// there was a good one. Files taken from backups for what was read from
+    /// the damaged database are not in it.
     pub from_backup: Option<RestoreReport>,
     /// When that backup was made, Unix seconds.
     pub backup_created_at: Option<i64>,
     /// Drafts' files, messages of the outbox and templates' files that were
-    /// named there and are neither on this Mac nor in that backup.
+    /// named there and are neither on this Mac nor in any automatic backup.
     pub lost: LostFiles,
     /// Where the damaged files are now.
     pub damaged_files: PathBuf,
@@ -298,17 +301,19 @@ fn rebuild(
         }
     }
     let store = Store::open_files(&new, &places.store)?;
-    let salvaged = Backup::read(&work.join(SALVAGED))?;
+    let mut salvaged = Backup::read(&work.join(SALVAGED))?;
     let mut backup = None;
     if !plan.incomplete.is_empty() {
         backup = automatic_backups(&places.backups).into_iter().find_map(|file| Backup::read(&file.path).ok());
     }
     let ids = backup.as_ref().map_or(salvaged.header.ids, |backup| salvaged.header.ids.max(backup.header.ids));
     store.raise_mail_ids(ids)?;
+    let mut fetched = fetch_files(&mut salvaged, messages, &places.backups)?;
     let salvaged_report = store.restore_backup(&salvaged, Origin::Own, now)?;
     let mut from_backup = None;
     if let Some(mut backup) = backup {
         keep_incomplete(backup.data_mut(), &salvaged.data, &plan.incomplete);
+        fetched.extend(fetch_files(&mut backup, messages, &places.backups)?);
         let report = store.complete_from_backup(&backup, &plan.incomplete, now)?;
         from_backup = Some((report, backup.header.created_at));
     }
@@ -316,6 +321,10 @@ fn rebuild(
     if let Some((report, _)) = &from_backup {
         lost.join(&report.lost);
         lost = store.still_lost(lost)?;
+    }
+    // Those of templates, which are stored elsewhere by now.
+    for hash in &fetched {
+        store.discard_blob_if_unused(hash);
     }
     store.raise_account_ids(ids)?;
     let kept_files = keep_message_files(&store, work, messages, now)?;
@@ -330,6 +339,69 @@ fn rebuild(
         damaged_files: places.damaged.join(&plan.folder),
         kept_files,
     })
+}
+
+/// Bring back the files a backup names and that neither it nor this Mac has
+/// from the automatic backups, each from the newest good one that has it.
+///
+/// Inputs: the backup, the message files, where they go, and the directory
+/// of automatic backups. A file is known by its hash. That of a template's
+/// file that could not be read is not known: it is found by its key and
+/// written into the data. Nothing but bytes is taken, so what the user
+/// deleted since stays deleted. Returns the files that nothing may refer to
+/// once the backup is put back, or the error of writing one; a backup that
+/// cannot be read is passed over.
+fn fetch_files(backup: &mut Backup, messages: &BlobStore, backups: &Path) -> Result<Vec<ContentHash>, BackupError> {
+    let absent = |hash: &str| message_file(hash).filter(|hash| !messages.holds(hash));
+    let named = backup.data.file_hashes().into_iter().filter(|hash| !backup.files.contains_key(*hash));
+    let mut wanted: HashMap<String, ContentHash> =
+        named.filter_map(|name| Some((name.to_string(), absent(name)?))).collect();
+    let mut fetched = Vec::new();
+    for file in automatic_backups(backups) {
+        let templates = backup.data.templates.iter_mut().flat_map(|template| &mut template.files);
+        let mut unknown: Vec<_> = templates.filter(|file| file.is_missing() && !file.key.is_empty()).collect();
+        if wanted.is_empty() && unknown.is_empty() {
+            break;
+        }
+        let Ok(older) = Backup::read(&file.path) else { continue };
+        let known = older.data.templates.iter().flat_map(|template| &template.files);
+        let known: HashMap<&str, &str> = known
+            .filter(|file| !file.key.is_empty() && older.files.contains_key(&file.file))
+            .map(|file| (file.key.as_str(), file.file.as_str()))
+            .collect();
+        for file in &mut unknown {
+            let Some(name) = known.get(file.key.as_str()) else { continue };
+            file.file = name.to_string();
+            fetched.extend(message_file(name));
+            if let Some(hash) = absent(name) {
+                wanted.insert(name.to_string(), hash);
+            }
+        }
+        if !wanted.keys().any(|name| older.files.contains_key(name)) {
+            continue;
+        }
+        let read = older.for_each_file(&mut |name, bytes| {
+            if let Some(hash) = wanted.remove(name) {
+                messages.replace(&hash, &bytes)?;
+                fetched.push(hash);
+            }
+            Ok(())
+        });
+        match read {
+            Ok(()) => {}
+            // A file could not be written, such as on a full disk.
+            Err(BackupError::Store(error)) => return Err(error.into()),
+            Err(
+                error @ (BackupError::NotABackup
+                | BackupError::TooNew { .. }
+                | BackupError::Damaged(_)
+                | BackupError::TooLarge
+                | BackupError::NothingToBackUp
+                | BackupError::NotDamaged),
+            ) => tracing::warn!(%error, "an automatic backup could not be read to its end"),
+        }
+    }
+    Ok(fetched)
 }
 
 /// Leave in a backup only what the damaged database may have held and did

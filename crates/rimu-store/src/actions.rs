@@ -114,9 +114,9 @@ pub(crate) const REFUSED_PATIENCE_SECS: i64 = 86_400;
 /// an earlier claim got no answer, so the server may have carried it out.
 pub(crate) const CLAIM: &str = "min(claimed + 1, 2)";
 
-/// SQL for `action.claimed` after a passing refusal; `?5` is whether one of
-/// the action's own commands was refused. Only that ends a claim, and only
-/// one made for that command.
+/// SQL for `action.claimed` after a passing refusal; `?5` is whether the
+/// first of the action's own commands was refused. Only that ends a claim,
+/// and only one made for that command.
 pub(crate) const UNCLAIM: &str = "CASE WHEN ?5 AND claimed <= 1 THEN 0 ELSE claimed END";
 
 /// Columns selected for an [`Action`], in the order [`action_from_row`] reads them.
@@ -302,7 +302,7 @@ impl Store {
     ///
     /// Inputs: the account, the current time in Unix seconds, and whether
     /// every mailbox was just synced. Called before the due actions are read
-    /// and at the end of a sync; see [`settle`]. Returns how many can be sent
+    /// and at the end of a sync; see `settle`. Returns how many can be sent
     /// now that could not before.
     pub fn settle_undone_actions(&self, account: AccountId, now: i64, synced: bool) -> Result<usize> {
         const WAITING: &str = "SELECT id FROM action WHERE account_id = ?1 AND state = 'pending' AND uid = 0 ORDER BY id";
@@ -326,7 +326,8 @@ impl Store {
     /// still inside their undo window are left out, and so are those waiting
     /// after a passing refusal ([`Store::postpone_action`]) with every later
     /// action on the same message, since changes to a message keep their
-    /// order, and an opposite whose copy is not known yet ([`settle`]).
+    /// order, and an opposite whose copy is not known yet
+    /// ([`Store::settle_undone_actions`]).
     pub fn due_actions(&self, account: AccountId, now: i64) -> Result<Vec<Action>> {
         self.read(|conn| {
             let sql =
@@ -486,8 +487,9 @@ impl Store {
 
     /// Record that the server refused an action for a reason that may pass.
     ///
-    /// Inputs: the action id, the server's reason, whether it refused one of
-    /// the action's own commands (not only to open the mailbox) and the
+    /// Inputs: the action id, the server's reason, whether it refused the
+    /// first of the action's own commands (not only to open the mailbox, nor
+    /// after it carried out another of them) and the
     /// current time in Unix seconds. The action stays queued and is due again
     /// after a pause as long as it has been refused so far, from a minute to
     /// an hour. A refused command ends the claim, unless an earlier attempt
@@ -720,10 +722,34 @@ fn undo_queued(tx: &Transaction<'_>, id: ActionId) -> Result<bool> {
         return Ok(false);
     }
     if queued.claimed {
-        return queue_opposite(tx, &queued.action, queued.prev_flags);
+        let undone = queue_opposite(tx, &queued.action, queued.prev_flags)?;
+        if undone {
+            drop_paused_flags(tx, &queued.action)?;
+        }
+        return Ok(undone);
     }
     revert(tx, &queued.action, queued.prev_flags)?;
     Ok(true)
+}
+
+/// Drop a flag change that waits after a passing refusal, once its opposite
+/// is queued.
+///
+/// Inputs: the transaction and the action. The opposite sets every flag the
+/// change may have changed, so there is nothing left to repeat, and it need
+/// not wait for that. A change that may be under way stays, as does every
+/// other kind of action. Returns an error if the statement fails.
+fn drop_paused_flags(tx: &Transaction<'_>, action: &Action) -> Result<()> {
+    match action.kind {
+        ActionKind::SetFlags { .. } => {
+            tx.execute(
+                "DELETE FROM action WHERE id = ?1 AND refused_since IS NOT NULL AND not_before > unixepoch()",
+                [action.id.0],
+            )?;
+        }
+        ActionKind::Move { .. } | ActionKind::AddLabel { .. } | ActionKind::RemoveLabel | ActionKind::Delete => {}
+    }
+    Ok(())
 }
 
 /// Queue the opposite of an action the server has applied, in a transaction.
@@ -848,7 +874,7 @@ fn waiting_opposite(tx: &Transaction<'_>, action: &Action) -> Result<Option<Acti
 /// the same again since, when no copy turned up within a day, and when the
 /// server refused the action: that one may still have been carried out by an
 /// attempt without an answer, so this is decided by where the next complete
-/// sync finds the message. Returns whether the opposite can be sent now.
+/// sync, if there is one within that day, finds the message. Returns whether the opposite can be sent now.
 fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<bool> {
     let Some(Queued { action, prev_flags, not_before, .. }) = load_action(tx, id)? else { return Ok(false) };
     let back_to = match action.kind {
@@ -865,12 +891,18 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<
     {
         return Ok(false);
     }
-    // The placeholder goes when the server refuses the move (see `revert`).
+    // How `revert` leaves the opposite of an action the server refused.
     let refused = match back_to {
         Some(home) => copy_at(tx, home, -id.0)?.is_none(),
-        None => false,
+        None => tx
+            .prepare_cached("SELECT 1 FROM action WHERE id = ?1 AND refused_since IS NOT NULL")?
+            .exists([id.0])?,
     };
+    let expired = not_before < now - DONE_RETENTION_SECS;
     if refused && !synced {
+        if expired {
+            revert(tx, &action, prev_flags)?;
+        }
         return Ok(false);
     }
     let done_again = tx.prepare_cached(&format!("{made_by} AND id > ?3"))?.exists(params![doc, mailbox, id.0])?;
@@ -886,7 +918,7 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<
                 insert_copy(tx, home, -id.0, action.doc_id, copy.flags)?;
             }
             tx.execute(
-                "UPDATE action SET uid = ?2, prev_flags = ?3, not_before = 0,
+                "UPDATE action SET uid = ?2, prev_flags = ?3, not_before = 0, refused_since = NULL,
                                    uidvalidity = (SELECT uidvalidity FROM mailbox WHERE id = action.mailbox_id)
                  WHERE id = ?1",
                 params![id.0, copy.uid, copy.flags],
@@ -894,7 +926,7 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<
             Ok(true)
         }
         Some(_) | None => {
-            if done_again || back_already || refused || not_before < now - DONE_RETENTION_SECS {
+            if done_again || back_already || refused || expired {
                 revert(tx, &action, prev_flags)?;
             }
             Ok(false)
@@ -1072,9 +1104,10 @@ pub(crate) fn drop_pending_actions_in(tx: &Transaction<'_>, mailbox: MailboxId) 
 /// Put the local rows back to their state before an action and delete it.
 ///
 /// Inputs: the transaction, the action and the copy's flags before it. An
-/// opposite of it that waits for the copy it was to make goes too, except
-/// that of a move, which only stops showing: [`settle`] decides on it.
-/// Returns an error if a statement fails.
+/// opposite of it that waits for the copy it was to make stays, since an
+/// attempt without an answer may have made that copy: [`settle`] decides on
+/// it. It learns of this by a move's no longer showing, and by the time in
+/// `refused_since` for an added label. Returns an error if a statement fails.
 fn revert(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<()> {
     match action.kind {
         ActionKind::SetFlags { add, remove } => {
@@ -1104,7 +1137,7 @@ fn revert(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<()> 
                 params![label.0, -action.id.0],
             )?;
             if let Some(opposite) = waiting_opposite(tx, action)? {
-                drop_queued(tx, opposite)?;
+                tx.execute("UPDATE action SET refused_since = unixepoch() WHERE id = ?1", [opposite.0])?;
             }
         }
         ActionKind::RemoveLabel | ActionKind::Delete => {

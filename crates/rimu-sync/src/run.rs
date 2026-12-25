@@ -23,9 +23,10 @@ pub struct RunReport {
     pub sent: SendReport,
     /// IMAP results.
     pub sync: SyncReport,
-    /// Why the due mail could not be sent, when sending failed as a whole
-    /// (no SMTP server configured, no connection, login refused, the
-    /// connection broke); the mail stays queued and the IMAP part ran anyway.
+    /// Why due mail could not be sent, when sending stopped (no SMTP server
+    /// configured, no connection, login refused, the connection broke). What
+    /// was not tried stays queued, `sent` counts what went before, and the
+    /// IMAP part ran anyway.
     pub send_error: Option<String>,
 }
 
@@ -62,9 +63,14 @@ fn send_lock(account: AccountId) -> Arc<tokio::sync::Mutex<()>> {
 /// When no SMTP server is configured or the connection or login fails,
 /// every due message stays queued with the failure recorded on it (its
 /// attempt count, time and error, as the outbox shows them); it is tried
-/// again on the next round or delivery pass, not at once. Returns the
-/// counts, or that error.
-async fn send_outgoing(core: &Core, account: &Account, credential: &Credential) -> Result<SendReport> {
+/// again on the next round or delivery pass, not at once. What was sent and
+/// refused is added to `report`, also before an error. Returns that error.
+async fn send_outgoing(
+    core: &Core,
+    account: &Account,
+    credential: &Credential,
+    report: &Mutex<SendReport>,
+) -> Result<()> {
     let lock = send_lock(account.id);
     let _sending = lock.lock().await;
     let recovered = tokio::task::block_in_place(|| core.store().recover_interrupted_outgoing(account.id))?;
@@ -73,13 +79,13 @@ async fn send_outgoing(core: &Core, account: &Account, credential: &Credential) 
     }
     let server = account.smtp.clone().map(|(host, port)| SmtpServer { host, port });
     let needs_copy = server.as_ref().is_some_and(|server| !server.saves_sent_mail());
-    send_connecting(core, account.id, needs_copy, || async {
+    let connect = || async {
         let server = server
             .as_ref()
             .ok_or_else(|| SyncError::Smtp("mail is waiting but no SMTP server is configured".into()))?;
         connect_smtp_with(server, account.login_name(), credential).await
-    })
-    .await
+    };
+    send_connecting(core, account.id, needs_copy, connect, report).await
 }
 
 /// Send an account's due mail, keeping a failure to send as data.
@@ -88,18 +94,23 @@ async fn send_outgoing(core: &Core, account: &Account, credential: &Credential) 
 /// access token the SMTP server refuses is replaced and sending tried once
 /// more ([`with_credential`]). A failure of the server or the connection
 /// (no SMTP server configured, no connection, login refused, a broken
-/// conversation) is logged and returned as its text next to empty counts,
-/// so the IMAP part of the caller still runs. Returns the counts and that
-/// text, or an error only when the local store fails.
+/// conversation) is logged and returned as its text next to the counts of
+/// what went before it, so the IMAP part of the caller still runs. Returns
+/// the counts and that text, or an error only when the local store fails.
 async fn send_reporting(
     core: &Core,
     account: &Account,
     credentials: &dyn CredentialSource,
 ) -> Result<(SendReport, Option<String>)> {
-    let sending =
-        with_credential(credentials, |credential| async move { send_outgoing(core, account, &credential).await });
-    match sending.await {
-        Ok(report) => Ok((report, None)),
+    let report = Mutex::new(SendReport::default());
+    let report_to = &report;
+    let sending = with_credential(credentials, |credential| async move {
+        send_outgoing(core, account, &credential, report_to).await
+    });
+    let result = sending.await;
+    let report = *report.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    match result {
+        Ok(()) => Ok((report, None)),
         Err(e @ SyncError::Core(_)) => Err(e),
         Err(
             e @ (SyncError::Io(_)
@@ -111,8 +122,8 @@ async fn send_reporting(
             | SyncError::Smtp(_)
             | SyncError::Protocol(_)),
         ) => {
-            tracing::warn!(account = account.id.0, error = %e, "could not send; the mail stays queued");
-            Ok((SendReport::default(), Some(e.to_string())))
+            tracing::warn!(account = account.id.0, error = %e, ?report, "could not send the rest; it stays in the outbox");
+            Ok((report, Some(e.to_string())))
         }
     }
 }

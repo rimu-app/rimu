@@ -269,6 +269,7 @@ fn a_hostile_file_does_no_harm() {
         filename: filename.into(),
         mime: "text/plain\r\nX: y".into(),
         file: "../../../../etc/passwd".into(),
+        key: "../../../../etc/passwd".into(),
     };
     let rule = |kind: &str| RuleData {
         name: "r".into(),
@@ -348,6 +349,50 @@ fn what_is_lost_with_a_missing_file_is_told() {
     let report = source.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
     assert_eq!((report.already_there.drafts, report.already_there.outbox), (1, 1));
     assert!(report.lost.is_empty() && report.missing_files == 0, "{report:?}");
+}
+
+/// Files of a template that are gone or cannot be read: the export names
+/// them, and it, its summary and an import count each, also two of one
+/// name. The template comes back with the files that are left.
+#[test]
+fn a_templates_missing_files_are_told() {
+    let old = tempfile::tempdir().unwrap();
+    let source = full_store(old.path());
+    let file = |name: &str| source.store_template_file(name, "text/plain", name.as_bytes()).unwrap();
+    let files = [file("gone.txt"), file("kept.txt"), file("broken.txt"), file("gone.txt")];
+    source.save_template(None, "Terms", "", "Our terms", &files).unwrap();
+    let path = |at: usize| crate::templates::file_path(&source.template_files, &files[at].key).unwrap();
+    for at in [0, 2, 3] {
+        std::fs::remove_file(path(at)).unwrap();
+    }
+    // Something is in its place that cannot be read as a file.
+    std::fs::create_dir(path(2)).unwrap();
+
+    let exported = source.export_backup(&old.path().join("x"), NOW).unwrap();
+    let named: Vec<_> = exported.omitted_files.iter().map(|file| (file.name.as_str(), file.reason)).collect();
+    use super::super::omissions::OmissionReason::Unreadable;
+    assert_eq!(named, [("gone.txt", Unreadable), ("broken.txt", Unreadable), ("gone.txt", Unreadable)]);
+    let omitted = OmittedFiles { unreadable: 3, ..OmittedFiles::default() };
+    let lost = LostParts { template_files: 3, ..LostParts::default() };
+    let backup = Backup::read(&old.path().join("x")).unwrap();
+    let summary = backup.summary().unwrap();
+    assert_eq!((summary.missing_files, summary.omitted, summary.without), (3, omitted, lost));
+
+    for origin in [Origin::Own, Origin::ChosenFile] {
+        let new = tempfile::tempdir().unwrap();
+        let store = Store::open(new.path()).unwrap();
+        let report = store.restore_backup(&backup, origin, NOW).unwrap();
+        assert_eq!((report.missing_files, report.omitted, LostParts::of(&report.lost)), (3, omitted, lost));
+        assert_eq!((report.unusable, report.added.templates), (0, 2));
+        let templates = store.templates().unwrap();
+        let terms = templates.iter().find(|template| template.name == "Terms").unwrap();
+        let left: Vec<&str> = terms.files.iter().map(|file| file.filename.as_str()).collect();
+        assert_eq!(left, ["kept.txt"]);
+    }
+
+    // The template is there, as it is in the backup.
+    let report = source.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+    assert_eq!((report.already_there.templates, report.missing_files), (2, 0));
 }
 
 /// Of what one restore lost, a later one that has the files makes good the

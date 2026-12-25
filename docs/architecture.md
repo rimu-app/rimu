@@ -173,12 +173,17 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   of a move or an added label acts on a copy whose UID is not known yet: it
   is queued with UID 0, is not due, and gets the UID from `COPYUID` or from
   the next sync that finds the copy (`settle_undone_actions`); without one it
-  is given up after a day. A refusal that may pass (`refusals.rs`: a
+  is given up after a day, or after the next complete sync when the server
+  refused the action: an attempt without an answer may have made the copy all
+  the same. A refusal that may pass (`refusals.rs`: a
   response code such as `UNAVAILABLE` or `INUSE`, or words like "try again")
   leaves the action queued instead: it is sent again after a pause that grows
   from a minute to an hour (`postpone_action`, `action.refused_since`,
   migration 0054), later changes to the same message wait for it, and after
-  a day it is rolled back. A moved message shows in its destination at once
+  a day it is rolled back. A refusal ends the claim only when it was of the
+  action's first command and no earlier attempt went unanswered; undone after
+  that, or after half of a flag change, the opposite is still sent. A moved
+  message shows in its destination at once
   through a placeholder copy with a negative UID, replaced by the real UID
   from `COPYUID` when the UIDVALIDITY `COPYUID` names is the one stored for
   the destination (recorded then if the destination has none and no copy
@@ -402,7 +407,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   no copies known (`copies_unrecorded`, migration 0065, on the draft and its
   tombstone; without that mark "no copies" means that none is its own, and
   nothing is deleted; with it, everything under its Message-ID goes when it is
-  sent or discarded): the next sync compares the server's version with it
+  sent or discarded; it holds for that account only, not for one the draft is
+  moved to): the next sync compares the server's version with it
   (`recognise_draft_copies`), takes one that says the same for its own, and
   otherwise keeps both.
 - `address`: people seen in mail, with how often the user wrote to them and
@@ -619,14 +625,16 @@ must always be readable. A file of a newer format is refused with that reason.
 Limits: 100 MiB a file, 1 GiB and 10 000 files in all, 64 MiB of JSON. A file
 over a limit, gone from the disk or unreadable is left out and counted
 (`missing_files`), by reason (`OmittedFiles`; an earlier version noted no
-reasons). Only the result of the export that made it also names these files
+reasons). A template's file that cannot be read has no known hash and is named
+by a mark instead (`TemplateFileData::missing`). Only the result of the export that made it also names these files
 (`omitted_files`: a filename, or an unsent message's subject); the file has no
 such list and the log gets no names. A draft or template comes back without
 such a file and a message of the outbox not at all; the summary of a file says
 how many there are (`without`), and the reports of an import and a recovery
 which were lost (`LostFile`). Those are counted by draft, by account and
-message, and by template, not by file: several may have shared one. Rimu's own backup is completed with files still on this Mac, so
-in a recovery only what is on neither side is lost.
+message, and by template, not by file: several may have shared one. Rimu's own
+backup is completed with files still on this Mac, and in a recovery with those
+of the automatic backups, so only what is in none of these is lost.
 
 ### Automatic backups
 
@@ -695,6 +703,11 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
 3. Build a new database beside it: first the salvaged data, then, for the noted
    tables only, the newest automatic backup that is whole. What the user
    deleted since that backup stays deleted wherever the table could be read.
+   A file that a draft, an unsent message or a template of either still names
+   and that is gone or damaged on this Mac is taken from the newest automatic
+   backup that has it (`fetch_files`): by its hash, or for a template's file by
+   its random key, which backups note since the hash went with the file. Only
+   bytes are taken this way, no rows.
 4. Move the damaged files to `<data>/damaged/<time>/`, delete the search index
    and the vectors (they name messages by row id), put the new database in
    place.
@@ -1245,7 +1258,8 @@ books and hands out work; the app moves messages into the system's index.
   When the SMTP server is not set, cannot be reached or refuses the login,
   the due mail stays queued with that error on it and is tried again on the
   next round or delivery pass; the IMAP part runs anyway, and the report
-  carries the error (`send_error`, bridged in `SyncSummary` and
+  carries the error (`send_error`, next to the counts of what was sent and
+  refused before it, bridged in `SyncSummary` and
   `DeliverySummary`).
 - Every network step has a time limit (30 s to connect and log in, 60 s per
   command, 5 min per download batch). A timeout drops the connection. An
