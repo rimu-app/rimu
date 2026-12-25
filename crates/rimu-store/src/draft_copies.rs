@@ -96,30 +96,7 @@ impl Store {
     /// draft keeps them until its copies are removed). Returns none for a
     /// draft that was never uploaded, or not since the store keeps them.
     pub fn draft_copies(&self, account: AccountId, message_id: &str) -> Result<Vec<DraftCopy>> {
-        self.read(|conn| {
-            let mut stmt = conn.prepare_cached(
-                "SELECT mailbox_id, uidvalidity, uid, content_hash FROM draft_copy
-                 WHERE account_id = ?1 AND message_id = ?2 ORDER BY id",
-            )?;
-            let rows = stmt
-                .query_map(params![account.0, message_id], |row| {
-                    let place: (Option<i64>, Option<u32>, Option<u32>) = (row.get(0)?, row.get(1)?, row.get(2)?);
-                    Ok((place, row.get::<_, Vec<u8>>(3)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows.into_iter()
-                .map(|(place, hash)| {
-                    let place = match place {
-                        (Some(mailbox), Some(uidvalidity), Some(uid)) => {
-                            Some(CopyPlace { mailbox: MailboxId(mailbox), uidvalidity, uid })
-                        }
-                        // The mailbox was deleted, or the place never known.
-                        (None, _, _) | (_, None, _) | (_, _, None) => None,
-                    };
-                    Ok(DraftCopy { place, content_hash: ContentHash::from_slice(&hash)? })
-                })
-                .collect()
-        })
+        self.read(|conn| copies_of(conn, account, message_id))
     }
 
     /// Remember a version of a draft that is about to be uploaded.
@@ -325,6 +302,34 @@ impl Store {
             Ok(rows)
         })
     }
+}
+
+/// [`Store::draft_copies`] on a connection.
+///
+/// Inputs and return value: the same, after the connection.
+pub(crate) fn copies_of(conn: &rusqlite::Connection, account: AccountId, message_id: &str) -> Result<Vec<DraftCopy>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT mailbox_id, uidvalidity, uid, content_hash FROM draft_copy
+         WHERE account_id = ?1 AND message_id = ?2 ORDER BY id",
+    )?;
+    let rows = stmt
+        .query_map(params![account.0, message_id], |row| {
+            let place: (Option<i64>, Option<u32>, Option<u32>) = (row.get(0)?, row.get(1)?, row.get(2)?);
+            Ok((place, row.get::<_, Vec<u8>>(3)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter()
+        .map(|(place, hash)| {
+            let place = match place {
+                (Some(mailbox), Some(uidvalidity), Some(uid)) => {
+                    Some(CopyPlace { mailbox: MailboxId(mailbox), uidvalidity, uid })
+                }
+                // The mailbox was deleted, or the place never known.
+                (None, _, _) | (_, None, _) | (_, _, None) => None,
+            };
+            Ok(DraftCopy { place, content_hash: ContentHash::from_slice(&hash)? })
+        })
+        .collect()
 }
 
 /// What [`settle_draft`] found for one draft.

@@ -69,6 +69,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0062_restored_data.sql"),
     include_str!("../migrations/0063_scans.sql"),
     include_str!("../migrations/0064_files_in_the_text.sql"),
+    include_str!("../migrations/0065_draft_copies_unrecorded.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -178,6 +179,35 @@ mod tests {
     /// The migration that adds the table `garbled_text` lists the messages
     /// whose stored text looks garbled, in each form it takes, and leaves
     /// ordinary mail in many alphabets alone.
+    /// Drafts and deletions from before the copies were kept say so; those
+    /// with a known copy do not.
+    #[test]
+    fn stored_drafts_without_known_copies_are_marked() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("ADD COLUMN copies_unrecorded")).unwrap();
+        migrate_to(&conn, version as u32);
+        conn.execute_batch(
+            "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
+             INSERT INTO draft (id, account_id, to_list, subject, markdown, updated_at, message_id)
+             VALUES (1, 1, '', '', '', 0, 'old@x'), (2, 1, '', '', '', 0, 'known@x');
+             INSERT INTO draft_tombstone (account_id, message_id) VALUES (1, 'old-gone@x'), (1, 'known-gone@x');
+             INSERT INTO draft_copy (account_id, message_id, content_hash) VALUES (1, 'known@x', x'01'), (1, 'known-gone@x', x'02');",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let marked: Vec<String> = conn
+            .prepare(
+                "SELECT message_id FROM draft WHERE copies_unrecorded = 1
+                 UNION ALL SELECT message_id FROM draft_tombstone WHERE copies_unrecorded = 1",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(marked, ["old@x", "old-gone@x"]);
+    }
+
     #[test]
     fn stored_garbled_messages_are_listed() {
         let mut conn = Connection::open_in_memory().unwrap();

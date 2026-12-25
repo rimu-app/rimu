@@ -315,7 +315,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   before or after the message went, the search for copies, STORE, UID
   EXPUNGE) is logged and leaves the work for the next pass: the draft stays
   `dirty`, and a tombstone is cleared only after a search answered OK found
-  its copies and their deletion was answered OK. Only a lost connection or
+  its copies and their deletion was answered OK. A round and a delivery pass
+  that overlap take turns (a lock per account, held from before the pending
+  work is read), and right before a deletion the tombstone and its copies are
+  read again (`pending_draft_removal`): if they changed, by another process,
+  nothing is deleted in this pass. Only a lost connection or
   a time limit ends the pass there. Each
   save counts up the draft's `revision` (migration 0025), and an upload
   clears `dirty` only if the draft is still at the revision it uploaded, so
@@ -355,7 +359,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   dropped draft may be open in a window: its id stays in `draft_dropped`,
   and saving under it creates the draft again with a Message-ID of its own.
   Sending or discarding it ends that. A draft from before migration 0052 has
-  no copies known: the next sync compares the server's version with it
+  no copies known (`copies_unrecorded`, migration 0065, on the draft and its
+  tombstone; without that mark "no copies" means that none is its own, and
+  nothing is deleted; with it, everything under its Message-ID goes when it is
+  sent or discarded): the next sync compares the server's version with it
   (`recognise_draft_copies`), takes one that says the same for its own, and
   otherwise keeps both.
 - `address`: people seen in mail, with how often the user wrote to them and

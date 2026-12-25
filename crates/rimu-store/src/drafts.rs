@@ -5,7 +5,7 @@ use rusqlite::{params, OptionalExtension, Transaction};
 
 use crate::blobs::ContentHash;
 use crate::db::Store;
-use crate::draft_copies::adopt_copy;
+use crate::draft_copies::{adopt_copy, copies_of, DraftCopy};
 use crate::error::{Result, StoreError};
 use crate::types::AccountId;
 
@@ -553,6 +553,18 @@ pub struct DraftUpload {
     pub revision: i64,
 }
 
+/// A sent or discarded draft to remove from the server, as
+/// [`Store::pending_draft_removal`] read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftRemoval {
+    /// The server copies known to be the draft's own.
+    pub copies: Vec<DraftCopy>,
+    /// Whether everything with the draft's `Message-ID` goes: its copies
+    /// were made before the store kept them, and none is known. With no
+    /// known copy and this false, the draft has nothing on the server.
+    pub every_version_is_own: bool,
+}
+
 impl Store {
     /// Drafts of an account whose saved content has not been uploaded yet.
     pub fn drafts_to_upload(&self, account: AccountId) -> Result<Vec<DraftUpload>> {
@@ -589,6 +601,28 @@ impl Store {
             let mut stmt = conn.prepare_cached("SELECT message_id FROM draft_tombstone WHERE account_id = ?1")?;
             let rows = stmt.query_map([account.0], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
             Ok(rows)
+        })
+    }
+
+    /// What is known now of a sent or discarded draft that must still be
+    /// removed from the server.
+    ///
+    /// Inputs: the account and the draft's `Message-ID`. Returns the copies
+    /// that are its own, read in one snapshot with whether the removal is
+    /// still pending; `None` when it is not (another pass did it).
+    pub fn pending_draft_removal(&self, account: AccountId, message_id: &str) -> Result<Option<DraftRemoval>> {
+        self.read(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let unrecorded: Option<bool> = tx
+                .query_row(
+                    "SELECT copies_unrecorded FROM draft_tombstone WHERE account_id = ?1 AND message_id = ?2",
+                    params![account.0, message_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(unrecorded) = unrecorded else { return Ok(None) };
+            let copies = copies_of(&tx, account, message_id)?;
+            Ok(Some(DraftRemoval { every_version_is_own: unrecorded && copies.is_empty(), copies }))
         })
     }
 
@@ -640,8 +674,8 @@ pub(crate) fn write_draft(
             let replaced = attachment_hashes(tx, id)?;
             // Moved to another account: the old account's copy goes, as for a discarded draft.
             tx.execute(
-                "INSERT OR IGNORE INTO draft_tombstone (account_id, message_id)
-                 SELECT account_id, message_id FROM draft
+                "INSERT OR IGNORE INTO draft_tombstone (account_id, message_id, copies_unrecorded)
+                 SELECT account_id, message_id, copies_unrecorded FROM draft
                  WHERE id = ?1 AND account_id <> ?2 AND message_id IS NOT NULL",
                 params![id.0, content.account.0],
             )?;
@@ -885,8 +919,8 @@ pub(crate) fn delete_draft_rows(tx: &Transaction<'_>, id: DraftId) -> Result<(bo
     let hashes = attachment_hashes(tx, id)?;
     // The server may hold a copy: remember to remove it.
     tx.execute(
-        "INSERT OR IGNORE INTO draft_tombstone (account_id, message_id)
-         SELECT account_id, message_id FROM draft WHERE id = ?1 AND message_id IS NOT NULL",
+        "INSERT OR IGNORE INTO draft_tombstone (account_id, message_id, copies_unrecorded)
+         SELECT account_id, message_id, copies_unrecorded FROM draft WHERE id = ?1 AND message_id IS NOT NULL",
         [id.0],
     )?;
     let existed = tx.execute("DELETE FROM draft WHERE id = ?1", [id.0])? > 0;

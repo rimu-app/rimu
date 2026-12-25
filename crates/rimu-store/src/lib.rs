@@ -77,7 +77,7 @@ pub use damage::StoreProblem;
 pub use db::Store;
 pub use deletions::{may_delete_for_good, DeletionPart, DeletionPlan, DeletionScope, OtherCopy};
 pub use draft_copies::{CopyPlace, DraftCopy, DraftCopyId, SettledDrafts, UnchangedDraft};
-pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftSummary, DraftUpload, DraftVersion};
+pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftRemoval, DraftSummary, DraftUpload, DraftVersion};
 pub use error::{Result, StoreError};
 pub use fence::{Fenced, PassFence, Superseded};
 pub use hosts::{host_is_or_under, is_gmail_host};
