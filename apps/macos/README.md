@@ -3329,8 +3329,10 @@ goes into its text, however long that takes to appear, and never acts on the
 mail behind (`EditorsAhead`), nor goes into another text that still has the
 keyboard. A click, choosing something else or Esc ends the wait and drops what
 was typed; from then on the keys act on the mail again, also while the editor
-is still being opened. A chord with Command or Control is not kept: New
+is still being opened. A reply or forward that cannot be started leaves the
+reply that is there as it is, and what was typed for it is dropped. A chord with Command or Control is not kept: New
 Message, Quit and the like work, Paste goes nowhere until the text is there.
+The same goes for "Full editor" (`Cmd+O`), from the key on.
 
 While a compose window has the keyboard (`ComposeCenter.hasKeyboard`; a file
 panel in front of it counts as the window) the menus' commands about mail,

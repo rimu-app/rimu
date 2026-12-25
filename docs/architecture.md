@@ -4098,7 +4098,12 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   the reply box says whose the text with the keyboard is, as the model can be
   about another conversation before the views are. The keys are the window's
   again when something is clicked or chosen, or Esc pressed, which also drops
-  what was kept, and when nothing opens or the draft is closed. No time limit
+  what was kept, and when nothing opens or the draft is closed: they are for
+  one opening of it, and opened again it starts with none. A reply or forward
+  that cannot be made leaves the box of another one as it is, closed or open.
+  When the conversation's saved reply has its own window and answers another
+  message, that window comes forward, and the keys until then are swallowed
+  (`EditorsAhead.opensAnother`). No time limit
   gives them back: the next key would act on the mail then. While a call to the
   core hangs, a click or Esc is the way out; the editor still opens when the
   call returns, without what was typed for it. For the same reason every reply
@@ -4108,7 +4113,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   in, a compose window those of all. A reply that Undo brings back in another
   tab or window comes in front for them (`showRestoredBox`), without that
   counting as a choice; when something else was chosen since, it waits where it
-  is, and what was typed is dropped. Only Undo of a folder's renaming
+  is, and what was typed is dropped. A draft that moves from its box into a
+  window of its own (`EditorsAhead.moves`) has the keys there: the box's text,
+  which has the keyboard until its view is gone, gets no more of them. Only Undo of a folder's renaming
   or deletion, and of the making of one that is not on screen, holds nothing
   back: the server takes its time for it.
   What can be taken back for a limited time only (a send, also a scheduled or
