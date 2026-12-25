@@ -1385,7 +1385,9 @@ books and hands out work; the app moves messages into the system's index.
   or stalled connection before the end of the data went out, puts it back
   to queued for a retry, since a server never keeps a message whose final
   dot it did not get. A server that hangs up during the data after a 5xx or
-  4xx reply (552, too large) is taken at its word, and so is one that hangs
+  4xx reply (552, too large), or then takes no more of it, is taken at its
+  word (`cut_off`: its reply is read before the upload counts as failed, for
+  at most a second when the upload just stood still), and so is one that hangs
   up right after such a reply or at the RSET that follows it: the message is
   settled by the reply, and the pass connects again for the messages it has
   not tried (`send_connecting`). Every such reply, to MAIL, RCPT, DATA or the

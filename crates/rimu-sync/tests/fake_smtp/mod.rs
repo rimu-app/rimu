@@ -19,7 +19,9 @@
 //! An address at `mail550.held.example` (a sender), `rcpt451.held.example`,
 //! `data554.held.example` or `end552.held.example` (a recipient), with any
 //! 4xx or 5xx code, gets that code at that point, and the RSET after it is
-//! answered only once the [`Gate`] opens.
+//! answered only once the [`Gate`] opens. At `body552.stuck.example`, with
+//! any such code, it gives that code after the first line of the data, reads
+//! nothing from then on and does not hang up.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -99,7 +101,15 @@ fn address_of(line: &str) -> String {
 /// Inputs: the address and the point the conversation is at: `mail`, `rcpt`,
 /// `data` or `end`. Returns the reply line when the address asks for one there.
 fn refusal_at(address: &str, point: &str) -> Option<String> {
-    let code = address.split_once('@')?.1.strip_suffix(".held.example")?.strip_prefix(point)?;
+    scripted(address, ".held.example", point)
+}
+
+/// The reply line scripted by an address under a domain.
+///
+/// Inputs: the address, the domain and the point the conversation is at.
+/// Returns the line when the address asks for one there.
+fn scripted(address: &str, domain: &str, point: &str) -> Option<String> {
+    let code = address.split_once('@')?.1.strip_suffix(domain)?.strip_prefix(point)?;
     Some(format!("{code} {}.0.0 not now\r\n", &code[..1]))
 }
 
@@ -171,6 +181,10 @@ async fn serve<S: AsyncRead + AsyncWrite>(connection: S, bag: Mailbag, gate: Arc
             let (mut line_count, mut ended) = (0, false);
             while let Ok(Some(body_line)) = lines.next_line().await {
                 line_count += 1;
+                if let Some(refusal) = rcpt_to.iter().find_map(|rcpt| scripted(rcpt, ".stuck.example", "body")) {
+                    let _ = write.write_all(refusal.as_bytes()).await;
+                    std::future::pending::<()>().await;
+                }
                 if line_count % 100 == 0 {
                     if is_at("@crawl.example") {
                         tokio::time::sleep(Duration::from_millis(20)).await;
