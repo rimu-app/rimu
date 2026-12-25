@@ -15,6 +15,7 @@ mod folders;
 mod garbled_text;
 mod index_refill;
 mod invite;
+mod left_drafts;
 mod logos;
 mod message_source;
 mod oauth_sources;
@@ -326,6 +327,8 @@ pub struct Rimu {
     /// Each account's running sync rounds, delivery passes and live
     /// connection, which removing the account stops and waits for.
     work: Arc<account_work::AccountWork>,
+    /// The saved drafts opened while an account is being removed.
+    opened: left_drafts::OpenedDrafts,
     /// Whether stored mail is still being put into the search index.
     refill: Arc<index_refill::IndexRefill>,
     /// Access-token sources for accounts that sign in with Google or
@@ -379,6 +382,7 @@ impl Rimu {
             observer: Arc::new(Mutex::new(None)),
             pushes: Mutex::new(HashMap::new()),
             work: Arc::new(account_work::AccountWork::default()),
+            opened: left_drafts::OpenedDrafts::default(),
             refill,
             oauth_sources: oauth_sources::OAuthSources::default(),
             data_dir: dir.to_path_buf(),
@@ -697,31 +701,55 @@ impl Rimu {
 
     /// Remove an account from this device.
     ///
-    /// Input: the account. First stops the account's work and waits for it
+    /// Inputs: the account, the saved drafts that stay (those the user has
+    /// open) and those the user chose to delete. First stops the account's work and waits for it
     /// to end: its live connection, and any sync round or delivery pass
     /// running for it, which end at their next network wait and return a
     /// `NotFound` error, but not before the message being handed to the
     /// server is through (10 seconds at most; no other follows it). Until the
     /// removal is over, new ones (and
     /// [`Rimu::start_push`]) fail the same way. Then deletes its local mail,
-    /// drafts and queued work; nothing changes on the server. Blocks until
+    /// drafts and queued work; nothing changes on the server. Of its saved
+    /// drafts those named to stay are kept without an account
+    /// ([`Rimu::left_drafts`]), and so is one that was made, or saved again,
+    /// after this was called, or opened since then ([`Rimu::load_draft`]),
+    /// unless it is named to be deleted. Blocks until
     /// done: call it off the main thread. Asked for twice at once, the second
     /// call finds the account gone and fails with `NotFound`. The caller
     /// removes the account's secret from the Keychain. Returns how many
     /// messages were deleted locally, and what waited to go out: a message
-    /// that was not handed to the server comes back as a draft, which is
-    /// stored nowhere any more.
-    pub fn remove_account(&self, account_id: i64) -> Result<RemovedAccount> {
+    /// that was not handed to the server comes back as a draft without an
+    /// account, stored in the step that deletes the account.
+    pub fn remove_account(
+        &self,
+        account_id: i64,
+        kept_drafts: Vec<i64>,
+        deleted_drafts: Vec<i64>,
+    ) -> Result<RemovedAccount> {
+        // Before anything is waited for: what is written or opened meanwhile stays.
+        let noting = self.opened.note_from_now();
+        let ids = |drafts: Vec<i64>| drafts.into_iter().map(DraftId).collect::<Vec<_>>();
+        let (kept, deleted) = (ids(kept_drafts), ids(deleted_drafts));
+        let mut going = self.core.store().drafts_going_with(AccountId(account_id), &kept, &deleted)?;
         let _stop = self.core.stop_sending(AccountId(account_id));
         let _removal = self.work.quiesce(account_id);
         self.stop_push(account_id);
-        let removed = self.core.remove_account_with_outgoing(AccountId(account_id))?;
+        // Held to the end: a draft is opened before the account goes, and stays, or is gone.
+        let opened = noting.opened();
+        going.keep_opened(|draft| opened.has(draft));
+        let removed = self.core.remove_account_keeping(AccountId(account_id), Some(&going))?;
+        drop(opened);
         Ok(RemovedAccount {
             messages: removed.messages as u64,
+            drafts: removed.drafts.into_iter().map(|draft| draft.0).collect(),
             unsent: removed
                 .unsent
                 .into_iter()
-                .map(|(id, draft)| UnsentMessage { outbox_id: id.0, draft: stored_draft_info(draft) })
+                .map(|message| UnsentMessage {
+                    outbox_id: message.outbox.0,
+                    draft_id: message.draft.0,
+                    draft: stored_draft_info(message.content),
+                })
                 .collect(),
             undelivered: removed
                 .undelivered
@@ -1413,30 +1441,7 @@ impl Rimu {
     /// opened from a file keeps that link in memory only, while the app
     /// runs (see [`Rimu::open_message_file`]). Returns the draft id.
     pub fn save_draft(&self, draft_id: Option<i64>, draft: DraftInfo) -> Result<i64> {
-        let content = DraftContent {
-            account: AccountId(draft.account_id),
-            from: draft.from_address,
-            to: draft.to,
-            cc: draft.cc,
-            bcc: draft.bcc,
-            subject: draft.subject,
-            markdown: draft.markdown,
-            in_reply_to: draft.in_reply_to,
-            quoted: draft.quoted.map(Into::into),
-            attachments: draft
-                .attachments
-                .into_iter()
-                .map(|f| DraftAttachment {
-                    filename: f.filename,
-                    mime: f.mime,
-                    inline_cid: f.inline_cid,
-                    reduce_file_size: f.reduce_file_size,
-                    data: f.data,
-                })
-                .collect(),
-            adds_signature: draft.adds_signature,
-        };
-        Ok(self.core.save_draft(draft_id.map(DraftId), &content, unix_now())?.0)
+        Ok(self.core.save_draft(draft_id.map(DraftId), &draft_content(draft), unix_now())?.0)
     }
 
     /// Saved drafts, most recently edited first. A draft that answers or
@@ -1474,7 +1479,9 @@ impl Rimu {
 
     /// Load a saved draft to continue editing it. Its `in_reply_to` and
     /// `forward_of` name a message file while that file is open.
+    /// While an account is being removed, opening one of its drafts keeps it ([`Rimu::left_drafts`]).
     pub fn load_draft(&self, draft_id: i64) -> Result<DraftInfo> {
+        self.opened.note(DraftId(draft_id));
         let d = self.core.draft(DraftId(draft_id))?;
         let forward_of = self.saved_forward_of(draft_id)?;
         let answers_encrypted =
@@ -1780,10 +1787,14 @@ impl Rimu {
 
     /// The message a saved draft forwards, if it is a forward started from one.
     ///
-    /// Input: the draft id. Returns the message id, or `None` (also for an unknown draft).
+    /// Input: the draft id, also of one without an account. Returns the
+    /// message id, or `None` (also for an unknown draft).
     fn saved_forward_of(&self, draft_id: i64) -> Result<Option<u64>> {
         let drafts = self.core.drafts()?;
-        Ok(drafts.into_iter().find(|d| d.id == DraftId(draft_id)).and_then(|d| d.forward_of))
+        match drafts.into_iter().find(|d| d.id == DraftId(draft_id)) {
+            Some(draft) => Ok(draft.forward_of),
+            None => Ok(self.core.store().left_draft_forward_of(DraftId(draft_id))?),
+        }
     }
 
     /// Turn a draft from the app into the core's, for sending.
@@ -1972,6 +1983,35 @@ fn compress_in_background(core: Arc<Core>) {
     });
     if let Err(error) = spawned {
         tracing::warn!("could not start compressing stored messages: {error}");
+    }
+}
+
+/// A draft of the app's as the store keeps it.
+///
+/// Input: the draft. What it forwards is not part of the result.
+fn draft_content(draft: DraftInfo) -> DraftContent {
+    DraftContent {
+        account: AccountId(draft.account_id),
+        from: draft.from_address,
+        to: draft.to,
+        cc: draft.cc,
+        bcc: draft.bcc,
+        subject: draft.subject,
+        markdown: draft.markdown,
+        in_reply_to: draft.in_reply_to,
+        quoted: draft.quoted.map(Into::into),
+        attachments: draft
+            .attachments
+            .into_iter()
+            .map(|f| DraftAttachment {
+                filename: f.filename,
+                mime: f.mime,
+                inline_cid: f.inline_cid,
+                reduce_file_size: f.reduce_file_size,
+                data: f.data,
+            })
+            .collect(),
+        adds_signature: draft.adds_signature,
     }
 }
 

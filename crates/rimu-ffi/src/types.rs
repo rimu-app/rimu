@@ -936,6 +936,9 @@ pub enum OutboxStatus {
 pub struct RemovedAccount {
     /// How many messages were deleted locally.
     pub messages: u64,
+    /// The saved drafts that are without an account now, under their ids
+    /// ([`crate::Rimu::left_drafts`]).
+    pub drafts: Vec<i64>,
     /// The messages in its outbox that were not handed to the server, oldest first.
     pub unsent: Vec<UnsentMessage>,
     /// Those that do not come back, oldest first: the server may have them,
@@ -948,7 +951,18 @@ pub struct RemovedAccount {
 pub struct UnsentMessage {
     /// The entry it had in the outbox.
     pub outbox_id: i64,
-    /// The draft it becomes. It is saved nowhere, and its account is gone.
+    /// The draft without an account it is now ([`crate::Rimu::left_drafts`]).
+    pub draft_id: i64,
+    /// What it says. The account it names is gone.
+    pub draft: DraftInfo,
+}
+
+/// A draft without an account ([`crate::Rimu::left_drafts`]).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct LeftDraft {
+    /// Its id, which no other draft has.
+    pub draft_id: i64,
+    /// What it says. It names no account: its account id is 0.
     pub draft: DraftInfo,
 }
 

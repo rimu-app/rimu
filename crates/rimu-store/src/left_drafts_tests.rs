@@ -240,3 +240,20 @@ fn the_outbox_is_kept_with_the_removal_or_not_at_all() {
     assert_eq!((left.len(), left[0].id), (1, removed.unsent[0].draft));
     f.assert_files(&["Unsent"]);
 }
+
+/// A draft that has no account already goes with the next one when the user
+/// chose that, in the same step, and stays when that removal fails.
+#[test]
+fn a_draft_without_an_account_can_go_with_the_next_one() {
+    let fixture = Fixture::new();
+    let (chosen, other) = (fixture.save(fixture.gone, "chosen"), fixture.save(fixture.gone, "other"));
+    assert_eq!(fixture.remove(&[]), [chosen, other]);
+    let going = fixture.store.drafts_going_with(fixture.other, &[], &[chosen]).unwrap();
+    let remove = |account| fixture.store.remove_account_with_outgoing(account, Some(&going), &mut |_| None);
+    assert!(remove(fixture.gone).is_err());
+    assert_eq!(fixture.subjects().1, ["chosen", "other"]);
+    assert!(remove(fixture.other).unwrap().drafts.is_empty());
+    let fixture = fixture.restart();
+    assert_eq!(fixture.subjects(), (vec![], vec!["other".to_string()]));
+    fixture.assert_files(&["other"]);
+}

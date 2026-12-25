@@ -102,7 +102,7 @@ extension ComposeModel {
         let service: MailService = mailService
         let writing: ComposeDraft = draft
         let info: DraftInfo = writing.info()
-        let id: Int64? = savedDraftID
+        let id: Int64? = savedDraftID ?? keptID
         // An emptied reply written over a saved draft that held more.
         let erasing: Bool = isEmptiedAnswer && savedContent != writing
         let emptied: Bool = isEmptiedAnswer
@@ -111,6 +111,7 @@ extension ComposeModel {
         onWorkBegun?(self)
         do {
             let saved: Int64 = try await Background.run { try service.saveDraft(draftId: id, draft: info) }
+            letGoOfKept()
             savedDraftID = saved
             if phase == .sending || isDiscarding {
                 // The send or discard this save ran into owns the draft
@@ -127,6 +128,10 @@ extension ComposeModel {
             await storeForwardLink(draftID: saved)
             onDraftsChanged?()
         } catch {
+            if keptID != nil || account == nil {
+                // No account has it: what is new in it is kept without one.
+                await storeWithoutAccount()
+            }
             saveError = Self.saveFailed + ErrorText.describe(error)
             onSaveFailed?(self)
         }
@@ -196,13 +201,14 @@ extension ComposeModel {
     }
 
     /// Delete the saved draft, if any, in the core (which also removes the
-    /// copy uploaded to the server's Drafts mailbox at the next sync).
+    /// copy uploaded to the server's Drafts mailbox at the next sync), or the
+    /// one it keeps without an account.
     ///
     /// - Returns: Whether there is no saved draft any more. `false` when
     ///   the deletion failed: the id is kept, `saveError` says why and
     ///   `onSaveFailed` is called.
     private func deleteSavedDraft() async -> Bool {
-        guard let id = savedDraftID else {
+        guard let id = savedDraftID ?? keptID else {
             return true
         }
         let service: MailService = mailService
@@ -217,6 +223,7 @@ extension ComposeModel {
             onSaveFailed?(self)
             return false
         }
+        letGoOfKept()
         savedDraftID = nil
         savedContent = nil
         lastSavedAt = nil
@@ -238,7 +245,7 @@ extension ComposeModel {
         let previous: Task<Void, Never>? = saveChain
         let chain: Task<Void, Never> = Task { @MainActor [weak self] in
             await previous?.value
-            guard let self, self.isErasedAnswer else {
+            guard let self, self.isErasedAnswer || self.isEmptiedKept else {
                 return
             }
             // A failure keeps the id, so the deletion can be tried again
@@ -275,6 +282,11 @@ extension ComposeModel {
         onDraftTouched?(draftID)
         onDraftsChanged?()
         await saveNow(force: true)
+    }
+
+    /// Whether the user emptied a draft that has no account and that the core keeps.
+    private var isEmptiedKept: Bool {
+        keptID != nil && !shouldSave && phase == .editing && !isDiscarded
     }
 
     /// Whether the user emptied this saved reply or forward, so that its
@@ -418,10 +430,11 @@ extension ComposeModel {
     }
 
     /// Write what the editor holds, as a close does: a reply or forward
-    /// the user emptied (`isErasedAnswer`) loses its saved draft,
+    /// the user emptied (`isErasedAnswer`) loses its saved draft, a draft
+    /// without an account they emptied the one the core keeps, and
     /// anything else worth keeping is saved.
     public func writeOrDrop() async {
-        if isErasedAnswer {
+        if isErasedAnswer || isEmptiedKept {
             await dropEmptiedAnswer()
         } else if shouldSave {
             await saveNow()
@@ -502,7 +515,7 @@ extension ComposeModel {
                 isIncomplete = true
                 continue
             }
-            if !holdsUnsaved {
+            if !holdsUnsaved || isKeptWithoutAccount {
                 return isIncomplete ? .failed : .saved
             }
             if saveError != nil {

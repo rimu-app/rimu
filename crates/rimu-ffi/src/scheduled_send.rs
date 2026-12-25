@@ -127,7 +127,7 @@ mod tests {
             expected_sender: None,
             answers_encrypted: false,
         };
-        rimu.remove_account(removed.0).unwrap();
+        rimu.remove_account(removed.0, Vec::new(), Vec::new()).unwrap();
         let newer = store.add_account("newer@example.com", "Newer").unwrap();
         store.upsert_mailbox(newer, "INBOX", Some(MailboxRole::Inbox)).unwrap();
         assert!(newer > removed, "{newer:?} after {removed:?}");

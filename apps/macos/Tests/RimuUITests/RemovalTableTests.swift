@@ -11,7 +11,7 @@ import XCTest
 @MainActor
 final class RemovalTableTests: XCTestCase {
     /// What the user does while the account is being removed.
-    private enum Route: String, CaseIterable {
+    enum Route: String, CaseIterable {
         /// Writes in a compose window that stays open.
         case window
         /// Writes in a compose window and closes it.
@@ -63,7 +63,7 @@ final class RemovalTableTests: XCTestCase {
     }
 
     /// When the core deletes the account.
-    private enum Point: String, CaseIterable {
+    enum Point: String, CaseIterable {
         /// Before the user does it; the app has not heard yet.
         case beforeIt
         /// After the user did it, and before that reaches the store.
@@ -75,7 +75,7 @@ final class RemovalTableTests: XCTestCase {
     }
 
     /// An app whose account 1 is being removed.
-    private struct Rig {
+    struct Rig {
         let service: FakeMailService
         let model: AppModel
         /// The removal, held before it deletes anything.
@@ -130,6 +130,7 @@ final class RemovalTableTests: XCTestCase {
         let removal: Task<RemovalOutcome, Never> = Task { await model.confirmRemoval() }
         try await QuickReplyFixtures.waitUntil { service.isRemoving(1) }
         _ = model.compose.takePendingOpen()
+        service.noteStates()
         return Rig(service: service, model: model, removal: removal, savedID: savedID)
     }
 
@@ -237,13 +238,14 @@ final class RemovalTableTests: XCTestCase {
     ///   - point: When the core deletes.
     ///   - fails: Whether the store refuses to write.
     /// - Returns: The app afterwards; the store writes again.
-    private func run(_ route: Route, _ point: Point, fails: Bool) async throws -> Rig {
+    func run(_ route: Route, _ point: Point, fails: Bool) async throws -> Rig {
         let rig: Rig = try await start(route)
         let service: FakeMailService = rig.service
         if fails {
             let full: RimuError = RimuError.Storage(message: "disk full")
             service.failSave(with: full)
             service.failSend(with: full)
+            service.failKeep(with: full)
             service.takeBackError = full
         }
         let isDeleted: @MainActor () -> Bool = { service.removedAccounts == [1] }
@@ -273,6 +275,7 @@ final class RemovalTableTests: XCTestCase {
         await rig.model.queuedRefreshTask?.value
         service.failSave(with: nil)
         service.failSend(with: nil)
+        service.failKeep(with: nil)
         service.takeBackError = nil
         return rig
     }
@@ -312,11 +315,20 @@ final class RemovalTableTests: XCTestCase {
                     XCTAssertNil(model.undo.offer, name)
                     XCTAssertFalse(model.notice?.contains("no draft") ?? false, "\(name): \(model.notice ?? "")")
                     XCTAssertNotEqual(model.notice, AppModel.alreadyOnItsWay, name)
+                    let left: [LeftDraft] = try service.leftDrafts()
+                    XCTAssertLessThanOrEqual(left.count, 1, name)
+                    if !fails {
+                        // The core has all of it by now.
+                        XCTAssertEqual(left.first?.draft.markdown, editor.draft.markdown, name)
+                        XCTAssertEqual(left.first?.draft.attachments.map(\.filename), ["notes.txt"], name)
+                    }
                     // It goes on as any draft.
                     editor.chooseFrom(accountID: 2, email: "personal@example.com")
                     await model.compose.closeWindow(editor)
                     let saved: DraftInfo? = try service.drafts().first.flatMap { service.savedDraft($0.id) }
                     XCTAssertEqual(saved?.accountId, 2, name)
+                    XCTAssertEqual(try service.drafts().count, 1, name)
+                    XCTAssertEqual(try service.leftDrafts().count, 0, name)
                     XCTAssertTrue(saved?.markdown.contains(route.text) ?? false, name)
                     XCTAssertEqual(saved?.attachments.map(\.filename), ["notes.txt"], name)
                     XCTAssertTrue(model.compose.models.isEmpty, name)

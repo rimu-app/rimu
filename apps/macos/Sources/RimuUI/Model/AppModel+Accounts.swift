@@ -279,6 +279,7 @@ extension AppModel {
             }
             try await self.performRemoval(of: accountID, decide: decide)
             await self.settleWritten(ofRemoved: accountID)
+            await self.openLeftDrafts()
         }
         accountRemovals[accountID] = removal
         try await removal.value
@@ -323,9 +324,12 @@ extension AppModel {
         // What has begun is not named by the dialog; what begins from here on is noted then.
         compose.storingEditors.forEach(noteWritten)
         holdTakenBack(of: accountID)
+        let saved: (kept: [Int64], deleted: [Int64]) = savedDrafts(of: accountID, chosen: drafts)
         let removed: RemovedAccount
         do {
-            removed = try await Background.run { try service.removeAccount(accountId: accountID) }
+            removed = try await Background.run {
+                try service.removeAccount(accountId: accountID, keptDrafts: saved.kept, deletedDrafts: saved.deleted)
+            }
         } catch {
             sync.endRemoval(accountID)
             delivery.endRemoval(accountID)
@@ -333,6 +337,7 @@ extension AppModel {
             leftSecrets.cancelRemoval(account.email)
             throw error
         }
+        compose.noteLeft(removed.drafts)
         await takeIn(removed, of: account)
         await settleDrafts(ofRemoved: accountID, mailboxes: mailboxes, chosen: drafts)
         await round?.value

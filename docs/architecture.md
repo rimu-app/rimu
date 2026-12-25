@@ -541,7 +541,13 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   `enqueue`, `Store::delete_draft`, each called with that id), so after a
   crash it is in one place. Its files count as used (`BLOB_IN_USE`).
   `Store::drafts_going_with` says which saved drafts go, before the removal
-  waits for anything: one made or saved again after that stays.
+  waits for anything: one made or saved again after that stays, and so
+  does one opened meanwhile (`OpenedDrafts` in the bridge). The user can
+  choose to delete one that has no account already with the next account; it
+  goes in that transaction. The app names the drafts that have an editor
+  (`AppModel+LeftDrafts.swift`), stores what is typed in them later
+  (`Rimu::keep_left_draft`), and opens those no editor has had
+  (`Rimu::left_drafts`) at every start and after an import.
   A sync of that account still running
   meanwhile stores nothing more and fails with `NotFound`. Account ids are
   reused by SQLite (no `AUTOINCREMENT`; mailbox ids were too before

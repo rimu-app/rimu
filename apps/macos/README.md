@@ -778,7 +778,11 @@ The label column and the box grow with the text size.
   out of the Outbox and no list shows yet (`takenBack`); an invite answer does as the
   plain mail that Cancel in the Outbox makes of it. One the server may have
   already does not come back: Activity shows "Couldn't send 1 message" with
-  its subject. Cancel
+  its subject. The core keeps every draft with "Choose an account" from the
+  step that deletes the account (`ComposeModel.keptID`), and what is typed
+  in it since, until it is saved in an account, sent or thrown away: when the app
+  ends before that, by a crash too, the next start opens its window again
+  (`openLeftDrafts`), so quitting does not ask about it. Cancel
   counts until the core starts deleting. Remove first lets nothing
   new start for the account (a sync round, a delivery pass, a send, live
   updates) and drops what its running work still reports (no failure,

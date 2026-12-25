@@ -7,7 +7,7 @@ use crate::drafts::{DraftContent, DraftId};
 use crate::error::{Result, StoreError};
 use crate::imap_security::ImapSecurity;
 use crate::ingest::delete_orphans;
-use crate::left_drafts::{leave_drafts, new_draft_id, GoingDrafts};
+use crate::left_drafts::{delete_chosen, leave_drafts, new_draft_id, GoingDrafts};
 use crate::types::{
     Account, AccountId, AuthKind, Mailbox, MailboxId, MailboxRole, SignatureOptions, SignaturePlacement, SyncCursor,
 };
@@ -265,9 +265,10 @@ impl Store {
             if !exists {
                 return Err(StoreError::NotFound("account"));
             }
-            let drafts = match going {
-                Some(going) => leave_drafts(tx, account, going)?,
-                None => Vec::new(),
+            let (deleted, drafts) = match going {
+                // First: what is left below is not among those deleted.
+                Some(going) => (delete_chosen(tx, going)?, leave_drafts(tx, account, going)?),
+                None => (Vec::new(), Vec::new()),
             };
             let mut kept = Vec::new();
             for message in self.outgoing_to_remove(tx, account)? {
@@ -295,9 +296,10 @@ impl Store {
                  UNION
                  SELECT content_hash FROM kept_file WHERE account_id = ?1",
             )?;
-            let files =
+            let mut files =
                 stmt.query_map(params![account.0], |row| row.get(0))?.collect::<rusqlite::Result<Vec<Vec<u8>>>>()?;
             drop(stmt);
+            files.extend(deleted.iter().map(|hash| hash.0.to_vec()));
             tx.execute("DELETE FROM account WHERE id = ?1", params![account.0])?;
             Ok((messages, files, drafts, kept))
         });

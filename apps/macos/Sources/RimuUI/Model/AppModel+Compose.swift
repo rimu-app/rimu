@@ -429,6 +429,9 @@ extension AppModel {
         model.onDraftGone = { [weak self] id in
             self?.draftGone(id)
         }
+        model.onKept = { [weak self] id in
+            self?.compose.noteKept(id)
+        }
         model.onSenderChanged = { [weak self] in
             Task {
                 await self?.sidebar.load()

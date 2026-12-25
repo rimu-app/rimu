@@ -42,6 +42,13 @@ pub struct GoingDrafts {
 }
 
 impl GoingDrafts {
+    /// Let drafts stay that the user opened since this was read.
+    ///
+    /// Input: the drafts. One the user chose to delete still goes.
+    pub fn keep_opened(&mut self, opened: impl Fn(DraftId) -> bool) {
+        self.seen.retain(|(id, _)| !opened(*id));
+    }
+
     /// Whether a draft of the account goes.
     ///
     /// Inputs: the draft and its revision now.
@@ -56,7 +63,8 @@ impl Store {
     /// Inputs: the account, the drafts that are to stay (those the user has
     /// open) and those the user chose to delete. Read before the removal
     /// waits for anything: a draft made or saved after this is not among
-    /// those that go, unless the user chose to delete it.
+    /// those that go, unless the user chose to delete it. One to delete may
+    /// be without an account already.
     pub fn drafts_going_with(&self, account: AccountId, stay: &[DraftId], delete: &[DraftId]) -> Result<GoingDrafts> {
         let mut seen = self.read(|conn| {
             let mut stmt = conn.prepare("SELECT id, revision FROM draft WHERE account_id = ?1")?;
@@ -283,6 +291,19 @@ pub(crate) fn leave_drafts(tx: &Transaction<'_>, account: AccountId, going: &Goi
         left.push(id);
     }
     Ok(left)
+}
+
+/// Delete the drafts that already had no account and that the user chose to
+/// delete with this one.
+///
+/// Inputs: the transaction that deletes the account and what goes with it.
+/// Returns the hashes of their files, to remove after the commit when unused.
+pub(crate) fn delete_chosen(tx: &Transaction<'_>, going: &GoingDrafts) -> Result<Vec<ContentHash>> {
+    let mut files = Vec::new();
+    for id in &going.chosen {
+        files.extend(take_left_draft(tx, *id)?.unwrap_or_default());
+    }
+    Ok(files)
 }
 
 /// Take a draft out of those without an account.

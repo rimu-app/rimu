@@ -2,7 +2,8 @@ import Foundation
 import RimuCore
 
 /// What becomes of drafts that are open while their account is removed. The
-/// saved ones go with the account in the core; what is open is the user's to
+/// core keeps them without an account from the step that deletes it
+/// (`AppModel+LeftDrafts.swift`); what is open is the user's to
 /// decide about first, and nothing gets another account without that.
 extension AppModel {
     /// What the Remove dialog asks about an account now.
@@ -98,9 +99,11 @@ extension AppModel {
         // An editor that has not heard yet that its message was queued is that message's.
         await workFinished(of: account.id)
         for message in removed.unsent {
-            let editor: ComposeModel =
-                compose.editor(sentAs: message.outboxId) ?? makeComposeModel(ComposeDraft(info: message.draft), focus: .body)
+            let sender: ComposeModel? = compose.editor(sentAs: message.outboxId)
+            let editor: ComposeModel = sender ?? makeComposeModel(ComposeDraft(info: message.draft), focus: .body)
             editor.returnUnsent()
+            // The editor it was sent from has more than the message, as a picture before it was made smaller.
+            editor.takeKept(message.draftId, holding: sender == nil ? editor.draft : nil)
             readerWithBox(of: editor)?.quickReply = nil
             compose.keepUnsaved(editor)
             noteWritten(editor)
@@ -159,17 +162,22 @@ extension AppModel {
             let isOpen: Bool = (isRegistered || box != nil) && isOpenDraft(editor)
             let stays: Bool = isOpen || ((isNamed || isWritten) && editor.isWorthKeeping)
             guard stays, !(isNamed && chosen == .delete) else {
-                editor.abandon()
                 reader?.quickReply = nil
                 compose.remove(editor.id)
+                await abandon(editor, ofRemoved: accountID)
                 return
             }
             destination = isNamed ? keeper(chosen, afterRemoving: accountID) : nil
         }
         editor.leaveRemovedAccount(
-            accountID, for: sidebar.accounts.filter { $0.id != accountID }, withoutMessages: deleted, movingTo: destination)
+            accountID, for: sidebar.accounts.filter { $0.id != accountID }, withoutMessages: deleted, movingTo: destination,
+            keptAs: leftDraft(of: editor, ofRemoved: accountID))
         if isOfRemoved, losesConversation || (destination == nil && !isShown) {
             showInWindow(editor)
+        }
+        if isOfRemoved, destination == nil {
+            // What was typed since the core kept it, or all of it.
+            await editor.keepWithoutAccount()
         }
         // Also one given another account, but not saved there before the old one went.
         if destination != nil || (!isOfRemoved && hadSavedDraft && editor.savedDraftID == nil) {
@@ -275,7 +283,7 @@ extension ComposeModel {
     func returnUnsent() {
         reopenAfterUndo()
         isCancelledMessage = true
-        initialDraft = ComposeDraft(accountID: draft.accountID, to: "", subject: "", markdown: "")
+        countAsWritten()
     }
 
     /// Go on without a removed account: links to deleted messages go. A
@@ -289,8 +297,10 @@ extension ComposeModel {
     ///   - accounts: The accounts left.
     ///   - deleted: The messages deleted with the account.
     ///   - destination: The account the user chose for a draft of the removed one.
+    ///   - kept: The id under which the core keeps its saved draft without an account, if it does.
     func leaveRemovedAccount(
-        _ removed: Int64, for accounts: [AccountInfo], withoutMessages deleted: Set<UInt64>, movingTo destination: Int64? = nil
+        _ removed: Int64, for accounts: [AccountInfo], withoutMessages deleted: Set<UInt64>,
+        movingTo destination: Int64? = nil, keptAs kept: Int64? = nil
     ) {
         let wasUntouched: Bool = isUntouched
         let isOfRemoved: Bool = draft.accountID == removed
@@ -317,8 +327,11 @@ extension ComposeModel {
         guard hasLostRow || (isOfRemoved && savedDraftID == nil) else {
             return
         }
-        if hasLostRow, wasUntouched, !startsFresh {
-            initialDraft = ComposeDraft(accountID: removed, to: "", subject: "", markdown: "")
+        if hasLostRow, wasUntouched, !startsFresh || isCancelledMessage {
+            countAsWritten()
+        }
+        if let kept {
+            takeKept(kept, holding: savedContent)
         }
         savedDraftID = nil
         savedContent = nil
