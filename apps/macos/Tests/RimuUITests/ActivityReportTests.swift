@@ -132,7 +132,7 @@ final class ActivityReportTests: XCTestCase {
     /// Words nobody listed are left out, also when they start like a known phrase.
     func testUnknownWordsAreLeftOut() {
         XCTAssertEqual(ActivityReport.what("Mail from anna@secret.example"), "Other event")
-        XCTAssertEqual(ActivityReport.what("Synced Anna"), "Other event")
+        XCTAssertEqual(ActivityReport.what("Archived Anna"), "Other event")
         XCTAssertEqual(ActivityReport.what("Sent 3 messages\nto Anna"), "Other event")
         XCTAssertNil(ActivityReport.result("3 messages to Anna"))
     }
