@@ -176,9 +176,6 @@ mod tests {
         }
     }
 
-    /// The migration that adds the table `garbled_text` lists the messages
-    /// whose stored text looks garbled, in each form it takes, and leaves
-    /// ordinary mail in many alphabets alone.
     /// Drafts and deletions from before the copies were kept say so; those
     /// with a known copy do not.
     #[test]
@@ -208,6 +205,9 @@ mod tests {
         assert_eq!(marked, ["old@x", "old-gone@x"]);
     }
 
+    /// The migration that adds the table `garbled_text` lists the messages
+    /// whose stored text looks garbled, in each form it takes, and leaves
+    /// ordinary mail in many alphabets alone.
     #[test]
     fn stored_garbled_messages_are_listed() {
         let mut conn = Connection::open_in_memory().unwrap();
