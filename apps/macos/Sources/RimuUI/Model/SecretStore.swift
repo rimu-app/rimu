@@ -67,6 +67,31 @@ public struct SecretStore: Sendable {
         try writer(Self.keychainService, email, secret)
     }
 
+    /// What the Keychain has under the current service, looking nowhere else
+    /// and copying nothing (see `secret(for:)`). Blocks; call off the main thread.
+    ///
+    /// - Parameter email: The account's e-mail address.
+    /// - Returns: The secret, or `nil` when there is no such item.
+    func currentSecret(for email: String) -> String? {
+        keychain(Self.keychainService, email)
+    }
+
+    /// Put back what `currentSecret(for:)` returned before `store(_:for:)`.
+    /// Items from before the renames were not touched and stay. Blocks; call
+    /// off the main thread.
+    ///
+    /// - Parameters:
+    ///   - secret: The secret; `nil` deletes the item.
+    ///   - email: The account's e-mail address.
+    /// - Throws: The Keychain's error; the secret is never part of it.
+    func restore(_ secret: String?, for email: String) throws {
+        if let secret {
+            try writer(Self.keychainService, email, secret)
+        } else {
+            try remover(Self.keychainService, email)
+        }
+    }
+
     /// Delete an account's secret from the Keychain (a removed account),
     /// under the current service and the ones from before the renames. Each
     /// is tried, whatever became of the others. Blocks; call off the main thread. The development file is left alone.

@@ -69,6 +69,46 @@ extension ComposeModel {
         additionEnded()
     }
 
+    /// Whether the draft is being written: not being sent, sent or discarded.
+    var isEditing: Bool {
+        guard !isDiscarded else {
+            return false
+        }
+        switch phase {
+        case .editing:
+            return true
+        case .sending, .sent:
+            return false
+        }
+    }
+
+    /// Whether a file, an image or a template could not be added since then
+    /// and the draft is still being written, so that the user has yet to
+    /// decide whether it is complete.
+    ///
+    /// - Parameter failures: `failedAdditions` at that time.
+    /// - Returns: `true` when there was another failure.
+    func hasFailedAddition(since failures: Int) -> Bool {
+        isEditing && failedAdditions > failures
+    }
+
+    /// Make the insertions whose text is known when no editor shows the
+    /// draft any more: at the end of the text, above the signature written there.
+    func insertWithoutEditor() {
+        while acceptsEdits, let insertion = nextInsertion {
+            let signature: String = writtenSignature.text
+            let end: String.Index =
+                signature.isEmpty
+                ? draft.markdown.endIndex
+                : draft.markdown.range(of: ComposeDraft.signatureBlock(signature), options: .backwards)?.lowerBound
+                    ?? draft.markdown.endIndex
+            let before: Substring = draft.markdown[..<end]
+            let separator: String = before.isEmpty || before.hasSuffix("\n\n") ? "" : before.hasSuffix("\n") ? "\n" : "\n\n"
+            draft.markdown = before + separator + insertion.text + draft.markdown[end...]
+            insertionHandled(insertion.id)
+        }
+    }
+
     /// How a wait for additions ended.
     enum AdditionsWait: Equatable {
         /// Everything is in the draft.

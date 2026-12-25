@@ -47,9 +47,9 @@ enum QuitRequest: CaseIterable, Equatable {
 ///
 /// An ordinary quit that leaves a draft unsaved asks about it, one draft
 /// after another: go on without it, save it again, or stay. When the user
-/// stays, the app shows the drafts and the next quit starts anew. The Mac's
-/// own request goes on whatever became of the saves; it asks nothing, and
-/// answers a question that is open.
+/// stays, the app shows the drafts, starts again what was stopped by then,
+/// and the next quit starts anew. The Mac's own request goes on whatever
+/// became of the saves; it asks nothing, and answers a question that is open.
 @MainActor
 final class QuitCoordinator {
     /// How far the quit is.
@@ -123,19 +123,29 @@ final class QuitCoordinator {
     }
 
     /// Save, send, save what was written while mail was sent, and stop; then
-    /// quit. An ordinary quit ends where the user cancels it.
+    /// save what was written meanwhile, until there is nothing, and quit
+    /// without waiting for anything after that last look. An ordinary quit
+    /// ends where the user cancels it.
     ///
     /// - Parameter work: The steps.
     private func carryOut(_ work: QuitWork) async {
         var givenUp: Set<UUID> = []
-        guard await goesOn(work, without: &givenUp) else {
+        guard await saveOrAsk(work, without: &givenUp) != nil else {
             return
         }
         await work.send()
-        guard await goesOn(work, without: &givenUp) else {
+        guard await saveOrAsk(work, without: &givenUp) != nil else {
             return
         }
         await work.stop()
+        while work.hasUnsaved(givenUp) {
+            guard let unsaved = await saveOrAsk(work, without: &givenUp) else {
+                work.resume()
+                return
+            }
+            // The session ends whatever is unsaved: it was tried.
+            givenUp.formUnion(unsaved)
+        }
         finish()
     }
 
@@ -156,17 +166,18 @@ final class QuitCoordinator {
     /// - Parameters:
     ///   - work: The steps.
     ///   - givenUp: The editors the user quits without; more are added.
-    /// - Returns: Whether the quit goes on; always when the session ends.
-    private func goesOn(_ work: QuitWork, without givenUp: inout Set<UUID>) async -> Bool {
+    /// - Returns: What is unsaved as the quit goes on, which is something
+    ///   only when the session ends; `nil` when the app stays.
+    private func saveOrAsk(_ work: QuitWork, without givenUp: inout Set<UUID>) async -> [UUID]? {
         while true {
             let unsaved: [UUID] = await work.save(givenUp).unsaved
             if unsaved.isEmpty || sessionEnds {
-                return true
+                return unsaved
             }
             asking: for editor in unsaved {
                 let answer: QuitAnswer = await work.ask(editor)
                 if sessionEnds {
-                    return true
+                    return unsaved
                 }
                 switch answer {
                 case .quitAnyway:
@@ -176,7 +187,7 @@ final class QuitCoordinator {
                 case .cancel:
                     stage = .idle
                     work.stay(unsaved.filter { !givenUp.contains($0) })
-                    return false
+                    return nil
                 }
             }
         }

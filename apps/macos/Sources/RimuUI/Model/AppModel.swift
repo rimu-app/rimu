@@ -187,6 +187,12 @@ public final class AppModel {
     @ObservationIgnored var trackerListTask: Task<Void, Never>?
     /// The background indexing for search by meaning (`startMeaningIndexing`).
     @ObservationIgnored var meaningTask: Task<Void, Never>?
+    /// The files and templates each editor had failed to add when the app was
+    /// asked to quit (`ComposeModel.failedAdditions`), until the quit is
+    /// given up; `nil` while nobody asked.
+    @ObservationIgnored var failuresBeforeQuit: [UUID: Int]?
+    /// The start of what a quit had stopped before it was given up (`resumeAfterQuit`).
+    @ObservationIgnored var resuming: Task<Void, Never>?
     /// The background reading of scans (`startReadingScans`).
     @ObservationIgnored var scanTask: Task<Void, Never>?
     /// Reads the text in scans.
@@ -1305,9 +1311,7 @@ public final class AppModel {
             }
             list.update(id) { $0.isRead = read }
             list.setChildrenRead(wholeThread ? list.children(of: id).map(\.id) : [id], read: read)
-            if reader.state.row?.id == id {
-                reader.setRead(wholeThread ? reader.state.messages.map(\.id) : [id], read: read)
-            }
+            showRead([row], read: read, scope: target.place.scope)
             if let actions {
                 offerUndo(UndoOffer(kind: .flag(actions, messageID: id), label: label, accountID: accountID))
             }

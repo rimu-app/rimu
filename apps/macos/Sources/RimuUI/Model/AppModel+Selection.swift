@@ -86,16 +86,34 @@ extension AppModel {
     /// anything, and the next command has to act on what is seen. When that
     /// row left the list the cursor's row opens.
     func leaveSelection() async {
+        if endSelection() {
+            await show(list.selectedID, markRead: true)
+        }
+    }
+
+    /// The part of `leaveSelection` that waits for nothing: the selection is
+    /// cleared and the cursor is where the next command finds it.
+    ///
+    /// - Returns: Whether the cursor's row is still to be opened, since what
+    ///   the reading pane shows left the list.
+    func endSelection() -> Bool {
         clearSelection()
         let shown: MessageRow? = reader.state.row
         guard list.selectedID != shown?.id else {
-            return
+            return false
         }
-        if let shown, let row = listRow(showing: shown) {
-            list.select(row.id)
-        } else {
-            await show(list.selectedID, markRead: true)
+        guard let shown, let row = listRow(showing: shown) else {
+            return true
         }
+        list.select(row.id)
+        return false
+    }
+
+    /// Whether Esc given now clears the selection: there is one, and nothing
+    /// `perform` lets Esc act on first (a message file's or another message window, the find bar).
+    var escapeEndsSelection: Bool {
+        !list.multi.isEmpty && findToLeave == nil && messageFileUnavailableReason(.clearSearch) == nil
+            && (messageWindows.focused == nil || Self.runsInMessageWindow(.clearSearch))
     }
 
     /// The list row of what the reading pane shows.
@@ -266,6 +284,14 @@ extension AppModel {
                     }
                 }
             }
+            switch action {
+            case .markRead:
+                showRead(done, read: true, scope: scope)
+            case .markUnread:
+                showRead(done, read: false, scope: scope)
+            case .star, .unstar, .archive, .trash, .spam, .notSpam, .move, .addLabel, .removeLabel:
+                break
+            }
             labelRevision += 1
             if let updated = list.selectedRow {
                 reader.refresh(updated)
@@ -281,6 +307,28 @@ extension AppModel {
             delivery.schedule(.actions(accountID: accountID), after: DeliveryCoordinator.actionDelay)
         }
         await sidebar.load()
+    }
+
+    /// Show in the open conversations (the reading pane, the mail tabs and
+    /// the message windows) that rows were marked read or unread.
+    ///
+    /// - Parameters:
+    ///   - rows: The rows.
+    ///   - read: The new state.
+    ///   - scope: What each stood for: only that message changes, wherever
+    ///     its conversation is open, or every message of its conversation.
+    func showRead(_ rows: [MessageRow], read: Bool, scope: RowScope) {
+        let threads: Set<Int64> = Set(rows.map(\.threadId))
+        for shown in [reader] + conversationTabs.map(\.reader) {
+            switch scope {
+            case .message:
+                shown.setRead(rows.map(\.id), read: read)
+            case .conversation:
+                if let row = shown.state.row, threads.contains(row.threadId) {
+                    shown.setRead(shown.state.messages.map(\.id), read: read)
+                }
+            }
+        }
     }
 
     /// One Activity row for a bulk action ("Archived 12 conversations"), with

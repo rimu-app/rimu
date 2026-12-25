@@ -757,9 +757,13 @@ The label column and the box grow with the text size.
   again meanwhile, Remove waits for the removal under way; quitting waits
   for it within the quit's time limit. A Keychain item that cannot be
   deleted is an error in the Activity log, with its service name and the
-  Keychain's reason; the address is remembered (`LeftSecrets`) and the
+  Keychain's reason; the address is remembered (`LeftSecrets`, noted before
+  the account is removed, in case the app ends in between) and the
   deletion tried again, silently, at every launch until it works or the
   address is added again.
+  When adding an account fails after its secret was stored, the Keychain
+  gets back what it had for the address, and a secret still to be deleted is
+  deleted or stays noted.
   Removing the last account closes Settings and opens onboarding.
 - Shortcuts: the Preset control (Gmail, Apple Mail, Outlook; Gmail is the
   default, the choice is kept as `shortcuts.preset` and applies at once),
@@ -1604,20 +1608,22 @@ new mail). Events of an account being removed (or removed) are dropped. On
 quit the app saves every open draft that changed (compose windows and quick
 replies) and lets an account
 removal under way finish (waiting at most 3 s), sends the mail waiting in the
-Outbox, stops live updates and detaches the observer. A message still in its
+Outbox, saves again, stops live updates and detaches the observer, and saves
+what was written meanwhile before it ends. A message still in its
 undo-send delay goes at once; one scheduled with Send Later keeps its time.
 The quit waits at most 10 s to reach the servers, but never breaks off a
 message being handed over; what could not be sent goes at the next launch
 (`AppModel+Quit`). An ordinary quit is refused while this runs and repeated
 by the app when it is done. A file, an image or a template still being added
 to a draft is waited for within the 3 s and saved with it, also when the
-draft is empty otherwise; one that cannot be added counts as a failed save.
+draft is empty otherwise or its window just closed
+(`ComposeCenter.awaitAdditions`); one that cannot be added at any time during the quit counts as a failed save.
 When a draft could not be saved, or not in time
 (`QuitPreparation`), the main window comes to the front and asks, "“Q1
 roadmap review” isn't saved" with the reason (`UnsavedReason`; Figma
 680:98375), one draft after another. Try Again (Return) saves again and goes
 on with the quit if that worked; Quit Anyway goes on without the draft;
-Cancel (Esc) keeps the app open: nothing is sent or stopped, the draft's
+Cancel (Esc) keeps the app open: what was stopped by then starts again, the draft's
 window (or the tab with its quick reply) comes to the front with the error it
 shows for any failed save, and the next quit starts anew.
 `RIMU_SNAPSHOT_QUIT_DIALOG=1` photographs the question. A quit for a logout, restart or shutdown (told by
@@ -2380,8 +2386,8 @@ account. In search results each selected row is its one message: Archive,
 Delete, Spam and the read marks leave the rest of its conversation alone, and
 the wording counts messages ("Archived 3 messages"). What a row stands for is
 settled where the command is given (`CommandPlace.scope`, `RowScope`). Only
-Move and Label, whose picker says "conversation", take the whole conversation
-there too: the bridge has no call for one message. A partial failure keeps what succeeded (undoable) and shows the
+Move and Label, whose picker says "conversation", and Snooze take the whole
+conversation there too: the bridge has no call for one message. A partial failure keeps what succeeded (undoable) and shows the
 "<Command> failed: …" notice. After archive, delete or move the selection
 clears and the cursor goes to the row above the removed ones while unread
 mail remains above them, else to the row after the last removed one.

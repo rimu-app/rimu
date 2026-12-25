@@ -180,7 +180,10 @@ public final class OnboardingModel {
     /// Where the password is stored.
     @ObservationIgnored private let secrets: SecretStore
     /// Awaited before a secret is stored, with the address it is for.
-    @ObservationIgnored var willStoreSecret: (@MainActor (String) async -> Void)?
+    @ObservationIgnored var willStoreSecret: (@MainActor (String) async -> [String])?
+    /// Called with addresses whose secrets no account uses, since adding one
+    /// failed: they are to be deleted (`LeftSecrets.giveBack`).
+    @ObservationIgnored var onSecretsLeft: (@MainActor ([String]) async -> Void)?
     /// Called after the account was added (or its password fixed), with its id.
     @ObservationIgnored var onAdded: (@MainActor (Int64) async -> Void)?
     /// Asked once the account was added: whether to show the "Search by
@@ -587,19 +590,21 @@ public final class OnboardingModel {
             return nil
         }
         phase = .adding
-        await willStoreSecret?(address)
-        // A switch or an edit replaces a working secret: remember it, to put it back if the account cannot be updated.
-        let switching: Bool = switchingToAppPassword || editsServers
+        let left: [String] = await willStoreSecret?(address) ?? []
+        // What is there now: put back if the account cannot be added, switched or edited.
         let replaced: String?
         do {
             // The Keychain key stays the address, so secrets saved before keep working.
             replaced = try await Background.run {
-                let previous: String? = switching ? secrets.secret(for: address) : nil
+                let previous: String? = secrets.currentSecret(for: address)
                 // The check may already have traded a refresh token for a newer one: keep that one.
                 try secrets.store(SecretRotation.newest(of: secret, auth: auth, service: service), for: address)
                 return previous
             }
         } catch {
+            if !left.isEmpty {
+                await onSecretsLeft?(left)
+            }
             phase = .failed(.keychain(error.localizedDescription))
             return nil
         }
@@ -610,8 +615,12 @@ public final class OnboardingModel {
                     email: address, username: login, displayName: displayName, servers: servers, auth: auth)
             }
         } catch {
-            if switching {
-                await restoreSecret(replaced, for: address)
+            if fixingAccountID != nil, !switchingToAppPassword, !editsServers {
+                // The account's old password was refused and this one works: it
+                // stays, unless the account is gone by now.
+                await onSecretsLeft?([address])
+            } else {
+                await restoreSecret(replaced, for: address, left: left)
             }
             phase = .failed(OnboardingError.classify(error, auth: auth, appPasswordShape: appPasswordShape))
             return nil
