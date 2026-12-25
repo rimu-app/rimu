@@ -37,6 +37,22 @@ pub(crate) fn needs_raw(field: RuleField) -> bool {
     }
 }
 
+/// Whether a field is of what the message says, which its row may not know
+/// (`rimu_store::InboxMessage::is_unknown`).
+///
+/// Input: the field. Returns false for the sender alone, which the row has
+/// from the message in any case.
+pub(crate) fn is_of_content(field: RuleField) -> bool {
+    match field {
+        RuleField::From => false,
+        RuleField::ToOrCc
+        | RuleField::Subject
+        | RuleField::Body
+        | RuleField::AttachmentName
+        | RuleField::HasAttachment => true,
+    }
+}
+
 /// Whether a message meets one condition.
 ///
 /// Inputs: the condition and the message's facts. "Contains" holds when the
@@ -76,14 +92,24 @@ pub(crate) fn matches(mode: MatchMode, conditions: &[RuleCondition], facts: &Mes
 
 /// Decide a match from the store's rows alone, when that is already enough.
 ///
-/// Inputs: the mode, the conditions and facts without recipients and body.
+/// Inputs: the mode, the conditions, facts without recipients and body, and
+/// whether the row does not know the subject and the attachments
+/// ([`is_of_content`]).
 /// Only the conditions on fields the rows hold are tried. Returns the answer
 /// when those settle it (one of them fails under "all", one holds under
-/// "any", or there are no other conditions), and `None` when the raw message
-/// has to be parsed to know.
-pub(crate) fn verdict_from_rows(mode: MatchMode, conditions: &[RuleCondition], facts: &MessageFacts) -> Option<bool> {
-    let mut in_rows = conditions.iter().filter(|condition| !needs_raw(condition.field));
-    let all_in_rows = conditions.iter().all(|condition| !needs_raw(condition.field));
+/// "any", or there are no other conditions), and `None` when it takes the
+/// message itself to know.
+pub(crate) fn verdict_from_rows(
+    mode: MatchMode,
+    conditions: &[RuleCondition],
+    facts: &MessageFacts,
+    is_unknown: bool,
+) -> Option<bool> {
+    let in_row = |condition: &&RuleCondition| {
+        !needs_raw(condition.field) && !(is_unknown && is_of_content(condition.field))
+    };
+    let mut in_rows = conditions.iter().filter(in_row);
+    let all_in_rows = conditions.iter().all(|condition| in_row(&condition));
     match mode {
         MatchMode::All => {
             if !in_rows.all(|condition| condition_holds(condition, facts)) {
@@ -281,14 +307,16 @@ mod tests {
         for field in RuleField::ALL {
             let alone = [condition(field, field.tests()[0], present(field))];
             for mode in MatchMode::ALL {
-                let verdict = verdict_from_rows(mode, &alone, &rows);
+                let verdict = verdict_from_rows(mode, &alone, &rows, false);
                 assert_eq!(verdict.is_none(), needs_raw(field), "{field:?} {mode:?}");
                 if let Some(verdict) = verdict {
                     assert_eq!(verdict, matches(mode, &alone, &facts()), "{field:?} {mode:?}");
                 }
+                let unknown = verdict_from_rows(mode, &alone, &rows, true);
+                assert_eq!(unknown.is_none(), field != RuleField::From, "{field:?} {mode:?}");
             }
         }
-        let verdict = |mode, conditions: &[RuleCondition]| verdict_from_rows(mode, conditions, &rows);
+        let verdict = |mode, conditions: &[RuleCondition]| verdict_from_rows(mode, conditions, &rows, false);
         assert_eq!(verdict(MatchMode::All, &[row_no.clone(), raw.clone()]), Some(false), "no need to read the body");
         assert_eq!(verdict(MatchMode::All, &[row_yes.clone(), raw.clone()]), None);
         assert_eq!(verdict(MatchMode::All, &[row_yes.clone(), row_yes.clone()]), Some(true));

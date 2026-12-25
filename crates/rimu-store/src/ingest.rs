@@ -138,10 +138,16 @@ impl Store {
             let (message, thread, is_new) = match existing {
                 Some((message, thread)) => {
                     if replaced.is_some() {
-                        // What was known was about the bytes it had before.
+                        // What was known was about the bytes it had before. A
+                        // row that has a stand-in still has it, and stays unknown.
                         tx.execute(
-                            "UPDATE message SET encrypted = ?2, encryption_known = ?3 WHERE id = ?1",
-                            params![message, source.is_some_and(TextSource::is_encrypted), source.is_some()],
+                            "UPDATE message SET encrypted = ?2, encryption_known = ?3 AND (encryption_known OR NOT encrypted)
+                             WHERE id = ?1",
+                            params![
+                                message,
+                                source.is_some_and(TextSource::is_encrypted),
+                                source.is_some_and(TextSource::is_known)
+                            ],
                         )?;
                     }
                     (message, thread, false)
@@ -169,7 +175,7 @@ impl Store {
                             parsed.has_html,
                             crate::waiting::first_message_id(tx)?,
                             source.is_some_and(TextSource::is_encrypted),
-                            source.is_some(),
+                            source.is_some_and(TextSource::is_known),
                             source.is_none_or(TextSource::is_outside_only),
                         ],
                     )?;

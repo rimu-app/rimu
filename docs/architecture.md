@@ -1710,7 +1710,9 @@ ran only delays them. After every sync of the Inbox (the full pass and the
 IDLE watch alike, also when nothing was downloaded) `Core::run_pending_rules`
 handles what is pending, message by message, and each stops being pending
 once handled. A message a rule must read and whose file is missing or
-damaged is passed over and stays pending until it was downloaded again. Mail the first sync found, mail from before rules existed and
+damaged is passed over, with every rule, and stays pending until it was
+downloaded again; so is one whose row does not know what a rule asks
+(`InboxMessage::is_unknown`, see "Encrypted mail"). Mail the first sync found, mail from before rules existed and
 mail the user moves back into the Inbox are never pending.
 
 On Gmail a new message can be downloaded from All Mail a moment before a
@@ -3448,8 +3450,14 @@ Sending encrypted mail is a later slice; signing what is sent is under
   nobody can check (`withdraw_withheld_from_system_search`). The pass over
   encrypted mail then takes the inside out of the rows themselves; a message
   whose file cannot be read loses its subject too, as nobody can tell which of
-  the two it is (`withhold_unreadable`). The rules look at
-  a withheld message first, and wait when it cannot be read. After the upgrade
+  the two it is (`withhold_unreadable`). What is left is a stand-in
+  (`TextSource::StandIn`, stored as encrypted with `encryption_known` 0): it
+  is read again when the message was downloaded anew and at the next launch.
+  What a rule may go by is a question of its own, also with the setting on:
+  of a row that is withheld or has a stand-in only the sender is known
+  (`InboxMessage::is_unknown`). The rules look at such a message first, and
+  when it cannot be read, a rule that asks for anything else gives no answer:
+  the message waits, and is not counted or acted on. After the upgrade
   that brought the column, all mail of a user who had turned the setting off
   is withheld until it was looked at: the newest 500 messages before the core
   is open, the rest on the background thread, and the app reads its lists

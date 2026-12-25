@@ -43,6 +43,24 @@ macro_rules! withheld {
 }
 pub(crate) use withheld;
 
+/// SQL for whether a rule must not go by the subject and the files in the row
+/// of a message: they are withheld, or stand in for a header that could not
+/// be read ([`TextSource::StandIn`]). Input: the message's alias, a literal.
+macro_rules! unknown_to_rules {
+    ($message:literal) => {
+        concat!(
+            "(",
+            $crate::withheld::withheld!($message),
+            " OR (",
+            $message,
+            ".encrypted = 1 AND ",
+            $message,
+            ".encryption_known = 0))"
+        )
+    };
+}
+pub(crate) use unknown_to_rules;
+
 /// SQL for the subject to show of a message, empty when it is withheld.
 /// Input: the message's alias, a literal.
 macro_rules! shown_subject {
@@ -90,6 +108,11 @@ pub enum TextSource {
     Outside,
     /// The inside of an encrypted message.
     Inside,
+    /// Nothing: the row of an encrypted message had something from inside,
+    /// and its file could not be read when that was to go. What the row says
+    /// stands in for its outer header until it can be read: it is looked at
+    /// again ([`Store::messages_to_look_at`]), and no rule goes by it.
+    StandIn,
 }
 
 impl TextSource {
@@ -97,14 +120,22 @@ impl TextSource {
     pub fn is_encrypted(self) -> bool {
         match self {
             Self::Plain => false,
-            Self::Outside | Self::Inside => true,
+            Self::Outside | Self::Inside | Self::StandIn => true,
+        }
+    }
+
+    /// Whether the text was read from the message.
+    pub fn is_known(self) -> bool {
+        match self {
+            Self::Plain | Self::Outside | Self::Inside => true,
+            Self::StandIn => false,
         }
     }
 
     /// Whether the text says nothing from inside an encrypted message.
     pub fn is_outside_only(self) -> bool {
         match self {
-            Self::Plain | Self::Outside => true,
+            Self::Plain | Self::Outside | Self::StandIn => true,
             Self::Inside => false,
         }
     }
@@ -124,7 +155,7 @@ impl Store {
     }
 
     /// The messages to look at: nobody knows yet whether they are encrypted,
-    /// or they are withheld ([`Store::withheld_messages`]).
+    /// their row has a stand-in ([`TextSource::StandIn`]), or they are withheld ([`Store::withheld_messages`]).
     ///
     /// Returns their ids, the newest first.
     pub fn messages_to_look_at(&self) -> Result<Vec<DocId>> {

@@ -736,8 +736,7 @@ impl Core {
     ///
     /// Input: the message. One that was purged meanwhile is passed over. One
     /// whose file cannot be read now loses what its row may say of its
-    /// inside ([`Core::withhold_unreadable`]); the next pass that can read it
-    /// lists it as it should be. Returns whether its row said something else.
+    /// inside ([`Core::withhold_unreadable`]). Returns whether its row said something else.
     fn relist_encrypted_message(&self, id: DocId) -> Result<bool> {
         let raw = match self.store().message_file(id) {
             Ok(MessageFile::Read(raw)) => raw,
@@ -756,7 +755,10 @@ impl Core {
     /// without reading the message.
     ///
     /// Input: the message. Its subject goes with the preview: which of the
-    /// two subjects the row has cannot be told. Nothing changes while "Search
+    /// two subjects the row has cannot be told. What is left stands in for the
+    /// outer header until that can be read ([`TextSource::StandIn`]): the
+    /// message is listed again once it was downloaded anew or at a later look,
+    /// and the rules wait for that. Nothing changes while "Search
     /// encrypted mail" is on, or when the store recorded that the row says
     /// only the outside. Returns whether the row changed.
     fn withhold_unreadable(&self, id: DocId) -> Result<bool> {
@@ -764,7 +766,7 @@ impl Core {
             return Ok(false);
         }
         let outside = ParsedMessage { preview: ENCRYPTED_PREVIEW.to_string(), ..ParsedMessage::default() };
-        Ok(self.store().relist_message(id, &outside, TextSource::Outside)?)
+        Ok(self.store().relist_message(id, &outside, TextSource::StandIn)?)
     }
 
     /// Take what was replaced out of the search indexes; the caller holds

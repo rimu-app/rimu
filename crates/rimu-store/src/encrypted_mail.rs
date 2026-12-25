@@ -74,8 +74,8 @@ pub(crate) fn write_content(tx: &Transaction<'_>, id: i64, parsed: &ParsedMessag
 /// Inputs: the write transaction, the message's row id and the source.
 fn write_source(tx: &Transaction<'_>, id: i64, source: TextSource) -> Result<()> {
     tx.execute(
-        "UPDATE message SET encrypted = ?2, encryption_known = 1, outside_only = ?3 WHERE id = ?1",
-        params![id, source.is_encrypted(), source.is_outside_only()],
+        "UPDATE message SET encrypted = ?2, encryption_known = ?3, outside_only = ?4 WHERE id = ?1",
+        params![id, source.is_encrypted(), source.is_known(), source.is_outside_only()],
     )?;
     Ok(())
 }
