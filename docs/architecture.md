@@ -211,6 +211,9 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   (`action_batch.refused`, `last_error`). Undoing a batch takes back what was
   not sent and queues the opposite, as a batch of its own, for the rest, for
   a day. A batch without actions left is forgotten after a day.
+  In the app: `BatchService`, `AppModel+MailboxActions`, and an undo offer
+  that keeps the batch's id apart from the ids of single actions
+  (`UndoOffer.Kind.markedAllRead`, `deletedForGood`).
 - Deleting for good (`deletions.rs` in the store and in `rimu-sync`; action
   and batch kind `delete`) works only on copies in a mailbox whose role is
   Trash or Junk; the store refuses any other (`StoreError::NotDeletable`)
@@ -1947,7 +1950,8 @@ really sent; the marks of other mail programs are read as well. The code is
   where nothing was received, the row shows whether the sent message itself
   was answered or forwarded.
 - **Bridge.** `MessageRow.is_answered` and `is_forwarded`, in every list,
-  conversation, thread and search row.
+  conversation, thread and search row. The app draws them in its message
+  rows (`RowMark`).
 - **Search.** `is:answered` and `is:forwarded` find the same messages
   (`Store::marked_docs`).
 

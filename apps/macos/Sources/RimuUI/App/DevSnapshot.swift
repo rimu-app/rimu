@@ -209,6 +209,10 @@ import WebKit
 /// and saves its picture as `print-dialog.png` (nothing is printed).
 /// `RIMU_SNAPSHOT_RIGHT_CLICK=<n>` right-clicks the list's row n (0 is the
 /// first) after the keys, which opens its menu (see `RowMenuSnapshotSample`).
+/// `RIMU_SNAPSHOT_MAILBOX_ACTION=mark-read` marks the shown mailbox read in
+/// the data directory (use a copy) after the keys, for its toast; `trash`
+/// shows the Trash, `empty-trash` and `delete` the questions before deleting
+/// for good, `deleted` the toast after it (see `MailboxActionSnapshotSample`).
 /// `RIMU_SNAPSHOT_QUICK_FILTER=unread` (or `starred`, `attachments`, or
 /// several with commas) switches those quick filters of the mailbox list on
 /// before the keys (see `QuickFilterSnapshotSample`).
@@ -521,6 +525,9 @@ public enum DevSnapshot {
             }
             if let model {
                 await FolderSnapshotSample.apply(environment: environment, to: model)
+            }
+            if let model {
+                await MailboxActionSnapshotSample.apply(environment: environment, to: model)
             }
             await RowMenuSnapshotSample.apply(environment: environment, to: topLevelWindows.first)
             // `RIMU_SNAPSHOT_SETTLE` shortens the last wait, for example to catch

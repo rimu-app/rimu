@@ -20,8 +20,12 @@ extension AppModel {
             openFolderMenu(folder, at: point)
             return
         }
+        if case .smartMailbox(let kind) = subject {
+            openSmartMailboxMenu(kind, at: point)
+            return
+        }
         guard tabs.active == nil, !palette.isOpen, !tabs.isMenuOpen, movePicker == nil, sortMenu == nil,
-            let (target, entries) = rowMenuContent(for: subject)
+            deletion.request == nil, let (target, entries) = rowMenuContent(for: subject)
         else {
             rowMenu = nil
             return
@@ -51,6 +55,8 @@ extension AppModel {
             return .savedSearch(id)
         case .folder(let folder):
             return .folder(folder)
+        case .smartMailbox(let kind):
+            return .smartMailbox(kind)
         case .selection:
             return nil
         }
@@ -89,8 +95,8 @@ extension AppModel {
                 return nil
             }
             return (.outgoing(id), RowMenu.outgoing)
-        case .savedSearch, .folder:
-            // The sidebar opens its own menus (`openSavedSearchMenu`, `openFolderMenu`): it shows in a mail tab too.
+        case .savedSearch, .folder, .smartMailbox:
+            // The sidebar opens its own menus (`openSavedSearchMenu`, `openFolderMenu`, `openSmartMailboxMenu`): it shows in a mail tab too.
             return nil
         }
     }
@@ -99,11 +105,12 @@ extension AppModel {
     ///
     /// - Parameter row: The row.
     /// - Returns: The lines.
-    private func conversationEntries(_ row: MessageRow) -> [RowMenuEntry] {
+    func conversationEntries(_ row: MessageRow) -> [RowMenuEntry] {
         let spam: (action: SpamAction, enabled: Bool) = SpamAction.resolve(rows: [row], in: sidebar.sections)
         let snooze: (action: SnoozeAction, enabled: Bool) = SnoozeAction.resolve(rows: [row], in: sidebar.sections)
         return RowMenu.conversation(
-            isRead: row.isRead, isStarred: row.isStarred, usesLabels: usesLabels(row), spam: spam.action,
+            isRead: row.isRead, isStarred: row.isStarred, usesLabels: usesLabels(row),
+            delete: isInTrash(row) ? .forGood : .toTrash, spam: spam.action,
             spamEnabled: spam.enabled, snooze: snooze.action, snoozeEnabled: snooze.enabled,
             sender: senderBlockItem(for: row))
     }
@@ -116,7 +123,8 @@ extension AppModel {
         let spam: (action: SpamAction, enabled: Bool) = SpamAction.resolve(rows: selected, in: sidebar.sections)
         let snooze: (action: SnoozeAction, enabled: Bool) = SnoozeAction.resolve(rows: selected, in: sidebar.sections)
         return RowMenu.selection(
-            bulkState, showsLabel: selected.contains(where: usesLabels), spam: spam.action, spamEnabled: spam.enabled,
+            bulkState, showsLabel: selected.contains(where: usesLabels),
+            delete: selected.allSatisfy(isInTrash) ? .forGood : .toTrash, spam: spam.action, spamEnabled: spam.enabled,
             snooze: snooze.action, snoozeEnabled: snooze.enabled)
     }
 
@@ -224,8 +232,12 @@ extension AppModel {
             await act(.unstar, command: .toggleStar, on: target)
         case .archive:
             await act(.archive, command: .archive, on: target)
-        case .trash:
-            await act(.trash, command: .trash, on: target)
+        case .trash, .deleteForGood:
+            await actTrash(on: target, in: place)
+        case .emptyTrash:
+            if let scope = mailboxScope(of: target) {
+                await askToEmptyTrash(scope)
+            }
         case .spam, .notSpam:
             if isOpenRow(target) {
                 await perform(.spam, on: openRowTarget)
@@ -251,7 +263,7 @@ extension AppModel {
             switch target {
             case .outgoing(let id):
                 await cancelOutgoing(id)
-            case .conversation, .child, .selection, .savedSearch, .folder:
+            case .conversation, .child, .selection, .savedSearch, .folder, .smartMailbox:
                 return
             }
         case .print:
@@ -269,6 +281,10 @@ extension AppModel {
         case .removeSavedSearch:
             if let id = savedSearchMenuTarget(target) {
                 await removeSavedSearch(id)
+            }
+        case .markAllRead:
+            if let scope = mailboxScope(of: target) {
+                await markAllRead(in: scope)
             }
         case .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder:
             if case .folder(let folder) = target {
@@ -288,7 +304,7 @@ extension AppModel {
         case .selection(let ids):
             let wanted: Set<UInt64> = Set(ids)
             return list.rows.filter { wanted.contains($0.id) }
-        case .outgoing, .savedSearch, .folder:
+        case .outgoing, .savedSearch, .folder, .smartMailbox:
             return []
         }
     }
@@ -301,7 +317,7 @@ extension AppModel {
         switch target {
         case .savedSearch(let id):
             return id
-        case .conversation, .child, .selection, .outgoing, .folder:
+        case .conversation, .child, .selection, .outgoing, .folder, .smartMailbox:
             return nil
         }
     }
@@ -315,7 +331,7 @@ extension AppModel {
         switch target {
         case .conversation(let id):
             return listSelection == nil && list.selection == .conversation(id) && reader.state.row?.id == id
-        case .child, .selection, .outgoing, .savedSearch, .folder:
+        case .child, .selection, .outgoing, .savedSearch, .folder, .smartMailbox:
             return false
         }
     }
@@ -350,7 +366,7 @@ extension AppModel {
             return .message(id)
         case .child(_, let message):
             return .message(message)
-        case .selection, .outgoing, .savedSearch, .folder:
+        case .selection, .outgoing, .savedSearch, .folder, .smartMailbox:
             return .nothing
         }
     }
@@ -375,7 +391,24 @@ extension AppModel {
         }
     }
 
-    /// Archive, Move to Trash, a read or a star change: on the open row the
+    /// Move to Trash or Delete for Good…: on the open row the key's own
+    /// command; on any other row or a selection, by where those rows are.
+    ///
+    /// - Parameters:
+    ///   - target: The menu's target.
+    ///   - place: Where the menu hangs.
+    private func actTrash(on target: RowMenuTarget, in place: CommandPlace) async {
+        if isOpenRow(target) {
+            await perform(.trash, on: openRowTarget)
+            return
+        }
+        let rows: [MessageRow] = rows(of: target)
+        if !rows.isEmpty {
+            await trashOrDelete(rows, in: place)
+        }
+    }
+
+    /// Archive, a read or a star change: on the open row the
     /// key's own command; on any other row or a selection the bulk action
     /// over those rows (one row keeps the single wording, "Archived").
     ///

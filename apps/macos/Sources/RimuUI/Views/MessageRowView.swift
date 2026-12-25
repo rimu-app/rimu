@@ -227,7 +227,8 @@ struct MessageRowView: View {
     }
 
     /// Sender (after the unread zigzag in a search result only), thread
-    /// count, disclosure chevron, attachment, star, account icon and time, 6 apart.
+    /// count, disclosure chevron, the answered and forwarded marks (`RowMark`),
+    /// attachment, star, account icon and time, 6 apart.
     private var topLine: some View {
         HStack(spacing: Metrics.scaled(6)) {
             if isSearchResult && !row.isRead {
@@ -256,6 +257,9 @@ struct MessageRowView: View {
                     .contentShape(Rectangle())
                     .highPriorityGesture(TapGesture().onEnded { onToggle?() })
                     .accessibilityHidden(true)
+            }
+            ForEach(RowMark.marks(of: row), id: \.self) { mark in
+                RowMarkView(mark: mark, look: RowMark.Look(isCurrent: isSelected, isFilled: isFilled, isRead: row.isRead))
             }
             if row.hasAttachments {
                 IconView(.paperclip, size: Metrics.scaled(12), color: Palette.textTertiary)

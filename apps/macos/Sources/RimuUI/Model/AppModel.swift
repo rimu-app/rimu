@@ -26,6 +26,8 @@ public final class AppModel {
     public static let syncInterval: Duration = .seconds(300)
     /// Tooltip and notice for a message the core has no mailbox for (actions need one).
     public static let noMailboxForActions: String = "This message has no mailbox to act on."
+    /// Notice for an undo of what the server has already been told.
+    static let tooLateToUndo: String = "Too late to undo: the change already reached the server."
     /// Why list commands do nothing in a mail tab.
     public static let notInMailTab: String = "Not in a mail tab"
     /// Wait after a send before syncing, so the core's undo window has passed.
@@ -130,6 +132,8 @@ public final class AppModel {
     public let folderEdit: FolderEditModel = FolderEditModel()
     /// The open "Delete the folder …?" confirmation, if any (see `AppModel+Folders`).
     public internal(set) var folderDelete: FolderDeleteRequest?
+    /// Deleting for good: the open confirmation and what the shown Trash holds (see `AppModel+Deletion`).
+    let deletion: DeletionModel = DeletionModel()
     /// Development snapshots only: whether folder menus are enabled, whatever the connection.
     @ObservationIgnored var folderAvailabilityForSnapshot: Bool?
     /// The dock badge.
@@ -744,6 +748,10 @@ public final class AppModel {
                 thread: { service, mailbox, thread in try service.archiveThread(mailboxId: mailbox, threadId: thread) }
             )
         case .trash:
+            if await askToDelete(target) {
+                // Already in Trash: the confirmation decides.
+                return
+            }
             await move(
                 .trash, of: target, label: "Moved to Trash", failure: MailCommand.trash.title,
                 message: { service, mailbox, message in try service.trash(mailboxId: mailbox, messageId: message) },
@@ -1327,6 +1335,10 @@ public final class AppModel {
             await undoAction(actions, messageID: messageID, reselect: true)
         case .flag(let actions, let messageID):
             await undoAction(actions, messageID: messageID, reselect: false)
+        case .markedAllRead(let batchID, let accountIDs):
+            await undoBatch(batchID, accountIDs: accountIDs)
+        case .deletedForGood(let batchID, let messageID, let accountIDs):
+            await undoBatch(batchID, accountIDs: accountIDs, reselecting: messageID)
         case .send(let outboxID, let draftID):
             await undoSend(outboxID: outboxID, draftID: draftID)
         case .remoteSender(let address):
@@ -1390,7 +1402,7 @@ public final class AppModel {
                 }
             }
             guard undone else {
-                notice = "Too late to undo: the change already reached the server."
+                notice = Self.tooLateToUndo
                 return
             }
             await refreshAfterChange()

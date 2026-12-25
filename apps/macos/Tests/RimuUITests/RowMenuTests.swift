@@ -121,7 +121,8 @@ final class RowMenuTests: XCTestCase {
             .renameSavedSearch: ("Rename", nil), .removeSavedSearch: ("Remove", nil),
             .newLabelInside: ("New Label Inside…", nil), .newFolderInside: ("New Folder Inside…", nil),
             .newLabel: ("New Label…", nil), .newFolder: ("New Folder…", nil), .renameFolder: ("Rename", nil),
-            .deleteFolder: ("Delete…", nil),
+            .deleteFolder: ("Delete…", nil), .markAllRead: ("Mark All as Read", nil),
+            .emptyTrash: ("Empty Trash…", nil), .deleteForGood: ("Delete for Good…", "#"),
         ]
         for item in RowMenuItem.allCases {
             XCTAssertEqual(item.title, expected[item]?.0, "\(item)")

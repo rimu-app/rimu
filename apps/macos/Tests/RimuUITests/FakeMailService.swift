@@ -26,6 +26,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     let outgoingSigningStore: FakeOutgoingSigningStore = FakeOutgoingSigningStore()
     /// Backup files and automatic backups (see `FakeMailService+Backup.swift`).
     let backupStore: FakeBackupStore = FakeBackupStore()
+    /// Batches on whole mailboxes (see `FakeMailService+Batches.swift`).
+    let batches: FakeBatchStore = FakeBatchStore()
 
     /// The accounts.
     private var accountList: [AccountInfo] = []

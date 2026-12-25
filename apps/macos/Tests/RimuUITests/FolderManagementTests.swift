@@ -58,35 +58,35 @@ final class FolderManagementTests: XCTestCase {
 
     // MARK: Menus
 
-    /// Each row kind opens its menu at the click and rings the row; Gmail's
-    /// own mailboxes and unknown rows have none.
+    /// Each row kind opens its menu at the click and rings the row; an
+    /// unknown row has none.
     func testMenusPerRow() async {
         let (_, model) = await makeApp()
         model.openFolderMenu(.folder(accountID: 1, mailboxID: 14), at: CGPoint(x: 86, y: 690))
-        XCTAssertEqual(menuTitles(model), ["New Label Inside…", "Rename", "Delete…"])
+        XCTAssertEqual(menuTitles(model), ["Mark All as Read", "New Label Inside…", "Rename", "Delete…"])
         XCTAssertEqual(model.rowMenuRing, .folder(.folder(accountID: 1, mailboxID: 14)))
         XCTAssertEqual(model.rowMenu?.point, CGPoint(x: 86, y: 690))
         XCTAssertTrue(model.suspendsWindowShortcuts)
 
         model.openFolderMenu(.folder(accountID: 2, mailboxID: 21), at: .zero)
-        XCTAssertEqual(menuTitles(model), ["New Folder Inside…", "Rename", "Delete…"])
+        XCTAssertEqual(menuTitles(model), ["Mark All as Read", "New Folder Inside…", "Rename", "Delete…"])
         model.openFolderMenu(.role(accountID: 2, mailboxID: 22), at: .zero)
-        XCTAssertEqual(menuTitles(model), ["New Folder Inside…"])
+        XCTAssertEqual(menuTitles(model), ["Mark All as Read", "New Folder Inside…"])
         model.openFolderMenu(.folderList(accountID: 1), at: .zero)
         XCTAssertEqual(menuTitles(model), ["New Label…"])
         model.openFolderMenu(.account(2), at: .zero)
         XCTAssertEqual(menuTitles(model), ["New Folder…"])
 
         model.openFolderMenu(.role(accountID: 1, mailboxID: 10), at: .zero)
-        XCTAssertNil(model.rowMenu, "Gmail's Inbox has no menu")
+        XCTAssertEqual(menuTitles(model), ["Mark All as Read"], "Gmail's Inbox has no folder lines")
         model.openFolderMenu(.folder(accountID: 1, mailboxID: 10), at: .zero)
         XCTAssertNil(model.rowMenu, "the Inbox is not an ordinary label")
         model.openRowMenu(.folder(.account(1)), at: .zero)
         XCTAssertEqual(menuTitles(model), ["New Label…"], "openRowMenu hands sidebar rows on")
     }
 
-    /// Every line is disabled while the account's live connection is down,
-    /// and a disabled line does nothing.
+    /// Every folder line is disabled while the account's live connection is
+    /// down, and a disabled line does nothing; marking read needs no server.
     func testMenusAreDisabledOffline() async {
         let (service, model) = await makeApp()
         model.push.record(.pushDisconnected(accountId: 2, error: "timed out", retryIn: 40))
@@ -95,19 +95,22 @@ final class FolderManagementTests: XCTestCase {
         model.openFolderMenu(.folder(accountID: 2, mailboxID: 21), at: .zero)
         XCTAssertEqual(
             model.rowMenu?.entries,
-            [.item(.newFolderInside, enabled: false), .item(.renameFolder, enabled: false), .item(.deleteFolder, enabled: false)])
+            [
+                .item(.markAllRead, enabled: true), .separator, .item(.newFolderInside, enabled: false),
+                .item(.renameFolder, enabled: false), .item(.deleteFolder, enabled: false),
+            ])
         await model.chooseRowMenu(.deleteFolder)
         XCTAssertNotNil(model.rowMenu, "a disabled line does not close the menu")
         XCTAssertEqual(service.folderCalls, [])
-        XCTAssertEqual(model.rowAccessibilityActions(for: .folder(.folder(accountID: 2, mailboxID: 21))), [])
+        XCTAssertEqual(model.rowAccessibilityActions(for: .folder(.folder(accountID: 2, mailboxID: 21))), [.markAllRead])
     }
 
     /// The accessibility actions mirror the menu's enabled lines and act on the row.
     func testAccessibilityActions() async {
         let (_, model) = await makeApp()
         let row: RowMenuSubject = .folder(.folder(accountID: 1, mailboxID: 14))
-        XCTAssertEqual(model.rowAccessibilityActions(for: row), [.newLabelInside, .renameFolder, .deleteFolder])
-        XCTAssertEqual(model.rowAccessibilityActions(for: .folder(.role(accountID: 1, mailboxID: 10))), [])
+        XCTAssertEqual(model.rowAccessibilityActions(for: row), [.markAllRead, .newLabelInside, .renameFolder, .deleteFolder])
+        XCTAssertEqual(model.rowAccessibilityActions(for: .folder(.role(accountID: 1, mailboxID: 10))), [.markAllRead])
         XCTAssertEqual(model.rowAccessibilityActions(for: .folder(.folderList(accountID: 2))), [.newFolder])
         await model.performRowAccessibilityAction(.renameFolder, on: row, at: .zero)
         XCTAssertNil(model.rowMenu)

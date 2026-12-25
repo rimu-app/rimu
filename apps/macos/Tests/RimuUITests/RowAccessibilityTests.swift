@@ -13,7 +13,7 @@ final class RowAccessibilityTests: XCTestCase {
 
     /// A row with every part present.
     ///
-    /// - Returns: An unread, starred conversation of three with an attachment.
+    /// - Returns: An unread, starred conversation of three with an attachment, answered and forwarded.
     private func fullRow() -> MessageRow {
         var row: MessageRow = FakeMailService.row(id: 1, read: false)
         row.fromName = "Ann Lee"
@@ -22,18 +22,20 @@ final class RowAccessibilityTests: XCTestCase {
         row.threadCount = 3
         row.isStarred = true
         row.hasAttachments = true
+        row.isAnswered = true
+        row.isForwarded = true
         return row
     }
 
     // MARK: Labels
 
-    /// Every part, in order: unread, sender, subject, count, preview, date, starred, attachments, account.
+    /// Every part, in order: unread, sender, subject, count, preview, date, starred, answered, forwarded, attachments, account.
     func testLabelHasEveryPartInOrder() {
         let row: MessageRow = fullRow()
         let date: String = MessageFormatting.listDate(row.date, now: now)
         XCTAssertEqual(
             RowAccessibility.label(for: row, account: "Work", now: now),
-            "Unread, Ann Lee, Lunch, 3 messages, See you at noon, \(date), Starred, Has attachments, Work")
+            "Unread, Ann Lee, Lunch, 3 messages, See you at noon, \(date), Starred, Answered, Forwarded, Has attachments, Work")
     }
 
     /// A read single message with no preview, no account icon and no flags has only what it shows.

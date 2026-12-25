@@ -8,6 +8,10 @@ public enum PaletteAction: Equatable, Sendable {
     case command(MailCommand)
     /// Show a sidebar row.
     case goTo(SidebarSelection)
+    /// Mark everything in the shown mailbox read.
+    case markAllRead(MailboxScope)
+    /// Ask to empty the shown Trash.
+    case emptyTrash(MailboxScope)
     /// List the templates in the palette ("Insert Template…").
     case listTemplates
     /// Insert a template, as the palette shows it, into the text being

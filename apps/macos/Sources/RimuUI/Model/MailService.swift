@@ -10,7 +10,7 @@ import RimuCore
 /// plain value types.
 public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchService, TranslationService,
     AttachmentMentionService, MessageSourceService, TemplatesService, ListFilterService, EncryptionService,
-    OutgoingSigningService, PastedHTMLService, BackupService
+    OutgoingSigningService, PastedHTMLService, BackupService, BatchService
 {
     /// All accounts, in creation order.
     ///

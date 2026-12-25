@@ -120,6 +120,9 @@ public struct MainWindow: View {
             if let request = model.folderDelete {
                 FolderDeleteDialog(model: model, request: request)
             }
+            if let request = model.deletionRequest(inMessageWindow: nil) {
+                DeletionDialog(model: model, request: request)
+            }
         }
         .modifier(KeyCommands(
             perform: { command in model.start(command) },

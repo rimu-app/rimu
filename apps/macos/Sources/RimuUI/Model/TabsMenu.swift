@@ -117,6 +117,8 @@ public enum WindowOverlay: CaseIterable, Sendable {
     case inviteMenu
     /// The "Delete the folder …?" confirmation over the dimmed window.
     case folderDeleteDialog
+    /// The confirmation before mail is deleted for good, asked in the main window.
+    case deletionDialog
 
     /// Whether the overlay is open.
     ///
@@ -151,6 +153,8 @@ public enum WindowOverlay: CaseIterable, Sendable {
             return model.reader.inviteMenu != nil
         case .folderDeleteDialog:
             return model.folderDelete != nil
+        case .deletionDialog:
+            return model.deletionRequest(inMessageWindow: nil) != nil
         }
     }
 }

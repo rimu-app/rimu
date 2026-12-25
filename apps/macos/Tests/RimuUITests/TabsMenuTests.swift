@@ -120,6 +120,10 @@ final class TabsMenuTests: XCTestCase {
                 model.folderDelete = FolderDeleteRequest(
                     accountID: 1, mailboxID: 1, path: "Receipts", name: "Receipts", isLabel: false,
                     summary: FolderDeleteSummary(conversations: 3, subfolders: [], rules: 0), restore: restore)
+            case .deletionDialog:
+                model.deletion.request = DeletionRequest(
+                    subject: .trash, plan: DeletionPlanInfo(messages: 1, bytes: 1, skipped: 0, parts: []), rows: [],
+                    place: CommandPlace(tab: nil, source: .none), windowID: nil)
             }
             XCTAssertTrue(overlay.isOpen(in: model), "\(overlay)")
             XCTAssertTrue(model.suspendsWindowShortcuts, "\(overlay): open")

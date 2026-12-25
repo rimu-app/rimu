@@ -10,7 +10,8 @@ extension AppModel {
     }
 
     /// Every palette entry: all commands (with shortcut and, when unavailable,
-    /// the reason), "Insert Template…", then "Go to" for smart mailboxes,
+    /// the reason), "Insert Template…", the shown mailbox's "Mark All as Read"
+    /// (`mailboxPaletteEntries()`), then "Go to" for smart mailboxes,
     /// accounts and folders.
     ///
     /// - Returns: The entries in their natural order.
@@ -31,6 +32,7 @@ extension AppModel {
             PaletteEntry(
                 id: "templates.insert", title: TemplateText.insert, icon: .book, shortcut: nil, section: .actions,
                 action: .listTemplates, disabledReason: templateTarget == nil ? TemplateText.nothingWritten : nil))
+        entries += mailboxPaletteEntries()
         for smart in sidebar.smart {
             let selection: SidebarSelection = .smart(smart.kind)
             entries.append(goTo(selection, title: SmartMailboxText.title(of: smart.kind), icon: SmartMailboxText.icon(of: smart.kind)))
@@ -96,6 +98,10 @@ extension AppModel {
             await perform(command, from: origin, on: target)
         case .goTo(let selection):
             await select(selection)
+        case .markAllRead(let scope):
+            await markAllRead(in: scope)
+        case .emptyTrash(let scope):
+            await askToEmptyTrash(scope)
         case .listTemplates:
             await listTemplatesInPalette(for: text)
         case .insertTemplate:

@@ -47,7 +47,7 @@ extension AppModel {
 
     /// Close or trim what is open on vanished folders: the sidebar row menu
     /// of one (or of an account that is gone), the name field renaming one
-    /// or naming a folder inside one, the delete confirmation of one, the
+    /// or naming a folder inside one, the delete confirmation of one or of mail in one, the
     /// Move or Label picker of conversations in one (other pickers drop
     /// them as destinations), and the palette's "Go to" entries for them.
     ///
@@ -66,6 +66,9 @@ extension AppModel {
         if let request = folderDelete, vanished.contains(request.mailboxID) {
             folderDelete = nil
         }
+        if let request = deletion.request, request.plan.parts.contains(where: { vanished.contains($0.mailboxId) }) {
+            cancelDeletion()
+        }
         if let picker = movePicker {
             if picker.rows.contains(where: { $0.mailboxId.map(vanished.contains) == true }) {
                 movePicker = nil
@@ -80,7 +83,9 @@ extension AppModel {
                     return vanished.contains(id)
                 case .goTo(.labelGroup(let accountID, let path)):
                     return sidebar.labelGroupMailboxIDs(accountID: accountID, path: path).isEmpty
-                case .goTo(.smart), .goTo(.outbox), .command, .listTemplates, .insertTemplate:
+                case .markAllRead(.mailboxes(let ids)), .emptyTrash(.mailboxes(let ids)):
+                    return ids.contains(where: vanished.contains)
+                case .markAllRead(.smart), .emptyTrash(.smart), .goTo(.smart), .goTo(.outbox), .command, .listTemplates, .insertTemplate:
                     return false
                 }
             }
@@ -97,6 +102,8 @@ extension AppModel {
         switch subject {
         case .folder(_, let mailboxID), .role(_, let mailboxID):
             return vanished.contains(mailboxID)
+        case .labelGroup(let accountID, let path):
+            return sidebar.labelGroupMailboxIDs(accountID: accountID, path: path).isEmpty
         case .folderList(let accountID), .account(let accountID):
             return !sidebar.sections.contains { $0.id == accountID }
         }
@@ -178,7 +185,7 @@ extension UndoOffer {
     /// would delete or rename whatever has its id now), a deleted folder
     /// whose parent went (it would be made inside another folder), a
     /// removed rule that files mail into one that went (it would file into
-    /// another folder). Moves and flags are kept: the core drops a done
+    /// another folder). Moves, flags and batches are kept: the core drops a done
     /// action with its mailbox, so their undo reports "Too late to undo"
     /// without acting.
     ///
@@ -192,7 +199,7 @@ extension UndoOffer {
             return deleted.parentID.map(vanished.contains) ?? false
         case .ruleRemoved(let removed):
             return removed.rule.actions.contains { $0.mailboxId.map(vanished.contains) == true }
-        case .move, .flag, .send, .remoteSender, .senderBlock, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
+        case .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
             .scheduledSend, .done, .savedFiles, .templateRemoved, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved,
             .savedSearchRemoved:
             return false

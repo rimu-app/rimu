@@ -11,6 +11,8 @@ public struct IconView: View {
     let color: Color
     /// The facet colour (icon/facet by default).
     let facetColor: Color
+    /// The line width on the 16 pt grid, scaled with the icon.
+    let lineWidth: CGFloat
 
     /// Create an icon view.
     ///
@@ -19,11 +21,16 @@ public struct IconView: View {
     ///   - size: Edge length in points.
     ///   - color: The line colour.
     ///   - facetColor: The facet colour.
-    public init(_ icon: Icon, size: CGFloat = 16, color: Color = Palette.textSecondary, facetColor: Color = Palette.iconFacet) {
+    ///   - lineWidth: The line width on the 16 pt grid (the set's 1.25 by default); it scales with the icon.
+    public init(
+        _ icon: Icon, size: CGFloat = 16, color: Color = Palette.textSecondary, facetColor: Color = Palette.iconFacet,
+        lineWidth: CGFloat = 1.25
+    ) {
         self.icon = icon
         self.size = size
         self.color = color
         self.facetColor = facetColor
+        self.lineWidth = lineWidth
     }
 
     /// The facet under the lines, scaled to `size`.
@@ -36,7 +43,7 @@ public struct IconView: View {
             }
             geometry.lines.path.stroke(
                 color,
-                style: StrokeStyle(lineWidth: 1.25, lineCap: .butt, lineJoin: .miter)
+                style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt, lineJoin: .miter)
             )
         }
         .frame(width: 16, height: 16)

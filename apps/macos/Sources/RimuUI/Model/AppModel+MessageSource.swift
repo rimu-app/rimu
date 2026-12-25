@@ -38,7 +38,7 @@ extension AppModel {
             return list.rows.first { $0.id == id }
         case .child(let rowID, let messageID):
             return list.children(of: rowID).first { $0.id == messageID }
-        case .selection, .outgoing, .savedSearch, .folder:
+        case .selection, .outgoing, .savedSearch, .folder, .smartMailbox:
             return nil
         }
     }

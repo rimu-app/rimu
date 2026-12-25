@@ -7,7 +7,7 @@ import RimuCore
 /// right-click menu's way (`chooseRowMenu`), aimed at the one row.
 extension AppModel {
     /// The named actions a row offers: the row menu's Archive, Move to
-    /// Trash, Move to Spam or Not Spam, Star or Unstar, Snooze or Unsnooze,
+    /// Trash or Delete for Good, Move to Spam or Not Spam, Star or Unstar, Snooze or Unsnooze,
     /// Mark as Read or Unread (Cancel send for an Outbox row), only those
     /// enabled for that row alone.
     ///
@@ -18,11 +18,13 @@ extension AppModel {
         guard let (_, entries) = accessibilityMenu(for: subject) else {
             return []
         }
-        if case .folder = subject {
-            // A sidebar folder row offers every enabled line of its menu, in the menu's order.
+        switch subject {
+        case .folder, .smartMailbox:
+            // A sidebar row offers every enabled line of its menu, in the menu's order.
             return RowAccessibility.enabledItems(of: entries)
+        case .conversation, .child, .outgoing, .savedSearch:
+            return RowAccessibility.actions(from: entries)
         }
-        return RowAccessibility.actions(from: entries)
     }
 
     /// Carry out a named action on one row, as its right-click menu would
@@ -52,7 +54,7 @@ extension AppModel {
             await childClicked(row: row, message: message, .activate)
         case .outgoing(let id):
             outbox.select(id)
-        case .savedSearch, .folder:
+        case .savedSearch, .folder, .smartMailbox:
             // Sidebar rows activate as their own buttons do.
             return
         }
@@ -68,14 +70,14 @@ extension AppModel {
             guard let row = list.rows.first(where: { $0.id == id }), !isDraft(row) else {
                 return nil
             }
-            return (.conversation(id), accessibilityEntries(for: row))
+            return (.conversation(id), conversationEntries(row))
         case .child(let rowID, let messageID):
             guard let row = list.rows.first(where: { $0.id == rowID }),
                 let message = list.children(of: rowID).first(where: { $0.id == messageID }), !isDraft(message)
             else {
                 return nil
             }
-            return (.child(row: rowID, message: messageID), accessibilityEntries(for: row))
+            return (.child(row: rowID, message: messageID), conversationEntries(row))
         case .outgoing(let id):
             guard list.source == .outbox, let entry = outbox.entries.first(where: { $0.id == id }),
                 RowMenu.outgoingHasMenu(outboxPhase(entry))
@@ -88,19 +90,8 @@ extension AppModel {
         case .folder(let folder):
             let entries: [RowMenuEntry] = folderMenuEntries(for: folder)
             return entries.isEmpty ? nil : (.folder(folder), entries)
+        case .smartMailbox(let kind):
+            return (.smartMailbox(kind), smartMailboxMenuEntries(for: kind))
         }
-    }
-
-    /// The lines of one conversation's menu, as the right-click menu builds them.
-    ///
-    /// - Parameter row: The conversation's row.
-    /// - Returns: The lines.
-    private func accessibilityEntries(for row: MessageRow) -> [RowMenuEntry] {
-        let spam: (action: SpamAction, enabled: Bool) = SpamAction.resolve(rows: [row], in: sidebar.sections)
-        let snooze: (action: SnoozeAction, enabled: Bool) = SnoozeAction.resolve(rows: [row], in: sidebar.sections)
-        return RowMenu.conversation(
-            isRead: row.isRead, isStarred: row.isStarred, usesLabels: usesLabels(row), spam: spam.action,
-            spamEnabled: spam.enabled, snooze: snooze.action, snoozeEnabled: snooze.enabled,
-            sender: senderBlockItem(for: row))
     }
 }

@@ -18,6 +18,13 @@ public struct UndoOffer: Equatable, Sendable {
         case move(Actions, messageID: UInt64)
         /// A flag changed (star, read state).
         case flag(Actions, messageID: UInt64)
+        /// Everything unread in a mailbox was marked read, as one batch of
+        /// the core (`undoBatch(batchId:)`), in these accounts.
+        case markedAllRead(batchID: Int64, accountIDs: Set<Int64>)
+        /// Mail was deleted for good, as one batch of the core in these
+        /// accounts; like a send, it can only be taken back until the server
+        /// hears of it. `messageID` is the row to open again, if one was deleted.
+        case deletedForGood(batchID: Int64, messageID: UInt64?, accountIDs: Set<Int64>)
         /// A message was queued for sending; undone with `cancelSend(outboxId:)`.
         case send(outboxID: Int64, draftID: UUID)
         /// A sender's always-load rule was removed (Settings › Remote content);
@@ -101,12 +108,12 @@ public struct UndoOffer: Equatable, Sendable {
         self.accountID = accountID
     }
 
-    /// Whether the offer is a send (cancellable only within its window).
+    /// Whether the offer is a send, or a deletion for good (either can be taken back only within its window).
     public var isSend: Bool {
         switch kind {
-        case .send, .unsubscribeEmail, .inviteAnswer:
+        case .send, .unsubscribeEmail, .inviteAnswer, .deletedForGood:
             return true
-        case .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
+        case .move, .flag, .markedAllRead, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
             .savedSearchRemoved, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
             return false
         }
@@ -117,7 +124,7 @@ public struct UndoOffer: Equatable, Sendable {
         switch kind {
         case .move(_, let messageID), .flag(_, let messageID):
             return messageID
-        case .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
+        case .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
             .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles,
             .folderCreated, .folderRenamed, .folderDeleted:
             return nil
@@ -127,8 +134,8 @@ public struct UndoOffer: Equatable, Sendable {
 
 /// The undoable actions of this run, newest first: at most `capacity`, not
 /// persisted. Any entry can be taken back later (the core applies the
-/// opposite action), except a send, which can only be cancelled within its
-/// window; an expired send is dropped as soon as it would come next.
+/// opposite action), except a send or a deletion for good, which can only be
+/// cancelled within its window; an expired one is dropped as soon as it would come next.
 public struct UndoHistory: Equatable, Sendable {
     /// The most entries kept; older ones fall off.
     public static let capacity: Int = 20
@@ -382,7 +389,7 @@ public final class UndoModel {
                     dismiss()
                 }
                 return draftID
-            case .send, .move, .flag, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
+            case .send, .move, .flag, .markedAllRead, .deletedForGood, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
             .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles,
             .folderCreated, .folderRenamed, .folderDeleted:
                 continue
@@ -419,7 +426,7 @@ public final class UndoModel {
             switch offer.kind {
             case .templateRemoved(let template):
                 return template.files.map(\.key)
-            case .move, .flag, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded,
+            case .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded,
                 .themeRemoved, .ruleRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
                 .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
                 return []

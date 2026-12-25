@@ -30,6 +30,11 @@ struct MessageWindow: View {
         .overlay(alignment: .bottom) {
             UndoBar(model: model)
         }
+        .overlay {
+            if let request = model.deletionRequest(inMessageWindow: tab.id) {
+                DeletionDialog(model: model, request: request)
+            }
+        }
         .background(WindowReader { window in
             window?.isMovableByWindowBackground = true
             trafficLights.attach(to: window)
@@ -50,6 +55,7 @@ struct MessageWindow: View {
             tabKey: { _ in false },
             threadKey: { _ in false },
             preset: { [model] in model.keymap.preset },
+            isSuspended: { [model, tab] in model.deletionRequest(inMessageWindow: tab.id) != nil },
             quickReplyOwnsTyping: { [model] in model.quickReplyOwnsTyping },
             quickReplyKey: { [model] key in model.handleQuickReplyKey(key) },
             findOwnsTyping: { [model] in model.findOwnsTyping },
@@ -58,6 +64,9 @@ struct MessageWindow: View {
         .onDisappear {
             trafficLights.detach()
             keyObserver.detach()
+            if model.deletionRequest(inMessageWindow: tab.id) != nil {
+                model.cancelDeletion()
+            }
             model.messageWindows.windowClosed(tab.id)
         }
     }

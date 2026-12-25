@@ -332,7 +332,7 @@ extension AppModel {
         case .archive:
             await runBulk(.archive, on: rows, in: place)
         case .trash:
-            await runBulk(.trash, on: rows, in: place)
+            await trashOrDelete(rows, in: place)
         case .spam:
             await performBulkSpam(on: rows, in: place)
         case .snooze:

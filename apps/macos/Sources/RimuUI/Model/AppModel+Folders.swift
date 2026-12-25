@@ -34,11 +34,11 @@ extension AppModel {
 
     // MARK: The menu
 
-    /// The lines of a sidebar row's folder menu.
+    /// The lines of a sidebar row's menu: what acts on its mail
+    /// (`mailboxMenuEntries(for:)`), then what acts on the folder.
     ///
     /// - Parameter subject: The row.
-    /// - Returns: The lines; empty when the row has no menu (a Gmail
-    ///   account's own mailbox, a parent that is not a folder of its own, a row that is gone).
+    /// - Returns: The lines; empty when the row has no menu (it is gone).
     public func folderMenuEntries(for subject: FolderMenuSubject) -> [RowMenuEntry] {
         guard let section = sidebar.sections.first(where: { $0.id == subject.accountID }) else {
             return []
@@ -52,11 +52,13 @@ extension AppModel {
             guard section.items.contains(where: { $0.id == mailboxID }) else {
                 return []
             }
-        case .folderList, .account:
+        case .labelGroup, .folderList, .account:
             break
         }
-        return RowMenu.folder(
-            subject.kind, usesLabels: section.account.usesLabels, isAvailable: canManageFolders(accountID: section.id))
+        return RowMenu.sidebar(
+            mailbox: mailboxMenuEntries(for: .folder(subject)),
+            folder: RowMenu.folder(
+                subject.kind, usesLabels: section.account.usesLabels, isAvailable: canManageFolders(accountID: section.id)))
     }
 
     /// A right-click on a sidebar row with the folder menu: open it at the
@@ -66,14 +68,7 @@ extension AppModel {
     ///   - subject: The row.
     ///   - point: The click, in the window's coordinates (top-left origin).
     public func openFolderMenu(_ subject: FolderMenuSubject, at point: CGPoint) {
-        let entries: [RowMenuEntry] = folderMenuEntries(for: subject)
-        guard !palette.isOpen, !tabs.isMenuOpen, movePicker == nil, sortMenu == nil, folderDelete == nil,
-            !entries.isEmpty
-        else {
-            rowMenu = nil
-            return
-        }
-        rowMenu = RowMenuState(target: .folder(subject), entries: entries, point: point, highlighted: nil)
+        openSidebarMenu(.folder(subject), entries: folderMenuEntries(for: subject), at: point)
     }
 
     /// Carry out a folder menu item (the menu is already closed).
@@ -91,7 +86,7 @@ extension AppModel {
             await deleteFolder(subject)
         case .reply, .replyAll, .forward, .openInNewTab, .openInWindow, .markRead, .markUnread, .star, .unstar,
             .archive, .trash, .spam, .notSpam, .snooze, .unsnooze, .move, .label, .cancelSend, .print,
-            .saveMessage, .showHeaders, .showRawMessage,
+            .saveMessage, .showHeaders, .showRawMessage, .markAllRead, .emptyTrash, .deleteForGood,
             .renameSavedSearch, .removeSavedSearch, .blockSender, .unblockSender:
             return
         }
@@ -121,6 +116,9 @@ extension AppModel {
         case .role(_, let mailboxID):
             parent = .role(mailboxID: mailboxID)
             sidebar.reveal(labelPath: nil, account: section.id, delimiter: delimiter)
+        case .labelGroup:
+            // Its menu has no folder lines: the server has no folder there to put one inside.
+            return
         case .folderList, .account:
             parent = nil
             sidebar.reveal(labelPath: nil, account: section.id, delimiter: delimiter)

@@ -24,6 +24,8 @@ final class FolderTextTests: XCTestCase {
             return [usesLabels ? "New Label Inside…" : "New Folder Inside…", "Rename", "Delete…"]
         case .role:
             return usesLabels ? [] : ["New Folder Inside…"]
+        case .group:
+            return []
         case .header, .account:
             return [usesLabels ? "New Label…" : "New Folder…"]
         }
