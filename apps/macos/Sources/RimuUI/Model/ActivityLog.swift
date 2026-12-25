@@ -156,6 +156,19 @@ public final class ActivityLog {
         return entries.filter { $0.accountID == accountFilter }
     }
 
+    /// The operations the RUNNING section shows: those of the selected
+    /// account, all without an account filter.
+    ///
+    /// - Parameter operations: What is running.
+    /// - Returns: The rows. Like the log, an account's own list leaves out
+    ///   work that belongs to no account.
+    public func visibleOperations(_ operations: [ActivityOperation]) -> [ActivityOperation] {
+        guard let accountFilter else {
+            return operations
+        }
+        return operations.filter { $0.accountID == accountFilter }
+    }
+
     /// Errors of the selected account, for the "Errors" segment's count.
     public var errorCount: Int {
         accountEntries.filter { $0.status == .error }.count
@@ -202,7 +215,7 @@ public final class ActivityLog {
     /// its row is open.
     ///
     /// - Parameters:
-    ///   - operations: What is running, left out under Errors.
+    ///   - operations: What is running; the filters apply to it too.
     ///   - calendar: The calendar and time zone.
     ///   - locale: The locale.
     /// - Returns: The text.
@@ -210,7 +223,7 @@ public final class ActivityLog {
         operations: [ActivityOperation], calendar: Calendar = .current, locale: Locale = .current
     ) -> String {
         ActivityFormat.plainText(
-            operations: showsRunning ? operations : nil, sections: sections(calendar: calendar, locale: locale),
+            operations: showsRunning ? visibleOperations(operations) : nil, sections: sections(calendar: calendar, locale: locale),
             calendar: calendar, locale: locale)
     }
 

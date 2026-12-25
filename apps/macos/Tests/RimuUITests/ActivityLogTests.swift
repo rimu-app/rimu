@@ -482,6 +482,11 @@ final class ActivityLogTests: XCTestCase {
         log.filter = .running
         XCTAssertTrue(text().hasPrefix("RUNNING\n"))
         XCTAssertFalse(text().contains("Sign-in failed"))
+        XCTAssertFalse(text().contains("Work"), "OSS is selected, and only Work is downloading")
+        log.filter = .all
+        XCTAssertFalse(text().contains("Work"))
+        log.accountFilter = 1
+        XCTAssertTrue(text().contains("Downloading"))
     }
 }
 
