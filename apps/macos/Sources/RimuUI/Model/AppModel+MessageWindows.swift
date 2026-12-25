@@ -13,7 +13,7 @@ extension AppModel {
     /// the message window with the keyboard, else the shown mail tab; `nil`
     /// when the mailbox tab's list and reading pane are in charge.
     var detached: MailTab? {
-        messageWindows.focused ?? tabs.active
+        WindowPlace.left == nil ? messageWindows.focused ?? tabs.active : frontTab
     }
 
     /// Every conversation open in its own reader: the mail tabs, then the message windows.

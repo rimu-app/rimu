@@ -9,7 +9,7 @@ extension AppModel {
     /// Whether the shown list takes multiple selection: the mailbox tab, and
     /// not the Outbox or a Drafts list (no design there).
     public var selectionAllowed: Bool {
-        guard tabs.active == nil else {
+        guard frontTab == nil else {
             return false
         }
         switch list.source {
@@ -92,7 +92,7 @@ extension AppModel {
             return
         }
         let turn: CommandTurn? = CommandTurn.Scope.current
-        if await list.selectAll(while: { turn?.isRunning ?? true }) {
+        if await list.selectAll(while: { turn?.goesOn ?? true }) {
             let move: CursorMove = selectionChanged()
             turn?.arrive()
             await finish(move)

@@ -4005,7 +4005,7 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   A conversation opened marks what it expands read by itself; a mark given
   after that wins, however late the other is stored (`AppModel.noteMarks`).
   What is about the messages of the open conversation (`n`, `p`, Find, Print,
-  Save, the source) waits while they are read, and a click drops it.
+  Save, the source) waits while they are read, and a click on a row drops it.
   So does whatever else can be undone but leaves the cursor alone (a row menu's
   item on another row, a blocked sender, an answer to an invitation, an
   unsubscribe mail): `z` right after it is about it.
@@ -4016,7 +4016,12 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   one of these into a task of its own, which begins later than the next key.
   A click on a row or a tab and a mailbox chosen in
   the sidebar are never held back: they drop what waits, and the commands
-  after them are about what was clicked. One chosen in an open row menu acts on the menu's row in
+  after them are about what was clicked. A tab chosen, the mailbox tab too, leaves what is
+  under way where it was given (`CommandOrder.chose`, `WindowPlace`): a Print that waits for its
+  conversation or a step to a row still to be read goes on there, commands in the
+  tab wait only when it changes mail the tab shows, and none of them is
+  dropped when it fails. Back at its own place it is waited for again.
+  One chosen in an open row menu acts on the menu's row in
   the mailbox tab, whichever tab is in front by then. An entry of the command
   palette takes it, and the text a template goes into, when it is chosen
   (`startPaletteEntry`). The list of templates does not come up when another

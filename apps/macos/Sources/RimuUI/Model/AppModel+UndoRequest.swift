@@ -132,7 +132,8 @@ extension AppModel {
     private func beginUndo(
         _ request: UndoRequest?, in order: CommandOrder, as given: CommandTurn? = nil
     ) -> Task<Void, Never> {
-        let turn: CommandTurn? = takeTurn(.undone, in: order, as: given)
+        let turn: CommandTurn? = takeTurn(
+            .undone, in: order, as: given, messages: request.flatMap { Self.messages(changedBy: $0.offer) })
         turn?.historyEffect = request == nil ? .takes : .none
         let choice: Int = choices.inList
         return Task {
@@ -146,6 +147,24 @@ extension AppModel {
             if let turn {
                 order.end(turn, arrived: false)
             }
+        }
+    }
+
+    /// The messages an Undo changes, for commands given in another tab meanwhile.
+    ///
+    /// - Parameter offer: What it takes back.
+    /// - Returns: The ids; `nil` when they are not known.
+    private static func messages(changedBy offer: UndoOffer) -> Set<UInt64>? {
+        switch offer.kind {
+        case .move(.single, let messageID), .flag(.single, let messageID):
+            return [messageID]
+        case .send, .scheduledSend, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
+            .savedSearchRemoved, .senderAddress, .done, .savedFiles:
+            // No mail that is listed.
+            return []
+        case .move(.group, _), .flag(.group, _), .markedAllRead, .deletedForGood, .remoteSender, .senderBlock,
+            .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .folderCreated, .folderRenamed, .folderDeleted:
+            return nil
         }
     }
 

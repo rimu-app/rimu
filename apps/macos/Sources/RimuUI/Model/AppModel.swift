@@ -440,8 +440,7 @@ public final class AppModel {
         tabs.onChoice = { [weak self] in
             // Not when a command brought the tab in front itself.
             if CommandTurn.Scope.current == nil {
-                self?.noteChoice(.front)
-                self?.commandOrder.dropWaiting()
+                self?.placeChosen()
             }
         }
         sidebar.onLoaded = { [weak self] smart in self?.refreshBadge(smart: smart) }
@@ -852,7 +851,7 @@ public final class AppModel {
         switch command {
         case .next, .previous, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .openConversation, .findInMessage:
-            guard CommandTurn.Scope.current?.isRunning ?? true else {
+            guard CommandTurn.Scope.current?.goesOn ?? true else {
                 // The user went somewhere else before this began: it is not about that.
                 return
             }
@@ -861,7 +860,11 @@ public final class AppModel {
                     return
                 }
             }
-            if let move = moveCursor(command, in: target.place.tab?.reader ?? reader) {
+            let place: WindowPlace? = CommandTurn.Scope.current?.isLeft == true ? WindowPlace(tab: target.place.tab) : nil
+            let moved: CursorMove? = WindowPlace.$left.withValue(place) {
+                moveCursor(command, in: target.place.tab?.reader ?? reader)
+            }
+            if let move = moved {
                 runningTurn?.arrive()
                 await finish(move)
             }

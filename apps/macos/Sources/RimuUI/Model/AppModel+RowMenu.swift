@@ -219,7 +219,8 @@ extension AppModel {
         if press.item == .openInNewTab || press.item == .openInWindow {
             noteChoice(.front)
         }
-        return startChanging(change(by: press.item, on: menu.target)) { await self.carryOut(press, of: menu) }
+        let messages: Set<UInt64> = Set(rows(of: menu.target).map(\.id))
+        return startChanging(change(by: press.item, on: menu.target), messages: messages.isEmpty ? nil : messages) { await self.carryOut(press, of: menu) }
     }
 
     /// What an item changes for the commands given after it.

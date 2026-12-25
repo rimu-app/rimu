@@ -51,6 +51,13 @@ final class CommandTurn {
     let given: ContinuousClock.Instant = .now
     /// What it is still to do to the undo history.
     var historyEffect: HistoryEffect
+    /// Where it was given, or what it changes is.
+    fileprivate(set) var place: WindowPlace = WindowPlace(tab: nil)
+    /// The messages it changes; `nil` when that is not known.
+    fileprivate(set) var messages: Set<UInt64>?
+    /// Whether another tab was chosen since. Nobody there is dropped when it
+    /// fails, and it goes on where it was given.
+    fileprivate(set) var isLeft: Bool = false
     /// `UserChoices.all` when it began: what was chosen after that stays in front.
     var choice: Int?
     /// The order it is in.
@@ -102,6 +109,30 @@ final class CommandTurn {
         order.running === self
     }
 
+    /// Whether it is still wanted: not once a row was clicked, or something
+    /// else begun, where it was given.
+    var goesOn: Bool {
+        isRunning || isLeft
+    }
+
+    /// Whether the next command at a place depends on what this one changes.
+    ///
+    /// - Parameters:
+    ///   - chosen: The place.
+    ///   - shown: The messages a command there can be about.
+    /// - Returns: `false` when neither has to do with the other.
+    fileprivate func concerns(_ chosen: WindowPlace, showing shown: Set<UInt64>) -> Bool {
+        guard !place.isSame(as: chosen) else {
+            return true
+        }
+        switch change {
+        case .rows, .place, .undone, .flags:
+            return messages.map { !$0.isDisjoint(with: shown) } ?? true
+        case .selection, .list, .cursor, nil:
+            return false
+        }
+    }
+
     /// Whether Undo may be about what it does, and so comes after it.
     var isUndoable: Bool {
         switch change {
@@ -133,7 +164,7 @@ final class CommandTurn {
             case .rows, .undone, .flags, .list, .place:
                 await turn.ended()
             case .selection, .cursor, nil:
-                // Given up: they end by themselves and change nothing.
+                // They change no mail, and end by themselves.
                 break
             }
         }
@@ -245,6 +276,9 @@ final class CommandOrder {
         dropWaiting()
         let turn: CommandTurn = CommandTurn(in: self, change: change, historyEffect: HistoryEffect(of: change))
         passRunning()
+        if change == .list {
+            giveUpSteps()
+        }
         if change == .undone {
             turn.before = passed
         }
@@ -276,8 +310,18 @@ final class CommandOrder {
     /// - Parameters:
     ///   - turn: Its turn.
     ///   - change: What it changes.
-    func note(_ turn: CommandTurn, changes change: TargetChange) {
+    ///   - place: Where.
+    ///   - messages: The messages it changes; `nil` when that is not known.
+    func note(_ turn: CommandTurn, changes change: TargetChange, at place: WindowPlace, messages: Set<UInt64>?) {
         turn.change = change
+        turn.messages = messages
+        switch change {
+        case .rows, .place, .cursor, .flags:
+            turn.place = place
+        case .selection, .list, .undone:
+            // The list's, whichever tab is in front.
+            turn.place = WindowPlace(tab: nil)
+        }
     }
 
     /// A command is over for those after it. Only the one they wait for counts.
@@ -292,7 +336,7 @@ final class CommandOrder {
             return
         }
         running = nil
-        guard arrived else {
+        guard arrived || turn.isLeft else {
             dropWaiting()
             return
         }
@@ -312,6 +356,42 @@ final class CommandOrder {
         }
     }
 
+    /// Another place came in front because the user chose it, or the one in
+    /// front was chosen again. What waits is dropped. The command under way
+    /// goes on where it was given, and holds back what is given here only
+    /// when it is about the same mail; back at its own place it does again.
+    ///
+    /// - Parameters:
+    ///   - place: The place.
+    ///   - shown: The messages a command there can be about.
+    func chose(_ place: WindowPlace, showing shown: Set<UInt64>) {
+        dropWaiting()
+        if let running {
+            running.isLeft = !running.place.isSame(as: place)
+            if !running.concerns(place, showing: shown) {
+                passRunning()
+            }
+        }
+        if running == nil, let index = passed.lastIndex(where: { $0.isLeft && $0.concerns(place, showing: shown) }) {
+            let turn: CommandTurn = passed.remove(at: index)
+            turn.isLeft = !turn.place.isSame(as: place)
+            running = turn
+        }
+    }
+
+    /// Give up what was left in the list and still goes on to a row or a
+    /// selection there: something else was chosen in it.
+    private func giveUpSteps() {
+        for turn in passed {
+            switch turn.change {
+            case .cursor, .selection:
+                turn.isLeft = turn.isLeft && turn.place.tab != nil
+            case .rows, .list, .place, .undone, .flags, nil:
+                break
+            }
+        }
+    }
+
     /// A row was clicked, which names what comes next. What waits is
     /// dropped; what is given from now on is about that row and does not
     /// wait for rows that leave, for Undo, which leaves the cursor there, for
@@ -325,6 +405,7 @@ final class CommandOrder {
     ///     can hold a row that is leaving.
     func rowClicked(_ row: UInt64, keepsSelection: Bool) {
         dropWaiting()
+        giveUpSteps()
         switch running?.change {
         case .rows(let leaving):
             if !keepsSelection, !leaving.contains(row) {

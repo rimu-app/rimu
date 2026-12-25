@@ -146,6 +146,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var defaultSenders: [Int64: String] = [:]
     /// The error message actions (archive, trash, star, read) throw, if set.
     private var actionError: Error?
+    /// Thrown by `archiveThread` alone (`failArchive`).
+    private var archiveError: Error?
     /// Saved drafts `draftForMessage` answers, by message id.
     private var draftsForMessages: [UInt64: Int64] = [:]
     /// Messages passed to `draftForMessage`, in order.
@@ -2228,8 +2230,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     func archiveThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
         locked { archiveThreadHook }?()
         return try recordThrowing("archiveThread") {
-            if let actionError {
-                throw actionError
+            if let error = archiveError ?? actionError {
+                throw error
             }
             return try moveThread(mailboxId: mailboxId, threadId: threadId)
         }
@@ -2907,6 +2909,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameter error: The error.
     func failActions(with error: Error?) {
         locked { actionError = error }
+    }
+
+    /// Make only `archiveThread` throw, or stop that.
+    ///
+    /// - Parameter error: The error; `nil` to archive again.
+    func failArchive(with error: Error?) {
+        locked { archiveError = error }
     }
 
     /// See `MailService.draftForMessage(messageId:)`.

@@ -179,19 +179,44 @@ extension AppModel {
     ///   - change: What it changes.
     ///   - order: The order of the window it was given in.
     ///   - given: Its turn, when it waited.
+    ///   - messages: The messages it changes, for one that is about others
+    ///     than the rows that leave; `nil` when that is not known.
     /// - Returns: Its turn; `nil` for a star or a read mark given while
     ///   others wait for something that matters more to them.
-    func takeTurn(_ change: TargetChange, in order: CommandOrder, as given: CommandTurn? = nil) -> CommandTurn? {
+    func takeTurn(
+        _ change: TargetChange, in order: CommandOrder, as given: CommandTurn? = nil, messages: Set<UInt64>? = nil
+    ) -> CommandTurn? {
         if given == nil, change == .flags, let running = order.running, running.change != .flags {
             return nil
         }
         let turn: CommandTurn = given ?? order.begin(change)
-        order.note(turn, changes: change)
+        note(turn, in: order, changes: change, messages: messages)
         turn.choice = choices.all
         if change == .undone, order !== commandOrder {
-            turn.pair(with: commandOrder.begin(change))
+            let twin: CommandTurn = commandOrder.begin(change)
+            note(twin, in: commandOrder, changes: change, messages: messages)
+            turn.pair(with: twin)
         }
         return turn
+    }
+
+    /// Note what a turn changes, and where: at the place in front.
+    ///
+    /// - Parameters:
+    ///   - turn: The turn.
+    ///   - order: The order it is in.
+    ///   - change: What it changes.
+    ///   - messages: The messages, when they are known and not the rows that
+    ///     leave. In a tab a row is its whole conversation.
+    private func note(
+        _ turn: CommandTurn, in order: CommandOrder, changes change: TargetChange, messages: Set<UInt64>? = nil
+    ) {
+        let place: WindowPlace = WindowPlace(tab: frontTab)
+        var known: Set<UInt64>? = messages
+        if case .rows(let leaving) = change {
+            known = place.tab == nil ? leaving : leaving.union(self.messages(at: place))
+        }
+        order.note(turn, changes: change, at: place, messages: known)
     }
 
     /// Whether a command that is over, and did not say so itself
@@ -295,15 +320,22 @@ extension AppModel {
             return beginning(order, given)
         }
         let turn: CommandTurn = given ?? order.begin(.cursor)
-        order.note(turn, changes: .cursor)
+        note(turn, in: order, changes: .cursor)
         let rowID: UInt64? = shown.state.row?.id
         return Task {
             await shown.finishedLoading()
-            guard turn.isRunning, shown.state.row?.id == rowID, commandTarget().place.tab?.reader ?? reader === shown else {
+            guard turn.goesOn, shown.state.row?.id == rowID else {
                 order.end(turn, arrived: false)
                 return
             }
-            await beginning(order, turn).value
+            if turn.isLeft {
+                // It is about what was in front with its key.
+                await WindowPlace.$left.withValue(turn.place) { beginning(order, turn) }.value
+            } else if commandTarget().place.tab?.reader ?? reader === shown {
+                await beginning(order, turn).value
+            } else {
+                order.end(turn, arrived: false)
+            }
         }
     }
 
@@ -334,15 +366,16 @@ extension AppModel {
     ///   - change: What it changes; `nil` for nothing anybody waits for.
     ///   - order: The order of the window it was given in; `nil` for the main window's.
     ///   - given: Its turn, when it waited.
+    ///   - messages: The messages it changes (`takeTurn`).
     ///   - work: What to do; it says when it has arrived (`runningTurn`).
     /// - Returns: The task.
     @discardableResult
     func startChanging(
-        _ change: TargetChange?, in order: CommandOrder? = nil, as given: CommandTurn? = nil,
+        _ change: TargetChange?, in order: CommandOrder? = nil, as given: CommandTurn? = nil, messages: Set<UInt64>? = nil,
         _ work: @escaping @MainActor () async -> Void
     ) -> Task<Void, Never> {
         let order: CommandOrder = order ?? commandOrder
-        guard let change, let turn = takeTurn(change, in: order, as: given) else {
+        guard let change, let turn = takeTurn(change, in: order, as: given, messages: messages) else {
             let task: Task<Void, Never> = Task { await work() }
             given?.arrive()
             return task
@@ -366,6 +399,7 @@ extension AppModel {
         }
         let order: CommandOrder = commandOrder
         let turn: CommandTurn = order.begin(change)
+        note(turn, in: order, changes: change)
         turn.choice = choices.all
         await CommandTurn.Scope.$current.withValue(turn) { await work() }
         order.end(turn, arrived: false)

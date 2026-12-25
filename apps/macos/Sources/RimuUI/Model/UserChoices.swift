@@ -47,11 +47,12 @@ struct SpotlightMark {
 
 extension AppModel {
     /// Count something the user chose now in the main window. Within a
-    /// command's turn nothing is counted: that was with its key or click.
+    /// command's turn nothing is counted, nor for one that goes on in a
+    /// place left since: that was with its key or click.
     ///
     /// - Parameter kind: What was chosen.
     func noteChoice(_ kind: UserChoices.Kind) {
-        if CommandTurn.Scope.current == nil {
+        if CommandTurn.Scope.current == nil, WindowPlace.left == nil {
             choices.note(kind)
         }
     }

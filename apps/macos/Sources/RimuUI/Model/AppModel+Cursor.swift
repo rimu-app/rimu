@@ -63,7 +63,7 @@ extension AppModel {
     /// - Parameter command: The command.
     /// - Returns: `false` for every other command, and at the end of the list.
     func stepNeedsMoreRows(_ command: MailCommand) -> Bool {
-        guard command == .next || command == .extendSelectionDown, tabs.active == nil, messageWindows.focused == nil,
+        guard command == .next || command == .extendSelectionDown, frontTab == nil, messageWindows.focused == nil,
             list.source != .outbox, !list.reachedEnd, let selection = list.selection
         else {
             return false
@@ -77,7 +77,7 @@ extension AppModel {
     ///   read, or the user went somewhere else meanwhile.
     func readRowsForStep() async -> Bool {
         let turn: CommandTurn? = CommandTurn.Scope.current
-        return await list.readOn() && turn?.isRunning ?? true
+        return await list.readOn() && turn?.goesOn ?? true
     }
 
     /// Move the cursor in the list, the focus in a conversation, the end of
@@ -203,7 +203,7 @@ extension AppModel {
     /// - Parameter delta: Steps; positive moves down.
     /// - Returns: What is left to do.
     private func step(by delta: Int) -> CursorMove {
-        guard tabs.active == nil else {
+        guard frontTab == nil else {
             return .nothing
         }
         noteChoice(.list)

@@ -75,7 +75,9 @@ extension AppModel {
             return Task {}
         }
         noteAtPress(command, on: target)
-        guard let change = change(by: command, on: target), let turn = takeTurn(change, in: order, as: given) else {
+        guard let change = change(by: command, on: target), let turn = takeTurn(
+            change, in: order, as: given, messages: Set(target.rows.map(\.id)))
+        else {
             return beginning(as: given) { await self.perform(command, from: origin, on: target) }
         }
         turn.historyEffect = Self.historyEffect(of: command)
@@ -600,7 +602,7 @@ extension AppModel {
     ///
     /// - Returns: What is left to do.
     func beginOpeningSelected() -> CursorMove {
-        guard tabs.active == nil, let item = list.selection ?? list.rows.first.map({ .conversation($0.id) }) else {
+        guard frontTab == nil, let item = list.selection ?? list.rows.first.map({ .conversation($0.id) }) else {
             return .nothing
         }
         let move: CursorMove = beginActivating(item)
