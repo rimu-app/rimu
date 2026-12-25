@@ -241,27 +241,31 @@ extension AppModel {
     /// A draft that Undo of Cancel is queuing is not opened.
     ///
     /// - Parameter id: The draft id.
-    public func openSavedDraft(_ id: Int64) async {
+    /// - Returns: `false` when it could not be read, and a notice says why;
+    ///   `true` when it is open, or belongs to an Undo, a send or a discard
+    ///   under way.
+    @discardableResult
+    public func openSavedDraft(_ id: Int64) async -> Bool {
         let reading: UUID = workUnderWay.begin(drafts.first { $0.id == id }?.accountId)
         defer { workUnderWay.end(reading) }
         // An editor whose first save made this draft may not have its
         // id yet: it is that draft's editor, or the send that owns it.
         await compose.firstSavesFinished()
         guard !compose.isQueueing(id) else {
-            return
+            return true
         }
         if let editor = editor(ofDraft: id) {
             showInWindow(editor)
-            return
+            return true
         }
         // A quick reply that is closing writes its last text first.
         await compose.closingFinished(ofDraft: id)
         guard !compose.isQueueing(id) else {
-            return
+            return true
         }
         if let editor = editor(ofDraft: id) {
             showInWindow(editor)
-            return
+            return true
         }
         let service: MailService = self.service
         do {
@@ -282,18 +286,20 @@ extension AppModel {
             }
             // While it was read: Undo began to queue it, or it was opened elsewhere.
             guard let info = read, !compose.isQueueing(id) else {
-                return
+                return compose.isQueueing(id)
             }
             if let editor = editor(ofDraft: id) {
                 showInWindow(editor)
-                return
+                return true
             }
             let model: ComposeModel = makeComposeModel(ComposeDraft(info: info), focus: .body, savedDraftID: id)
             model.isCancelledMessage = cancelled
             compose.open(model)
+            return true
         } catch {
             notice = "Could not open the draft: \(ErrorText.describe(error))"
             await refreshDrafts()
+            return false
         }
     }
 

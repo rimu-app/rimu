@@ -3972,7 +3972,8 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   is being moved or marked, which it is to take back. The next command waits
   until the list and the cursor are where Undo puts them, also when Undo was
   given in a message window, and is dropped when Undo, of whatever kind, fails
-  or comes too late, also for a part (`UndoOutcome`): it would act on something
+  or comes too late, also for a part (`UndoOutcome`), or when what came back
+  cannot be opened or shown again: it would act on something
   else, and take the reason off the screen. Only Undo of a folder's renaming
   or deletion, and of the making of one that is not on screen, holds nothing
   back: the server takes its time for it.

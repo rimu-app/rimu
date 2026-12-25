@@ -205,6 +205,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// How long `saveDraft` blocks after it stored the draft, before it
     /// returns the id.
     var saveReturnDelay: TimeInterval = 0
+    /// The reads that fail (`failReads`).
+    private var unreadable: Set<String> = []
+    /// What they throw.
+    private var readError: Error?
     /// The error `draftIsCancelledMessage` throws, if set.
     var cancelledLookupError: Error?
     /// How long `replyDraft` blocks.
@@ -1013,7 +1017,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The accounts.
     func accounts() throws -> [AccountInfo] {
-        record("accounts") {
+        try refuseRead("accounts")
+        return record("accounts") {
             accountList.map { account in
                 var filled: AccountInfo = account
                 filled.addresses = senderAddresses(of: account)
@@ -1957,7 +1962,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The always-allowed senders, sorted.
     func remoteSenders() throws -> [String] {
-        record("remoteSenders") { alwaysSenders.sorted() }
+        try refuseRead("remoteSenders")
+        return record("remoteSenders") { alwaysSenders.sorted() }
     }
 
     /// See `MailService.previewMarkdown(markdown:)`.
@@ -2405,7 +2411,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameter messageID: The message.
     /// - Returns: The card set with `setInviteCard`, if any.
     func inviteCard(messageID: UInt64) throws -> RimuUI.InviteCard? {
-        record("inviteCard") { inviteCards[messageID] }
+        try refuseRead("inviteCard")
+        return record("inviteCard") { inviteCards[messageID] }
     }
 
     /// See `MailService.answerInvite(messageID:answer:undoSeconds:)`: queues an
@@ -2479,7 +2486,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The blocked addresses, A to Z.
     func blockedSenders() throws -> [String] {
-        try recordThrowing("blockedSenders") {
+        try refuseRead("blockedSenders")
+        return try recordThrowing("blockedSenders") {
             if let blockedSenderError {
                 throw blockedSenderError
             }
@@ -4004,6 +4012,30 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
         body.document = "[\(from)>\(to)]" + body.document
         return TranslatedBody(body: body, subject: "Translated subject")
+    }
+
+    /// Make some reads fail, or none.
+    ///
+    /// - Parameters:
+    ///   - calls: The methods: `rules`, `templates`, `savedSearches`,
+    ///     `remoteSenders`, `blockedSenders`, `inviteCard` or `accounts`.
+    ///   - error: What they throw.
+    func failReads(of calls: Set<String>, with error: Error?) {
+        locked {
+            unreadable = calls
+            readError = error
+        }
+    }
+
+    /// Throw when a read is to fail (`failReads`).
+    ///
+    /// - Parameter call: The method.
+    func refuseRead(_ call: String) throws {
+        try locked {
+            if let readError, unreadable.contains(call) {
+                throw readError
+            }
+        }
     }
 
     /// Run `body` under the lock.

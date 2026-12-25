@@ -83,7 +83,11 @@ extension AppModel {
     func showInviteAnswerUndone(messageID: UInt64, answer: TimedUndoAnswer) async -> Bool {
         let isCancelled: Bool = tellWhetherCancelled(answer)
         await outbox.refresh()
-        await invites.loadCard(for: messageID, reload: true)
+        if let error = await invites.loadCard(for: messageID, reload: true), isCancelled {
+            // The card still says that it was answered.
+            notice = ErrorText.describe(error)
+            return false
+        }
         return isCancelled
     }
 

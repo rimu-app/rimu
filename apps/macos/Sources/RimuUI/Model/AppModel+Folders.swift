@@ -405,6 +405,11 @@ extension AppModel {
             return false
         }
         await leaveDeletedFolders()
+        if let error = sidebar.loadError {
+            // The sidebar still lists it.
+            notice = error
+            return false
+        }
         undoArrived()
         return true
     }

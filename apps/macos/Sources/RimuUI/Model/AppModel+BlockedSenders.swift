@@ -86,7 +86,9 @@ extension AppModel {
     /// - Returns: Whether it was taken back; a notice says why not.
     func restoreSenderBlock(_ address: String, blocked: Bool) async -> Bool {
         do {
-            try await storeSenderBlocked(address, blocked: blocked)
+            if let error = try await storeSenderBlocked(address, blocked: blocked) {
+                throw error
+            }
             return true
         } catch {
             notice = "Could not change the blocked sender: \(ErrorText.describe(error))"
@@ -99,11 +101,13 @@ extension AppModel {
     /// - Parameters:
     ///   - address: The sender's address.
     ///   - blocked: Whether it is blocked.
+    /// - Returns: Why the list could not be read again; `nil` when it was.
     /// - Throws: The core's error; nothing changed then.
-    private func storeSenderBlocked(_ address: String, blocked: Bool) async throws {
+    @discardableResult
+    private func storeSenderBlocked(_ address: String, blocked: Bool) async throws -> Error? {
         let service: MailService = self.service
         try await Background.run { try service.setSenderBlocked(address: address, blocked: blocked) }
-        await blockedSenders.load()
+        return await blockedSenders.load()
     }
 }
 

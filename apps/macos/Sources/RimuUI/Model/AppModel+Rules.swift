@@ -97,7 +97,10 @@ extension AppModel {
             notice = "Could not bring the rule back: \(ErrorText.describe(error))"
             isBack = false
         }
-        await rules.load()
+        if let error = await rules.load(), isBack {
+            notice = "Could not bring the rule back: \(ErrorText.describe(error))"
+            isBack = false
+        }
         return isBack
     }
 

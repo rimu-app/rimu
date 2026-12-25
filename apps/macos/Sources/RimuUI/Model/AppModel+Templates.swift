@@ -161,7 +161,10 @@ extension AppModel {
         } catch {
             notice = "Could not bring the template back: \(ErrorText.describe(error))"
         }
-        await templates.load()
+        if let error = await templates.load(), isBack {
+            notice = "Could not bring the template back: \(ErrorText.describe(error))"
+            isBack = false
+        }
         return isBack
     }
 

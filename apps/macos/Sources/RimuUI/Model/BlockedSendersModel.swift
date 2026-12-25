@@ -55,10 +55,17 @@ public final class BlockedSendersModel {
 
     /// Read the list off the main thread and sort it; a failure keeps the old
     /// list. The filter text is kept.
-    public func load() async {
+    ///
+    /// - Returns: Why it could not be read; `nil` when it was.
+    @discardableResult
+    public func load() async -> Error? {
         let service: MailService = self.service
-        if let loaded = try? await Background.run({ try service.blockedSenders() }) {
+        do {
+            let loaded: [String] = try await Background.run { try service.blockedSenders() }
             addresses = SenderFilter.sorted(loaded)
+            return nil
+        } catch {
+            return error
         }
     }
 
