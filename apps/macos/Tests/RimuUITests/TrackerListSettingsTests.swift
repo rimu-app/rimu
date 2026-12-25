@@ -65,10 +65,59 @@ final class TrackerListSettingsTests: XCTestCase {
         XCTAssertEqual(caption(info(updatedAt: nov28), on: false).text, "Updated Nov 28")
     }
 
-    /// The model reads the facts on demand and again after each check.
-    func testModelReadsTheFacts() async {
+    /// Without an update address: "Built in" with the list's own date (midnight
+    /// UTC, the same day everywhere) for the app's list, "Updated" for a downloaded one.
+    func testFixedCaption() {
+        var newYork: Calendar = Calendar(identifier: .gregorian)
+        newYork.timeZone = TimeZone(identifier: "America/New_York") ?? .current
+        // 2026-11-30 00:00 UTC.
+        var list: TrackerListInfo = info(updatedAt: Date(timeIntervalSince1970: 1_795_996_800))
+        list.source = .bundled
+        for calendar: Calendar in [calendar, newYork] {
+            XCTAssertEqual(
+                TrackerListText.fixedCaption(list, now: now, calendar: calendar, locale: Locale(identifier: "en_US")),
+                "Built in · Nov 30")
+            XCTAssertEqual(
+                TrackerListText.fixedCaption(list, now: now, calendar: calendar, locale: Locale(identifier: "en_GB")),
+                "Built in · 30 Nov")
+        }
+        XCTAssertEqual(
+            TrackerListText.fixedCaption(
+                info(updatedAt: now.addingTimeInterval(-3 * 3600), failed: true), now: now, calendar: calendar,
+                locale: Locale(identifier: "en_US")),
+            "Updated 3 h ago")
+    }
+
+    /// Only a check tells whether the list has an update address: unknown
+    /// before one and while updates are off, then as the core answered.
+    func testChecksTellWhetherThereIsAnAddress() async {
         let service: FakeMailService = FakeMailService()
-        let model: AppModel = AppModel(
+        let model: AppModel = makeModel(service)
+        XCTAssertNil(model.trackerListHasAddress)
+        model.privacy.updatesTrackerListAutomatically = false
+        await model.refreshTrackerList()
+        XCTAssertNil(model.trackerListHasAddress, "nothing is asked while updates are off")
+        XCTAssertFalse(service.calls.contains("refreshTrackerList"))
+        model.privacy.updatesTrackerListAutomatically = true
+        await model.refreshTrackerList()
+        XCTAssertEqual(model.trackerListHasAddress, false)
+        let configured: [TrackerListRefresh] = [
+            .notDue(checkedAt: 1), .updated(vendors: 1, patterns: 1, revision: 2), .unchanged(revision: 2),
+            .failed(reason: "HTTP 500"),
+        ]
+        for outcome: TrackerListRefresh in configured {
+            service.setTrackerListRefreshes([outcome])
+            await model.refreshTrackerList()
+            XCTAssertEqual(model.trackerListHasAddress, true, "\(outcome)")
+        }
+    }
+
+    /// A model over a fake service, with its own preferences.
+    ///
+    /// - Parameter service: The service.
+    /// - Returns: The model.
+    private func makeModel(_ service: FakeMailService) -> AppModel {
+        AppModel(
             service: service,
             secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "secret" }),
             searchDebounce: .zero,
@@ -77,6 +126,11 @@ final class TrackerListSettingsTests: XCTestCase {
                 preferences: MemoryPreferences(), dock: NoDockBadge(), notifications: NoNotifications(),
                 isAppActive: { false }, activateApp: {})
         )
+    }
+
+    /// The model reads the facts on demand and again after each check.
+    func testModelReadsTheFacts() async {
+        let model: AppModel = makeModel(FakeMailService())
         XCTAssertNil(model.trackerList)
         await model.loadTrackerListInfo()
         XCTAssertEqual(model.trackerList?.entries, 20)

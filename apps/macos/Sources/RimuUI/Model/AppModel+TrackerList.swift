@@ -13,6 +13,8 @@ extension AppModel {
     /// Check the tracker list now, if automatic updates are on, log a new
     /// list or a failure in the Activity log, and read the list's facts again
     /// (Settings shows when it was updated and whether the check failed).
+    /// The outcome also tells whether the list has an address to be updated
+    /// from (`trackerListHasAddress`).
     ///
     /// - Returns: The core's outcome, or `nil` when updates are off.
     @discardableResult
@@ -26,11 +28,26 @@ extension AppModel {
         guard let outcome = try? await Background.run({ service.refreshTrackerList() }) else {
             return nil
         }
+        trackerListHasAddress = Self.hasAddress(outcome)
         if let entry = ActivityEvents.trackerList(outcome: outcome, duration: clock.now - started, now: Date()) {
             activity.record(entry)
         }
         await loadTrackerListInfo()
         return outcome
+    }
+
+    /// Whether a check's outcome shows that the core has an address to
+    /// download the list from.
+    ///
+    /// - Parameter outcome: The outcome.
+    /// - Returns: `false` only when no address is configured.
+    static func hasAddress(_ outcome: TrackerListRefresh) -> Bool {
+        switch outcome {
+        case .notConfigured:
+            return false
+        case .notDue, .updated, .unchanged, .failed:
+            return true
+        }
     }
 
     /// Read the tracker list's facts from the core (when it was updated,

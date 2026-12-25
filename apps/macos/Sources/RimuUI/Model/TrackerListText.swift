@@ -1,8 +1,8 @@
 import Foundation
 import RimuCore
 
-/// The caption under "Update the tracker list automatically" in Settings ›
-/// Remote content (Figma 121:9449, 201:24170).
+/// The caption of the tracker list's row in Settings › Remote content
+/// (Figma 121:9449, 201:24170 and "Settings · Remote content, built-in list").
 public struct TrackerListCaption: Equatable, Sendable {
     /// The caption's text.
     public let text: String
@@ -35,6 +35,30 @@ public enum TrackerListText {
             return TrackerListCaption(text: "Couldn't update · last updated \(updated)", isFailure: true)
         }
         return TrackerListCaption(text: "Updated \(updated)", isFailure: false)
+    }
+
+    /// The caption while the list has no address to be updated from: "Built
+    /// in · <date>" for the app's own list, with the list's own date (kept as
+    /// midnight UTC, so it is written in UTC); "Updated <date>" for a list
+    /// downloaded earlier.
+    ///
+    /// - Parameters:
+    ///   - info: The core's tracker list facts.
+    ///   - now: The current time.
+    ///   - calendar: The calendar days are counted in.
+    ///   - locale: The locale dates are written in.
+    /// - Returns: The caption's text.
+    public static func fixedCaption(
+        _ info: TrackerListInfo, now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current
+    ) -> String {
+        switch info.source {
+        case .bundled:
+            let style: Date.FormatStyle = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: .gmt)
+                .month(.abbreviated).day()
+            return "Built in · \(Date(timeIntervalSince1970: TimeInterval(info.updatedAt)).formatted(style))"
+        case .downloaded:
+            return caption(info, updatesAutomatically: false, now: now, calendar: calendar, locale: locale).text
+        }
     }
 
     /// When the list was updated, in the Accounts pane's sync wording

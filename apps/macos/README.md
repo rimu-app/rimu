@@ -754,8 +754,11 @@ The label column and the box grow with the text size.
   only), "Unread count in the dock", and on/off per account (checkbox, icon,
   name): the only place for these settings. When macOS does not allow Rimu's notifications, a
   banner says so with "Open" (System Settings).
-- Remote content: "Blocked by default. Trackers are always blocked.", then
-  "Update the tracker list automatically" (on by default, the
+- Remote content: "Images are blocked by default. Known trackers stay
+  blocked.", then the tracker list. While the core has no address to update it
+  from (`TRACKER_LIST_URL` in `rimu-trackers`; the check at launch tells,
+  `trackerListHasAddress`) that is "Tracker list" with "Built in · <the list's
+  date>" and no checkbox. With an address it is "Update the tracker list automatically" (on by default, the
   `privacy.updatesTrackerList` preference) with the caption "Updated
   <date>" (the list's `updatedAt`, read with `trackerListInfo` when the pane
   opens and after each check, in the Accounts pane's sync wording: "just
