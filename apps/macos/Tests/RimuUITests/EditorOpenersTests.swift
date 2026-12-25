@@ -272,7 +272,7 @@ final class EditorOpenersTests: XCTestCase {
             "composeNew", "readDraft", "reopenIfDraft", "finishDraft", "finish",
             "openTakenBack", "outcome", "carryOut", "showSendUndone", "restoreDiscardedDraft", "showRestoredBox",
         ],
-        "opens by itself, with nobody waiting to type": ["settle"],
+        "opens by itself, with nobody waiting to type": ["settle", "openLeftDrafts"],
         "the Retry of a toast, begun by startRetryingError": ["reportQuickReplyFailure"],
     ]
 
