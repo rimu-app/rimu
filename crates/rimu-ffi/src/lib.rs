@@ -6,6 +6,7 @@
 
 mod account_work;
 mod attachment_mention;
+mod backup;
 mod batches;
 mod deletions;
 mod encrypted_mail;
@@ -51,6 +52,10 @@ use rimu_sync::{
 };
 use tokio::sync::Notify;
 
+pub use backup::{
+    automatic_backups, backup_summary, recover_data_directory, AccountToSignIn, AutomaticBackupInfo, BackupContents,
+    BackupCounts, BackupFailure, ImportResult, OpenError, RecoveryResult,
+};
 pub use batches::{BatchAction, BatchInfo, BatchProgress, BatchUndoResult};
 pub use deletions::{DeletionPlanInfo, DeletionPartInfo, ListedConversation, ListedMessage};
 pub use error::{MailboxNameProblem, RimuError};
@@ -287,8 +292,8 @@ struct PushSignals {
 /// (lists must be read again either way), then [`CoreEvent::RulesRan`] when
 /// a rule matched; nothing for a sync that found and did nothing.
 fn synced_events(account_id: i64, report: &rimu_sync::SyncReport, rules: Vec<RuleRun>) -> Vec<CoreEvent> {
-    let changed =
-        report.downloaded + report.linked + report.flag_changes + report.removed_copies + report.drafts_settled;
+    let stored = report.downloaded + report.linked + report.kept;
+    let changed = stored + report.flag_changes + report.removed_copies + report.drafts_settled;
     let mut events = Vec::new();
     if changed > 0 || report.rules.applied() > 0 {
         events.push(CoreEvent::MailChanged { account_id, new_messages: report.new_messages as u32 });
@@ -340,22 +345,11 @@ pub struct Rimu {
     translation: translation::TranslationState,
 }
 
-#[uniffi::export]
 impl Rimu {
-    /// Open the core in a data directory, creating it as needed.
+    /// Open the core and start its background work.
     ///
-    /// Inputs: the directory and whether the core should be able to search
-    /// by meaning. With `semantic` the vector store is opened and search by
-    /// meaning starts switched on only when the embedding model is already
-    /// on disk and verified (a model not yet verified is checked later, off
-    /// the main thread, by [`Rimu::search_model_ready`]); the model is loaded
-    /// from those checked files when text is first embedded and never
-    /// downloaded here (see [`Rimu::download_search_model`] and
-    /// [`Rimu::set_search_by_meaning`]). Without it, search by meaning
-    /// cannot be switched on later. Returns the core or a storage error.
-    #[uniffi::constructor]
-    pub fn open(data_dir: String, semantic: bool) -> Result<Arc<Self>> {
-        let dir = Path::new(&data_dir);
+    /// Inputs: as [`Rimu::open`]. Returns the core or the core's error.
+    fn open_core(dir: &Path, semantic: bool) -> rimu_core::Result<Arc<Self>> {
         let core = if semantic {
             // The model is loaded when text is first embedded: by a search
             // once the mailbox has vectors, or by background embedding.
@@ -370,11 +364,12 @@ impl Rimu {
             .worker_threads(2)
             .enable_all()
             .build()
-            .map_err(|e| RimuError::Storage { message: format!("could not start the network runtime: {e}") })?;
+            .map_err(|source| rimu_store::StoreError::Io { path: "the network runtime".into(), source })?;
         let core = Arc::new(core);
         recount_in_background(Arc::clone(&core));
         compress_in_background(Arc::clone(&core));
         garbled_text::repair_in_background(Arc::clone(&core));
+        backup::back_up_in_background(&core, dir.to_path_buf());
         let refill = index_refill::IndexRefill::start(Arc::clone(&core));
         Ok(Arc::new(Self {
             core,
@@ -391,6 +386,35 @@ impl Rimu {
             model_download_stop: std::sync::atomic::AtomicBool::new(false),
             translation: translation::TranslationState::new(dir),
         }))
+    }
+}
+
+#[uniffi::export]
+impl Rimu {
+    /// Open the core in a data directory, creating it as needed.
+    ///
+    /// Inputs: the directory and whether the core should be able to search
+    /// by meaning. With `semantic` the vector store is opened and search by
+    /// meaning starts switched on only when the embedding model is already
+    /// on disk and verified (a model not yet verified is checked later, off
+    /// the main thread, by [`Rimu::search_model_ready`]); the model is loaded
+    /// from those checked files when text is first embedded and never
+    /// downloaded here (see [`Rimu::download_search_model`] and
+    /// [`Rimu::set_search_by_meaning`]). Without it, search by meaning
+    /// cannot be switched on later. Returns the core or a storage error.
+    #[uniffi::constructor]
+    pub fn open(data_dir: String, semantic: bool) -> Result<Arc<Self>> {
+        Ok(Self::open_core(Path::new(&data_dir), semantic)?)
+    }
+
+    /// As [`Rimu::open`], with an error that says what can be done about it.
+    ///
+    /// Inputs: as [`Rimu::open`]. For [`OpenError::Damaged`], and only for
+    /// that, there is [`recover_data_directory`]. Returns the core or why it
+    /// cannot be opened.
+    #[uniffi::constructor]
+    pub fn open_checked(data_dir: String, semantic: bool) -> std::result::Result<Arc<Self>, OpenError> {
+        Ok(Self::open_core(Path::new(&data_dir), semantic)?)
     }
 
     /// The data directory this core was opened with.

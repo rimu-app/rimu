@@ -23,7 +23,7 @@ pub struct SenderAddress {
 /// lower-cased, the local part lower-cased when it is ASCII and kept as
 /// typed when it is not (see [`rimu_model::mailbox_as_kept`]; `Rémi@`
 /// and `rémi@` are two mailboxes).
-fn key(email: &str) -> String {
+pub(crate) fn key(email: &str) -> String {
     rimu_model::mailbox_as_kept(email)
 }
 
@@ -45,7 +45,7 @@ fn same_mailbox(one: &str, other: &str) -> bool {
 /// [`reconcile_equivalent_aliases`]) an edit or a removal reaches the
 /// row it names. Returns the stored spelling, or `None` when the
 /// account has no such alias.
-fn stored_alias(tx: &rusqlite::Transaction<'_>, account: AccountId, email: &str) -> Result<Option<String>> {
+pub(crate) fn stored_alias(tx: &rusqlite::Transaction<'_>, account: AccountId, email: &str) -> Result<Option<String>> {
     let mut stmt = tx.prepare_cached("SELECT email FROM account_address WHERE account_id = ?1 ORDER BY email")?;
     let aliases = stmt.query_map([account.0], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let exact = key(email);

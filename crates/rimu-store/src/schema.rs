@@ -66,8 +66,23 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0058_search_marks.sql"),
     include_str!("../migrations/0059_imap_security.sql"),
     include_str!("../migrations/0060_action_batches.sql"),
+    include_str!("../migrations/0062_restored_data.sql"),
     include_str!("../migrations/0063_scans.sql"),
 ];
+
+/// The newest schema version this build knows.
+///
+/// Returns the version a migrated database has.
+pub(crate) fn supported_version() -> u32 {
+    MIGRATIONS.len() as u32
+}
+
+/// The schema version of a database.
+///
+/// Input: an open connection. Returns the version; 0 for an empty database.
+pub(crate) fn version_of(conn: &Connection) -> Result<u32> {
+    Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+}
 
 /// Bring the database up to the newest schema version.
 ///
@@ -76,8 +91,8 @@ const MIGRATIONS: &[&str] = &[
 /// the database at the previous version. Returns the resulting version, or
 /// [`StoreError::SchemaTooNew`] if the file comes from a newer build.
 pub(crate) fn migrate(conn: &mut Connection) -> Result<u32> {
-    let supported = MIGRATIONS.len() as u32;
-    let mut version: u32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let supported = supported_version();
+    let mut version = version_of(conn)?;
     if version > supported {
         return Err(StoreError::SchemaTooNew { found: version, supported });
     }
@@ -89,6 +104,17 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<u32> {
         tx.commit()?;
     }
     Ok(version)
+}
+
+/// Bring an empty database to an older schema, for tests.
+///
+/// Inputs: the connection and the version.
+#[cfg(test)]
+pub(crate) fn migrate_to(conn: &Connection, version: u32) {
+    for script in &MIGRATIONS[..version as usize] {
+        conn.execute_batch(script).unwrap();
+    }
+    conn.pragma_update(None, "user_version", version).unwrap();
 }
 
 #[cfg(test)]
@@ -735,6 +761,10 @@ mod tests {
                 "scan_by_text",
                 "recognized_text_unused",
                 "attachment_inline_by_size",
+                "waiting_snooze_by_account",
+                "waiting_snooze_message_by_snooze",
+                "waiting_draft_link_by_message",
+                "kept_file_by_size",
             ];
             after.retain(|(name, _)| !added.contains(&name.as_str()));
             assert_eq!(after, triggers_before, "every trigger and index as it was");

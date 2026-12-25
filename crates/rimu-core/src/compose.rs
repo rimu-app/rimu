@@ -448,7 +448,10 @@ impl Core {
             SendTime::At(at) => at.max(now),
         };
         let (message, footer) = self.outgoing_message_from(draft, &sender, message_id, date, footer)?;
-        let message = OutgoingMessage { calendar, ..message };
+        let mut message = OutgoingMessage { calendar, ..message };
+        if let Some((saved, _)) = saved {
+            self.thread_restored_reply(&mut message, saved)?;
+        }
         let recipients = envelope_recipients(&message);
         if recipients.is_empty() {
             return Err(CoreError::NoRecipients);
@@ -673,8 +676,24 @@ impl Core {
                 .collect(),
             adds_signature: content.adds_signature,
         };
-        let message = self.outgoing_message(&draft, message_id.to_string(), unix_now())?;
+        let mut message = self.outgoing_message(&draft, message_id.to_string(), unix_now())?;
+        self.thread_restored_reply(&mut message, id)?;
         Ok(Some((build_draft_message(&message), revision)))
+    }
+
+    /// Let a reply restored from a backup name the message it answers while
+    /// that message is not downloaded yet.
+    ///
+    /// Inputs: the message built from the draft and the saved draft. A
+    /// message that has its threading headers is left as it is.
+    fn thread_restored_reply(&self, message: &mut OutgoingMessage, saved: DraftId) -> Result<()> {
+        if message.in_reply_to.is_none() {
+            if let Some(target) = self.store().restored_reply_target(saved)? {
+                message.references = vec![target.clone()];
+                message.in_reply_to = Some(target);
+            }
+        }
+        Ok(())
     }
 
     /// Take a message back out of the outbox (undo send).

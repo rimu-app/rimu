@@ -341,7 +341,8 @@ fn read_failure(error: &StoreError) -> ReadFailure {
         StoreError::Sqlite(_)
         | StoreError::SchemaTooNew { .. }
         | StoreError::MovePending
-        | StoreError::NotDeletable => ReadFailure::Store,
+        | StoreError::NotDeletable
+        | StoreError::Damaged(_) => ReadFailure::Store,
     }
 }
 

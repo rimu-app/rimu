@@ -1,0 +1,80 @@
+//! Putting messages into the outbox, held.
+
+use rusqlite::params;
+
+use super::super::data::OutboxData;
+use super::{message_file, Restore};
+use crate::error::Result;
+use crate::kept_files::header_message_id;
+use crate::outbox::{OutboxState, MAY_HAVE_BEEN_DELIVERED};
+use crate::types::AccountId;
+
+impl Restore<'_> {
+    /// Put a message into the outbox, held.
+    ///
+    /// It gets the state of a message that failed after it may have been
+    /// delivered: no pass sends it, and the user can look, send, edit or
+    /// discard it.
+    pub(super) fn outbox_message(&mut self, account: AccountId, source: &OutboxData) -> Result<()> {
+        let Some(hash) = message_file(&source.file).filter(|_| self.files.contains(&source.file)) else {
+            self.report.missing_files += 1;
+            return Ok(());
+        };
+        // A copy in the mailbox, most often in Sent, says that it went out.
+        let message_id = header_message_id(&self.store.blobs.get(&hash)?);
+        let there: bool = self.tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM outbox WHERE account_id = ?1 AND content_hash = ?2)
+                 OR EXISTS (SELECT 1 FROM message WHERE account_id = ?1
+                            AND (content_hash = ?2 OR (message_id = ?3 AND ?3 <> '')))",
+            params![account.0, &hash.0[..], message_id],
+            |row| row.get(0),
+        )?;
+        if there {
+            self.report.already_there.outbox += 1;
+            return Ok(());
+        }
+        self.tx.execute(
+            "INSERT INTO outbox (account_id, content_hash, mail_from, rcpt_to, subject, state, not_before, attempts,
+                                 last_error, queued_at, thread_anchor, preview, scheduled, date_on_send, sign,
+                                 signed_as, footer)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, ?13, ?14, ?15, ?16)",
+            params![
+                account.0,
+                &hash.0[..],
+                source.mail_from,
+                source.rcpt_to.join("\n"),
+                source.subject,
+                OutboxState::Failed.as_str(),
+                self.now,
+                source.attempts.clamp(0, i64::from(u32::MAX)),
+                held_because(&source.state),
+                source.queued_at,
+                source.thread_anchor,
+                source.preview,
+                source.date_on_send,
+                source.sign,
+                source.signed_as,
+                source.footer
+            ],
+        )?;
+        self.report.added.outbox += 1;
+        Ok(())
+    }
+}
+
+/// Why a restored message is held.
+///
+/// Input: the state it was in, as stored. Returns the text shown with it. It
+/// starts with [`MAY_HAVE_BEEN_DELIVERED`] whatever the state was: a queued
+/// message may have been sent after the backup was made.
+fn held_because(state: &str) -> String {
+    match OutboxState::parse(state) {
+        Ok(OutboxState::Sent) => {
+            format!("{MAY_HAVE_BEEN_DELIVERED} It was restored from a backup, and the server had accepted it.")
+        }
+        // Also a word this build does not know: held like the rest.
+        Ok(OutboxState::Queued | OutboxState::Sending | OutboxState::Failed) | Err(_) => {
+            format!("{MAY_HAVE_BEEN_DELIVERED} It was restored from a backup.")
+        }
+    }
+}

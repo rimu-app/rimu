@@ -242,6 +242,7 @@ pub(crate) fn under_fence<T>(
             e @ (StoreError::Sqlite(_)
             | StoreError::Io { .. }
             | StoreError::SchemaTooNew { .. }
+            | StoreError::Damaged(_)
             | StoreError::MovePending
             | StoreError::NotDeletable
             | StoreError::Corrupt(_)),

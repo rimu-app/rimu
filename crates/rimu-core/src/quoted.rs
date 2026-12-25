@@ -415,6 +415,26 @@ fn without_reply_quote(original: &str) -> String {
     }
 }
 
+/// Clean the quoted original of a draft that came from a file.
+///
+/// Inputs: the HTML fragment and the known-tracker list. The header block,
+/// the original and the frame of a reply's quote stay apart as they were
+/// written; the text of each is sanitized for sending, as the original of a
+/// new reply is. Returns the fragment to store.
+pub(crate) fn clean_quoted(html: &str, trackers: &TrackerList) -> String {
+    let clean = |html: &str| sanitize_for_sending(html, trackers).html;
+    let Some((header, original)) = split_at_marker(html, ORIGINAL_MARKER, &LEGACY_ORIGINAL_MARKERS) else {
+        return clean(html);
+    };
+    let inner = without_reply_quote(original);
+    let original = if inner == original {
+        clean(original).trim().to_string()
+    } else {
+        format!("{REPLY_QUOTE_OPEN}\n{}\n{REPLY_QUOTE_CLOSE}", clean(&inner).trim())
+    };
+    format!("{}\n{ORIGINAL_MARKER}\n{original}", clean(header).trim())
+}
+
 /// The lines of the "Forwarded message" header block.
 ///
 /// Inputs: the original's senders, date (Unix seconds), subject and `To`
@@ -761,6 +781,24 @@ mod tests {
         }
         // A name that only looks like the dated form is a name.
         assert_eq!(reply_caption("On Call <o@x.io> wrote:"), ("On Call".to_string(), None));
+    }
+
+    /// A draft from a file keeps its parts and loses what may not be sent.
+    #[test]
+    fn a_quoted_original_from_a_file_is_cleaned() {
+        let trackers = &*TrackerList::bundled();
+        let evil = "<script>x()</script><p onclick=\"x()\">Hi</p>";
+        let reply = format!("<div>On</div><br>{ORIGINAL_MARKER}\n{REPLY_QUOTE_OPEN}\n{evil}\n{REPLY_QUOTE_CLOSE}");
+        for html in [reply.clone(), format!("{evil}{ORIGINAL_MARKER}{evil}"), evil.to_string()] {
+            let cleaned = clean_quoted(&html, trackers);
+            assert!(!cleaned.contains("script") && !cleaned.contains("onclick"), "{cleaned}");
+            assert!(cleaned.contains("Hi"));
+            assert_eq!(cleaned.contains(ORIGINAL_MARKER), html.contains(ORIGINAL_MARKER));
+            assert_eq!(clean_quoted(&cleaned, trackers), cleaned, "cleaning again changes nothing");
+        }
+        let cleaned = clean_quoted(&reply, trackers);
+        let (_, original) = split_at_marker(&cleaned, ORIGINAL_MARKER, &[]).unwrap();
+        assert!(without_reply_quote(original).trim().starts_with("<p"), "the frame of the quote is still known");
     }
 
     #[test]

@@ -115,8 +115,8 @@ impl Store {
                     let sender = parsed.from.first();
                     tx.execute(
                         "INSERT INTO message (account_id, content_hash, message_id, thread_id, date, subject,
-                                              from_name, from_email, preview, size, has_attachments, has_html)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                              from_name, from_email, preview, size, has_attachments, has_html, id)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                         params![
                             account,
                             &hash.0[..],
@@ -130,9 +130,11 @@ impl Store {
                             raw.len() as i64,
                             parsed.attachments.iter().any(|a| !a.inline),
                             parsed.has_html,
+                            crate::waiting::first_message_id(tx)?,
                         ],
                     )?;
                     let message = tx.last_insert_rowid();
+                    crate::waiting::message_stored(tx, AccountId(account), &parsed.message_id, thread.0)?;
                     record_addresses(tx, AccountId(account), parsed)?;
                     let mut insert = tx.prepare_cached(
                         "INSERT INTO attachment (message_id, ord, filename, mime, size, content_id, inline)

@@ -21,6 +21,7 @@ use crate::connect::ImapStream;
 use crate::drafts::{settle_drafts, sync_drafts_to};
 use crate::error::{Result, SyncError};
 use crate::forwarded::is_forwarded_keyword;
+use crate::kept_files;
 use crate::roles::{classify, roles_by_name, Listing};
 use crate::timeout::{self, within};
 
@@ -68,6 +69,9 @@ pub struct SyncReport {
     /// Copies recorded without downloading, because the server proved they
     /// are a message already stored (Gmail labels).
     pub linked: usize,
+    /// Copies stored from files that were still on this Mac, after the
+    /// database was made anew, instead of being downloaded.
+    pub kept: usize,
     /// Mailboxes deleted from the store because the server no longer lists
     /// them (deleted or renamed elsewhere; see [`gone_from_listing`]).
     pub mailboxes_retired: usize,
@@ -384,7 +388,7 @@ where
 /// renumbered or retired the mailbox since the fence was taken, after which
 /// this pass leaves the mailbox alone; or an error (the account removed
 /// meanwhile is [`account_removed`]).
-fn mailbox_write<T, E>(
+pub(crate) fn mailbox_write<T, E>(
     core: &Core,
     fence: &PassFence,
     name: &str,
@@ -405,7 +409,7 @@ where
 /// renumbered or retired is left to that pass: this one stops working on it
 /// and goes on with the next. A removed account ends the pass. Returns
 /// `Ok(())` to go on, or [`account_removed`].
-fn superseded(reason: Superseded, name: &str) -> Result<()> {
+pub(crate) fn superseded(reason: Superseded, name: &str) -> Result<()> {
     match reason {
         Superseded::AccountRemoved => Err(account_removed()),
         Superseded::MailboxChanged => {
@@ -962,6 +966,8 @@ async fn download_mailbox<S: ImapStream>(
     missing.sort_unstable_by(|a, b| b.cmp(a));
     let account = stored.account;
     let sizes = message_sizes(session, &missing).await?;
+    // Empty except after the database was made anew.
+    let kept = blocking(|| core.store().kept_file_sizes(account))?;
     for batch in batches(&missing, &sizes) {
         let batch = batch.as_slice();
         // On Gmail the same message sits in several label folders. Ask for
@@ -995,6 +1001,19 @@ async fn download_mailbox<S: ImapStream>(
                 tracker.advance(name, stored_in_batch);
                 continue;
             }
+        }
+        let fresh: Vec<u32> = to_download.iter().copied().filter(|uid| !again.contains(uid)).collect();
+        let place = kept_files::Place { account, mailbox, name, fence: &fence, arrival, gmail };
+        let Some(taken) = kept_files::take(core, &place, session, &fresh, &sizes, &kept).await? else {
+            return Ok(());
+        };
+        to_download.retain(|uid| !taken.uids.contains(uid));
+        report.kept += taken.uids.len();
+        report.new_messages += taken.new_messages;
+        stored_in_batch += taken.uids.len();
+        if to_download.is_empty() {
+            tracker.advance(name, stored_in_batch);
+            continue;
         }
         let set = uid_set(&to_download);
         let items = if gmail { "(UID FLAGS X-GM-MSGID BODY.PEEK[])" } else { "(UID FLAGS BODY.PEEK[])" };
@@ -1147,7 +1166,7 @@ pub(crate) async fn is_gmail<S: ImapStream>(session: &mut Session<S>) -> Result<
 /// Format UIDs as an IMAP sequence set.
 ///
 /// Input: the UIDs. Returns them comma separated.
-fn uid_set(uids: &[u32]) -> String {
+pub(crate) fn uid_set(uids: &[u32]) -> String {
     uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",")
 }
 
@@ -1171,7 +1190,7 @@ fn is_unchanged(stored: &SyncCursor, server: &SyncCursor, server_count: u32, loc
 /// Input: the FETCH response. Returns the system flags Rimu tracks and the
 /// forwarded keyword ([`is_forwarded_keyword`]); other keywords and
 /// `\Recent` are ignored.
-fn flags_of(fetch: &Fetched) -> Flags {
+pub(crate) fn flags_of(fetch: &Fetched) -> Flags {
     let mut flags = Flags::default();
     for flag in fetch.flags() {
         flags = match flag {
@@ -1199,7 +1218,7 @@ pub(crate) fn unix_now() -> i64 {
 /// Input: the closure to run. SQLite and file writes block, so the runtime is
 /// told to move other tasks off this thread meanwhile. Returns the closure's
 /// result. Requires the multi-thread Tokio runtime.
-fn blocking<T>(f: impl FnOnce() -> T) -> T {
+pub(crate) fn blocking<T>(f: impl FnOnce() -> T) -> T {
     tokio::task::block_in_place(f)
 }
 

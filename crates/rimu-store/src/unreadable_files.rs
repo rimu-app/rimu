@@ -270,6 +270,7 @@ fn is_damage(error: &StoreError) -> bool {
         | StoreError::NotFound(_)
         | StoreError::MovePending
         | StoreError::NotDeletable
+        | StoreError::Damaged(_)
         | StoreError::Corrupt(_) => false,
     }
 }

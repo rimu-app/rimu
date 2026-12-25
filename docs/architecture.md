@@ -498,6 +498,162 @@ repairs only the rows that differ. The app runs it once at launch on a
 background thread (about a second for 370,000 copies) as a safety net against
 a mistake in the triggers; it is not part of a sync.
 
+## Backup and recovery
+
+Mail is on the server and in the raw message files. Some data is only in
+`store/rimu.db`: this is backed up, can be exported and imported, and is put
+back when the database is damaged. Code: `crates/rimu-store/src/backup/`
+(format, reader, restore, automatic backups, recovery), `damage.rs`,
+`kept_files.rs`, `waiting.rs`; `rimu-core/src/backup.rs`;
+`rimu-sync/src/kept_files.rs`; `rimu-ffi/src/backup.rs`.
+
+### What exists only on this Mac
+
+A backup has these tables (all in `snapshot.rs`, `tables`):
+
+| Data | Tables | Left out of them |
+| --- | --- | --- |
+| Accounts: address, name, label, user name, sign-in method, servers, signature and its options, default sender, signing | `account`, `account_address` | |
+| Folder names, roles, delimiter (what rules refer to) | `mailbox` | sync state |
+| Rules | `rule`, `rule_condition`, `rule_action` | |
+| Snoozes, those waiting for mail too | `snooze`, `waiting_snooze`, `waiting_snooze_message` | |
+| Answers to invitations | `invite_answer` | |
+| Drafts with their files, and the uploaded versions they are known by | `draft`, `draft_attachment`, `draft_copy`, `waiting_draft_link` | revision; what a cancelled message was built with; where a copy is on the server |
+| Outbox, with the raw messages | `outbox` | times and "Send Later": a restored message is held; the message it answers or forwards, so that one gets no mark when it is sent after all |
+| Templates with their files | `template`, `template_file` | |
+| Saved searches | `saved_search` | |
+| Blocked, trusted and unsubscribed senders | `blocked_sender`, `remote_sender`, `unsubscribe_request` | |
+| "Search encrypted mail" | `setting` | marks of repairs that ran |
+| OpenPGP public keys the user added from a file | `pgp_key`, `pgp_key_id`, `pgp_key_address` | keys learned from mail |
+
+Everything else is left out on purpose: mail and what is derived from it
+(`message`, `mailbox_message`, `thread`, `thread_ref`, `attachment`,
+`address`, `invite_version`, `smime_certificate`, `scan`, `recognized_text`,
+counters, index queues), with the marks for answered and forwarded mail that
+only this Mac has when a server cannot keep them;
+what is fetched again (`sender_logo`, `tracker_list`); and queued changes of
+mail (`action`, `action_batch`, `draft_tombstone`), because repeating a delete or a move on
+the word of an old file could undo what happened since. A message deleted or
+a draft discarded just before the damage may therefore be back.
+
+`snapshot_tests.rs` compares both lists with the schema: a new table or column
+fails the test until it is backed up or named as left out.
+
+**Secrets.** Passwords, tokens and private keys are in the Keychain and never
+in the database, so not in a backup. OpenPGP *public* keys: those the user
+added are backed up; those learned from `Autocrypt` headers, like S/MIME
+certificates, come back with the mail. A backup has drafts, signatures and
+unsent mail in plain text, like the database, and like it can be read by its
+owner only (0600 in a 0700 directory).
+
+**Outside the database** and so untouched by its damage and not in the file:
+the app's settings (UserDefaults), imported themes (`<data>/themes/`), the
+activity log.
+
+### File
+
+`RIMUBKUP`, the format version (u32), then one zstd stream: a header line
+(time, versions, sizes, highest row ids), the data as JSON (`data.rs`), each
+file once under its BLAKE3 hash, and a last line with the hash of all of it. A
+file that is cut short or changed anywhere is refused as a whole. Row ids are
+not used across databases: accounts go by address, folders by server name
+(then role), messages by `Message-ID`, files by hash.
+
+A field may be added at any time (older files read with its default). Any other
+change needs a new format version and a step in `format::STEPS` that turns the
+older JSON into the newer. `tests/fixtures/backup-v1.rimubackup` is frozen and
+must always be readable. A file of a newer format is refused with that reason.
+
+Limits: 100 MiB a file, 1 GiB and 10 000 files in all, 64 MiB of JSON. A file
+over a limit is left out and counted (`missing_files`).
+
+### Automatic backups
+
+A thread of `rimu-ffi` looks two minutes after the start and every hour. When
+the newest backup in `<data>/backups/` is 20 hours old and the data changed, it
+writes `rimu-YYYYMMDD-HHMMSS.rimubackup`; the newest 7 stay. Before a schema
+migration `Store::open_with_backups` writes one ending in `-before-update`; the
+newest 2 stay. The data is read in one read transaction on a read-only
+connection, so writes go on. The file is written under a temporary name, read
+back and checked, and only then renamed and older ones deleted. When a table
+cannot be read no backup is made: one with holes would push out a whole one. An
+empty store makes none either.
+
+### Export and import
+
+An export is the same file. An import merges, in one transaction, after an
+automatic backup of the present state. What is there always wins: only empty
+names and signatures are filled, equal entries are skipped, a template whose
+name is taken becomes "Name (2)", a rule whose name is taken by a different one
+is added switched off. Importing a file twice adds nothing.
+
+An imported file is untrusted. Besides the limits: addresses, host names,
+message ids, file names and MIME types are checked or cleaned, and rules are
+kept whole or not at all (`validate.rs`); files are stored under their own hash
+or a random key, never under a name from the file; quoted HTML of drafts is
+sanitized as for sending; OpenPGP keys are added as if by hand. **An account
+the file adds has no servers.** They are only returned
+(`accounts_to_sign_in`), because a password typed or found for that address
+would otherwise go to whatever host the file names. A draft keeps its
+`Message-ID` only if it is one Rimu gives to drafts and the store has nothing
+under it, so a file cannot make Rimu replace a message on the server.
+
+**The outbox is held.** Restored messages, whatever state they were in, are
+failed ones whose error starts with `MAY_HAVE_BEEN_DELIVERED`: nothing sends
+them but the user. One whose `Message-ID` is stored already (its copy in Sent)
+is skipped.
+
+**Ties to mail.** A snooze or a draft's reply target whose message is not
+stored waits in `waiting_snooze` or `waiting_draft_link` (migration 0062) and
+is tied by ingest. A snooze that waits 30 days past its time is dropped. A
+reply sent before its original is back still names it in `In-Reply-To`.
+
+### Damage
+
+`StoreError::problem()` and `CoreError::problem()` tell apart: damaged, written
+by a newer Rimu, no permission, disk full, in use (the search index's lock is
+what one process at a time holds). Only the first is a case for recovery.
+
+The check at every open takes milliseconds on any size: the database is missing
+or empty although there is mail; header, page count and schema; every row of
+the tables above; the first and last rows of `message` and `mailbox_message`.
+It does **not** catch a bad page in the middle of the mail tables, in an index
+or in a derived table, nor a changed value that is still a valid one. SQLite
+reports most of these when it reads the page (`SQLITE_CORRUPT`, `NOTADB`): the
+store notes it (`Store::damage_seen`) and leaves `store/damage-seen`, and the
+next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
+
+### Recovery
+
+`rimu_core::recover(dir)`, with nothing having the directory open:
+
+1. Copy the damaged database into `store/recovery/` and work on the copy. The
+   full check runs; without damage recovery stops, having changed nothing.
+2. Read the local-only data from the copy, each table on its own and from both
+   ends, and write it as a backup file. Tables with missing rows are noted.
+3. Build a new database beside it: first the salvaged data, then, for the noted
+   tables only, the newest automatic backup that is whole. What the user
+   deleted since that backup stays deleted wherever the table could be read.
+4. Move the damaged files to `<data>/damaged/<time>/`, delete the search index
+   and the vectors (they name messages by row id), put the new database in
+   place.
+
+Each step can be repeated, and until the last one the store reports `Damaged`
+instead of making an empty database. The damaged files are never changed or
+deleted, and no backup is.
+
+Accounts keep their ids and servers here, as the data is Rimu's own. All other
+new ids start above the old ones (`account_id_floor`, `mailbox_id_floor`,
+`message_id_floor`, with a margin), because the app remembers some outside the
+database.
+
+**Little is downloaded again.** The new database lists the message files on
+disk (`kept_file`: hash, size, `Message-ID`). Sync asks for `RFC822.SIZE` as
+always and, where a size fits, for the `ENVELOPE`; when size and `Message-ID`
+fit exactly one file, the message is stored from it (`SyncReport::kept`).
+Messages without a `Message-ID` are downloaded. Files nobody took are deleted
+after 60 days. Rules do not run on this mail, as on any first download.
+
 ## Search
 
 - A Tantivy document is written once per message and never rewritten. It holds
@@ -3661,6 +3817,14 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   `recognize_scans_step(recognizer, max_files)` in a loop on a low-priority
   thread: again at once while `looked_at` is above zero, otherwise after new
   mail or a while. `waiting_scans` counts what waits. See "Text in scans".
+- Backup and recovery (`crates/rimu-ffi/src/backup.rs`; see "Backup and
+  recovery"): `Rimu.open_checked(data_dir, semantic)` is `Rimu.open` with an
+  `OpenError` (`Damaged`, `NewerVersion`, `NoPermission`, `DiskFull`, `InUse`,
+  `Other`); `open` still gives `RimuError.Storage` for all of them.
+  `recover_data_directory(data_dir)`, `backup_summary(path)` and
+  `automatic_backups(data_dir)` are functions; `export_backup(path)`,
+  `import_backup(path)` and `database_damaged()` are methods. They fail with
+  `BackupFailure`.
 - Not built yet: change events from the core. The app re-queries the visible
   window after each action and sync.
 

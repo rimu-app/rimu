@@ -136,6 +136,7 @@ impl From<StoreError> for RimuError {
             StoreError::Sqlite(_)
             | StoreError::Io { .. }
             | StoreError::SchemaTooNew { .. }
+            | StoreError::Damaged(_)
             | StoreError::Corrupt(_) => RimuError::Storage { message },
         }
     }

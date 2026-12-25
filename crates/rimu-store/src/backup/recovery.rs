@@ -1,0 +1,547 @@
+//! Replacing a damaged database by a new one, with the data that exists only
+//! on this Mac put back.
+//!
+//! Everything happens in the working directory `recovery` inside the store
+//! directory until the new database is finished:
+//!
+//! 1. The damaged files are copied (`copy.db`); SQLite only ever opens the
+//!    copy. Without damage in it, recovery stops here.
+//! 2. What can be read from the copy is written as a backup file
+//!    (`salvaged`), and then `plan` is, which says what was missing from it
+//!    and which automatic backup fills that. From here a recovery that was
+//!    interrupted goes on with step 3.
+//! 3. A new database is made beside the old one (`new.db`), and both are put
+//!    into it, the salvaged data first: it is newer.
+//! 4. The damaged files are moved into a dated directory, `moved` is
+//!    written, and the new database takes their place.
+//!
+//! The damaged files are moved, never changed or deleted, and automatic
+//! backups are only read. As long as the working directory is there and the
+//! new database is not in place, the store does not open
+//! ([`unfinished`]), so no empty database takes the place of the old one.
+//! Mail is downloaded again; the message files on disk are listed in the new
+//! database so that sync takes them from there (`kept_files.rs`).
+
+use std::collections::BTreeSet;
+use std::fs::File;
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OpenFlags};
+use serde::{Deserialize, Serialize};
+
+use super::automatic::{self, automatic_backups, timestamp, Files};
+use super::data::LocalData;
+use super::error::BackupError;
+use super::format::Backup;
+use super::restore::{Origin, RestoreReport};
+use super::snapshot::{tables, Snapshot};
+use crate::blobs::{BlobStore, ContentHash};
+use crate::db::{Store, BLOBS_DIR, DB_NAME, TEMPLATE_FILES_DIR};
+use crate::error::StoreError;
+use crate::kept_files::{header_message_id, list_kept_files, KeptFile};
+use crate::private_file::{sync_dir, write_private};
+use crate::types::AccountId;
+
+/// The working directory inside the store directory.
+const WORK_DIR: &str = "recovery";
+/// In it: the copy of the damaged database.
+const COPY: &str = "copy.db";
+/// In it: the data read from the copy, as a backup file.
+const SALVAGED: &str = "salvaged";
+/// In it: the [`Plan`]; its presence says that `salvaged` is finished.
+const PLAN: &str = "plan";
+/// In it: the new database.
+const NEW: &str = "new.db";
+/// In it: a file that says the damaged files were moved away.
+const MOVED: &str = "moved";
+/// In it: the file whose lock says a recovery is running.
+const LOCK: &str = "lock";
+
+/// Where a recovery reads from and writes to.
+#[derive(Debug, Clone)]
+pub struct RecoveryPlaces {
+    /// The store directory.
+    pub store: PathBuf,
+    /// The directory of automatic backups.
+    pub backups: PathBuf,
+    /// The directory that gets a dated directory with the damaged files.
+    pub damaged: PathBuf,
+    /// Directories made from the old database (search index, vectors); they
+    /// name messages by id and are deleted, to be built again.
+    pub derived: Vec<PathBuf>,
+}
+
+/// What a recovery did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryReport {
+    /// What was read from the damaged database and put back.
+    pub salvaged: RestoreReport,
+    /// Whether all of the local-only data could be read from it.
+    pub salvaged_all: bool,
+    /// What was put back from an automatic backup, if one was needed and
+    /// there was a good one.
+    pub from_backup: Option<RestoreReport>,
+    /// When that backup was made, Unix seconds.
+    pub backup_created_at: Option<i64>,
+    /// Where the damaged files are now.
+    pub damaged_files: PathBuf,
+    /// How many message files on disk need not be downloaded again.
+    pub kept_files: usize,
+}
+
+/// What steps 1 and 2 found out, kept for a recovery that is interrupted.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Plan {
+    /// The name of the directory the damaged files go to.
+    folder: String,
+    /// The tables that could not be read whole.
+    incomplete: BTreeSet<String>,
+}
+
+/// Whether a recovery was started and has not put its new database in place.
+///
+/// Input: the store directory. One that only had to clean up after itself is
+/// finished here. Returns true when the store must not be opened.
+pub(crate) fn unfinished(store: &Path) -> bool {
+    let work = store.join(WORK_DIR);
+    if !work.is_dir() {
+        return false;
+    }
+    if work.join(MOVED).exists() && store.join(DB_NAME).exists() {
+        remove_dir(&work);
+        return false;
+    }
+    true
+}
+
+/// Replace a damaged database.
+///
+/// Inputs: the places and the current time, Unix seconds. The store must not
+/// be open. An interrupted recovery is taken up where it stopped. Returns
+/// what was done; or [`BackupError::NotDamaged`], having changed nothing,
+/// when the full check finds no damage; [`StoreError::SchemaTooNew`] for a
+/// database of a newer Rimu; or the error that stopped it, after which the
+/// damaged files are where they were or in the dated directory, and calling
+/// this again goes on.
+pub fn recover(places: &RecoveryPlaces, now: i64) -> Result<RecoveryReport, BackupError> {
+    let work = places.store.join(WORK_DIR);
+    if !unfinished(&places.store) {
+        // A database under the app's former name is this one.
+        crate::db::adopt_legacy_database(&places.store)?;
+    }
+    crate::private_dir::create_private_dir(&work)?;
+    let _lock = lock(&work)?;
+    let messages = BlobStore::open(&places.store.join(BLOBS_DIR))?;
+    let plan = match read_plan(&work) {
+        Some(plan) => plan,
+        None => match salvage(places, &work, &messages, now) {
+            Ok(plan) => plan,
+            Err(error) => {
+                // Nothing was moved yet: the next try starts afresh, and a
+                // database that is in order opens again.
+                remove_dir(&work);
+                return Err(error);
+            }
+        },
+    };
+    let report = rebuild(places, &work, &messages, &plan, now)?;
+    switch(places, &work, &plan)?;
+    Ok(report)
+}
+
+/// Take the lock of the working directory.
+///
+/// Returns the file that holds it, or a busy error when another recovery
+/// runs.
+fn lock(work: &Path) -> Result<File, BackupError> {
+    let path = work.join(LOCK);
+    let file = File::create(&path).map_err(|e| BackupError::io(&path, e))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            Err(StoreError::in_use("another recovery is running").into())
+        }
+        Err(std::fs::TryLockError::Error(e)) => Err(BackupError::io(&path, e)),
+    }
+}
+
+/// The plan of an interrupted recovery whose salvaged data is whole.
+fn read_plan(work: &Path) -> Option<Plan> {
+    let plan: Plan = serde_json::from_slice(&std::fs::read(work.join(PLAN)).ok()?).ok()?;
+    Backup::read(&work.join(SALVAGED)).ok()?;
+    Some(plan)
+}
+
+/// Steps 1 and 2: read what can be read from a copy of the damaged files.
+///
+/// Inputs: the places, the working directory, the message files and the
+/// time. Returns the plan, which is on disk by then.
+fn salvage(places: &RecoveryPlaces, work: &Path, messages: &BlobStore, now: i64) -> Result<Plan, BackupError> {
+    let original = places.store.join(DB_NAME);
+    for suffix in ["", "-wal"] {
+        let from = with_suffix(&original, suffix);
+        let to = with_suffix(&work.join(COPY), suffix);
+        let _ = std::fs::remove_file(&to);
+        match std::fs::copy(&from, &to) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(BackupError::io(&from, e)),
+        }
+    }
+    let _ = std::fs::remove_file(with_suffix(&work.join(COPY), "-shm"));
+    check_damaged(&original, &work.join(COPY), &places.store.join(BLOBS_DIR))?;
+    let templates = places.store.join(TEMPLATE_FILES_DIR);
+    let (snapshot, version) = match open_copy(work) {
+        Some(conn) => match crate::schema::version_of(&conn) {
+            Ok(version) if version > 0 => (read_copy(&conn, &templates, version), version),
+            // An empty file is a database without a schema.
+            Ok(_) | Err(_) => (Snapshot::unreadable(), 0),
+        },
+        None => (Snapshot::unreadable(), 0),
+    };
+    let files = Files { messages, templates: &templates };
+    let data = automatic::to_json(&snapshot)?;
+    automatic::write_snapshot(&snapshot, &data, files, &work.join(SALVAGED), version, now)?;
+    let plan = Plan {
+        folder: free_folder(&places.damaged, now),
+        incomplete: snapshot.incomplete.iter().map(|table| table.to_string()).collect(),
+    };
+    let path = work.join(PLAN);
+    let json = serde_json::to_vec(&plan).map_err(|e| BackupError::Damaged(e.to_string()))?;
+    write_private(&path, |out| out.write_all(&json), |_| Ok(()), |e| BackupError::io(&path, e))?;
+    Ok(plan)
+}
+
+/// Read the local-only data of the copy.
+///
+/// Inputs: the copy, the directory of template files and the copy's schema
+/// version. A table that is gone from a schema of this version counts as
+/// not read; in an older schema it may not have been there yet.
+fn read_copy(conn: &Connection, templates: &Path, version: u32) -> Snapshot {
+    let mut snapshot = Snapshot::read(conn, templates);
+    if version == crate::schema::supported_version() {
+        let is_gone = |table: &&'static str| {
+            let sql = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)";
+            !conn.query_row(sql, [table], |row| row.get::<_, bool>(0)).unwrap_or(false)
+        };
+        snapshot.incomplete.extend(super::local_tables().filter(is_gone));
+    }
+    snapshot
+}
+
+/// Make sure the database is damaged and was written by a version this one
+/// knows.
+///
+/// Inputs: the original file (looked at from outside only), its copy and the
+/// directory of message files. Returns [`BackupError::NotDamaged`] or
+/// [`StoreError::SchemaTooNew`] when it is no case for recovery, and any
+/// error of the check that does not mean damage.
+fn check_damaged(original: &Path, copy: &Path, messages: &Path) -> Result<(), BackupError> {
+    let checked = crate::damage::check_file(original, messages).and_then(|()| {
+        if !copy.exists() {
+            // No database and no mail: a store that was never used.
+            return Ok(());
+        }
+        let conn = Connection::open(copy)?;
+        let (found, supported) = (crate::schema::version_of(&conn)?, crate::schema::supported_version());
+        if found > supported {
+            return Err(StoreError::SchemaTooNew { found, supported });
+        }
+        crate::damage::check(&conn, true)
+    });
+    match checked {
+        Ok(()) => Err(BackupError::NotDamaged),
+        Err(error) if error.problem() == Some(crate::damage::StoreProblem::Damaged) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Open the copy for reading.
+///
+/// Returns `None` when it is no database at all, or missing.
+fn open_copy(work: &Path) -> Option<Connection> {
+    let conn = Connection::open_with_flags(
+        work.join(COPY),
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    // Reads past a schema entry that makes no sense.
+    let _ = conn.pragma_update(None, "writable_schema", true);
+    crate::schema::version_of(&conn).ok()?;
+    Some(conn)
+}
+
+/// Step 3: make the new database and put everything into it.
+///
+/// Inputs: the places, the working directory, the message files, the plan
+/// and the time. A half-made one from before is thrown away. Returns the
+/// report; the database is closed and whole in one file.
+fn rebuild(
+    places: &RecoveryPlaces,
+    work: &Path,
+    messages: &BlobStore,
+    plan: &Plan,
+    now: i64,
+) -> Result<RecoveryReport, BackupError> {
+    let new = work.join(NEW);
+    for suffix in ["-wal", "-shm", ""] {
+        let path = with_suffix(&new, suffix);
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(BackupError::io(&path, e)),
+        }
+    }
+    let store = Store::open_files(&new, &places.store)?;
+    let salvaged = Backup::read(&work.join(SALVAGED))?;
+    let mut backup = None;
+    if !plan.incomplete.is_empty() {
+        backup = automatic_backups(&places.backups).into_iter().find_map(|file| Backup::read(&file.path).ok());
+    }
+    let ids = backup.as_ref().map_or(salvaged.header.ids, |backup| salvaged.header.ids.max(backup.header.ids));
+    store.raise_mail_ids(ids)?;
+    let salvaged_report = store.restore_backup(&salvaged, Origin::Own, now)?;
+    let mut from_backup = None;
+    if let Some(mut backup) = backup {
+        keep_incomplete(backup.data_mut(), &salvaged.data, &plan.incomplete);
+        let report = store.complete_from_backup(&backup, &plan.incomplete, now)?;
+        from_backup = Some((report, backup.header.created_at));
+    }
+    store.raise_account_ids(ids)?;
+    let kept_files = keep_message_files(&store, work, messages, now)?;
+    store.close()?;
+    File::open(&new).and_then(|file| file.sync_all()).map_err(|e| BackupError::io(&new, e))?;
+    Ok(RecoveryReport {
+        salvaged: salvaged_report,
+        salvaged_all: plan.incomplete.is_empty(),
+        backup_created_at: from_backup.as_ref().map(|(_, created_at)| *created_at),
+        from_backup: from_backup.map(|(report, _)| report),
+        damaged_files: places.damaged.join(&plan.folder),
+        kept_files,
+    })
+}
+
+/// Leave in a backup only what the damaged database may have held and did
+/// not give up. The rest was read whole, and what the backup has beyond it
+/// was deleted by the user since.
+///
+/// Inputs: the backup's data, the data read from the damaged database and
+/// the tables that could not be read whole.
+fn keep_incomplete(data: &mut LocalData, salvaged: &LocalData, incomplete: &BTreeSet<String>) {
+    let missing = |list: &[super::raw_table::Table]| list.iter().any(|table| incomplete.contains(table.name));
+    // Rows of an account whose own row is gone were not taken over either.
+    let accounts = missing(&[tables::ACCOUNT]);
+    let messages = incomplete.contains("message") || incomplete.contains("thread");
+    for account in &mut data.accounts {
+        if !accounts {
+            if !missing(&[tables::ACCOUNT_ADDRESS]) {
+                account.aliases.clear();
+            }
+            if !missing(&[tables::RULE, tables::RULE_CONDITION, tables::RULE_ACTION, tables::MAILBOX]) {
+                account.rules.clear();
+            }
+            if !messages && !missing(&[tables::SNOOZE, tables::WAITING_SNOOZE, tables::WAITING_SNOOZE_MESSAGE]) {
+                account.snoozes.clear();
+            }
+            if !missing(&[tables::INVITE_ANSWER]) {
+                account.invite_answers.clear();
+            }
+            if !missing(&[tables::DRAFT, tables::DRAFT_ATTACHMENT]) {
+                account.drafts.clear();
+            }
+            if !missing(&[tables::OUTBOX]) {
+                account.outbox.clear();
+            }
+        }
+    }
+    if !accounts {
+        // An account the damaged database does not have was removed, and an
+        // empty name or signature is as the user left it.
+        let known: BTreeSet<String> =
+            salvaged.accounts.iter().map(|account| rimu_model::mailbox_key(&account.email)).collect();
+        data.accounts.retain(|account| known.contains(&rimu_model::mailbox_key(&account.email)));
+        for account in &mut data.accounts {
+            account.signature.clear();
+            account.display_name.clear();
+            account.label.clear();
+        }
+    }
+    if !missing(&[tables::TEMPLATE, tables::TEMPLATE_FILE]) {
+        data.templates.clear();
+    }
+    if !missing(&[tables::SAVED_SEARCH]) {
+        data.saved_searches.clear();
+    }
+    if !missing(&[tables::BLOCKED_SENDER]) {
+        data.blocked_senders.clear();
+    }
+    if !missing(&[tables::REMOTE_SENDER]) {
+        data.trusted_senders.clear();
+    }
+    if !missing(&[tables::UNSUBSCRIBE_REQUEST]) {
+        data.unsubscribe_requests.clear();
+    }
+    if !missing(&[tables::SETTING]) {
+        data.settings.clear();
+    }
+    if !missing(&[tables::PGP_KEY, tables::PGP_KEY_ID, tables::PGP_KEY_ADDRESS]) {
+        data.pgp_keys.clear();
+    }
+}
+
+/// List the message files on disk in the new database.
+///
+/// Inputs: the new store, the working directory with the copy, the message
+/// files and the time. The old database says which file is which message;
+/// only when it cannot (all of it) are the files themselves read. Returns
+/// how many are listed.
+fn keep_message_files(store: &Store, work: &Path, messages: &BlobStore, now: i64) -> Result<usize, BackupError> {
+    let copy = open_copy(work);
+    let listed = store.write(|tx| {
+        let mut complete = false;
+        if let Some(copy) = &copy {
+            for order in ["ASC", "DESC"] {
+                let sql = format!(
+                    "SELECT content_hash, account_id, message_id, size FROM message NOT INDEXED ORDER BY id {order}"
+                );
+                let Ok(mut stmt) = copy.prepare(&sql) else { break };
+                let Ok(mut rows) = stmt.query([]) else { break };
+                let mut files = std::iter::from_fn(|| match rows.next() {
+                    Ok(Some(row)) => Some(kept_from_row(row)),
+                    Ok(None) => {
+                        complete = true;
+                        None
+                    }
+                    Err(_) => None,
+                })
+                .flatten();
+                list_kept_files(tx, &mut files, now)?;
+                if complete {
+                    break;
+                }
+            }
+        }
+        Ok(complete)
+    })?;
+    if !listed {
+        let known: std::collections::HashSet<Vec<u8>> = store.read(|conn| {
+            let mut stmt = conn.prepare("SELECT content_hash FROM kept_file")?;
+            let rows = stmt.query_map([], |row| row.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })?;
+        let hashes: Vec<ContentHash> =
+            messages.stored_hashes()?.into_iter().filter(|hash| !known.contains(&hash.0[..])).collect();
+        for batch in hashes.chunks(500) {
+            let mut files = batch.iter().filter_map(|hash| {
+                let raw = messages.get(hash).ok()?;
+                let message_id = header_message_id(&raw);
+                Some(KeptFile { hash: *hash, account: None, message_id, size: raw.len() as u64 })
+            });
+            store.write(|tx| list_kept_files(tx, &mut files, now))?;
+        }
+    }
+    let count: i64 =
+        store.read(|conn| Ok(conn.query_row("SELECT count(*) FROM kept_file", [], |row| row.get(0))?))?;
+    Ok(count as usize)
+}
+
+/// A message of the old database as a kept file.
+///
+/// Input: a row of `content_hash, account_id, message_id, size`. Returns
+/// `None` for a row that makes no sense.
+fn kept_from_row(row: &rusqlite::Row<'_>) -> Option<KeptFile> {
+    let hash = ContentHash::from_slice(&row.get::<_, Vec<u8>>(0).ok()?).ok()?;
+    let message_id: String = row.get(2).ok()?;
+    // A message without an id of its own was given one the server does not know.
+    let message_id = if message_id.ends_with("@synthetic") { String::new() } else { message_id };
+    let size = u64::try_from(row.get::<_, i64>(3).ok()?).ok()?;
+    Some(KeptFile { hash, account: Some(AccountId(row.get(1).ok()?)), message_id, size })
+}
+
+/// Step 4: move the damaged files away and the new database in.
+///
+/// Inputs: the places, the working directory and the plan. Every step can be
+/// repeated: a file that was moved already is passed over.
+fn switch(places: &RecoveryPlaces, work: &Path, plan: &Plan) -> Result<(), BackupError> {
+    let original = places.store.join(DB_NAME);
+    if !work.join(MOVED).exists() {
+        crate::private_dir::create_private_dir(&places.damaged)?;
+        let folder = places.damaged.join(&plan.folder);
+        crate::private_dir::create_private_dir(&folder)?;
+        if [tables::TEMPLATE, tables::TEMPLATE_FILE].iter().any(|table| plan.incomplete.contains(table.name)) {
+            // A template that could not be read has files no row names now,
+            // which the store deletes in time.
+            copy_files(&places.store.join(TEMPLATE_FILES_DIR), &folder.join(TEMPLATE_FILES_DIR))?;
+        }
+        // The database last, as when it is renamed: its log belongs to it.
+        let database = ["-wal", "-shm", ""].map(|suffix| with_suffix(&original, suffix));
+        for from in database.into_iter().chain([places.store.join(crate::damage::DAMAGE_SEEN)]) {
+            let Some(name) = from.file_name() else { continue };
+            match std::fs::rename(&from, folder.join(name)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(BackupError::io(&from, e)),
+            }
+        }
+        sync_dir(&folder.join(DB_NAME));
+        sync_dir(&original);
+        let moved = work.join(MOVED);
+        write_private(&moved, |_| Ok(()), |_| Ok(()), |e| BackupError::io(&moved, e))?;
+    }
+    for derived in &places.derived {
+        match std::fs::remove_dir_all(derived) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(BackupError::io(derived, e)),
+        }
+    }
+    let new = work.join(NEW);
+    std::fs::rename(&new, &original).map_err(|e| BackupError::io(&new, e))?;
+    sync_dir(&original);
+    remove_dir(work);
+    Ok(())
+}
+
+/// Copy the files of a directory, not those of directories in it.
+///
+/// Inputs: the directory, which may be missing, and where the copies go.
+fn copy_files(from: &Path, to: &Path) -> Result<(), BackupError> {
+    let entries = match std::fs::read_dir(from) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(BackupError::io(from, e)),
+    };
+    crate::private_dir::create_private_dir(to)?;
+    for entry in entries.flatten().filter(|entry| entry.path().is_file()) {
+        std::fs::copy(entry.path(), to.join(entry.file_name())).map_err(|e| BackupError::io(&entry.path(), e))?;
+    }
+    Ok(())
+}
+
+/// Delete the working directory. What cannot be deleted is logged; it is
+/// tried again when the store is opened.
+fn remove_dir(work: &Path) {
+    if let Err(error) = std::fs::remove_dir_all(work) {
+        tracing::warn!(%error, "could not delete the working files of a recovery");
+    }
+}
+
+/// A name for the directory of the damaged files that is not taken.
+fn free_folder(damaged: &Path, now: i64) -> String {
+    let base = timestamp(now);
+    let taken = |name: &String| damaged.join(name).exists();
+    let numbered = (2..).map(|number| format!("{base}-{number}"));
+    std::iter::once(base.clone()).chain(numbered).find(|name| !taken(name)).unwrap_or(base)
+}
+
+/// A path with something added to its name, as SQLite names its files.
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+#[cfg(test)]
+#[path = "recovery_tests.rs"]
+pub(super) mod tests;

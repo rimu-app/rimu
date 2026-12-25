@@ -203,7 +203,8 @@ impl Store {
     /// meanwhile cannot store a message in between that the removal misses,
     /// and stores nothing for it afterwards. Other accounts' messages are not
     /// looked at. After the commit the files of its messages, outbox entries
-    /// and draft attachments are deleted, each unless a message, outbox entry
+    /// and draft attachments, and those kept from a database that was
+    /// replaced (see `kept_files.rs`), are deleted, each unless a message, outbox entry
     /// or draft attachment of another account still uses the same bytes; a
     /// file that cannot be deleted is logged and left behind, since the
     /// account is gone by then. Returns the ids of the messages deleted with
@@ -235,7 +236,9 @@ impl Store {
                 "SELECT content_hash FROM outbox WHERE account_id = ?1
                  UNION
                  SELECT a.content_hash FROM draft_attachment a JOIN draft d ON d.id = a.draft_id
-                 WHERE d.account_id = ?1",
+                 WHERE d.account_id = ?1
+                 UNION
+                 SELECT content_hash FROM kept_file WHERE account_id = ?1",
             )?;
             let files =
                 stmt.query_map(params![account.0], |row| row.get(0))?.collect::<rusqlite::Result<Vec<Vec<u8>>>>()?;

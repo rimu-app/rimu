@@ -50,6 +50,31 @@ pub(crate) fn is_damage(error: &TantivyError) -> bool {
     }
 }
 
+/// Whether opening the index failed because another process has it open.
+///
+/// Input: the error of [`crate::SearchIndex::open`]. Returns true for a lock
+/// held elsewhere, whatever the error was wrapped in.
+pub fn is_in_use(error: &anyhow::Error) -> bool {
+    use tantivy::directory::error::LockError;
+    error.chain().any(|cause| {
+        matches!(cause.downcast_ref::<TantivyError>(), Some(TantivyError::LockFailure(LockError::LockBusy, _)))
+    })
+}
+
+/// Whether some process has the index in a directory open.
+///
+/// Input: the index directory. Returns false when there is none or it cannot
+/// be looked at; nothing in it is changed.
+pub fn index_in_use(dir: &Path) -> bool {
+    use tantivy::directory::error::LockError;
+    if !dir.is_dir() {
+        return false;
+    }
+    let Ok(directory) = MmapDirectory::open(dir) else { return false };
+    let locked = directory.acquire_lock(&INDEX_WRITER_LOCK);
+    matches!(locked, Err(LockError::LockBusy))
+}
+
 /// Whether an I/O error is Tantivy's word for a file with bad content.
 ///
 /// Input: the error. Tantivy reports a file that is too short or has no

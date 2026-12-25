@@ -134,6 +134,7 @@ pub(crate) fn still_there<T>(queued: rimu_store::Result<T>) -> Result<Option<T>>
             | StoreError::Io { .. }
             | StoreError::SchemaTooNew { .. }
             | StoreError::NotDeletable
+            | StoreError::Damaged(_)
             | StoreError::Corrupt(_)),
         ) => Err(e.into()),
     }

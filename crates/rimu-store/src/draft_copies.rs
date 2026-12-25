@@ -453,7 +453,7 @@ fn current_copy(tx: &Transaction<'_>, account: AccountId, message_id: &str, mail
 /// Inputs: the connection, the account and the `Message-ID`. Returns the
 /// newest date (0 for one without) of such a message in a Sent mailbox, or
 /// `None` when there is none.
-fn sent_at(conn: &rusqlite::Connection, account: AccountId, message_id: &str) -> Result<Option<i64>> {
+pub(crate) fn sent_at(conn: &rusqlite::Connection, account: AccountId, message_id: &str) -> Result<Option<i64>> {
     Ok(conn.query_row(
         "SELECT max(coalesce(m.date, 0)) FROM message m
          JOIN mailbox_message mm ON mm.message_id = m.id JOIN mailbox b ON b.id = mm.mailbox_id
