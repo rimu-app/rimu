@@ -136,7 +136,8 @@ impl Store {
     }
 
     /// Store a setting that forbids what the indexes may hold of encrypted
-    /// mail, and note every encrypted message, in one transaction.
+    /// mail, and note every encrypted message, and every message nobody
+    /// looked at yet to tell, in one transaction.
     ///
     /// Inputs: the setting's name and value, as [`Store::set_setting`].
     pub fn set_setting_against_encrypted_text(&self, name: &str, value: &str) -> Result<()> {
@@ -144,7 +145,8 @@ impl Store {
             crate::encrypted_mail::write_setting(tx, name, value)?;
             tx.execute(
                 "INSERT OR REPLACE INTO stale_index (message_id, change, keywords, vectors)
-                 SELECT id, random(), 1, 1 FROM message WHERE encrypted = 1",
+                 SELECT id, random(), 1, 1 FROM message
+                 WHERE encrypted = 1 OR encryption_known = 0",
                 [],
             )?;
             Ok(())

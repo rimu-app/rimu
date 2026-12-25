@@ -78,7 +78,7 @@ impl Store {
     /// Sent mailbox, before the server's copy is downloaded.
     ///
     /// Inputs: the account, the outbox id, the raw bytes and their parsed
-    /// form. The copy is a read placeholder (`-(LOCAL_SENT_UID_BASE + id)`)
+    /// form. Whether it is encrypted stays unknown, for the core to look. The copy is a read placeholder (`-(LOCAL_SENT_UID_BASE + id)`)
     /// that sync never removes; the server's copy replaces it. Returns the
     /// stored message, or `None` when the account has no Sent mailbox yet.
     pub fn file_sent_locally(
@@ -93,7 +93,7 @@ impl Store {
             return Ok(None);
         };
         let uid = -(LOCAL_SENT_UID_BASE + id.0);
-        Ok(Some(self.ingest_at(sent.id, uid, Flags::SEEN, None, raw, parsed, crate::rule_queue::Arrival::Existing)?))
+        Ok(Some(self.ingest_at(sent.id, uid, Flags::SEEN, None, raw, parsed, None, crate::rule_queue::Arrival::Existing)?))
     }
 }
 

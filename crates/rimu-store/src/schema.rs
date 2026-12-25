@@ -76,6 +76,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0069_reading_order.sql"),
     include_str!("../migrations/0070_undone_copies.sql"),
     include_str!("../migrations/0071_stale_index.sql"),
+    include_str!("../migrations/0076_encryption_known.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -804,6 +805,7 @@ mod tests {
                 "kept_file_by_size",
                 "stale_index_keywords",
                 "stale_index_message_deleted",
+                "message_encryption_unknown",
             ];
             after.retain(|(name, _)| !added.contains(&name.as_str()));
             assert_eq!(after, triggers_before, "every trigger and index as it was");
@@ -1094,4 +1096,23 @@ mod tests {
         assert_eq!((queued.thread_anchor.as_deref(), queued.marks), (Some("a@x"), None));
         let inbox = store.mailbox(crate::MailboxId(1)).unwrap();
         assert_eq!((inbox.uidvalidity, inbox.uidnext, inbox.highestmodseq), (Some(1), Some(9), None));
-    }}
+    }
+    /// Of the messages stored before it was stored with them whether they are
+    /// encrypted, only the marked ones are known.
+    #[test]
+    fn unmarked_messages_of_an_earlier_version_are_not_known_to_be_plain() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("ADD COLUMN encryption_known")).unwrap();
+        migrate_to(&conn, version as u32);
+        conn.execute_batch(
+            "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
+             INSERT INTO thread (id, account_id) VALUES (1, 1);
+             INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size, encrypted) VALUES
+                 (1, 1, x'01', '1@x', 1, 1, 1), (2, 1, x'02', '2@x', 1, 1, 0);",
+        )
+        .unwrap();
+        assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        let sql = "SELECT group_concat(id) FROM message WHERE encryption_known = 0";
+        assert_eq!(conn.query_row(sql, [], |row| row.get::<_, String>(0)).unwrap(), "2");
+    }
+}

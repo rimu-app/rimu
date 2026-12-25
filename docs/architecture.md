@@ -3339,7 +3339,8 @@ Sending encrypted mail is a later slice; signing what is sent is under
   the vectors are made from the readable form, and text in its scans is
   recognized (see "Text in scans"). Turning the setting off notes every
   encrypted message as stale in the setting's own transaction (see "Stale
-  index entries"): from then on no search uses what the index or the vectors
+  index entries"), and every message it is not known of yet whether it is
+  encrypted: from then on no search uses what the index or the vectors
   hold of it, also when the program ends there, an index cannot be written or
   no embedder is loaded. Changing the setting or the
   keys runs `relist_encrypted_mail`, which rewrites the rows, removes the
@@ -3348,7 +3349,13 @@ Sending encrypted mail is a later slice; signing what is sent is under
   (`index_gate`) keeps it apart from indexing. A message being stored
   meanwhile is not known to that pass: it is looked at once more after it
   is stored when the setting or a key changed since it was read
-  (`relist_if_changed`). Tantivy keeps deleted
+  (`relist_if_changed`). Whether a message is encrypted is stored in the
+  transaction that stores the message (`message.encrypted`,
+  `message.encryption_known`, migration 0076). For mail stored before that a
+  missing mark can be a lost one: a background thread looks once at the
+  header of each such message (`look_for_encrypted_mail`), marks and relists
+  the encrypted ones, and tries unreadable files again at the next launch.
+  Tantivy keeps deleted
   documents on disk until their segments merge, so turning the setting
   off stops finding the text at once but does not wipe it from the index
   files at once.

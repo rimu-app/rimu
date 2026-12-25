@@ -771,7 +771,7 @@ impl Core {
     /// Take what was replaced out of the search indexes; the caller holds
     /// `index_gate`. A failure is logged: no search uses it any more, and the
     /// next indexing tries again.
-    fn remove_replaced_text(&self) {
+    pub(crate) fn remove_replaced_text(&self) {
         if let Err(error) = self.remove_stale_entries() {
             tracing::warn!(%error, "the old text of encrypted messages is still in a search index");
         }

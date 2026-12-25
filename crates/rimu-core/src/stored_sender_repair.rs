@@ -45,14 +45,14 @@ const MAX_RETRIES: u32 = 5;
 
 /// How much of each message the pass reads to see how it is signed: the
 /// header of nearly every message is shorter.
-const HEAD_BYTES: usize = 64 * 1024;
+pub(crate) const HEAD_BYTES: usize = 64 * 1024;
 
 /// Whether bytes cut from the start of a message hold its whole header.
 ///
 /// Inputs: the bytes and the limit they were read with. Returns true when
 /// the message ended before the limit or the empty line that ends a
 /// header block is among the bytes.
-fn holds_the_header(head: &[u8], limit: usize) -> bool {
+pub(crate) fn holds_the_header(head: &[u8], limit: usize) -> bool {
     head.len() < limit || head.windows(2).any(|pair| pair == b"\n\n") || head.windows(3).any(|three| three == b"\n\r\n")
 }
 

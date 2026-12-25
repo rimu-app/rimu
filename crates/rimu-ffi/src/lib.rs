@@ -34,6 +34,7 @@ mod templates;
 mod trackers;
 mod translation;
 mod types;
+mod unmarked_encrypted_mail;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -370,6 +371,7 @@ impl Rimu {
         recount_in_background(Arc::clone(&core));
         compress_in_background(Arc::clone(&core));
         garbled_text::repair_in_background(Arc::clone(&core));
+        unmarked_encrypted_mail::find_in_background(Arc::clone(&core));
         backup::back_up_in_background(&core, dir.to_path_buf());
         let refill = index_refill::IndexRefill::start(Arc::clone(&core));
         Ok(Arc::new(Self {

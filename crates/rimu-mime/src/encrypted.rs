@@ -83,6 +83,15 @@ pub fn is_encrypted(raw: &[u8]) -> bool {
     }
 }
 
+/// Whether a message may be encrypted, judged from the header block alone.
+///
+/// Input: the raw message, or a start of it that holds its header block.
+/// Returns false only when the message surely is not encrypted: true for what
+/// [`is_encrypted`] says it of, and for S/MIME that names no `smime-type`.
+pub fn may_be_encrypted(raw: &[u8]) -> bool {
+    declared(raw).is_some()
+}
+
 /// Take the encrypted body out of an encrypted message.
 ///
 /// Input: the raw message. A `multipart/encrypted` top part for OpenPGP

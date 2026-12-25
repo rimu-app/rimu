@@ -83,14 +83,58 @@ pub(crate) fn write_setting(tx: &Transaction<'_>, name: &str, value: &str) -> Re
 }
 
 impl Store {
-    /// Mark a message as encrypted.
+    /// The messages nobody looked at yet to tell whether they are encrypted.
     ///
-    /// Input: the message. An unknown message is ignored. Returns an
-    /// error if the update fails.
-    pub fn mark_encrypted(&self, doc_id: DocId) -> Result<()> {
+    /// Inputs: the id after which to go on (0 for the first) and the most
+    /// messages wanted. Returns their ids, the oldest first.
+    pub fn encryption_unknown(&self, after: DocId, limit: usize) -> Result<Vec<DocId>> {
+        self.read(|conn| {
+            let mut stmt = conn.prepare_cached(
+                "SELECT id FROM message WHERE encryption_known = 0 AND id > ?1 ORDER BY id LIMIT ?2",
+            )?;
+            let ids = stmt
+                .query_map(params![after as i64, limit as i64], |row| row.get::<_, i64>(0).map(|id| id as DocId))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(ids)
+        })
+    }
+
+    /// Some messages were looked at and are not encrypted.
+    ///
+    /// Input: the messages; an unknown one is ignored.
+    pub fn found_not_encrypted(&self, ids: &[DocId]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
         self.write(|tx| {
-            tx.execute("UPDATE message SET encrypted = 1 WHERE id = ?1 AND encrypted = 0", [doc_id as i64])?;
+            let mut known = tx.prepare_cached("UPDATE message SET encryption_known = 1 WHERE id = ?1")?;
+            ids.iter().try_for_each(|id| known.execute([*id as i64]).map(|_| ()))?;
             Ok(())
+        })
+    }
+
+    /// A stored message turned out to be encrypted.
+    ///
+    /// Inputs: the message and its parsed form as it should be listed now. In
+    /// one transaction it is marked, its row says what the parsed form says
+    /// ([`Store::relist_message`]) and what the search indexes hold of it
+    /// counts as stale. An unknown message, or one that is marked already, is
+    /// ignored.
+    pub fn found_encrypted(&self, doc_id: DocId, parsed: &ParsedMessage) -> Result<()> {
+        let id = doc_id as i64;
+        self.write(|tx| {
+            let marked = tx.execute(
+                "UPDATE message SET encrypted = 1, encryption_known = 1 WHERE id = ?1 AND encrypted = 0",
+                [id],
+            )?;
+            if marked == 0 {
+                return Ok(());
+            }
+            if content_differs(tx, id, parsed)? {
+                write_content(tx, id, parsed)
+            } else {
+                note_stale(tx, id)
+            }
         })
     }
 
@@ -154,7 +198,7 @@ impl Store {
 mod tests {
     use rimu_model::{ParsedAttachment, ParsedMessage};
 
-    use crate::{Flags, Location, MailboxRole, Store};
+    use crate::{Arrival, Flags, IndexKind, Location, MailboxRole, Store};
 
     /// A store with one account, one mailbox and one stored message.
     ///
@@ -176,14 +220,43 @@ mod tests {
         (store, dir, ingested.doc_id)
     }
 
+    /// What is stored of a message says from the start whether it is
+    /// encrypted, or that nobody looked; a look settles that once.
     #[test]
-    fn encrypted_messages_are_marked_and_listed() {
+    fn whether_a_message_is_encrypted_is_stored_or_looked_up() {
         let (store, _dir, id) = store_with_a_message();
-        assert!(store.encrypted_messages().unwrap().is_empty());
-        store.mark_encrypted(id).unwrap();
-        store.mark_encrypted(id).unwrap();
-        store.mark_encrypted(id + 100).unwrap();
-        assert_eq!(store.encrypted_messages().unwrap(), vec![id]);
+        let mailbox = store.mailboxes(store.accounts().unwrap()[0].id).unwrap()[0].id;
+        let known = |uid: u32, encrypted: bool| {
+            let at = Location { mailbox, uid, flags: Flags::default(), modseq: None };
+            let parsed = ParsedMessage { message_id: format!("{uid}@x"), ..Default::default() };
+            store.ingest_known(&at, format!("raw {uid}").as_bytes(), &parsed, encrypted, Arrival::New).unwrap().doc_id
+        };
+        let (secret, plain) = (known(2, true), known(3, false));
+        assert_eq!(store.encrypted_messages().unwrap(), vec![secret]);
+        assert_eq!(store.encryption_unknown(0, 10).unwrap(), vec![id]);
+        assert!(store.encryption_unknown(id, 10).unwrap().is_empty());
+
+        store.set_setting_against_encrypted_text("search-encrypted-mail", "0").unwrap();
+        let mut stale = store.stale_messages(IndexKind::Keywords).unwrap();
+        stale.sort_unstable();
+        assert_eq!(stale, vec![id, secret], "not the plain one, {plain}");
+
+        let row = ParsedMessage { subject: "...".into(), preview: "Encrypted message".into(), ..Default::default() };
+        store.found_encrypted(id, &row).unwrap();
+        store.found_encrypted(id + 100, &row).unwrap();
+        assert_eq!(store.encrypted_messages().unwrap(), vec![id, secret]);
+        assert!(store.encryption_unknown(0, 10).unwrap().is_empty());
+    }
+
+    /// Finding out that a message is not encrypted changes nothing else.
+    #[test]
+    fn a_message_found_not_encrypted_is_only_known_to_be_so() {
+        let (store, _dir, id) = store_with_a_message();
+        store.mark_indexed(&[id]).unwrap();
+        store.found_not_encrypted(&[]).unwrap();
+        store.found_not_encrypted(&[id, id + 100]).unwrap();
+        assert!(store.encryption_unknown(0, 10).unwrap().is_empty() && store.encrypted_messages().unwrap().is_empty());
+        assert!(store.stale_entries().unwrap().is_empty() && store.unindexed(10).unwrap().is_empty());
     }
 
     #[test]

@@ -34,7 +34,7 @@ pub use compose::{
 pub use display::{
     attachment_data, display_body, inline_part, listed_attachment_data, AttachmentData, DisplayBody, InlinePart,
 };
-pub use encrypted::{encrypted_message, is_encrypted, EncryptedMessage};
+pub use encrypted::{encrypted_message, is_encrypted, may_be_encrypted, EncryptedMessage};
 pub use header_list::{header_list, HeaderField};
 pub use ids::{normalize_message_id, synthetic_message_id};
 pub use list_unsubscribe::{
