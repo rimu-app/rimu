@@ -59,7 +59,8 @@ impl Store {
     /// Note a COPY that is about to be sent for a move.
     ///
     /// Inputs: the move, the UID and the UIDVALIDITY its original has on the
-    /// server, and the destination. Returns the note's id.
+    /// server, and the destination. How far that is known is noted with it: a
+    /// copy known there by now is not the one to be made. Returns the note's id.
     pub fn note_copied_move(
         &self,
         action: &Action,
@@ -72,8 +73,8 @@ impl Store {
                 "INSERT INTO copied_move
                      (action_id, message_id, source_mailbox_id, source_uidvalidity, source_uid, mailbox_id,
                       known_uidvalidity, known_uid)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT known_uidvalidity FROM action WHERE id = ?1),
-                         (SELECT known_uid FROM action WHERE id = ?1))",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT uidvalidity FROM mailbox WHERE id = ?6),
+                         (SELECT max(uid) FROM mailbox_message WHERE mailbox_id = ?6 AND uid > 0))",
                 params![action.id.0, action.doc_id as i64, action.mailbox.0, uidvalidity, uid, dest.0],
             )?;
             Ok(CopiedMoveId(tx.last_insert_rowid()))

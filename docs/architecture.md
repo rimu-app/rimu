@@ -175,31 +175,27 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   mailboxes. The opposite
   of a move or an added label acts on the copy that action made and on no
   other (`made_copies.rs`), whose UID is not known yet: it
-  is queued with UID 0, is not due, and gets the UID and UIDVALIDITY from
-  `COPYUID` (of `MOVE`, or of an earlier attempt's COPY) or from
-  the next sync that finds the copy (`settle_undone_actions`). Without
-  `COPYUID` that is the only copy of the message with a higher UID than any
-  known in the destination when the action was first sent
-  (`action.known_uid`, migration 0070), leaving out those that a change of
-  another copy of the message made; while it is open which one that made, it
-  may be any, and also when a UID from the mailbox's UIDNEXT of that time on
-  (`action.known_uidnext`) is gone again. The first sync that read the
-  mailbox to its end after the answer decides that for good, undone or not
-  (`action.made`, migration 0076): what comes later is another client's. With
-  several of them, none, or one that was gone before that sync was through,
-  nothing is moved: the move stands and counts among `actions_rejected`. The undo of an
-  action that is done (`reverse_action`) goes by the same rules, and is too
-  late where they name no copy. Every other undo too acts on the copy its
+  is queued with UID 0, is not due, and gets the UID and UIDVALIDITY that the
+  server names in the answer to that very command (`COPYUID`; also in the
+  answer to an earlier attempt's COPY) once the action has ended
+  (`settle_undone_actions`). Nothing else says which copy it is, and no copy
+  is searched: a new one in the destination may be another client's. So
+  without `COPYUID`, or with one that cannot be read or names a copy that was
+  known there before the command (`KnownUids`), the undo is given up at once:
+  the move or the label stands and counts among `actions_rejected`. The undo
+  of an action that is done (`reverse_action`) is too late then. That holds
+  for every move and label on a server without UIDPLUS once it was sent, and
+  for what was done before migration 0082, as earlier versions kept a copy
+  they had found like one that was named. Every other undo too acts on the copy its
   action was about, by UID and UIDVALIDITY (`exact_copy`), and is too late
   when that is gone, whatever other copies there are: flags go back on the
   copy they were changed on, and only those that were changed; a label goes
   back through the copy it was taken off through (`action.via_uid`,
-  migration 0077). Only a sync
-  that opened the mailbox after the server's last word on the action and read
-  it to the end (for a move, both
-  mailboxes; see "Order" under "Sync") can say that there is none. That is
-  looked at also when the server refused the action, since an attempt
-  without an answer may have made the copy all the same. A refusal that may pass (`refusals.rs`: a
+  migration 0077). A move that is refused in the end may have made a named
+  copy before. Whether its original is still there, so that there is nothing
+  to move back, only a sync can say that opened both mailboxes after the
+  refusal and read them to the end (see "Order" under "Sync"); the undo waits
+  for it. A refusal that may pass (`refusals.rs`: a
   response code such as `UNAVAILABLE` or `INUSE`, or words like "try again")
   leaves the action queued instead: it is sent again after a pause that grows
   from a minute to an hour (`postpone_action`, `action.refused_since`,
@@ -262,7 +258,9 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   Two more kinds work on labels there: `add_label` keeps the copy acted on
   and puts a placeholder in the label's mailbox; `remove_label` acts on the
   copy in the label's mailbox and drops only that copy. Each is undone by the
-  other once sent.
+  other once sent. A label that a sync found on the message before its turn
+  came is not added again (`Claim::HasLabel`), and an undo leaves it: another
+  client added it.
 - `action_batch` (migration 0060): actions on many messages at once ("mark
   all as read"). The batch is what the app shows and undoes; its actions are
   ordinary `action` rows with `batch_id`, one per copy, written with the
@@ -660,7 +658,8 @@ the word of an old file could undo what happened since. A message deleted or
 a draft discarded just before the damage may therefore be back.
 
 The keys of removed templates (`template_removed`) are not in a backup
-either; a recovery reads them from the damaged database.
+either; a recovery reads them from the damaged database and puts them into the
+new one, since the next recovery may read the same backup.
 
 `snapshot_tests.rs` compares both lists with the schema: a new table or column
 fails the test until it is backed up or named as left out.
@@ -775,7 +774,9 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
 1. Copy the damaged database into `store/recovery/` and work on the copy. The
    full check runs; without damage recovery stops, having changed nothing.
 2. Read the local-only data from the copy, each table on its own and from both
-   ends, and write it as a backup file. Tables with missing rows are noted.
+   ends, and write it as a backup file. Tables with missing rows are noted. A
+   recovery that an earlier version began does this step again, as its plan
+   may say less.
 3. Build a new database beside it: first the salvaged data, then, for the noted
    tables only, the newest automatic backup that is whole. What the user
    deleted since that backup stays deleted wherever the table could be read;
@@ -784,7 +785,10 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    and the backup too (`recovery_templates.rs`). One that was read gets back
    the files the backup has for it. One that was not comes back from the
    backup with the files still listed for it, unless `template_removed` says
-   that the user removed it. The files listed for one the backup does not know
+   that the user removed it. No two are merged, however equal they are, as an
+   import does it: each keeps its key and its name. Only when one from the
+   backup has the name of one that was read, it gets a number after it. The
+   files listed for one the backup does not know
    are told as lost. In a database or a backup from before the keys a file
    goes back only where all that is known agrees: to a template of the same
    name, subject and text while every file of it is still on this Mac and no

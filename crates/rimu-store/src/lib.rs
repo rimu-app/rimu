@@ -68,7 +68,8 @@ mod unsubscribe_requests;
 mod waiting;
 mod withheld;
 
-pub use actions::{Action, ActionId, ActionKind, ActionTarget, Refused, ToSend, UndoneActions};
+pub use actions::{Action, ActionId, ActionKind, ActionTarget, Claim, Refused, ToSend, UndoneActions};
+pub use made_copies::KnownUids;
 pub use addresses::AddressSuggestion;
 pub use backup::{
     automatic_backups, backup_summary, recover, AccountToSignIn, AutomaticBackup, Backup, BackupError, BackupFile,

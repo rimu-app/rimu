@@ -12,7 +12,7 @@
 use async_imap::types::Flag;
 use async_imap::Session;
 use rimu_core::Core;
-use rimu_store::{AccountId, Action, ActionId, CopiedMove, CopiedMoveId, MailboxId, PassFence, Refused, ServerPlace};
+use rimu_store::{AccountId, Action, ActionId, CopiedMove, CopiedMoveId, KnownUids, MailboxId, PassFence, Refused, ServerPlace};
 
 use crate::actions::{blocking, copy_command, flush_lock, refusal, store, under_fence, CopiedUid, Opened, Sent};
 use crate::commands::{self, uid_fetch};
@@ -33,6 +33,8 @@ pub(crate) struct CopyMove<'a> {
     pub(crate) dest: MailboxId,
     /// That mailbox's name, quoted.
     pub(crate) dest_name: &'a str,
+    /// The UIDs known there before.
+    pub(crate) known: KnownUids,
     /// The copy an earlier attempt made ([`copy_still_there`]).
     pub(crate) made: Option<&'a CopiedMove>,
     /// Whether the server has UIDPLUS.
@@ -98,7 +100,7 @@ pub(crate) async fn copy_and_delete<S: ImapStream>(
     session: &mut Session<S>,
     moved: CopyMove<'_>,
 ) -> Result<Sent> {
-    let CopyMove { action, opened, uid, dest, dest_name, made, has_uidplus } = moved;
+    let CopyMove { action, opened, uid, dest, dest_name, known, made, has_uidplus } = moved;
     let (unnamed, place) = match made {
         Some(made) => {
             let place = CopiedUid { uidvalidity: made.copy.uidvalidity, uid: made.copy.uid };
@@ -113,7 +115,7 @@ pub(crate) async fn copy_and_delete<S: ImapStream>(
             let note = under_fence(core, fence, || {
                 core.store().note_copied_move(action, uid, opened.uidvalidity, dest).map(Some)
             })?;
-            let copied = copy_command(session, format!("UID COPY {uid} {dest_name}")).await?;
+            let copied = copy_command(session, "COPY", uid, dest_name, known).await?;
             let Sent::Applied(place) = copied else {
                 forget(core, fence, note)?;
                 return Ok(copied);

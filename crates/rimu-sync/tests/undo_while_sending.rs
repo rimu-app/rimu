@@ -15,9 +15,13 @@ use rimu_core::Core;
 use rimu_store::{ActionId, ActionKind, BatchUndo, Flags, MailboxId, Scope};
 use rimu_sync::{FlushReport, SyncReport};
 use synced_account::{mailbox, message, now, Fixture};
-use tokio::sync::Barrier;
+use tokio::sync::{Barrier, Semaphore};
 
 use fake_imap::{FakeMailbox, FakeMessage, Fault, FaultKind};
+
+/// How many cases of the tables run at the same time, all tables together.
+/// Each has a server and a store of its own.
+static TURNS: Semaphore = Semaphore::const_new(4);
 
 /// An account with message 1, flagged, in the Inbox and message 2 in Archive.
 async fn account() -> Fixture {
@@ -132,6 +136,14 @@ fn assert_back_in_inbox(f: &Fixture, case: &str) {
     assert_nothing_queued(f, case);
 }
 
+/// Check that message 1 is in Archive and only there, on both sides.
+fn assert_stays_in_archive(f: &Fixture, case: &str) {
+    let archived = own(&["Note 1", "Note 2"]);
+    assert_eq!((on_server(f, "INBOX"), on_server(f, "Archive")), (vec![], archived.clone()), "{case}");
+    assert_eq!((here(f, "INBOX"), here(f, "Archive")), (vec![], archived), "{case}");
+    assert_nothing_queued(f, case);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_move_undone_before_its_command_is_not_sent() {
     let f = account().await;
@@ -144,10 +156,10 @@ async fn a_move_undone_before_its_command_is_not_sent() {
 }
 
 /// The server moved the message, but its answer has not come when the user
-/// undoes: the message shows in the Inbox at once and is moved back, whether
-/// or not the server names the new copy.
+/// undoes: the message shows in the Inbox at once and is moved back if the
+/// answer names the new copy. If not, the undo is given up and told.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_move_undone_while_the_server_answers_is_moved_back() {
+async fn a_move_undone_while_the_server_answers_is_moved_back_if_its_copy_is_named() {
     for no_copyuid in [false, true] {
         let case = format!("no COPYUID: {no_copyuid}");
         let f = account().await;
@@ -159,22 +171,26 @@ async fn a_move_undone_while_the_server_answers_is_moved_back() {
         })
         .await;
         assert_eq!(undone, (true, false), "{case}: once");
-        assert_eq!(flushed.applied, 1, "{case}");
-        assert_eq!((here(&f, "INBOX"), here(&f, "Archive")), (vec!["Note 1".into()], vec!["Note 2".into()]), "{case}");
+        assert_eq!(flushed, FlushReport { applied: 1, rejected: usize::from(no_copyuid) }, "{case}");
         assert_eq!(on_server(&f, "Archive"), ["Note 1", "Note 2"], "{case}: the server did move it");
-
-        f.sync().await;
-        assert_back_in_inbox(&f, &case);
-        f.sync().await;
-        assert_back_in_inbox(&f, &case);
+        assert_eq!(here(&f, "INBOX").is_empty(), no_copyuid, "{case}: at once");
+        for _ in 0..2 {
+            f.sync().await;
+            if no_copyuid {
+                assert_stays_in_archive(&f, &case);
+            } else {
+                assert_back_in_inbox(&f, &case);
+            }
+        }
         assert!(!f.core.undo(archived).unwrap(), "{case}: nothing left to undo");
     }
 }
 
 /// A conversation, archived as one: undone while the server answers the
-/// first of its moves, that message goes back and the other is not moved.
+/// first of its moves, that message goes back if its copy was named, and the
+/// other is not moved.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_archived_conversation_undone_while_it_is_sent_comes_back_whole() {
+async fn an_archived_conversation_undone_while_it_is_sent_comes_back() {
     for no_copyuid in [false, true] {
         let case = format!("conversation, no COPYUID: {no_copyuid}");
         let mut answer = message(3, "");
@@ -193,20 +209,22 @@ async fn an_archived_conversation_undone_while_it_is_sent_comes_back_whole() {
             moved.iter().rev().map(|action| core.undo(*action).unwrap()).collect::<Vec<_>>()
         })
         .await;
-        assert_eq!((undone, flushed.applied), (vec![true, true], 1), "{case}");
-        assert_eq!(here(&f, "INBOX"), ["Note 1", "Note 3"], "{case}: back at once");
+        let given_up = usize::from(no_copyuid);
+        assert_eq!((undone, flushed), (vec![true, true], FlushReport { applied: 1, rejected: given_up }), "{case}");
+        let back = if no_copyuid { own(&["Note 3"]) } else { own(&["Note 1", "Note 3"]) };
+        assert_eq!(here(&f, "INBOX"), back, "{case}: at once");
         f.sync().await;
-        assert_eq!((on_server(&f, "INBOX"), on_server(&f, "Archive").len()), (here(&f, "INBOX"), 0), "{case}");
-        assert_eq!((here(&f, "INBOX").len(), here(&f, "Archive").len()), (2, 0), "{case}");
+        assert_eq!((on_server(&f, "INBOX"), here(&f, "INBOX")), (back.clone(), back), "{case}");
+        assert_eq!((on_server(&f, "Archive").len(), here(&f, "Archive").len()), (given_up, given_up), "{case}");
         assert_nothing_queued(&f, &case);
     }
 }
 
-/// The connection breaks after the server carried out the move. The undo
-/// then finds a claimed action whose fate is unknown; the message is back
-/// after the next sync, although the server refuses the move sent again.
+/// The connection breaks after the server carried out the move, so nobody
+/// learns which copy it made: the undo is given up, and the message is where
+/// the move put it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_move_undone_after_its_answer_was_lost_is_moved_back() {
+async fn a_move_undone_after_its_answer_was_lost_stands() {
     let f = account().await;
     let archived = archive(&f);
     f.on_server("INBOX", |m| m.drop_after_change = true);
@@ -214,16 +232,16 @@ async fn a_move_undone_after_its_answer_was_lost_is_moved_back() {
     f.on_server("INBOX", |m| m.drop_after_change = false);
     assert!(f.core.undo(archived).unwrap());
     assert_eq!(here(&f, "INBOX"), ["Note 1"]);
-    f.sync().await;
-    assert_back_in_inbox(&f, "after the sync");
+    assert_eq!(f.sync().await.actions_rejected, 1);
+    assert_stays_in_archive(&f, "after the sync");
 }
 
 /// The connection breaks at the copy that adds a label, and the server
-/// refuses the attempt after the undo for good. Whether the first one was
-/// carried out shows once the label's mailbox is synced: the label goes, the
-/// copy in the Inbox stays, and nothing waits any longer.
+/// refuses the attempt after the undo for good. No answer named a copy, so
+/// the label stays if the first one was carried out, the copy in the Inbox
+/// does too, and nothing waits any longer.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_label_undone_after_its_answer_was_lost_goes_although_the_retry_is_refused() {
+async fn a_label_undone_after_its_answer_was_lost_stays_when_the_retry_is_refused() {
     for carried_out in [true, false] {
         let case = format!("carried out: {carried_out}");
         let f = gmail().await;
@@ -241,68 +259,62 @@ async fn a_label_undone_after_its_answer_was_lost_goes_although_the_retry_is_ref
         f.on_server("INBOX", |m| m.refuse_select = false);
         f.sync().await;
         for name in ["Work", "INBOX"] {
-            let expected: &[&str] = if name == "INBOX" { &["Note 1"] } else { &[] };
+            let expected: &[&str] = if name == "INBOX" || carried_out { &["Note 1"] } else { &[] };
             assert_eq!((on_server(&f, name), here(&f, name)), (own(expected), own(expected)), "{case}: {name}");
         }
         assert_nothing_queued(&f, &case);
     }
 }
 
-/// A mailbox the server opens but does not list was not looked into: a label
-/// and a move whose answers were lost are still undone once it is listed, and
-/// nothing is given up before that, whichever of the two mailboxes it was.
+/// Archive message 1 by COPY, where the last command has no answer, undo that
+/// and have the server refuse the attempt after it for good.
+///
+/// Inputs: the account and whether that command was carried out. The copy has
+/// a name, so what the undo has to do depends on whether the original is gone.
+async fn undone_and_refused(f: &Fixture, is_gone: bool) {
+    let kind = if is_gone { FaultKind::NoAnswer } else { FaultKind::NotArrived };
+    let archived = archive_with_fault(f, "UID EXPUNGE", kind).await;
+    assert!(f.core.undo(archived).unwrap(), "gone: {is_gone}");
+    f.on_server("INBOX", |m| m.refuse_next_select = true);
+    assert_eq!(f.flush().await.unwrap(), FlushReport { applied: 0, rejected: 1 }, "gone: {is_gone}");
+    assert_eq!(on_server(f, "Archive"), ["Note 1", "Note 2"], "gone: {is_gone}: its copy");
+}
+
+/// A mailbox the server opens but does not list was not looked into: the undo
+/// of a move that was refused in the end waits until both were listed.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_undo_waits_until_its_mailboxes_were_listed() {
-    for (label, not_listed) in [(true, "Work"), (false, "Archive"), (false, "INBOX")] {
-        let case = format!("label: {label}, not listed: {not_listed}");
-        let f = if label { gmail().await } else { account().await };
-        let inbox = f.id("INBOX");
-        let (dest, action) = if label {
-            let note = doc(&f, inbox, "Note 1");
-            ("Work", f.core.store().enqueue_add_label(inbox, note, f.id("Work"), 0, 0).unwrap().unwrap())
-        } else {
-            ("Archive", archive(&f))
-        };
-        f.on_server("INBOX", |m| m.drop_after_change = true);
-        f.flush().await.unwrap_err();
-        f.on_server("INBOX", |m| m.drop_after_change = false);
-        assert_eq!(on_server(&f, dest)[0], "Note 1", "{case}: carried out");
-        assert!(f.core.undo(action).unwrap(), "{case}");
-        f.on_server("INBOX", |m| m.refuse_next_select = true);
-        assert_eq!(f.flush().await.unwrap(), FlushReport { applied: 0, rejected: 1 }, "{case}");
-
-        f.on_server(not_listed, |m| m.refuse_search = true);
-        f.sync().await;
-        assert_eq!(on_server(&f, dest)[0], "Note 1", "{case}: not known yet");
-        f.on_server(not_listed, |m| m.refuse_search = false);
-        f.sync().await;
-        f.sync().await;
-        if label {
-            assert_eq!((on_server(&f, "Work"), here(&f, "Work")), (own(&[]), own(&[])), "{case}");
-            assert_eq!((on_server(&f, "INBOX"), here(&f, "INBOX")), (own(&["Note 1"]), own(&["Note 1"])), "{case}");
-            assert_nothing_queued(&f, &case);
-        } else {
+    for not_listed in ["Archive", "INBOX"] {
+        for is_gone in [true, false] {
+            let case = format!("not listed: {not_listed}, gone: {is_gone}");
+            let f = account().await;
+            undone_and_refused(&f, is_gone).await;
+            f.on_server(not_listed, |m| m.refuse_search = true);
+            f.sync().await;
+            assert_eq!(on_server(&f, "Archive"), ["Note 1", "Note 2"], "{case}: not known yet");
+            f.on_server(not_listed, |m| m.refuse_search = false);
+            f.sync().await;
+            f.sync().await;
             assert_back_in_inbox(&f, &case);
         }
     }
 }
 
-/// The same with every other action: its answer is lost, it is undone, and
-/// the attempt after that is refused for good. The message is back as it was
-/// on both sides after one sync, with nothing left to send.
+/// An action that makes no copy: its answer is lost, it is undone, and the
+/// attempt after that is refused for good. The message is back as it was on
+/// both sides after one sync, with nothing left to send.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_was_undone_after_a_lost_answer_is_undone_although_the_retry_is_refused() {
-    for kind in ["flags", "remove label", "move", "batch"] {
+    for kind in ["flags", "remove label", "batch"] {
         let f = gmail().await;
         let store = f.core.store();
-        let (inbox, work) = (f.id("INBOX"), f.id("Work"));
+        let inbox = f.id("INBOX");
         let note = doc(&f, inbox, "Note 1");
         // A removed label is taken off through the copy in All Mail.
         let opened = if kind == "remove label" { "All Mail" } else { "INBOX" };
         let (single, batch) = match kind {
             "flags" => (store.enqueue_set_flags(inbox, note, Flags::SEEN, Flags::default(), 0, 0).unwrap(), None),
             "remove label" => (Some(store.enqueue_remove_label(inbox, note, 0, 0).unwrap()), None),
-            "move" => (Some(store.enqueue_move(inbox, note, work, 0, 0).unwrap()), None),
             "batch" => (None, store.enqueue_mark_all_read(Scope::Mailbox(inbox), 0, 0).unwrap().batch),
             other => unreachable!("{other}"),
         };
@@ -326,37 +338,15 @@ async fn what_was_undone_after_a_lost_answer_is_undone_although_the_retry_is_ref
 /// waits for the first sync that can tell where the message is.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_undo_that_waits_for_a_sync_does_not_expire_before_it() {
-    for (kind, refused) in [("label", true), ("move", true), ("move", false)] {
-        let case = format!("{kind}, refused: {refused}");
-        let f = gmail().await;
-        let store = f.core.store();
-        let (inbox, work) = (f.id("INBOX"), f.id("Work"));
-        let note = doc(&f, inbox, "Note 1");
-        let action = if kind == "label" {
-            store.enqueue_add_label(inbox, note, work, 0, 0).unwrap().unwrap()
-        } else {
-            store.enqueue_move(inbox, note, work, 0, 0).unwrap()
-        };
-        if refused {
-            f.on_server("INBOX", |m| m.drop_after_change = true);
-            f.flush().await.unwrap_err();
-            f.on_server("INBOX", |m| (m.drop_after_change, m.refuse_next_select) = (false, true));
-            assert!(f.core.undo(action).unwrap(), "{case}");
-            assert_eq!(f.flush().await.unwrap().rejected, 1, "{case}");
-        } else {
-            // Moved, but the server did not say where the copy is.
-            f.on_server("INBOX", |m| m.no_copyuid = true);
-            let (flushed, undone) = flush_and_meanwhile(&f, "INBOX", Held::Change, |core| core.undo(action).unwrap()).await;
-            assert_eq!((flushed.applied, undone), (1, true), "{case}");
-        }
+    for is_gone in [true, false] {
+        let f = account().await;
+        undone_and_refused(&f, is_gone).await;
         f.flush_at(now() + 3 * 86_400).await.unwrap();
-        assert_eq!(on_server(&f, "Work"), ["Note 1"], "{case}: nobody looked yet");
-        assert_eq!((here(&f, "INBOX"), here(&f, "Work")), (own(&["Note 1"]), own(&[])), "{case}");
+        assert_eq!(on_server(&f, "Archive"), ["Note 1", "Note 2"], "gone: {is_gone}: nobody looked yet");
+        assert_eq!((here(&f, "INBOX"), here(&f, "Archive")), (own(&["Note 1"]), own(&["Note 2"])), "gone: {is_gone}");
         f.sync().await;
-        assert_eq!((on_server(&f, "INBOX"), on_server(&f, "Work")), (own(&["Note 1"]), own(&[])), "{case}");
         f.sync().await;
-        assert_eq!((here(&f, "INBOX"), here(&f, "Work")), (own(&["Note 1"]), own(&[])), "{case}");
-        assert_nothing_queued(&f, &case);
+        assert_back_in_inbox(&f, &format!("gone: {is_gone}"));
     }
 }
 
@@ -370,36 +360,18 @@ async fn account_with_junk() -> Fixture {
     .await
 }
 
-/// A sync has read Inbox and Work when a move or a label is sent, its answer
-/// is lost, it is undone and refused then. What that sync saw is older than
-/// all of this, so the undo waits for the next one.
+/// A sync has read Inbox and Archive when a move is sent, its answer is lost,
+/// it is undone and refused then. What that sync saw is older than all of
+/// this, so the undo waits for the next one.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sync_that_read_too_early_does_not_end_an_undo() {
-    for label in [true, false] {
-        let f = gmail().await;
-        let store = f.core.store();
-        let (inbox, work) = (f.id("INBOX"), f.id("Work"));
-        let note = doc(&f, inbox, "Note 1");
-        sync_and_meanwhile(&f, "All Mail", async {
-            let action = if label {
-                store.enqueue_add_label(inbox, note, work, 0, 0).unwrap().unwrap()
-            } else {
-                store.enqueue_move(inbox, note, work, 0, 0).unwrap()
-            };
-            f.on_server("INBOX", |m| m.drop_after_change = true);
-            f.flush().await.unwrap_err();
-            f.on_server("INBOX", |m| (m.drop_after_change, m.refuse_next_select) = (false, true));
-            assert!(f.core.undo(action).unwrap(), "label: {label}");
-            assert_eq!(f.flush().await.unwrap().rejected, 1, "label: {label}");
-        })
-        .await;
-        assert_eq!(on_server(&f, "Work"), ["Note 1"], "label: {label}: carried out");
+    for is_gone in [true, false] {
+        let f = account_with_junk().await;
+        sync_and_meanwhile(&f, "Junk", undone_and_refused(&f, is_gone)).await;
         for _ in 0..2 {
             f.sync().await;
         }
-        assert_eq!((on_server(&f, "INBOX"), here(&f, "INBOX")), (own(&["Note 1"]), own(&["Note 1"])), "label: {label}");
-        assert_eq!((on_server(&f, "Work"), here(&f, "Work")), (own(&[]), own(&[])), "label: {label}");
-        assert_nothing_queued(&f, "read too early");
+        assert_back_in_inbox(&f, &format!("gone: {is_gone}"));
     }
 }
 
@@ -561,150 +533,214 @@ async fn an_undo_leaves_the_move_of_another_copy_alone() {
     }
 }
 
-/// The server does not name the copy. It is the one that was not known in
-/// Archive before the move and is there after a sync; until then nothing is
-/// moved, and with two such copies nothing is moved at all.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_undo_without_a_named_copy_takes_the_only_new_one() {
-    for meanwhile in [true, false] {
-        for others in [[true, false], [false, true], [true, true]] {
-            let case = format!("undone meanwhile: {meanwhile}, other copies before and after: {others:?}");
-            let f = account_with_another().await;
-            if others[0] {
-                f.on_server("Archive", |m| m.messages.insert(3, message(1, "\\Seen")));
-                f.sync().await;
-            }
-            f.on_server("INBOX", |m| m.no_copyuid = true);
-            let archived = archive(&f);
-            if meanwhile {
-                let undone = flush_and_meanwhile(&f, "INBOX", Held::Change, |core| core.undo(archived).unwrap()).await.1;
-                assert!(undone, "{case}");
-            } else {
-                assert_eq!(f.flush().await.unwrap().applied, 1, "{case}");
-                assert!(!f.core.undo(archived).unwrap(), "{case}: not known yet");
-            }
-            let before = uids(&f, "Archive");
-            assert_eq!(f.flush().await.unwrap(), FlushReport::default(), "{case}");
-            assert_eq!(uids(&f, "Archive"), before, "{case}: nobody looked yet");
-            if others[1] {
-                f.on_server("Archive", |m| m.messages.insert(before[before.len() - 1] + 1, message(1, "\\Seen")));
-            }
-            let report = f.sync().await;
-            if !meanwhile {
-                assert_eq!(f.core.undo(archived).unwrap(), !others[1], "{case}");
-            } else {
-                assert_eq!(report.actions_rejected, usize::from(others[1]), "{case}");
-            }
-            for _ in 0..2 {
-                f.sync().await;
-            }
-            if others[1] {
-                assert_eq!(uids(&f, "INBOX"), [7], "{case}: too late");
-                assert_eq!(uids(&f, "Archive").len(), before.len() + 1, "{case}");
-                assert_eq!(here(&f, "INBOX"), ["Note 7"], "{case}");
-            } else {
-                assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), (vec![7, 8], vec![2, 3]), "{case}");
-                assert_eq!((flags_of(&f, "INBOX", 8), flags_of(&f, "Archive", 3)), ("\\Flagged".into(), "\\Seen".into()));
-            }
-            assert_nothing_queued(&f, &case);
-        }
-    }
+/// How the message comes to Archive, or seems to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Arrives {
+    /// By `MOVE`, without a name.
+    Moved,
+    /// By COPY, without a name.
+    Copied,
+    /// The COPY never arrives, and another client removes the original.
+    NeverCopied,
+    /// Another client removes the original, and `MOVE` is answered OK.
+    WasGone,
 }
 
-/// What a sync found after the move is the move's copy for good. Another
-/// client puts a copy beside it, and removes the one or the other, before the
-/// undo or while its command is on the way: nobody's other copy is moved,
-/// whether or not the server named the move's own.
+/// The server does not name the copy, or there is none: an undo is too late,
+/// or given up once the command is over, and no copy is moved, whichever there
+/// are. That holds before and after a sync, for a single new copy, another
+/// client's in its place, or several, and with numbers known from before
+/// Archive was renumbered.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_undo_does_not_look_for_its_copy_again() {
-    for named in [true, false] {
-        for gone in [3, 4] {
-            let case = format!("named: {named}, gone: {gone}");
-            let f = account_with_another().await;
-            f.on_server("INBOX", |m| m.no_copyuid = !named);
-            let archived = archive(&f);
-            assert_eq!(f.flush().await.unwrap().applied, 1, "{case}");
-            f.sync().await;
-            f.on_server("Archive", |m| {
-                m.messages.insert(4, message(1, "\\Seen"));
-                m.messages.remove(&gone);
-                m.messages.insert(5, message(5, ""));
-            });
-            f.sync().await;
-            assert_eq!(f.core.undo(archived).unwrap(), gone == 4, "{case}");
-            f.flush().await.unwrap();
-            for _ in 0..2 {
-                f.sync().await;
+async fn a_copy_without_a_name_is_never_moved_back() {
+    let mut runs = Vec::new();
+    for arrives in [Arrives::Moved, Arrives::Copied, Arrives::NeverCopied, Arrives::WasGone] {
+        for others in ["none", "beside it", "in its place"] {
+            for renumbered in [false, true] {
+                for undone in ["meanwhile", "after the answer", "after a sync"] {
+                    let case = format!("{arrives:?}, another copy: {others}, renumbered: {renumbered}, undone {undone}");
+                    let run = tokio::spawn(async move {
+                        let _turn = TURNS.acquire().await.unwrap();
+                        wrongs_without_a_name(arrives, others, renumbered, undone).await
+                    });
+                    runs.push((case, run));
+                }
             }
-            let expected = if gone == 4 { (vec![7, 8], vec![2, 5]) } else { (vec![7], vec![2, 4, 5]) };
-            assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), expected, "{case}");
-            assert_nothing_queued(&f, &case);
         }
     }
+    let mut failed = Vec::new();
+    for (case, run) in runs {
+        let wrong = run.await.unwrap();
+        if !wrong.is_empty() {
+            failed.push(format!("{case}: {}", wrong.join("; ")));
+        }
+    }
+    assert!(failed.is_empty(), "{} are wrong\n{}", failed.len(), failed.join("\n"));
 }
 
-/// The server does not name the copy, and before the first sync another client
-/// removes it and puts its own there: the only new copy is not the move's, as
-/// one that came before it is gone. Other mail that came changes nothing.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_copy_is_not_taken_for_one_that_went_unseen() {
-    for replaced in [true, false] {
-        let f = account_with_another().await;
-        f.on_server("INBOX", |m| m.no_copyuid = true);
-        let archived = archive(&f);
-        assert_eq!(f.flush().await.unwrap().applied, 1);
+/// One case of [`a_copy_without_a_name_is_never_moved_back`].
+///
+/// Inputs: how the message comes to Archive, which other copy there is,
+/// whether Archive was renumbered before, and when the move is undone.
+/// Returns what is wrong at the end.
+async fn wrongs_without_a_name(arrives: Arrives, others: &str, renumbered: bool, undone: &str) -> Vec<String> {
+    let f = Fixture::new(vec![
+        ("INBOX", mailbox("", [(1, message(1, "\\Flagged")), (7, message(7, ""))])),
+        ("Work", mailbox("", [(5, message(1, "\\Seen")), (6, message(6, ""))])),
+        ("Archive", mailbox("\\Archive", [(2, message(2, ""))])),
+    ])
+    .await;
+    if renumbered {
+        // An earlier move made a copy there with the UID that comes next again.
+        let work = f.id("Work");
+        f.core.move_to(work, doc(&f, work, "Note 1"), f.id("Archive"), Duration::ZERO).unwrap();
+        f.sync().await;
         f.on_server("Archive", |m| {
-            if replaced {
-                m.messages.remove(&3);
-                m.messages.insert(4, message(1, "\\Seen"));
-            } else {
-                m.messages.insert(4, message(4, ""));
-            }
+            m.uidvalidity = 2;
+            m.messages.remove(&3);
         });
         f.sync().await;
-        assert_eq!(f.core.undo(archived).unwrap(), !replaced);
-        f.flush().await.unwrap();
+    }
+    f.on_server("INBOX", |m| {
+        (m.no_copyuid, m.absent_is_fine) = (true, true);
+        m.no_move = matches!(arrives, Arrives::Copied | Arrives::NeverCopied);
+    });
+    let archived = archive(&f);
+    if arrives == Arrives::NeverCopied {
+        let kind = FaultKind::NotArrived;
+        f.on_server("INBOX", |m| m.fault = Some(Fault { command: "UID COPY", kind, pause: None }));
+        f.flush().await.unwrap_err();
+    }
+    if matches!(arrives, Arrives::NeverCopied | Arrives::WasGone) {
+        f.on_server("INBOX", |m| m.messages.remove(&1));
+    }
+    let meanwhile = undone == "meanwhile";
+    let (flushed, accepted) = if meanwhile && arrives != Arrives::NeverCopied {
+        flush_and_meanwhile(&f, "INBOX", Held::Change, |core| core.undo(archived).unwrap()).await
+    } else {
+        let accepted = meanwhile && f.core.undo(archived).unwrap();
+        (f.flush().await.unwrap(), accepted)
+    };
+    let mut wrong = Vec::new();
+    if (accepted, flushed) != (meanwhile, FlushReport { applied: 1, rejected: usize::from(meanwhile) }) {
+        wrong.push(format!("undo accepted: {accepted}, {flushed:?}"));
+    }
+    f.on_server("Archive", |m| {
+        let next = m.messages.keys().max().unwrap() + 1;
+        if others == "in its place" {
+            m.messages.remove(&3);
+        }
+        if others != "none" {
+            m.messages.insert(next, message(1, "\\Seen \\Answered"));
+        }
+    });
+    let there = uids(&f, "Archive");
+    if undone == "after a sync" {
         f.sync().await;
-        let expected = if replaced { (vec![7], vec![2, 4]) } else { (vec![7, 8], vec![2, 4]) };
-        assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), expected, "replaced: {replaced}");
-        assert_nothing_queued(&f, "a copy that went unseen");
+    }
+    if f.core.undo(archived).unwrap() {
+        wrong.push("the undo was accepted".into());
+    }
+    f.flush().await.unwrap();
+    for _ in 0..2 {
+        f.sync().await;
+    }
+    if (uids(&f, "INBOX"), uids(&f, "Archive")) != (vec![7], there.clone()) {
+        let moved = f.on_server("INBOX", |m| m.messages.iter().map(|(uid, m)| (*uid, m.flags.clone())).collect::<Vec<_>>());
+        wrong.push(format!("Archive had {there:?} and has {:?}, the Inbox {moved:?}", uids(&f, "Archive")));
+    }
+    for name in ["INBOX", "Work", "Archive"] {
+        if here(&f, name) != on_server(&f, name) {
+            wrong.push(format!("{name}: {:?} here, {:?} on the server", here(&f, name), on_server(&f, name)));
+        }
+    }
+    assert_nothing_queued(&f, undone);
+    wrong
+}
+
+/// Every way a server may name the new copy, and answers that name none. The
+/// undo takes the very copy that was named or is too late.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_name_of_a_copy_is_read_wherever_the_answer_has_it() {
+    let answers: [(bool, &'static [&'static str]); 15] = [
+        (true, &["OK [COPYUID {v} {uid} {new}] done"]),
+        (true, &["* OK [COPYUID {v} {uid} {new}] done", "OK done"]),
+        (true, &["* OK [copyuid {v} {uid} {new}]", "* 1 EXPUNGE", "OK done"]),
+        (true, &["* 1 EXPUNGE", "* 1 EXISTS", "* OK [COPYUID {v} {uid} {new}] done", "OK [READ-WRITE] done"]),
+        (true, &["* OK [COPYUID {v} {uid} {new}] done", "* 1 EXPUNGE", "OK [COPYUID {v} {uid} {new}] done"]),
+        (true, &["* OK [COPYUID {v} {uid}:4 {new}:6] done", "OK done"]),
+        (true, &["OK [COPYUID {v} 8,{uid},9:10 90,{new},91:92] done"]),
+        (false, &["OK done"]),
+        (false, &["OK [COPYUID {v} {uid}] done"]),
+        (false, &["OK [COPYUID {v} {uid} {new}:9] done"]),
+        (false, &["OK [COPYUID {v} 6 {new}] done"]),
+        (false, &["OK [COPYUID 0 {uid} {new}] done"]),
+        (false, &["OK [COPYUID {v} {uid} x{new}] done"]),
+        (false, &["* OK [COPYUID {v} {uid} 2] done", "OK [COPYUID {v} {uid} {new}] done"]),
+        (false, &["* NO [COPYUID {v} {uid} {new}] done", "OK done"]),
+    ];
+    for (named, answer) in answers {
+        for by_copy in [false, true] {
+            for meanwhile in [false, true] {
+                let case = format!("{answer:?}, COPY: {by_copy}, undone meanwhile: {meanwhile}");
+                let f = account_with_another().await;
+                f.on_server("INBOX", |m| (m.no_move, m.copy_answer) = (by_copy, Some(answer)));
+                let archived = archive(&f);
+                if meanwhile {
+                    let (flushed, undone) =
+                        flush_and_meanwhile(&f, "INBOX", Held::Change, |core| core.undo(archived).unwrap()).await;
+                    assert!(undone, "{case}");
+                    assert_eq!(flushed, FlushReport { applied: 1, rejected: usize::from(!named) }, "{case}");
+                } else {
+                    assert_eq!(f.flush().await.unwrap(), FlushReport { applied: 1, rejected: 0 }, "{case}");
+                    assert_eq!(f.core.undo(archived).unwrap(), named, "{case}");
+                }
+                for _ in 0..2 {
+                    f.sync().await;
+                }
+                let expected = if named { (vec![7, 8], vec![2]) } else { (vec![7], vec![2, 3]) };
+                assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), expected, "{case}");
+                assert_nothing_queued(&f, &case);
+            }
+        }
     }
 }
 
-/// Two copies of a message are archived, and the server names only one of the
-/// new copies, or none. Another client removes one of these before the first
-/// sync. The other is not taken for the one that is gone.
+/// Another client gives the message the label, and Rimu sees that before its
+/// own change is sent, at first or after an attempt without an answer. There is
+/// nothing to change then, and an undo leaves the label there. So it does when
+/// the message is moved to a label it has.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_moves_copy_is_not_taken_for_that_of_another_move() {
-    for (named, gone) in [([true, false], 4), ([false, true], 3), ([false, false], 3), ([false, false], 4)] {
-        let case = format!("named: {named:?}, gone: {gone}");
-        let f = Fixture::new(vec![
-            ("INBOX", mailbox("", [(1, message(1, "\\Flagged")), (7, message(7, ""))])),
-            ("Work", mailbox("", [(5, message(1, "\\Seen")), (6, message(6, ""))])),
-            ("Archive", mailbox("\\Archive", [(2, message(2, ""))])),
-        ])
-        .await;
-        let moves = ["INBOX", "Work"].map(|name| f.core.move_to(f.id(name), doc(&f, f.id(name), "Note 1"), f.id("Archive"), Duration::ZERO));
-        for (name, named) in ["INBOX", "Work"].into_iter().zip(named) {
-            f.on_server(name, |m| m.no_copyuid = !named);
+async fn a_label_that_was_there_stays_after_an_undo() {
+    for (moved, unanswered) in [(false, false), (false, true), (true, false)] {
+        let case = format!("moved: {moved}, an attempt before: {unanswered}");
+        let f = gmail().await;
+        let (inbox, work) = (f.id("INBOX"), f.id("Work"));
+        let (note, store) = (doc(&f, inbox, "Note 1"), f.core.store());
+        let later = now() + 3_600;
+        let queued = if moved {
+            store.enqueue_move(inbox, note, work, later, 0).unwrap()
+        } else {
+            store.enqueue_add_label(inbox, note, work, later, 0).unwrap().unwrap()
+        };
+        if unanswered {
+            let kind = FaultKind::NotArrived;
+            f.on_server("INBOX", |m| m.fault = Some(Fault { command: "UID COPY", kind, pause: None }));
+            f.flush_at(later + 1).await.unwrap_err();
         }
-        assert_eq!(f.flush().await.unwrap().applied, 2, "{case}");
-        f.on_server("Archive", |m| {
-            m.messages.remove(&gone);
-            m.messages.insert(5, message(5, ""));
-        });
+        f.on_server("Work", |m| m.messages.insert(8, FakeMessage { gmail_id: Some(77), ..message(1, "") }));
         f.sync().await;
-        // The one whose copy is gone; nothing is known of the other either
-        // when neither has a name.
-        let lost = usize::from(gone == 4);
-        for (which, archived) in moves.into_iter().enumerate() {
-            let undone = f.core.undo(archived.unwrap()).unwrap();
-            assert_eq!(undone, which != lost && named[which], "{case}: {which}");
-        }
+        assert!(store.mailbox_copies(work).unwrap().contains(&(8, Flags::default())), "{case}: seen");
+        // A COPY would be refused.
+        f.on_server("INBOX", |m| m.fault = Some(Fault { command: "UID COPY", kind: FaultKind::Refused, pause: None }));
+        assert_eq!(f.flush_at(later + 2).await.unwrap(), FlushReport { applied: 1, rejected: 0 }, "{case}");
+        f.on_server("INBOX", |m| m.fault = None);
+        f.sync().await;
+        assert!(!f.core.undo(queued).unwrap(), "{case}: too late");
         f.flush().await.unwrap();
         f.sync().await;
-        let wrong = ["INBOX", "Work"][lost];
-        assert!(!on_server(&f, wrong).contains(&"Note 1".to_string()), "{case}: {wrong}");
+        assert_eq!((uids(&f, "Work"), store.mailbox_copies(work).unwrap().len()), (vec![8], 1), "{case}");
+        assert_eq!(uids(&f, "INBOX").len(), usize::from(!moved), "{case}");
         assert_nothing_queued(&f, &case);
     }
 }
@@ -748,18 +784,16 @@ async fn marks_are_undone_on_the_copy_they_were_made_on() {
     }
 }
 
-/// A move that was carried out without an answer is refused then and was
-/// undone meanwhile. Its own copy comes back, although another client put one
+/// A move whose last answer was lost is refused then and was undone meanwhile.
+/// Its own copy, which has a name, comes back, although another client put one
 /// into the Inbox since.
 #[tokio::test(flavor = "multi_thread")]
 async fn another_copy_at_home_is_not_the_message_coming_back() {
     let f = account_with_another().await;
-    let archived = archive(&f);
-    f.on_server("INBOX", |m| m.drop_after_change = true);
-    f.flush().await.unwrap_err();
+    let archived = archive_with_fault(&f, "UID EXPUNGE", FaultKind::NoAnswer).await;
     assert!(f.core.undo(archived).unwrap());
     f.on_server("INBOX", |m| {
-        (m.drop_after_change, m.refuse_next_select) = (false, true);
+        m.refuse_next_select = true;
         m.messages.insert(8, message(1, "\\Seen"));
     });
     f.flush().await.unwrap();
@@ -769,25 +803,6 @@ async fn another_copy_at_home_is_not_the_message_coming_back() {
     assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), (vec![7, 8, 9], vec![2]));
     assert_eq!((flags_of(&f, "INBOX", 8), flags_of(&f, "INBOX", 9)), ("\\Seen".into(), "\\Flagged".into()));
     assert_nothing_queued(&f, "another copy at home");
-}
-
-/// The first look into Archive after the move shows no copy: the undo that
-/// waits is given up then and told, and does not take the copy another client
-/// makes there later.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_undo_is_given_up_when_the_first_look_shows_no_copy() {
-    let f = account_with_another().await;
-    f.on_server("INBOX", |m| m.no_copyuid = true);
-    let archived = archive(&f);
-    assert!(flush_and_meanwhile(&f, "INBOX", Held::Change, |core| core.undo(archived).unwrap()).await.1);
-    f.on_server("Archive", |m| m.messages.remove(&3));
-    assert_eq!(f.sync().await.actions_rejected, 1);
-    f.on_server("Archive", |m| m.messages.insert(4, message(1, "\\Seen")));
-    for _ in 0..2 {
-        f.sync().await;
-    }
-    assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), (vec![7], vec![2, 4]));
-    assert_nothing_queued(&f, "no copy at first");
 }
 
 /// The server renumbered Archive since it was read here, and `COPYUID` names
@@ -941,9 +956,8 @@ const MOVED_TWICE: (usize, usize) = (0, 2);
 ///
 /// Message 1 is never lost, and both sides agree after two syncs with nothing
 /// left to send. A second copy stays only where the server did not name the
-/// first one, and is told once, also when the original was moved back beside
-/// it. Where it named neither of two, nothing tells
-/// which one an undo is about, and the move stands.
+/// first one, and is told once. A move that was carried out and whose copy has
+/// no name stands, also when it is undone.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_move_by_copy_ends_well_wherever_it_stops() {
     use FaultKind::{NoAnswer, NotArrived, Refused};
@@ -960,18 +974,25 @@ async fn a_move_by_copy_ends_well_wherever_it_stops() {
         ("UID EXPUNGE", NotArrived, true, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
         ("UID EXPUNGE", NoAnswer, true, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
         ("UID EXPUNGE", Refused, true, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
-        ("UID COPY", NotArrived, false, [MOVED, IN_PLACE, IN_PLACE, IN_PLACE]),
+        ("UID COPY", NotArrived, false, [MOVED, IN_PLACE, MOVED, IN_PLACE]),
         ("UID COPY", NoAnswer, false, [MOVED_TWICE, IN_BOTH, MOVED_TWICE, IN_BOTH]),
         ("UID COPY", Refused, false, [IN_PLACE; 4]),
         ("UID STORE", NotArrived, false, [MOVED_TWICE, IN_BOTH, MOVED_TWICE, IN_BOTH]),
-        ("UID STORE", NoAnswer, false, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
+        ("UID STORE", NoAnswer, false, [MOVED; 4]),
         ("UID STORE", Refused, false, [IN_BOTH; 4]),
-        ("UID EXPUNGE", NotArrived, false, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
-        ("UID EXPUNGE", NoAnswer, false, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
-        ("UID EXPUNGE", Refused, false, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
+        ("UID EXPUNGE", NotArrived, false, [MOVED; 4]),
+        ("UID EXPUNGE", NoAnswer, false, [MOVED; 4]),
+        ("UID EXPUNGE", Refused, false, [MOVED; 4]),
     ];
-    // Every row at the same time: each has a server and a store of its own.
-    let rows: Vec<_> = table.into_iter().map(|row| tokio::spawn(wrong_outcomes(row))).collect();
+    let rows: Vec<_> = table
+        .into_iter()
+        .map(|row| {
+            tokio::spawn(async move {
+                let _turn = TURNS.acquire().await.unwrap();
+                wrong_outcomes(row).await
+            })
+        })
+        .collect();
     let mut wrong = Vec::new();
     for row in rows {
         wrong.extend(row.await.unwrap());
@@ -989,9 +1010,7 @@ async fn wrong_outcomes((command, kind, named, outcomes): StoppedAt) -> Vec<Stri
     let mut wrong = Vec::new();
     for undone in [Undone::Never, Undone::Meanwhile, Undone::After] {
         for refused in [false, true] {
-            let too_late = (command, kind, named, undone) == ("UID EXPUNGE", FaultKind::Refused, false, Undone::After);
-            let kept = undone == Undone::Never || too_late;
-            let expected = outcomes[usize::from(!kept) * 2 + usize::from(refused)];
+            let expected = outcomes[usize::from(undone != Undone::Never) * 2 + usize::from(refused)];
             let found = stopped_move(command, kind, named, undone, refused).await;
             let told = usize::from(expected == IN_BOTH || expected == MOVED_TWICE);
             if found != (expected, expected, told) {
@@ -1039,7 +1058,7 @@ async fn stopped_move(
     assert_eq!(flushed.is_err(), kind != FaultKind::Refused, "{command} {kind:?}");
     if undone == Undone::After {
         // A move that was rolled back has nothing to undo, and one that is
-        // done cannot be undone before a sync found its copy.
+        // done cannot be undone without a name for its copy.
         let done = kind != FaultKind::Refused || (command == "UID EXPUNGE" && named);
         assert_eq!(f.core.undo(archived).unwrap(), done, "{command} {kind:?}");
     }
@@ -1265,11 +1284,11 @@ async fn a_flag_change_refused_halfway_is_changed_back_on_a_message_moved_since(
                 }
                 f.sync().await;
                 if undone {
-                    assert!(f.core.undo(archived).unwrap(), "{case}");
+                    assert_eq!(f.core.undo(archived).unwrap(), named, "{case}");
                     f.sync().await;
                 }
                 f.sync().await;
-                let (name, uid) = if undone { ("INBOX", 8) } else { ("Archive", 3) };
+                let (name, uid) = if undone && named { ("INBOX", 8) } else { ("Archive", 3) };
                 let text = flags_of(&f, name, uid);
                 for (flag, word) in
                     [(Flags::FLAGGED, "\\Flagged"), (Flags::SEEN, "\\Seen"), (Flags::ANSWERED, "\\Answered")]

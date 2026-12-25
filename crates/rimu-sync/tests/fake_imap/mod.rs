@@ -158,6 +158,14 @@ pub struct FakeMailbox {
     /// When set, `UID MOVE` and `UID COPY` out of this mailbox do not name the
     /// new copy.
     pub no_copyuid: bool,
+    /// When set, these are the lines that answer `UID MOVE` and `UID COPY` out
+    /// of this mailbox: untagged ones, and the tagged one last. `{v}` stands for
+    /// the UIDVALIDITY of the new copy, `{new}` for its UID and `{uid}` for the
+    /// original's.
+    pub copy_answer: Option<&'static [&'static str]>,
+    /// When set, `UID MOVE` and `UID COPY` of a UID that is not in this mailbox
+    /// (any more) are answered OK, as the standard has it, instead of NO.
+    pub absent_is_fine: bool,
     /// When set, SELECT of this mailbox names these PERMANENTFLAGS, as IMAP
     /// text, and a flag change with any other keyword is answered NO.
     pub permanent_flags: Option<&'static str>,
@@ -195,6 +203,43 @@ pub enum AppendRefusal {
     BeforeContinuation,
     /// A tagged NO once the whole message has been sent.
     AfterBody,
+}
+
+/// Put a copied or moved message into a mailbox and name it.
+///
+/// Inputs: the mailbox it goes to, the message, the UID it had, whether the
+/// server names copies, the answer given instead ([`FakeMailbox::copy_answer`]),
+/// the command's name and the untagged lines so far, which are added to. A
+/// Gmail message has a label once: the copy that is there is named then.
+/// Returns the tagged answer.
+fn put_copy(
+    target: &mut FakeMailbox,
+    message: FakeMessage,
+    uid: u32,
+    names_copies: bool,
+    answer: Option<&[&str]>,
+    command: &str,
+    out: &mut Vec<u8>,
+) -> String {
+    let labelled = |m: &FakeMessage| m.gmail_id.is_some() && m.gmail_id == message.gmail_id;
+    let there = target.messages.iter().find(|(_, m)| labelled(m)).map(|(uid, _)| *uid);
+    let new = there.unwrap_or_else(|| target.messages.keys().next_back().map_or(1, |last| last + 1));
+    target.messages.entry(new).or_insert(message);
+    let uidvalidity = target.uidvalidity;
+    let Some((tagged, untagged)) = answer.and_then(|lines| lines.split_last()) else {
+        if names_copies {
+            out.extend(format!("* OK [COPYUID {uidvalidity} {uid} {new}] done\r\n").as_bytes());
+        }
+        return format!("OK {command} done");
+    };
+    let fill = |line: &str| {
+        let line = line.replace("{v}", &uidvalidity.to_string()).replace("{new}", &new.to_string());
+        line.replace("{uid}", &uid.to_string())
+    };
+    for line in untagged {
+        out.extend(format!("{}\r\n", fill(line)).as_bytes());
+    }
+    fill(tagged)
 }
 
 /// Wakes every idling connection, as a real server does when mail arrives.
@@ -465,28 +510,17 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let (uid, dest) = rest[9..].split_once(' ').unwrap();
             let (uid, dest) = (uid.parse::<u32>().unwrap(), dest.trim_matches('"').to_string());
             let mut state = mailboxes.lock().unwrap();
-            let names_copies =
-                !state[selected.as_ref().unwrap()].no_copyuid && !state.values().any(|mailbox| mailbox.no_uidplus);
+            let source = &state[selected.as_ref().unwrap()];
+            let names_copies = !source.no_copyuid && !state.values().any(|mailbox| mailbox.no_uidplus);
+            let (answer, absent_is_fine) = (source.copy_answer, source.absent_is_fine);
             if !state.contains_key(&dest) {
                 "NO [TRYCREATE] no such destination".to_string()
             } else {
                 match state[selected.as_ref().unwrap()].messages.get(&uid).cloned() {
                     Some(message) => {
-                        let target = state.get_mut(&dest).unwrap();
-                        // A Gmail message has a label once.
-                        let labelled = |m: &FakeMessage| m.gmail_id.is_some() && m.gmail_id == message.gmail_id;
-                        let there = target.messages.iter().find(|(_, m)| labelled(m)).map(|(uid, _)| *uid);
-                        let new_uid = there
-                            .unwrap_or_else(|| target.messages.keys().next_back().map_or(1, |last| last + 1));
-                        target.messages.entry(new_uid).or_insert(message);
-                        if names_copies {
-                            out.extend(
-                                format!("* OK [COPYUID {} {uid} {new_uid}] copied\r\n", target.uidvalidity)
-                                    .as_bytes(),
-                            );
-                        }
-                        "OK COPY done".to_string()
+                        put_copy(state.get_mut(&dest).unwrap(), message, uid, names_copies, answer, "COPY", &mut out)
                     }
+                    None if absent_is_fine => "OK COPY done".to_string(),
                     None => "NO no such message".to_string(),
                 }
             }
@@ -534,31 +568,19 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let (uid, dest) = rest[9..].split_once(' ').unwrap();
             let (uid, dest) = (uid.parse::<u32>().unwrap(), dest.trim_matches('"').to_string());
             let mut state = mailboxes.lock().unwrap();
-            let (refused, no_copyuid) = {
-                let source = &state[selected.as_ref().unwrap()];
-                (source.refuse_move, source.no_copyuid)
-            };
+            let source = &state[selected.as_ref().unwrap()];
+            let (refused, names_copies) = (source.refuse_move, !source.no_copyuid);
+            let (answer, absent_is_fine) = (source.copy_answer, source.absent_is_fine);
             if let Some(answer) = refused {
                 answer.to_string()
             } else if !state.contains_key(&dest) {
                 "NO [TRYCREATE] no such destination".to_string()
             } else {
                 match state.get_mut(selected.as_ref().unwrap()).unwrap().messages.remove(&uid) {
-                    Some(message) if no_copyuid => {
-                        let target = state.get_mut(&dest).unwrap();
-                        let new_uid = target.messages.keys().next_back().map_or(1, |last| last + 1);
-                        target.messages.insert(new_uid, message);
-                        "OK MOVE done".to_string()
-                    }
                     Some(message) => {
-                        let target = state.get_mut(&dest).unwrap();
-                        let new_uid = target.messages.keys().next_back().map_or(1, |last| last + 1);
-                        target.messages.insert(new_uid, message);
-                        out.extend(
-                            format!("* OK [COPYUID {} {uid} {new_uid}] moved\r\n", target.uidvalidity).as_bytes(),
-                        );
-                        "OK MOVE done".to_string()
+                        put_copy(state.get_mut(&dest).unwrap(), message, uid, names_copies, answer, "MOVE", &mut out)
                     }
+                    None if absent_is_fine => "OK MOVE done".to_string(),
                     None => "NO no such message".to_string(),
                 }
             }
