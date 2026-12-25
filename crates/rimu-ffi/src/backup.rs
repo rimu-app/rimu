@@ -267,6 +267,48 @@ impl From<rimu_core::OmittedFiles> for BackupOmissions {
     }
 }
 
+/// Why a file was left out of a backup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum OmissionReason {
+    /// Larger than one file in a backup may be (100 MiB).
+    TooLarge,
+    /// Did not fit in what the files may have together (1 GiB).
+    OverTotal,
+    /// More files than a backup may have (10,000).
+    OverCount,
+    /// Gone from the Mac, or not readable, when the backup was made.
+    Unreadable,
+}
+
+impl From<rimu_core::OmissionReason> for OmissionReason {
+    /// Carry a reason across the bridge.
+    fn from(reason: rimu_core::OmissionReason) -> Self {
+        match reason {
+            rimu_core::OmissionReason::TooLarge => OmissionReason::TooLarge,
+            rimu_core::OmissionReason::OverTotal => OmissionReason::OverTotal,
+            rimu_core::OmissionReason::OverCount => OmissionReason::OverCount,
+            rimu_core::OmissionReason::Unreadable => OmissionReason::Unreadable,
+        }
+    }
+}
+
+/// A file left out of the backup just made.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OmittedFile {
+    /// The filename of a draft's or template's file; the subject of an
+    /// unsent message, empty when it has none.
+    pub name: String,
+    /// Why it was left out.
+    pub reason: OmissionReason,
+}
+
+impl From<rimu_core::OmittedFile> for OmittedFile {
+    /// Carry a file's name and reason across the bridge.
+    fn from(file: rimu_core::OmittedFile) -> Self {
+        OmittedFile { name: file.name, reason: file.reason.into() }
+    }
+}
+
 /// How many things are lost, or not whole, because their file is not there.
 /// All zero says that nothing is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Record)]
@@ -311,6 +353,11 @@ pub struct BackupContents {
     /// Why they are not in it.
     #[uniffi(default)]
     pub omitted: BackupOmissions,
+    /// Which files they are, each once: only from [`Rimu::export_backup`],
+    /// for the backup it just made. [`backup_summary`] gives none, since the
+    /// file does not say.
+    #[uniffi(default = [])]
+    pub omitted_files: Vec<OmittedFile>,
     /// What putting it back leaves out for want of them. The counts above
     /// include these drafts, messages and templates.
     #[uniffi(default)]
@@ -328,6 +375,7 @@ impl From<rimu_core::BackupSummary> for BackupContents {
             file_bytes: summary.file_bytes,
             missing_files: summary.missing_files as u32,
             omitted: summary.omitted.into(),
+            omitted_files: summary.omitted_files.into_iter().map(OmittedFile::from).collect(),
             without: summary.without.into(),
         }
     }
@@ -518,7 +566,8 @@ impl Rimu {
     ///
     /// Input: the path; a file of that name is replaced. The file has no
     /// password, token or private key in it, but drafts and signatures as
-    /// plain text. Returns what it holds, or why it was not written.
+    /// plain text. Returns what it holds and which files were left out, or
+    /// why it was not written.
     pub fn export_backup(&self, path: String) -> Result<BackupContents, BackupFailure> {
         Ok(self.core.export_backup(Path::new(&path))?.into())
     }
@@ -655,7 +704,10 @@ mod tests {
         let omitted = BackupOmissions { unreadable: 1, ..BackupOmissions::default() };
         let lost = BackupLosses { outgoing_messages: 1, ..BackupLosses::default() };
         assert_eq!((partial.missing_files, partial.omitted, partial.without), (1, omitted, lost));
-        assert_eq!(backup_summary(file("partial.rimubackup")).unwrap(), partial);
+        let message = OmittedFile { name: "Out".into(), reason: OmissionReason::Unreadable };
+        assert_eq!((&whole.omitted_files, &partial.omitted_files), (&vec![], &vec![message]));
+        let read = backup_summary(file("partial.rimubackup")).unwrap();
+        assert_eq!(read, BackupContents { omitted_files: Vec::new(), ..partial }, "the file does not list names");
 
         for (name, omitted, lost) in [
             ("partial", omitted, lost),

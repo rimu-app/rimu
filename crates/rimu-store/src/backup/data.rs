@@ -382,11 +382,22 @@ impl LocalData {
     ///
     /// Returns them as hex.
     pub(crate) fn file_hashes(&self) -> Vec<&str> {
+        self.named_files().into_iter().map(|(hash, _)| hash).collect()
+    }
+
+    /// The files the data refers to, each once, in the order they are first
+    /// named, with what the user knows them by.
+    ///
+    /// Returns the hash (hex) and the name: a draft's or template's file has
+    /// its filename, a message of the outbox its subject.
+    pub(crate) fn named_files(&self) -> Vec<(&str, &str)> {
         let mut seen = std::collections::HashSet::new();
         let drafts = self.accounts.iter().flat_map(|account| &account.drafts);
-        let attachments = drafts.flat_map(|draft| &draft.attachments).map(|attachment| attachment.file.as_str());
-        let outbox = self.accounts.iter().flat_map(|account| &account.outbox).map(|message| message.file.as_str());
-        let templates = self.templates.iter().flat_map(|template| &template.files).map(|file| file.file.as_str());
-        attachments.chain(outbox).chain(templates).filter(|hash| seen.insert(*hash)).collect()
+        let attachments = drafts.flat_map(|draft| &draft.attachments).map(|file| (&*file.file, &*file.filename));
+        let outbox = self.accounts.iter().flat_map(|account| &account.outbox);
+        let outbox = outbox.map(|message| (&*message.file, &*message.subject));
+        let templates = self.templates.iter().flat_map(|template| &template.files);
+        let templates = templates.map(|file| (&*file.file, &*file.filename));
+        attachments.chain(outbox).chain(templates).filter(|(hash, _)| seen.insert(*hash)).collect()
     }
 }

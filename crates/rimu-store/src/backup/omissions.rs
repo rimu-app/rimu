@@ -3,11 +3,12 @@
 //! A file of a draft, a template or the outbox may be missing from a backup:
 //! it was gone from this Mac or past a limit of the format when the backup
 //! was made. The backup says how many files it lacks and why
-//! ([`OmittedFiles`]). Putting it back then loses the parts that need them
+//! ([`OmittedFiles`]); only the export that made it also gives their names
+//! ([`OmittedFile`]). Putting it back then loses the parts that need them
 //! ([`LostFile`]): a draft and a template come back without the file, a
 //! message of the outbox does not come back at all.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -34,7 +35,53 @@ pub struct OmittedFiles {
     pub unreadable: u32,
 }
 
+/// Why a file was left out of a backup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OmissionReason {
+    /// Larger than one file in a backup may be.
+    TooLarge,
+    /// Did not fit in what the files may have together.
+    OverTotal,
+    /// More files than a backup may have.
+    OverCount,
+    /// Gone from this Mac, or its content could not be read or was changed.
+    Unreadable,
+}
+
+/// A file left out of the backup just made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OmittedFile {
+    /// What the user knows it by: the filename of a draft's or template's
+    /// file, the subject (which may be empty) of a message of the outbox.
+    pub name: String,
+    /// Why it was left out.
+    pub reason: OmissionReason,
+}
+
+impl OmittedFile {
+    /// Name the files left out of a backup.
+    ///
+    /// Inputs: the data the backup was made of, and the files left out, by
+    /// hash (hex). Returns them in the order the data names them, each once.
+    pub(super) fn named(data: &LocalData, left_out: &HashMap<String, OmissionReason>) -> Vec<Self> {
+        let files = data.named_files().into_iter();
+        files.filter_map(|(hash, name)| Some(Self { name: name.into(), reason: *left_out.get(hash)? })).collect()
+    }
+}
+
 impl OmittedFiles {
+    /// Count a file.
+    ///
+    /// Input: why it was left out.
+    pub(super) fn add(&mut self, reason: OmissionReason) {
+        match reason {
+            OmissionReason::TooLarge => self.too_large += 1,
+            OmissionReason::OverTotal => self.over_total += 1,
+            OmissionReason::OverCount => self.over_count += 1,
+            OmissionReason::Unreadable => self.unreadable += 1,
+        }
+    }
+
     /// Whether no file was left out for a known reason.
     pub(super) fn is_none(&self) -> bool {
         *self == Self::default()

@@ -67,8 +67,8 @@ pub use actions::{Action, ActionId, ActionKind, ActionTarget, ToSend};
 pub use addresses::AddressSuggestion;
 pub use backup::{
     automatic_backups, backup_summary, recover, AccountToSignIn, AutomaticBackup, Backup, BackupError, BackupFile,
-    BackupKind, BackupSummary, Counts, DraftData, LocalData, LostFile, LostParts, OmittedFiles, Origin, OutboxData,
-    PgpKeyData, RecoveryPlaces, RecoveryReport, RestoreReport, BACKUP_EXTENSION,
+    BackupKind, BackupSummary, Counts, DraftData, LocalData, LostFile, LostParts, OmissionReason, OmittedFile,
+    OmittedFiles, Origin, OutboxData, PgpKeyData, RecoveryPlaces, RecoveryReport, RestoreReport, BACKUP_EXTENSION,
 };
 pub use batches::{BatchId, BatchKind, BatchStatus, BatchTarget, BatchUndo, QueuedBatch};
 pub use blobs::{CompressionPass, ContentHash};
