@@ -9,7 +9,7 @@ import Foundation
 /// phrase, so a new kind of entry leaves words out rather than letting them
 /// through.
 public enum ActivityReport {
-    /// The most entries in a report, the newest ones.
+    /// The most lines in a report: running work first, then the newest entries.
     public static let limit: Int = 100
 
     /// The report's text: running work, then the entries, newest first, as
@@ -28,14 +28,14 @@ public enum ActivityReport {
         calendar: Calendar = .current, locale: Locale = .current
     ) -> String {
         var numbers: AccountNumbers = AccountNumbers(accountIDs: accountIDs)
-        var lines: [String] = operations.map { operation in
+        var lines: [String] = operations.prefix(limit).map { operation in
             let parts: [String?] = [
                 "Running: \(operation.task.title)", numbers.title(id: operation.accountID, name: operation.accountName),
                 operation.counts(locale: locale),
             ]
             return parts.compactMap { $0 }.joined(separator: " · ")
         }
-        for entry in entries.prefix(limit) {
+        for entry in entries.prefix(limit - lines.count) {
             let parts: [String?] = [
                 "\(time(entry.time, now: now, calendar: calendar)) \(what(entry.text))",
                 numbers.title(id: entry.accountID, name: entry.accountName), outcome(entry),
@@ -164,20 +164,26 @@ public enum ActivityReport {
         (["smtp error"], "SMTP error"),
     ]
 
+    /// An SMTP server's refusal as the core writes it, "Code: 550, …" or
+    /// "550 5.1.1 …", with its three digits as the first group. Any other
+    /// number is none: a port, a count, or the seconds of "timed out after 450 seconds".
+    private static let smtpReply: String =
+        #"(?s)(?:SMTP error: )?(?:Unexpected reply: |Authentication failed: )?"#
+        + #"(?:Code: )?([45]\d\d)(?![\w.:])(?!\s+(?:ms|s|sec|seconds?|min|minutes?|messages?|bytes|[kKMG]B)\b).*"#
+
     /// Why something failed: one of the known phrases, with the server's
     /// three digits for a refused message or a web request.
     ///
     /// - Parameters:
     ///   - message: The message of the server or the system.
     ///   - isSending: Whether it is about mail that could not be sent, whose
-    ///     message starts with or contains an SMTP code.
+    ///     message can be the server's reply.
     /// - Returns: The phrase; "other error" when nothing fits.
     static func reason(_ message: String, isSending: Bool) -> String {
         if let status = rewrite(message, matching: #"(?s).*?\bHTTP (\d{3})\b.*"#, as: "HTTP $1") {
             return status
         }
-        // Not the port in "smtp.example.com:587".
-        if isSending, let code = rewrite(message, matching: #"(?s).*?(?<![\w.:-])([45]\d\d)(?![\w.:]).*"#, as: "refused ($1)") {
+        if isSending, let code = rewrite(message, matching: smtpReply, as: "refused ($1)") {
             return code
         }
         let lower: String = message.lowercased()

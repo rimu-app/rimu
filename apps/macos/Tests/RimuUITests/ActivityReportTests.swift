@@ -142,6 +142,13 @@ final class ActivityReportTests: XCTestCase {
         let cases: [(message: String, isSending: Bool, says: String)] = [
             ("network error: connection refused (smtp.secret.example:587)", true, "connection refused"),
             ("SMTP error: 552 too big for anna@secret.example", true, "refused (552)"),
+            ("Code: 550, Enhanced code: 5.1.1, Message: no anna@secret.example", true, "refused (550)"),
+            ("SMTP error: Unexpected reply: Code: 450, Enhanced code: 4.2.0, Message: later", true, "refused (450)"),
+            ("550 5.1.1 the connection timed out for Anna", true, "refused (550)"),
+            ("SMTP error: timed out after 450 seconds", true, "timed out"),
+            ("SMTP error: 450 seconds without an answer: timed out", true, "timed out"),
+            ("SMTP error: 550 messages wait", true, "SMTP error"),
+            ("Quota 550 of Anna", true, "other error"),
             ("Quota 550 of Anna", false, "other error"),
             ("May have been delivered; check Sent before retrying. timed out", true, "may have been delivered"),
             ("login failed: [AUTHENTICATIONFAILED] Invalid credentials", false, "sign-in refused"),
@@ -154,13 +161,24 @@ final class ActivityReportTests: XCTestCase {
         }
     }
 
-    /// The newest entries only, and nothing for an empty log.
+    /// At most a hundred lines, running work included, the newest entries,
+    /// and nothing for an empty log.
     func testLimits() {
         let many: [ActivityEntry] = (0..<250).map { entry(Double($0), "Signed in") }
         let text: String = ActivityReport.text(
             operations: [], entries: many, accountIDs: [], now: now, calendar: calendar, locale: locale)
         XCTAssertEqual(text.split(separator: "\n").count, ActivityReport.limit)
         XCTAssertTrue(text.hasPrefix("14:05 "))
+        for (running, history) in [(1, 99), (30, 70), (120, 0)] {
+            let operations: [ActivityOperation] = (0..<running).map {
+                ActivityOperation(accountID: Int64($0), accountName: "A", task: .downloading, done: 1, total: 2)
+            }
+            let lines: [Substring] = ActivityReport.text(
+                operations: operations, entries: many, accountIDs: [], now: now, calendar: calendar, locale: locale
+            ).split(separator: "\n")
+            XCTAssertEqual(lines.count, ActivityReport.limit)
+            XCTAssertEqual(lines.filter { !$0.hasPrefix("Running: ") }.count, history)
+        }
         XCTAssertEqual(ActivityReport.text(operations: [], entries: [], accountIDs: [1]), "")
     }
 }

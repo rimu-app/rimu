@@ -591,8 +591,8 @@ footer shows the count alone, "237,276 messages", until the size is measured. Th
 message bodies, subjects, correspondents' addresses, passwords or tokens into
 it, but an error keeps the server's message word for word, which can name an
 address or a host: read the text before sharing it. "Copy for a bug report…"
-in the footer makes a text without them: it shows the newest 100 lines of what
-the window shows, with accounts as "Account 1" and only phrases the app knows
+in the footer makes a text without them: it shows at most 100 lines of what
+the window shows, running work first and then the newest entries, with accounts as "Account 1" and only phrases the app knows
 (`ActivityReport`), and copies exactly that after a click on Copy. A new kind of
 log entry must be added to its list of phrases, else it reads "Other event". `RIMU_SNAPSHOT_ACTIVITY=1` opens the window
 in a snapshot run; `RIMU_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`,
