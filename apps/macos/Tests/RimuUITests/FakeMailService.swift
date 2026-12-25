@@ -184,6 +184,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private(set) var mailboxesCalls: [[Int64]] = []
     /// Action id lists passed to `undoAll`, in order.
     private(set) var undoAllCalls: [[Int64]] = []
+    /// What `undo` and `undoAll` throw, if set.
+    private var undoError: Error?
     /// Saved drafts by id.
     private var savedDrafts: [Int64: (draft: DraftInfo, updatedAt: Int64)] = [:]
     /// The next draft id.
@@ -1279,7 +1281,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: Whether it was undone.
     func undo(actionId: Int64) throws -> Bool {
-        record("undo") {
+        if let error = locked({ undoError }) {
+            throw error
+        }
+        return record("undo") {
             guard let revert = undoActions.removeValue(forKey: actionId) else {
                 return false
             }
@@ -2643,6 +2648,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
+    /// Make `undo` and `undoAll` throw, with nothing undone, or stop that.
+    ///
+    /// - Parameter error: The error, or `nil`.
+    func failUndo(_ error: Error?) {
+        locked { undoError = error }
+    }
+
     /// Let one action be past undoing, as a move whose copy is not known yet.
     ///
     /// - Parameter actionID: The action.
@@ -2655,6 +2667,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: Whether every action was undone.
     func undoAll(actionIds: [Int64]) throws -> Bool {
         locked { undoAllHook }?()
+        if let error = locked({ undoError }) {
+            throw error
+        }
         return record("undoAll") {
             undoAllCalls.append(actionIds)
             var all: Bool = true

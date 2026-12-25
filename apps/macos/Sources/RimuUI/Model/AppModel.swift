@@ -1335,19 +1335,22 @@ public final class AppModel {
     /// Take back one action: a move or flag through the core's action queue
     /// (then reload and reselect the message), a send by cancelling it, a
     /// removed sender rule by setting it again. A refusal shows the failure
-    /// notice; the action is gone from the history either way.
+    /// notice, and the action is gone from the history. A move, a flag or a
+    /// batch that an error kept from being undone stays there for another try.
     ///
     /// - Parameter offer: The action.
     private func takeBack(_ offer: UndoOffer) async {
+        var failed: Bool = false
+        defer { undo.undoEnded(offer, failed: failed) }
         switch offer.kind {
         case .move(let actions, let messageID):
-            await undoAction(actions, messageID: messageID, reselect: true)
+            failed = await !undoAction(actions, messageID: messageID, reselect: true)
         case .flag(let actions, let messageID):
-            await undoAction(actions, messageID: messageID, reselect: false)
+            failed = await !undoAction(actions, messageID: messageID, reselect: false)
         case .markedAllRead(let batchID, let accountIDs):
-            await undoBatch(batchID, accountIDs: accountIDs)
+            failed = await !undoBatch(batchID, accountIDs: accountIDs)
         case .deletedForGood(let batchID, let messageID, let accountIDs):
-            await undoBatch(batchID, accountIDs: accountIDs, reselecting: messageID)
+            failed = await !undoBatch(batchID, accountIDs: accountIDs, reselecting: messageID)
         case .send(let outboxID, let draftID):
             await undoSend(outboxID: outboxID, draftID: draftID)
         case .remoteSender(let address):
@@ -1398,7 +1401,8 @@ public final class AppModel {
     ///   - messageID: The row it changed.
     ///   - reselect: Whether to open the row again (it came back to the
     ///     list), unless something else was opened meanwhile.
-    private func undoAction(_ actions: UndoOffer.Actions, messageID: UInt64, reselect: Bool) async {
+    /// - Returns: `false` when an error changed nothing; it can be tried again.
+    private func undoAction(_ actions: UndoOffer.Actions, messageID: UInt64, reselect: Bool) async -> Bool {
         let service: MailService = self.service
         let choices: Int = reader.choices
         do {
@@ -1413,21 +1417,23 @@ public final class AppModel {
             if !undone {
                 notice = Self.tooLateToUndo
                 guard case .group = actions else {
-                    return
+                    return true
                 }
                 // The rest of the conversation may have come back.
             }
             await refreshAfterChange()
             guard list.rows.contains(where: { $0.id == messageID }) else {
-                return
+                return true
             }
             if reselect, choices == reader.choices {
                 await show(messageID, markRead: false, isChoice: false)
             } else if list.selectedID == messageID, let row = list.selectedRow {
                 reader.refresh(row)
             }
+            return true
         } catch {
             notice = "Undo failed: \(ErrorText.describe(error))"
+            return false
         }
     }
 

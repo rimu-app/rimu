@@ -211,6 +211,17 @@ public struct UndoHistory: Equatable, Sendable {
         entries.removeAll { $0.offer.id == id }
     }
 
+    /// Put back an action whose undo failed, at the place its time gives it.
+    ///
+    /// - Parameter entry: The entry as it was; an expired one is dropped by the next undo.
+    mutating func putBack(_ entry: Entry) {
+        let place: Int = entries.firstIndex { $0.time <= entry.time } ?? entries.count
+        entries.insert(entry, at: place)
+        if entries.count > Self.capacity {
+            entries.removeLast(entries.count - Self.capacity)
+        }
+    }
+
     /// Remove an account's actions (the account was removed).
     ///
     /// - Parameter accountID: The account.
@@ -252,6 +263,8 @@ public final class UndoModel {
 
     /// Called whenever an offer is shown (another toast then gives way).
     @ObservationIgnored var onPresent: (@MainActor () -> Void)?
+    /// Actions being undone, by offer, as they were in the history.
+    @ObservationIgnored private var taken: [UUID: UndoHistory.Entry] = [:]
     /// How long an offer stays.
     @ObservationIgnored private let window: Duration
     /// Waits for the window; injected so tests need not wait.
@@ -351,6 +364,7 @@ public final class UndoModel {
     public func take() -> UndoOffer? {
         let current: UndoOffer? = offer
         if let current {
+            taken[current.id] = history.entries.first { $0.offer.id == current.id }
             history.remove(current.id)
         }
         dismiss()
@@ -363,13 +377,30 @@ public final class UndoModel {
     ///
     /// - Returns: The action, or `nil` when nothing can be undone.
     public func takeNewest() -> UndoOffer? {
+        history.dropExpired(now: now())
+        let entry: UndoHistory.Entry? = history.entries.first
         guard let newest = history.popNewest(now: now()) else {
             return nil
         }
+        taken[newest.id] = entry
         if offer?.id == newest.id {
             dismiss()
         }
         return newest
+    }
+
+    /// End the undo of an action handed out by `take` or `takeNewest`.
+    ///
+    /// - Parameters:
+    ///   - offer: The action.
+    ///   - failed: Whether an error kept it from being undone, with nothing
+    ///     changed: it goes back into the history, so the next `z` / `⌘Z`
+    ///     tries again. Not for one that can no longer be undone.
+    func undoEnded(_ offer: UndoOffer, failed: Bool) {
+        guard let entry = taken.removeValue(forKey: offer.id), failed else {
+            return
+        }
+        history.putBack(entry)
     }
 
     /// Remove the undo offer of a send from the history (and the bar when it
@@ -402,6 +433,7 @@ public final class UndoModel {
     ///
     /// - Parameter accountID: The account.
     public func forget(accountID: Int64) {
+        taken = taken.filter { $0.value.offer.accountID != accountID }
         history.removeAccount(accountID)
         if offer?.accountID == accountID {
             dismiss()
@@ -413,6 +445,7 @@ public final class UndoModel {
     ///
     /// - Parameter isGone: Whether an action is to go.
     public func forget(where isGone: (UndoOffer) -> Bool) {
+        taken = taken.filter { !isGone($0.value.offer) }
         history.remove(where: isGone)
         if let offer, isGone(offer) {
             dismiss()

@@ -198,7 +198,8 @@ extension AppModel {
     ///   - batchID: The batch.
     ///   - accountIDs: The accounts it is in.
     ///   - messageID: The row to open again when it is back in the list, unless another was opened meanwhile.
-    func undoBatch(_ batchID: Int64, accountIDs: Set<Int64>, reselecting messageID: UInt64? = nil) async {
+    /// - Returns: `false` when an error changed nothing; it can be tried again.
+    func undoBatch(_ batchID: Int64, accountIDs: Set<Int64>, reselecting messageID: UInt64? = nil) async -> Bool {
         let service: MailService = self.service
         let choices: Int = reader.choices
         do {
@@ -213,8 +214,10 @@ extension AppModel {
                     await show(messageID, markRead: false, isChoice: false)
                 }
             }
+            return true
         } catch {
             notice = "Undo failed: \(ErrorText.describe(error))"
+            return false
         }
     }
 }

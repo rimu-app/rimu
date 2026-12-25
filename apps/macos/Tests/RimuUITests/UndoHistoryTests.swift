@@ -187,6 +187,28 @@ final class UndoHistoryTests: XCTestCase {
         XCTAssertEqual(service.ids(in: 10), [1, 2, 3, 4, 5], "the archive before it was undone")
     }
 
+    /// An undo that an error stops, with nothing undone, can be tried again,
+    /// from the bar and from the keyboard, before what was done earlier.
+    func testFailedUndoCanBeTriedAgain() async {
+        let (service, model) = await makeApp(undo: UndoModel(window: .seconds(60)))
+        await model.open(1)
+        await model.perform(.toggleStar)
+        await model.open(2)
+        await model.perform(.archive)
+        service.failUndo(RimuError.Storage(message: "database is locked"))
+        await model.undoFromBar()
+        XCTAssertEqual(model.notice, "Undo failed: database is locked")
+        await model.perform(.undo)
+        XCTAssertFalse(service.ids(in: 10).contains(2))
+        service.failUndo(nil)
+        await model.perform(.undo)
+        XCTAssertEqual(service.ids(in: 10), [1, 2, 3, 4, 5])
+        XCTAssertEqual(service.message(1)?.isStarred, true, "the archive came first")
+        await model.perform(.undo)
+        XCTAssertEqual(service.message(1)?.isStarred, false)
+        XCTAssertNil(model.undo.newest)
+    }
+
     /// Undo from the bar removes the entry, so ⌘Z does not undo it twice.
     func testBarUndoRemovesTheEntry() async {
         let (service, model) = await makeApp(undo: UndoModel(window: .seconds(60)))
