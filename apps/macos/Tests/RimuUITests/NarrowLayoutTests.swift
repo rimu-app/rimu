@@ -117,4 +117,15 @@ final class NarrowLayoutTests: XCTestCase {
         XCTAssertLessThanOrEqual(size(of: row, width: 330).width, 330)
         XCTAssertEqual(size(of: row, width: 700).width, 700)
     }
+
+    /// A form caption is 14 high on one line, and wraps instead of being cut
+    /// where the line is too short for it.
+    func testAFormCaptionWraps() {
+        let caption: FormCaption = FormCaption(text: "Show every email in your font and colors, without the sender's layout")
+        for textSize in TextSize.allCases {
+            TextScale.shared.apply(textSize)
+            XCTAssertEqual(size(of: caption, width: 800).height, Metrics.scaled(14), accuracy: 1, "\(textSize)")
+            XCTAssertGreaterThan(size(of: caption, width: 200).height, Metrics.scaled(14) * 1.8, "\(textSize)")
+        }
+    }
 }
