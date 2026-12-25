@@ -515,4 +515,112 @@ final class QuitAdditionsTests: XCTestCase {
         editor.endAddition()
         XCTAssertNil(model.notice)
     }
+
+    /// The closing save of a draft that has an older saved version fails, and
+    /// so does a file, before, during or after that save: the window opens again with
+    /// the unsaved text, the save's error in the bottom bar and the file's
+    /// in the title bar. Both are in the question of a quit.
+    func testAFailedSaveAndAFailedFile() async throws {
+        for moment in ["before", "during", "after"] {
+            for isSaved in [true, false] {
+                let name: String = "\(moment), saved before: \(isSaved)"
+                let (service, model, editor) = try await makeEditor(subject: "Original")
+                _ = model.compose.takePendingOpen()
+                if isSaved {
+                    await editor.saveNow()
+                }
+                editor.setSubject("Changed")
+                service.failSave(with: RimuError.Storage(message: "database or disk is full"))
+                editor.beginAddition()
+                switch moment {
+                case "before":
+                    queueFailure(editor)
+                    await model.compose.closeWindow(editor)
+                case "during":
+                    service.saveDelay = 0.1
+                    let closing: Task<Void, Never> = model.compose.beginClosingWindow(editor)
+                    try await Task.sleep(for: .milliseconds(30))
+                    queueFailure(editor)
+                    await closing.value
+                default:
+                    await model.compose.closeWindow(editor)
+                    queueFailure(editor)
+                }
+                try await QuickReplyFixtures.waitUntil {
+                    model.compose.pendingOpen == [editor.id] && editor.attachmentNotice != nil
+                }
+                XCTAssertFalse(model.compose.isKept(editor.id), name)
+                XCTAssertEqual(editor.draft.subject, "Changed", name)
+                XCTAssertEqual(editor.savedDraftID.flatMap { service.savedDraft($0) }?.subject, isSaved ? "Original" : nil, name)
+                XCTAssertNotNil(ComposeBottomBar.errorText(sendError: editor.sendError, saveError: editor.saveError), name)
+                XCTAssertEqual(
+                    ComposeTitleBar.statusText(
+                        sendError: editor.sendError, saveError: editor.saveError, attachmentNotice: editor.attachmentNotice,
+                        savedText: editor.savedText, isZen: false), "Could not read the file", name)
+                XCTAssertEqual(
+                    editor.unsavedReason(since: 0), "Not enough disk space.\nCould not read the file.", name)
+
+                // Once there is room the draft is saved, and nothing is asked.
+                _ = model.compose.takePendingOpen()
+                service.failSave(with: nil)
+                await model.compose.closeWindow(editor)
+                XCTAssertTrue(model.compose.models.isEmpty, name)
+                XCTAssertEqual(editor.savedDraftID.flatMap { service.savedDraft($0) }?.subject, "Changed", name)
+            }
+        }
+    }
+
+    /// A failed closing save alone, of a draft with an older saved version:
+    /// opening the draft from Drafts shows the unsaved text with the error. A
+    /// file that arrives after it is written with that text once there is room.
+    func testAFailedSaveOfASavedDraft() async throws {
+        for arrives in [false, true] {
+            let (service, model, editor) = try await makeEditor(subject: "Original")
+            _ = model.compose.takePendingOpen()
+            await editor.saveNow()
+            let draftID: Int64 = try XCTUnwrap(editor.savedDraftID)
+            editor.setSubject("Changed")
+            service.failSave(with: CocoaError(.fileWriteOutOfSpace))
+            if arrives {
+                editor.beginAddition()
+            }
+            await model.compose.closeWindow(editor)
+            XCTAssertTrue(model.compose.isKept(editor.id))
+            XCTAssertEqual(service.savedDraft(draftID)?.subject, "Original")
+            if arrives {
+                service.failSave(with: nil)
+                editor.attach([file])
+                editor.endAddition()
+                try await QuickReplyFixtures.waitUntil { model.compose.models.isEmpty }
+                XCTAssertEqual(service.savedDraft(draftID)?.subject, "Changed")
+                XCTAssertEqual(savedFiles(editor, service), ["notes.txt"])
+                continue
+            }
+            await model.openSavedDraft(draftID)
+            XCTAssertEqual(model.compose.takePendingOpen(), [editor.id])
+            XCTAssertEqual(editor.draft.subject, "Changed")
+            XCTAssertNotNil(ComposeBottomBar.errorText(sendError: editor.sendError, saveError: editor.saveError))
+        }
+    }
+
+    /// A quick reply that was left and is saved nowhere gets a window when that save fails.
+    func testAQuickReplyThatIsSavedNowhere() async throws {
+        for fails in [false, true] {
+            let (service, model, _) = try await makeEditor()
+            _ = model.compose.takePendingOpen()
+            await model.perform(.reply)
+            let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
+            quick.setUserText("Almost lost")
+            service.failSave(with: CocoaError(.fileWriteOutOfSpace))
+            if fails {
+                quick.compose.beginAddition()
+                queueFailure(quick.compose)
+            }
+            model.reader.clear()
+            try await QuickReplyFixtures.waitUntil { model.compose.pendingOpen == [quick.compose.id] }
+            XCTAssertTrue(quick.compose.draft.markdown.contains("Almost lost"))
+            XCTAssertNotNil(quick.compose.saveError)
+            XCTAssertEqual(quick.compose.attachmentNotice, fails ? "Could not read the file" : nil)
+        }
+    }
 }

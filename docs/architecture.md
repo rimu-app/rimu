@@ -3433,7 +3433,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   A saved draft has one editor: opening it where another editor holds
   it shows that editor (`AppModel.editor(ofDraft:)`, `showInWindow`),
   and an editor that closed with a save that failed stays with the
-  compose center until its text is saved or discarded. While Undo
+  compose center until its text is saved or discarded. It gets a window
+  again at once when its text is saved nowhere, or when a file could not be
+  added to it either. While Undo
   runs it owns the draft (`ComposeCenter.take`, `giveBack`), which is
   not opened. Cancel puts the forward link back on the draft from the
   conversation the message was queued in (`set_forward_target`).

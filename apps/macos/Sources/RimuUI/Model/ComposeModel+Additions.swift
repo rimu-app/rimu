@@ -134,9 +134,13 @@ extension ComposeModel {
 
     /// Whether an editor that left the screen and was written cannot be let
     /// go of yet: something is still on its way into the draft, could not be
-    /// added, or came while the draft was written. Not one whose save failed.
+    /// added, or came while the draft was written. Not one that only its
+    /// failed save keeps (`ComposeCenter.windowClosed`).
     var isUnfinishedAfterClose: Bool {
-        isEditing && saveError == nil && (holdsUnsaved || hasFailedAddition(since: failuresSeen))
+        guard isEditing else {
+            return false
+        }
+        return isAdding || hasFailedAddition(since: failuresSeen) || (saveError == nil && holdsUnsaved)
     }
 
     /// Make the insertions whose text is known when no editor shows the

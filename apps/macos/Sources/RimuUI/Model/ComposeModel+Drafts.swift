@@ -407,19 +407,20 @@ extension ComposeModel {
     /// What `saveError` begins with for a save that failed; the reason follows.
     static let saveFailed: String = "Could not save the draft: "
 
-    /// Why the draft was not saved for a quit: what the save said, else what
-    /// could not be added to it, or what is not over yet.
+    /// Why the draft was not saved for a quit: what the save said and what
+    /// could not be added to it, else what is not over yet.
     ///
     /// - Parameter failures: `failedAdditions` when the app was asked to
     ///   quit: the user saw those before that.
-    /// - Returns: The reason, as sentences; one line for each thing that could not be added.
+    /// - Returns: The reason, as sentences; one line for each.
     func unsavedReason(since failures: Int) -> String {
-        if let saveError {
-            return UnsavedReason.text(
-                saveError.hasPrefix(Self.saveFailed) ? String(saveError.dropFirst(Self.saveFailed.count)) : saveError)
+        let notSaved: String? = saveError.map { error in
+            error.hasPrefix(Self.saveFailed) ? String(error.dropFirst(Self.saveFailed.count)) : error
         }
-        if let notAdded = failureText(since: failures) {
-            return notAdded.split(separator: "\n").map { UnsavedReason.text(String($0)) }.joined(separator: "\n")
+        let notAdded: [String] = failureText(since: failures)?.split(separator: "\n").map(String.init) ?? []
+        let reasons: [String] = [notSaved].compactMap { $0 } + notAdded
+        if !reasons.isEmpty {
+            return reasons.map(UnsavedReason.text).joined(separator: "\n")
         }
         return isAdding ? UnsavedReason.text(Self.stillAdding) : UnsavedReason.tooSlow
     }
