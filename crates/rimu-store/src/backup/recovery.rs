@@ -9,8 +9,9 @@
 //! 2. What can be read from the copy is written as a backup file
 //!    (`salvaged`), and then `plan` is, which says what was missing from it
 //!    and which automatic backup fills that. From here a recovery that was
-//!    interrupted goes on with step 3, unless an earlier version wrote the
-//!    plan: that may say less, so the copy is read again.
+//!    interrupted goes on with step 3. When an earlier version wrote the
+//!    plan, that may say less of the templates, so the copy is asked for the
+//!    rest. What was salvaged is not read anew while it can be opened.
 //! 3. A new database is made beside the old one (`new.db`), and both are put
 //!    into it, the salvaged data first: it is newer. A file either names
 //!    that is not on this Mac is taken from the newest automatic backup that
@@ -158,16 +159,12 @@ pub fn recover(places: &RecoveryPlaces, now: i64) -> Result<RecoveryReport, Back
     let messages = BlobStore::open(&places.store.join(BLOBS_DIR))?;
     let plan = match (read_plan(&work), read_earlier_plan(&work)) {
         (Some(plan), _) => plan,
-        // A copy that does not open now tells no more than was read from it.
-        (None, Some(earlier)) if open_copy(&work).is_none() && Backup::read(&work.join(SALVAGED)).is_ok() => Plan {
-            folder: earlier.folder,
-            incomplete: earlier.incomplete,
-            unread_templates: Vec::new(),
-            removed_templates: BTreeSet::new(),
-        },
+        (None, Some(earlier)) if Backup::read(&work.join(SALVAGED)).is_ok() => complete_plan(places, &work, earlier)?,
         // The damaged files may have been moved, but their copy is here.
-        (None, Some(earlier)) => read_damaged(places, &work, &messages, earlier, now)?,
-        (None, None) => match salvage(places, &work, &messages, now) {
+        (None, Some(earlier)) if open_copy(&work).is_some() || !places.store.join(DB_NAME).exists() => {
+            read_damaged(places, &work, &messages, earlier, now)?
+        }
+        (None, Some(_) | None) => match salvage(places, &work, &messages, now) {
             Ok(plan) => plan,
             Err(error) => {
                 // Nothing was moved yet: the next try starts afresh, and a
@@ -212,6 +209,21 @@ fn read_earlier_plan(work: &Path) -> Option<EarlierPlan> {
     serde_json::from_slice(&std::fs::read(work.join(PLAN)).ok()?).ok()
 }
 
+/// Add to the plan of an earlier version what it does not say.
+///
+/// Inputs: the places, the working directory with data that was salvaged and
+/// can be read, and the plan. The copy of the database tells the rest, unless
+/// it can be read less well by now than it was then. Nothing is written.
+fn complete_plan(places: &RecoveryPlaces, work: &Path, earlier: EarlierPlan) -> Result<Plan, BackupError> {
+    let salvaged = Backup::read(&work.join(SALVAGED))?.data;
+    let templates = places.store.join(TEMPLATE_FILES_DIR);
+    let copy = open_copy(work).map(|(conn, version)| read_copy(&conn, &templates, version));
+    let copy = copy.filter(|copy| copy.has_templates_of(&salvaged));
+    let (unread_templates, removed_templates) =
+        copy.map(|copy| (copy.unread_templates, copy.removed_templates)).unwrap_or_default();
+    Ok(Plan { folder: earlier.folder, incomplete: earlier.incomplete, unread_templates, removed_templates })
+}
+
 /// Steps 1 and 2: read what can be read from a copy of the damaged files.
 ///
 /// Inputs: the places, the working directory, the message files and the
@@ -248,11 +260,7 @@ fn read_damaged(
 ) -> Result<Plan, BackupError> {
     let templates = places.store.join(TEMPLATE_FILES_DIR);
     let (snapshot, version) = match open_copy(work) {
-        Some(conn) => match crate::schema::version_of(&conn) {
-            Ok(version) if version > 0 => (read_copy(&conn, &templates, version), version),
-            // An empty file is a database without a schema.
-            Ok(_) | Err(_) => (Snapshot::unreadable(), 0),
-        },
+        Some((conn, version)) => (read_copy(&conn, &templates, version), version),
         None => (Snapshot::unreadable(), 0),
     };
     let files = Files { messages, templates: &templates };
@@ -316,8 +324,10 @@ fn check_damaged(original: &Path, copy: &Path, messages: &Path) -> Result<(), Ba
 
 /// Open the copy for reading.
 ///
-/// Returns `None` when it is no database at all, or missing.
-fn open_copy(work: &Path) -> Option<Connection> {
+/// Input: the working directory. Returns it with its schema version, or `None`
+/// when it is no database at all, is missing, or is empty: an empty file is a
+/// database without a schema.
+fn open_copy(work: &Path) -> Option<(Connection, u32)> {
     let conn = Connection::open_with_flags(
         work.join(COPY),
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -325,8 +335,8 @@ fn open_copy(work: &Path) -> Option<Connection> {
     .ok()?;
     // Reads past a schema entry that makes no sense.
     let _ = conn.pragma_update(None, "writable_schema", true);
-    crate::schema::version_of(&conn).ok()?;
-    Some(conn)
+    let version = crate::schema::version_of(&conn).ok().filter(|version| *version > 0)?;
+    Some((conn, version))
 }
 
 /// Step 3: make the new database and put everything into it.
@@ -573,7 +583,7 @@ fn keep_incomplete(data: &mut LocalData, salvaged: &LocalData, incomplete: &BTre
 /// only when it cannot (all of it) are the files themselves read. Returns
 /// how many are listed.
 fn keep_message_files(store: &Store, work: &Path, messages: &BlobStore, now: i64) -> Result<usize, BackupError> {
-    let copy = open_copy(work);
+    let copy = open_copy(work).map(|(conn, _)| conn);
     let listed = store.write(|tx| {
         let mut complete = false;
         if let Some(copy) = &copy {

@@ -782,9 +782,10 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
 1. Copy the damaged database into `store/recovery/` and work on the copy. The
    full check runs; without damage recovery stops, having changed nothing.
 2. Read the local-only data from the copy, each table on its own and from both
-   ends, and write it as a backup file. Tables with missing rows are noted. A
-   recovery that an earlier version began does this step again, as its plan
-   may say less.
+   ends, and write it as a backup file. Tables with missing rows are noted.
+   What was written is not replaced as long as it can be read. When an earlier
+   version began the recovery, its plan may say less of the templates, and
+   only that is read from the copy again.
 3. Build a new database beside it: first the salvaged data, then, for the noted
    tables only, the newest automatic backup that is whole. What the user
    deleted since that backup stays deleted wherever the table could be read;

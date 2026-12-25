@@ -290,6 +290,18 @@ impl Snapshot {
         Self { data, ids, incomplete, unread_templates, removed_templates, sources }
     }
 
+    /// Whether the templates read before, from the same database, are here too.
+    ///
+    /// Input: the data of that reading. Each has to have its name and files.
+    pub(super) fn has_templates_of(&self, before: &LocalData) -> bool {
+        before.templates.iter().all(|old| {
+            self.data.templates.iter().any(|new| {
+                let has = |file: &TemplateFileData| new.files.iter().any(|one| one.key == file.key);
+                new.name == old.name && old.files.iter().all(has)
+            })
+        })
+    }
+
     /// Read a file the data names.
     ///
     /// Inputs: its hash (hex), the store's message files and the directory
