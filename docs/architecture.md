@@ -258,7 +258,9 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   Two more kinds work on labels there: `add_label` keeps the copy acted on
   and puts a placeholder in the label's mailbox; `remove_label` acts on the
   copy in the label's mailbox and drops only that copy. Each is undone by the
-  other once sent.
+  other once sent. A label that a sync found on the message before its turn
+  came is not added again (`Claim::HasLabel`), and an undo leaves it: another
+  client added it.
 - `action_batch` (migration 0060): actions on many messages at once ("mark
   all as read"). The batch is what the app shows and undoes; its actions are
   ordinary `action` rows with `batch_id`, one per copy, written with the

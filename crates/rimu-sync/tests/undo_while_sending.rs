@@ -706,6 +706,45 @@ async fn the_name_of_a_copy_is_read_wherever_the_answer_has_it() {
     }
 }
 
+/// Another client gives the message the label, and Rimu sees that before its
+/// own change is sent, at first or after an attempt without an answer. There is
+/// nothing to change then, and an undo leaves the label there. So it does when
+/// the message is moved to a label it has.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_label_that_was_there_stays_after_an_undo() {
+    for (moved, unanswered) in [(false, false), (false, true), (true, false)] {
+        let case = format!("moved: {moved}, an attempt before: {unanswered}");
+        let f = gmail().await;
+        let (inbox, work) = (f.id("INBOX"), f.id("Work"));
+        let (note, store) = (doc(&f, inbox, "Note 1"), f.core.store());
+        let later = now() + 3_600;
+        let queued = if moved {
+            store.enqueue_move(inbox, note, work, later, 0).unwrap()
+        } else {
+            store.enqueue_add_label(inbox, note, work, later, 0).unwrap().unwrap()
+        };
+        if unanswered {
+            let kind = FaultKind::NotArrived;
+            f.on_server("INBOX", |m| m.fault = Some(Fault { command: "UID COPY", kind, pause: None }));
+            f.flush_at(later + 1).await.unwrap_err();
+        }
+        f.on_server("Work", |m| m.messages.insert(8, FakeMessage { gmail_id: Some(77), ..message(1, "") }));
+        f.sync().await;
+        assert!(store.mailbox_copies(work).unwrap().contains(&(8, Flags::default())), "{case}: seen");
+        // A COPY would be refused.
+        f.on_server("INBOX", |m| m.fault = Some(Fault { command: "UID COPY", kind: FaultKind::Refused, pause: None }));
+        assert_eq!(f.flush_at(later + 2).await.unwrap(), FlushReport { applied: 1, rejected: 0 }, "{case}");
+        f.on_server("INBOX", |m| m.fault = None);
+        f.sync().await;
+        assert!(!f.core.undo(queued).unwrap(), "{case}: too late");
+        f.flush().await.unwrap();
+        f.sync().await;
+        assert_eq!((uids(&f, "Work"), store.mailbox_copies(work).unwrap().len()), (vec![8], 1), "{case}");
+        assert_eq!(uids(&f, "INBOX").len(), usize::from(!moved), "{case}");
+        assert_nothing_queued(&f, &case);
+    }
+}
+
 /// A flag change that was sent is undone on the copy it was made on. Another
 /// client's copy beside it, which is newer, keeps its flags, also when the
 /// other one is gone: then it is too late.

@@ -31,7 +31,7 @@ pub struct FlushReport {
 
 /// Outcome of sending one action, or several together.
 pub(crate) enum Sent {
-    /// Accepted; for a move or an added label, the copy it
+    /// Accepted, or nothing to do; for a move or an added label, the copy it
     /// made if the server named it (`COPYUID`).
     Applied(Option<CopiedUid>),
     /// Refused by the server with this explanation, or refused here
@@ -347,7 +347,7 @@ pub(crate) struct Server {
 /// is a protocol error, as for EXAMINE in the sync, never a renumbering.
 /// Last before its first command the action is claimed
 /// ([`rimu_store::Store::claim_action_for`]): one undone up to then is not
-/// sent.
+/// sent, nor is a label the message has by then.
 /// Each command's tagged answer is read: a STORE or EXPUNGE refused with NO
 /// or BAD rejects the action, a closed connection is an error. Returns
 /// whether the server applied or refused it, or that it is held or gone;
@@ -402,6 +402,7 @@ async fn send<S: ImapStream>(
     }
     let known = match under_fence(core, fence, || core.store().claim_action_for(action.id, &target).map(Some))? {
         Some(Claim::Send(known)) => known,
+        Some(Claim::HasLabel) => return Ok(Sent::Applied(None)),
         Some(Claim::NotQueued) | None => return Ok(Sent::Gone),
     };
     match action.kind {

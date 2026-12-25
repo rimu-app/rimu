@@ -191,6 +191,8 @@ pub enum ToSend {
 pub enum Claim {
     /// No: it is no longer queued.
     NotQueued,
+    /// There is nothing to send: the message has the label to be added.
+    HasLabel,
     /// Send it. A copy among these UIDs of the other mailbox is not one the
     /// command makes.
     Send(KnownUids),
@@ -351,12 +353,18 @@ impl Store {
     /// Inputs: the action id and where it is sent
     /// ([`Store::action_to_send`]). A label is taken off through a copy in
     /// another mailbox; which one that was is kept for an undo, which gives
-    /// the label back through it. Returns whether to send the command, and for one that makes a copy which
+    /// the label back through it. A label the message has by now is not
+    /// claimed, since adding it again changes nothing; one that is given back
+    /// is, as nobody knows whether a removal without an answer was carried out.
+    /// Returns whether to send the command, and for one that makes a copy which
     /// UIDs were there before.
     pub fn claim_action_for(&self, id: ActionId, target: &ActionTarget) -> Result<Claim> {
         self.write(|tx| {
             let Some(Queued { action, .. }) = load_action(tx, id)? else { return Ok(Claim::NotQueued) };
             let known = match action.kind {
+                ActionKind::AddLabel { label } if has_label(tx, id, label, action.doc_id)? => {
+                    return Ok(Claim::HasLabel);
+                }
                 ActionKind::AddLabel { label: dest } | ActionKind::Move { dest } => made_copies::known_uids(tx, dest)?,
                 ActionKind::SetFlags { .. } | ActionKind::RemoveLabel | ActionKind::Delete => KnownUids::default(),
             };
@@ -759,6 +767,20 @@ pub(crate) fn forget_old_done(tx: &Transaction<'_>) -> Result<()> {
         [DONE_RETENTION_SECS],
     )?;
     Ok(())
+}
+
+/// Whether a message has the label already that an action is to add.
+///
+/// Inputs: the transaction, the action, the label's mailbox and the message.
+/// A placeholder does not count, and nothing does for the opposite of a
+/// removal: the copy may be listed only because that one was refused.
+fn has_label(tx: &Transaction<'_>, id: ActionId, label: MailboxId, doc_id: DocId) -> Result<bool> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT 1 FROM mailbox_message WHERE mailbox_id = ?1 AND message_id = ?2 AND uid > 0
+               AND (SELECT reverses FROM action WHERE id = ?3) IS NULL",
+        )?
+        .exists(params![label.0, doc_id as i64, id.0])?)
 }
 
 /// Find the copy of a message in a mailbox.
