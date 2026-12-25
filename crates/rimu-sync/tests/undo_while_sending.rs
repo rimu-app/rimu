@@ -3,6 +3,7 @@
 //! opposite follows, so the user gets what they asked for either way.
 
 mod fake_imap;
+mod move_outcomes;
 mod synced_account;
 
 use std::future::Future;
