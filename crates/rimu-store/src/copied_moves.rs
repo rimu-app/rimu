@@ -158,12 +158,13 @@ impl Store {
             let mut told = HashSet::new();
             for (id, message, source, source_uid, dest) in notes {
                 forget(tx, id)?;
+                let anywhere = source_uid == CAME_BACK;
                 let has_two: bool = tx.query_row(
                     "SELECT count(*) + (count(*) > 0 AND EXISTS (SELECT 1 FROM mailbox_message
-                                                                 WHERE mailbox_id = ?3 AND uid = ?4 AND message_id = ?1))
+                                                                 WHERE mailbox_id = ?3 AND (uid = ?4 OR ?5) AND message_id = ?1))
                             > 1
                      FROM mailbox_message WHERE message_id = ?1 AND mailbox_id = ?2 AND uid > 0",
-                    params![message, dest.0, source.0, source_uid],
+                    params![message, dest.0, source.0, source_uid, anywhere],
                     |row| row.get(0),
                 )?;
                 if has_two && told.insert((message, dest)) {
@@ -185,6 +186,10 @@ impl Store {
     }
 }
 
+/// In place of the original's UID in the note of a copy without a name: the
+/// message was moved back ([`came_back`]) under a UID that may not be known.
+const CAME_BACK: u32 = 0;
+
 /// Delete a note.
 ///
 /// Inputs: the transaction and the note. Returns an error if the statement fails.
@@ -204,6 +209,20 @@ pub(crate) fn named_copy(tx: &Transaction<'_>, action: ActionId) -> Result<Optio
         )?
         .query_row([action.0], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?)
+}
+
+/// Note that a message is back where it was moved from, by an undo or by hand.
+///
+/// Inputs: the transaction, the message, the mailbox it was moved back from
+/// and the one it is in again. It has another UID there. A copy without a
+/// name that is left in the first is beside its original again.
+pub(crate) fn came_back(tx: &Transaction<'_>, message: i64, from: MailboxId, to: MailboxId) -> Result<()> {
+    tx.execute(
+        "UPDATE copied_move SET source_uid = ?4
+         WHERE message_id = ?1 AND mailbox_id = ?2 AND source_mailbox_id = ?3 AND uid IS NULL",
+        params![message, from.0, to.0, CAME_BACK],
+    )?;
+    Ok(())
 }
 
 /// Forget the copies the server named to a move that is done.

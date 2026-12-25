@@ -630,17 +630,12 @@ fn complete(
     named: Option<(u32, Option<u32>)>,
     new_uid: Option<u32>,
 ) -> Result<()> {
-    match action.kind {
-        ActionKind::SetFlags { .. } | ActionKind::RemoveLabel | ActionKind::Delete => {}
-        ActionKind::Move { dest } | ActionKind::AddLabel { label: dest } => {
-            tx.execute(
-                "DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2",
-                params![dest.0, -action.id.0],
-            )?;
-            if let Some(uid) = new_uid {
-                insert_copy(tx, dest, i64::from(uid), action.doc_id, prev_flags)?;
-            }
+    if let Some(dest) = action.kind.copies_to() {
+        delete_copy(tx, dest, -action.id.0)?;
+        if let Some(uid) = new_uid {
+            insert_copy(tx, dest, i64::from(uid), action.doc_id, prev_flags)?;
         }
+        copied_moves::came_back(tx, action.doc_id as i64, action.mailbox, dest)?;
     }
     let undone = waiting_opposite(tx, action)?;
     let answered_at = note_last_word(tx, action, named)?;

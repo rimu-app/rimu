@@ -715,7 +715,8 @@ const MOVED_TWICE: (usize, usize) = (0, 2);
 ///
 /// Message 1 is never lost, and both sides agree after two syncs with nothing
 /// left to send. A second copy stays only where the server did not name the
-/// first one, and is told once. Where it named neither of two, nothing tells
+/// first one, and is told once, also when the original was moved back beside
+/// it. Where it named neither of two, nothing tells
 /// which one an undo is about, and the move stands.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_move_by_copy_ends_well_wherever_it_stops() {
@@ -792,7 +793,8 @@ async fn stopped_move(
     undone: Undone,
     refused: bool,
 ) -> ((usize, usize), (usize, usize), usize) {
-    let f = account().await;
+    // The message does not get its old UID again when it is moved back.
+    let f = account_with_another().await;
     let pause = (undone == Undone::Meanwhile).then(|| Arc::new(Barrier::new(2)));
     f.on_server("INBOX", |m| {
         m.no_move = true;
