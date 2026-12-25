@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import os
 import pathlib
 import re
 import shlex
@@ -121,6 +122,44 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertIn("--updated", output)
         self.assertEqual(self.texts(), before)
+
+    def test_a_run_cut_short_is_finished_by_the_next(self) -> None:
+        """Whichever file cannot be written or put in place, the list stays old and another run does the rest."""
+        before = self.texts()
+        paths = [self.guide, self.notices, self.list_path]
+        write_text, replace = pathlib.Path.write_text, os.replace
+        for failing in paths:
+
+            def full(path: pathlib.Path, *arguments: object, **named: object) -> int:
+                """write_text on a disk that is full for one file, whatever the name it is written under."""
+                if failing.name in path.name and failing.parent == path.parent:
+                    raise OSError("disk full")
+                return write_text(path, *arguments, **named)
+
+            def refuse(source: pathlib.Path, target: pathlib.Path) -> None:
+                """os.replace that cannot replace one file."""
+                if target == failing:
+                    raise OSError("not permitted")
+                replace(source, target)
+
+            for name, patch in {
+                "write": mock.patch.object(pathlib.Path, "write_text", full),
+                "replace": mock.patch.object(os, "replace", refuse),
+            }.items():
+                with self.subTest(file=failing.name, step=name):
+                    for path, text in zip([self.list_path, self.guide, self.notices], before):
+                        write_text(path, text, encoding="utf-8")
+                    with patch:
+                        status, output = self.update()
+                    self.assertEqual(status, 2, output)
+                    self.assertEqual(self.texts()[0], before[0])
+                    self.assertEqual([path.name for path in self.root.rglob(".*.new")], [])
+                    if name == "write":
+                        self.assertEqual(self.texts(), before)
+                    self.assertEqual(self.update("--check")[0], 1)
+                    self.assertEqual(self.update()[0], 0)
+                    after = self.texts()
+                    self.assertTrue(all(COMMIT in text for text in after))
 
     def test_what_stops_or_changes_nothing_writes_nothing(self) -> None:
         """--check, another licence, an unknown vendor and unchanged entries leave every file alone."""
