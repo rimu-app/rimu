@@ -9,7 +9,7 @@ use std::future::Future;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use rimu_store::{AccountId, OutboxId, OutboxItem, StoreError, MAY_HAVE_BEEN_DELIVERED};
+use rimu_store::{AccountId, OutboxId, OutboxItem, StoreError};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
@@ -216,7 +216,7 @@ fn submission<'a>(
 /// before the end of the message data went out ends the pass with an error
 /// and leaves the message queued; one that breaks after that ends the pass with an
 /// error and parks the message as failed with an error text starting with
-/// [`MAY_HAVE_BEEN_DELIVERED`]. Nothing more is sent once the account's
+/// [`rimu_store::MAY_HAVE_BEEN_DELIVERED`]. Nothing more is sent once the account's
 /// sending is stopped ([`Core::stop_sending`]). An accepted message is filed in the Sent
 /// mailbox locally before it leaves the outbox, and the message it answers
 /// or forwards is marked so after that (`mark_original`). Call it while holding the
@@ -355,8 +355,7 @@ where
             }
             Attempt::Uncertain(e) => {
                 tracing::warn!(outbox = item.id.0, error = %e, "connection lost after a message was sent");
-                let reason = format!("{MAY_HAVE_BEEN_DELIVERED} {e}");
-                settled(item.id, blocking(|| core.store().fail_outgoing(item.id, &reason, true))?);
+                settled(item.id, blocking(|| core.store().doubt_outgoing(item.id, &e.to_string()))?);
                 return Err(e);
             }
         }

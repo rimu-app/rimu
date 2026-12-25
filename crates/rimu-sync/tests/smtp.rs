@@ -229,6 +229,34 @@ async fn a_connection_lost_after_the_data_parks_the_message_as_possibly_delivere
     assert_eq!(core.store().outgoing(id).unwrap().unwrap().state, OutboxState::Failed);
 }
 
+/// The user sends a message the server may have once more, and the server
+/// refuses it, puts it off or cannot be reached: it still may have it from
+/// the first time, and removing the account does not hand it back as unsent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_in_doubt_stays_so_when_it_is_tried_again() {
+    for again in ["drop.example", "slammed.example", "toobig.example", "busyslam.example", "cut.example"] {
+        let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+        let addr = fake_smtp::start(bag.clone()).await;
+        let (_dir, core, account) = core();
+        let id = core.send(&draft(account, &format!("anna@{again}"), "Lost reply"), Duration::ZERO).unwrap();
+        assert!(core.store().claim_outgoing(id).unwrap());
+        assert!(core.store().doubt_outgoing(id, "No answer.").unwrap());
+
+        assert!(core.store().retry_outgoing(id).unwrap());
+        let connector = rimu_sync_test_connector();
+        let builder = SmtpClientBuilder::new_with_tls_connector("127.0.0.1", addr.port(), connector)
+            .credentials(("me@example.com", "test-password"));
+        let mut client = builder.connect_plain().await.unwrap();
+        let _ = send_due(&core, account, &mut client, false, unix_now()).await;
+        let item = core.store().outgoing(id).unwrap().unwrap();
+        assert_eq!(item.attempts, 2, "{again}");
+        assert!(item.last_error.unwrap().starts_with(MAY_HAVE_BEEN_DELIVERED), "{again}: the outbox says it");
+        let removed = core.remove_account_with_outgoing(account).unwrap();
+        assert!(removed.unsent.is_empty(), "{again}");
+        assert_eq!(removed.undelivered.iter().map(|message| message.id).collect::<Vec<_>>(), [id], "{again}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failure_before_the_data_leaves_the_message_queued_for_the_next_pass() {
     let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));

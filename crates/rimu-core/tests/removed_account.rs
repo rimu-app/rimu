@@ -57,7 +57,7 @@ fn every_message_of_the_outbox_is_accounted_for() {
     store.fail_outgoing(refused, "No such user", true).unwrap();
     let doubtful = queue(&core, account, "Doubtful");
     store.claim_outgoing(doubtful).unwrap();
-    store.fail_outgoing(doubtful, &format!("{MAY_HAVE_BEEN_DELIVERED} No answer."), true).unwrap();
+    store.doubt_outgoing(doubtful, "No answer.").unwrap();
     let sending = queue(&core, account, "Sending");
     store.claim_outgoing(sending).unwrap();
     let sent = queue(&core, account, "Sent");

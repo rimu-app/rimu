@@ -77,6 +77,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0070_undone_copies.sql"),
     include_str!("../migrations/0071_stale_index.sql"),
     include_str!("../migrations/0076_encryption_known.sql"),
+    include_str!("../migrations/0077_outbox_delivery_doubt.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -1114,5 +1115,36 @@ mod tests {
         assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
         let sql = "SELECT group_concat(id) FROM message WHERE encryption_known = 0";
         assert_eq!(conn.query_row(sql, [], |row| row.get::<_, String>(0)).unwrap(), "2");
+    }
+
+    /// The doubt an earlier version kept in the error text is kept.
+    #[test]
+    fn mail_in_doubt_before_the_upgrade_stays_in_doubt() {
+        let dir = tempfile::tempdir().unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("ADD COLUMN delivery_doubt")).unwrap();
+        let mut conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+        migrate_to(&conn, version as u32);
+        conn.execute_batch(
+            "INSERT INTO account (id, email, display_name) VALUES (1, 'me@example.com', 'Me');
+             INSERT INTO outbox (id, account_id, content_hash, mail_from, rcpt_to, not_before, state, last_error) VALUES
+                 (1, 1, zeroblob(32), 'me@example.com', 'a@x.io', 0, 'queued', NULL),
+                 (2, 1, zeroblob(32), 'me@example.com', 'a@x.io', 0, 'failed', '550 no'),
+                 (3, 1, zeroblob(32), 'me@example.com', 'a@x.io', 0, 'failed',
+                  'May have been delivered; check Sent before retrying. No answer'),
+                 (4, 1, zeroblob(32), 'me@example.com', 'a@x.io', 0, 'queued',
+                  'May have been delivered; check Sent before retrying.'),
+                 (5, 1, zeroblob(32), 'me@example.com', 'a@x.io', 0, 'sending', NULL);",
+        )
+        .unwrap();
+        assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        drop(conn);
+        let store = crate::Store::open(dir.path()).unwrap();
+        let doubted = (1..=5).filter(|id| {
+            store.outgoing(crate::OutboxId(*id)).unwrap().unwrap().delivery_doubt().is_some_and(|text| {
+                assert!(text.starts_with(crate::MAY_HAVE_BEEN_DELIVERED), "{text}");
+                true
+            })
+        });
+        assert_eq!(doubted.collect::<Vec<_>>(), [3, 4, 5]);
     }
 }

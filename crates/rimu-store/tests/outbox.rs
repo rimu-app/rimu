@@ -147,6 +147,41 @@ fn a_message_left_sending_is_recovered_as_possibly_delivered() {
     assert_eq!(store.recover_interrupted_outgoing(account).unwrap(), 0);
 }
 
+/// Whether the server may have a message is a fact of its own: what later
+/// attempts end with does not take it back, and their reason never hides it.
+#[test]
+fn a_message_in_doubt_stays_so_until_the_server_accepts_it() {
+    let (_dir, store, account) = fixture();
+    let id = store.enqueue_outgoing(&mail(account, b"raw", &to(&["a@x.io"]), "Hi"), 0, 0).unwrap();
+    let item = || store.outgoing(id).unwrap().unwrap();
+    assert!(!store.doubt_outgoing(id, "No answer.").unwrap(), "only a claimed message");
+    assert!(store.claim_outgoing(id).unwrap());
+    store.fail_outgoing(id, "451 later", false).unwrap();
+    assert_eq!((item().last_error.as_deref(), item().delivery_doubt()), (Some("451 later"), None));
+
+    assert!(store.claim_outgoing(id).unwrap());
+    assert!(store.doubt_outgoing(id, "No answer.").unwrap());
+    let doubt = Some(format!("{MAY_HAVE_BEEN_DELIVERED} No answer."));
+    assert_eq!((item().state, item().last_error, item().delivery_doubt()), (OutboxState::Failed, doubt.clone(), doubt.clone()));
+
+    assert!(store.retry_outgoing(id).unwrap());
+    assert_eq!((item().state, item().delivery_doubt()), (OutboxState::Queued, doubt));
+    for (reason, permanent) in [("451 later", false), ("550 no such user", true)] {
+        store.retry_outgoing(id).unwrap();
+        assert!(store.claim_outgoing(id).unwrap());
+        store.fail_outgoing(id, reason, permanent).unwrap();
+        assert_eq!(item().delivery_doubt(), Some(format!("{MAY_HAVE_BEEN_DELIVERED} {reason}")));
+        assert_eq!(item().last_error, item().delivery_doubt());
+    }
+    store.retry_outgoing(id).unwrap();
+    store.defer_outgoing(id, "no connection").unwrap();
+    assert_eq!(item().delivery_doubt(), Some(format!("{MAY_HAVE_BEEN_DELIVERED} no connection")));
+
+    assert!(store.claim_outgoing(id).unwrap());
+    assert!(store.mark_outgoing_sent(id, true).unwrap());
+    assert_eq!((item().in_doubt, item().delivery_doubt()), (false, None));
+}
+
 /// A draft with one attachment.
 fn draft_content(account: AccountId) -> DraftContent {
     DraftContent {

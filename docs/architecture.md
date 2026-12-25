@@ -1341,7 +1341,11 @@ books and hands out work; the app moves messages into the system's index.
   went out and before the final reply leaves it unknown whether the server
   took it: the message is parked as failed with an error starting "May have
   been delivered; check Sent before retrying." (`MAY_HAVE_BEEN_DELIVERED`)
-  and is not sent again unless the user retries. A delivery pass (and the
+  and is not sent again unless the user retries. That the server may have it
+  is a fact of its own (`outbox.delivery_doubt`, `OutboxItem::in_doubt`): when
+  a later attempt is refused, put off or never gets through, the message
+  stays in doubt and its error goes on saying so, until the server accepts it
+  or the user takes it back. A delivery pass (and the
   CLI's send) first parks the same way any message of its account still
   marked sending: with the account's send lock held, no send of this
   process owns one, so it was cut off by a crash. A send from another
