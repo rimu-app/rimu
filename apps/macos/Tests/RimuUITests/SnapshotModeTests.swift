@@ -103,12 +103,15 @@ final class SnapshotModeTests: XCTestCase {
         // Long enough for a loop that did start to make its first call.
         try await Task.sleep(for: .milliseconds(300))
         _ = await model.prepareForQuit(timeout: .seconds(1))
+        let queue: [OutboxEntry] = try service.waitingOutbox()
+        XCTAssertFalse(queue.isEmpty)
         await model.sendWaitingMail(timeout: .milliseconds(100))
+        XCTAssertEqual(try service.waitingOutbox(), queue, "mail in its undo-send delay keeps it")
         await model.stopForQuit()
 
         let reachingOut: Set<String> = [
             "sync", "startPush", "refreshPush", "refreshTrackerList", "searchModelReady", "downloadSearchModel", "embedStep",
-            "recognizeScansStep", "fetchSenderLogo", "loadKeychainIdentities",
+            "recognizeScansStep", "fetchSenderLogo", "loadKeychainIdentities", "sendNow",
         ]
         XCTAssertEqual(service.calls.filter(reachingOut.contains), [])
         XCTAssertEqual(service.deliverCalls, [])

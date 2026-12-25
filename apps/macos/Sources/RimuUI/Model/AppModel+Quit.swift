@@ -123,6 +123,8 @@ extension AppModel {
     /// launch. Mail scheduled with Send Later keeps its time, and failed
     /// mail waits for Retry.
     ///
+    /// A snapshot run sends nothing and leaves the queue as it is.
+    ///
     /// Returns when the passes are over, or after `timeout` when no message
     /// is being handed over: breaking a transfer off would leave it unknown
     /// whether the message arrived. What was not sent stays in the Outbox
@@ -130,6 +132,9 @@ extension AppModel {
     ///
     /// - Parameter timeout: The longest wait to reach the servers.
     func sendWaitingMail(timeout: Duration = AppModel.quitSendTimeout) async {
+        guard environment.startsServices else {
+            return
+        }
         let waiting: [OutboxEntry] = await waitingMailToSend()
         guard !waiting.isEmpty else {
             return
