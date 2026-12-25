@@ -124,10 +124,11 @@ fi
 scripts/release_feed.py verify --feed "$new/appcast.xml" --previous "$staging/previous.xml" \
     --archive "$new/$name.zip" --app-version "$version" --build "$build_number" \
     --url "$releases_url/$tag/$name.zip" --public-key "$public_key"
-mv -f "$new/$name.zip" "$updates/$name.zip"
-# Refused when another release replaced the feed since it was copied above. A
-# trial's feed is new: nothing is there yet ($staging/none.xml does not exist).
-scripts/release_feed.py publish --feed "$new/appcast.xml" --previous "$staging/$replaces" --destination "$new_feed"
+# Refused, with neither file moved, when another release replaced the feed since
+# it was copied above. A trial's feed is new: nothing is there yet
+# ($staging/none.xml does not exist).
+scripts/release_feed.py publish --feed "$new/appcast.xml" --previous "$staging/$replaces" --destination "$new_feed" \
+    --archive "$new/$name.zip" --updates "$updates"
 
 echo "Archive: $updates/$name.zip"
 echo "Feed:    $new_feed"
