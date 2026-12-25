@@ -212,19 +212,63 @@ backup holds, [docs/architecture.md](docs/architecture.md#backup-and-recovery).
 
 ## Building the app
 
-```bash
-cd apps/macos && ./package.sh
-```
+Runs on macOS 14 or newer. Builds are made and tested on Apple silicon only;
+a build is for the kind of Mac it was made on. You need:
 
-This builds `apps/macos/build/Rimu.app` with the Rust core embedded and an
-ad-hoc signature, which runs on this Mac. For a build other people can open,
-set `RIMU_SIGN_IDENTITY` to a "Developer ID Application" certificate and
-`RIMU_NOTARY_PROFILE` to a stored `notarytool` profile; see the comments in
-[package.sh](apps/macos/package.sh). During development
-`./build-core.sh` (once, and after every change to the Rust core) and then
-`swift run Rimu` work too, without notifications (they need the bundle).
-`package.sh` needs the full Xcode, not only the command line tools: it
-compiles the icon with `actool`.
+- Rust 1.98 or newer, from [rustup](https://rustup.rs);
+- `cmake`, for the translation engine (`brew install cmake`);
+- Xcode 16 or newer to build and test, and the full Xcode 26 or newer, not
+  only the command line tools, to package the app: `actool` compiles its icon.
+
+1. Clone with Git. A downloaded source ZIP does not build: the engine's
+   sources are Git submodules, and its build reads which commits they are at.
+
+   ```bash
+   git clone https://github.com/rimu-app/rimu.git && cd rimu
+   git submodule update --init --filter=blob:none
+   ```
+
+2. Build the Rust core and the Swift bindings, once and after every change to
+   the core. The first time takes several minutes and downloads the Rust
+   crates and ONNX Runtime, the library that runs the search model.
+
+   ```bash
+   cd apps/macos
+   ./build-core.sh
+   ```
+
+3. Test and run, from the same directory. The first `swift` command downloads
+   Sparkle, the updater.
+
+   ```bash
+   swift test
+   ```
+
+   ```bash
+   swift run Rimu
+   ```
+
+   This opens `~/Library/Application Support/Rimu`, the data directory of an
+   installed Rimu too; set `RIMU_DATA` to use another. There are no
+   notifications in such a run: they need the app bundle.
+
+4. Or make the app itself, `apps/macos/build/Rimu.app`. `package.sh` runs step
+   2 on its own.
+
+   ```bash
+   ./package.sh
+   ```
+
+   It has an ad-hoc signature, which runs on this Mac. For a build other
+   people can open, set `RIMU_SIGN_IDENTITY` to a "Developer ID Application"
+   certificate and `RIMU_NOTARY_PROFILE` to a stored `notarytool` profile; see
+   the comments in [package.sh](apps/macos/package.sh).
+
+No build step downloads the model for search by meaning (487 MB) or a
+translation language: the app fetches those when you turn them on. A build
+from this repository has no client id for sign-in with Microsoft, so Outlook
+and Microsoft 365 accounts need
+[one of your own](apps/macos/README.md#adding-an-account).
 
 ## Sender avatars and privacy
 
