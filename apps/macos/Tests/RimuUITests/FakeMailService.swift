@@ -110,6 +110,12 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var embedError: Error?
     /// The `maxMessages` of each `embedStep` call, in order.
     private var embedStepSizes: [UInt32] = []
+    /// The files `recognizeScansStep` hands over, first to last.
+    private var scansToRead: [ScannedFile] = []
+    /// What the recognizer answered, in order.
+    private var scanAnswers: [RecognizedText] = []
+    /// The error `recognizeScansStep` throws, if set.
+    private var scanError: Error?
     /// Whether the search model counts as complete on disk.
     private var searchModelOnDisk: Bool = true
     /// Whether the core searches by meaning.
@@ -3212,6 +3218,56 @@ final class FakeMailService: MailService, @unchecked Sendable {
             meaningBacklog.remaining -= embedded
             return EmbedProgress(embedded: embedded, remaining: meaningBacklog.remaining, indexed: meaningBacklog.indexed)
         }
+    }
+
+    /// See `MailService.recognizeScansStep(recognizer:maxFiles:)`: hands over
+    /// the scripted files; one answered with `tryAgain` stays the first.
+    ///
+    /// - Parameters:
+    ///   - recognizer: Reads the files.
+    ///   - maxFiles: The most files to hand over.
+    /// - Returns: What was handed over and what is left.
+    /// - Throws: The error set with `setScans`.
+    func recognizeScansStep(recognizer: any TextRecognizer, maxFiles: UInt32) throws -> ScanProgress {
+        let files: [ScannedFile] = try recordThrowing("recognizeScansStep") {
+            if let scanError {
+                throw scanError
+            }
+            return Array(scansToRead.prefix(Int(maxFiles)))
+        }
+        var read: UInt64 = 0
+        var isInterrupted: Bool = false
+        for file in files where !isInterrupted {
+            let answer: RecognizedText = recognizer.recognizeText(file: file)
+            locked {
+                scanAnswers.append(answer)
+                if answer == .tryAgain {
+                    isInterrupted = true
+                } else {
+                    scansToRead.removeFirst()
+                    read += 1
+                }
+            }
+        }
+        return ScanProgress(
+            lookedAt: read, recognized: read, remaining: locked { UInt64(scansToRead.count) }, interrupted: isInterrupted)
+    }
+
+    /// Script what `recognizeScansStep` works through.
+    ///
+    /// - Parameters:
+    ///   - files: The files that wait.
+    ///   - error: What each step throws instead, if anything.
+    func setScans(_ files: [ScannedFile], error: Error? = nil) {
+        locked {
+            scansToRead = files
+            scanError = error
+        }
+    }
+
+    /// What the recognizer answered so far.
+    var answersToScans: [RecognizedText] {
+        locked { scanAnswers }
     }
 
     /// The size the fake search model reports.

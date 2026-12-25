@@ -956,6 +956,18 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Throws: `RimuError` when the model cannot be loaded or the store fails.
     func embedStep(maxMessages: UInt32) throws -> EmbedProgress
 
+    /// Read the text in the next attachments that may be scans, newest mail
+    /// first, and make it searchable. Blocks for as long as the recognizer
+    /// does: call it from a low-priority thread, never the main thread.
+    ///
+    /// - Parameters:
+    ///   - recognizer: Reads the files.
+    ///   - maxFiles: The most files to look at; zero only counts.
+    /// - Returns: What was looked at (zero when nothing can be done now),
+    ///   what is left, and whether the recognizer asked to stop.
+    /// - Throws: `RimuError` when the store fails.
+    func recognizeScansStep(recognizer: any TextRecognizer, maxFiles: UInt32) throws -> ScanProgress
+
     /// Whether the model behind search by meaning is complete on disk.
     /// Reads a few files: call it off the main thread.
     ///

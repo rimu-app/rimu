@@ -103,6 +103,16 @@ public final class RimuMailService: MailService {
         try core.embedStep(maxMessages: maxMessages)
     }
 
+    /// Forwards to `Rimu.recognizeScansStep(recognizer:maxFiles:)`.
+    ///
+    /// - Parameters:
+    ///   - recognizer: Reads the files.
+    ///   - maxFiles: The most files to look at.
+    /// - Returns: What was looked at and what is left.
+    public func recognizeScansStep(recognizer: any TextRecognizer, maxFiles: UInt32) throws -> ScanProgress {
+        try core.recognizeScansStep(recognizer: recognizer, maxFiles: maxFiles)
+    }
+
     /// Forwards to `Rimu.searchModelReady()`.
     ///
     /// - Returns: Whether the model is complete on disk.

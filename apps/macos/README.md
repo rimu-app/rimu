@@ -368,6 +368,25 @@ newest mail first. Nothing has to be started and nothing leaves the Mac.
   is done, and "Couldn't prepare search by meaning" with the reason when a step fails
   (it is tried again after ten minutes).
 
+### Text in scans
+
+Pictures and PDFs without text of their own are found by the words on their
+pages. The Mac's text recognition (Vision) reads them in the background;
+nothing leaves the Mac. The core chooses the files and stores the text, see
+"Text in scans" in [docs/architecture.md](../../docs/architecture.md).
+
+- `AppModel+Scans` asks for one file at a time on a utility-priority thread,
+  newest mail first, and looks for new ones once a minute. It waits on
+  battery, in Low Power Mode and while the Mac is hot, like search by meaning.
+- `SystemTextRecognizer` reads page after page in any language the system
+  knows. `ScanPages` opens the file scaled down: at most 3,500 pixels on the
+  longer side, PDF pages at up to 300 dots per inch.
+- Quitting breaks the page under way off and waits up to two seconds for the
+  file to be put back in the queue. The first recognition on a Mac can take a
+  minute to load, so it is loaded before a file is taken.
+- There is no switch and no progress for it; failures are in the system log
+  (subsystem `app.rimu.mail`, category `scans`).
+
 ### Reading font and simplified emails
 
 The font and text size of Settings › Reading reach a message as a
@@ -1490,6 +1509,7 @@ collapsed message from you in its place.
 | `Sources/RimuUI/Settings` | The Settings window: shell (pane sidebar, panel), General, Accounts, Shortcuts, Appearance, Reading and Notifications panes, settings rows and the form row (`FormRow`) |
 | `Sources/RimuUI/Onboarding` | The Add Account window: welcome screen, account and server form, checks box, the "Search by meaning" step |
 | `Sources/RimuUI/Compose` | The compose window: title bar, fields with recipient chips and suggestions, Markdown editor (`NSTextView`, image paste, reference tokens), preview pane, attachment row, bottom bar, Zen view, compose key monitor, window handle |
+| `Sources/RimuUI/Scans` | Reading the text in pictures and scanned PDFs: the background loop (`AppModel+Scans`), the recognizer (`SystemTextRecognizer`) and its pages (`ScanPages`) |
 | `Sources/RimuUI/Web` | The message web view's security: `rimu-cid` scheme handler, navigation policy and guard, locked-down configuration, the pool of reusable message web views (`MessageWebViewPool`), link cleaner, the isolated-world link hover script, the isolated-world script that darkens light-only mail (`DarkenScript`) and the native lifting of its dark logos (`ImageLifter`, `ImageLift`), the image context menu (`ImageMenuController`, `MessageImageActions`), the printer (`WebMessagePrinter`) |
 | `Sources/RimuUI/Design` | Palette (every Figma colour variable, resolved from `ActiveTheme`), avatar colours, typography, the icon set (`Icons/`), the zigzag unread mark, account icons, formatting |
 | `Packaging/` | `Info.plist` and the entitlements of the packaged app, and `Rimu.icon`, the app icon (see [App icon](#app-icon)) |

@@ -181,6 +181,10 @@ public final class AppModel {
     @ObservationIgnored var trackerListTask: Task<Void, Never>?
     /// The background indexing for search by meaning (`startMeaningIndexing`).
     @ObservationIgnored var meaningTask: Task<Void, Never>?
+    /// The background reading of scans (`startReadingScans`).
+    @ObservationIgnored var scanTask: Task<Void, Never>?
+    /// Reads the text in scans.
+    @ObservationIgnored lazy var scanRecognizer: SystemTextRecognizer = SystemTextRecognizer(power: environment.power)
     /// Messages indexed for meaning since the backlog was last empty.
     @ObservationIgnored var meaningPassCount: UInt64 = 0
     /// The core's tracker list facts (Settings › Remote content), once read
@@ -442,7 +446,7 @@ public final class AppModel {
 
     /// Load the initial state, sync once, and sync again every five minutes;
     /// check the tracker list in the background now and daily, and index
-    /// mail for search by meaning in the background.
+    /// mail for search by meaning and read scans in the background.
     public func start() async {
         await activity.load()
         await restoreStorageStats()
@@ -454,6 +458,7 @@ public final class AppModel {
         await loadInitialState()
         startTrackerListSchedule()
         startMeaningIndexing()
+        startReadingScans()
         await prepareLiveMail()
         spotlight.schedule()
         // Queued mail and actions go out at once, even while a long first download runs.

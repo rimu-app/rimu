@@ -10,7 +10,7 @@ extension AppModel {
     /// Before quitting: save every open draft worth keeping, in a compose
     /// window or a quick reply's box, wait for boxes just left, let an account removal under way finish, waiting at most `timeout`; send the
     /// mail waiting in the Outbox (`sendWaitingMail`); then stop live
-    /// updates and detach the observer.
+    /// updates and the reading of scans, and detach the observer.
     ///
     /// - Parameters:
     ///   - timeout: The longest the quit may wait for saves.
@@ -31,6 +31,7 @@ extension AppModel {
         let finished: Bool = await Deadline.wait(for: saving, timeout: timeout)
         await sendWaitingMail(timeout: sendTimeout)
         await push.stopAll()
+        await stopReadingScans()
         let service: MailService = self.service
         _ = try? await Background.run { service.setObserver(observer: nil) }
         eventRelay = nil
