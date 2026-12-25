@@ -838,8 +838,8 @@ public final class AppModel {
         if target.isInOutbox, await performInOutbox(command, on: target.outgoingID) {
             return
         }
-        if command == .clearSearch, !list.multi.isEmpty {
-            // Esc clears the selection first.
+        if command == .clearSearch, !list.multi.isEmpty, mayComeInFront {
+            // Esc clears the selection first, but not one made after the key.
             await leaveSelection()
             return
         }
