@@ -233,6 +233,11 @@ import WebKit
 /// shows a state of the missing attachment warning in memory, nothing sent
 /// and the core not asked; `RIMU_SNAPSHOT_REDUCE_MOTION=1` draws a refusal
 /// as with Reduce Motion on (see `AttachmentWarningSnapshotSample.swift`).
+/// `RIMU_SNAPSHOT_RECOVERY=damaged` (or `damaged-no-backup`, `restoring`,
+/// `failed`, `newer`, `disk`) starts on that recovery window without opening
+/// the database (see `RecoverySnapshotSample`); `RIMU_SNAPSHOT_BACKUP=row`
+/// (or `import`, `failed`, with `RIMU_SNAPSHOT_SETTINGS=general`; or
+/// `banner`) shows a state of backups in memory (see `BackupSnapshotSample`).
 @MainActor
 public enum DevSnapshot {
     /// Seconds to wait for launch, sync and rendering before each picture.
@@ -306,6 +311,7 @@ public enum DevSnapshot {
                 }
                 if let model {
                     SearchModelSnapshotSample.apply(environment: environment, to: model)
+                    await BackupSnapshotSample.apply(environment: environment, to: model)
                 }
                 switch environment["RIMU_SNAPSHOT_GENERAL_MENU"] {
                 case "account":
@@ -358,6 +364,9 @@ public enum DevSnapshot {
             }
             if environment["RIMU_SNAPSHOT_SORT_MENU"] == "1" {
                 model?.toggleSortMenu()
+            }
+            if let model, environment["RIMU_SNAPSHOT_SETTINGS"] == nil {
+                await BackupSnapshotSample.apply(environment: environment, to: model)
             }
             if let model, let state = environment["RIMU_SNAPSHOT_OUTBOX"] {
                 await OutboxSnapshotSample.show(state, in: model)

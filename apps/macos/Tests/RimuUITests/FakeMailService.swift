@@ -24,6 +24,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     let encryptionStore: FakeEncryptionStore = FakeEncryptionStore()
     /// Each account's choice to sign outgoing mail and who can sign.
     let outgoingSigningStore: FakeOutgoingSigningStore = FakeOutgoingSigningStore()
+    /// Backup files and automatic backups (see `FakeMailService+Backup.swift`).
+    let backupStore: FakeBackupStore = FakeBackupStore()
 
     /// The accounts.
     private var accountList: [AccountInfo] = []
@@ -2988,6 +2990,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 accountList[existing].displayName = displayName
                 accountList[existing].auth = auth
                 accountList[existing].username = login
+                accountList[existing].canSync = true
                 return accountList[existing].id
             }
             // As the store: an id is never issued twice, also after its account was removed.

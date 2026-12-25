@@ -79,17 +79,7 @@ public final class UpdatesModel {
         guard let lastChecked else {
             return name
         }
-        let formatter: DateFormatter = DateFormatter()
-        formatter.locale = locale
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        let plain: String = formatter.string(from: lastChecked)
-        formatter.doesRelativeDateFormatting = true
-        var shown: String = formatter.string(from: lastChecked)
-        if shown != plain {
-            // A relative day ("Today at 14:05") stands inside the sentence here.
-            shown = shown.prefix(1).lowercased() + shown.dropFirst()
-        }
+        let shown: String = RelativeDateText.inSentence(lastChecked, locale: locale)
         return "\(name) · Last checked \(shown)"
     }
 

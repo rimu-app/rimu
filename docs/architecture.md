@@ -3847,7 +3847,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   `recover_data_directory(data_dir)`, `backup_summary(path)` and
   `automatic_backups(data_dir)` are functions; `export_backup(path)`,
   `import_backup(path)` and `database_damaged()` are methods. They fail with
-  `BackupFailure`.
+  `BackupFailure`. The macOS app opens with `open_checked` and shows a window
+  for `Damaged`, `NewerVersion` and `DiskFull` (`apps/macos/README.md`,
+  "Backup and recovery").
 - Not built yet: change events from the core. The app re-queries the visible
   window after each action and sync.
 

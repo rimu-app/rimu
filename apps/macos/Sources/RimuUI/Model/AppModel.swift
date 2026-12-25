@@ -244,6 +244,8 @@ public final class AppModel {
     @ObservationIgnored let pgpKeys: PgpKeyStore
     /// The user's own keys and certificates and the choice to search encrypted mail.
     public let encryption: EncryptionModel = EncryptionModel()
+    /// Backup, import and the messages they put into the Outbox (see `AppModel+Backup`).
+    public let backup: BackupModel = BackupModel()
     /// Relays the core's background events; kept alive while installed.
     @ObservationIgnored var eventRelay: CoreEventRelay?
     /// Debounce before a typed query runs.
@@ -524,6 +526,9 @@ public final class AppModel {
             searchText = ""
         }
         selectionBeforeSearch = nil
+        if selection == .outbox {
+            backup.heldMessages = 0
+        }
         sidebar.select(selection)
         reader.clear(isChoice: revealsMailboxTab)
         await endTabHighlights()

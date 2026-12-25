@@ -8,12 +8,17 @@ import RimuCore
 public final class RimuMailService: MailService {
     /// The bridge object; thread-safe on the Rust side.
     let core: Rimu
+    /// The core's data directory, where its automatic backups are; `nil` when not known.
+    let dataDirectory: URL?
 
     /// Wrap an already opened core.
     ///
-    /// - Parameter core: The bridge object.
-    public init(core: Rimu) {
+    /// - Parameters:
+    ///   - core: The bridge object.
+    ///   - dataDirectory: Its data directory, if known.
+    public init(core: Rimu, dataDirectory: URL? = nil) {
         self.core = core
+        self.dataDirectory = dataDirectory
     }
 
     /// Open the core in a data directory. Blocks; call off the main thread.
@@ -23,9 +28,10 @@ public final class RimuMailService: MailService {
     ///   - semantic: Whether the core can search by meaning (it does only
     ///     while the model is on disk and `setSearchByMeaning` says so).
     /// - Returns: The service.
-    /// - Throws: `RimuError.Storage` when the directory is locked or broken.
+    /// - Throws: `OpenError`, by what can be done about it.
     public static func open(dataDirectory: URL, semantic: Bool) throws -> RimuMailService {
-        RimuMailService(core: try Rimu.open(dataDir: dataDirectory.path, semantic: semantic))
+        RimuMailService(
+            core: try Rimu.openChecked(dataDir: dataDirectory.path, semantic: semantic), dataDirectory: dataDirectory)
     }
 
     /// Forwards to `Rimu.accounts()`.

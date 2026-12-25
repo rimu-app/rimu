@@ -10,7 +10,8 @@ import SwiftUI
 /// it "Reduce file size of new images" (Figma "Settings · General, reduce
 /// new images": a row without a label),
 /// "Search:" with the checkbox "Show mail in Spotlight" and under it
-/// "Search by meaning" (`SearchByMeaningRow`) and "Search encrypted mail" (`SearchEncryptedMailRow`), then "Updates:" with
+/// "Search by meaning" (`SearchByMeaningRow`) and "Search encrypted mail" (`SearchEncryptedMailRow`),
+/// "Backup:" (`BackupRow`; a failure shows as a banner over the form), then "Updates:" with
 /// "Update automatically" and under it the version with "Check for
 /// Updates" (`UpdateRows`). An open pop-up's menu hangs under its button,
 /// left edges aligned (`PopUpMenuHost`).
@@ -25,6 +26,9 @@ struct GeneralPane: View {
     /// The pane, with the open menu over it.
     var body: some View {
         SettingsPanel(title: SettingsPane.general.title) {
+            if let failure = model.backup.failure {
+                StatusBanner(content: failure)
+            }
             SettingsRows {
                 DefaultMailAppRow(mailApp: mailApp)
                 if model.showsNewMailAccountRow, let account = model.newMailAccount {
@@ -78,6 +82,7 @@ struct GeneralPane: View {
                 }
                 SearchByMeaningRow(model: model)
                 SearchEncryptedMailRow(model: model)
+                BackupRow(model: model)
                 UpdateRows(updates: updates)
             }
         }
