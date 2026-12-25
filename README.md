@@ -84,7 +84,8 @@ a build is for the kind of Mac it was made on. You need:
 
 2. Build the Rust core and the Swift bindings, once and after every change to
    the core. The first time takes several minutes and downloads the Rust
-   crates and ONNX Runtime, the library that runs the search model.
+   crates, ONNX Runtime (the library that runs the search model) and PCRE2
+   (which the engine uses).
 
    ```bash
    cd apps/macos

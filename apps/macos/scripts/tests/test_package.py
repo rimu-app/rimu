@@ -20,7 +20,7 @@ class PackageTests(unittest.TestCase):
         """Fail unless folder holds an app with its icon, core and notices, and no temporary file is left."""
         contents = folder / "Rimu.app" / "Contents"
         for name in ("MacOS/Rimu", "Frameworks/librimu_ffi.dylib", "Resources/Assets.car", "Resources/Rimu.icns",
-                     "Resources/THIRD_PARTY_NOTICES.md", "Resources/LICENSES/MPL-2.0.txt", "Info.plist"):
+                     "Resources/THIRD_PARTY_NOTICES.md", "Resources/LICENSES/rust-crates.md", "Info.plist"):
             self.assertTrue((contents / name).is_file(), name)
         self.assertEqual(list(self.checkout.temporary.iterdir()), [])
 
