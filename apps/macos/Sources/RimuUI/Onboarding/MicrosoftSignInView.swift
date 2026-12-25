@@ -16,16 +16,7 @@ struct MicrosoftSignInView: View {
     /// Padding 8/48/28/48, 18 apart, like the form.
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(model.title)
-                    .font(Typography.title)
-                    .tracking(Typography.titleTracking)
-                    .foregroundStyle(Palette.textPrimary)
-                Text(model.subtitle)
-                    .font(Typography.body)
-                    .foregroundStyle(Palette.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            OnboardingHeading(title: model.title, subtitle: model.subtitle)
             VStack(alignment: .leading, spacing: 12) {
                 OnboardingField(label: "Name") {
                     TextField("", text: $model.name, prompt: Text("Your name"))

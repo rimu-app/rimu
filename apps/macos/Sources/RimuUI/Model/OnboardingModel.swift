@@ -85,7 +85,8 @@ public final class OnboardingModel {
     }
     /// The address.
     public private(set) var email: String = ""
-    /// The user name to sign in with: the address until the user edits it.
+    /// The user name to sign in with: the address, or the name found with its
+    /// servers, until the user edits it.
     public private(set) var username: String = ""
     /// Whether the user changed the user name (it no longer follows the address).
     public private(set) var usernameEdited: Bool = false
@@ -104,11 +105,22 @@ public final class OnboardingModel {
             if cleaned != imapHost { imapHost = cleaned } else if imapHost != oldValue { serversEdited = true }
         }
     }
-    /// IMAP port (implicit TLS; digits only).
+    /// IMAP port (digits only); 993 and 143 choose the security they stand for.
     public var imapPort: String = "993" {
         didSet {
             let cleaned: String = FormText.digits(imapPort)
-            if cleaned != imapPort { imapPort = cleaned } else if imapPort != oldValue { serversEdited = true }
+            if cleaned != imapPort {
+                imapPort = cleaned
+            } else if imapPort != oldValue {
+                serversEdited = true
+                imapPortChanged()
+            }
+        }
+    }
+    /// How the IMAP connection is encrypted; chosen with `chooseImapSecurity`.
+    public internal(set) var imapSecurity: ImapSecurity = .tls {
+        didSet {
+            if imapSecurity != oldValue { serversEdited = true }
         }
     }
     /// SMTP host (one line).
@@ -147,11 +159,11 @@ public final class OnboardingModel {
     /// Whether this build can sign in with Google; `nil` until known.
     public private(set) var googleAvailable: Bool?
     /// Whether the typed address's domain gets its mail through Google (its
-    /// MX records say so), although the form is not Gmail's.
+    /// MX records or the servers found say so), although the form is not Gmail's.
     public internal(set) var googleHosted: Bool = false
-    /// Whether the typed address's domain gets its mail through Microsoft
-    /// (its MX records say so); its servers were then filled in as Outlook's.
-    public internal(set) var microsoftHosted: Bool = false
+    /// The search for the servers of the typed address, if one was started
+    /// (`OnboardingModel+FindServers.swift`).
+    var serverSearch: ServerSearch?
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -175,10 +187,9 @@ public final class OnboardingModel {
     @ObservationIgnored public internal(set) var savedPasswordTask: Task<Void, Never>?
     /// The pending availability check; exposed so tests can await it.
     @ObservationIgnored public private(set) var availabilityTask: Task<Void, Never>?
-    /// The pending check of who hosts the address's mail; exposed so tests can await it.
+    /// The pending search for the address's servers or, when fixing an
+    /// account, check of who hosts its mail; exposed so tests can await it.
     @ObservationIgnored public internal(set) var hostingTask: Task<Void, Never>?
-    /// The domain `googleHosted` and `microsoftHosted` (or the pending check) are about.
-    @ObservationIgnored var hostingDomain: String?
     /// How long an address must stay unchanged before its domain is looked
     /// up, so half-typed domains are not; tests set it to zero.
     @ObservationIgnored var hostingDelay: Duration = .milliseconds(400)
@@ -253,7 +264,7 @@ public final class OnboardingModel {
         if editsServers {
             checkSavedPassword()
         } else {
-            updateHosting(after: .zero)
+            checkFixedHosting()
         }
         updateGuess()
         checkGoogleAvailability()
@@ -275,7 +286,7 @@ public final class OnboardingModel {
         case .outlook:
             step = .microsoft
         }
-        updateHosting(after: .zero)
+        updateServerSearch(after: .zero)
         updateGuess()
     }
 
@@ -299,7 +310,8 @@ public final class OnboardingModel {
         phase = .editing
     }
 
-    /// Change the address; unedited servers follow the guess for its domain.
+    /// Change the address; unedited servers follow the guess for its domain,
+    /// then what is found for it (`updateServerSearch`).
     ///
     /// - Parameter text: The new address.
     public func setEmail(_ text: String) {
@@ -314,7 +326,7 @@ public final class OnboardingModel {
         if case .failed = phase {
             phase = .editing
         }
-        updateHosting(after: hostingDelay)
+        updateServerSearch(after: hostingDelay)
         updateGuess()
     }
 
@@ -333,6 +345,15 @@ public final class OnboardingModel {
         }
         if case .failed = phase {
             phase = .editing
+        }
+    }
+
+    /// Fill in the user name found with the servers, unless the user typed one.
+    ///
+    /// - Parameter found: The user name; empty for the address.
+    func fillUsername(_ found: String) {
+        if !usernameEdited {
+            username = found.isEmpty ? email : found
         }
     }
 
@@ -429,7 +450,8 @@ public final class OnboardingModel {
     /// first failure; the password is cleared either way. The Gmail layout
     /// connects to Gmail's servers (`googleServers`), whatever the form's
     /// hidden server fields hold. Refused, changing nothing, while Connect
-    /// is disabled (`canConnect`: something is missing, an attempt runs, or
+    /// is disabled (`canConnect`: something is missing, an attempt runs, the
+    /// servers are still being looked up, or
     /// the IMAP host is Microsoft's, where "Continue with Microsoft" takes
     /// Connect's place).
     ///
@@ -581,17 +603,17 @@ public final class OnboardingModel {
             imapHost: FormText.used(imapHost),
             imapPort: imap,
             smtpHost: FormText.used(smtpHost),
-            smtpPort: smtp
+            smtpPort: smtp,
+            imapSecurity: imapSecurity
         )
     }
 
     /// Fill in the servers off the main thread, unless the user edited them:
-    /// the ones the account being fixed has, else a guess for the address. Not on the Google sign-in step: Google accounts always use
-    /// Gmail's servers (`googleServers`), whatever their domain; nor on the
-    /// Microsoft step, which uses Outlook's (`microsoftServers`). A guess is
-    /// dropped when the domain's mail turned out to be Google's or
-    /// Microsoft's meanwhile (`googleHosted`, `microsoftHosted`): their
-    /// servers are filled in then.
+    /// the ones the account being fixed has, else a guess for the address
+    /// (no lookup), which shows until its servers are found and does not
+    /// replace found ones. Not on the Google sign-in step: Google accounts
+    /// always use Gmail's servers (`googleServers`), whatever their domain;
+    /// nor on the Microsoft step, which uses Outlook's (`microsoftServers`).
     private func updateGuess() {
         switch step {
         case .google, .microsoft:
@@ -599,7 +621,7 @@ public final class OnboardingModel {
         case .welcome, .form, .meaning:
             break
         }
-        guard !serversEdited else {
+        guard !serversEdited, serverSearch?.hasFilledServers != true else {
             return
         }
         guessTask?.cancel()
@@ -622,7 +644,7 @@ public final class OnboardingModel {
                 return
             }
             guard let guess = try? await Background.run({ service.guessServers(email: address) }),
-                !Task.isCancelled, let self, !self.serversEdited, !self.googleHosted, !self.microsoftHosted
+                !Task.isCancelled, let self, !self.serversEdited, !self.googleHosted
             else {
                 return
             }
@@ -639,6 +661,8 @@ public final class OnboardingModel {
         imapPort = String(found.imapPort)
         smtpHost = found.smtpHost
         smtpPort = String(found.smtpPort)
+        // After the port, which may choose a security of its own.
+        imapSecurity = found.imapSecurity ?? Self.impliedImapSecurity(port: found.imapPort)
         serversEdited = false
     }
 

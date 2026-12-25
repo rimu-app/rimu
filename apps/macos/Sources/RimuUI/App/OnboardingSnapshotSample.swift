@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RimuCore
 
@@ -10,6 +11,11 @@ enum OnboardingSnapshotSample {
     enum State: String, CaseIterable {
         /// The "Other IMAP account" form with the frame's sample address and name.
         case other
+        /// The same form with servers found for the address, IMAP with
+        /// STARTTLS, and a typed password (Figma 662:97029).
+        case startTls = "starttls"
+        /// That form with the menu of the IMAP security open.
+        case startTlsMenu = "starttls-menu"
         /// The Gmail form: the account beside the app-password guide.
         case gmail
         /// The Gmail form after Google refused a normal password.
@@ -71,7 +77,7 @@ enum OnboardingSnapshotSample {
     ///   - model: The window model.
     static func show(_ state: State, in model: AppModel) {
         switch state {
-        case .other, .gmail, .gmailRefused, .gmailRefusedAppPassword, .googleHosted, .microsoft, .searchByMeaning,
+        case .other, .startTls, .startTlsMenu, .gmail, .gmailRefused, .gmailRefusedAppPassword, .googleHosted, .microsoft, .searchByMeaning,
             .microsoftSignIn, .microsoftWaiting, .microsoftRefused, .welcome:
             model.beginOnboarding()
         case .googleFix, .switchAppPassword:
@@ -89,6 +95,23 @@ enum OnboardingSnapshotSample {
             onboarding.choose(.other)
             onboarding.name = name
             onboarding.setEmail("gleb@example.org")
+            // The guess alone: a snapshot looks nothing up.
+            onboarding.cancelServerSearch()
+        case .startTls, .startTlsMenu:
+            onboarding.choose(.other)
+            onboarding.name = name
+            onboarding.setEmail("gleb@example.org")
+            onboarding.cancelServerSearch()
+            onboarding.show(
+                FoundServers(
+                    servers: ServerInfo(
+                        imapHost: "mail.example.org", imapPort: 143, smtpHost: "mail.example.org", smtpPort: 587,
+                        imapSecurity: .startTls),
+                    username: "", source: .mailDomain, outsideDomain: false))
+            onboarding.password = OnboardingModel.savedPasswordDots
+            if state == .startTlsMenu {
+                openSecurityMenu(onboarding)
+            }
         case .gmail:
             showGmail(onboarding)
             // Sixteen letters that are no one's app password, so Connect is enabled as in the frame.
@@ -103,13 +126,14 @@ enum OnboardingSnapshotSample {
             onboarding.choose(.other)
             onboarding.name = name
             onboarding.setEmail("gleb@acme.example")
+            onboarding.cancelServerSearch()
             // What a lookup of a Google Workspace domain leads to, without the network's answer.
             onboarding.googleHosted = true
             onboarding.fill(ServerInfo(imapHost: "imap.gmail.com", imapPort: 993, smtpHost: "smtp.gmail.com", smtpPort: 465))
         case .microsoft:
             onboarding.choose(.other)
             onboarding.name = name
-            // The core's guess and lookup for outlook.com need no network.
+            // The core knows outlook.com without a lookup.
             onboarding.setEmail("gleb@outlook.com")
         case .microsoftSignIn:
             showMicrosoft(onboarding)
@@ -137,6 +161,27 @@ enum OnboardingSnapshotSample {
             // The step alone: no account is added and no answer is stored.
             onboarding.onSearchByMeaningChoice = nil
             onboarding.step = .meaning
+        }
+    }
+
+    /// Open the menu of the IMAP security once the form is in its window.
+    ///
+    /// - Parameter onboarding: The onboarding model.
+    private static func openSecurityMenu(_ onboarding: OnboardingModel) {
+        Task { @MainActor in
+            for _ in 0..<50 {
+                try? await Task.sleep(for: .milliseconds(100))
+                let anchor: MenuAnchorView? = NSApp.windows.lazy.filter(\.isVisible).compactMap { window in
+                    ImageSizeSnapshotSample.first(
+                        MenuAnchorView.self, in: window.contentView, where: { $0.opener == ImapSecurityMenu.opener })
+                }.first
+                if let anchor {
+                    ImapSecurityMenu.toggle(anchor: anchor, current: onboarding.imapSecurity) {
+                        onboarding.chooseImapSecurity($0)
+                    }
+                    return
+                }
+            }
         }
     }
 

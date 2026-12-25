@@ -166,6 +166,7 @@ final class GoogleSignInTests: XCTestCase {
         XCTAssertNotNil(id)
         XCTAssertEqual(rig.service.calls.filter { $0 == "guessServers" }.count, guessesBefore, "no guess for Google sign-in")
         XCTAssertFalse(rig.service.calls.contains("mailHostedByGoogle"), "and no MX lookup")
+        XCTAssertTrue(rig.service.serverSearches.addresses.isEmpty)
         XCTAssertEqual(rig.service.checkedServers.last, FakeMailService.googleServerInfo)
         XCTAssertEqual(rig.service.addedServers.last, FakeMailService.googleServerInfo)
         XCTAssertEqual(rig.model.sidebar.accounts.first?.email, "someone@workspace.example")

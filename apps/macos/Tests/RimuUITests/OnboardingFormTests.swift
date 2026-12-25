@@ -47,6 +47,7 @@ final class OnboardingFormTests: XCTestCase {
         let (service, keychain, model) = await makeForm()
         model.setEmail("gleb@example.org\n")
         await model.guessTask?.value
+        await model.hostingTask?.value
         XCTAssertEqual(model.email, "gleb@example.org")
         model.name = "Gleb\n"
         XCTAssertEqual(model.name, "Gleb")
@@ -88,6 +89,7 @@ final class OnboardingFormTests: XCTestCase {
         let (service, keychain, model) = await makeForm()
         model.setEmail("gleb@example.org")
         await model.guessTask?.value
+        await model.hostingTask?.value
         model.setUsername(" gleb ")
         model.password = "pw"
         _ = await model.connect()
@@ -124,6 +126,7 @@ final class OnboardingFormTests: XCTestCase {
         model.setUsername("gleb2")
         model.password = "pw"
         await model.guessTask?.value
+        await model.hostingTask?.value
         _ = await model.connect()
         XCTAssertEqual(service.addedUsernames, ["gleb2"])
         XCTAssertEqual(try? service.accounts().first?.username, "gleb2", "saved through addAccount's update path")

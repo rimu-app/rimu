@@ -1223,7 +1223,10 @@ new account's address. The first good answer in this order is taken:
   not signed, and a provider's file may name any host, so the result says
   where it came from (`ServersSource`) and whether a server is neither the
   domain nor under it (`outside_domain`, true for most hosted mail). The
-  servers must be shown before a password is sent.
+  servers must be shown before a password is sent. The Mac app keeps this by
+  putting every answer into the form's fields beside the password and leaving
+  Connect off until the answer is there; it signs in with what the fields
+  hold.
 - What leaves the machine: DNS questions about the domain to the system's
   nameservers, and HTTPS GETs through `rimu-net` (public hosts only, generic
   user agent, no cookies, at most 3 redirects, each checked like the first,

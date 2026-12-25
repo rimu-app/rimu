@@ -24,6 +24,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     let encryptionStore: FakeEncryptionStore = FakeEncryptionStore()
     /// Each account's choice to sign outgoing mail and who can sign.
     let outgoingSigningStore: FakeOutgoingSigningStore = FakeOutgoingSigningStore()
+    /// The search for an address's servers (see `FakeMailService+FindServers.swift`).
+    let serverSearches: FakeServerSearchStore = FakeServerSearchStore()
 
     /// The accounts.
     private var accountList: [AccountInfo] = []
@@ -256,10 +258,6 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var googleDomains: Set<String> = []
     /// The addresses `mailHostedByGoogle` was asked about.
     private var hostingLookups: [String] = []
-    /// The domains whose mail `mailHostedByMicrosoft` says is Microsoft's.
-    private var microsoftDomains: Set<String> = []
-    /// The addresses `mailHostedByMicrosoft` was asked about.
-    private var microsoftLookups: [String] = []
     /// Scripted Google sign-in results, in order.
     private var signInResults: [Result<String, Error>] = []
     /// Seconds a Google sign-in blocks.
@@ -2883,11 +2881,12 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// The core's guess for an outlook.com address.
     static let outlookServerInfo: ServerInfo = ServerInfo(
-        imapHost: "outlook.office365.com", imapPort: 993, smtpHost: "smtp-mail.outlook.com", smtpPort: 587)
+        imapHost: "outlook.office365.com", imapPort: 993, smtpHost: "smtp-mail.outlook.com", smtpPort: 587,
+        imapSecurity: .tls)
 
     /// Gmail's servers, as `googleServers()` returns them.
     static let googleServerInfo: ServerInfo = ServerInfo(
-        imapHost: "imap.gmail.com", imapPort: 993, smtpHost: "smtp.gmail.com", smtpPort: 465)
+        imapHost: "imap.gmail.com", imapPort: 993, smtpHost: "smtp.gmail.com", smtpPort: 465, imapSecurity: .tls)
 
     /// See `MailService.googleServers()`.
     ///
@@ -2910,7 +2909,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// Set the domains whose mail `mailHostedByGoogle` says is Google's.
     ///
     /// - Parameter domains: The domains, lower case.
-    func setGoogleHostedDomains(_ domains: Set<String>) {
+    func setGoogleMailDomains(_ domains: Set<String>) {
         locked { googleDomains = domains }
     }
 
@@ -2919,45 +2918,28 @@ final class FakeMailService: MailService, @unchecked Sendable {
         locked { hostingLookups }
     }
 
-    /// See `MailService.mailHostedByMicrosoft(email:)`; fake, no lookup.
-    ///
-    /// - Parameter email: The address.
-    /// - Returns: Whether the address's domain is in the Microsoft-hosted domains.
-    func mailHostedByMicrosoft(email: String) -> Bool {
-        record("mailHostedByMicrosoft") {
-            microsoftLookups.append(email)
-            let domain: String = email.split(separator: "@").last.map { $0.lowercased() } ?? ""
-            return microsoftDomains.contains(domain)
-        }
-    }
-
-    /// Set the domains whose mail `mailHostedByMicrosoft` says is Microsoft's.
-    ///
-    /// - Parameter domains: The domains, lower case.
-    func setMicrosoftHostedDomains(_ domains: Set<String>) {
-        locked { microsoftDomains = domains }
-    }
-
-    /// The addresses `mailHostedByMicrosoft` was asked about, in order.
-    var microsoftLookupAddresses: [String] {
-        locked { microsoftLookups }
-    }
-
     /// See `MailService.guessServers(email:)`.
     ///
     /// - Returns: `imap.`/`smtp.` + the domain, Gmail's for gmail.com.
     func guessServers(email: String) -> ServerInfo {
-        record("guessServers") {
-            let domain: String = email.split(separator: "@").last.map(String.init) ?? ""
-            if domain == "gmail.com" {
-                return ServerInfo(imapHost: "imap.gmail.com", imapPort: 993, smtpHost: "smtp.gmail.com", smtpPort: 465)
-            }
-            if ["outlook.com", "hotmail.com", "live.com", "msn.com"].contains(domain.lowercased()) {
-                // As the core's guess for Outlook.com.
-                return Self.outlookServerInfo
-            }
-            return ServerInfo(imapHost: "imap.\(domain)", imapPort: 993, smtpHost: "smtp.\(domain)", smtpPort: 465)
+        record("guessServers") { Self.guess(for: email) }
+    }
+
+    /// The guess for an address.
+    ///
+    /// - Parameter email: The address.
+    /// - Returns: `imap.`/`smtp.` + the domain, Gmail's for gmail.com and
+    ///   Outlook's for Microsoft's own domains, as the core's guess.
+    static func guess(for email: String) -> ServerInfo {
+        let domain: String = email.split(separator: "@").last.map(String.init) ?? ""
+        if domain == "gmail.com" {
+            return googleServerInfo
         }
+        if ["outlook.com", "hotmail.com", "live.com", "msn.com"].contains(domain.lowercased()) {
+            return outlookServerInfo
+        }
+        return ServerInfo(
+            imapHost: "imap.\(domain)", imapPort: 993, smtpHost: "smtp.\(domain)", smtpPort: 465, imapSecurity: .tls)
     }
 
     /// See `MailService.checkLogin(servers:email:secret:auth:)`; fake, no network.

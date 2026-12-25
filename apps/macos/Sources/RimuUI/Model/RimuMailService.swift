@@ -664,12 +664,12 @@ public final class RimuMailService: MailService {
         RimuCore.microsoftServers()
     }
 
-    /// Forwards to `Rimu.mailHostedByMicrosoft(email:)`.
+    /// Forwards to `Rimu.findServers(email:)`.
     ///
     /// - Parameter email: The address.
-    /// - Returns: Whether the domain's mail is Microsoft's.
-    public func mailHostedByMicrosoft(email: String) -> Bool {
-        core.mailHostedByMicrosoft(email: email)
+    /// - Returns: The servers found, or the guess.
+    public func findServers(email: String) async -> FoundServers {
+        await core.findServers(email: email)
     }
 
     /// Forwards to `Rimu.checkLogin(servers:username:secret:auth:)`.

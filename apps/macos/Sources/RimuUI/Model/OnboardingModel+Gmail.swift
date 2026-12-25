@@ -5,16 +5,13 @@ import RimuCore
 /// place of the servers), recognising a domain whose mail is Google's in
 /// the other forms, and opening Google's pages.
 extension OnboardingModel {
-    /// What the check of an address found.
+    /// What the check of an account being fixed found.
     enum Hosting: Sendable {
-        /// The account being fixed already uses one of Google's IMAP hosts.
+        /// The account already uses one of Google's IMAP hosts.
         case gmailAccount
         /// The domain's mail goes through Google; Gmail's servers come along.
         case google(ServerInfo)
-        /// The domain's mail goes through Microsoft; Outlook's servers (the
-        /// core's guess for an outlook.com address) come along.
-        case microsoft(ServerInfo)
-        /// Neither Google's nor Microsoft's, or it could not be found out.
+        /// Not Google's, or it could not be found out.
         case elsewhere
     }
 
@@ -77,54 +74,21 @@ extension OnboardingModel {
         opener.openUrl(url: GmailSetup.twoStepVerificationURL)
     }
 
-    /// Find out, off the main thread, whether the address's mail is Google's
-    /// (`mailHostedByGoogle`: the domain's MX records), on the Outlook and
-    /// other-IMAP forms once the address is valid; when adding an account,
-    /// whether it is Microsoft's too (`mailHostedByMicrosoft`, at the same
-    /// time). A check for the same domain is not repeated; one for an
-    /// earlier domain is cancelled and its answer dropped. When it is
-    /// Google's, unedited servers become Gmail's; when it is Microsoft's,
-    /// Outlook's (so the Microsoft notice shows). When fixing an account, its
-    /// stored IMAP host is looked at first: a Google host switches the form
-    /// to the Gmail layout.
-    ///
-    /// - Parameter delay: How long the address must stay unchanged before
-    ///   the lookup starts.
-    func updateHosting(after delay: Duration) {
+    /// Find out, off the main thread, whether the mail of the account being
+    /// fixed is Google's, on the password form. Its stored IMAP host is
+    /// looked at first: a Google host switches the form to the Gmail layout.
+    /// Else its domain is asked (`mailHostedByGoogle`: the MX records); the
+    /// account keeps the servers it has. (An address being added is looked
+    /// up by `updateServerSearch`.)
+    func checkFixedHosting() {
         let address: String = FormText.used(email)
-        let checked: Bool
-        switch provider {
-        case .gmail:
-            checked = false
-        case .outlook, .other:
-            checked = step == .form
-        }
-        guard checked, AddressList.isValid(address), let domain = address.split(separator: "@").last?.lowercased() else {
-            hostingTask?.cancel()
-            hostingTask = nil
-            hostingDomain = nil
-            googleHosted = false
-            microsoftHosted = false
+        guard step == .form, let fixing = fixingAccountID, AddressList.isValid(address) else {
             return
         }
-        guard domain != hostingDomain else {
-            return
-        }
-        hostingTask?.cancel()
-        hostingDomain = domain
-        googleHosted = false
-        microsoftHosted = false
         let service: MailService = mailService
-        let fixing: Int64? = fixingAccountID
         hostingTask = Task { @MainActor [weak self] in
-            if delay > .zero {
-                try? await Task.sleep(for: delay)
-            }
-            guard !Task.isCancelled else {
-                return
-            }
             let found: Hosting = await OnboardingModel.hosting(of: address, fixing: fixing, service: service)
-            guard !Task.isCancelled, let self, self.hostingDomain == domain else {
+            guard !Task.isCancelled, let self else {
                 return
             }
             switch found {
@@ -135,45 +99,26 @@ extension OnboardingModel {
                 if !self.serversEdited && !self.hasStoredServers {
                     self.fill(servers)
                 }
-            case .microsoft(let servers):
-                self.microsoftHosted = true
-                if !self.serversEdited && !self.hasStoredServers {
-                    self.fill(servers)
-                }
             case .elsewhere:
                 return
             }
         }
     }
 
-    /// Ask the core, off the main thread, who hosts an address's mail (up to
-    /// three seconds). Google and, when adding an account, Microsoft are
-    /// asked at the same time; their MX records cannot both match, and
-    /// Google's answer is taken first.
+    /// Ask the core, off the main thread, who hosts an account's mail (up to
+    /// three seconds).
     ///
     /// - Parameters:
-    ///   - address: The address.
-    ///   - fixing: The account being fixed, if any.
+    ///   - address: The account's address.
+    ///   - fixing: The account.
     ///   - service: The mail core.
     /// - Returns: What was found.
-    private nonisolated static func hosting(of address: String, fixing: Int64?, service: MailService) async -> Hosting {
-        if let fixing {
-            let gmailAccount: Bool = await Background.value {
-                (try? service.accountServers(accountId: fixing)).map { GmailSetup.isGoogleHost($0.imapHost) } ?? false
-            }
-            if gmailAccount {
+    private nonisolated static func hosting(of address: String, fixing: Int64, service: MailService) async -> Hosting {
+        await Background.value {
+            if let stored = try? service.accountServers(accountId: fixing), GmailSetup.isGoogleHost(stored.imapHost) {
                 return .gmailAccount
             }
+            return service.mailHostedByGoogle(email: address) ? .google(service.googleServers()) : .elsewhere
         }
-        async let google: Bool = Background.value { service.mailHostedByGoogle(email: address) }
-        // "Sign in again" keeps the account's own servers: no Microsoft lookup there.
-        async let microsoft: Bool = fixing == nil ? Background.value { service.mailHostedByMicrosoft(email: address) } : false
-        if await google {
-            return .google(await Background.value { service.googleServers() })
-        }
-        if await microsoft {
-            return .microsoft(await Background.value { service.guessServers(email: MicrosoftSetup.sampleAddress) })
-        }
-        return .elsewhere
     }
 }

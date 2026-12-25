@@ -38,9 +38,9 @@ public struct OnboardingWindow: View {
                 Color.clear.onAppear { dismiss() }
             }
         }
-        // 600 pt in all: 572 below the hidden title bar's 28 pt, which the content extends into.
-        .frame(width: 880, height: 572)
-        .ignoresSafeArea(.container, edges: .top)
+        // 600 pt in all: the window adds the hidden title bar's 28 pt to 572, and the content reaches up into them.
+        .frame(width: 880, height: 600)
+        .frame(width: 880, height: 572, alignment: .bottom)
         .background(Palette.surface.ignoresSafeArea())
         .tint(Palette.accent)
         .background(WindowReader { window in
@@ -180,16 +180,7 @@ struct AccountFormView: View {
     /// Padding 8/48/28/48, 18 apart.
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(model.title)
-                    .font(Typography.title)
-                    .tracking(Typography.titleTracking)
-                    .foregroundStyle(Palette.textPrimary)
-                Text(model.subtitle)
-                    .font(Typography.body)
-                    .foregroundStyle(Palette.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            OnboardingHeading(title: model.title, subtitle: model.subtitle)
             HStack(alignment: .top, spacing: 32) {
                 accountColumn
                 if model.usesGmailGuide {
@@ -224,7 +215,7 @@ struct AccountFormView: View {
                 if model.usesMicrosoftSignIn {
                     MicrosoftContinueButtons(model: model)
                 } else {
-                    if model.isBusy {
+                    if model.isBusy || (model.isWaitingForServers && model.connectBlocker == nil) {
                         ProgressView().controlSize(.small)
                     }
                     RimuButton(title: model.connectTitle, shortcut: "Enter", kind: .primary) {
@@ -242,6 +233,11 @@ struct AccountFormView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear {
             focused = model.initialFocus
+        }
+        .onChange(of: focused) { left, _ in
+            if left == .email {
+                model.addressLeft()
+            }
         }
     }
 
@@ -294,11 +290,19 @@ struct AccountFormView: View {
     private var serversColumn: some View {
         VStack(alignment: .leading, spacing: 12) {
             OnboardingColumnHeader(title: "Servers")
-            OnboardingField(label: "IMAP server") {
-                serverRow(host: $model.imapHost, port: $model.imapPort, security: "TLS", focus: .imapHost)
+            OnboardingField(label: "IMAP server", namesContent: false) {
+                ServerRow(
+                    name: "IMAP", host: $model.imapHost, port: $model.imapPort, focused: $focused, field: .imapHost
+                ) {
+                    ImapSecurityButton(security: model.imapSecurity) { model.chooseImapSecurity($0) }
+                }
             }
-            OnboardingField(label: "SMTP server") {
-                serverRow(host: $model.smtpHost, port: $model.smtpPort, security: model.smtpPort == "465" ? "TLS" : "STARTTLS")
+            OnboardingField(label: "SMTP server", namesContent: false) {
+                ServerRow(
+                    name: "SMTP", host: $model.smtpHost, port: $model.smtpPort, focused: $focused, field: .smtpHost
+                ) {
+                    Text(ImapSecurityMenu.title(model.smtpPort == "465" ? .tls : .startTls))
+                }
             }
             OnboardingField(label: "Username") {
                 // Follows the address until edited; clearing it follows the address again.
@@ -308,27 +312,6 @@ struct AccountFormView: View {
             }
         }
         .frame(maxWidth: .infinity)
-    }
-
-    /// "host · port · TLS" as one input.
-    ///
-    /// - Parameters:
-    ///   - host: The host.
-    ///   - port: The port.
-    ///   - security: The security shown after the port.
-    ///   - focus: What the host field is called for the cursor, if anything.
-    /// - Returns: The row.
-    private func serverRow(
-        host: Binding<String>, port: Binding<String>, security: String, focus: OnboardingFocus? = nil
-    ) -> some View {
-        HStack(spacing: 4) {
-            TextField("", text: host, prompt: Text("imap.example.org"))
-                .modifier(OptionalFocus(focused: $focused, field: focus))
-            Text("·").foregroundStyle(Palette.textTertiary)
-            TextField("", text: port)
-                .frame(width: Metrics.scaled(40))
-            Text("· \(security)").foregroundStyle(Palette.textTertiary)
-        }
     }
 }
 
@@ -443,6 +426,9 @@ struct MicrosoftHostNotice: View {
 struct OnboardingField<Content: View>: View {
     /// The label.
     let label: String
+    /// Whether the label names the input for VoiceOver; not for an input of
+    /// several parts that have names of their own.
+    var namesContent: Bool = true
     /// The input.
     @ViewBuilder let content: () -> Content
 
@@ -464,7 +450,25 @@ struct OnboardingField<Content: View>: View {
                 .frame(height: Metrics.scaled(32))
                 .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.borderControl, lineWidth: 1))
-                .accessibilityLabel(label)
+                .modifier(OptionalAccessibilityLabel(label: namesContent ? label : nil))
+        }
+    }
+}
+
+/// Names a view for VoiceOver, or leaves the names inside it alone.
+private struct OptionalAccessibilityLabel: ViewModifier {
+    /// The name, if any.
+    let label: String?
+
+    /// The view with its name.
+    ///
+    /// - Parameter content: The view.
+    /// - Returns: The view.
+    func body(content: Content) -> some View {
+        if let label {
+            content.accessibilityLabel(label)
+        } else {
+            content
         }
     }
 }
@@ -496,26 +500,6 @@ struct ReadOnlyField: View {
                 .accessibilityValue(value)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// Lets a text field take the cursor by name, when it has one.
-private struct OptionalFocus: ViewModifier {
-    /// The field with the cursor.
-    let focused: FocusState<OnboardingFocus?>.Binding
-    /// This field's name, if any.
-    let field: OnboardingFocus?
-
-    /// The field, focusable by name.
-    ///
-    /// - Parameter content: The text field.
-    /// - Returns: The field.
-    func body(content: Content) -> some View {
-        if let field {
-            content.focused(focused, equals: field)
-        } else {
-            content
-        }
     }
 }
 
@@ -608,16 +592,7 @@ struct GoogleSignInView: View {
     /// Padding 8/48/28/48, 18 apart, like the form.
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(model.title)
-                    .font(Typography.title)
-                    .tracking(Typography.titleTracking)
-                    .foregroundStyle(Palette.textPrimary)
-                Text(model.subtitle)
-                    .font(Typography.body)
-                    .foregroundStyle(Palette.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            OnboardingHeading(title: model.title, subtitle: model.subtitle)
             VStack(alignment: .leading, spacing: 12) {
                 OnboardingField(label: "Name") {
                     TextField("", text: $model.name, prompt: Text("Your name"))

@@ -23,10 +23,6 @@ public enum MicrosoftSetup {
     /// The notice shown in the checks box's place while the IMAP host is Microsoft's.
     public static let notice: String = "Outlook and Microsoft 365 sign in on Microsoft’s page, not with a password here."
 
-    /// An address whose server guess is Outlook.com's, for filling in the
-    /// servers of a domain whose mail turned out to be Microsoft's.
-    static let sampleAddress: String = "you@outlook.com"
-
     /// Whether an IMAP host is Microsoft's: outlook.office365.com,
     /// outlook.office.com, imap-mail.outlook.com, or any host under
     /// office365.com or outlook.com.
@@ -71,10 +67,11 @@ extension OnboardingModel {
         }
     }
 
-    /// Whether Connect can be pressed: nothing is missing, no attempt runs
-    /// and the form does not sign in with Microsoft.
+    /// Whether Connect can be pressed: nothing is missing, no attempt runs,
+    /// the servers shown are final (`isWaitingForServers`) and the form does
+    /// not sign in with Microsoft.
     public var canConnect: Bool {
-        connectBlocker == nil && !isBusy && !usesMicrosoftSignIn
+        connectBlocker == nil && !isBusy && !usesMicrosoftSignIn && !isWaitingForServers
     }
 
     /// Why "Continue with Microsoft" is not possible yet, if it is not: the
@@ -98,9 +95,10 @@ extension OnboardingModel {
         }
     }
 
-    /// Whether "Continue with Microsoft" can be pressed.
+    /// Whether "Continue with Microsoft" can be pressed: nothing is missing,
+    /// no attempt runs and the servers shown are final.
     public var canContinueWithMicrosoft: Bool {
-        microsoftBlocker == nil && !isBusy
+        microsoftBlocker == nil && !isBusy && !isWaitingForServers
     }
 
     /// Sign in with Microsoft in the browser (off the main thread), then

@@ -712,15 +712,16 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Returns: The servers.
     func microsoftServers() -> ServerInfo
 
-    /// Whether an address's domain gets its mail through Microsoft
-    /// (Outlook.com or Microsoft 365: its MX records point at outlook.com),
-    /// so the account needs sign-in with Microsoft. outlook.com, hotmail.com,
-    /// live.com and msn.com need no lookup; a failed or slow lookup counts
-    /// as "no". Blocks (up to three seconds).
+    /// Look up the servers of an address, to fill in the account form: the
+    /// known providers at once, else what its domain or a provider database
+    /// says, else the guess. Takes up to five seconds and does not block;
+    /// only the domain leaves this Mac. The user must see the servers before
+    /// a password is sent to them.
     ///
-    /// - Parameter email: The address.
-    /// - Returns: `true` when the mail is Microsoft's.
-    func mailHostedByMicrosoft(email: String) -> Bool
+    /// - Parameter email: The address, once the user stopped typing it.
+    /// - Returns: The servers, the user name when it is not the address, and
+    ///   where they were found.
+    func findServers(email: String) async -> FoundServers
 
     /// Check that servers accept a user name and secret; stores nothing.
     ///

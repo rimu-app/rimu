@@ -84,11 +84,13 @@ final class OnboardingPaletteLiveTests: XCTestCase {
 
         onboarding.choose(.gmail)
         await onboarding.guessTask?.value
+        await onboarding.hostingTask?.value
         XCTAssertEqual(onboarding.imapHost, "imap.gmail.com")
         XCTAssertTrue(onboarding.subtitle.contains("app password"))
 
         onboarding.setEmail("gleb@example.org")
         await onboarding.guessTask?.value
+        await onboarding.hostingTask?.value
         XCTAssertEqual(onboarding.imapHost, "imap.example.org")
         XCTAssertFalse(onboarding.serversEdited)
 
@@ -96,6 +98,7 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         XCTAssertTrue(onboarding.serversEdited)
         onboarding.setEmail("gleb@other.org")
         await onboarding.guessTask?.value
+        await onboarding.hostingTask?.value
         XCTAssertEqual(onboarding.smtpHost, "mail.example.org", "edited servers are kept")
     }
 
@@ -108,6 +111,7 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         onboarding.name = "Gleb"
         onboarding.setEmail("gleb@example.org")
         await onboarding.guessTask?.value
+        await onboarding.hostingTask?.value
         onboarding.password = "s3cret-pass"
         XCTAssertNil(onboarding.connectBlocker)
 
@@ -132,6 +136,7 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         onboarding.choose(.other)
         onboarding.setEmail("gleb@example.org")
         await onboarding.guessTask?.value
+        await onboarding.hostingTask?.value
 
         service.failLogin(with: RimuError.Login(message: "AUTHENTICATIONFAILED"))
         onboarding.password = "wrong"
@@ -159,6 +164,7 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         onboarding.choose(.other)
         onboarding.setEmail("gleb@example.org")
         await onboarding.guessTask?.value
+        await onboarding.hostingTask?.value
         onboarding.password = "s3cret"
 
         await onboarding.connect()
@@ -278,6 +284,7 @@ final class OnboardingPaletteLiveTests: XCTestCase {
         XCTAssertEqual(onboarding.step, .form)
         XCTAssertEqual(onboarding.email, "me@example.com")
         await onboarding.guessTask?.value
+        await onboarding.hostingTask?.value
         onboarding.password = "new-pass"
         await onboarding.connect()
 

@@ -134,9 +134,10 @@ those ids are stored and thread the mail already there.
 The "Add Account" window follows the Figma "Onboarding" frames: a welcome
 screen (Sign in with Gmail, Sign in with Outlook, Other IMAP account…), then
 one form with the account (name, address, password) beside the servers,
-which are guessed from the address (`guessServers`) until you edit them,
-and the user name, which follows the address until you edit it (clearing it
-follows the address again; Google sign-in always uses the address).
+which are filled in from the address until you edit them (see "Finding the
+servers" below), and the user name, which follows the address, or is the one
+found with the servers, until you edit it (clearing it follows the address
+again; Google sign-in always uses the address).
 Name starts as the name of the first account that has one, else as the
 Mac user's full name (`SuggestedName`), and each of these screens opens with
 the cursor in the first empty field: Name, then the address, then the
@@ -158,10 +159,32 @@ its spaces before it is sent to one of Google's IMAP hosts
 same one); passwords for other hosts keep their inner spaces. When Google
 refuses, the message says whether what was typed looked like an app password
 (16 letters) or like a normal Google password; the password itself is never
-kept. In the "Other IMAP account…" form, a valid address's
-domain is looked up (`mailHostedByGoogle`: its MX records, off the main
-thread, at most three seconds, after the address has rested for 0.4 s). When
-the mail turns out to be Google's (Google Workspace), unedited servers become
+kept.
+
+Finding the servers (`OnboardingModel+FindServers`): in the "Other IMAP
+account…" form the guess for the domain (`guessServers`, no lookup) shows
+while you type, and a complete address is looked up (`findServers`, up to
+five seconds, off the main thread) once it has rested for 0.4 s or the cursor
+leaves the field, never on each key. The answer fills in the servers, how
+IMAP is encrypted and the user name. It is dropped when the address changed
+meanwhile, and never replaces servers or a user name you typed. Another name
+at the same domain is looked up again only when the answer had a user name of
+its own. What is found may name anybody's servers, so you see them before a
+password goes to them: until the answer is in the fields, Connect and
+"Continue with Microsoft" are off (Connect with a spinner once nothing else
+is missing), unless you typed the servers yourself, and Connect uses exactly
+what the fields hold.
+
+A server is one line, "host · port · security" (Figma "Onboarding · Manual
+IMAP, STARTTLS" 662:97029; `ServerRow`). The IMAP security opens a menu with
+TLS and STARTTLS (`ImapSecurityMenu`); the port follows it between 993 and 143
+unless it is a port of your own, and typing 993 or 143 chooses the security
+that port stands for (`OnboardingModel+ImapSecurity`). SMTP has no choice: 465
+is TLS, every other port STARTTLS. "Edit servers…" and "Sign in again" keep
+the account's security. `RIMU_SNAPSHOT_ONBOARDING=starttls` photographs the
+form and `starttls-menu` its menu; snapshots look nothing up.
+
+When the mail turns out to be Google's (Google Workspace), unedited servers become
 Gmail's, the password field is labelled "App password", and a notice with
 "How to get one" shows in the checks box's place; the button switches to the
 Gmail form, keeping what was typed.
@@ -193,10 +216,8 @@ and "Continue with Microsoft" takes Connect's place. It needs no password and
 runs the same flow with the servers and the user name as the form holds them
 (the user name is also what Microsoft's page is pre-filled with); another
 server brings the password field and Connect back. An outlook.com,
-hotmail.com, live.com or msn.com address gets those servers from the guess. A
-custom domain is looked up at the same time as Google's
-(`mailHostedByMicrosoft`: MX records under `outlook.com`); when it is
-Microsoft's, unedited servers become Outlook's, so the form offers the
+hotmail.com, live.com or msn.com address gets those servers from the guess, and
+a custom domain on Microsoft 365 from the lookup, so the form offers the
 sign-in. "Sign in again" for a password account has no such notice and no
 such lookup.
 
@@ -661,7 +682,7 @@ The label column and the box grow with the text size.
   accounts with a password that are not Gmail) opens the same form on the
   account's servers and user name (`OnboardingModel+EditServers`): an empty
   password field keeps the saved password, shown as dots, and Save checks
-  the login on the new servers before anything changes.
+  the login on the new servers before anything changes. Nothing is looked up.
   `RIMU_SNAPSHOT_ONBOARDING=edit-servers` photographs it. "Remove account…" asks "Remove <Account>?" over the window
   (Esc or Cancel keep it; Return does nothing); Remove first lets nothing
   new start for the account (a sync round, a delivery pass, a send, live
