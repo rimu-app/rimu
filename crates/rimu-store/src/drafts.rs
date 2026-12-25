@@ -7,6 +7,7 @@ use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::draft_copies::{adopt_copy, copies_of, DraftCopy};
 use crate::error::{Result, StoreError};
+use crate::left_drafts::take_left_draft;
 use crate::types::AccountId;
 
 /// Row id of a saved draft.
@@ -118,7 +119,9 @@ impl Store {
     /// sync dropped because another client replaced, sent or deleted it
     /// ([`Store::drop_unchanged_draft`]) comes back under its id with a
     /// Message-ID of its own, so what a window held is never lost and the
-    /// other client's version stays too. Returns
+    /// other client's version stays too. A draft without an account
+    /// ([`Store::left_drafts`]) becomes a new draft of the account, under
+    /// another id, and is gone from there in the same step. Returns
     /// the draft's id, or [`StoreError::NotFound`] when the given id does
     /// not exist (for example because it was sent).
     pub fn save_draft(&self, id: Option<DraftId>, content: &DraftContent, now: i64) -> Result<DraftId> {
@@ -130,7 +133,14 @@ impl Store {
             for (attachment, hash) in content.attachments.iter().zip(&hashes) {
                 self.blobs.put_hashed(hash, &attachment.data)?;
             }
-            write_draft(tx, id, content, &hashes, now)
+            let left = match id {
+                Some(id) => take_left_draft(tx, id)?,
+                None => None,
+            };
+            // One that had no account is a new draft of this one.
+            let (draft, mut replaced) = write_draft(tx, id.filter(|_| left.is_none()), content, &hashes, now)?;
+            replaced.extend(left.into_iter().flatten());
+            Ok((draft, replaced))
         });
         let (draft, replaced) = match written {
             Ok(written) => written,
@@ -469,7 +479,8 @@ impl Store {
 
     /// Delete a saved draft and its attachments.
     ///
-    /// Input: the draft id. Its files go too unless something else uses
+    /// Input: the draft id, also of one without an account
+    /// ([`Store::left_drafts`]). Its files go too unless something else uses
     /// them; a failure there is logged, not returned, as the draft is gone
     /// by then. Returns true if it existed.
     pub fn delete_draft(&self, id: DraftId) -> Result<bool> {
@@ -537,7 +548,7 @@ type DraftPart = (String, String, Option<String>, bool, Vec<u8>);
 /// Whether an error is a stored file that does not exist.
 ///
 /// Input: the error. Returns true for an I/O error of kind "not found".
-fn is_missing_file(error: &StoreError) -> bool {
+pub(crate) fn is_missing_file(error: &StoreError) -> bool {
     matches!(error, StoreError::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound)
 }
 
@@ -923,9 +934,13 @@ pub(crate) fn set_forward_target(tx: &Transaction<'_>, draft: DraftId, account: 
 
 /// Delete a draft's rows in a transaction, remembering its server copy.
 ///
-/// Inputs: the transaction and the draft id. Returns whether it existed and
+/// Inputs: the transaction and the draft id, also of one without an account
+/// ([`Store::left_drafts`]), which no server has. Returns whether it existed and
 /// the blob hashes of its attachments (to remove after the commit when unused).
 pub(crate) fn delete_draft_rows(tx: &Transaction<'_>, id: DraftId) -> Result<(bool, Vec<ContentHash>)> {
+    if let Some(hashes) = take_left_draft(tx, id)? {
+        return Ok((true, hashes));
+    }
     let hashes = attachment_hashes(tx, id)?;
     // The server may hold a copy: remember to remove it.
     tx.execute(
@@ -951,7 +966,7 @@ pub(crate) fn attachment_hashes(tx: &Transaction<'_>, id: DraftId) -> Result<Vec
 /// Split a stored address list into its lines.
 ///
 /// Input: the stored text. Returns the non-empty lines.
-fn lines(text: &str) -> Vec<String> {
+pub(crate) fn lines(text: &str) -> Vec<String> {
     text.lines().filter(|line| !line.is_empty()).map(String::from).collect()
 }
 

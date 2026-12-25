@@ -43,7 +43,8 @@ fn interrupted_error() -> String {
 pub(crate) const BLOB_IN_USE: &str = "SELECT EXISTS (SELECT 1 FROM account a CROSS JOIN message m
                                                           ON m.account_id = a.id AND m.content_hash = ?1)
          OR EXISTS (SELECT 1 FROM outbox WHERE content_hash = ?1)
-         OR EXISTS (SELECT 1 FROM draft_attachment WHERE content_hash = ?1)";
+         OR EXISTS (SELECT 1 FROM draft_attachment WHERE content_hash = ?1)
+         OR EXISTS (SELECT 1 FROM left_draft_attachment WHERE content_hash = ?1)";
 
 /// Row id of an outbox entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

@@ -33,6 +33,7 @@ mod invite_answers;
 mod invite_versions;
 mod kept_files;
 mod labels;
+mod left_drafts;
 mod made_copies;
 mod mailbox_admin;
 mod mailbox_name;
@@ -68,6 +69,7 @@ mod unsubscribe_requests;
 mod waiting;
 mod withheld;
 
+pub use accounts::{RemovedRows, UnsentDraft};
 pub use actions::{Action, ActionId, ActionKind, ActionTarget, Refused, ToSend, UndoneActions};
 pub use addresses::AddressSuggestion;
 pub use backup::{
@@ -93,6 +95,7 @@ pub use imap_security::ImapSecurity;
 pub use invite_answers::{InviteAnswer, InviteKey, StoredInviteAnswer};
 pub use invite_versions::InviteVersion;
 pub use labels::label_spelling;
+pub use left_drafts::{GoingDrafts, LeftDraft, NO_ACCOUNT};
 pub use mailbox_admin::{
     delimiter_for, is_below, subtree_of, AppliedListing, ListedMailbox, MailboxAdminEpoch, MailboxAdminGuard,
     MailboxDeleteSummary, MailboxRenamed, FALLBACK_DELIMITER,

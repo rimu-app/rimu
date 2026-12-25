@@ -548,13 +548,13 @@ async fn nothing_unsent_is_lost_and_nothing_delivered_looks_unsent() {
                     core.remove_account_with_outgoing(account).unwrap()
                 }
             };
-            let unsent: Vec<OutboxId> = removed.unsent.iter().map(|(id, _)| *id).collect();
+            let unsent: Vec<OutboxId> = removed.unsent.iter().map(|message| message.outbox).collect();
             let named: Vec<OutboxId> = removed.undelivered.iter().map(|message| message.id).collect();
             if stage.may_be_delivered() {
                 assert_eq!((unsent, named), (vec![], vec![id]), "{case}");
             } else {
                 assert_eq!((unsent, named), (vec![id], vec![]), "{case}");
-                assert_eq!(removed.unsent[0].1.attachments[0].data.len(), 60_000, "{case}");
+                assert_eq!(removed.unsent[0].content.attachments[0].data.len(), 60_000, "{case}");
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
             assert_eq!(bag.lock().unwrap().len(), delivered, "{case}: nothing goes out after the removal");
@@ -631,7 +631,7 @@ async fn nothing_more_is_sent_once_an_accounts_sending_is_stopped() {
     drop(stop);
     assert!(!core.sending_stopped(account), "a removal that failed lets it send again");
     let removed = core.remove_account_with_outgoing(account).unwrap();
-    assert_eq!(removed.unsent.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [next], "the first was sent");
+    assert_eq!(removed.unsent.iter().map(|message| message.outbox).collect::<Vec<_>>(), [next], "the first was sent");
     assert!(removed.undelivered.is_empty());
 }
 

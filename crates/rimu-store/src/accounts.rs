@@ -3,12 +3,36 @@
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 use crate::db::Store;
+use crate::drafts::{DraftContent, DraftId};
 use crate::error::{Result, StoreError};
 use crate::imap_security::ImapSecurity;
 use crate::ingest::delete_orphans;
+use crate::left_drafts::{leave_drafts, new_draft_id, GoingDrafts};
 use crate::types::{
     Account, AccountId, AuthKind, Mailbox, MailboxId, MailboxRole, SignatureOptions, SignaturePlacement, SyncCursor,
 };
+
+/// What [`Store::remove_account_with_outgoing`] deleted and kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovedRows {
+    /// The ids of the deleted messages.
+    pub messages: Vec<rimu_model::DocId>,
+    /// The saved drafts that are without an account now, under their ids.
+    pub drafts: Vec<DraftId>,
+    /// The messages of the outbox that are drafts without an account now, oldest first.
+    pub unsent: Vec<UnsentDraft>,
+}
+
+/// A message of the outbox that became a draft when its account was removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsentDraft {
+    /// The entry it had in the outbox.
+    pub outbox: crate::OutboxId,
+    /// The draft without an account it is now ([`Store::left_drafts`]).
+    pub draft: DraftId,
+    /// What it says.
+    pub content: DraftContent,
+}
 
 /// Columns selected for an [`Account`], in the order [`account_from_row`] reads them.
 const ACCOUNT_COLUMNS: &str = "id, email, display_name, imap_host, imap_port, smtp_host, smtp_port, signature, auth, \
@@ -205,7 +229,7 @@ impl Store {
     /// looked at. After the commit the files of its messages, outbox entries
     /// and draft attachments, and those kept from a database that was
     /// replaced (see `kept_files.rs`), are deleted, each unless a message, outbox entry
-    /// or draft attachment of another account still uses the same bytes; a
+    /// or draft attachment that is left still uses the same bytes; a
     /// file that cannot be deleted is logged and left behind, since the
     /// account is gone by then. Returns the ids of the messages deleted with
     /// it, which the caller must also remove from the search indexes, or
@@ -214,21 +238,26 @@ impl Store {
     /// (see [`Store::fenced`]). The id is never issued again
     /// (`next_account_id`).
     pub fn remove_account(&self, account: AccountId) -> Result<Vec<rimu_model::DocId>> {
-        Ok(self.remove_account_with_outgoing(account)?.0)
+        Ok(self.remove_account_with_outgoing(account, None, &mut |_| None)?.messages)
     }
 
-    /// [`Store::remove_account`] that also says what the outbox held, read in
-    /// the same transaction, so that a message queued just before is among
-    /// it and one queued later is refused.
+    /// [`Store::remove_account`] that keeps what the user wrote, as drafts
+    /// without an account ([`Store::left_drafts`]), in the same transaction.
     ///
-    /// Input: the account. Returns the ids of the deleted messages and the
-    /// deleted outbox entries of every state, oldest first; fails as
-    /// [`Store::remove_account`], with nothing deleted.
+    /// Inputs: the account, the saved drafts that go with it
+    /// ([`Store::drafts_going_with`]; `None` for all), and what is asked
+    /// about every entry of its outbox, oldest first: the draft it becomes,
+    /// or `None` for one that goes. A message queued just before is among
+    /// them, and one queued later is refused. Returns what was deleted and
+    /// kept; fails as [`Store::remove_account`], with nothing changed.
     pub fn remove_account_with_outgoing(
         &self,
         account: AccountId,
-    ) -> Result<(Vec<rimu_model::DocId>, Vec<crate::RemovedOutgoing>)> {
-        let (messages, files, outgoing) = self.write(|tx| {
+        going: Option<&GoingDrafts>,
+        unsent: &mut dyn FnMut(&crate::RemovedOutgoing) -> Option<DraftContent>,
+    ) -> Result<RemovedRows> {
+        let mut put = Vec::new();
+        let written = self.write(|tx| {
             let exists: bool =
                 tx.query_row("SELECT EXISTS (SELECT 1 FROM account WHERE id = ?1)", params![account.0], |row| {
                     row.get(0)
@@ -236,7 +265,18 @@ impl Store {
             if !exists {
                 return Err(StoreError::NotFound("account"));
             }
-            let outgoing = self.outgoing_to_remove(tx, account)?;
+            let drafts = match going {
+                Some(going) => leave_drafts(tx, account, going)?,
+                None => Vec::new(),
+            };
+            let mut kept = Vec::new();
+            for message in self.outgoing_to_remove(tx, account)? {
+                if let Some(content) = unsent(&message) {
+                    let draft = new_draft_id(tx)?;
+                    self.write_left_draft(tx, draft, &content, None, message.item.queued_at, &mut put)?;
+                    kept.push(UnsentDraft { outbox: message.item.id, draft, content });
+                }
+            }
             self.note_removed_account(account);
             tx.execute(
                 "DELETE FROM mailbox_message WHERE mailbox_id IN (SELECT id FROM mailbox WHERE account_id = ?1)",
@@ -259,8 +299,17 @@ impl Store {
                 stmt.query_map(params![account.0], |row| row.get(0))?.collect::<rusqlite::Result<Vec<Vec<u8>>>>()?;
             drop(stmt);
             tx.execute("DELETE FROM account WHERE id = ?1", params![account.0])?;
-            Ok((messages, files, outgoing))
-        })?;
+            Ok((messages, files, drafts, kept))
+        });
+        let (messages, files, drafts, unsent) = match written {
+            Ok(written) => written,
+            Err(error) => {
+                for hash in &put {
+                    self.discard_blob_if_unused(hash);
+                }
+                return Err(error);
+            }
+        };
         let mut removed = Vec::with_capacity(messages.len());
         for (id, hash) in &messages {
             self.discard_stored_hash(hash);
@@ -269,7 +318,7 @@ impl Store {
         for hash in &files {
             self.discard_stored_hash(hash);
         }
-        Ok((removed, outgoing))
+        Ok(RemovedRows { messages: removed, drafts, unsent })
     }
 
     /// Set the name an account signs in with.

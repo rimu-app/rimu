@@ -531,7 +531,18 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   deletes the account reads its outbox first, and `remove_account` returns
   it: a message that was surely not handed to the server as a draft
   (`RemovedAccount.unsent`), one the server may have with its subject and
-  what is known (`undelivered`). One that was sent is not mentioned. A sync of that account still running
+  what is known (`undelivered`). One that was sent is not mentioned.
+  The same transaction keeps those drafts, and the saved ones that do not go
+  with the account, as drafts without an account (`left_draft`,
+  `left_draft_attachment`, migration 0080; `left_drafts.rs`). They have their
+  own tables, which no list, sync, upload or search reads, and keep the id
+  they had in `draft`. One leaves in the transaction that saves it in an
+  account, queues it or throws it away (`Store::save_draft`, the outbox's
+  `enqueue`, `Store::delete_draft`, each called with that id), so after a
+  crash it is in one place. Its files count as used (`BLOB_IN_USE`).
+  `Store::drafts_going_with` says which saved drafts go, before the removal
+  waits for anything: one made or saved again after that stays.
+  A sync of that account still running
   meanwhile stores nothing more and fails with `NotFound`. Account ids are
   reused by SQLite (no `AUTOINCREMENT`; mailbox ids were too before
   migration 0035), so this does not rest on the rows being gone: see

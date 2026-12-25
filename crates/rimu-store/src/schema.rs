@@ -84,6 +84,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0077_acted_on_copies.sql"),
     include_str!("../migrations/0078_template_keys.sql"),
     include_str!("../migrations/0079_outside_only.sql"),
+    include_str!("../migrations/0080_left_drafts.sql"),
 ];
 
 /// The newest schema version this build knows.
