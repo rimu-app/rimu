@@ -1,4 +1,5 @@
-//! Moves on a server without `MOVE`, and the copies they may leave behind.
+//! Moves on a server without `MOVE`, and the copies they may leave behind; and
+//! whether the copy an added label made is still there.
 //!
 //! Such a move is a `UID COPY`, a deletion mark on the original and, where the
 //! server can, its `UID EXPUNGE`. Each of them may be refused, or done without
@@ -12,10 +13,10 @@
 use async_imap::types::Flag;
 use async_imap::Session;
 use rimu_core::Core;
-use rimu_store::{AccountId, Action, ActionId, CopiedMove, CopiedMoveId, KnownUids, MailboxId, PassFence, Refused, ServerPlace};
+use rimu_store::{AccountId, Action, ActionId, CopiedMove, CopiedMoveId, KnownUids, LabelCopy, MailboxId, PassFence, Refused, ServerPlace};
 
 use crate::actions::{blocking, copy_command, flush_lock, refusal, store, under_fence, CopiedUid, Opened, Sent};
-use crate::commands::{self, uid_fetch};
+use crate::commands::{self, uid_fetch, uid_search};
 use crate::connect::ImapStream;
 use crate::error::{Result, SyncError};
 use crate::timeout::{self, within};
@@ -66,6 +67,38 @@ pub(crate) async fn copy_still_there<S: ImapStream>(
         }
         Err(reason) => Ok(Err(Sent::refused_before(reason))),
     }
+}
+
+/// What the mailbox of a label has of a message whose label is to be undone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LabelFound {
+    /// The copy the label made.
+    Own,
+    /// Another copy: that one is gone and the label was given again.
+    Another,
+    /// No copy: the label is off already.
+    None,
+    /// The server refused to say, for this reason.
+    Refused(String),
+}
+
+/// Look whether the copy an added label made is still there.
+///
+/// Inputs: the session (the label's mailbox is selected and stays so) and the
+/// copy. Without Gmail's id of the message nobody can tell that the label is
+/// off, and it counts as given again. Errors mean the connection is unusable.
+pub(crate) async fn label_still_there<S: ImapStream>(session: &mut Session<S>, copy: &LabelCopy) -> Result<LabelFound> {
+    match look(session, &copy.place).await? {
+        Ok(Found::There | Found::Marked) => return Ok(LabelFound::Own),
+        Ok(Found::Gone) => {}
+        Err(reason) => return Ok(LabelFound::Refused(reason)),
+    }
+    let Some(gmail_id) = copy.gmail_id else { return Ok(LabelFound::Another) };
+    Ok(match commands::refusal(uid_search(session, &format!("X-GM-MSGID {gmail_id}")).await)? {
+        Ok(found) if found.is_empty() => LabelFound::None,
+        Ok(_) => LabelFound::Another,
+        Err(reason) => LabelFound::Refused(reason),
+    })
 }
 
 /// Whether an earlier attempt at a move was done, although its copy has no name.

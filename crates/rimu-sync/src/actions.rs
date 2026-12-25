@@ -13,7 +13,7 @@ use rimu_store::{
 use crate::batches::{works, Flush, Work};
 use crate::commands;
 use crate::connect::ImapStream;
-use crate::copied_moves::{self, CopyMove};
+use crate::copied_moves::{self, CopyMove, LabelFound};
 use crate::error::{Result, SyncError};
 use crate::forwarded::{keeps_forwarded, FORWARDED_KEYWORD};
 use crate::refusals::is_temporary;
@@ -347,7 +347,9 @@ pub(crate) struct Server {
 /// is a protocol error, as for EXAMINE in the sync, never a renumbering.
 /// Last before its first command the action is claimed
 /// ([`rimu_store::Store::claim_action_for`]): one undone up to then is not
-/// sent, nor is a label the message has by then.
+/// sent, nor is a label the message has by then. The undo of an added label
+/// is sent only while the copy that made is in the label's mailbox: Gmail takes
+/// a label off the message, whichever copy stands for it.
 /// Each command's tagged answer is read: a STORE or EXPUNGE refused with NO
 /// or BAD rejects the action, a closed connection is an error. Returns
 /// whether the server applied or refused it, or that it is held or gone;
@@ -376,6 +378,15 @@ async fn send<S: ImapStream>(
         }
     };
     let (mailbox, uid) = (target.mailbox, target.uid);
+    if let Some(copy) = &target.label_copy {
+        *selected = None;
+        match copied_moves::label_still_there(session, copy).await? {
+            LabelFound::Own => {}
+            LabelFound::None => return Ok(Sent::Applied(None)),
+            LabelFound::Another => return Ok(Sent::refused_unsent("the label was given again meanwhile")),
+            LabelFound::Refused(reason) => return Ok(Sent::refused_before(reason)),
+        }
+    }
     let made = match action.kind {
         ActionKind::Move { .. } => {
             match copied_moves::copy_still_there(core, fence, session, selected, action).await? {
