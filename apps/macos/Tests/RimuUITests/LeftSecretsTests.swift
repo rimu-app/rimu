@@ -15,6 +15,8 @@ final class LeftSecretsTests: XCTestCase {
         let refused: LockedBox<Set<String>> = LockedBox([])
         /// Every deletion asked for, as "service|account".
         let deletions: LockedBox<[String]> = LockedBox([])
+        /// Whether nothing can be stored.
+        let refusesWrites: LockedBox<Bool> = LockedBox(false)
         /// Waited for by each deletion while set.
         let gate: LockedBox<DispatchSemaphore?> = LockedBox(nil)
 
@@ -22,7 +24,12 @@ final class LeftSecretsTests: XCTestCase {
         var secrets: SecretStore {
             SecretStore(
                 dataDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("rimu-none-\(UUID().uuidString)"),
-                writer: { service, account, secret in self.stored.update { $0["\(service)|\(account)"] = secret } },
+                writer: { service, account, secret in
+                    if self.refusesWrites.value {
+                        throw SystemKeychain.WriteError(status: errSecInteractionNotAllowed)
+                    }
+                    self.stored.update { $0["\(service)|\(account)"] = secret }
+                },
                 remover: { service, account in
                     self.deletions.update { $0.append("\(service)|\(account)") }
                     self.gate.value?.wait()
@@ -184,6 +191,95 @@ final class LeftSecretsTests: XCTestCase {
         await model.leftSecrets.retry(service: service)
         XCTAssertEqual(items.secrets.secret(for: "one@example.com"), "s3cret")
         XCTAssertEqual(items.deletions.value, [])
+    }
+
+    /// Fill in the form for an account and connect.
+    ///
+    /// - Parameters:
+    ///   - address: The address.
+    ///   - model: The app.
+    /// - Returns: The new account's id.
+    private func connect(_ address: String, in model: AppModel) async throws -> Int64? {
+        model.onboardingClosed()
+        model.beginOnboarding()
+        let onboarding: OnboardingModel = try XCTUnwrap(model.onboarding)
+        onboarding.choose(.other)
+        onboarding.setEmail(address)
+        await onboarding.guessTask?.value
+        await onboarding.hostingTask?.value
+        onboarding.password = "fresh"
+        return await onboarding.connect()
+    }
+
+    /// When the account cannot be added, what the Keychain held before is
+    /// there again: another item, only a former name's, or nothing.
+    func testAnAccountThatCannotBeAdded() async throws {
+        let current: String = "\(SecretStore.keychainService)|new@example.com"
+        let former: String = "\(SecretStore.legacyKeychainServices[0])|new@example.com"
+        for before in [[:], [current: "older"], [former: "oldest"]] {
+            let items: Items = Items()
+            items.stored.update { $0 = before }
+            let (service, model) = await launch(items, MemoryPreferences())
+            service.failAddAccount(with: CocoaError(.fileWriteOutOfSpace))
+            let failed: Int64? = try await connect("new@example.com", in: model)
+            XCTAssertNil(failed)
+            XCTAssertEqual(items.stored.value, before)
+            XCTAssertEqual(model.leftSecrets.addresses, [])
+
+            service.failAddAccount(with: nil)
+            let added: Int64? = try await connect("new@example.com", in: model)
+            XCTAssertNotNil(added)
+            await model.leftSecrets.retry(service: service)
+            XCTAssertEqual(items.secrets.secret(for: "new@example.com"), "fresh")
+        }
+    }
+
+    /// The same for an address whose old secret was still to be deleted: old
+    /// and new go, and what cannot be deleted then is tried again at the next launch.
+    func testAFailedAddingOverALeftSecret() async throws {
+        let items: Items = Items()
+        let preferences: MemoryPreferences = MemoryPreferences()
+        preferences.set(["new@example.com"], forKey: LeftSecrets.addressesKey)
+        items.fill("new@example.com")
+        items.refused.update { $0 = [SecretStore.keychainService] }
+        let (service, model) = await launch(items, preferences)
+        service.failAddAccount(with: CocoaError(.fileWriteOutOfSpace))
+        let failed: Int64? = try await connect("New@example.com", in: model)
+        XCTAssertNil(failed)
+        XCTAssertEqual(Set(model.leftSecrets.addresses), ["new@example.com", "New@example.com"], "both are left")
+
+        items.refused.update { $0 = [] }
+        let (next, later) = await launch(items, preferences)
+        await later.leftSecrets.retry(service: next)
+        XCTAssertEqual(items.stored.value, [:])
+        XCTAssertNil(preferences.object(forKey: LeftSecrets.addressesKey))
+    }
+
+    /// A Keychain that does not take the new secret leaves the old one to be deleted.
+    func testASecretThatCannotBeStored() async throws {
+        let items: Items = Items()
+        let preferences: MemoryPreferences = MemoryPreferences()
+        preferences.set(["new@example.com"], forKey: LeftSecrets.addressesKey)
+        items.fill("new@example.com")
+        items.refused.update { $0 = [SecretStore.keychainService] }
+        items.refusesWrites.update { $0 = true }
+        let (_, model) = await launch(items, preferences)
+        let failed: Int64? = try await connect("new@example.com", in: model)
+        XCTAssertNil(failed)
+        XCTAssertEqual(model.leftSecrets.addresses, ["new@example.com"])
+    }
+
+    /// An account that is there keeps its working secret when connecting it again fails.
+    func testAnExistingAccountKeepsItsSecret() async throws {
+        let items: Items = Items()
+        items.fill("one@example.com")
+        let (service, model) = await launch(items, MemoryPreferences())
+        service.failAddAccount(with: CocoaError(.fileWriteOutOfSpace))
+        let failed: Int64? = try await connect("one@example.com", in: model)
+        XCTAssertNil(failed)
+        XCTAssertEqual(items.secrets.secret(for: "one@example.com"), "s3cret")
+        await model.leftSecrets.retry(service: service)
+        XCTAssertEqual(items.secrets.secret(for: "one@example.com"), "s3cret")
     }
 
     /// Adding the address again while the retry deletes: the new secret is

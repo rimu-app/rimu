@@ -83,9 +83,24 @@ final class LeftSecrets {
     /// come after that. Waits for one under way.
     ///
     /// - Parameter address: The address.
-    func keep(_ address: String) async {
+    /// - Returns: The addresses let go of, for `giveBack(_:service:)` when
+    ///   no account uses the new secret in the end.
+    func keep(_ address: String) async -> [String] {
+        let left: [String] = addresses.filter { $0.lowercased() == address.lowercased() }
         forget(address)
         _ = await deletion?.value
+        return left
+    }
+
+    /// Secrets that no account uses, since adding one failed: try to delete
+    /// them, now and at the next launch.
+    ///
+    /// - Parameters:
+    ///   - left: Their addresses; one an account uses after all keeps its secret.
+    ///   - service: Knows the accounts.
+    func giveBack(_ left: [String], service: MailService) async {
+        left.forEach(list)
+        await retry(service: service)
     }
 
     /// Delete the secret of a listed address after the deletions under way,
@@ -104,7 +119,8 @@ final class LeftSecrets {
             } catch {
                 return error
             }
-            forget(address)
+            // Only this spelling: the Keychain tells them apart, and another one's item may be left.
+            addresses.removeAll { $0 == address }
             return nil
         }
         deletion = next

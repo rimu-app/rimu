@@ -747,6 +747,9 @@ The label column and the box grow with the text size.
   the account is removed, in case the app ends in between) and the
   deletion tried again, silently, at every launch until it works or the
   address is added again.
+  When adding an account fails after its secret was stored, the Keychain
+  gets back what it had for the address, and a secret still to be deleted is
+  deleted or stays noted.
   Removing the last account closes Settings and opens onboarding.
 - Shortcuts: the Preset control (Gmail, Apple Mail, Outlook; Gmail is the
   default, the choice is kept as `shortcuts.preset` and applies at once),
