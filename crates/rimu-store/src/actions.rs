@@ -871,10 +871,11 @@ fn waiting_opposite(tx: &Transaction<'_>, action: &Action) -> Result<Option<Acti
 /// synced. It waits as long as the action it reverses is queued. Then, with
 /// a server copy where that action put one, it becomes an ordinary action on
 /// that copy, which leaves the list there. It is given up when the user did
-/// the same again since, when no copy turned up within a day, and when the
-/// server refused the action: that one may still have been carried out by an
-/// attempt without an answer, so this is decided by where the next complete
-/// sync, if there is one within that day, finds the message. Returns whether the opposite can be sent now.
+/// the same again since, and when a complete sync found no copy, a day after
+/// the undo or as soon as the server refused the action: that one may still
+/// have been carried out by an attempt without an answer. Until such a sync
+/// it waits, however long the device is offline. Returns whether the
+/// opposite can be sent now.
 fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<bool> {
     let Some(Queued { action, prev_flags, not_before, .. }) = load_action(tx, id)? else { return Ok(false) };
     let back_to = match action.kind {
@@ -898,13 +899,11 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<
             .prepare_cached("SELECT 1 FROM action WHERE id = ?1 AND refused_since IS NOT NULL")?
             .exists([id.0])?,
     };
-    let expired = not_before < now - DONE_RETENTION_SECS;
     if refused && !synced {
-        if expired {
-            revert(tx, &action, prev_flags)?;
-        }
         return Ok(false);
     }
+    // Without a sync of every mailbox, no copy only means that nobody looked.
+    let expired = synced && not_before < now - DONE_RETENTION_SECS;
     let done_again = tx.prepare_cached(&format!("{made_by} AND id > ?3"))?.exists(params![doc, mailbox, id.0])?;
     let back_already = match back_to {
         Some(home) => newest_server_copy(tx, home, action.doc_id)?.is_some(),

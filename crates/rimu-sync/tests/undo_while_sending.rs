@@ -264,6 +264,44 @@ async fn what_was_undone_after_a_lost_answer_is_undone_although_the_retry_is_ref
     }
 }
 
+/// The same, and then the device is offline for more than a day: the undo
+/// waits for the first sync that can tell where the message is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undo_that_waits_for_a_sync_does_not_expire_before_it() {
+    for (kind, refused) in [("label", true), ("move", true), ("move", false)] {
+        let case = format!("{kind}, refused: {refused}");
+        let f = gmail().await;
+        let store = f.core.store();
+        let (inbox, work) = (f.id("INBOX"), f.id("Work"));
+        let note = doc(&f, inbox, "Note 1");
+        let action = if kind == "label" {
+            store.enqueue_add_label(inbox, note, work, 0, 0).unwrap().unwrap()
+        } else {
+            store.enqueue_move(inbox, note, work, 0, 0).unwrap()
+        };
+        if refused {
+            f.on_server("INBOX", |m| m.drop_after_change = true);
+            f.flush().await.unwrap_err();
+            f.on_server("INBOX", |m| (m.drop_after_change, m.refuse_next_select) = (false, true));
+            assert!(f.core.undo(action).unwrap(), "{case}");
+            assert_eq!(f.flush().await.unwrap().rejected, 1, "{case}");
+        } else {
+            // Moved, but the server did not say where the copy is.
+            f.on_server("INBOX", |m| m.no_copyuid = true);
+            let (flushed, undone) = flush_and_meanwhile(&f, "INBOX", Held::Change, |core| core.undo(action).unwrap()).await;
+            assert_eq!((flushed.applied, undone), (1, true), "{case}");
+        }
+        f.flush_at(now() + 3 * 86_400).await.unwrap();
+        assert_eq!(on_server(&f, "Work"), ["Note 1"], "{case}: nobody looked yet");
+        assert_eq!((here(&f, "INBOX"), here(&f, "Work")), (own(&["Note 1"]), own(&[])), "{case}");
+        f.sync().await;
+        assert_eq!((on_server(&f, "INBOX"), on_server(&f, "Work")), (own(&["Note 1"]), own(&[])), "{case}");
+        f.sync().await;
+        assert_eq!((here(&f, "INBOX"), here(&f, "Work")), (own(&["Note 1"]), own(&[])), "{case}");
+        assert_nothing_queued(&f, &case);
+    }
+}
+
 /// Texts as strings.
 fn own(texts: &[&str]) -> Vec<String> {
     texts.iter().map(|text| text.to_string()).collect()

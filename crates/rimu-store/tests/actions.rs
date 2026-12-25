@@ -140,7 +140,8 @@ fn a_claimed_move_goes_back_once_its_new_copy_is_known() {
 }
 
 /// A way back whose copy never turns up does not stay for ever, and neither
-/// does the placeholder that stands for it.
+/// does the placeholder that stands for it. Only a sync of every mailbox can
+/// tell that there is no copy.
 #[test]
 fn a_way_back_without_a_copy_is_given_up_after_a_day() {
     let (_dir, store, inbox, archive) = fixture();
@@ -152,6 +153,8 @@ fn a_way_back_without_a_copy_is_given_up_after_a_day() {
     assert_eq!(store.settle_undone_actions(account, now + 3_600, true).unwrap(), 0);
     assert_eq!(flags_in(&store, inbox).len(), 1, "still waiting");
     assert_eq!(store.settle_undone_actions(account, now + 90_000, false).unwrap(), 0);
+    assert_eq!(flags_in(&store, inbox).len(), 1, "nobody looked");
+    assert_eq!(store.settle_undone_actions(account, now + 90_000, true).unwrap(), 0);
     assert!(flags_in(&store, inbox).is_empty() && store.pending_uids(archive).unwrap().is_empty());
 }
 
