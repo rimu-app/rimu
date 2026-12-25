@@ -352,10 +352,11 @@ fn what_is_lost_with_a_missing_file_is_told() {
 }
 
 /// The key of a template's file is taken over from a backup of Rimu's own
-/// only, and only when it is free: not one another template has, not one
-/// that names other bytes, and not one that is no key at all.
+/// only, also when another template has it. A damaged file under it is
+/// replaced. A key that is none, or whose file cannot be replaced, is not
+/// kept.
 #[test]
-fn a_template_files_key_is_kept_only_when_it_is_free() {
+fn a_template_files_key_is_kept_from_a_backup_of_rimus_own() {
     let dir = tempfile::tempdir().unwrap();
     let source = Store::open(&dir.path().join("source")).unwrap();
     let file = source.store_template_file("a.txt", "text/plain", b"a").unwrap();
@@ -376,20 +377,19 @@ fn a_template_files_key_is_kept_only_when_it_is_free() {
     let mine = taken.store_template_file_as(&file.key, "a.txt", "text/plain", b"a").unwrap().unwrap();
     taken.save_template(None, "Mine", "", "Mine", &[mine]).unwrap();
     taken.restore_backup(&backup, Origin::Own, NOW).unwrap();
-    assert!(keys(&taken)[0] == file.key && keys(&taken)[1] != file.key, "{:?}", keys(&taken));
+    assert_eq!(keys(&taken), [&*file.key, &*file.key], "shared, as the bytes are");
 
-    let other = Store::open(&dir.path().join("other")).unwrap();
-    other.store_template_file_as(&file.key, "b.txt", "text/plain", b"b").unwrap().unwrap();
-    other.restore_backup(&backup, Origin::Own, NOW).unwrap();
-    assert_eq!(bytes(&other, &file.key), Some(b"b".to_vec()), "left as it was");
-    assert_eq!(bytes(&other, &keys(&other)[0]), Some(b"a".to_vec()));
+    let damaged = Store::open(&dir.path().join("damaged")).unwrap();
+    damaged.store_template_file_as(&file.key, "a.txt", "text/plain", b"\0").unwrap().unwrap();
+    damaged.restore_backup(&backup, Origin::Own, NOW).unwrap();
+    assert_eq!((&keys(&damaged)[0], bytes(&damaged, &file.key)), (&file.key, Some(b"a".to_vec())));
 
     let unreadable = Store::open(&dir.path().join("unreadable")).unwrap();
     let path = crate::templates::file_path(&unreadable.template_files, &file.key).unwrap();
     std::fs::create_dir_all(path).unwrap();
     unreadable.restore_backup(&backup, Origin::Own, NOW).unwrap();
     assert_eq!(bytes(&unreadable, &keys(&unreadable)[0]), Some(b"a".to_vec()));
-    assert_eq!(other.store_template_file_as("../a", "a.txt", "text/plain", b"a").unwrap(), None);
+    assert_eq!(damaged.store_template_file_as("../a", "a.txt", "text/plain", b"a").unwrap(), None);
 }
 
 /// Files of a template that are gone or cannot be read: the export names

@@ -237,10 +237,11 @@ impl Store {
     ///
     /// Inputs: the key, the file name, its media type and its bytes. As
     /// [`Store::store_template_file`]; a file that is there with the same
-    /// bytes is used as it is. Whether a template has the key already is for
-    /// the caller to check. Returns the record, or `None` with nothing
-    /// written when the key is malformed or names a file with other bytes or one
-    /// that cannot be read.
+    /// bytes is used as it is, also by several templates. A key never names
+    /// other bytes, so anything else found there is damaged and is replaced:
+    /// the caller must be sure that these bytes are the key's. Returns the
+    /// record, or `None` with nothing written when the key is malformed or
+    /// what is there can be neither read nor replaced.
     pub(crate) fn store_template_file_as(
         &self,
         key: &str,
@@ -253,9 +254,12 @@ impl Store {
         }
         match self.template_file_data(key) {
             Ok(Some(there)) if there == data => {}
-            Ok(None) => self.write_template_file(key, data)?,
-            // Something else is there, or what cannot be read.
-            Ok(Some(_)) | Err(_) => return Ok(None),
+            Ok(None | Some(_)) => self.write_template_file(key, data)?,
+            Err(_) => {
+                if self.write_template_file(key, data).is_err() {
+                    return Ok(None);
+                }
+            }
         }
         let (filename, mime, key) = (filename.to_string(), mime.to_string(), key.to_string());
         Ok(Some(TemplateFile { filename, mime, size: data.len() as u64, key }))

@@ -131,19 +131,14 @@ impl Restore<'_> {
     /// Write a template's file.
     ///
     /// Inputs: the file as the backup has it, and its bytes. From a backup of
-    /// Rimu's own it keeps its key when no template here has that one: the
-    /// same backup can then give the file back again, should it go missing
-    /// before the next backup. Otherwise it gets a new key. Returns the
-    /// record for its row.
+    /// Rimu's own it keeps its key, also when other templates have the same
+    /// one: the same backup can then give the file back to each of them
+    /// again, should it go missing before the next backup. Otherwise it gets a
+    /// new key. Returns the record for its row.
     fn store_file(&self, file: &TemplateFileData, bytes: &[u8]) -> Result<TemplateFile> {
-        let keeps_key = match self.origin {
-            Origin::Own => !self.tx.prepare_cached("SELECT 1 FROM template_file WHERE key = ?1")?.exists([&file.key])?,
-            Origin::ChosenFile => false,
-        };
-        let stored = if keeps_key {
-            self.store.store_template_file_as(&file.key, &file.filename, &file.mime, bytes)?
-        } else {
-            None
+        let stored = match self.origin {
+            Origin::Own => self.store.store_template_file_as(&file.key, &file.filename, &file.mime, bytes)?,
+            Origin::ChosenFile => None,
         };
         match stored {
             Some(stored) => Ok(stored),
