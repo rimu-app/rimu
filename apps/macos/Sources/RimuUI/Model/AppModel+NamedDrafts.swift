@@ -48,4 +48,36 @@ extension AppModel {
         }
         return .delete
     }
+
+    /// A draft was saved or taken out of the Outbox. When its account is
+    /// being removed its editor is held, so that it can be settled with the
+    /// open ones, whether it is closed by then or not (`settleDrafts`).
+    ///
+    /// - Parameter editor: The draft's editor.
+    func noteWritten(_ editor: ComposeModel) {
+        if accountRemovals[editor.draft.accountID] != nil {
+            settings.namedDrafts.noteWritten(editor, of: editor.draft.accountID)
+        }
+    }
+
+    /// A waiting message became a saved draft, which has no editor. When its
+    /// account is being removed it gets one, without a window, that is held.
+    ///
+    /// - Parameters:
+    ///   - draftID: The saved draft.
+    ///   - accountID: The account the message was to be sent from.
+    func noteTakenBack(_ draftID: Int64, of accountID: Int64) async {
+        guard accountRemovals[accountID] != nil else {
+            return
+        }
+        let service: MailService = self.service
+        guard let info = try? await Background.run({ try service.loadDraft(draftId: draftID) }),
+            compose.editors(ofDraft: draftID).isEmpty, !compose.isGone(draftID)
+        else {
+            return
+        }
+        let editor: ComposeModel = makeComposeModel(ComposeDraft(info: info), focus: .body, savedDraftID: draftID)
+        editor.isCancelledMessage = true
+        noteWritten(editor)
+    }
 }

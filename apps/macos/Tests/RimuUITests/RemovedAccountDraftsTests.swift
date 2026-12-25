@@ -301,6 +301,92 @@ final class RemovedAccountDraftsTests: XCTestCase {
         XCTAssertEqual(service.savedDraft(saved)?.accountId, 2)
     }
 
+    /// Another account is chosen in From while the drafts are being settled:
+    /// during the look for the message the draft forwards, or while it is
+    /// saved for the account the dialog named. The last choice counts, with
+    /// its signature, in the window and in the one saved draft.
+    func testAnAccountChosenWhileTheDraftsAreSettled() async throws {
+        for whileSaving in [false, true] {
+            let (service, model) = await makeRig()
+            service.addMessages([21], to: 20, read: true)
+            let editor: ComposeModel = try write(model, subject: "A")
+            editor.forwardOf = 21
+            await editor.saveNow()
+            model.askToRemove(1)
+            service.holdRemoval()
+            let removal: Task<RemovalOutcome, Never> = Task { await model.confirmRemoval(keepsDrafts: true) }
+            try await QuickReplyFixtures.waitUntil { service.isRemoving(1) }
+            if whileSaving {
+                service.saveDelay = 0.3
+                service.releaseRemoval()
+                try await QuickReplyFixtures.waitUntil { editor.draft.accountID == 2 }
+            } else {
+                let entered: XCTestExpectation = expectation(description: "being settled")
+                entered.assertForOverFulfill = false
+                service.beforeMessageRowHook = {
+                    entered.fulfill()
+                    Thread.sleep(forTimeInterval: 0.3)
+                }
+                service.releaseRemoval()
+                await fulfillment(of: [entered], timeout: 5)
+                XCTAssertEqual(editor.draft.accountID, 1)
+            }
+            editor.chooseFrom(accountID: 3, email: "club@example.com")
+            let outcome: RemovalOutcome = await removal.value
+            XCTAssertEqual(outcome, .removed)
+            service.saveDelay = 0
+            await editor.saveNow()
+            XCTAssertEqual(editor.draft.accountID, 3)
+            XCTAssertEqual(editor.currentFrom?.email, "club@example.com")
+            XCTAssertTrue(editor.draft.markdown.contains("-- Club"))
+            XCTAssertFalse(editor.draft.markdown.contains("-- Personal"))
+            XCTAssertEqual(try savedAccounts(service), [3], "saved once")
+            let saved: Int64 = try XCTUnwrap(editor.savedDraftID)
+            XCTAssertTrue(service.savedDraft(saved)?.markdown.contains("-- Club") == true)
+            XCTAssertTrue(model.compose.models[editor.id] === editor, "its window stays")
+        }
+    }
+
+    /// The same for a draft that Remove deletes: one that got another
+    /// account in time is that account's.
+    func testAnAccountChosenWhileTheDraftIsDeleted() async throws {
+        let (service, model) = await makeRig()
+        service.addMessages([21], to: 20, read: true)
+        let editor: ComposeModel = try write(model, subject: "A")
+        editor.forwardOf = 21
+        await editor.saveNow()
+        model.askToRemove(1)
+        let entered: XCTestExpectation = expectation(description: "being settled")
+        entered.assertForOverFulfill = false
+        service.beforeMessageRowHook = {
+            entered.fulfill()
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        let removal: Task<RemovalOutcome, Never> = Task { await model.confirmRemoval() }
+        await fulfillment(of: [entered], timeout: 5)
+        editor.chooseFrom(accountID: 3, email: "club@example.com")
+        let outcome: RemovalOutcome = await removal.value
+        XCTAssertEqual(outcome, .removed)
+        XCTAssertFalse(editor.isDiscarded)
+        XCTAssertEqual(try savedAccounts(service), [3])
+    }
+
+    /// A saved reply of another account, open and not changed: closing its
+    /// window after the removal keeps it, as before.
+    func testAnotherAccountsReplyIsKeptWhenItsWindowCloses() async throws {
+        let (service, model) = await makeRig()
+        service.addMessages([21], to: 20, read: true)
+        var draft: ComposeDraft = ComposeDraft(accountID: 2, to: "ann@example.com", subject: "Re: A", markdown: "Words")
+        draft.inReplyTo = 21
+        let id: Int64 = try service.saveDraft(draftId: nil, draft: draft.info())
+        await model.openSavedDraft(id)
+        model.askToRemove(1)
+        let outcome: RemovalOutcome = await model.confirmRemoval()
+        XCTAssertEqual(outcome, .removed)
+        await model.compose.closeWindow(try XCTUnwrap(model.compose.models.values.first))
+        XCTAssertEqual(try service.drafts().map(\.id), [id])
+    }
+
     /// A removal that failed changed no draft, and Retry asks about them again.
     func testRetryAsksAgain() async throws {
         let (service, model) = await makeRig()

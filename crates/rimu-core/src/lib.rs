@@ -208,7 +208,7 @@ pub struct Core {
     index_gate: Mutex<()>,
     /// Which search indexes hold entries of deleted messages (see
     /// `index_leftovers`).
-    index_leftovers: Mutex<index_leftovers::Leftovers>,
+    index_leftovers: Mutex<index_leftovers::LeftoversNote>,
     /// Held for the whole of a [`Core::recognize_step`], so that one file at
     /// a time is recognized. Nothing else waits for it.
     recognizing: Mutex<()>,
@@ -279,7 +279,7 @@ impl Core {
         }
         let trackers = trackers::load_tracker_list(&store)?;
         let encryption = encrypted_mail::EncryptionState::new(encrypted_mail::stored_search_setting(&store)?);
-        let index_leftovers = Mutex::new(index_leftovers::noted(&store)?);
+        let index_leftovers = Mutex::new(index_leftovers::LeftoversNote::read(&store)?);
         let core = Self {
             store,
             index,
@@ -718,9 +718,19 @@ impl Core {
             for id in ids {
                 vectors.remove(*id).map_err(CoreError::Search)?;
             }
-            vectors.flush().map_err(CoreError::Search)?;
         }
-        Ok(())
+        self.flush_vectors()
+    }
+
+    /// Write what was changed in the vector store to disk, also what an
+    /// earlier call could not write. Does nothing without an embedder.
+    /// Returns the store's error; the changes then still wait to be written.
+    fn flush_vectors(&self) -> Result<()> {
+        let Some(semantic) = &self.semantic else {
+            return Ok(());
+        };
+        let mut vectors = semantic.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        vectors.flush().map_err(CoreError::Search)
     }
 
     /// Search mail.

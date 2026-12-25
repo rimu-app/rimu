@@ -56,28 +56,51 @@ impl Leftovers {
     }
 }
 
-/// What an earlier run noted.
-///
-/// Input: the store. Returns the noted state, or the store's error.
-pub(crate) fn noted(store: &Store) -> Result<Leftovers> {
-    Ok(Leftovers::from_setting(store.setting(LEFTOVERS_SETTING)?.as_deref()))
+/// What is noted, here and in the store.
+#[derive(Debug)]
+pub(crate) struct LeftoversNote {
+    /// What was found and nobody looks at yet.
+    waiting: Leftovers,
+    /// What a look that runs now is about.
+    looked_at: Leftovers,
+    /// What the setting says. It differs from the rest after a write that
+    /// failed, until a later one works.
+    stored: Leftovers,
+}
+
+impl LeftoversNote {
+    /// Read what an earlier run noted.
+    ///
+    /// Input: the store. Returns the note, or the store's error.
+    pub(crate) fn read(store: &Store) -> Result<Self> {
+        let stored = Leftovers::from_setting(store.setting(LEFTOVERS_SETTING)?.as_deref());
+        Ok(Self { waiting: stored, looked_at: Leftovers::Nowhere, stored })
+    }
+
+    /// Bring the setting in line with the note, if it is not. A failure is
+    /// logged; every later call tries again.
+    fn store(&mut self, store: &Store) {
+        let now = self.waiting.max(self.looked_at);
+        if now == self.stored {
+            return;
+        }
+        match store.set_setting(LEFTOVERS_SETTING, now.as_setting()) {
+            Ok(()) => self.stored = now,
+            Err(error) => tracing::warn!(%error, "could not note what is left of deleted messages in the search index"),
+        }
+    }
 }
 
 impl Core {
     /// Note that indexes hold entries of messages the store deleted.
     ///
     /// Input: which ones, in addition to what is noted already. When the
-    /// note cannot be stored it still holds until the core closes; the
-    /// failure is logged.
+    /// note cannot be stored it still holds until the core closes, and
+    /// storing it is tried again with the next note or [`Core::index_pending`].
     pub(crate) fn note_index_leftovers(&self, found: Leftovers) {
-        let mut noted = self.index_leftovers.lock().unwrap_or_else(PoisonError::into_inner);
-        if found <= *noted {
-            return;
-        }
-        *noted = found;
-        if let Err(error) = self.store.set_setting(LEFTOVERS_SETTING, found.as_setting()) {
-            tracing::warn!(%error, "could not note that deleted messages are still in the search index");
-        }
+        let mut note = self.index_leftovers.lock().unwrap_or_else(PoisonError::into_inner);
+        note.waiting = note.waiting.max(found);
+        note.store(&self.store);
     }
 
     /// Delete what is left over in the indexes this core has, if anything is
@@ -88,33 +111,36 @@ impl Core {
     /// the note for the vectors stays. A failure is logged and the note kept
     /// for the next call: it must not stop new mail from being indexed.
     pub(crate) fn clear_index_leftovers(&self) {
-        let remaining = if self.semantic.is_some() { Leftovers::Nowhere } else { Leftovers::Vectors };
-        let before = {
-            let mut noted = self.index_leftovers.lock().unwrap_or_else(PoisonError::into_inner);
-            if *noted <= remaining {
+        let out_of_reach = if self.semantic.is_some() { Leftovers::Nowhere } else { Leftovers::Vectors };
+        {
+            let mut note = self.index_leftovers.lock().unwrap_or_else(PoisonError::into_inner);
+            if note.waiting <= out_of_reach {
+                note.store(&self.store);
                 return;
             }
             // What is noted from here on is not covered by this look.
-            std::mem::replace(&mut *noted, Leftovers::Nowhere)
-        };
+            note.looked_at = std::mem::replace(&mut note.waiting, Leftovers::Nowhere);
+        }
         let cleared = self.leftover_ids().and_then(|ids| {
             self.delete_indexed(&ids)?;
+            // Vectors removed before, but not written then, are in no list of ids any more.
+            self.flush_vectors()?;
             Ok(ids.len())
         });
-        let left = match &cleared {
-            Ok(_) => remaining,
-            Err(_) => before,
-        };
-        let mut noted = self.index_leftovers.lock().unwrap_or_else(PoisonError::into_inner);
-        *noted = left.max(*noted);
-        let stored = self.store.set_setting(LEFTOVERS_SETTING, noted.as_setting()).map_err(CoreError::from);
-        match cleared.and_then(|count| stored.map(|()| count)) {
-            Ok(count) => tracing::info!(count, "deleted messages removed from the search index"),
-            Err(error) => {
-                // A note that is only in the store is one look too many at the next start.
-                tracing::warn!(%error, "could not finish removing deleted messages from the search index");
+        let mut note = self.index_leftovers.lock().unwrap_or_else(PoisonError::into_inner);
+        let left = match cleared {
+            Ok(count) => {
+                tracing::info!(count, "deleted messages removed from the search index");
+                out_of_reach
             }
-        }
+            Err(error) => {
+                tracing::warn!(%error, "could not remove deleted messages from the search index");
+                note.looked_at
+            }
+        };
+        note.waiting = note.waiting.max(left);
+        note.looked_at = Leftovers::Nowhere;
+        note.store(&self.store);
     }
 
     /// The ids in the keyword index or the vector store without a message.

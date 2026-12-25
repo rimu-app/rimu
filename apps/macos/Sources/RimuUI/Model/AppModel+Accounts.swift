@@ -257,8 +257,8 @@ extension AppModel {
     ///   - accountID: The account.
     ///   - decide: Asked once, when nothing is waited for any more before the
     ///     core's removal: what becomes of the drafts the user was asked
-    ///     about, or `nil` to remove nothing. One that is open and was not
-    ///     asked about stays open, without an account.
+    ///     about, or `nil` to remove nothing. One that is open, or was written
+    ///     meanwhile, and was not asked about stays, without an account.
     /// - Throws: `RemovalNotConfirmed`, or the core's error; nothing is changed then.
     func removeAccount(
         _ accountID: Int64, decide: @escaping @MainActor () -> RemovedDrafts? = { .delete }
@@ -273,7 +273,10 @@ extension AppModel {
         }
         let removal: Task<Void, Error> = Task { @MainActor in
             // Before whoever waits goes on.
-            defer { self.accountRemovals[accountID] = nil }
+            defer {
+                self.accountRemovals[accountID] = nil
+                self.settings.namedDrafts.letGoOfWritten(accountID)
+            }
             try await self.performRemoval(of: accountID, decide: decide)
         }
         accountRemovals[accountID] = removal
@@ -349,6 +352,8 @@ extension AppModel {
             closeDetached(tab)
         }
         await sidebar.load()
+        // From here on nothing is opened for the account; what was since the drafts were settled is settled now.
+        await settleDrafts(ofRemoved: accountID, mailboxes: mailboxes, chosen: drafts)
         // The account's rules went with it.
         cancelRuleEditor()
         await rules.load()

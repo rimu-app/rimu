@@ -189,8 +189,12 @@ extension AppModel {
     /// - Returns: The saved draft's id, or `nil` when it was already gone (with a notice on failure).
     private func takeOutOfQueue(_ id: Int64) async -> Int64? {
         let service: MailService = self.service
+        let accountID: Int64? = outbox.entries.first { $0.id == id }?.accountId
         do {
             let draftID: Int64? = try await Background.run { try service.outgoingToDraft(outboxId: id) }
+            if let draftID, let accountID {
+                await noteTakenBack(draftID, of: accountID)
+            }
             await outbox.refresh()
             // Its row leaves its conversation; the list row goes back.
             await refreshLive()
