@@ -13,6 +13,9 @@ final class LeftSecrets {
     private let preferences: PreferenceStore
     /// Where the secrets are.
     private let secrets: SecretStore
+    /// The accounts being removed, by address in lower case: until the
+    /// removal is over their secrets are neither deleted by a retry nor let go of.
+    private var removing: Set<String> = []
     /// The deletion started last; each waits for the one before it.
     private var deletion: Task<Error?, Never>?
 
@@ -32,14 +35,30 @@ final class LeftSecrets {
         set { preferences.set(newValue.isEmpty ? nil : newValue, forKey: Self.addressesKey) }
     }
 
+    /// An account is about to be removed: note its address first, so that
+    /// its secret is deleted at the next launch when the app ends in between.
+    ///
+    /// - Parameter address: The account's address.
+    func beginRemoval(_ address: String) {
+        removing.insert(address.lowercased())
+        list(address)
+    }
+
+    /// The account was not removed after all: its secret stays.
+    ///
+    /// - Parameter address: The account's address.
+    func cancelRemoval(_ address: String) {
+        removing.remove(address.lowercased())
+        forget(address)
+    }
+
     /// Delete the secret of an account that was removed.
     ///
     /// - Parameter address: The account's address.
     /// - Returns: What failed; it is tried again at the next launch.
     func delete(_ address: String) async -> Error? {
-        if !addresses.contains(address) {
-            addresses.append(address)
-        }
+        removing.remove(address.lowercased())
+        list(address)
         return await deleteListed(address)
     }
 
@@ -51,10 +70,10 @@ final class LeftSecrets {
         guard !addresses.isEmpty, let accounts = try? await Background.run({ try service.accounts() }) else {
             return
         }
-        for account in accounts {
+        for account in accounts where !removing.contains(account.email.lowercased()) {
             forget(account.email)
         }
-        for address in addresses {
+        for address in addresses where !removing.contains(address.lowercased()) {
             // Said in the Activity log when the account was removed.
             _ = await deleteListed(address)
         }
@@ -90,6 +109,15 @@ final class LeftSecrets {
         }
         deletion = next
         return await next.value
+    }
+
+    /// Put an address on the list, once.
+    ///
+    /// - Parameter address: The address.
+    private func list(_ address: String) {
+        if !addresses.contains(address) {
+            addresses.append(address)
+        }
     }
 
     /// Take an address off the list, however it is capitalized.

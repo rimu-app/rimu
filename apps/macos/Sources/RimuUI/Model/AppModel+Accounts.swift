@@ -250,12 +250,14 @@ extension AppModel {
         let round: Task<Void, Never>? = sync.beginRemoval(accountID)
         let pass: Task<Void, Never>? = delivery.beginRemoval(accountID)
         push.beginRemoval(accountID)
+        leftSecrets.beginRemoval(account.email)
         do {
             _ = try await Background.run { try service.removeAccount(accountId: accountID) }
         } catch {
             sync.endRemoval(accountID)
             delivery.endRemoval(accountID)
             push.endRemoval(accountID)
+            leftSecrets.cancelRemoval(account.email)
             throw error
         }
         await settleDrafts(ofRemoved: accountID, mailboxes: mailboxes)

@@ -133,6 +133,59 @@ final class LeftSecretsTests: XCTestCase {
         XCTAssertEqual(model.leftSecrets.addresses, [])
     }
 
+    /// The address is noted before the account goes, so an app that ends
+    /// between the two still deletes the secret at the next launch; until
+    /// the account is gone a retry leaves its secret alone.
+    func testAnInterruptedRemoval() async throws {
+        let items: Items = Items()
+        let preferences: MemoryPreferences = MemoryPreferences()
+        items.fill("one@example.com")
+        let (service, model) = await launch(items, preferences)
+        service.holdRemoval()
+        let removal: Task<Void, Error> = Task { try await model.removeAccount(1) }
+        try await QuickReplyFixtures.waitUntil { service.isRemoving(1) }
+        XCTAssertEqual(preferences.object(forKey: LeftSecrets.addressesKey) as? [String], ["one@example.com"])
+        await model.leftSecrets.retry(service: service)
+        XCTAssertEqual(items.deletions.value, [], "the account is still there")
+        XCTAssertEqual(model.leftSecrets.addresses, ["one@example.com"])
+
+        // The app ended here, once with the account removed and once with it still there.
+        for isRemoved in [true, false] {
+            let kept: MemoryPreferences = MemoryPreferences()
+            kept.set(["one@example.com"], forKey: LeftSecrets.addressesKey)
+            let left: Items = Items()
+            left.fill("one@example.com")
+            let (next, later) = await launch(left, kept)
+            if isRemoved {
+                _ = try next.removeAccount(accountId: 1)
+            }
+            await later.leftSecrets.retry(service: next)
+            XCTAssertEqual(left.stored.value.isEmpty, isRemoved)
+            XCTAssertEqual(later.leftSecrets.addresses, [])
+        }
+        service.releaseRemoval()
+        try await removal.value
+        XCTAssertEqual(items.stored.value, [:])
+        XCTAssertEqual(model.leftSecrets.addresses, [])
+    }
+
+    /// A removal that fails keeps the account's secret, now and at the next launch.
+    func testAFailedRemoval() async throws {
+        let items: Items = Items()
+        let preferences: MemoryPreferences = MemoryPreferences()
+        items.fill("one@example.com")
+        let (service, model) = await launch(items, preferences)
+        service.failRemove(with: CocoaError(.fileWriteOutOfSpace))
+        do {
+            try await model.removeAccount(1)
+            XCTFail("the removal fails")
+        } catch {}
+        XCTAssertNil(preferences.object(forKey: LeftSecrets.addressesKey))
+        await model.leftSecrets.retry(service: service)
+        XCTAssertEqual(items.secrets.secret(for: "one@example.com"), "s3cret")
+        XCTAssertEqual(items.deletions.value, [])
+    }
+
     /// Adding the address again while the retry deletes: the new secret is
     /// stored after that, and no later retry takes it.
     func testAddingTheAddressAgain() async throws {

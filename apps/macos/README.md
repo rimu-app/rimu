@@ -743,7 +743,8 @@ The label column and the box grow with the text size.
   again meanwhile, Remove waits for the removal under way; quitting waits
   for it within the quit's time limit. A Keychain item that cannot be
   deleted is an error in the Activity log, with its service name and the
-  Keychain's reason; the address is remembered (`LeftSecrets`) and the
+  Keychain's reason; the address is remembered (`LeftSecrets`, noted before
+  the account is removed, in case the app ends in between) and the
   deletion tried again, silently, at every launch until it works or the
   address is added again.
   Removing the last account closes Settings and opens onboarding.
