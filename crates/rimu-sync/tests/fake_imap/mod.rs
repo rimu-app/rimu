@@ -101,6 +101,8 @@ pub struct FakeMailbox {
     /// When set, a flag change whose text starts with this (such as `-FLAGS`)
     /// is answered NO because the server is busy, and changes nothing.
     pub busy_for: Option<&'static str>,
+    /// The same, but refused for good.
+    pub refuse_for: Option<&'static str>,
     /// When set, a `UID FETCH` of `ENVELOPE` in this mailbox (the check of
     /// stored copies) is answered NO without any message.
     pub refuse_envelope_fetch: bool,
@@ -444,7 +446,8 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             });
             // Refused: nothing is touched.
             let busy = mailbox.busy_for.is_some_and(|change| mode.starts_with(change));
-            let refused = mailbox.refuse_store || unknown_keyword || busy;
+            let refused_for = mailbox.refuse_for.is_some_and(|change| format!("{mode} ({names})").starts_with(change));
+            let refused = mailbox.refuse_store || unknown_keyword || busy || refused_for;
             let mut touched = if refused { None } else { Some(0) };
             for (uid, message) in mailbox.messages.iter_mut().filter(|_| !refused) {
                 if !in_set(&set, *uid) {

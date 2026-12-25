@@ -380,6 +380,73 @@ async fn marks_of_which_the_server_took_half_are_changed_back() {
     }
 }
 
+/// The server takes the flag to add and refuses for good to remove the
+/// other: at once, or after it was too busy for that the first time. The
+/// half it took is changed back in the same go, and the message is here as
+/// it is there. If that is refused too, the message shows what the server has.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flag_change_refused_halfway_is_changed_back() {
+    for (busy_first, stuck) in [(false, false), (true, false), (false, true)] {
+        let case = format!("busy first: {busy_first}, stuck: {stuck}");
+        let f = account().await;
+        let inbox = f.id("INBOX");
+        let note = doc(&f, inbox, "Note 1");
+        let marked = f.core.set_flags(inbox, note, Flags::SEEN, Flags::FLAGGED, Duration::ZERO).unwrap().unwrap();
+        if busy_first {
+            f.on_server("INBOX", |m| m.busy_for = Some("-FLAGS"));
+            assert_eq!(f.flush().await.unwrap(), FlushReport::default(), "{case}");
+            f.on_server("INBOX", |m| (m.busy_for, m.refuse_next_select) = (None, true));
+        } else {
+            f.on_server("INBOX", |m| m.refuse_for = Some(if stuck { "-FLAGS" } else { "-FLAGS.SILENT (\\Flagged)" }));
+        }
+        let expected = FlushReport { applied: usize::from(!stuck), rejected: if stuck { 2 } else { 1 } };
+        assert_eq!(f.flush_at(now() + 100).await.unwrap(), expected, "{case}");
+        let flags = if stuck { Flags::FLAGGED.with(Flags::SEEN) } else { Flags::FLAGGED };
+        let text = if stuck { "\\Flagged \\Seen" } else { "\\Flagged" };
+        for after in ["at once", "after a sync"] {
+            assert_eq!(f.on_server("INBOX", |m| m.messages[&1].flags.clone()), text, "{case}: {after}");
+            assert_eq!(f.core.store().mailbox_copies(inbox).unwrap(), [(1, flags)], "{case}: {after}");
+            assert_nothing_queued(&f, &case);
+            f.sync().await;
+        }
+        assert!(!f.core.undo(marked).unwrap(), "{case}: undone already");
+    }
+}
+
+/// What the user did to the message since is left alone when a change before
+/// it is refused halfway: they undid it, or marked the message themselves.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flag_change_refused_halfway_leaves_later_changes_alone() {
+    for undo in [true, false] {
+        let f = account().await;
+        let inbox = f.id("INBOX");
+        let note = doc(&f, inbox, "Note 1");
+        let marked = f.core.set_flags(inbox, note, Flags::SEEN, Flags::FLAGGED, Duration::ZERO).unwrap().unwrap();
+        f.on_server("INBOX", |m| m.busy_for = Some("-FLAGS"));
+        f.flush().await.unwrap();
+        f.on_server("INBOX", |m| (m.busy_for, m.refuse_for) = (None, Some("-FLAGS.SILENT (\\Flagged)")));
+        if undo {
+            assert!(f.core.undo(marked).unwrap());
+        } else {
+            for read in [false, true] {
+                let (seen, none) = (Flags::SEEN, Flags::default());
+                let (add, remove) = if read { (seen, none) } else { (none, seen) };
+                f.core.set_flags(inbox, note, add, remove, Duration::ZERO).unwrap().unwrap();
+            }
+        }
+        f.flush_at(now() + 100).await.unwrap();
+        f.sync().await;
+        let (text, flags) = if undo {
+            ("\\Flagged", Flags::FLAGGED)
+        } else {
+            ("\\Flagged \\Seen", Flags::FLAGGED.with(Flags::SEEN))
+        };
+        assert_eq!(f.on_server("INBOX", |m| m.messages[&1].flags.clone()), text, "undone: {undo}");
+        assert_eq!(f.core.store().mailbox_copies(inbox).unwrap(), [(1, flags)], "undone: {undo}");
+        assert_nothing_queued(&f, "later changes");
+    }
+}
+
 /// Labels: an added one goes again, a removed one comes back.
 #[tokio::test(flavor = "multi_thread")]
 async fn labels_undone_while_they_are_sent_are_changed_back() {

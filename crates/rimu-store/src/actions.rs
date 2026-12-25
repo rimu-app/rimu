@@ -479,9 +479,29 @@ impl Store {
     /// leaves the queue. Returns
     /// [`StoreError::NotFound`] for an unknown action.
     pub fn reject_action(&self, id: ActionId) -> Result<()> {
+        self.reject_sent_action(id, true).map(drop)
+    }
+
+    /// Record that the server refused an action for good, when it may have
+    /// carried out a part of it.
+    ///
+    /// Inputs: the action id, and whether this attempt changed nothing,
+    /// because the first of the action's own commands was the one refused.
+    /// As [`Store::reject_action`]. Flags to add and flags to remove go in
+    /// two commands: when the first may have been carried out, now or in an
+    /// earlier attempt, the flags it added are taken off again on the server
+    /// too. Returns the change queued for that, to be sent next, if any.
+    pub fn reject_sent_action(&self, id: ActionId, tried: bool) -> Result<Option<Action>> {
         self.write(|tx| {
             let queued = load_action(tx, id)?.ok_or(StoreError::NotFound("action"))?;
-            revert(tx, &queued.action, queued.prev_flags)
+            let claims: i64 = tx.query_row("SELECT claimed FROM action WHERE id = ?1", [id.0], |row| row.get(0))?;
+            revert(tx, &queued.action, queued.prev_flags)?;
+            // This attempt's own claim says nothing when its first command was refused.
+            if claims > i64::from(tried) {
+                change_back_half(tx, &queued.action, queued.prev_flags)
+            } else {
+                Ok(None)
+            }
         })
     }
 
@@ -730,6 +750,51 @@ fn undo_queued(tx: &Transaction<'_>, id: ActionId) -> Result<bool> {
     }
     revert(tx, &queued.action, queued.prev_flags)?;
     Ok(true)
+}
+
+/// Queue taking the flags off again that the first half of a refused flag
+/// change may have added on the server.
+///
+/// Inputs: the transaction, the action, whose change is undone here
+/// already, and its copy's flags before it. A change with one half was
+/// refused whole; every other kind of action has its own way back. Flags
+/// that a later queued change sets anyhow are left to that one. Returns the
+/// new action, or `None` when there is nothing to take off.
+fn change_back_half(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<Option<Action>> {
+    let added = match action.kind {
+        ActionKind::SetFlags { add, remove } if remove != Flags::default() => add.without(Flags(prev_flags)),
+        ActionKind::SetFlags { .. }
+        | ActionKind::Move { .. }
+        | ActionKind::AddLabel { .. }
+        | ActionKind::RemoveLabel
+        | ActionKind::Delete => return Ok(None),
+    };
+    let later: Vec<u32> = tx
+        .prepare_cached(
+            "SELECT add_flags | remove_flags FROM action
+             WHERE mailbox_id = ?1 AND uid = ?2 AND kind = 'set_flags' AND state = 'pending' AND id > ?3",
+        )?
+        .query_map(params![action.mailbox.0, action.uid, action.id.0], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let added = later.into_iter().fold(added, |added, set_later| added.without(Flags(set_later)));
+    if added == Flags::default() || copy_at(tx, action.mailbox, action.uid)?.is_none() {
+        return Ok(None);
+    }
+    tx.execute(
+        "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, remove_flags, not_before, uidvalidity)
+         VALUES (?1, 'set_flags', ?2, ?3, ?4, ?5, ?6, 0, ?7)",
+        params![
+            action.account.0,
+            action.mailbox.0,
+            action.uid,
+            action.doc_id as i64,
+            // What the copy goes back to if this is refused as well.
+            Flags(prev_flags).with(added).0,
+            added.0,
+            action.uidvalidity
+        ],
+    )?;
+    Ok(load_action(tx, ActionId(tx.last_insert_rowid()))?.map(|queued| queued.action))
 }
 
 /// Drop a flag change that waits after a passing refusal, once its opposite
