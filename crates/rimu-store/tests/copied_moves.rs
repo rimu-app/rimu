@@ -88,3 +88,28 @@ fn a_copy_without_a_name_is_told_once() {
         assert_eq!(store.mailbox_copies(archive).unwrap().len(), in_archive.len());
     }
 }
+
+/// The note of a move is about the copy that move made. A copy that was in
+/// Archive before, and goes to the Inbox by hand, is not the moved message
+/// coming back, and is not counted as the one too many.
+#[test]
+fn another_copy_is_not_taken_for_the_noted_one() {
+    for known_leaves in [true, false] {
+        let (_dir, store, account, inbox, archive, action) = fixture();
+        store.link_copy(&at(archive, 3), 1).unwrap();
+        assert!(store.claim_action(action.id).unwrap());
+        store.note_copied_move(&action, 5, 1, archive).unwrap();
+        store.reject_action(action.id).unwrap();
+        if known_leaves {
+            let by_hand = store.enqueue_move(archive, 1, inbox, 0, 0).unwrap();
+            store.complete_copied_action(by_hand, 1, 9).unwrap();
+        }
+        // The server took the COPY, and another client the original.
+        store.link_copy(&at(archive, 42), 1).unwrap();
+        store.remove_copy(inbox, 5).unwrap();
+        for mailbox in [inbox, archive] {
+            store.mailbox_was_read(mailbox, store.start_reading().unwrap(), Some(1)).unwrap();
+        }
+        assert!(store.settle_unnamed_copies(account).unwrap().is_empty(), "left: {known_leaves}");
+    }
+}

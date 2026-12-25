@@ -70,8 +70,10 @@ impl Store {
         self.write(|tx| {
             tx.execute(
                 "INSERT INTO copied_move
-                     (action_id, message_id, source_mailbox_id, source_uidvalidity, source_uid, mailbox_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                     (action_id, message_id, source_mailbox_id, source_uidvalidity, source_uid, mailbox_id,
+                      known_uidvalidity, known_uid)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT known_uidvalidity FROM action WHERE id = ?1),
+                         (SELECT known_uid FROM action WHERE id = ?1))",
                 params![action.id.0, action.doc_id as i64, action.mailbox.0, uidvalidity, uid, dest.0],
             )?;
             Ok(CopiedMoveId(tx.last_insert_rowid()))
@@ -138,7 +140,8 @@ impl Store {
     /// Input: the account. A message with a queued action waits, and so does
     /// one whose old or new mailbox was not read to its end since the server's
     /// last word on it. The others are forgotten; nothing is removed. Returns the mailboxes that hold a message twice
-    /// because of it, or that hold it beside its original, one per message.
+    /// because of it, or that hold it beside its original, one per message. A
+    /// copy that was known there before the move does not count.
     pub fn settle_unnamed_copies(&self, account: AccountId) -> Result<Vec<MailboxId>> {
         self.write(|tx| {
             let sql = format!(
@@ -156,17 +159,22 @@ impl Store {
                 .collect::<rusqlite::Result<_>>()?;
             let mut twice = Vec::new();
             let mut told = HashSet::new();
+            let counts_two = format!(
+                "SELECT count(*) + (count(*) > 0 AND EXISTS (SELECT 1 FROM mailbox_message
+                                                             WHERE mailbox_id = ?3 AND (uid = ?4 OR ?5) AND message_id = ?1))
+                        > 1
+                 FROM mailbox_message mm JOIN mailbox d ON d.id = mm.mailbox_id JOIN copied_move c ON c.id = ?6
+                 WHERE mm.message_id = ?1 AND mm.mailbox_id = ?2 AND mm.uid > 0 AND {}",
+                may_be_noted("mm.uid", "d.uidvalidity")
+            );
             for (id, message, source, source_uid, dest) in notes {
-                forget(tx, id)?;
                 let anywhere = source_uid == CAME_BACK;
                 let has_two: bool = tx.query_row(
-                    "SELECT count(*) + (count(*) > 0 AND EXISTS (SELECT 1 FROM mailbox_message
-                                                                 WHERE mailbox_id = ?3 AND (uid = ?4 OR ?5) AND message_id = ?1))
-                            > 1
-                     FROM mailbox_message WHERE message_id = ?1 AND mailbox_id = ?2 AND uid > 0",
-                    params![message, dest.0, source.0, source_uid, anywhere],
+                    &counts_two,
+                    params![message, dest.0, source.0, source_uid, anywhere, id.0],
                     |row| row.get(0),
                 )?;
+                forget(tx, id)?;
                 if has_two && told.insert((message, dest)) {
                     twice.push(dest);
                 }
@@ -211,16 +219,33 @@ pub(crate) fn named_copy(tx: &Transaction<'_>, action: ActionId) -> Result<Optio
         .optional()?)
 }
 
+/// SQL that holds for a UID in the destination of a note `c` that may be the
+/// copy the note is about: it was not known there before the COPY.
+///
+/// Inputs: the SQL of the UID and of the UIDVALIDITY it belongs to. Under
+/// other numbers than then nothing tells, so any may be it.
+fn may_be_noted(uid: &str, uidvalidity: &str) -> String {
+    format!("({uid} > coalesce(c.known_uid, 0) OR c.known_uidvalidity IS NOT {uidvalidity})")
+}
+
 /// Note that a message is back where it was moved from, by an undo or by hand.
 ///
-/// Inputs: the transaction, the message, the mailbox it was moved back from
-/// and the one it is in again. It has another UID there. A copy without a
-/// name that is left in the first is beside its original again.
-pub(crate) fn came_back(tx: &Transaction<'_>, message: i64, from: MailboxId, to: MailboxId) -> Result<()> {
+/// Inputs: the transaction, the move back, which the server has done, and
+/// where that went. The message has another UID there. A copy without a name
+/// that is left in the other mailbox is beside its original again. That is so
+/// for the move this one reverses, and by hand for each that may have made the
+/// copy it took; another copy of the message going the same way is not back.
+pub(crate) fn came_back(tx: &Transaction<'_>, back: &Action, to: MailboxId) -> Result<()> {
+    let reverses: Option<i64> =
+        tx.query_row("SELECT reverses FROM action WHERE id = ?1", [back.id.0], |row| row.get(0)).optional()?.flatten();
     tx.execute(
-        "UPDATE copied_move SET source_uid = ?4
-         WHERE message_id = ?1 AND mailbox_id = ?2 AND source_mailbox_id = ?3 AND uid IS NULL",
-        params![message, from.0, to.0, CAME_BACK],
+        &format!(
+            "UPDATE copied_move AS c SET source_uid = ?4
+             WHERE c.message_id = ?1 AND c.mailbox_id = ?2 AND c.source_mailbox_id = ?3 AND c.uid IS NULL
+               AND (c.action_id = ?5 OR (?5 IS NULL AND {}))",
+            may_be_noted("?6", "?7")
+        ),
+        params![back.doc_id as i64, back.mailbox.0, to.0, CAME_BACK, reverses, back.uid, back.uidvalidity],
     )?;
     Ok(())
 }

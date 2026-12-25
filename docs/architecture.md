@@ -169,7 +169,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   message shows as before at once and the opposite is queued behind the
   action, which the server may carry out (`undo_action`). A claim blocks
   nothing: an action whose answer was lost, or that was under way when the
-  app quit, is due as before and sent again, then its opposite. The opposite
+  app quit, is due as before and sent again, then its opposite. An opposite
+  names the action it reverses by its id (`action.reverses`, migration 0072),
+  since several copies of one message may be on the way between the same
+  mailboxes. The opposite
   of a move or an added label acts on the copy that action made and on no
   other (`made_copies.rs`), whose UID is not known yet: it
   is queued with UID 0, is not due, and gets the UID and UIDVALIDITY from
@@ -1161,7 +1164,8 @@ books and hands out work; the app moves messages into the system's index.
   deleted: without it the move was done, and the copy is the message. A copy
   the server did not name is never removed, since nothing tells it from
   another client's: a duplicate is better than lost mail. The sync reports
-  its mailbox once (`SyncReport::copies_left`).
+  its mailbox once (`SyncReport::copies_left`), if a second copy is there
+  that was not known in it before the COPY (`copied_move.known_uid`).
 - Order: a flush and a sync of one account overlap, so what a sync did not
   find in a mailbox may have been put there since it opened it. Both take
   numbers from one counter in the store, not from the clock

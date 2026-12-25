@@ -515,6 +515,51 @@ async fn an_undo_takes_the_copy_its_move_made() {
     }
 }
 
+/// Two copies of one message, the flagged one in the Inbox and a read one in
+/// Work, are both archived, and one of the moves is undone, or both are, while
+/// the server answers. Each goes back to where it was, and the other stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undo_leaves_the_move_of_another_copy_alone() {
+    for by_copy in [false, true] {
+        for undone in [&["INBOX"][..], &["Work"], &["INBOX", "Work"]] {
+            let case = format!("COPY: {by_copy}, undone: {undone:?}");
+            let f = Fixture::new(vec![
+                ("INBOX", mailbox("", [(1, message(1, "\\Flagged")), (7, message(7, ""))])),
+                ("Work", mailbox("", [(5, message(1, "\\Seen")), (6, message(6, ""))])),
+                ("Archive", mailbox("\\Archive", [(2, message(2, ""))])),
+            ])
+            .await;
+            let moves = ["INBOX", "Work"].map(|name| {
+                f.on_server(name, |m| m.no_move = by_copy);
+                let from = f.id(name);
+                f.core.move_to(from, doc(&f, from, "Note 1"), f.id("Archive"), Duration::ZERO).unwrap()
+            });
+            let (flushed, ()) = flush_and_meanwhile(&f, undone[0], Held::Change, |core| {
+                for (name, action) in ["INBOX", "Work"].into_iter().zip(moves) {
+                    assert!(!undone.contains(&name) || core.undo(action).unwrap(), "{case}: {name}");
+                }
+            })
+            .await;
+            // One that was undone before its turn is not sent.
+            assert_eq!(flushed.applied, if undone.len() == 2 { 1 } else { 2 }, "{case}");
+            f.flush().await.unwrap();
+            for _ in 0..2 {
+                f.sync().await;
+            }
+            let flags = |name: &str| uids(&f, name).into_iter().map(|uid| flags_of(&f, name, uid)).collect::<Vec<_>>();
+            let back = |name: &str| undone.contains(&name);
+            assert_eq!(flags("INBOX").contains(&"\\Flagged".into()), back("INBOX"), "{case}");
+            assert_eq!(flags("Work").contains(&"\\Seen".into()), back("Work"), "{case}");
+            assert_eq!(flags("Archive").contains(&"\\Flagged".into()), !back("INBOX"), "{case}");
+            assert_eq!(flags("Archive").contains(&"\\Seen".into()), !back("Work"), "{case}");
+            let all = ["INBOX", "Work", "Archive"].map(|name| (on_server(&f, name), here(&f, name)));
+            assert!(all.iter().all(|(there, here)| there == here), "{case}: {all:?}");
+            assert_eq!(all.iter().map(|(there, _)| there.len()).sum::<usize>(), 5, "{case}");
+            assert_nothing_queued(&f, &case);
+        }
+    }
+}
+
 /// The server does not name the copy. It is the one that was not known in
 /// Archive before the move and is there after a sync; until then nothing is
 /// moved, and with two such copies nothing is moved at all.

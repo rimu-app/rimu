@@ -635,7 +635,7 @@ fn complete(
         if let Some(uid) = new_uid {
             insert_copy(tx, dest, i64::from(uid), action.doc_id, prev_flags)?;
         }
-        copied_moves::came_back(tx, action.doc_id as i64, action.mailbox, dest)?;
+        copied_moves::came_back(tx, action, dest)?;
     }
     let undone = waiting_opposite(tx, action)?;
     let answered_at = note_last_word(tx, action, named)?;
@@ -665,8 +665,10 @@ fn complete(
 /// Inputs: the transaction, the action and the copy the server named, if it
 /// did. What a sync did not find in a
 /// mailbox it opened before this moment says nothing about the action
-/// ([`crate::reading_order`]): the opposite that waits for its copy and the
-/// notes about copies of the message keep it. Returns its place in the order.
+/// ([`crate::reading_order`]): the opposite that waits for its copy keeps it.
+/// So do all notes about copies of the message, whichever move made them:
+/// they count its copies, so they wait until each change to those was seen.
+/// Returns its place in the order.
 fn note_last_word(tx: &Transaction<'_>, action: &Action, named: Option<(u32, Option<u32>)>) -> Result<i64> {
     let answered_at = next_tick(tx)?;
     if let Some(opposite) = waiting_opposite(tx, action)? {
@@ -1044,10 +1046,21 @@ fn reverse_done(tx: &Transaction<'_>, id: ActionId, now: i64) -> Result<Option<A
         Err(StoreError::NotFound(_) | StoreError::MovePending) => None,
         Err(error) => return Err(error),
     };
-    if opposite.is_some() {
+    if let Some(opposite) = opposite {
+        link(tx, opposite, id)?;
         tx.execute("DELETE FROM action WHERE id = ?1 AND state = 'done'", [id.0])?;
     }
     Ok(opposite)
+}
+
+/// Record which action an opposite reverses.
+///
+/// Inputs: the transaction, the opposite and that action. Everything that
+/// needs one of them for the other goes by this: several copies of a message
+/// may each have an action, and an opposite, between the same mailboxes.
+fn link(tx: &Transaction<'_>, opposite: ActionId, reversed: ActionId) -> Result<()> {
+    tx.execute("UPDATE action SET reverses = ?2 WHERE id = ?1", params![opposite.0, reversed.0])?;
+    Ok(())
 }
 
 /// The copy that a move or an added label the server applied made, if it is
@@ -1073,15 +1086,15 @@ fn made_by(tx: &Transaction<'_>, action: &Action, dest: MailboxId) -> Result<Opt
 /// left the mailbox, no other copy to give a label back through, a deletion).
 fn queue_opposite(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<bool> {
     let before = Flags(prev_flags);
-    match action.kind {
+    let opposite = match action.kind {
         ActionKind::SetFlags { add, remove } => {
             let Some(copy) = copy_at(tx, action.mailbox, action.uid)? else { return Ok(false) };
             let (add, remove) = (Flags(remove.0 & before.0), add.without(before));
-            Ok(queue_set_flags(tx, &copy, action.mailbox, action.doc_id, add, remove, 0)?.is_some())
+            queue_set_flags(tx, &copy, action.mailbox, action.doc_id, add, remove, 0)?
         }
         ActionKind::RemoveLabel => {
             let Some(other) = copy_elsewhere_in(tx, action.doc_id, action.mailbox)? else { return Ok(false) };
-            Ok(queue_add_label(tx, other.mailbox, action.doc_id, action.mailbox, 0)?.is_some())
+            queue_add_label(tx, other.mailbox, action.doc_id, action.mailbox, 0)?
         }
         ActionKind::Move { dest } => {
             if !delete_copy(tx, dest, -action.id.0)? {
@@ -1089,17 +1102,20 @@ fn queue_opposite(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Res
             }
             let opposite = queue_waiting(tx, action, "move", dest, Some(action.mailbox), prev_flags)?;
             insert_copy(tx, action.mailbox, -opposite.0, action.doc_id, prev_flags)?;
-            Ok(true)
+            Some(opposite)
         }
         ActionKind::AddLabel { label } => {
             if !delete_copy(tx, label, -action.id.0)? {
                 return Ok(false);
             }
-            queue_waiting(tx, action, "remove_label", label, None, prev_flags)?;
-            Ok(true)
+            Some(queue_waiting(tx, action, "remove_label", label, None, prev_flags)?)
         }
-        ActionKind::Delete => Ok(false),
+        ActionKind::Delete => None,
+    };
+    if let Some(opposite) = opposite {
+        link(tx, opposite, action.id)?;
     }
+    Ok(opposite.is_some())
 }
 
 /// Queue the opposite of an action before the copy it acts on is known.
@@ -1134,8 +1150,8 @@ fn waiting_opposite(tx: &Transaction<'_>, action: &Action) -> Result<Option<Acti
     Ok(tx
         .query_row(
             "SELECT id FROM action
-             WHERE message_id = ?1 AND mailbox_id = ?2 AND uid = 0 AND state = 'pending' AND id > ?3 LIMIT 1",
-            params![action.doc_id as i64, made_in.0, action.id.0],
+             WHERE reverses = ?1 AND mailbox_id = ?2 AND uid = 0 AND state = 'pending'",
+            params![action.id.0, made_in.0],
             |row| row.get(0).map(ActionId),
         )
         .optional()?)
@@ -1161,7 +1177,7 @@ enum Settled {
 /// reverses is queued. Then, once the copy that action made is known
 /// ([`made_copies::find`]), it becomes an ordinary action on that copy, which
 /// leaves the list there. It is dropped when the user did the same again
-/// since, or when the server refused the action and has the message where it
+/// with that message since ([`was_repeated`]), or when the server refused the action and has the message where it
 /// was. It is given up when nothing tells which copy the action made, and
 /// when there is none, a day after the undo or as soon as the server refused
 /// the action: that one may still have been carried out by an attempt without
@@ -1177,12 +1193,9 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64) -> Result<Settled> {
         // Their opposites are queued on a copy that is known.
         ActionKind::SetFlags { .. } | ActionKind::AddLabel { .. } | ActionKind::Delete => return Ok(Settled::Waits),
     };
-    let made_by = "SELECT 1 FROM action WHERE message_id = ?1 AND dest_mailbox_id = ?2 AND kind IN ('move', 'add_label')";
-    let (doc, mailbox) = (action.doc_id as i64, action.mailbox.0);
-    if tx
-        .prepare_cached(&format!("{made_by} AND id < ?3 AND state = 'pending'"))?
-        .exists(params![doc, mailbox, id.0])?
-    {
+    let doc = action.doc_id as i64;
+    let is_queued = "SELECT 1 FROM action o JOIN action a ON a.id = o.reverses WHERE o.id = ?1 AND a.state = 'pending'";
+    if tx.prepare_cached(is_queued)?.exists([id.0])? {
         return Ok(Settled::Waits);
     }
     let traces = made_copies::traces(tx, id)?;
@@ -1200,12 +1213,11 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64) -> Result<Settled> {
     if refused && !looked {
         return Ok(Settled::Waits);
     }
-    let done_again = tx.prepare_cached(&format!("{made_by} AND id > ?3"))?.exists(params![doc, mailbox, id.0])?;
     let stayed = match back_to {
         Some(home) => refused && made_copies::is_home(tx, &traces, home, doc)?,
         None => false,
     };
-    if done_again || stayed {
+    if was_repeated(tx, id)? || stayed {
         revert(tx, &action, prev_flags)?;
         return Ok(Settled::Pointless);
     }
@@ -1241,6 +1253,22 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64) -> Result<Settled> {
             Ok(Settled::GivenUp)
         }
     }
+}
+
+/// Whether the user did again what an opposite that waits is to reverse.
+///
+/// Inputs: the transaction and the opposite. A later move of another copy to
+/// the same mailbox is not that. On Gmail, as with labels, all copies are one
+/// message.
+fn was_repeated(tx: &Transaction<'_>, opposite: ActionId) -> Result<bool> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT 1 FROM action o JOIN action a ON a.message_id = o.message_id AND a.dest_mailbox_id = o.mailbox_id
+             WHERE o.id = ?1 AND a.id > o.id AND a.kind IN ('move', 'add_label')
+               AND (o.kind = 'remove_label' OR (a.mailbox_id = o.dest_mailbox_id AND a.uid = o.original_uid)
+                    OR EXISTS (SELECT 1 FROM message m WHERE m.id = o.message_id AND m.gm_msgid IS NOT NULL))",
+        )?
+        .exists([opposite.0])?)
 }
 
 /// The copy with a UID in a mailbox, if it is there.
