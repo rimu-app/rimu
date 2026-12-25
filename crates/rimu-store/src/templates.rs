@@ -225,12 +225,50 @@ impl Store {
     /// [`Store::save_template`] is given it. Returns the record, with the
     /// key and the size, or an error when the file cannot be written.
     pub fn store_template_file(&self, filename: &str, mime: &str, data: &[u8]) -> Result<TemplateFile> {
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random)
+            .map_err(|e| StoreError::io(&self.template_files, std::io::Error::other(e.to_string())))?;
+        let key: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        self.write_template_file(&key, data)?;
+        Ok(TemplateFile { filename: filename.to_string(), mime: mime.to_string(), size: data.len() as u64, key })
+    }
+
+    /// Write a file of a template under the key it had before.
+    ///
+    /// Inputs: the key, the file name, its media type and its bytes. As
+    /// [`Store::store_template_file`]; a file that is there with the same
+    /// bytes is used as it is. Whether a template has the key already is for
+    /// the caller to check. Returns the record, or `None` with nothing
+    /// written when the key is malformed or names a file with other bytes or one
+    /// that cannot be read.
+    pub(crate) fn store_template_file_as(
+        &self,
+        key: &str,
+        filename: &str,
+        mime: &str,
+        data: &[u8],
+    ) -> Result<Option<TemplateFile>> {
+        if !valid_key(key) {
+            return Ok(None);
+        }
+        match self.template_file_data(key) {
+            Ok(Some(there)) if there == data => {}
+            Ok(None) => self.write_template_file(key, data)?,
+            // Something else is there, or what cannot be read.
+            Ok(Some(_)) | Err(_) => return Ok(None),
+        }
+        let (filename, mime, key) = (filename.to_string(), mime.to_string(), key.to_string());
+        Ok(Some(TemplateFile { filename, mime, size: data.len() as u64, key }))
+    }
+
+    /// Write bytes under a key, whole or not at all.
+    ///
+    /// Inputs: a valid key and the bytes. Returns an error when the file
+    /// cannot be written.
+    fn write_template_file(&self, key: &str, data: &[u8]) -> Result<()> {
         static WRITES: AtomicU64 = AtomicU64::new(0);
         let dir = &self.template_files;
-        let mut random = [0u8; 16];
-        getrandom::fill(&mut random).map_err(|e| StoreError::io(dir, std::io::Error::other(e.to_string())))?;
-        let key: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-        let path = dir.join(&key);
+        let path = dir.join(key);
         let tmp = dir.join(format!(".{key}.{}.{}.tmp", std::process::id(), WRITES.fetch_add(1, Ordering::Relaxed)));
         let write = || -> std::io::Result<()> {
             std::fs::create_dir_all(dir)?;
@@ -246,8 +284,7 @@ impl Store {
         write().map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
             StoreError::io(path.clone(), e)
-        })?;
-        Ok(TemplateFile { filename: filename.to_string(), mime: mime.to_string(), size: data.len() as u64, key })
+        })
     }
 
     /// The bytes of a template file.

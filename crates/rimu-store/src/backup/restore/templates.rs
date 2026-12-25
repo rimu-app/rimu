@@ -7,9 +7,9 @@ use rusqlite::params;
 use super::super::data::{TemplateData, TemplateFileData};
 use super::super::error::BackupError;
 use super::super::omissions::LostFile;
-use super::{message_file, Restore};
+use super::{message_file, Origin, Restore};
 use crate::error::{Result, StoreError};
-use crate::templates::TEMPLATE_FILES_LIMIT;
+use crate::templates::{TemplateFile, TEMPLATE_FILES_LIMIT};
 
 /// The most templates named "Name (2)", "Name (3)" and so on that are tried.
 const MAX_NAME_TRIES: usize = 1_000;
@@ -54,7 +54,7 @@ impl Restore<'_> {
                     self.lose(&file.file, lost(file));
                     continue;
                 }
-                let stored = self.store.store_template_file(&file.filename, &file.mime, &bytes)?;
+                let stored = self.store_file(file, &bytes)?;
                 self.tx
                     .execute(
                         "INSERT INTO template_file (template_id, position, filename, mime, size, key)
@@ -67,6 +67,29 @@ impl Restore<'_> {
             self.report.added.templates += 1;
         }
         Ok(())
+    }
+
+    /// Write a template's file.
+    ///
+    /// Inputs: the file as the backup has it, and its bytes. From a backup of
+    /// Rimu's own it keeps its key when no template here has that one: the
+    /// same backup can then give the file back again, should it go missing
+    /// before the next backup. Otherwise it gets a new key. Returns the
+    /// record for its row.
+    fn store_file(&self, file: &TemplateFileData, bytes: &[u8]) -> Result<TemplateFile> {
+        let keeps_key = match self.origin {
+            Origin::Own => !self.tx.prepare_cached("SELECT 1 FROM template_file WHERE key = ?1")?.exists([&file.key])?,
+            Origin::ChosenFile => false,
+        };
+        let stored = if keeps_key {
+            self.store.store_template_file_as(&file.key, &file.filename, &file.mime, bytes)?
+        } else {
+            None
+        };
+        match stored {
+            Some(stored) => Ok(stored),
+            None => self.store.store_template_file(&file.filename, &file.mime, bytes),
+        }
     }
 
     /// The store's templates by name key: subject, text and file hashes.

@@ -708,7 +708,9 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    A file that a draft, an unsent message or a template of either still names
    and that is gone or damaged on this Mac is taken from the newest automatic
    backup that has it (`fetch_files`): by its hash, or for a template's file by
-   its random key, which backups note since the hash went with the file. Only
+   its random key, which backups note since the hash went with the file. The
+   file keeps that key when it is put back, if no other has it, so that the
+   same backup can give it back again; an import always gives new keys. Only
    bytes are taken this way, no rows.
 4. Move the damaged files to `<data>/damaged/<time>/`, delete the search index
    and the vectors (they name messages by row id), put the new database in

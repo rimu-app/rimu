@@ -197,6 +197,40 @@ fn a_message_file_stays_when_a_template_has_the_same_bytes() {
     }
 }
 
+/// The file of a template goes missing again after a recovery, before the
+/// next backup: the same backup gives it back once more. A template the user
+/// deleted between the two stays deleted.
+#[test]
+fn one_backup_gives_a_template_file_back_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let places = places(dir.path());
+    let store = full_store(&places.store);
+    let file = store.store_template_file("old.txt", "text/plain", b"old").unwrap();
+    store.save_template(None, "Old", "", "Old", &[file]).unwrap();
+    store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+    store.close().unwrap();
+    for round in 1..=3 {
+        let store = Store::open(&places.store).unwrap();
+        let templates = store.templates().unwrap();
+        if round == 2 {
+            store.remove_template(templates.iter().find(|template| template.name == "Old").unwrap().id).unwrap();
+        }
+        let offer = templates.iter().find(|template| template.name == "Offer").unwrap();
+        let path = crate::templates::file_path(&store.template_files, &offer.files[0].key).unwrap();
+        std::fs::remove_file(path).unwrap();
+        spoil_table(store, &places.store, "mailbox_message");
+
+        let report = recover(&places, NOW + round).unwrap();
+        assert!(report.lost.is_empty(), "round {round}: {report:?}");
+        let store = Store::open(&places.store).unwrap();
+        let templates = store.templates().unwrap();
+        let names: Vec<_> = templates.iter().map(|template| &*template.name).collect();
+        assert_eq!(names, if round == 1 { vec!["Offer", "Old"] } else { vec!["Offer"] }, "round {round}");
+        let data = store.template_file_data(&templates[0].files[0].key).unwrap();
+        assert_eq!(data.as_deref(), Some(&b"prices"[..]), "round {round}");
+    }
+}
+
 /// A table that could not be read is filled from the newest good backup,
 /// and a file that one lacks comes from an older one.
 #[test]
