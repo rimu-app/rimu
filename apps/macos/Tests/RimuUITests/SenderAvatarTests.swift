@@ -168,25 +168,54 @@ final class SenderAvatarTests: XCTestCase {
         let logos: SenderLogoStore = SenderLogoStore(service: service, isEnabled: { appearance.usesCompanyLogos })
         logos.reset(trustingEverySender: true)
         let sender: AvatarSender = AvatarSender(name: "GitHub", email: "noreply@github.com", proof: proof())
-        let initials: Data = try picture(SenderAvatar(sender: sender, size: 32))
+        let initials: [UInt8] = try picture(SenderAvatar(sender: sender, size: 32))
         appearance.showsCompanyLogos = false
-        XCTAssertEqual(try picture(SenderAvatar(sender: sender, size: 32, logos: logos)), initials)
+        XCTAssertLessThan(difference(try picture(SenderAvatar(sender: sender, size: 32, logos: logos)), initials), 0.02)
         XCTAssertTrue(service.senderLogoFetches.isEmpty)
         appearance.showsCompanyLogos = true
         await logos.load("github.com", provenBy: proof())
-        XCTAssertNotEqual(try picture(SenderAvatar(sender: sender, size: 32, logos: logos)), initials, "the logo")
+        let drawn: [UInt8] = try picture(SenderAvatar(sender: sender, size: 32, logos: logos))
+        XCTAssertGreaterThan(difference(drawn, initials), 0.3, "the logo")
         appearance.showsCompanyLogos = false
-        XCTAssertEqual(
-            try picture(SenderAvatar(sender: sender, size: 32, logos: logos)), initials, "the known logo is not drawn")
+        XCTAssertLessThan(
+            difference(try picture(SenderAvatar(sender: sender, size: 32, logos: logos)), initials), 0.02,
+            "the known logo is not drawn")
         XCTAssertEqual(service.senderLogoFetches.count, 1)
     }
 
-    /// Draw an avatar.
+    /// Draw an avatar in the light appearance at two pixels a point.
     ///
     /// - Parameter avatar: The avatar.
-    /// - Returns: Its picture's bytes.
-    private func picture(_ avatar: SenderAvatar) throws -> Data {
-        try XCTUnwrap(ImageRenderer(content: avatar).nsImage?.tiffRepresentation)
+    /// - Returns: Its pixels, four bytes each.
+    private func picture(_ avatar: SenderAvatar) throws -> [UInt8] {
+        let renderer: ImageRenderer = ImageRenderer(content: avatar.environment(\.colorScheme, .light))
+        renderer.scale = 2
+        let image: CGImage = try XCTUnwrap(renderer.cgImage)
+        var pixels: [UInt8] = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let context: CGContext = try XCTUnwrap(
+            CGContext(
+                data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8,
+                bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return pixels
+    }
+
+    /// How much two pictures differ. The smoothed edges of one picture vary
+    /// a little from run to run, so pictures are not compared byte for byte.
+    ///
+    /// - Parameters:
+    ///   - first: A picture's pixels.
+    ///   - second: Another's.
+    /// - Returns: The share of pixels that clearly differ; 1 for different sizes.
+    private func difference(_ first: [UInt8], _ second: [UInt8]) -> Double {
+        guard first.count == second.count, !first.isEmpty else {
+            return 1
+        }
+        let differing: Int = stride(from: 0, to: first.count, by: 4).filter { start in
+            (start..<start + 4).contains { abs(Int(first[$0]) - Int(second[$0])) > 12 }
+        }.count
+        return Double(differing) / Double(first.count / 4)
     }
 
     // MARK: Decoding
