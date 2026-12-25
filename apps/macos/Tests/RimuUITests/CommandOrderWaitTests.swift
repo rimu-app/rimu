@@ -649,26 +649,31 @@ final class CommandOrderWaitTests: XCTestCase {
         XCTAssertTrue(model.list.multi.isEmpty)
     }
 
+    /// What somebody can choose while a command is under way.
+    private enum Choice: String, CaseIterable {
+        case click, tab, sidebar
+    }
+
     /// Something chosen just before the first of two moves arrives drops the
     /// second. Chosen just after, that one has its conversation already, the
     /// next in the list. What was chosen is left alone either way.
     func testAChoiceAsTheNextCommandBegins() async throws {
-        for choice in ["click", "tab", "sidebar"] {
+        for choice in Choice.allCases {
             for isBefore in [true, false] {
                 let (service, model) = await makeApp(inbox: [7, 8, 9], opened: 7)
                 await model.openInNewTab(9)
                 model.tabs.selectMailbox()
-                let choose: @MainActor () async -> Void = {
+                let choose: @MainActor @Sendable () async -> Void = {
                     switch choice {
-                    case "click":
+                    case .click:
                         await model.startClick(9, .activate).value
-                    case "tab":
+                    case .tab:
                         XCTAssertTrue(model.handleTabKey(.select(2)))
-                    default:
+                    case .sidebar:
                         await model.startSelecting(.mailbox(id: 12)).value
                     }
                 }
-                let chosen: XCTestExpectation = expectation(description: "\(choice), before: \(isBefore)")
+                let chosen: XCTestExpectation = expectation(description: "\(choice.rawValue), before: \(isBefore)")
                 if isBefore {
                     // On the main actor's list before the move comes back to it.
                     service.archiveThreadHook = {
@@ -689,7 +694,7 @@ final class CommandOrderWaitTests: XCTestCase {
                 }
                 await give([.archive, .trash], to: model)
                 await fulfillment(of: [chosen], timeout: 5)
-                let name: String = "\(choice), before: \(isBefore)"
+                let name: String = "\(choice.rawValue), before: \(isBefore)"
                 XCTAssertEqual(service.ids(in: 10), isBefore ? [8, 9] : [9], name)
                 XCTAssertEqual(service.ids(in: 12).filter { $0 > 30 }, [31, 32], name)
                 XCTAssertEqual(count("trashThread", service), isBefore ? 0 : 1, name)
