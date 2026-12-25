@@ -274,6 +274,15 @@ extension AppModel {
         await openingEditor { await readSavedDraft(id) }
     }
 
+    /// Carry out `openSavedDraft` from a click on its row.
+    ///
+    /// - Parameter id: The draft id.
+    /// - Returns: The task.
+    @discardableResult
+    func startOpeningSavedDraft(_ id: Int64) -> Task<Void, Never> {
+        startOpeningEditor { Task { await openSavedDraft(id) } }
+    }
+
     /// Carry out `openSavedDraft`.
     ///
     /// - Parameter id: The draft id.

@@ -224,8 +224,28 @@ extension AppModel {
         // Taken before the menu's rows can change.
         let window: MailWindow = mainWindow
         let question: UUID? = opensQuestion(press.item, on: menu.target) ? questions.begin(in: window) : nil
-        return startChanging(change(by: press.item, on: menu.target), messages: messages.isEmpty ? nil : messages) {
-            await self.ask(question) { await self.carryOut(press, of: menu, in: window, opening: opened) }
+        /// Begin what the item does.
+        func begin() -> Task<Void, Never> {
+            startChanging(change(by: press.item, on: menu.target), messages: messages.isEmpty ? nil : messages) {
+                await self.ask(question) { await self.carryOut(press, of: menu, in: window, opening: opened) }
+            }
+        }
+        return opensEditor(press.item) ? startOpeningEditor { begin() } : begin()
+    }
+
+    /// Whether an item opens an editor: the keys after it are typed (`EditorsAhead`).
+    ///
+    /// - Parameter item: The item.
+    /// - Returns: `false` for every other item.
+    private func opensEditor(_ item: RowMenuItem) -> Bool {
+        switch item {
+        case .reply, .replyAll, .forward:
+            return true
+        case .openInNewTab, .openInWindow, .markRead, .markUnread, .star, .unstar, .archive, .trash, .deleteForGood,
+            .emptyTrash, .spam, .notSpam, .snooze, .unsnooze, .move, .label, .cancelSend, .print, .saveMessage,
+            .showHeaders, .showRawMessage, .renameSavedSearch, .removeSavedSearch, .markAllRead, .newLabelInside,
+            .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder, .blockSender, .unblockSender:
+            return false
         }
     }
 

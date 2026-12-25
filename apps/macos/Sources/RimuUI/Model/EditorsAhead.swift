@@ -251,6 +251,14 @@ extension AppModel {
         }
     }
 
+    /// The current task is not going to open the editor it was started for
+    /// after all, whatever else it still does: the keys are the window's again.
+    func editorStaysAway() {
+        if let editor = EditorsAhead.asked {
+            editors.finish(editor)
+        }
+    }
+
     /// Do what opens an editor, as `startOpeningEditor` starts it.
     ///
     /// - Parameter work: What to do.

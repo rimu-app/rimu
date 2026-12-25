@@ -66,6 +66,9 @@ extension AppModel {
     ///   - item: The row, or the child row.
     func finishDraft(_ message: MessageRow, at item: ListItem) async {
         let isReopened: Bool = await reopenDraft(message)
+        if !isReopened {
+            editorStaysAway()
+        }
         guard list.selection == item else {
             return
         }

@@ -311,7 +311,7 @@ final class CommandGateTests: XCTestCase {
             "startOpeningSpotlightItem", "follow", "leaveFind", "rowAppeared",
         ],
         "writes or opens a text of its own": [
-            "openSavedDraft", "openQuickReplyInFullEditor", "chooseQuickReplyMode", "replyToLatestInstead",
+            "startOpeningSavedDraft", "openQuickReplyInFullEditor", "chooseQuickReplyMode", "replyToLatestInstead",
             "compose", "sendQuickReply", "discardQuickReply",
             "openPendingMailtoLinks", "currentReply", "loadSavedQuickReply",
             "savedQuickReplyEntry",

@@ -4050,10 +4050,12 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   cannot be opened or shown again: it would act on something
   else, and take the reason off the screen. A text that Undo opens in a compose
   window or the reply box has the next key too, and what waits is dropped.
-  Every command that opens a text (Compose, the replies and Forward, Undo of a
-  send or a discarded draft, a saved draft, Edit in the Outbox, a mailto link, the
+  Every command that opens a text (Compose, the replies and Forward, also from
+  a row's menu, Undo of a send or a discarded draft, a saved draft in a list or
+  in its conversation, Edit in the Outbox, Retry of a forward, a mailto link, the
   full editor, a template put into the reply box) has the keys from its own
-  press on (`EditorsAhead`): until the text has the keyboard they act on no
+  press or click on (`EditorsAhead`; `EditorOpenersTests` goes through them,
+  and through every call in the sources that opens one): until the text has the keyboard they act on no
   mail, and what they type is kept and typed into it then
   (`HeldKeyDelivery`). The keys are the window's again when something is
   clicked, which also drops what was kept, when nothing opens, and after two

@@ -101,8 +101,7 @@ struct MessageListView: View {
                         groupHeader("Drafts on this Mac")
                         ForEach(localDrafts, id: \.id) { draft in
                             DraftRowView(draft: draft) {
-                                let id: Int64 = draft.id
-                                Task { await model.openSavedDraft(id) }
+                                model.startOpeningSavedDraft(draft.id)
                             }
                         }
                     }

@@ -1199,9 +1199,15 @@ public final class AppModel {
         let shown: ReaderModel = activeReader
         noteChoice(in: shown)
         if shown.state.messages.contains(where: { $0.id == id && !$0.isExpanded && isDraft($0.message) }) {
-            return Task {
-                if await !reopenIfDraft(id), let arrival = turn(shown) {
-                    await finish(.message(arrival, in: shown))
+            return startOpeningEditor {
+                Task {
+                    guard await !reopenIfDraft(id) else {
+                        return
+                    }
+                    editorStaysAway()
+                    if let arrival = turn(shown) {
+                        await finish(.message(arrival, in: shown))
+                    }
                 }
             }
         }
