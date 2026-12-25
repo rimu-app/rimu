@@ -55,16 +55,34 @@ fn searchable() -> (tempfile::TempDir, DocId) {
     let doc = store(&core, inbox, 1, PGP_ENCRYPTED);
     settle(&core);
     assert_eq!(found(&core), 1);
+    assert_eq!(told(&core).len(), 8, "every one of the searches can tell it");
     drop(core);
     assert!(closeness(dir.path(), doc) > 0.2);
     (dir, doc)
 }
 
-/// How many messages a search for the word from inside counts, by word or by meaning.
+/// How many messages a search for the word from inside counts, by word or by
+/// meaning. When there is none, no search may say that word either.
 fn found(core: &Core) -> usize {
     let page = core.search(INSIDE, 10, 0).unwrap();
     assert_eq!(page.total, page.rows.len());
+    if page.total == 0 {
+        assert_eq!(told(core), Vec::<String>::new());
+    }
     page.total
+}
+
+/// The searches whose answer names the word from inside: a typing mistake in
+/// it, its beginning and another form of it, alone, in a field and in a group.
+fn told(core: &Core) -> Vec<String> {
+    let queries = ["euroz", "eurso", "eur", "euro", "body:euroz", "body:eur", "(euroz OR nothing)", "euroz nothing"];
+    let names_it = |query: &&str| {
+        let page = core.search(query, 10, 0).unwrap();
+        let marked = page.highlight;
+        let words = [marked.subject, marked.sender, marked.body, marked.attachment_names].concat();
+        words.iter().chain(page.corrections.iter().map(|c| &c.used)).any(|word| word == INSIDE)
+    };
+    queries.iter().filter(|query| names_it(query)).map(|query| query.to_string()).collect()
 }
 
 /// How close the stored vector of a message is to the word from inside. No

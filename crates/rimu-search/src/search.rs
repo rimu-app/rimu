@@ -378,7 +378,7 @@ impl SearchIndex {
         let mut lexical: Vec<Retrieved> = Vec::new();
         let mut lexical_total = 0usize;
         let mut lexical_ran = false;
-        let expander = Expander::new(&searcher);
+        let expander = Expander::new(&searcher, &opts.stale);
         let groups = GroupReader {
             fields: &self.fields,
             accounts: &accounts,

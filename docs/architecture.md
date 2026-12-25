@@ -562,7 +562,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   sender or an HTML preview was listed anew. The note is a row written in the
   transaction of the change, one flag for each index, so it cannot be lost.
   From then on every search passes over what that index holds of the message,
-  and the embedding backlog counts it. Relisting, the garbled-text pass and
+  and the embedding backlog counts it. A word that a search gives back (a
+  correction, a word to highlight) counts only when a message the search may
+  use has it in that field: `expand.rs` asks the postings, as the term
+  dictionary also has the words of passed-over and deleted mail. Relisting, the garbled-text pass and
   each `index_pending` remove the old entries and clear the flags; a clear
   names the change it is about, so a later one stays noted. A vector made
   from a text read before such a removal is thrown away. A core without an
