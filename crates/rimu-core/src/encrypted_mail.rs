@@ -172,7 +172,7 @@ impl OwnPgpKey {
 /// whether it is that mailbox's own key, as the core asks before it
 /// signs with it.
 ///
-/// Inputs: the key as the app stores it ([`NewPgpKey::secret`]) and the
+/// Inputs: the key as the app stores it ([`OwnPgpKey::secret`]) and the
 /// address, in any spelling of its domain. Returns false for bytes that
 /// are not a key.
 pub fn pgp_key_names_mailbox(secret: &[u8], address: &str) -> bool {

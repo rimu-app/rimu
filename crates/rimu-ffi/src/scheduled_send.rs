@@ -13,7 +13,7 @@ impl Rimu {
     ///
     /// Inputs: the draft, its draft id if it was saved, and the time to send
     /// it, Unix seconds (a time already past sends it at the next delivery).
-    /// The message is queued, marked scheduled ([`OutboxEntry::scheduled`])
+    /// The message is queued, marked scheduled ([`crate::OutboxEntry::scheduled`])
     /// and dated with that time, and the saved draft deleted, in one step:
     /// on an error neither happened. It can be sent at once with
     /// [`Rimu::send_now`], or taken back with [`Rimu::outgoing_to_draft`] or

@@ -258,7 +258,10 @@ pub(crate) fn back_up(
         created_at += 1;
         path = dir.join(name(created_at, kind));
     }
-    write_snapshot(&snapshot, &data, files, &path, crate::schema::version_of(conn)?, now)?;
+    let backup = write_snapshot(&snapshot, &data, files, &path, crate::schema::version_of(conn)?, now)?;
+    if backup.missing_files() > 0 {
+        tracing::warn!(omitted = ?backup.omitted, "files are missing from an automatic backup");
+    }
     remove_old(dir, kind);
     Ok(AutomaticBackup::Written(path))
 }

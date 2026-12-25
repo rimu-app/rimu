@@ -46,7 +46,7 @@ pub enum Layout {
     /// The mail as the sender designed it.
     AsSent,
     /// The sender's text, links, lists and pictures without the layout and
-    /// styles, in the reader's font and colours (see [`crate::simplify`]).
+    /// styles, in the reader's font and colours (see `crate::simplify`).
     Simplified,
 }
 
@@ -144,7 +144,7 @@ pub fn render_html(html: &str, policy: &ContentPolicy<'_>) -> RenderedHtml {
 /// piece of the body's text matched the search (`None` marks nothing). Each
 /// match is wrapped in `<mark class="rimu-match">`; nothing else differs.
 /// Under [`Quotes::Fold`] the quoted earlier messages are then wrapped in
-/// closed `<details class="rimu-quote">` elements (see [`crate::quotes`]).
+/// closed `<details class="rimu-quote">` elements (see `crate::quotes`).
 /// Returns the rendered document and what was found.
 pub fn render_html_marked(html: &str, policy: &ContentPolicy<'_>, matches: Option<&MatchFinder<'_>>) -> RenderedHtml {
     render_html_translated(html, policy, matches, None)
@@ -159,7 +159,7 @@ pub fn render_html_marked(html: &str, policy: &ContentPolicy<'_>, matches: Optio
 /// the trackers are removed, before all of that, and reports
 /// [`ColorSupport::Unstyled`]; what is reported about remote content and
 /// trackers is the same in both layouts; markup, images and styles are the sender's (see
-/// [`crate::translate`] for what a translation may change). Returns the
+/// `crate::translate` for what a translation may change). Returns the
 /// rendered document and what was found.
 pub fn render_html_translated(
     html: &str,

@@ -246,6 +246,24 @@ impl Store {
         not_before: i64,
         scheduled: bool,
     ) -> Result<Option<OutboxId>> {
+        Ok(self.enqueue_with(message, draft, now, not_before, scheduled, |_| Ok(()))?.map(|(id, ())| id))
+    }
+
+    /// As [`Store::enqueue`], with another change in the same transaction.
+    ///
+    /// Inputs: as [`Store::enqueue`], and the change, made once the message
+    /// is queued: when it fails, nothing is queued or deleted. Returns the
+    /// outbox id with what the change returned, otherwise as
+    /// [`Store::enqueue`].
+    pub(crate) fn enqueue_with<T>(
+        &self,
+        message: &NewOutgoing<'_>,
+        draft: Option<(DraftId, Option<ReadAt>)>,
+        now: i64,
+        not_before: i64,
+        scheduled: bool,
+        also: impl FnOnce(&Transaction<'_>) -> Result<T>,
+    ) -> Result<Option<(OutboxId, T)>> {
         let NewOutgoing { account, raw, mail_from, rcpt_to, subject, thread_anchor, preview, sign, footer, marks } =
             *message;
         if rcpt_to.is_empty() {
@@ -295,9 +313,9 @@ impl Store {
                 Some((draft, _)) => delete_draft_rows(tx, draft)?.1,
                 None => Vec::new(),
             };
-            Ok(Some((id, replaced)))
+            Ok(Some((id, replaced, also(tx)?)))
         });
-        let (id, replaced) = match queued {
+        let (id, replaced, also) = match queued {
             Ok(Some(queued)) => queued,
             Ok(None) => {
                 // Nothing was queued: the message file goes unless something else uses it.
@@ -313,7 +331,7 @@ impl Store {
         for hash in replaced {
             self.discard_blob_if_unused(&hash);
         }
-        Ok(Some(id))
+        Ok(Some((id, also)))
     }
 
     /// The signature the core put after a queued message's quoted
@@ -792,7 +810,7 @@ impl Store {
 /// Inputs: the transaction and the outbox id. Returns the content hash of
 /// its raw message (to remove after the commit when unused), or `None` when
 /// it is not waiting (being sent, sent or gone) and nothing was deleted.
-fn take_waiting(tx: &Transaction<'_>, id: OutboxId) -> Result<Option<Vec<u8>>> {
+pub(crate) fn take_waiting(tx: &Transaction<'_>, id: OutboxId) -> Result<Option<Vec<u8>>> {
     Ok(tx
         .query_row(
             "DELETE FROM outbox WHERE id = ?1 AND state IN ('queued', 'failed') RETURNING content_hash",

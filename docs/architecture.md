@@ -587,7 +587,8 @@ activity log.
 
 `RIMUBKUP`, the format version (u32), then one zstd stream: a header line
 (time, versions, sizes, highest row ids), the data as JSON (`data.rs`), each
-file once under its BLAKE3 hash, and a last line with the hash of all of it. A
+file once under its BLAKE3 hash, and a last line with the hash of all of it and
+how many files were left out, by reason. A
 file that is cut short or changed anywhere is refused as a whole. Row ids are
 not used across databases: accounts go by address, folders by server name
 (then role), messages by `Message-ID`, files by hash.
@@ -598,7 +599,13 @@ older JSON into the newer. `tests/fixtures/backup-v1.rimubackup` is frozen and
 must always be readable. A file of a newer format is refused with that reason.
 
 Limits: 100 MiB a file, 1 GiB and 10 000 files in all, 64 MiB of JSON. A file
-over a limit is left out and counted (`missing_files`).
+over a limit, gone from the disk or unreadable is left out and counted
+(`missing_files`), by reason (`OmittedFiles`; an earlier version noted no
+reasons). A draft or template comes back without such a file and a message of
+the outbox not at all; the summary of a file says how many there are
+(`without`), and the reports of an import and a recovery which were lost
+(`LostFile`). Rimu's own backup is completed with files still on this Mac, so
+in a recovery only what is on neither side is lost.
 
 ### Automatic backups
 
@@ -2887,13 +2894,15 @@ and acting works it out again rather than taking anything from the app.
   `rimu-store/src/invite_answers.rs`), one row per account, `UID` and
   `RECURRENCE-ID` (empty for the whole event) with the answered
   `SEQUENCE`, the answer and the time; it goes with its account. It is
-  written when the answer is queued, and the previous row is returned.
-  Undo is the app's `cancel_send` followed by `restore_invite_answer`
-  with that previous row, which writes it back or deletes the row.
+  written in the transaction that queues the answer, and the previous row
+  is returned. `undo_invite_answer` cancels the queued answer and writes
+  that previous row back (or deletes the row), also in one transaction; the
+  app still does the two with `cancel_send` and `restore_invite_answer`.
 - "Add to Calendar": `Core::invite_ics` returns the calendar bytes
   whenever there is a card; the app hands them to the system.
 - Across the bridge (`rimu-ffi/src/invite.rs`): `invite_card`,
   `answer_invite(message_id, answer, undo_seconds)`,
+  `undo_invite_answer(message_id, outbox_id, previous)`,
   `restore_invite_answer(message_id, previous)`, `invite_ics`, and the
   records and enums `InviteCard`, `InviteTime`, `InviteState`,
   `InviteAnswer`, `InviteReply`, `StoredInviteAnswer`.

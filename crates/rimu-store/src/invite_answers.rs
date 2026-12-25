@@ -11,6 +11,7 @@ use rusqlite::{params, OptionalExtension, Transaction};
 
 use crate::db::Store;
 use crate::error::{Result, StoreError};
+use crate::outbox::{take_waiting, NewOutgoing, OutboxId};
 use crate::types::AccountId;
 
 /// The user's answer to an invitation.
@@ -111,7 +112,78 @@ fn write_answer(tx: &Transaction<'_>, key: &InviteKey<'_>, stored: &StoredInvite
     Ok(())
 }
 
+/// Write back what was remembered for an event before an answer, inside a
+/// transaction.
+///
+/// Inputs: the transaction, the event and the earlier answer: `Some` writes
+/// it back, `None` deletes the event's row.
+fn put_back(tx: &Transaction<'_>, key: &InviteKey<'_>, previous: Option<&StoredInviteAnswer>) -> Result<()> {
+    match previous {
+        Some(stored) => write_answer(tx, key, stored)?,
+        None => {
+            tx.execute(
+                "DELETE FROM invite_answer WHERE account_id = ?1 AND uid = ?2 AND recurrence_id = ?3",
+                params![key.account.0, key.uid, key.recurrence_id],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 impl Store {
+    /// Queue the reply that answers an event and remember the answer, in one
+    /// transaction: either both happen or neither does, so trying again
+    /// after an error never leaves two replies.
+    ///
+    /// Inputs: the reply with its envelope, the event, the answer, the
+    /// current time in Unix seconds and the undo-send delay in seconds.
+    /// Returns the outbox id and the answer it replaced (for
+    /// [`Store::cancel_invite_answer`]), or [`StoreError::NotFound`] when
+    /// the reply has no recipients.
+    pub fn enqueue_invite_answer(
+        &self,
+        reply: &NewOutgoing<'_>,
+        key: &InviteKey<'_>,
+        stored: &StoredInviteAnswer,
+        now: i64,
+        delay: i64,
+    ) -> Result<(OutboxId, Option<StoredInviteAnswer>)> {
+        let queued = self.enqueue_with(reply, None, now, now + delay, false, |tx| {
+            let previous = read_answer(tx, key)?;
+            write_answer(tx, key, stored)?;
+            Ok(previous)
+        })?;
+        // Only a message that replaces a version of a draft can be left unqueued.
+        queued.ok_or(StoreError::NotFound("draft"))
+    }
+
+    /// Take a queued answer back out of the outbox and put back what was
+    /// remembered for its event before, in one transaction (undo).
+    ///
+    /// Inputs: the outbox id, the event and the earlier answer: `Some` is
+    /// written back, `None` forgets the event's answer. Returns true when
+    /// the reply was still waiting and is gone, false, with nothing changed,
+    /// when it is being sent, sent or gone already. Its file goes too unless
+    /// something else uses it; a failure there is logged, not returned.
+    pub fn cancel_invite_answer(
+        &self,
+        id: OutboxId,
+        key: &InviteKey<'_>,
+        previous: Option<&StoredInviteAnswer>,
+    ) -> Result<bool> {
+        let hash = self.write(|tx| {
+            let hash = take_waiting(tx, id)?;
+            if hash.is_some() {
+                put_back(tx, key, previous)?;
+            }
+            Ok(hash)
+        })?;
+        if let Some(hash) = &hash {
+            self.discard_stored_hash(hash);
+        }
+        Ok(hash.is_some())
+    }
+
     /// The answer the user gave to an event.
     ///
     /// Input: the event (account, `UID`, `RECURRENCE-ID` or empty).
@@ -142,18 +214,7 @@ impl Store {
     /// Inputs: the event and the earlier answer: `Some` writes it back,
     /// `None` deletes the event's row.
     pub fn restore_invite_answer(&self, key: &InviteKey<'_>, previous: Option<&StoredInviteAnswer>) -> Result<()> {
-        self.write(|tx| {
-            match previous {
-                Some(stored) => write_answer(tx, key, stored)?,
-                None => {
-                    tx.execute(
-                        "DELETE FROM invite_answer WHERE account_id = ?1 AND uid = ?2 AND recurrence_id = ?3",
-                        params![key.account.0, key.uid, key.recurrence_id],
-                    )?;
-                }
-            }
-            Ok(())
-        })
+        self.write(|tx| put_back(tx, key, previous))
     }
 }
 

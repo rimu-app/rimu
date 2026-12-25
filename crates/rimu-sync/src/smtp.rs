@@ -193,7 +193,7 @@ fn submission<'a>(
 /// error and parks the message as failed with an error text starting with
 /// [`MAY_HAVE_BEEN_DELIVERED`]. An accepted message is filed in the Sent
 /// mailbox locally before it leaves the outbox, and the message it answers
-/// or forwards is marked so after that ([`mark_original`]). Call it while holding the
+/// or forwards is marked so after that (`mark_original`). Call it while holding the
 /// account's send lock. Returns the counts.
 pub async fn send_due<T>(
     core: &Core,

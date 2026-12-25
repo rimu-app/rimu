@@ -196,19 +196,26 @@ that needs the client id of an app registration, as `{"client_id": "…"}` in
 ```
 
 ```bash
-./target/release/rimu search 'invoce is:unread'
+./target/release/rimu search 'in:inbox is:unread invoce'
 ```
 
-`rimu search` prints a message id in the first column. Use it to act on mail;
-the change shows locally at once and goes to the server on the next sync:
-
-```bash
-./target/release/rimu mark read 7
-```
+(The typo is on purpose: it still finds "invoice".) `rimu search` prints a
+message id in the first column. Put it in place of `<id>` to act on that
+message; the change shows locally at once and goes to the server on the next
+sync:
 
 ```bash
-./target/release/rimu move 7 archive
+./target/release/rimu mark read <id>
 ```
+
+```bash
+./target/release/rimu move <id> archive
+```
+
+Both take the message from the Inbox of its account. For a message in another
+folder, say which with `--in`, by role or name: `--in archive`, `--in
+Projects`. A search without `in:` finds mail in every folder but Trash and
+Spam.
 
 Write mail in Markdown; it is queued in the outbox and delivered by the next
 sync, as HTML with the Markdown source as the plain-text part:

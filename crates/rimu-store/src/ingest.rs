@@ -333,7 +333,7 @@ impl Store {
     /// Convert raw message files stored before compression to compressed ones.
     ///
     /// Input: the most files to convert in this call. Safe to run while the
-    /// store is in use and to interrupt; see [`crate::blobs::BlobStore::compress_plain`].
+    /// store is in use and to interrupt; see `crate::blobs::BlobStore::compress_plain`.
     /// Each converted file is deleted again, under the write lock, when no
     /// row uses it (its message was purged while it was being converted).
     /// Returns how many were converted and whether more may remain.

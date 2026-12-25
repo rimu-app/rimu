@@ -42,7 +42,7 @@ pub fn extract_html(data: &[u8]) -> String {
     html_to_text(&decode_by_meta_charset(data).unwrap_or_else(|| decode_bytes(data)))
 }
 
-/// Convert an HTML string into text (see [`extract_html`]).
+/// Convert an HTML string into text (see `extract_html`).
 ///
 /// Inputs: the HTML source. Returns the text content.
 pub fn html_to_text(html: &str) -> String {

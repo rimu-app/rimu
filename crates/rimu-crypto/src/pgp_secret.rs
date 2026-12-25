@@ -51,8 +51,8 @@ pub struct PgpSecretKey {
 impl PgpSecretKey {
     /// Make a new key for a person.
     ///
-    /// Inputs: the name and address to put in the key's user id (`Name
-    /// <address>`, or the address alone for an empty name). The key is a
+    /// Inputs: the name and address to put in the key's user id
+    /// (`Name <address>`, or the address alone for an empty name). The key is a
     /// version 4 key every OpenPGP program of the last decade reads: an
     /// Ed25519 primary key that certifies and signs, and a Curve25519
     /// subkey that decrypts. It never expires and has no passphrase.

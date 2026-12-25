@@ -71,8 +71,8 @@ const PERSONAL_FAMILIES: &[&str] = &["yahoo", "gmx", "yandex"];
 /// Whether a domain belongs to a personal mail provider.
 ///
 /// Input: a lower-cased ASCII domain. Returns true when it equals or is a
-/// subdomain of an entry in [`PERSONAL_DOMAINS`], or when its organisational
-/// domain is `<family>.<suffix>` for a name in [`PERSONAL_FAMILIES`]
+/// subdomain of an entry in `PERSONAL_DOMAINS`, or when its organisational
+/// domain is `<family>.<suffix>` for a name in `PERSONAL_FAMILIES`
 /// (`yahoo.com`, `mail.yahoo.co.uk`, `gmx.net`, `yandex.ru`).
 pub fn is_personal_provider(domain: &str) -> bool {
     let listed = PERSONAL_DOMAINS

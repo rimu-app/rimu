@@ -2,7 +2,8 @@
 
 use rusqlite::params;
 
-use super::super::data::{AttachmentData, DraftData};
+use super::super::data::DraftData;
+use super::super::omissions::LostFile;
 use super::super::snapshot::tables;
 use super::{message_file, Origin, Restore};
 use crate::error::Result;
@@ -40,7 +41,7 @@ impl Restore<'_> {
         if there.is_some() || sent {
             self.report.already_there.drafts += 1;
             if let Some(draft) = there.filter(|_| self.incomplete.contains(tables::DRAFT_ATTACHMENT.name)) {
-                self.draft_files(draft, &source.attachments)?;
+                self.draft_files(draft, source)?;
             }
             return Ok(());
         }
@@ -82,7 +83,7 @@ impl Restore<'_> {
                 )?;
             }
         }
-        self.draft_files(draft.0, &source.attachments)?;
+        self.draft_files(draft.0, source)?;
         for (kind, target) in [(waiting::REPLY, &source.reply_to), (waiting::FORWARD, &source.forward_of)] {
             if let Some(target) = target {
                 waiting::link_draft(self.tx, draft.0, kind, target)?;
@@ -93,10 +94,17 @@ impl Restore<'_> {
     }
 
     /// Add the files a draft does not have, after those it has.
-    fn draft_files(&mut self, draft: i64, files: &[AttachmentData]) -> Result<()> {
-        for file in files {
+    ///
+    /// Inputs: the draft's row id and the draft in the backup. A file that
+    /// is not there is noted as lost.
+    fn draft_files(&mut self, draft: i64, source: &DraftData) -> Result<()> {
+        for file in &source.attachments {
             let Some(hash) = message_file(&file.file).filter(|_| self.files.contains(&file.file)) else {
-                self.report.missing_files += 1;
+                self.report.lose(LostFile::DraftAttachment {
+                    draft: source.message_id.clone().unwrap_or_else(|| source.subject.clone()),
+                    filename: file.filename.clone(),
+                    file: file.file.clone(),
+                });
                 continue;
             };
             self.tx.execute(

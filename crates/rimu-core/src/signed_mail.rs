@@ -279,7 +279,7 @@ impl Core {
     ///
     /// Input: the id of a stored or file message. Returns its raw bytes,
     /// except that S/MIME mail whose body is wrapped inside its signature
-    /// comes back with the body unwrapped (see [`readable`]), and an
+    /// comes back with the body unwrapped (see `readable`), and an
     /// encrypted message comes back decrypted under its own header, or
     /// with an empty text when it does not open (see `encrypted_mail`);
     /// the not-found error as [`Core::raw_message`]. "Show source" keeps using
@@ -312,12 +312,12 @@ impl Core {
     /// is checked with the user's own keys and the ones Rimu has learned for
     /// the signature's key id; the message's own `Autocrypt` key is learned
     /// first when the message's sender is vouched for (see
-    /// [`Core::learn_sender_key`]).
+    /// `Core::learn_sender_key`).
     /// For encrypted mail the signature looked at is the one inside the
     /// encryption, and a message that does not open has none.
     /// Returns the status, or `None` for mail that is not signed, has no
     /// single sender, is stored with another sender than its `From`
-    /// address (see [`Core::listed_sender_is`]), or is S/MIME on a system
+    /// address (see `Core::listed_sender_is`), or is S/MIME on a system
     /// without an S/MIME backend.
     pub fn signing_status_trusting(
         &self,

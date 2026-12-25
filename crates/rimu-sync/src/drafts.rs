@@ -26,13 +26,13 @@ pub struct DraftsReport {
 /// appended to the Drafts mailbox as a `\Draft` message under its stable
 /// Message-ID, and its older copies are deleted, so
 /// other mail clients see one current copy. A version another client wrote
-/// meanwhile is kept beside it (see [`upload_draft`]). A draft that moved to another
+/// meanwhile is kept beside it (see `upload_draft`). A draft that moved to another
 /// account since it was listed is skipped, and one saved again during its
 /// upload stays marked for the next sync. Drafts that were sent or
 /// discarded here are deleted there. The Drafts mailbox is the one the
 /// server's folder list (`LIST`, read here) gives that role; without one
 /// nothing happens and the drafts stay local. Returns the counts, or an
-/// error when the list cannot be read or as [`sync_drafts_to`].
+/// error when the list cannot be read or as `sync_drafts_to`.
 pub async fn sync_drafts<S: ImapStream>(
     core: &Core,
     account: AccountId,

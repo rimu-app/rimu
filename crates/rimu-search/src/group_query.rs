@@ -1,6 +1,6 @@
 //! Turning the groups of a query ([`crate::tree`]) into Tantivy queries.
 //!
-//! A tree is read in two ways ([`Reading`]): for the keyword search, and for
+//! A tree is read in two ways (`Reading`): for the keyword search, and for
 //! what a message found by meaning must hold as well. The second leaves out
 //! only what a plain word asks for: `budget is:starred OR from:anna` keeps a
 //! message about money when it is starred or from Anna.

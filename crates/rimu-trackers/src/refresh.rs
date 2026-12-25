@@ -2,7 +2,7 @@
 //!
 //! One check: GET the configured URL (conditional when the stored copy came
 //! from the same URL and has validators), follow at most
-//! [`MAX_REDIRECTS`] `https:` redirects, and accept a 2xx body only when it
+//! `MAX_REDIRECTS` `https:` redirects, and accept a 2xx body only when it
 //! is UTF-8, at most [`MAX_LIST_BYTES`], parses completely as format
 //! [`FORMAT_VERSION`], and names at least half as many vendors as the
 //! bundled list (so a truncated or emptied file is refused). An accepted

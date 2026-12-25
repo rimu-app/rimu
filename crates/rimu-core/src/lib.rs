@@ -77,7 +77,7 @@ pub use outgoing_signing::{SignedForSending, SigningFailure, COULD_NOT_SIGN};
 pub use rimu_store::OutgoingSigning;
 pub use rimu_store::{
     backup_summary, AccountToSignIn, AutomaticBackup, BackupError, BackupFile, BackupKind, BackupSummary, Counts,
-    RecoveryReport, RestoreReport, StoreProblem,
+    LostFile, LostParts, OmittedFiles, RecoveryReport, RestoreReport, StoreProblem,
 };
 pub use quoted::{QuotedDocument, QuotedKind};
 pub use read::{DarkModeBody, MessageDetails, MessageText, RemoteState, RenderedMessage, SenderTrust};
@@ -251,7 +251,7 @@ impl Core {
     /// Input: the data directory: the one Rimu owns (`…/Rimu`, or the one
     /// given with `--data`), never a parent of it. It and its `store`
     /// directory are created for their owner only and, on Unix, made so
-    /// when found open to other users ([`make_private`]). If the keyword
+    /// when found open to other users (`make_private`). If the keyword
     /// index is empty (new, or rebuilt because its schema changed or its
     /// files were damaged), every message is queued for indexing again. The tracker list in use is the stored
     /// download when it is newer than the bundled one. Once per store,
@@ -473,7 +473,7 @@ impl Core {
     /// being indexed (its account removed, or deleted on the server) does
     /// not come back: before the commit the batch is checked against the
     /// store and what is gone is removed again (see
-    /// [`Core::index_pending_with`]); one already gone when its turn comes
+    /// `Core::index_pending_with`); one already gone when its turn comes
     /// is skipped. So is one whose file is missing or damaged: it is logged,
     /// left out of the queue, and indexed once sync has downloaded it again
     /// (see [`Store::message_file`]). Text recognized in a message's scans

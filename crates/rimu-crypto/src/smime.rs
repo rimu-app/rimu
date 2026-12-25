@@ -235,7 +235,7 @@ mod apple {
     /// certificate's validity has ended, [`SmimeOutcome::Untrusted`] when
     /// its chain does not end in a trusted root or the certificate is not
     /// one for signing mail (by the Mac's S/MIME policy, see
-    /// [`signing_policy`], and by [`allows_signing_mail`]), and
+    /// `signing_policy`, and by `allows_signing_mail`), and
     /// [`SmimeOutcome::Valid`]. Whether the certificate belongs to the
     /// sender is the caller's question: compare [`SmimeSigner::emails`]
     /// with `From`. Nothing is fetched from the network (fetching is

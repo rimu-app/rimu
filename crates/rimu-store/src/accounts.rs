@@ -39,7 +39,7 @@ impl Store {
     ///
     /// Inputs: the account's e-mail address (its unique key) and the name to
     /// show. A new account gets an id never issued before
-    /// ([`next_account_id`]), also when an account with the same address
+    /// (`next_account_id`), also when an account with the same address
     /// was removed; an existing one keeps its id. Returns the account id.
     pub fn add_account(&self, email: &str, display_name: &str) -> Result<AccountId> {
         self.write(|tx| {
@@ -212,7 +212,7 @@ impl Store {
     /// [`StoreError::NotFound`] if the account does not exist. A sync pass
     /// of the account that is still running stores nothing from then on
     /// (see [`Store::fenced`]). The id is never issued again
-    /// ([`next_account_id`]).
+    /// (`next_account_id`).
     pub fn remove_account(&self, account: AccountId) -> Result<Vec<rimu_model::DocId>> {
         let (messages, files) = self.write(|tx| {
             let exists: bool =
@@ -295,7 +295,7 @@ impl Store {
     ///
     /// Inputs: the owning account, the full server-side name and the special
     /// role, if any. A new row gets an id never issued before
-    /// ([`next_mailbox_id`]). Returns the mailbox id.
+    /// (`next_mailbox_id`). Returns the mailbox id.
     pub fn upsert_mailbox(&self, account: AccountId, name: &str, role: Option<MailboxRole>) -> Result<MailboxId> {
         self.write(|tx| {
             let fresh = next_mailbox_id(tx)?;
@@ -478,7 +478,7 @@ impl Store {
     /// (kept for undo) go with it. An id that does not exist is passed over.
     /// A sync pass still working on a deleted mailbox stores nothing more in
     /// it (see [`Store::fenced`]). The ids are never given to a new mailbox
-    /// ([`next_mailbox_id`]). Returns the ids that were deleted, in the
+    /// (`next_mailbox_id`). Returns the ids that were deleted, in the
     /// order given.
     pub fn retire_mailboxes(&self, mailboxes: &[MailboxId]) -> Result<Vec<MailboxId>> {
         self.write(|tx| self.retire_in(tx, mailboxes))

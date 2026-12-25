@@ -1,10 +1,10 @@
 //! Known email trackers: Rimu's list format, the bundled list, matching,
 //! and the removal of tracker references from CSS.
 //!
-//! - [`parse`]: the file format (documented there) and its limits.
-//! - [`list`]: the parsed list and URL matching.
-//! - [`css`]: neutralising tracker URLs inside CSS text.
-//! - [`shared`]: the list in use, shared by renders and the refresh.
+//! - `parse`: the file format (documented there) and its limits.
+//! - `list`: the parsed list and URL matching.
+//! - `css`: neutralising tracker URLs inside CSS text.
+//! - `shared`: the list in use, shared by renders and the refresh.
 
 pub(crate) mod css;
 pub(crate) mod list;

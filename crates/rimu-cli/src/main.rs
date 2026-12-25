@@ -7,6 +7,7 @@
 //! ```
 
 mod files;
+mod folders;
 mod model;
 mod paths;
 mod secrets;
@@ -18,7 +19,7 @@ use anyhow::{bail, Context};
 use clap::{Parser, Subcommand};
 use rimu_core::{Core, Draft, OutgoingAttachment};
 use rimu_model::Address;
-use rimu_store::{Account, AuthKind, DraftContent, DraftId, Flags, ImapSecurity, MailKind, MailboxId, MailboxRole};
+use rimu_store::{Account, AuthKind, DraftContent, DraftId, Flags, ImapSecurity, MailKind, MailboxRole};
 use rimu_sync::{
     connect_smtp_with, connect_tls, find_servers, login_with, send_due, sync_account, sync_account_with, watch_mailbox,
     Credential, CredentialSource, FoundServers, ImapServer, OAuthClient, OAuthCredentials, OAuthProvider,
@@ -66,9 +67,14 @@ enum Command {
     /// Manage accounts.
     #[command(subcommand)]
     Account(AccountCommand),
-    /// Download mail for every account, then index it.
+    /// Sync every account: download its mail and index it, and send what waits.
+    ///
+    /// What waits in the data directory goes to the servers: mail queued in
+    /// the outbox is sent to its recipients, and queued changes (flags,
+    /// moves, labels), copies of sent mail, drafts and what mail rules do
+    /// change the mailbox. In a new data directory nothing waits.
     Sync,
-    /// Sync, then stay connected and fetch new inbox mail as it arrives
+    /// Sync (which also sends what waits, see `rimu sync --help`), then stay connected and fetch new inbox mail as it arrives
     /// (IMAP IDLE) until Ctrl-C. Watches the first account, or the one named.
     Watch {
         /// E-mail address of the account to watch.
@@ -82,7 +88,8 @@ enum Command {
         what: MarkKind,
         /// Message id, as printed by `rimu search`.
         id: u64,
-        /// Mailbox the message is in (name fragment or role).
+        /// Folder the message is in: a role or a name (or part of one) in
+        /// the message's account.
         #[arg(long = "in", default_value = "inbox")]
         mailbox: String,
     },
@@ -91,9 +98,11 @@ enum Command {
     Move {
         /// Message id, as printed by `rimu search`.
         id: u64,
-        /// Destination: a role or a mailbox name fragment.
+        /// Destination: a role or a name (or part of one) in the message's
+        /// account.
         to: String,
-        /// Mailbox the message is in (name fragment or role).
+        /// Folder the message is in: a role or a name (or part of one) in
+        /// the message's account.
         #[arg(long = "in", default_value = "inbox")]
         mailbox: String,
     },
@@ -857,36 +866,13 @@ async fn send_outbox(core: &Core, account: &Account, credential: &Credential) ->
     Ok(())
 }
 
-/// Find the one mailbox a name fragment or role refers to.
-///
-/// Inputs: the core and the fragment. Returns the mailbox id, or an error
-/// when nothing or more than one mailbox matches.
-fn resolve_mailbox(core: &Core, fragment: &str) -> anyhow::Result<MailboxId> {
-    let matches = core.store().mailboxes_matching(fragment)?;
-    match matches.as_slice() {
-        [one] => Ok(*one),
-        [] => bail!("no mailbox matches {fragment:?}"),
-        [_, _, ..] => {
-            // Prefer an exact role or name over fragments ("inbox" also matches "Inbox/Old").
-            for id in &matches {
-                let mailbox = core.store().mailbox(*id)?;
-                if (mailbox.role.is_some() && mailbox.role == MailboxRole::named(fragment))
-                    || mailbox.name.eq_ignore_ascii_case(fragment)
-                {
-                    return Ok(*id);
-                }
-            }
-            bail!("{fragment:?} matches several mailboxes; be more specific")
-        }
-    }
-}
-
 /// Change a flag on a message and queue the change.
 ///
-/// Inputs: the core, what to set, the message id and its mailbox. Returns an
-/// error if the message is not in that mailbox.
+/// Inputs: the core, what to set, the message id and the folder it is in (a
+/// role or name of the message's account). Returns an error if the message
+/// is not in that folder.
 fn mark(core: &Core, what: MarkKind, id: u64, mailbox: &str) -> anyhow::Result<()> {
-    let mailbox = resolve_mailbox(core, mailbox)?;
+    let (_, mailbox) = folders::holding(core, id, mailbox)?;
     let none = Flags::default();
     let (add, remove) = match what {
         MarkKind::Read => (Flags::SEEN, none),
@@ -904,14 +890,14 @@ fn mark(core: &Core, what: MarkKind, id: u64, mailbox: &str) -> anyhow::Result<(
 /// Move a message and queue the move.
 ///
 /// Inputs: the core, the message id, the destination (a role name or a
-/// mailbox name fragment) and the source mailbox. Returns an error if either
-/// mailbox cannot be found.
+/// name fragment) and the folder it is in, both of the message's account.
+/// Returns an error if either cannot be found or the message is not in it.
 fn move_message(core: &Core, id: u64, to: &str, mailbox: &str) -> anyhow::Result<()> {
-    let mailbox = resolve_mailbox(core, mailbox)?;
+    let (account, mailbox) = folders::holding(core, id, mailbox)?;
     match MailboxRole::parse(&to.to_lowercase()) {
         Ok(role) => core.move_to_role(mailbox, id, role, Duration::ZERO)?,
         // Not a role name: treat it as a mailbox name.
-        Err(_) => core.move_to(mailbox, id, resolve_mailbox(core, to)?, Duration::ZERO)?,
+        Err(_) => core.move_to(mailbox, id, folders::find(core, account, to)?, Duration::ZERO)?,
     };
     println!("Moved locally; `rimu sync` sends it to the server.");
     Ok(())

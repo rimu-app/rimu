@@ -29,14 +29,14 @@ use crate::sanitize::RemoteContent;
 /// design's highlight/match background (`--rimu-highlight-match`), 2px past
 /// the word on each side, radius 3, and keeps the text's own colour and
 /// weight. The button of a folded quote (`details[data-rimu-level]`, see
-/// [`crate::quotes`]) is the design's pill: 30 by 16, radius 4, bg/inset,
+/// `crate::quotes`) is the design's pill: 30 by 16, radius 4, bg/inset,
 /// three 3px dots in text/secondary, 14px from what is before and after the
 /// quote and 16px above an open quote's text, and it is not printed. The
 /// body's font and size read `--rimu-font` and `--rimu-font-size` (the
 /// reader's choice; the system font at 15px without them), so they reach
 /// mail that sets no font of its own; `pre` and `code` stay monospaced, 2px
 /// smaller than the text. A simplified mail (`body.rimu-simple`, see
-/// [`crate::simplify`]) has no margin at the sides, lines of at most 640px,
+/// `crate::simplify`) has no margin at the sides, lines of at most 640px,
 /// 12px between its blocks, links in the design's text/accent
 /// (`--rimu-text-accent`), headings and text the sender set large
 /// (`.rimu-h`) a third larger and semibold or as bold as the sender made
@@ -180,7 +180,7 @@ pub fn render_plain_text(text: &str) -> String {
 /// earlier messages. Each match is wrapped in `<mark class="rimu-match">`;
 /// under [`Quotes::Fold`] the quoted lines at the end of the text are
 /// wrapped in closed `<details class="rimu-quote">` elements (see
-/// [`crate::quotes`]). Output: the document.
+/// `crate::quotes`). Output: the document.
 pub fn render_plain_text_marked(text: &str, matches: Option<&MatchFinder<'_>>, quotes: Quotes) -> String {
     let escaped = match (quotes, matches) {
         (Quotes::Fold { is_forward }, _) => fold_plain(text, matches, is_forward),

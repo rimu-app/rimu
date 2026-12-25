@@ -70,6 +70,7 @@ fn damaged_mail_costs_no_local_data() {
 
     let report = recover(&places, NOW).unwrap();
     assert!(report.salvaged_all && report.from_backup.is_none(), "{report:?}");
+    assert!(report.lost.is_empty(), "{report:?}");
     assert_eq!(report.kept_files, 2);
     assert_eq!(std::fs::read(report.damaged_files.join(DB_NAME)).unwrap(), damaged, "moved as it was");
     assert!(!places.derived[0].exists() && !places.store.join(WORK_DIR).exists());
@@ -85,6 +86,21 @@ fn damaged_mail_costs_no_local_data() {
     let inbox = store.upsert_listed_mailbox(me, "INBOX", Some(MailboxRole::Inbox), Some('/')).unwrap();
     receive(&store, inbox, 1, "one");
     assert_eq!(store.snoozed_counts().unwrap().0, 1);
+}
+
+/// All tables can be read, and still an unsent message is gone with its
+/// file: the report says so.
+#[test]
+fn a_message_that_could_not_be_put_back_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let places = places(dir.path());
+    let store = full_store(&places.store);
+    let hash = ContentHash::of(&raw("outgoing"));
+    store.blobs.remove(&hash).unwrap();
+    spoil_table(store, &places.store, "mailbox_message");
+    let report = recover(&places, NOW).unwrap();
+    assert!(report.salvaged_all, "{report:?}");
+    assert_eq!(report.lost, BTreeSet::from([LostFile::OutgoingMessage { file: hash.to_hex() }]));
 }
 
 /// The ids of a store's accounts and of their mailboxes.

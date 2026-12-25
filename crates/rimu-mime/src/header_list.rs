@@ -37,7 +37,7 @@ pub struct HeaderField {
 /// inside it, is not a field and is skipped with its continuation lines;
 /// so is an mbox `From ` line at the very top. Bytes that are not UTF-8 are
 /// read lossily, and RFC 2047 encoded words (`=?charset?B?…?=` and `?Q?`)
-/// are decoded, see [`decode_encoded_words`]. Returns the fields with
+/// are decoded, see `decode_encoded_words`. Returns the fields with
 /// duplicates kept (every `Received`), nothing sorted or merged; an empty
 /// list for input with no fields. Never panics, and the work is linear in
 /// the size of the header block.

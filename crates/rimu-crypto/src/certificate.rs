@@ -42,7 +42,7 @@ pub struct CertificateInfo {
     /// The end of its validity, as Unix seconds.
     pub not_after: i64,
     /// Whether its extensions let it sign mail (see
-    /// [`allows_signing_mail`]): the rule a signature on incoming mail is
+    /// `allows_signing_mail`): the rule a signature on incoming mail is
     /// judged by, so a certificate chosen for signing by it is one a
     /// reader accepts.
     pub signs_mail: bool,
