@@ -56,8 +56,9 @@ fn send_lock(account: AccountId) -> Arc<tokio::sync::Mutex<()>> {
 /// send lock and reads the outbox only after taking it, so concurrent
 /// callers send each message once. With the lock held no send of this
 /// process is under way for the account, so messages still marked as being
-/// sent were cut off by a crash: they are parked as possibly delivered
-/// first ([`rimu_store::Store::recover_interrupted_outgoing`]). Connects only
+/// sent were cut off by a crash: first they are queued again, or parked as
+/// possibly delivered when the server may have them
+/// ([`rimu_store::Store::recover_interrupted_outgoing`]). Connects only
 /// when something is due, and again when the server hangs up after refusing a
 /// message while others wait ([`send_connecting`]).
 /// When no SMTP server is configured or the connection or login fails,

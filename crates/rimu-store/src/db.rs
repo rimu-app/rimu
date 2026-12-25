@@ -191,6 +191,31 @@ impl Store {
     /// result.
     pub(crate) fn write<T>(&self, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
         let mut conn = self.writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.write_with(&mut conn, f)
+    }
+
+    /// Run `f` inside a write transaction that is on the disk when this
+    /// returns.
+    ///
+    /// Input: a closure doing the writes, as for [`Store::write`], after which
+    /// a crash of the system or a power failure can lose the last commits.
+    /// This one waits for the disk (some milliseconds), and for everything
+    /// committed before. Returns the closure's result.
+    pub(crate) fn write_to_disk<T>(&self, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+        let mut conn = self.writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        conn.pragma_update(None, "fullfsync", true)?;
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        let result = self.write_with(&mut conn, f);
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "fullfsync", false)?;
+        result
+    }
+
+    /// The transaction of [`Store::write`].
+    ///
+    /// Inputs: the locked writer and the closure. Returns the closure's
+    /// result.
+    fn write_with<T>(&self, conn: &mut Connection, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
         let run = || {
             let tx = conn.transaction()?;
             self.check_active_fence(&tx)?;

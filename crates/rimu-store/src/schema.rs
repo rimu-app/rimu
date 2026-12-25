@@ -78,6 +78,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0071_stale_index.sql"),
     include_str!("../migrations/0076_encryption_known.sql"),
     include_str!("../migrations/0077_outbox_delivery_doubt.sql"),
+    include_str!("../migrations/0078_outbox_handed_over.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -1146,5 +1147,6 @@ mod tests {
             })
         });
         assert_eq!(doubted.collect::<Vec<_>>(), [3, 4, 5]);
+        assert_eq!(store.recover_interrupted_outgoing(crate::AccountId(1)).unwrap(), 1, "the one being sent");
     }
 }

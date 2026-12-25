@@ -11,8 +11,44 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::time::Sleep;
+
+/// The line that ends the data of an SMTP message, and the end of the line
+/// before it.
+const END_OF_DATA: &[u8] = b"\r\n.\r\n";
+
+/// Send the data of an SMTP message without its end.
+///
+/// Inputs: the connection, after the server asked for the data, and the raw
+/// message. A dot at the start of a line goes out doubled (RFC 5321, 4.5.2),
+/// also after a CR or LF alone, as mail-send's `write_message` does it; that
+/// call sends the end too, and has no place to do something before. Returns
+/// once the connection took everything, or its error. The server cannot have
+/// the message until [`write_end`].
+pub(crate) async fn write_body<S: AsyncWrite + Unpin>(stream: &mut S, message: &[u8]) -> io::Result<()> {
+    let mut written = 0;
+    let mut starts_line = false;
+    for (at, byte) in message.iter().enumerate() {
+        if *byte == b'.' && starts_line {
+            stream.write_all(&message[written..at]).await?;
+            stream.write_all(b".").await?;
+            written = at;
+        }
+        starts_line = matches!(byte, b'\r' | b'\n');
+    }
+    stream.write_all(&message[written..]).await?;
+    stream.flush().await
+}
+
+/// Send the end of an SMTP message whose data went out with [`write_body`].
+///
+/// Input: the connection. Returns once it took the end, or its error, after
+/// which the server may have the message or not ([`Upload::took_final_dot`]).
+pub(crate) async fn write_end<S: AsyncWrite + Unpin>(stream: &mut S) -> io::Result<()> {
+    stream.write_all(END_OF_DATA).await?;
+    stream.flush().await
+}
 
 /// A connection borrowed for uploading one message.
 ///
@@ -49,7 +85,7 @@ impl<'a, S> Upload<'a, S> {
     /// doubled, so nothing before the end reads like this, and while it is
     /// false the server cannot have the whole message.
     pub(crate) fn took_final_dot(&self) -> bool {
-        self.tail == *b"\r\n.\r\n"
+        self.tail == *END_OF_DATA
     }
 
     /// Hold one step of the connection to the limit.
@@ -105,11 +141,31 @@ impl<S: AsyncRead + Unpin> AsyncRead for Upload<'_, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use mail_send::SmtpClient;
+    use tokio::io::AsyncReadExt;
     use tokio::time::Instant;
 
     /// The limit the tests upload under.
     const LIMIT: Duration = Duration::from_secs(60);
+
+    /// Body and end together are what mail-send writes for the message.
+    #[tokio::test]
+    async fn the_body_and_the_end_are_the_message_as_smtp_wants_it() {
+        for message in ["", ".", "Hi", "..", ".a\r\n.\r\n", "a\r\n.b\r\n..c\n.d\r.e.\r\n", "\r\n.\r\n.", "a.b\r\n"] {
+            let (mut near, mut far) = tokio::io::duplex(1000);
+            write_body(&mut near, message.as_bytes()).await.unwrap();
+            write_end(&mut near).await.unwrap();
+            drop(near);
+            let (mut ours, mut theirs) = (Vec::new(), Vec::new());
+            far.read_to_end(&mut ours).await.unwrap();
+            let (near, mut far) = tokio::io::duplex(1000);
+            let mut client = SmtpClient { stream: near, timeout: LIMIT };
+            client.write_message(message.as_bytes()).await.unwrap();
+            drop(client);
+            far.read_to_end(&mut theirs).await.unwrap();
+            assert_eq!(ours.escape_ascii().to_string(), theirs.escape_ascii().to_string(), "{message:?}");
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_slow_upload_passes_however_long_it_takes() {

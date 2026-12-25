@@ -1345,13 +1345,15 @@ books and hands out work; the app moves messages into the system's index.
   is a fact of its own (`outbox.delivery_doubt`, `OutboxItem::in_doubt`): when
   a later attempt is refused, put off or never gets through, the message
   stays in doubt and its error goes on saying so, until the server accepts it
-  or the user takes it back. A delivery pass (and the
-  CLI's send) first parks the same way any message of its account still
-  marked sending: with the account's send lock held, no send of this
-  process owns one, so it was cut off by a crash. A send from another
-  process at the same moment (the CLI beside the app) is not protected by
-  that lock; its outcome then finds the row no longer sending, which is
-  logged, and the message reads as possibly delivered.
+  or the user takes it back. The data goes
+  out without its end first; then `outbox.handed_over` is set, on the disk
+  before the last bytes leave (`note_handed_over`), so it is known at any
+  time whether the server can have the message. When that cannot be
+  written, or the row is gone or claimed by another pass, the end does not
+  go out. A delivery pass (and the CLI's send) first settles any message of
+  its account still marked sending: with the account's send lock held, no
+  send of this process owns one, so it was cut off by a crash. One that was
+  handed over is parked as above, any other is queued again.
   When the SMTP server is not set, cannot be reached or refuses the login,
   the due mail stays queued with that error on it and is tried again on the
   next round or delivery pass; the IMAP part runs anyway, and the report

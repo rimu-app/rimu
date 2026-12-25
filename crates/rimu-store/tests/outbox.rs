@@ -134,8 +134,13 @@ fn a_message_left_sending_is_recovered_as_possibly_delivered() {
     let id = store.enqueue_outgoing(&mail(account, b"raw", &to(&["a@x.io"]), "Hi"), 0, 0).unwrap();
     let queued = store.enqueue_outgoing(&mail(account, b"raw2", &to(&["a@x.io"]), "Later"), 0, 0).unwrap();
     let elsewhere = store.enqueue_outgoing(&mail(other_account, b"raw3", &to(&["a@x.io"]), "Else"), 0, 0).unwrap();
-    assert!(store.claim_outgoing(id).unwrap());
-    assert!(store.claim_outgoing(elsewhere).unwrap());
+    let begun = store.enqueue_outgoing(&mail(account, b"raw4", &to(&["a@x.io"]), "Begun"), 0, 5).unwrap();
+    assert!(!store.note_handed_over(id, 0).unwrap(), "only a claimed message");
+    for claimed in [id, elsewhere, begun] {
+        assert!(store.claim_outgoing(claimed).unwrap());
+    }
+    assert!(!store.note_handed_over(id, 1).unwrap(), "not by an earlier claim");
+    assert!(store.note_handed_over(id, 0).unwrap());
 
     assert_eq!(store.recover_interrupted_outgoing(account).unwrap(), 1);
     let item = store.outgoing(id).unwrap().unwrap();
@@ -144,6 +149,13 @@ fn a_message_left_sending_is_recovered_as_possibly_delivered() {
     assert_eq!(store.due_outgoing(account, 0).unwrap().iter().map(|i| i.id).collect::<Vec<_>>(), vec![queued]);
     assert_eq!(store.outgoing(elsewhere).unwrap().unwrap().state, OutboxState::Sending, "other accounts untouched");
     assert!(!store.mark_outgoing_sent(id, true).unwrap(), "a late report of the lost send changes nothing");
+    let item = store.outgoing(begun).unwrap().unwrap();
+    assert_eq!((item.state, item.attempts, item.delivery_doubt()), (OutboxState::Queued, 1, None));
+    assert!(store.claim_outgoing(begun).unwrap());
+    assert!(!store.note_handed_over(begun, 0).unwrap(), "the claim before the crash is over");
+    assert!(store.note_handed_over(begun, 1).unwrap());
+    assert!(store.fail_outgoing(begun, "552 too big", true).unwrap(), "the server's answer settles it");
+    assert_eq!(store.outgoing(begun).unwrap().unwrap().delivery_doubt(), None);
     assert_eq!(store.recover_interrupted_outgoing(account).unwrap(), 0);
 }
 

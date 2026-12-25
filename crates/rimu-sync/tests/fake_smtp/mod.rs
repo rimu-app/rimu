@@ -6,7 +6,9 @@
 //! it hang up at RCPT (before any message data); one at `drop.example` makes
 //! it keep the message and hang up before its final reply; one at
 //! `gated.example` makes it keep the message and wait for the [`Gate`]
-//! before replying. How it takes the message data can be scripted too: at
+//! before replying. One at `asked.example` makes it wait for the [`Gate`]
+//! before it asks for the data, and one at `halfway.example` after the first
+//! 100 lines of it. How it takes the message data can be scripted too: at
 //! `crawl.example` a little every 20 ms, at `stall.example` only the first
 //! of it, at `large.example` the first of it before it answers 552 and hangs
 //! up, and at `cutoff.example` the first of it before it hangs up. At
@@ -133,10 +135,16 @@ async fn serve<S: AsyncRead + AsyncWrite>(connection: S, bag: Mailbag, gate: Arc
                 "250 2.1.5 ok\r\n".into()
             }
         } else if upper == "DATA" {
-            write.write_all(b"354 go ahead\r\n").await.unwrap();
             let is_at = |domain: &str| rcpt_to.iter().any(|rcpt| rcpt.ends_with(domain));
+            if is_at("@asked.example") {
+                gate.arrived.notify_one();
+                gate.release.notified().await;
+            }
+            if write.write_all(b"354 go ahead\r\n").await.is_err() {
+                break;
+            }
             let mut data = String::new();
-            let mut line_count = 0;
+            let (mut line_count, mut ended) = (0, false);
             while let Ok(Some(body_line)) = lines.next_line().await {
                 line_count += 1;
                 if line_count % 100 == 0 {
@@ -144,6 +152,9 @@ async fn serve<S: AsyncRead + AsyncWrite>(connection: S, bag: Mailbag, gate: Arc
                         tokio::time::sleep(Duration::from_millis(20)).await;
                     } else if is_at("@stall.example") {
                         std::future::pending::<()>().await;
+                    } else if is_at("@halfway.example") && line_count == 100 {
+                        gate.arrived.notify_one();
+                        gate.release.notified().await;
                     } else if is_at("@large.example") {
                         let _ = write.write_all(b"552 5.3.4 message too big\r\n").await;
                         return;
@@ -152,10 +163,15 @@ async fn serve<S: AsyncRead + AsyncWrite>(connection: S, bag: Mailbag, gate: Arc
                     }
                 }
                 if body_line == "." {
+                    ended = true;
                     break;
                 }
                 data.push_str(&body_line);
                 data.push_str("\r\n");
+            }
+            if !ended {
+                // The client hung up in the middle: no server keeps that.
+                return;
             }
             if is_at("@toobig.example") {
                 let _ = write.write_all(b"552 5.3.4 message too big\r\n").await;

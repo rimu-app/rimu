@@ -59,7 +59,8 @@ const LEFT_OUT_COLUMNS: [(&str, &[&str]); 8] = [
     // A restored message is held, whatever it waited for. The original is
     // named by its row id, which is another one after a restore. Whatever
     // is restored may have been delivered.
-    ("outbox", &["not_before", "last_attempt", "scheduled", "original_id", "original_mark", "delivery_doubt"]),
+    ("outbox", &["not_before", "last_attempt", "scheduled", "original_id", "original_mark", "delivery_doubt",
+                 "handed_over"]),
     // Follows from the name, and from the file.
     ("template", &["name_key"]),
     ("template_file", &["size"]),

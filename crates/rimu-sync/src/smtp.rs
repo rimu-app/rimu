@@ -19,7 +19,7 @@ use crate::credential::Credential;
 use crate::error::{ConnectProblem, Result, SyncError};
 use crate::sync::unix_now;
 use crate::timeout;
-use crate::upload::Upload;
+use crate::upload::{write_body, write_end, Upload};
 
 /// Port on which SMTP submission speaks TLS from the first byte.
 const IMPLICIT_TLS_PORT: u16 = 465;
@@ -111,6 +111,10 @@ enum Attempt {
     /// message data went out and before the server's final reply: the server
     /// may have taken it, so it is not sent again by itself.
     Uncertain(SyncError),
+    /// The entry was taken out of this pass's hands (its account was removed)
+    /// before the end of the message went out: the server cannot have it, and
+    /// there is nothing to record.
+    Withdrawn,
 }
 
 /// Whether the connection can carry another message.
@@ -327,7 +331,8 @@ where
                 continue;
             }
         }
-        let (outcome, line) = attempt(client, &item, &raw).await;
+        let hand_over_begins = || blocking(|| core.store().note_handed_over(item.id, item.attempts));
+        let (outcome, line) = attempt(client, &item, &raw, hand_over_begins).await;
         match outcome {
             Attempt::Sent => {
                 // The conversation shows it as delivered at once; a failure here only delays that until sync.
@@ -358,6 +363,7 @@ where
                 settled(item.id, blocking(|| core.store().doubt_outgoing(item.id, &e.to_string()))?);
                 return Err(e);
             }
+            Attempt::Withdrawn => tracing::info!(outbox = item.id.0, "a message was withdrawn while it was sent"),
         }
         match line {
             Line::Open => {}
@@ -475,14 +481,20 @@ fn settled(id: OutboxId, changed: bool) {
 
 /// Try to send one message.
 ///
-/// Inputs: the client, the outbox entry and its raw bytes. The envelope
+/// Inputs: the client, the outbox entry, its raw bytes and what to do right
+/// before the end of the message goes out (see [`hand_over`]). The envelope
 /// (MAIL FROM, RCPT TO, DATA) is sent first: a failure there happens before
 /// any message data went out. Then the data and its final reply
 /// ([`hand_over`]). Returns how the attempt ended, and whether the
 /// connection can carry the next message. After a refusal the mail
 /// transaction is reset so the next message starts clean; a reset that fails
 /// says nothing about this message, whose refusal stands.
-async fn attempt<T>(client: &mut SmtpClient<T>, item: &OutboxItem, raw: &[u8]) -> (Attempt, Line)
+async fn attempt<T>(
+    client: &mut SmtpClient<T>,
+    item: &OutboxItem,
+    raw: &[u8],
+    before_end: impl FnOnce() -> rimu_store::Result<bool>,
+) -> (Attempt, Line)
 where
     T: AsyncRead + AsyncWrite + Unpin,
 {
@@ -495,8 +507,7 @@ where
         client.cmd(b"DATA\r\n").await?.assert_code(354)
     };
     let outcome = match envelope.await {
-        // From here on the server may end up with the message.
-        Ok(()) => match hand_over(client, raw).await {
+        Ok(()) => match hand_over(client, raw, before_end).await {
             Ok(reply) if (200..300).contains(&reply.code) => return (Attempt::Sent, Line::Open),
             Ok(reply) if (500..600).contains(&reply.code) => Attempt::Refused(reply.text),
             Ok(reply) if (400..500).contains(&reply.code) => Attempt::Deferred(reply.text),
@@ -528,23 +539,37 @@ where
 
 /// Send the data of a message the server asked for and read its reply.
 ///
-/// Inputs: the client, after the server answered DATA, and the message's raw
-/// bytes. The upload may take as long as it needs, but fails when the
+/// Inputs: the client, after the server answered DATA, the message's raw
+/// bytes, and what to do once all of them but the end went out. It returns
+/// whether the end may follow; until it does the server cannot have the
+/// message, from then on it may. The upload may take as long as it needs, but fails when the
 /// connection takes nothing for the client's time limit ([`Upload`]); then
 /// the server has [`REPLY_PATIENCE`] times that limit to answer. Returns the
 /// reply to the whole message, or how the attempt ended when the
-/// conversation cannot go on: `Broken` when it failed before the final dot
-/// went out, as the server cannot have the message then; `Refused` or
+/// conversation cannot go on: `Broken` when it (or `before_end`) failed
+/// before the final dot went out, as the server cannot have the message then;
+/// `Withdrawn` when the end may not follow; `Refused` or
 /// `Deferred` when the server had said so before it hung up on the upload;
 /// and `Uncertain` when it failed after the final dot.
-async fn hand_over<T>(client: &mut SmtpClient<T>, raw: &[u8]) -> std::result::Result<Reply, Attempt>
+async fn hand_over<T>(
+    client: &mut SmtpClient<T>,
+    raw: &[u8],
+    before_end: impl FnOnce() -> rimu_store::Result<bool>,
+) -> std::result::Result<Reply, Attempt>
 where
     T: AsyncRead + AsyncWrite + Unpin,
 {
     let limit = client.timeout;
-    let mut upload = SmtpClient { stream: Upload::new(&mut client.stream, limit), timeout: limit };
-    let written = upload.write_message(raw).await;
-    let whole = upload.stream.took_final_dot();
+    let mut upload = Upload::new(&mut client.stream, limit);
+    let mut written = write_body(&mut upload, raw).await;
+    if written.is_ok() {
+        match before_end() {
+            Ok(true) => written = write_end(&mut upload).await,
+            Ok(false) => return Err(Attempt::Withdrawn),
+            Err(e) => return Err(Attempt::Broken(e.into())),
+        }
+    }
+    let whole = upload.took_final_dot();
     match written {
         Ok(()) => reply_within(client, limit * REPLY_PATIENCE).await.map_err(|e| Attempt::Uncertain(smtp_error(&e))),
         Err(e) if whole => Err(Attempt::Uncertain(smtp_error(&e.into()))),
