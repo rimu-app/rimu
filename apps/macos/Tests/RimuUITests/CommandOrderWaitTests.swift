@@ -484,10 +484,11 @@ final class CommandOrderWaitTests: XCTestCase {
 
         }
         let (service, model) = await makeApp()
-        await give([.move, .archive], to: model)
-        XCTAssertEqual(service.ids(in: 10).count, 5)
-        XCTAssertNotNil(model.movePicker)
+        let picking: Task<Void, Never> = model.start(.move)
+        XCTAssertNotNil(model.movePicker, "open at the key press")
         XCTAssertTrue(model.suspendsWindowShortcuts, "later keys are the picker's")
+        await picking.value
+        XCTAssertEqual(service.ids(in: 10).count, 5)
         XCTAssertNil(model.commandOrder.running)
     }
 

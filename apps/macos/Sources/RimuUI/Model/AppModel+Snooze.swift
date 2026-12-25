@@ -57,8 +57,32 @@ extension AppModel {
     ///
     /// - Parameter target: What the command acts on.
     func performSnooze(on target: CommandTarget) async {
+        await performSnooze(on: target.rows, place: snoozeMenuPlace(for: target), in: target.place)
+    }
+
+    /// Where the Snooze menu goes for a command.
+    ///
+    /// - Parameter target: What the command acts on.
+    /// - Returns: Under the toolbar's button for the open conversation, when that shows.
+    private func snoozeMenuPlace(for target: CommandTarget) -> SnoozePickerState.Place {
         let isOpenRow: Bool = target.selection == nil && target.place.tab == nil
-        await performSnooze(on: target.rows, place: isOpenRow && snoozeButtonFrame != nil ? .toolbar : .window, in: target.place)
+        return isOpenRow && snoozeButtonFrame != nil ? .toolbar : .window
+    }
+
+    /// Open the Snooze menu for a command at once.
+    ///
+    /// - Parameter target: What the command acts on.
+    /// - Returns: Whether it is open: not where Snooze is disabled or brings
+    ///   the conversations back instead.
+    func openSnoozePicker(on target: CommandTarget) -> Bool {
+        let state: (action: SnoozeAction, enabled: Bool) = SnoozeAction.resolve(rows: target.rows, in: sidebar.sections)
+        guard state.enabled, state.action == .snooze else {
+            return false
+        }
+        snoozePicker = SnoozePickerState(
+            rows: target.rows, place: target.selection == nil ? snoozeMenuPlace(for: target) : .window,
+            now: environment.now(), given: target.place)
+        return true
     }
 
     /// Snooze or unsnooze some conversations: the menu opens for the first,

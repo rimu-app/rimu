@@ -69,10 +69,49 @@ extension AppModel {
         }
         let origin: ReplyOrigin = replyOrigin(in: reader)
         let target: CommandTarget = commandTarget()
+        if opensOverWindow(command, on: target) {
+            // The keys after it are meant for that.
+            given.map { order.end($0, arrived: false) }
+            return Task {}
+        }
         guard let change = change(by: command, on: target), let turn = takeTurn(change, in: order, as: given) else {
             return beginning(as: given) { await self.perform(command, from: origin, on: target) }
         }
         return Task { await run(command, from: origin, on: target, as: turn, in: order) }
+    }
+
+    /// Open what a command opens over the window, when nothing has to be
+    /// read for it: the palette, the field for a saved search's name, the
+    /// Move picker or the Snooze menu.
+    ///
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - target: What it acts on.
+    /// - Returns: Whether it is open; `false` leaves everything to `perform`.
+    private func opensOverWindow(_ command: MailCommand, on target: CommandTarget) -> Bool {
+        guard target.sourceWindow == nil, !target.inMessageWindow, !target.isInOutbox,
+            messageFileUnavailableReason(command) == nil
+        else {
+            return false
+        }
+        if command == .openCommandPalette {
+            openPalette()
+            return true
+        }
+        if command == .saveSearch {
+            beginSavingSearch()
+            return true
+        }
+        guard command == .move || command == .snooze, !target.rows.isEmpty,
+            target.selection != nil || target.rows.allSatisfy({ $0.mailboxId != nil && actionMailboxIsListed($0) })
+        else {
+            return false
+        }
+        if command == .move {
+            openMovePicker(for: target.rows, in: target.place)
+            return movePicker != nil
+        }
+        return openSnoozePicker(on: target)
     }
 
     /// The task of a command after which the next one can begin at once:

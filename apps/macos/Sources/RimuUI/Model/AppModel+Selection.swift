@@ -543,6 +543,10 @@ extension AppModel {
             notice = "\(MailCommand.label.title) failed: \(ErrorText.describe(error))"
             return
         }
+        guard !suspendsWindowShortcuts else {
+            // Something else was opened meanwhile.
+            return
+        }
         movePicker = MovePickerModel(
             purpose: .label, rows: rows, accountID: accountID, accountName: section.name, accountIndex: index,
             destinations: MovePicker.labels(in: section), checked: checked, place: place)

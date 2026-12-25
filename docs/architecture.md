@@ -3903,7 +3903,11 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   waiting, and drops it, or with its target. It waits until the
   cursor is there, not until the next conversation has loaded. When the first
   one fails or does not get there, or opens a question or a picker, those
-  that wait are dropped. Compose, the search field, the palette and Sync wait
+  that wait are dropped. The palette, the Move picker, the Snooze menu and the
+  field for a saved search's name open within the key press, so the next key is
+  theirs; the label picker, which reads the labels first, stays closed when
+  something else was opened meanwhile. A command that does nothing where it is
+  given holds nothing back. Compose, the search field, the palette and Sync wait
   for nothing; Go to Inbox only follows what already waits, and Undo what
   is being moved or marked, which it is to take back. The next command waits
   until the list and the cursor are where Undo puts them, also when Undo was
