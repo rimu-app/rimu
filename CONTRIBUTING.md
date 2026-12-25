@@ -86,4 +86,9 @@ Change the source and run the generator; never edit the result.
 - Match over every case of an enum; no catch-all that hides a new one.
 - Say what works today in the README of the part you change, in the same pull
   request.
+- Rust code follows `rustfmt.toml` as rustfmt 1.10.0 reads it (it comes with
+  Rust 1.99; `cargo fmt --version` tells). About a hundred older files do not
+  yet, so do not run `cargo fmt` over the workspace or over a file you only
+  touch: format the lines you write. CI does not check the format until the
+  whole tree has been formatted once, in a commit of its own.
 - Commit subjects say what changes, in about 72 characters.
