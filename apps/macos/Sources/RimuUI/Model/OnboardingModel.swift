@@ -164,6 +164,8 @@ public final class OnboardingModel {
     public internal(set) var keepsSavedPassword: Bool = false
     /// Whether this build can sign in with Google; `nil` until known.
     public private(set) var googleAvailable: Bool?
+    /// Whether it asks the network for servers and reads the sign-in clients.
+    @ObservationIgnored let looksUp: Bool
     /// Whether this build can sign in with Microsoft; `nil` until known.
     public private(set) var microsoftAvailable: Bool?
     /// Whether the typed address's domain gets its mail through Google (its
@@ -219,7 +221,12 @@ public final class OnboardingModel {
     ///   - secrets: Where the secret is stored.
     ///   - opener: Opens the Google sign-in page in the browser.
     ///   - suggestedName: What Name starts as (`SuggestedName.forNewAccount`); empty for none.
-    public init(service: MailService, secrets: SecretStore, opener: UrlOpener, suggestedName: String = "") {
+    ///   - looksUp: Whether it asks the network for servers and reads the
+    ///     sign-in clients; not in a snapshot run.
+    public init(
+        service: MailService, secrets: SecretStore, opener: UrlOpener, suggestedName: String = "", looksUp: Bool = true
+    ) {
+        self.looksUp = looksUp
         self.name = FormText.oneLine(suggestedName)
         self.service = service
         self.secrets = secrets
@@ -249,10 +256,12 @@ public final class OnboardingModel {
     ///   - service: The mail core.
     ///   - secrets: Where the secret is stored.
     ///   - opener: Opens the Google sign-in page in the browser.
+    ///   - looksUp: As for a new account.
     public init(
         fixing account: AccountInfo, editsServers: Bool = false, proposed: ServerInfo? = nil, service: MailService,
-        secrets: SecretStore, opener: UrlOpener
+        secrets: SecretStore, opener: UrlOpener, looksUp: Bool = true
     ) {
+        self.looksUp = looksUp
         self.service = service
         self.secrets = secrets
         self.opener = opener
@@ -312,6 +321,9 @@ public final class OnboardingModel {
     /// Ask the core off the main thread whether Google and Microsoft sign-in
     /// are configured, so the welcome screen knows before anything is typed.
     private func checkSignInAvailability() {
+        guard looksUp else {
+            return
+        }
         let service: MailService = self.service
         availabilityTask = Task { @MainActor [weak self] in
             let available: (google: Bool, microsoft: Bool) = await Background.value {

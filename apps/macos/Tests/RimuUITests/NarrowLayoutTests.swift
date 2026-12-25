@@ -43,6 +43,22 @@ final class NarrowLayoutTests: XCTestCase {
         XCTAssertTrue(columns.showsSidebarColumn)
     }
 
+    /// A sidebar open over the list is closed, not only hidden, by a text
+    /// size that gives it its column back.
+    func testATextSizeThatFitsTheColumnClosesTheSidebarOverTheList() {
+        let store: MemoryPreferences = MemoryPreferences()
+        let columns: MainColumns = MainColumns(store: store)
+        columns.windowResized(to: 1100)
+        TextScale.shared.apply(.larger)
+        columns.toggleSidebar()
+        XCTAssertTrue(columns.showsSidebarOverList)
+        TextScale.shared.apply(.default)
+        XCTAssertTrue(columns.showsSidebarColumn)
+        TextScale.shared.apply(.larger)
+        XCTAssertFalse(columns.showsSidebarOverList)
+        XCTAssertTrue(MainColumns(store: store).showsSidebar)
+    }
+
     /// A list dragged wide gives way to the reading pane in every window
     /// and at every text size, and gets its width back with the room.
     func testTheListLeavesRoomForTheReadingPane() {

@@ -57,7 +57,10 @@ extension AppModel {
         unsubscribe.sending.insert(messageID)
         defer { unsubscribe.sending.remove(messageID) }
         do {
-            try await Background.run { try service.unsubscribeOneClick(messageId: messageID) }
+            // A snapshot run shows the result without asking the sender's server.
+            if environment.startsServices {
+                try await Background.run { try service.unsubscribeOneClick(messageId: messageID) }
+            }
         } catch {
             if reader.unsubscribePopover == messageID, case .oneClick(let host)? = unsubscribe.offers[messageID]?.method {
                 reader.unsubscribeFailed = true
