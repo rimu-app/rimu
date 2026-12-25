@@ -88,12 +88,15 @@ extension AppModel {
             environment.activateApp()
             // An open palette is about the message that was in front.
             palette.close()
-            await select(.smart(.allInboxes))
-            guard let target else {
+            let showing: Task<Void, Never> = startSelecting(.smart(.allInboxes))
+            let choice: Int = choices.inList
+            await showing.value
+            guard let target, choice == choices.inList else {
+                // Another row or mailbox was chosen meanwhile.
                 return
             }
             if let row = list.rows.first(where: { $0.threadId == target.threadID }) {
-                await open(row.id)
+                await show(row.id, markRead: true, isChoice: false)
             } else {
                 notice = "That message is no longer in All inboxes."
             }

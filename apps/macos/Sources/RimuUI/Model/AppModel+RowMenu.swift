@@ -216,6 +216,9 @@ extension AppModel {
         if press.item == .markRead || press.item == .markUnread {
             noteMarks(rows(of: menu.target))
         }
+        if press.item == .openInNewTab || press.item == .openInWindow {
+            noteChoice(.front)
+        }
         return startChanging(change(by: press.item, on: menu.target)) { await self.carryOut(press, of: menu) }
     }
 

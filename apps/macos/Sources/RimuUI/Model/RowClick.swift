@@ -53,9 +53,14 @@ extension AppModel {
     @discardableResult
     public func startClick(_ id: UInt64, _ action: RowClick.Action) -> Task<Void, Never> {
         switch action {
-        case .activate, .openInTab, .openInWindow:
+        case .activate:
+            noteChoice(.list)
+            commandOrder.rowClicked(id, keepsSelection: false)
+        case .openInTab, .openInWindow:
+            noteChoice(.front)
             commandOrder.rowClicked(id, keepsSelection: false)
         case .toggleSelection, .selectRange:
+            noteChoice(.list)
             commandOrder.rowClicked(id, keepsSelection: true)
         }
         let move: CursorMove

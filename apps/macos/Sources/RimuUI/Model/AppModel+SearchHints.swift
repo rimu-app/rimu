@@ -180,6 +180,7 @@ extension AppModel {
 
     /// Run the search for the text as typed now, without the debounce (Enter).
     func runSearchNow() async {
+        noteChoice(.list)
         cancelTypedQuery()
         await applySearch(searchText)
     }
@@ -228,6 +229,7 @@ extension AppModel {
         guard case .search(let query, _) = list.source else {
             return Task {}
         }
+        noteChoice(.list)
         return startChanging(.list) {
             self.reader.clear()
             await self.listShown(.search(query: query, sort: sort))

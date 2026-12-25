@@ -125,15 +125,24 @@ extension AppModel {
         switch command {
         case .markUnread, .markRead, .toggleRead:
             noteMarks(target.rows)
-        case .goToInbox, .filterUnread, .filterStarred, .filterAttachments:
-            // They bring the mailbox tab in front.
+        case .goToInbox, .filterUnread, .filterStarred, .filterAttachments, .selectAll,
+            .next, .extendSelectionDown:
+            // A step counts here when its row is still to be read, else with the move.
             if change(by: command, on: target) != nil {
-                tabs.noteChoice()
+                noteChoice(.list)
             }
-        case .next, .previous, .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .focusSearch, .clearSearch,
+        case .clearSearch:
+            if list.isSearch || !searchText.isEmpty {
+                noteChoice(.list)
+            }
+        case .openInNewTab, .openInNewWindow, .closeTab:
+            if change(by: command, on: target) != nil {
+                noteChoice(.front)
+            }
+        case .previous, .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .focusSearch,
             .undo, .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread,
-            .firstInThread, .openCommandPalette, .addAccount, .openInNewTab, .openInNewWindow, .closeTab,
-            .openConversation, .showActivity, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll,
+            .firstInThread, .openCommandPalette, .addAccount,
+            .openConversation, .showActivity, .toggleSelection, .extendSelectionUp,
             .print, .printConversation, .saveSearch, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
             .findInMessage, .findNextMatch, .findPreviousMatch:
             break

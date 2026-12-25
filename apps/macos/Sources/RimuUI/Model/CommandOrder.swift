@@ -51,8 +51,8 @@ final class CommandTurn {
     let given: ContinuousClock.Instant = .now
     /// What it is still to do to the undo history.
     var historyEffect: HistoryEffect
-    /// `TabsModel.choices` when it began: a tab chosen after that stays in front.
-    var tabChoices: Int?
+    /// `UserChoices.all` when it began: what was chosen after that stays in front.
+    var choice: Int?
     /// The order it is in.
     private let order: CommandOrder
     /// The turns an Undo came after without waiting in line (`afterOthers`).
@@ -100,11 +100,6 @@ final class CommandTurn {
     /// the user went on to something else before it did.
     var isRunning: Bool {
         order.running === self
-    }
-
-    /// Whether later commands wait for this one in every window it holds back.
-    var isRunningEverywhere: Bool {
-        isRunning && twin?.isRunning ?? true
     }
 
     /// Whether Undo may be about what it does, and so comes after it.
@@ -319,7 +314,8 @@ final class CommandOrder {
 
     /// A row was clicked, which names what comes next. What waits is
     /// dropped; what is given from now on is about that row and does not
-    /// wait for rows that leave, for Undo, which leaves the cursor there, or
+    /// wait for rows that leave, for Undo, which leaves the cursor there, for
+    /// a tab still to open, which stays behind the list, or
     /// for Select All and a step to a row still to be read, which are given up. It
     /// still waits when the row is one of those leaving, or the list changes.
     ///
@@ -334,9 +330,10 @@ final class CommandOrder {
             if !keepsSelection, !leaving.contains(row) {
                 passRunning()
             }
-        case .selection, .cursor, .undone:
+        case .selection, .cursor, .undone, .place:
+            // A tab still to come stays behind the row (`UserChoices`).
             passRunning()
-        case .list, .place, .flags, nil:
+        case .list, .flags, nil:
             break
         }
     }

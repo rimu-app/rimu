@@ -22,7 +22,7 @@ extension AppModel {
     }
 
     /// Close a conversation's tab or window (it was archived, trashed, or its account removed).
-    /// What comes in front then was not chosen (`TabsModel.choices`).
+    /// What comes in front then was not chosen (`UserChoices`).
     ///
     /// - Parameter tab: The conversation.
     func closeDetached(_ tab: MailTab) {
@@ -44,7 +44,7 @@ extension AppModel {
         guard let row = list.rows.first(where: { $0.id == rowID }) else {
             return
         }
-        openings += 1
+        noteChoice(.front)
         if let existing = messageWindows.window(forThread: row.threadId) {
             messageWindows.requestWindow(existing.id)
             await openAgain(existing, from: row, expanding: list.showsConversations ? nil : row.id, highlight: searchHighlight(for: row))

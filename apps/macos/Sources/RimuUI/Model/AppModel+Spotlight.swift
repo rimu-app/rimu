@@ -37,7 +37,7 @@ extension AppModel {
             return Task {}
         }
         environment.activateApp()
-        let mark: OpeningMark = markOpening()
+        let mark: SpotlightMark = markPick()
         return startChanging(.place) { await self.openPicked(messageID, since: mark) }
     }
 
@@ -46,7 +46,7 @@ extension AppModel {
     /// - Parameters:
     ///   - messageID: The message.
     ///   - mark: What was chosen when it was picked.
-    private func openPicked(_ messageID: UInt64, since mark: OpeningMark) async {
+    private func openPicked(_ messageID: UInt64, since mark: SpotlightMark) async {
         let service: MailService = self.service
         let found: MessageRow? = try? await Background.run { try service.messageRow(messageId: messageID) }
         guard isLatestChoice(mark) else {

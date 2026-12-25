@@ -42,9 +42,10 @@ struct UndoRequest {
     /// What the core says to it, asked with the click or key itself when
     /// that can come too late (`UndoOffer.hasTimeLimit`); `nil` for anything else.
     let answer: Task<TimedUndoAnswer, Never>?
-    /// What was chosen last when it was asked for: the cursor goes back only
-    /// while that is so.
-    var choice: LastChoice
+    /// `UserChoices.inList` when it was asked for, or when it began, for one
+    /// that waited: the cursor goes back only while nothing was chosen in
+    /// the list since.
+    var choice: Int
     /// Notes that a queued message is being taken back, which the removal of
     /// its account waits for (`workUnderWay`); `nil` for anything else.
     let work: UUID?
@@ -133,15 +134,13 @@ extension AppModel {
     ) -> Task<Void, Never> {
         let turn: CommandTurn? = takeTurn(.undone, in: order, as: given)
         turn?.historyEffect = request == nil ? .takes : .none
-        let choice: LastChoice = lastChoice
+        let choice: Int = choices.inList
         return Task {
             await CommandTurn.Scope.$current.withValue(turn) {
                 await turn?.afterOthers()
                 var request: UndoRequest? = request ?? undoRequest(in: order, except: turn)
                 turn?.historyEffect = .none
-                // What the commands before it changed is not a later choice,
-                // unless somebody went somewhere else meanwhile.
-                request?.choice = turn?.isRunningEverywhere ?? true ? lastChoice : choice
+                request?.choice = choice
                 await carryOut(request)
             }
             if let turn {
@@ -211,7 +210,7 @@ extension AppModel {
     private func undoRequest(for offer: UndoOffer) -> UndoRequest {
         undo.take(offer)
         let work: UUID? = offer.outboxID.map { workUnderWay.begin(offer.accountID ?? accountOfOutgoing($0)) }
-        return UndoRequest(offer: offer, answer: askToTakeBack(offer), choice: lastChoice, work: work)
+        return UndoRequest(offer: offer, answer: askToTakeBack(offer), choice: choices.inList, work: work)
     }
 
     /// Ask the core to take something back before it is too late.

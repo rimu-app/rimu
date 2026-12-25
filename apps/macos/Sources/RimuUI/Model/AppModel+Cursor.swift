@@ -89,6 +89,17 @@ extension AppModel {
     /// - Returns: What is left to do (`finish`); `nil` when the command moves nothing.
     func moveCursor(_ command: MailCommand, in shown: ReaderModel) -> CursorMove? {
         switch command {
+        case .nextInThread, .previousInThread, .firstInThread, .lastInThread:
+            noteChoice(in: shown)
+        case .next, .previous, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .openConversation, .findInMessage,
+            .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .markUnread, .markRead, .toggleRead, .focusSearch,
+            .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward, .openCommandPalette, .addAccount,
+            .openInNewTab, .openInNewWindow, .closeTab, .goToInbox, .showActivity, .selectAll, .print,
+            .printConversation, .saveSearch, .filterUnread, .filterStarred, .filterAttachments, .saveMessage,
+            .saveAllAttachments, .showHeaders, .showRawMessage, .findNextMatch, .findPreviousMatch:
+            break
+        }
+        switch command {
         case .next:
             return step(by: 1)
         case .previous:
@@ -151,6 +162,9 @@ extension AppModel {
     ///   - isChoice: Whether somebody chose the row.
     /// - Returns: What is left to do.
     func beginShow(_ id: UInt64?, markRead: Bool, child: UInt64? = nil, isChoice: Bool = true) -> CursorMove {
+        if isChoice {
+            noteChoice(.list)
+        }
         if let id, let child {
             list.selectChild(row: id, message: child)
         } else {
@@ -192,6 +206,7 @@ extension AppModel {
         guard tabs.active == nil else {
             return .nothing
         }
+        noteChoice(.list)
         clearSelection()
         guard let target = list.neighbour(by: delta), target != list.selection else {
             return .nothing

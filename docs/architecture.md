@@ -3936,20 +3936,26 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   the conversation than are shown. An opening that waits for a read leaves
   alone what was opened or chosen after it (`ReaderModel.choices`), and a
   Spotlight result whose message is still looked up does not come in front of
-  a later opening, tab or message (`OpeningMark`). An opening that ends after
-  a later one was asked for does not count as chosen after it, and neither
-  does what comes in front when a conversation goes: its folder was deleted,
+  a later opening, tab or message (`UserChoices`). An opening counts when it
+  is asked for, not when it ends, and what comes in front when a conversation
+  goes does not count: its folder was deleted,
   or it was archived, moved or snoozed. The mailbox the app starts with does
   not count either, and a result that started the app stays in front of it.
   A command acts on what was open or selected when it was given, also when
   another tab comes forward before its task begins (`CommandTarget`, taken in
   `AppModel.start`), and so do those that print, save or show the source of
-  what is open (`OpenTarget`). What was chosen last is noted with the key or
-  click too, not once its task begins or a wait is over: Undo puts the cursor
-  back only while nothing was opened or selected since (`LastChoice`), and a
-  command that shows the mailbox tab or a new one does not come in front of a
-  tab chosen after it, nor in front of the mailbox tab when Go to Inbox, a
-  mailbox or a filter was chosen after it. A key or a click that moves the cursor, the focus in a
+  what is open (`OpenTarget`). What the user chose in the main window is
+  counted in one place (`UserChoices`): a row, a step of the cursor, a change
+  of the selection, a mailbox, a filter, a search, a tab, a message of a
+  conversation. It counts with the key or click, or when a key that waited in line
+  begins, and never for what a command does by itself. Whatever moves the
+  cursor, the reading pane or the tab in front after a wait compares: Undo puts the
+  cursor back only while nothing was chosen in the list since, and a
+  command that shows the mailbox tab or a new one does not come in front of
+  a tab, a row or a mailbox chosen after it. Two counts are left beside it: a
+  conversation's own (`ReaderModel.choices`), as what is chosen elsewhere takes nothing from
+  one that was opened, and a tab's (`MailTab.choices`), as only choosing that
+  tab again keeps a command from closing it. A key or a click that moves the cursor, the focus in a
   conversation or the selection therefore does so at once, and its task only
   loads what is shown (`CursorMove`): `j` and `e` in quick succession archive
   the row `j` went to. What a command changes only once the core or the list

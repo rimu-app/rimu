@@ -161,6 +161,10 @@ public final class ReaderModel {
     /// Counts what somebody chose to read here: an opening, or a message
     /// expanded, collapsed or moved to. One that waits for a read leaves
     /// alone what was chosen after it.
+    ///
+    /// The main window's count (`UserChoices`) does not do for that: what is
+    /// chosen elsewhere in the window takes nothing from a conversation that
+    /// was opened here, and a message window's reader has nothing to do with it.
     @ObservationIgnored private(set) var choices: Int = 0
     /// The mailbox of the row the conversation was opened with last, or the
     /// first one a refresh found when that was not known.
@@ -1162,6 +1166,12 @@ public final class ReaderModel {
         }
         quickReply = nil
         old.compose.beginClose()
+    }
+
+    /// Count that the conversation was opened here again, before it is known
+    /// what of it is to be loaded.
+    func noteChoice() {
+        choices += 1
     }
 
     /// Show nothing.

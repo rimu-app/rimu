@@ -54,6 +54,7 @@ extension AppModel {
         } else {
             filters.insert(filter)
         }
+        noteChoice(.list)
         await changing(.list) {
             revealMailboxTab()
             reader.clear()
@@ -62,6 +63,17 @@ extension AppModel {
                 runningTurn?.arrive()
             }
         }
+    }
+
+    /// Carry out `toggleQuickFilter` from a click: commands given from now on
+    /// wait for the list.
+    ///
+    /// - Parameter filter: The filter.
+    /// - Returns: The task.
+    @discardableResult
+    func startTogglingFilter(_ filter: QuickFilter) -> Task<Void, Never> {
+        noteChoice(.list)
+        return startChanging(.list) { await self.toggleQuickFilter(filter) }
     }
 
     /// Why a filter command cannot run now.

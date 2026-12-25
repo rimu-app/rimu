@@ -20,6 +20,7 @@ public final class MailTab: Identifiable {
     public let reader: ReaderModel
     /// Counts the times somebody chose the tab or opened its conversation
     /// again: a command given here before that does not close it (`CommandPlace`).
+    /// What is chosen elsewhere in the window (`UserChoices`) does not keep it.
     @ObservationIgnored var choices: Int = 0
     /// The order of the commands given in it when it is a message window
     /// (`AppModel.commandOrder` for the main window with its tabs).

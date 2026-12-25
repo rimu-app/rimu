@@ -140,6 +140,8 @@ class CommandPairTestCase: XCTestCase {
     }
 
     /// Click somewhere else: a row, or the mailbox tab while a mail tab is in front of it.
+    /// A row is clicked where it can be seen: a tab that the first command
+    /// brought in front of the list by now is left before that.
     ///
     /// - Parameters:
     ///   - model: The app.
@@ -148,6 +150,9 @@ class CommandPairTestCase: XCTestCase {
     private func click(in model: AppModel, at place: Place) -> Task<Void, Never> {
         switch place {
         case .inbox, .search:
+            if model.tabs.active != nil {
+                model.tabs.selectMailbox()
+            }
             return model.startClick(4, .activate)
         case .tab:
             model.tabs.selectMailbox()

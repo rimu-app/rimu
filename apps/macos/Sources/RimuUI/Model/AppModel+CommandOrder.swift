@@ -187,7 +187,7 @@ extension AppModel {
         }
         let turn: CommandTurn = given ?? order.begin(change)
         order.note(turn, changes: change)
-        turn.tabChoices = tabs.choices
+        turn.choice = choices.all
         if change == .undone, order !== commandOrder {
             turn.pair(with: commandOrder.begin(change))
         }
@@ -366,22 +366,22 @@ extension AppModel {
         }
         let order: CommandOrder = commandOrder
         let turn: CommandTurn = order.begin(change)
-        turn.tabChoices = tabs.choices
+        turn.choice = choices.all
         await CommandTurn.Scope.$current.withValue(turn) { await work() }
         order.end(turn, arrived: false)
     }
 
     /// Whether what the current task is to bring in front may come there: not
-    /// when a tab was chosen after that was asked for.
+    /// when something else was chosen after that was asked for.
     var mayComeInFront: Bool {
-        guard let before = CommandTurn.Scope.current?.tabChoices else {
+        guard let before = CommandTurn.Scope.current?.choice else {
             return true
         }
-        return before == tabs.choices
+        return before == choices.all
     }
 
-    /// Show the mailbox tab for a command that changes the list, unless a
-    /// tab was chosen after it was given.
+    /// Show the mailbox tab for a command that changes the list, unless
+    /// something else was chosen after it was given.
     func revealMailboxTab() {
         if mayComeInFront {
             tabs.selectMailbox()
@@ -395,7 +395,7 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     func startSelecting(_ selection: SidebarSelection) -> Task<Void, Never> {
-        tabs.noteChoice()
+        noteChoice(.list)
         return startChanging(.list) { await self.select(selection) }
     }
 
@@ -405,7 +405,7 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     func startSavedSearch(_ id: Int64) -> Task<Void, Never> {
-        tabs.noteChoice()
+        noteChoice(.list)
         return startChanging(.list) { await self.openSavedSearch(id) }
     }
 }

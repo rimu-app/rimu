@@ -42,7 +42,7 @@ extension AppModel {
         case .undo:
             return startUndoOutgoing(id)
         case .openInOutbox:
-            tabs.noteChoice()
+            noteChoice(.list)
             return startChanging(.list) { await self.openInOutbox(id) }
         case .retry:
             return Task { await retryOutgoingRow(id) }

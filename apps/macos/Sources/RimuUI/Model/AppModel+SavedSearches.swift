@@ -83,6 +83,7 @@ extension AppModel {
         guard let saved = savedSearches.items.first(where: { $0.id == id }) else {
             return
         }
+        noteChoice(.list)
         savedSearches.cancelEdit()
         cancelTypedQuery()
         columns.closeSidebarOverList()

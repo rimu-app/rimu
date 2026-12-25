@@ -13,17 +13,8 @@ public final class TabsModel {
     public private(set) var tabs: [MailTab] = []
     /// The shown mail tab, or `nil` for the mailbox tab.
     public private(set) var active: MailTab?
-    /// Counts the times a tab was chosen, also the one shown already, or
-    /// the one shown was closed by hand: what was asked for before does not come in
-    /// front of it (`OpeningMark`).
-    @ObservationIgnored private(set) var choices: Int = 0
-
-    /// Count a choice that brings the mailbox tab in front once its list is
-    /// there: a tab still to be opened then stays behind it.
-    func noteChoice() {
-        choices += 1
-    }
-    /// Called when that happens.
+    /// Called when a tab was chosen, also the one shown already, or the one
+    /// shown was closed by hand.
     @ObservationIgnored var onChoice: (@MainActor () -> Void)?
     /// Whether the All tabs menu is open.
     public private(set) var isMenuOpen: Bool = false
@@ -77,9 +68,8 @@ public final class TabsModel {
     ///
     /// - Parameters:
     ///   - tab: The mail tab; `nil` for the mailbox tab.
-    ///   - isChoice: Whether it counts in `choices`, also the tab's own.
+    ///   - isChoice: Whether it counts in the tab's `choices`.
     private func choose(_ tab: MailTab?, isChoice: Bool = true) {
-        choices += isChoice ? 1 : 0
         tab?.choices += isChoice ? 1 : 0
         active = tab
         if isChoice {

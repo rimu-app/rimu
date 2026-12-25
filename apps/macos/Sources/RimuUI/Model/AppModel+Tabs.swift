@@ -108,7 +108,7 @@ extension AppModel {
         guard let row = list.rows.first(where: { $0.id == rowID }) else {
             return
         }
-        openings += 1
+        noteChoice(.front)
         if let existing = tabs.tab(forThread: row.threadId) {
             if mayComeInFront {
                 tabs.activate(existing)
@@ -137,9 +137,8 @@ extension AppModel {
     /// expand is not the one a new reply would answer: it is then, as in a
     /// new tab (`reopening`). A message to expand that is the one answered
     /// already is looked up in the store: other messages can have left since
-    /// the last refresh. Something chosen in the reader meanwhile stands, and
-    /// once another conversation or message was asked for, what ends here
-    /// late does not count as chosen after it.
+    /// the last refresh. Something chosen in the reader meanwhile stands: this
+    /// counts there from now on (`ReaderModel.choices`), not when it ends.
     /// Its quick reply stays; what is on screen stays too in every other
     /// case, with the focus on the message to expand.
     ///
@@ -153,7 +152,7 @@ extension AppModel {
     ) async {
         tab.choices += 1
         let reader: ReaderModel = tab.reader
-        let opening: Int = openings
+        reader.noteChoice()
         var needed: ReaderOpening? = reopening(row, expanding: hit, in: reader)
         if needed == nil, let hit {
             let choices: Int = reader.choices
@@ -162,13 +161,13 @@ extension AppModel {
                 return
             }
             if needed == nil {
-                await markExpandedRead(await reader.expand(hit, isChoice: opening == openings), in: reader)
+                await markExpandedRead(await reader.expand(hit, isChoice: false), in: reader)
             }
         }
         if let needed {
             await markExpandedRead(
                 await tab.load(
-                    row, expanding: hit, highlight: highlight, opening: needed, isChoice: opening == openings), in: reader)
+                    row, expanding: hit, highlight: highlight, opening: needed, isChoice: false), in: reader)
         }
     }
 

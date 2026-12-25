@@ -219,12 +219,12 @@ extension AppModel {
     ///   - answer: What the core said.
     ///   - accountIDs: The accounts it is in.
     ///   - messageID: The row to open again when it is back in the list.
-    ///   - choice: What was chosen last when Undo was asked for: the row is
-    ///     left alone when something else was chosen since.
+    ///   - choice: `UserChoices.inList` when Undo was asked for: the row is
+    ///     left alone when something else was chosen in the list since.
     /// - Returns: What became of it: `.failed` when an error changed
     ///   nothing, `.refused` when some or all of it came too late.
     func showBatchUndone(
-        _ answer: TimedUndoAnswer, accountIDs: Set<Int64>, reselecting messageID: UInt64? = nil, since choice: LastChoice? = nil
+        _ answer: TimedUndoAnswer, accountIDs: Set<Int64>, reselecting messageID: UInt64? = nil, since choice: Int? = nil
     ) async -> UndoOutcome {
         let result: BatchUndoResult
         switch answer {
@@ -243,7 +243,7 @@ extension AppModel {
         scheduleActions(of: accountIDs)
         await refreshAfterChange()
         var opening: CursorMove = .nothing
-        if let messageID, choice == lastChoice, list.rows.contains(where: { $0.id == messageID }) {
+        if let messageID, choice == choices.inList, list.rows.contains(where: { $0.id == messageID }) {
             opening = beginShow(messageID, markRead: false, isChoice: false)
         }
         if result.tooLate == 0 {

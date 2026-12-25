@@ -40,6 +40,7 @@ extension AppModel {
     /// - Parameter item: The row, or the child row.
     /// - Returns: What is left to do.
     func beginActivating(_ item: ListItem) -> CursorMove {
+        noteChoice(.list)
         clearSelection()
         switch item {
         case .conversation(let id):
@@ -71,13 +72,13 @@ extension AppModel {
         switch item {
         case .conversation(let id):
             if isReopened {
-                reader.clear()
+                reader.clear(isChoice: false)
             } else {
-                await open(id)
+                await show(id, markRead: true, isChoice: false)
             }
         case .child(let id, let messageID):
             if !isReopened {
-                await openChild(row: id, message: messageID)
+                await show(id, markRead: true, child: messageID, isChoice: false)
             }
         }
     }
