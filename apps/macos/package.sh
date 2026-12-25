@@ -19,7 +19,12 @@ cd "$here"
 
 identity="${RIMU_SIGN_IDENTITY:--}"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)"
-build_number="$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)"
+# A build for other Macs needs a real build number; an ad-hoc one may lack the history for it.
+if [ "$identity" = "-" ]; then
+    build_number="$(scripts/build_number.sh)"
+else
+    build_number="$(scripts/build_number.sh --signed)"
+fi
 
 # Sign in with Google needs an OAuth client. For a build that should carry
 # one, put the JSON from Google's console at

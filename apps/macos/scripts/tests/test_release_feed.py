@@ -1,0 +1,71 @@
+"""release_feed.py: reading a feed, build numbers, and replacing it in one step."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import release_feed  # noqa: E402  (sibling folder, found through the line above)
+
+
+def feed(*items: str) -> bytes:
+    """A feed with the given items. Input: the inside of each item. Returns its bytes."""
+    inside = "".join(f"<item>{item}</item>" for item in items)
+    namespace = "http://www.andymatuschak.org/xml-namespaces/sparkle"
+    return f'<rss xmlns:sparkle="{namespace}"><channel>{inside}</channel></rss>'.encode()
+
+
+class ParseTests(unittest.TestCase):
+    """What counts as a feed."""
+
+    def test_reads_versions_from_elements_and_from_the_enclosure(self) -> None:
+        """Sparkle accepts the version in either place, so both are read."""
+        entries = release_feed.parse_feed(
+            feed(
+                "<sparkle:version>171</sparkle:version>"
+                "<sparkle:shortVersionString>1.0</sparkle:shortVersionString>"
+                '<enclosure url="u" length="5" sparkle:edSignature="s"/>',
+                '<enclosure url="v" length="6" sparkle:version="160" sparkle:shortVersionString="0.9"/>',
+            )
+        )
+        self.assertEqual(
+            entries, [release_feed.Entry(171, "1.0", "u", "5", "s"), release_feed.Entry(160, "0.9", "v", "6", "")]
+        )
+
+    def test_refuses_what_it_cannot_compare(self) -> None:
+        """Broken XML, no channel, a build that is not a number, and an item without a download stop the release."""
+        for text in (b"<rss>", b"<rss/>", feed('<enclosure sparkle:version="1.2"/>'), feed("<sparkle:version>1</sparkle:version>")):
+            with self.subTest(text=text), self.assertRaises(release_feed.FeedError):
+                release_feed.parse_feed(text)
+
+    def test_a_missing_feed_accepts_any_build(self) -> None:
+        """The first release has no feed yet."""
+        entries = release_feed.read_feed(pathlib.Path("/nowhere/appcast.xml"))
+        release_feed.check_build(entries, 1)
+
+
+class PublishTests(unittest.TestCase):
+    """Replacing the feed."""
+
+    def test_a_failure_leaves_the_old_feed(self) -> None:
+        """When the rename fails the old feed is whole and no partial copy stays beside it."""
+        with tempfile.TemporaryDirectory() as name:
+            folder = pathlib.Path(name)
+            (folder / "new.xml").write_text("new", encoding="utf-8")
+            destination = folder / "site" / "appcast.xml"
+            destination.parent.mkdir()
+            destination.write_text("old", encoding="utf-8")
+            with mock.patch("os.replace", side_effect=OSError("no")), self.assertRaises(OSError):
+                release_feed.publish(folder / "new.xml", destination)
+            self.assertEqual(destination.read_text(encoding="utf-8"), "old")
+            self.assertEqual(list(destination.parent.iterdir()), [destination])
+            release_feed.publish(folder / "new.xml", destination)
+            self.assertEqual(destination.read_text(encoding="utf-8"), "new")
+
+
+if __name__ == "__main__":
+    unittest.main()

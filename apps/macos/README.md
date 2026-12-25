@@ -3535,7 +3535,10 @@ The version is `version` in the root `Cargo.toml`
 (`CFBundleShortVersionString`); the build number is the number of commits
 (`git rev-list --count HEAD`, `CFBundleVersion`). Sparkle compares build
 numbers, so a release must be built from a commit later than the last
-release's.
+release's: `release.sh` stops before building when the feed already has that
+number or a larger one. `scripts/build_number.sh` counts the commits, and
+refuses a shallow checkout for a signed build (`git fetch --unshallow` gets
+the rest); an ad-hoc build only gets a warning.
 
 Once, before the first release:
 
@@ -3561,7 +3564,12 @@ It runs `package.sh` (signed, notarized, stapled), zips the app as
 `build/updates/Rimu-<version>-<build>.zip`, signs the archive and adds it to
 `public/appcast.xml` in the website's repository,
 [rimu-app/website](https://github.com/rimu-app/website) (older entries are
-kept). It expects that repository checked out next to this one, as
+kept). Before it writes the feed it reads the new entry back and compares its
+version, address, length and signature with the archive, using the public key
+in the app (`scripts/release_feed.py`); if anything differs the old feed
+stays. If a release was prepared but never published, restore the feed in the
+website's checkout before running the script again for the same commit. It
+expects the website's repository checked out next to this one, as
 `../website` from the root of this repository; `RIMU_RELEASE_SITE` names its
 `public` folder when it is somewhere else. The entry has the download
 address

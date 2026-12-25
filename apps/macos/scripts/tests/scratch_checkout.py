@@ -42,6 +42,7 @@ actool)
     echo info > "$info"; echo car > "$out/Assets.car"; echo icns > "$out/Rimu.icns" ;;
 notarytool) [ -s "$3" ] || { echo "no archive at $3" >&2; exit 1; } ;;
 stapler) ;;
+swift) exec /usr/bin/xcrun "$@" ;;
 *) exit 64 ;;
 esac""",
 }

@@ -1,11 +1,11 @@
-"""release.sh with stand-in tools: where a trial and a release write."""
+"""release.sh with stand-in tools: where a trial and a release write, and what stops a release."""
 
 from __future__ import annotations
 
 import subprocess
 import unittest
 
-from scratch_checkout import ScratchCheckout, make_key
+from scratch_checkout import RELEASES, ScratchCheckout, make_key
 
 EMPTY_FEED = (
     '<?xml version="1.0"?><rss version="2.0" '
@@ -90,6 +90,70 @@ class ReleaseFolderTests(ReleaseTestCase):
         self.assertEqual(self.updates_names(), ["Rimu-0.0-0.zip", "Rimu-0.1.0-1.zip"])
         self.assertEqual(self.sentinel.read_text(encoding="utf-8"), "an earlier archive")
         self.assertIn("Rimu-0.1.0-1.zip", self.feed.read_text(encoding="utf-8"))
+
+
+class ReleaseFeedTests(ReleaseTestCase):
+    """Build numbers and the check of the new feed."""
+
+    def assert_stopped(self, result: subprocess.CompletedProcess[str], message: str, feed: str) -> None:
+        """Fail unless the run stopped with message, and the feed and the archives are as before."""
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(message, result.stderr)
+        self.assertEqual(self.feed.read_text(encoding="utf-8"), feed)
+        self.assertEqual([name for name in self.updates_names() if "Rimu-0.1.0-2" in name or "staging" in name], [])
+
+    def test_an_upgrade_keeps_the_older_entry(self) -> None:
+        """Two releases in a row leave both entries in the feed, readable by everyone."""
+        for _ in range(2):
+            result = self.release()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.checkout.commit()
+        feed = self.feed.read_text(encoding="utf-8")
+        self.assertIn(f"{RELEASES}/v0.1.0-1/Rimu-0.1.0-1.zip", feed)
+        self.assertIn(f"{RELEASES}/v0.1.0-2/Rimu-0.1.0-2.zip", feed)
+        self.assertEqual(self.feed.stat().st_mode & 0o777, 0o644)
+        self.assertEqual([path.name for path in self.checkout.website.iterdir()], ["appcast.xml"])
+
+    def test_a_used_build_number_stops_before_the_build(self) -> None:
+        """Releasing the same commit twice stops, and nothing is built for it."""
+        self.assertEqual(self.release().returncode, 0)
+        feed = self.feed.read_text(encoding="utf-8")
+        self.checkout.log.write_text("", encoding="utf-8")
+        self.assert_stopped(self.release(), "build 1 is already in the feed", feed)
+        self.assertEqual(self.checkout.log.read_text(encoding="utf-8"), "")
+
+    def test_a_smaller_build_number_stops(self) -> None:
+        """A branch with fewer commits than the last release cannot be released."""
+        self.checkout.commit()
+        self.checkout.commit()
+        self.assertEqual(self.release().returncode, 0)
+        feed = self.feed.read_text(encoding="utf-8")
+        self.checkout.git("reset", "--quiet", "--hard", "HEAD~1")
+        self.assert_stopped(self.release(), "build 2 is older than build 3", feed)
+
+    def test_a_shallow_checkout_cannot_be_released(self) -> None:
+        """Without the full history the build number is unknown, so the release stops."""
+        self.checkout.commit()
+        head = self.checkout.git("rev-parse", "HEAD").strip()
+        (self.checkout.root / ".git" / "shallow").write_text(head + "\n", encoding="utf-8")
+        self.assert_stopped(self.release(), "shallow checkout", EMPTY_FEED)
+        self.assertEqual(self.checkout.run("package.sh").returncode, 0)
+
+    def test_a_feed_that_does_not_describe_the_archive_is_not_published(self) -> None:
+        """A wrong length, version or signature, or a missing entry, leaves the feed and archives alone."""
+        self.assertEqual(self.release().returncode, 0)
+        self.checkout.commit()
+        feed = self.feed.read_text(encoding="utf-8")
+        faults = {
+            "length": "the feed's length",
+            "version": "the feed's app_version",
+            "signature": "signature does not match",
+            "missing": "0 entries for build 2",
+            "drop-old": "the older entries of the feed changed",
+        }
+        for fault, message in faults.items():
+            with self.subTest(fault=fault):
+                self.assert_stopped(self.release(STUB_FEED=fault), message, feed)
 
 
 if __name__ == "__main__":
