@@ -389,6 +389,45 @@ final class RemovalTableTests: XCTestCase {
         }
     }
 
+    /// A draft the dialog named and that is sent while the removal runs goes
+    /// where the answer said: deleted, or kept in the other account.
+    func testANamedDraftThatIsSent() async throws {
+        for keeps in [false, true] {
+            let service: FakeMailService = FakeMailService()
+            for (id, name) in [(1, "Work"), (2, "Personal")] as [(Int64, String)] {
+                service.addAccount(id: id, email: "\(name.lowercased())@example.com", displayName: name)
+                service.addMailbox(id: id * 10, accountID: id, name: "INBOX", kind: .inbox)
+            }
+            let model: AppModel = await QuickReplyFixtures.makeModel(service)
+            let editor: ComposeModel = write(in: model)
+            await editor.saveNow()
+            model.askToRemove(1)
+            XCTAssertNotNil(model.settings.removalRequest?.draftsText)
+            service.holdRemoval()
+            let removal: Task<RemovalOutcome, Never> = Task { await model.confirmRemoval(keepsDrafts: keeps) }
+            try await QuickReplyFixtures.waitUntil { service.isRemoving(1) }
+            let sent: Int64? = await editor.send()
+            XCTAssertNotNil(sent)
+            service.releaseRemoval()
+            let outcome: RemovalOutcome = await removal.value
+            XCTAssertEqual(outcome, .removed)
+            XCTAssertEqual(try service.waitingOutbox().count, 0)
+            XCTAssertNil(model.undo.offer)
+            if keeps {
+                // Saved there, as a named draft that was closed: no window opens.
+                XCTAssertTrue(model.compose.models.isEmpty)
+                let saved: DraftInfo? = try service.drafts().first.flatMap { service.savedDraft($0.id) }
+                XCTAssertEqual(try service.drafts().count, 1)
+                XCTAssertEqual(saved?.accountId, 2)
+                XCTAssertTrue(saved?.markdown.contains("Words of mine") ?? false)
+                XCTAssertEqual(saved?.attachments.map(\.filename), ["notes.txt"])
+            } else {
+                XCTAssertTrue(model.compose.models.isEmpty)
+                XCTAssertEqual(try service.drafts().count, 0)
+            }
+        }
+    }
+
     /// A draft given another account by hand whose save fails is shown when
     /// its old copy goes, whatever the dialog was answered, with that account
     /// and the error.
