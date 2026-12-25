@@ -658,7 +658,8 @@ the word of an old file could undo what happened since. A message deleted or
 a draft discarded just before the damage may therefore be back.
 
 The keys of removed templates (`template_removed`) are not in a backup
-either; a recovery reads them from the damaged database.
+either; a recovery reads them from the damaged database and puts them into the
+new one, since the next recovery may read the same backup.
 
 `snapshot_tests.rs` compares both lists with the schema: a new table or column
 fails the test until it is backed up or named as left out.

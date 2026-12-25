@@ -20,6 +20,9 @@ use crate::templates::{file_path, name_key};
 #[cfg(test)]
 #[path = "recovery_template_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "recovery_rounds_tests.rs"]
+mod rounds_tests;
 
 /// Which of the two tables could not be read whole; at least one of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

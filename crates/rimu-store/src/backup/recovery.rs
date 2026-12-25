@@ -335,6 +335,7 @@ fn rebuild(
         let report = store.complete_from_backup(&backup, &plan.incomplete, now)?;
         from_backup = Some((report, backup.header.created_at));
     }
+    store.write(|tx| crate::templates::keep_removed_keys(tx, &plan.removed_templates))?;
     let mut lost = salvaged_report.lost.clone();
     lost.join(&lost_files);
     if let Some((report, _)) = &from_backup {

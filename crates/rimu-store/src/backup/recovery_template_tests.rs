@@ -8,7 +8,7 @@ use super::super::recovery::{recover, RecoveryPlaces, RecoveryReport};
 use crate::{SaveTemplate, Store, Template, TemplateFile, TemplateId};
 
 /// Store a file whose bytes are its name. Returns its record.
-fn file(store: &Store, name: &str) -> TemplateFile {
+pub(super) fn file(store: &Store, name: &str) -> TemplateFile {
     store.store_template_file(name, "text/plain", name.as_bytes()).unwrap()
 }
 
@@ -16,7 +16,7 @@ fn file(store: &Store, name: &str) -> TemplateFile {
 ///
 /// Inputs: the store, the template to change if any, its name, its text and
 /// its files. Returns it as stored.
-fn save(store: &Store, id: Option<TemplateId>, name: &str, text: &str, files: &[TemplateFile]) -> Template {
+pub(super) fn save(store: &Store, id: Option<TemplateId>, name: &str, text: &str, files: &[TemplateFile]) -> Template {
     match store.save_template(id, name, "", text, files).unwrap() {
         SaveTemplate::Saved(saved) => saved,
         other => panic!("{other:?}"),
