@@ -3889,7 +3889,8 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   click too, not once its task begins or a wait is over: Undo puts the cursor
   back only while nothing was opened or selected since (`LastChoice`), and a
   command that shows the mailbox tab or a new one does not come in front of a
-  tab chosen after it. A key or a click that moves the cursor, the focus in a
+  tab chosen after it, nor in front of the mailbox tab when Go to Inbox, a
+  mailbox or a filter was chosen after it. A key or a click that moves the cursor, the focus in a
   conversation or the selection therefore does so at once, and its task only
   loads what is shown (`CursorMove`): `j` and `e` in quick succession archive
   the row `j` went to. What a command changes only once the core or the list

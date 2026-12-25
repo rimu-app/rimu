@@ -74,6 +74,7 @@ extension AppModel {
             given.map { order.end($0, arrived: false) }
             return Task {}
         }
+        noteAtPress(command, on: target)
         guard let change = change(by: command, on: target), let turn = takeTurn(change, in: order, as: given) else {
             return beginning(as: given) { await self.perform(command, from: origin, on: target) }
         }
@@ -112,6 +113,28 @@ extension AppModel {
             return movePicker != nil
         }
         return openSnoozePicker(on: target)
+    }
+
+    /// Note what later work is to know of a command from the moment it is given.
+    ///
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - target: What it acts on.
+    private func noteAtPress(_ command: MailCommand, on target: CommandTarget) {
+        switch command {
+        case .goToInbox, .filterUnread, .filterStarred, .filterAttachments:
+            // They bring the mailbox tab in front.
+            if change(by: command, on: target) != nil {
+                tabs.noteChoice()
+            }
+        case .next, .previous, .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .markUnread, .markRead,
+            .toggleRead, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread,
+            .firstInThread, .openCommandPalette, .addAccount, .openInNewTab, .openInNewWindow, .closeTab,
+            .openConversation, .showActivity, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll,
+            .print, .printConversation, .saveSearch, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
+            .findInMessage, .findNextMatch, .findPreviousMatch:
+            break
+        }
     }
 
     /// The task of a command after which the next one can begin at once:

@@ -388,7 +388,8 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     func startSelecting(_ selection: SidebarSelection) -> Task<Void, Never> {
-        startChanging(.list) { await self.select(selection) }
+        tabs.noteChoice()
+        return startChanging(.list) { await self.select(selection) }
     }
 
     /// Show the results of a saved search chosen in the sidebar, as `startSelecting` does a mailbox.
@@ -397,6 +398,7 @@ extension AppModel {
     /// - Returns: The task.
     @discardableResult
     func startSavedSearch(_ id: Int64) -> Task<Void, Never> {
-        startChanging(.list) { await self.openSavedSearch(id) }
+        tabs.noteChoice()
+        return startChanging(.list) { await self.openSavedSearch(id) }
     }
 }
