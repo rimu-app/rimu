@@ -387,4 +387,38 @@ final class RemovalTableTests: XCTestCase {
             XCTAssertTrue(rig.model.compose.models.values.allSatisfy { $0.phase != .editing }, route.rawValue)
         }
     }
+
+    /// A draft given another account by hand whose save fails is shown when
+    /// its old copy goes, whatever the dialog was answered, with that account
+    /// and the error.
+    func testADraftThatCouldNotBeSavedInItsNewAccount() async throws {
+        for keeps in [false, true] {
+            let service: FakeMailService = FakeMailService()
+            for (id, name) in [(1, "Work"), (2, "Personal"), (3, "Club")] as [(Int64, String)] {
+                service.addAccount(id: id, email: "\(name.lowercased())@example.com", displayName: name)
+                service.addMailbox(id: id * 10, accountID: id, name: "INBOX", kind: .inbox)
+            }
+            let model: AppModel = await QuickReplyFixtures.makeModel(service)
+            let editor: ComposeModel = write(in: model)
+            await editor.saveNow()
+            model.askToRemove(1)
+            service.holdRemoval()
+            let removal: Task<RemovalOutcome, Never> = Task { await model.confirmRemoval(keepsDrafts: keeps) }
+            try await QuickReplyFixtures.waitUntil { service.isRemoving(1) }
+            editor.chooseFrom(accountID: 3, email: "club@example.com")
+            editor.setSubject("Changed")
+            service.failSave(with: RimuError.Storage(message: "disk full"))
+            await model.compose.closeWindow(editor)
+            _ = model.compose.takePendingOpen()
+            service.releaseRemoval()
+            _ = await removal.value
+            XCTAssertEqual(model.compose.takePendingOpen(), [editor.id], "keeps: \(keeps)")
+            XCTAssertEqual(editor.currentFrom?.email, "club@example.com")
+            XCTAssertEqual(editor.draft.subject, "Changed")
+            XCTAssertTrue(editor.saveError?.contains("disk full") ?? false)
+            service.failSave(with: nil)
+            await model.compose.closeWindow(editor)
+            XCTAssertEqual(try service.drafts().map(\.accountId), [3])
+        }
+    }
 }

@@ -181,10 +181,10 @@ extension AppModel {
                 compose.keepUnsaved(editor)
             }
         }
-        if destination != nil, editor.saveError != nil, editor.savedDraftID == nil,
+        if editor.saveError != nil, editor.savedDraftID == nil,
             compose.isKept(editor.id) || (compose.model(for: editor.id) == nil && readerWithBox(of: editor) == nil)
         {
-            // Saved nowhere now: its window says why.
+            // Saved nowhere now, whoever chose its account: its window says why.
             showInWindow(editor)
         }
     }
