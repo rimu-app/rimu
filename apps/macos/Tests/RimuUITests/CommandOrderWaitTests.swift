@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import RimuCore
 import XCTest
 
@@ -461,6 +462,56 @@ final class CommandOrderWaitTests: XCTestCase {
         }
         XCTAssertEqual(service.ids(in: 10), [1, 3, 4, 5])
         XCTAssertTrue(model.list.multi.isEmpty)
+    }
+
+    /// Something chosen just before the first of two moves arrives drops the
+    /// second. Chosen just after, that one has its conversation already, the
+    /// next in the list. What was chosen is left alone either way.
+    func testAChoiceAsTheNextCommandBegins() async throws {
+        for choice in ["click", "tab", "sidebar"] {
+            for isBefore in [true, false] {
+                let (service, model) = await makeApp(inbox: [7, 8, 9], opened: 7)
+                await model.openInNewTab(9)
+                model.tabs.selectMailbox()
+                let choose: @MainActor () async -> Void = {
+                    switch choice {
+                    case "click":
+                        await model.startClick(9, .activate).value
+                    case "tab":
+                        XCTAssertTrue(model.handleTabKey(.select(2)))
+                    default:
+                        await model.startSelecting(.mailbox(id: 12)).value
+                    }
+                }
+                let chosen: XCTestExpectation = expectation(description: "\(choice), before: \(isBefore)")
+                if isBefore {
+                    // On the main actor's list before the move comes back to it.
+                    service.archiveThreadHook = {
+                        Task { @MainActor in
+                            await choose()
+                            chosen.fulfill()
+                        }
+                    }
+                } else {
+                    withObservationTracking {
+                        _ = model.list.selectedID
+                    } onChange: {
+                        Task { @MainActor in
+                            await choose()
+                            chosen.fulfill()
+                        }
+                    }
+                }
+                await give([.archive, .trash], to: model)
+                await fulfillment(of: [chosen], timeout: 5)
+                let name: String = "\(choice), before: \(isBefore)"
+                XCTAssertEqual(service.ids(in: 10), isBefore ? [8, 9] : [9], name)
+                XCTAssertEqual(service.ids(in: 12).filter { $0 > 30 }, [31, 32], name)
+                XCTAssertEqual(count("trashThread", service), isBefore ? 0 : 1, name)
+                XCTAssertNil(model.commandOrder.running, name)
+                XCTAssertFalse(model.commandOrder.hasWaiting, name)
+            }
+        }
     }
 
     // MARK: Tabs and windows

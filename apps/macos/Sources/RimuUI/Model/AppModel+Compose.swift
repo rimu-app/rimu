@@ -47,18 +47,15 @@ extension AppModel {
         guard mustWait(command, in: order) else {
             return begin(command, in: reader, order: order)
         }
-        let turn: CommandTurn = order.enqueue()
-        return Task {
-            guard await turn.reached() else {
-                return
-            }
+        let turn: CommandTurn = order.enqueue { [self] turn in
             // It was meant for the window it was given in; Undo is for the whole app.
             guard messageWindows.focused === window || command == .undo else {
                 order.end(turn, arrived: false)
-                return
+                return Task {}
             }
-            await begin(command, in: reader, order: order, as: turn).value
+            return begin(command, in: reader, order: order, as: turn)
         }
+        return Task { await turn.finished() }
     }
 
     /// Begin a command that waits for no other: move the cursor, or take
@@ -75,22 +72,32 @@ extension AppModel {
     ) -> Task<Void, Never> {
         if command == .clearSearch, escapeEndsSelection {
             let move: CursorMove = endSelection()
-            given?.arrive()
-            return Task { await finish(move) }
+            return beginning(as: given) { await self.finish(move) }
         }
         if let move = moveCursorNow(command) {
-            given?.arrive()
-            return Task { await finish(move) }
+            return beginning(as: given) { await self.finish(move) }
         }
         let origin: ReplyOrigin = replyOrigin(in: reader)
         let target: CommandTarget = commandTarget()
         guard let change = change(by: command, on: target) else {
-            given?.arrive()
-            return Task { await perform(command, from: origin, on: target) }
+            return beginning(as: given) { await self.perform(command, from: origin, on: target) }
         }
         let turn: CommandTurn = given ?? order.begin(change)
         order.note(turn, changes: change)
         return Task { await run(command, from: origin, on: target, as: turn, in: order) }
+    }
+
+    /// The task of a command after which the next one can begin at once:
+    /// that one's task comes after this.
+    ///
+    /// - Parameters:
+    ///   - given: The command's turn, when it waited.
+    ///   - work: What is left to do.
+    /// - Returns: The task.
+    private func beginning(as given: CommandTurn?, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let task: Task<Void, Never> = Task { await work() }
+        given?.arrive()
+        return task
     }
 
     /// Reply to the open message (in the shown tab) in the quick-reply box

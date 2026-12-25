@@ -20,19 +20,28 @@ final class CommandTurn {
     fileprivate(set) var change: TargetChange?
     /// The order it is in.
     private let order: CommandOrder
-    /// Whether it may begin, once that is known.
-    private var verdict: Bool?
-    /// Who waits to be told.
-    private var waiter: CheckedContinuation<Bool, Never>?
+    /// How its command begins, while it waits for that.
+    private var beginning: Beginning?
+    /// Whether it is decided what became of it.
+    private var isDecided: Bool = false
+    /// Its command's task; `nil` when it was dropped.
+    private var task: Task<Void, Never>?
+    /// Who waits for the decision.
+    private var waiter: CheckedContinuation<Void, Never>?
+
+    /// Begins a command: takes what it acts on, and returns the task that does the rest.
+    typealias Beginning = @MainActor (CommandTurn) -> Task<Void, Never>
 
     /// Create a turn.
     ///
     /// - Parameters:
     ///   - order: The order it is in.
     ///   - change: What it changes, when it begins at once.
-    fileprivate init(in order: CommandOrder, change: TargetChange? = nil) {
+    ///   - beginning: How it begins, when it waits.
+    fileprivate init(in order: CommandOrder, change: TargetChange? = nil, beginning: Beginning? = nil) {
         self.order = order
         self.change = change
+        self.beginning = beginning
     }
 
     /// Whether later commands wait for this one. Not once it has ended, or
@@ -47,22 +56,35 @@ final class CommandTurn {
         order.end(self, arrived: true)
     }
 
-    /// Wait until the commands before it have arrived.
-    ///
-    /// - Returns: Whether it may begin; `false` when one of them did not arrive.
-    func reached() async -> Bool {
-        if let verdict {
-            return verdict
+    /// Wait until a command that waited is done, or dropped because one before it did not arrive.
+    func finished() async {
+        if !isDecided {
+            await withCheckedContinuation { waiter = $0 }
         }
-        return await withCheckedContinuation { waiter = $0 }
+        await task?.value
     }
 
-    /// Tell the command whether it may begin.
+    /// Begin the command, now: what it acts on is taken before anything
+    /// else can happen, so there is no moment in which it neither waits,
+    /// and could be dropped by a click, nor has its target.
+    fileprivate func begin() {
+        // Not within the turn of the command that ends here.
+        decide(Scope.$current.withValue(nil) { beginning?(self) })
+    }
+
+    /// Drop the command: it does nothing.
+    fileprivate func drop() {
+        decide(nil)
+    }
+
+    /// Note what became of the command, for `finished`.
     ///
-    /// - Parameter begins: Whether it may.
-    fileprivate func decide(_ begins: Bool) {
-        verdict = begins
-        waiter?.resume(returning: begins)
+    /// - Parameter task: Its task; `nil` when it is dropped.
+    private func decide(_ task: Task<Void, Never>?) {
+        self.task = task
+        beginning = nil
+        isDecided = true
+        waiter?.resume()
         waiter = nil
     }
 
@@ -102,11 +124,13 @@ final class CommandOrder {
         return turn
     }
 
-    /// Put a command after those given before it.
+    /// Put a command after those given before it. It begins in the same
+    /// step in which the one before it arrives.
     ///
-    /// - Returns: Its turn, to wait for (`CommandTurn.reached`).
-    func enqueue() -> CommandTurn {
-        let turn: CommandTurn = CommandTurn(in: self)
+    /// - Parameter beginning: How it begins; it ends the turn.
+    /// - Returns: Its turn, to wait for (`CommandTurn.finished`).
+    func enqueue(_ beginning: @escaping CommandTurn.Beginning) -> CommandTurn {
+        let turn: CommandTurn = CommandTurn(in: self, beginning: beginning)
         waiting.append(turn)
         return turn
     }
@@ -137,7 +161,7 @@ final class CommandOrder {
         if !waiting.isEmpty {
             let next: CommandTurn = waiting.removeFirst()
             running = next
-            next.decide(true)
+            next.begin()
         }
     }
 
@@ -146,7 +170,7 @@ final class CommandOrder {
         let dropped: [CommandTurn] = waiting
         waiting = []
         for turn in dropped {
-            turn.decide(false)
+            turn.drop()
         }
     }
 

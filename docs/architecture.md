@@ -3877,7 +3877,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   a mailbox opened from the sidebar) cannot be done at once, so a command
   given meanwhile that acts on the list, the cursor or what is open waits for
   it and takes its target only then, in the order given (`CommandOrder`, one
-  for the main window and one for each message window). It waits until the
+  for the main window and one for each message window). It takes it in the
+  very step in which the one before is done, so a click finds it either
+  waiting, and drops it, or with its target. It waits until the
   cursor is there, not until the next conversation has loaded. When the first
   one fails or does not get there, or opens a question or a picker, those
   that wait are dropped. Compose, the search field, the palette and Sync wait
