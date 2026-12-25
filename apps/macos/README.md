@@ -726,16 +726,23 @@ The label column and the box grow with the text size.
   password field keeps the saved password, shown as dots, and Save checks
   the login on the new servers before anything changes. Nothing is looked up.
   `RIMU_SNAPSHOT_ONBOARDING=edit-servers` photographs it. "Remove account…" asks "Remove <Account>?" over the window
-  (Esc or Cancel keep it; Return does nothing); Remove first lets nothing
+  (Esc or Cancel keep it; Return does nothing). With open drafts of the
+  account (compose windows, quick replies) it names them, "1 open draft:
+  “Q1 roadmap review”." (Figma 680:98360): Remove deletes them with the
+  account, "Keep Draft in <Account>" (the default account for new mail, else
+  the first other one; not there without another account) makes them drafts
+  of that account, with its address and signature. A draft never changes
+  accounts without that answer: one the dialog did not name makes it ask
+  again (`confirmRemoval`), and one opened while the removal runs stays open
+  with "Choose an account" in From. Remove first lets nothing
   new start for the account (a sync round, a delivery pass, a send, live
   updates) and drops what its running work still reports (no failure,
   Activity entry or notification), then deletes the account's local mail in
   the core (`removeAccount`, which stops the account's running sync,
   delivery and live connection and waits for them first, so removing may
   take a moment; the server is untouched), its Keychain item and
-  preferences, and closes its mail tabs. A draft of the account open in a
-  compose window becomes a draft of the first account left, or closes when
-  none is; its other drafts and quick replies go with it. If that fails, "Couldn't remove
+  preferences, and closes its mail tabs. Its saved drafts that are not open
+  go with it. If that fails, "Couldn't remove
   <Account>" with Retry shows on top and the account works as before. Asked
   again meanwhile, Remove waits for the removal under way; quitting waits
   for it within the quit's time limit. A Keychain item that cannot be
@@ -821,7 +828,7 @@ The label column and the box grow with the text size.
 All preferences are kept in `UserDefaults`. `RIMU_SNAPSHOT_SETTINGS=<pane>`
 opens Settings on a pane during a snapshot run; with
 `RIMU_SNAPSHOT_REMOVE_DIALOG=1` it also opens the Remove dialog for the
-first account (nothing is removed). `RIMU_SNAPSHOT_ALWAYS_SENDER=<address>`
+first account, with `draft` as with a draft of it open (nothing is removed). `RIMU_SNAPSHOT_ALWAYS_SENDER=<address>`
 stores an always-load rule in the data directory first (use a copy).
 `RIMU_SNAPSHOT_SENDERS=many` (or `filtering`, `no-matches`, `short`) shows
 the Figma sample senders and filter text in Remote content, in memory only

@@ -18,7 +18,8 @@ import WebKit
 /// `RIMU_SNAPSHOT_SETTINGS=accounts` (or `shortcuts`, `appearance`,
 /// `reading`, `notifications`) opens Settings on that pane before the keys, so it is
 /// saved with the other windows; `RIMU_SNAPSHOT_REMOVE_DIALOG=1` then opens
-/// the Remove dialog for the first account (it removes nothing).
+/// the Remove dialog for the first account, `draft` as with a draft of it
+/// open (it removes nothing; see `DialogSnapshotSample`).
 /// `RIMU_SNAPSHOT_GENERAL_MENU=account` (or `undo`, `quoted`) opens that pop-up menu
 /// of the General pane (with `RIMU_SNAPSHOT_SETTINGS=general`); `signature`
 /// opens the signature's "In replies and forwards" menu of the selected
@@ -319,10 +320,8 @@ public enum DevSnapshot {
                 if let model, pane == .templates {
                     TemplatesSnapshotSample.apply(environment: environment, to: model)
                 }
-                if environment["RIMU_SNAPSHOT_REMOVE_DIALOG"] == "1", let first = model?.sidebar.accounts.first {
-                    model?.settings.askToRemove(first.id)
-                }
                 if let model {
+                    DialogSnapshotSample.applyRemoval(environment: environment, to: model)
                     SearchModelSnapshotSample.apply(environment: environment, to: model)
                     await BackupSnapshotSample.apply(environment: environment, to: model)
                 }

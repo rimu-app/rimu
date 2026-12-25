@@ -6,14 +6,19 @@ import SwiftUI
 /// Popover shadow): "Remove <Account>?" (Headline), the body (Body,
 /// text/secondary), then Cancel and Remove (Secondary, the label
 /// status/danger), right-aligned 8 apart, 10 below the body. Esc cancels;
-/// Return does not confirm, and neither button is the default.
+/// Return does not confirm, and neither button is the default. With open
+/// drafts of the account the panel is the 402 pt `DialogPanel` (Figma
+/// 680:98360): it names them under the text and offers to keep them in
+/// another account, if there is one.
 struct RemoveAccountDialog: View {
     /// The account's name.
     let name: String
+    /// The open drafts and who may keep them.
+    let request: RemovalRequest
     /// Closes the dialog without removing.
     let onCancel: () -> Void
-    /// Removes the account.
-    let onRemove: () -> Void
+    /// Removes the account; told whether its open drafts are kept in the other account.
+    let onRemove: (_ keepsDrafts: Bool) -> Void
 
     /// Scrim and panel.
     var body: some View {
@@ -21,14 +26,32 @@ struct RemoveAccountDialog: View {
             Palette.overlay
                 .contentShape(Rectangle())
                 .onTapGesture {}
-            panel
-                .padding(.top, 216)
+            Group {
+                if let drafts = request.draftsText {
+                    DialogPanel(
+                        title: RemoveAccountText.title(name: name), message: "\(RemoveAccountText.body)\n\n\(drafts)",
+                        buttons: draftButtons)
+                } else {
+                    panel
+                }
+            }
+            .padding(.top, 216)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityAddTraits(.isModal)
     }
 
-    /// The panel.
+    /// Cancel, Keep Draft in the other account (if there is one) and Remove.
+    private var draftButtons: [DialogButton] {
+        var buttons: [DialogButton] = [DialogButton(title: "Cancel", shortcut: .cancelAction, action: onCancel)]
+        if let keep = request.keepTitle {
+            buttons.append(DialogButton(title: keep) { onRemove(true) })
+        }
+        buttons.append(DialogButton(title: "Remove", kind: .primary, isDestructive: true) { onRemove(false) })
+        return buttons
+    }
+
+    /// The panel without open drafts.
     private var panel: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(RemoveAccountText.title(name: name))
@@ -45,7 +68,7 @@ struct RemoveAccountDialog: View {
                 Spacer(minLength: 0)
                 RimuButton(title: "Cancel", kind: .secondary, action: onCancel)
                     .keyboardShortcut(.cancelAction)
-                RimuButton(title: "Remove", kind: .secondary, isDestructive: true, action: onRemove)
+                RimuButton(title: "Remove", kind: .secondary, isDestructive: true) { onRemove(false) }
             }
             .padding(.top, 10)
         }

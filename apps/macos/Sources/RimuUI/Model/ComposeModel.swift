@@ -419,7 +419,7 @@ public final class ComposeModel: Identifiable {
 
     /// Whether the From line opens a menu: more than one address in all.
     public var canChooseFrom: Bool {
-        FromMenu.addressCount(accounts) > 1
+        FromMenu.addressCount(accounts) > (account == nil ? 0 : 1)
     }
 
     /// The draft as the core's record (what is saved and sent).
@@ -431,10 +431,10 @@ public final class ComposeModel: Identifiable {
 
     /// Open the From menu on the current address (only with more than one address).
     public func openFromMenu() {
-        guard canChooseFrom, let current = currentFrom else {
+        guard canChooseFrom else {
             return
         }
-        fromMenu = FromMenu(accounts: accounts, currentAccount: draft.accountID, currentEmail: current.email)
+        fromMenu = FromMenu(accounts: accounts, currentAccount: draft.accountID, currentEmail: currentFrom?.email ?? "")
     }
 
     /// Close the From menu without choosing (Esc, a click outside).

@@ -198,54 +198,14 @@ final class AccountRemovalTests: XCTestCase {
         XCTAssertNil(rig.model.activity.accountFilter)
     }
 
-    /// A draft of the removed account that is open in a window becomes a new
-    /// draft of the account left, and can be saved there.
-    func testAnOpenDraftMovesToTheAccountLeft() async throws {
-        let rig: Rig = await makeRig()
-        rig.model.openCompose(ComposeDraft(accountID: 1), focus: .to)
-        let draft: ComposeModel = try XCTUnwrap(rig.model.compose.models.values.first)
-        draft.setMarkdown("Words")
-        await draft.saveNow()
-        let old: Int64 = try XCTUnwrap(draft.savedDraftID)
-
-        try await rig.model.removeAccount(1)
-
-        XCTAssertEqual(draft.draft.accountID, 2)
-        XCTAssertEqual(draft.accounts.map(\.id), [2])
-        XCTAssertFalse(draft.isDiscarded)
-        XCTAssertTrue(draft.draft.markdown.contains("Words"))
-        await draft.saveNow()
-        XCTAssertNil(draft.saveError)
-        let id: Int64 = try XCTUnwrap(draft.savedDraftID)
-        XCTAssertNotEqual(id, old)
-        XCTAssertEqual(rig.service.savedDraft(id)?.accountId, 2)
-    }
-
-    /// An untouched new message is not saved for having changed accounts,
-    /// and with no account left its window closes.
-    func testAnOpenDraftClosesWithTheLastAccount() async throws {
+    /// An untouched new message closes with its account and is saved nowhere.
+    func testAnUntouchedMessageClosesWithItsAccount() async throws {
         let rig: Rig = await makeRig()
         rig.model.openCompose(ComposeDraft(accountID: 1), focus: .to)
         let draft: ComposeModel = try XCTUnwrap(rig.model.compose.models.values.first)
         try await rig.model.removeAccount(1)
-        XCTAssertFalse(draft.shouldSave)
-        try await rig.model.removeAccount(2)
         XCTAssertTrue(draft.isDiscarded, "the window closes")
         XCTAssertTrue(rig.model.compose.models.isEmpty)
-    }
-
-    /// A quick reply to the removed account's mail goes with it: nothing
-    /// tries to save it for an account that is gone.
-    func testAQuickReplyGoesWithItsAccount() async throws {
-        let rig: Rig = await makeRig()
-        await rig.model.selectMailbox(10)
-        await rig.model.open(1)
-        await rig.model.perform(.reply)
-        let quick: QuickReplyModel = try XCTUnwrap(rig.model.reader.quickReply)
-        quick.setUserText("Words")
-        try await rig.model.removeAccount(1)
-        XCTAssertNil(rig.model.reader.quickReply)
-        XCTAssertFalse(quick.compose.shouldSave)
-        XCTAssertNil(quick.compose.saveError)
+        XCTAssertFalse(rig.service.calls.contains("saveDraft"))
     }
 }

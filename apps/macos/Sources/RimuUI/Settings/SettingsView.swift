@@ -38,11 +38,12 @@ public struct SettingsView: View {
                     }
                 }
                 .overlay {
-                    if let id = model.settings.removalCandidate {
+                    if let request = model.settings.removalRequest {
                         RemoveAccountDialog(
-                            name: model.sidebar.accounts.first { $0.id == id }.map(AccountText.name(of:)) ?? "",
+                            name: model.accountName(request.accountID) ?? "",
+                            request: request,
                             onCancel: { model.settings.cancelRemoval() },
-                            onRemove: { confirmRemoval(model) }
+                            onRemove: { confirmRemoval(model, keepsDrafts: $0) }
                         )
                     }
                 }
@@ -95,13 +96,15 @@ public struct SettingsView: View {
     /// Remove the account the dialog asks about; after the last one, close
     /// Settings (onboarding opens from the main window).
     ///
-    /// - Parameter model: The window model.
-    private func confirmRemoval(_ model: AppModel) {
+    /// - Parameters:
+    ///   - model: The window model.
+    ///   - keepsDrafts: Whether its open drafts are kept in the account the dialog names.
+    private func confirmRemoval(_ model: AppModel, keepsDrafts: Bool) {
         Task {
-            switch await model.confirmRemoval() {
+            switch await model.confirmRemoval(keepsDrafts: keepsDrafts) {
             case .removedLast:
                 dismissWindow(id: Self.sceneID)
-            case .removed, .failed:
+            case .removed, .failed, .notRemoved:
                 return
             }
         }
