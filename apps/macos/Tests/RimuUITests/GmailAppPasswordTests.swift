@@ -498,6 +498,12 @@ final class GmailAppPasswordTests: XCTestCase {
                 XCTAssertEqual(onboarding.step, .welcome)
             }
             XCTAssertFalse(rig.service.calls.contains("signInWithMicrosoft"), state.rawValue)
+            // The pictures show nobody: an invented name, and an address that is reserved or cannot be a person's.
+            XCTAssertTrue(["", "Robin Vale"].contains(onboarding.name), state.rawValue)
+            XCTAssertTrue(
+                ["", "robin@gmail.com", "you@outlook.com"].contains(onboarding.email)
+                    || onboarding.email.hasSuffix(".example") || onboarding.email.hasSuffix("@example.org"),
+                state.rawValue)
             XCTAssertFalse(rig.service.calls.contains("checkLogin"), state.rawValue)
             XCTAssertFalse(rig.service.calls.contains("addAccount"), state.rawValue)
         }

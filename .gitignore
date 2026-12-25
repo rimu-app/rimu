@@ -20,5 +20,11 @@ microsoft-oauth-client.json
 dev-secrets/
 # A data directory kept inside the checkout (for example `--data ./rimu-data`)
 /rimu-data/
+# What Rimu writes or exports about real mail: the activity log and backups.
+# The frozen backup the tests read is made of samples.
+activity.log
+Rimu Activity*.txt
+*.rimubackup
+!/crates/rimu-store/tests/fixtures/*.rimubackup
 # The private key that signs updates never goes into the repository
 sparkle-private-key*

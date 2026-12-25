@@ -465,9 +465,10 @@ overrides it. Details in [architecture](docs/architecture.md#tracker-list).
 
 ## Reporting a problem
 
-Open an [issue](https://github.com/rimu-app/rimu/issues). Describe it with
-made-up mail: never attach a real message, a backup, a data directory or a
-log you have not read through.
+Open an [issue](https://github.com/rimu-app/rimu/issues/new/choose) and
+describe it with made-up mail: never attach a real message, a backup, a data
+directory or an unread log. Report a security problem privately, as
+[SECURITY.md](SECURITY.md) says.
 
 ## Layout
 

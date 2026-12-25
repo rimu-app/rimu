@@ -3,6 +3,9 @@
 Rimu is early and small. For anything larger than a fix, open an issue first:
 new screens and wording are designed before they are built.
 
+Report a security problem privately, not in an issue or a pull request: see
+[SECURITY.md](SECURITY.md).
+
 ## Set up
 
 Follow [Building the app](README.md#building-the-app) for the tools and the
