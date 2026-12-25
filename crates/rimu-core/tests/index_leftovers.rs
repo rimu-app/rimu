@@ -135,3 +135,49 @@ fn vectors_that_could_not_be_written_are_written_later() {
     drop(core);
     assert_eq!(vectors(dir.path()), 2);
 }
+
+/// Refuse to store the note, or allow it again.
+fn set_note_refused(dir: &Path, refused: bool) {
+    let db = rusqlite::Connection::open(dir.join("store").join("rimu.db")).unwrap();
+    db.execute_batch(if refused {
+        "CREATE TRIGGER no_note BEFORE INSERT ON setting WHEN NEW.name = 'index-leftovers'
+         BEGIN SELECT RAISE(ABORT, 'refused'); END;"
+    } else {
+        "DROP TRIGGER no_note;"
+    })
+    .unwrap();
+}
+
+/// A note that could not be stored is stored on the next occasion: the next
+/// indexing, or the next removal, which needs the same note.
+#[test]
+fn a_note_that_could_not_be_stored_is_stored_later() {
+    for indexes in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let core = open(dir.path());
+        let first = add_account(&core, "first@example.com", "parcel");
+        let second = add_account(&core, "second@example.com", "invoice");
+        add_account(&core, "kept@example.com", "letter");
+        drop(core);
+
+        let core = Core::open(dir.path()).unwrap();
+        set_note_refused(dir.path(), true);
+        core.remove_account(first).unwrap();
+        core.index_pending(10).unwrap();
+        assert_eq!(core.store().setting("index-leftovers").unwrap(), None);
+        set_note_refused(dir.path(), false);
+        if indexes {
+            core.index_pending(10).unwrap();
+        } else {
+            core.remove_account(second).unwrap();
+        }
+        assert_eq!(core.store().setting("index-leftovers").unwrap().as_deref(), Some("vectors"));
+        drop(core);
+
+        let core = open(dir.path());
+        core.index_pending(10).unwrap();
+        assert_eq!(core.store().setting("index-leftovers").unwrap().as_deref(), Some("0"));
+        drop(core);
+        assert_eq!(vectors(dir.path()), if indexes { 4 } else { 2 });
+    }
+}

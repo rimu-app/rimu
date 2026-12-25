@@ -488,7 +488,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   next indexing, also after a restart, compares the indexes with the store
   and deletes them. A core without an embedder (the CLI by default) cannot
   open the vectors: what it deletes leaves a note for them, which stays until
-  one with an embedder indexed. Before it deletes anything the bridge (`Rimu::remove_account`,
+  one with an embedder indexed and the vectors are on disk. A note that could
+  not be stored is stored with the next one or the next indexing. Before it deletes anything the bridge (`Rimu::remove_account`,
   `crates/rimu-ffi/src/account_work.rs`) stops the account's sync round,
   delivery pass and live connection, each dropped at its next network wait
   (the store writes in between are synchronous, so none is cut in half),
