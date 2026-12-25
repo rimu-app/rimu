@@ -141,8 +141,11 @@ extension AppModel {
     }
 
     /// "Show" on the banner: open the Outbox. The banner does not come back.
-    public func showHeldMessages() async {
-        await select(.outbox)
+    ///
+    /// - Returns: The task that shows it.
+    @discardableResult
+    func startShowingHeldMessages() -> Task<Void, Never> {
+        startSelecting(.outbox)
     }
 
     // MARK: Helpers

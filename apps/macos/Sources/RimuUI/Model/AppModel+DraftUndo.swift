@@ -127,11 +127,12 @@ extension AppModel {
     /// compose window.
     ///
     /// - Parameter id: The draft's compose id.
-    func restoreDiscardedDraft(_ id: UUID) async {
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func restoreDiscardedDraft(_ id: UUID) async -> Bool {
         let quick: QuickReplyModel? = quickReply(composeID: id)
         guard let model = compose.model(for: id) ?? quick?.compose else {
             notice = "The draft is gone."
-            return
+            return false
         }
         await model.restoreAfterDiscard()
         if let quick {
@@ -140,5 +141,6 @@ extension AppModel {
         } else {
             compose.requestWindow(id)
         }
+        return true
     }
 }

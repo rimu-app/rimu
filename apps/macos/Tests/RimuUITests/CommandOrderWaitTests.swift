@@ -435,6 +435,31 @@ final class CommandOrderWaitTests: XCTestCase {
         }
     }
 
+    /// A row clicked right after `j` or `⇧j` past the last row read, before
+    /// anything else ran: the step is given up, also when the row clicked
+    /// needs no more rows to step on from.
+    func testAClickRightAfterAStepToARowStillToBeRead() async throws {
+        for command in [MailCommand.next, .extendSelectionDown] {
+            let (service, model) = await makeApp(inbox: [1, 2, 3, 4, 5], pageSize: 2)
+            while model.list.rows.count < 4 {
+                let isRead: Bool = await model.list.readOn()
+                XCTAssertTrue(isRead)
+            }
+            // Not opened, which would read on.
+            model.list.select(4)
+            XCTAssertFalse(model.list.reachedEnd)
+            let tasks: [Task<Void, Never>] = [model.start(command), model.startClick(1, .activate)]
+            for task in tasks {
+                await task.value
+            }
+            XCTAssertEqual(model.list.selectedID, 1, "\(command)")
+            XCTAssertEqual(model.reader.state.row?.id, 1, "\(command)")
+            XCTAssertTrue(model.list.multi.isEmpty, "\(command)")
+            await model.start(.trash).value
+            XCTAssertEqual(service.ids(in: 10), [2, 3, 4, 5], "\(command)")
+        }
+    }
+
     // MARK: Questions and pickers
 
     /// Delete in Trash asks, and Move opens its picker: the key after it
@@ -459,10 +484,11 @@ final class CommandOrderWaitTests: XCTestCase {
 
         }
         let (service, model) = await makeApp()
-        await give([.move, .archive], to: model)
-        XCTAssertEqual(service.ids(in: 10).count, 5)
-        XCTAssertNotNil(model.movePicker)
+        let picking: Task<Void, Never> = model.start(.move)
+        XCTAssertNotNil(model.movePicker, "open at the key press")
         XCTAssertTrue(model.suspendsWindowShortcuts, "later keys are the picker's")
+        await picking.value
+        XCTAssertEqual(service.ids(in: 10).count, 5)
         XCTAssertNil(model.commandOrder.running)
     }
 

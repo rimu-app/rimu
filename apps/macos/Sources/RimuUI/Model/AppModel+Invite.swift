@@ -53,35 +53,38 @@ extension AppModel {
         } else {
             deliverAll()
         }
+        runningTurn?.arrive()
         await invites.loadCard(for: messageID, reload: true)
         await outbox.refresh()
     }
 
-    /// Undo an answer: the core takes the reply out of the Outbox and puts
-    /// back the answer stored before it, both or neither, and the card is
-    /// read again, so its buttons come back. Too late, and the notice says
-    /// so; then, and after a failure, the answer stays and its reply goes out.
+    /// Carry out `answerInvite` from a click: Undo given from now on is about the answer.
     ///
     /// - Parameters:
-    ///   - outboxID: The queued reply.
+    ///   - answer: The answer.
+    ///   - row: The invitation's message.
+    ///   - reader: The reader that shows it.
+    /// - Returns: The task.
+    @discardableResult
+    func startAnswering(_ answer: InviteAnswer, for row: MessageRow, in reader: ReaderModel) -> Task<Void, Never> {
+        startChanging(.flags) { await self.answerInvite(answer, for: row, in: reader) }
+    }
+
+    /// Show what became of undoing an answer. The core took the reply out of
+    /// the Outbox and put back the answer stored before it, both or neither
+    /// (`askToTakeBack`); the card is read again, so its buttons come back.
+    /// Too late, and the notice says so; then, and after a failure, the
+    /// answer stays and its reply goes out.
+    ///
+    /// - Parameters:
     ///   - messageID: The message carrying the invitation.
-    ///   - previous: The answer stored before (`nil`: none).
-    func undoInviteAnswer(outboxID: Int64, messageID: UInt64, previous: StoredInviteAnswer?) async {
-        let service: MailService = self.service
-        do {
-            let undone: Bool = try await Background.run {
-                try service.undoInviteAnswer(messageID: messageID, outboxID: outboxID, previous: previous)
-            }
-            if undone {
-                delivery.cancelSend(outboxID: outboxID)
-            } else {
-                notice = "Too late to undo: the message is already on its way."
-            }
-        } catch {
-            notice = "Undo failed: \(ErrorText.describe(error))"
-        }
+    ///   - answer: What the core said.
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func showInviteAnswerUndone(messageID: UInt64, answer: TimedUndoAnswer) async -> Bool {
+        let isCancelled: Bool = tellWhetherCancelled(answer)
         await outbox.refresh()
         await invites.loadCard(for: messageID, reload: true)
+        return isCancelled
     }
 
     /// "Add to Calendar": write the message's invitation to a new

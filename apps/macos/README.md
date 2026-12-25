@@ -77,6 +77,10 @@ swift build
 swift test
 ```
 
+`CommandPair…Tests` give every two commands at once and compare the result
+with the same two given one after another. Of commands that work alike they
+take one; `RIMU_ALL_PAIRS=1 swift test --filter CommandPair` takes them all.
+
 A test never uses the system Keychain: `SecretStore` takes each of its
 operations by name (`SecretStore+Tests.swift` fills in ones that do nothing),
 and in a debug build `SystemKeychain` ends a test run that calls it.
@@ -1643,8 +1647,9 @@ draft is empty otherwise or its window just closed, even when it arrives
 while the closing window saves
 (`ComposeCenter.awaitAdditions`); one that cannot be added at any time from the quit request on counts as a failed save.
 Each file that could not be added stays on record (`ComposeModel.failureReasons`):
-the line in the window and the question below name it, a line for each, also
-when another file arrives after it, until the user adds or removes something.
+the question below names it, a line for each, also when another file arrives
+after it, until the user adds or removes something. The title bar has room for
+two lines; its tooltip names the others.
 When the save of a closing window fails too, the window opens again with the
 unsaved text and both errors, also when an older version of the draft is saved.
 When a draft could not be saved, or not in time
@@ -2840,7 +2845,9 @@ changes that already reached the server. The undo bar still shows only the
 latest action for five seconds (a send: for its undo-send delay), and its
 Undo removes that action from the history. A send can only be cancelled
 within its undo-send delay (Settings › General, five seconds by default;
-with "Off" a send is never offered for undo); after that it
+with "Off" a send is never offered for undo): it is cancelled with the click
+or key, also while an earlier command still runs, and its draft opens after
+that; after the delay it
 leaves the history and the next press undoes the action before it. So does
 mail deleted for good, after its five seconds. An undo
 the core refuses shows the failure notice and leaves the history. Removing an
@@ -3143,9 +3150,10 @@ Drafts are saved on this Mac one second after the last edit and when the
 window closes, and the next sync mirrors them to the server's Drafts folder;
 an untouched new message is never saved. The title bar shows "Saved 09:51" at its right end (Caption,
 text/tertiary, 18 from the edge; Figma "Title bar" 570:72161), also in Zen; a note about attachments takes its
-place there (`ComposeTitleBar.statusText`). A send or save error shows in the bottom bar, right aligned 8 before
+place there (`ComposeStatus`). A send or save error shows in the bottom bar, right aligned 8 before
 Preview, Zen and Send (Caption, status/danger, one line; Figma 583:76340; `ComposeBottomBar.errorText`), so it
-and "Saved 09:51" can both show; Zen has no bottom bar, so there the error shows in the title bar. Closing never asks; a new message
+and "Saved 09:51" can both show. With both errors the send error is there and the save error in the title bar, before
+the note about attachments, each on one line; Zen has no bottom bar, so there both errors share that line. The tooltip has the whole text. Closing never asks; a new message
 that cannot be saved opens its window again with the error. The trash
 icon in the bottom bar discards the draft and closes the window, and the main
 window offers "Draft discarded" with Undo (`z`), which reopens it. Saved

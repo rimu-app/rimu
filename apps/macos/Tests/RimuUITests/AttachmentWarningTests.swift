@@ -156,21 +156,21 @@ final class AttachmentWarningTests: XCTestCase {
     /// the "Add signature" checkbox's place).
     func testTitleBarStatusPriority() {
         XCTAssertEqual(
-            ComposeTitleBar.statusText(
-                sendError: "Could not send", saveError: "x", attachmentNotice: "Over 20 MB", savedText: "Saved 09:51",
-                isZen: false),
+            ComposeStatus(
+                sendError: "Could not send", saveError: nil, attachmentNotice: "Over 20 MB", savedText: "Saved 09:51",
+                isZen: false).text,
             "Over 20 MB")
         XCTAssertEqual(
-            ComposeTitleBar.statusText(
-                sendError: nil, saveError: "Couldn't save", attachmentNotice: nil, savedText: "Saved 09:51", isZen: false),
+            ComposeStatus(
+                sendError: nil, saveError: "Couldn't save", attachmentNotice: nil, savedText: "Saved 09:51", isZen: false).text,
             "Saved 09:51")
         XCTAssertEqual(
-            ComposeTitleBar.statusText(
-                sendError: nil, saveError: "Couldn't save", attachmentNotice: "y", savedText: "Saved 09:51", isZen: true),
-            "Couldn't save")
+            ComposeStatus(
+                sendError: nil, saveError: "Couldn't save", attachmentNotice: "y", savedText: "Saved 09:51", isZen: true).text,
+            "Couldn't save\ny")
         XCTAssertEqual(
-            ComposeTitleBar.statusText(
-                sendError: nil, saveError: nil, attachmentNotice: nil, savedText: "Saved 09:51", isZen: false),
+            ComposeStatus(
+                sendError: nil, saveError: nil, attachmentNotice: nil, savedText: "Saved 09:51", isZen: false).text,
             "Saved 09:51")
     }
 

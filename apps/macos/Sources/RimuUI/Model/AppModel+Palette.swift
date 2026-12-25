@@ -71,7 +71,10 @@ extension AppModel {
             case .goTo(let selection):
                 palette.close()
                 return startSelecting(selection)
-            case .markAllRead, .emptyTrash, .listTemplates, .insertTemplate:
+            case .markAllRead(let scope):
+                palette.close()
+                return startChanging(.flags) { await self.markAllRead(in: scope) }
+            case .emptyTrash, .listTemplates, .insertTemplate:
                 break
             }
         }

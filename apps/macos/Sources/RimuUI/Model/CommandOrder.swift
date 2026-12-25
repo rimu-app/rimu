@@ -18,16 +18,45 @@ enum TargetChange: Equatable {
     case flags
 }
 
+/// What a command under way or waiting is still to do to the history of
+/// what can be undone: Undo given after it is about what that leaves.
+enum HistoryEffect {
+    /// Nothing, or it is done.
+    case none
+    /// It adds what it does.
+    case adds
+    /// It takes the newest action, and has not yet (an Undo).
+    case takes
+
+    /// The effect of something that begins with a known change.
+    ///
+    /// - Parameter change: What it changes.
+    init(of change: TargetChange) {
+        switch change {
+        case .rows, .flags:
+            self = .adds
+        case .selection, .list, .place, .cursor, .undone:
+            self = .none
+        }
+    }
+}
+
 /// One command's place in the order: it changes what later ones act on, or
 /// it waits for such a command.
 @MainActor
 final class CommandTurn {
     /// What it changes; `nil` while it waits, and for one that changes nothing.
     fileprivate(set) var change: TargetChange?
+    /// When it was given.
+    let given: ContinuousClock.Instant = .now
+    /// What it is still to do to the undo history.
+    var historyEffect: HistoryEffect
+    /// `TabsModel.choices` when it began: a tab chosen after that stays in front.
+    var tabChoices: Int?
     /// The order it is in.
     private let order: CommandOrder
-    /// The turn an Undo came after without waiting in line (`afterOthers`).
-    fileprivate var before: CommandTurn?
+    /// The turns an Undo came after without waiting in line (`afterOthers`).
+    fileprivate var before: [CommandTurn] = []
     /// The turn of the same command in another window's order; it ends with this one.
     private var twin: CommandTurn?
     /// Whether it has ended.
@@ -36,6 +65,8 @@ final class CommandTurn {
     private var followers: [CheckedContinuation<Void, Never>] = []
     /// How its command begins, while it waits for that.
     private var beginning: Beginning?
+    /// What is done all the same when it is dropped before it begins.
+    private var remainder: (@MainActor () -> Task<Void, Never>)?
     /// Whether it is decided what became of it.
     private var isDecided: Bool = false
     /// Its command's task; `nil` when it was dropped.
@@ -51,17 +82,29 @@ final class CommandTurn {
     /// - Parameters:
     ///   - order: The order it is in.
     ///   - change: What it changes, when it begins at once.
+    ///   - historyEffect: What it is to do to the undo history.
     ///   - beginning: How it begins, when it waits.
-    fileprivate init(in order: CommandOrder, change: TargetChange? = nil, beginning: Beginning? = nil) {
+    ///   - remainder: What is done when it is dropped; `nil` for nothing.
+    fileprivate init(
+        in order: CommandOrder, change: TargetChange? = nil, historyEffect: HistoryEffect, beginning: Beginning? = nil,
+        remainder: (@MainActor () -> Task<Void, Never>)? = nil
+    ) {
         self.order = order
         self.change = change
+        self.historyEffect = historyEffect
         self.beginning = beginning
+        self.remainder = remainder
     }
 
     /// Whether later commands wait for this one. Not once it has ended, or
     /// the user went on to something else before it did.
     var isRunning: Bool {
         order.running === self
+    }
+
+    /// Whether later commands wait for this one in every window it holds back.
+    var isRunningEverywhere: Bool {
+        isRunning && twin?.isRunning ?? true
     }
 
     /// Whether Undo may be about what it does, and so comes after it.
@@ -90,19 +133,21 @@ final class CommandTurn {
     /// Wait for what Undo came after: mail still being moved or marked, or
     /// another mailbox, which would change the list and the cursor under it.
     func afterOthers() async {
-        switch before?.change {
-        case .rows, .undone, .flags, .list, .place:
-            await before?.ended()
-        case .selection, .cursor, nil:
-            // Given up: they end by themselves and change nothing.
-            break
+        for turn in before {
+            switch turn.change {
+            case .rows, .undone, .flags, .list, .place:
+                await turn.ended()
+            case .selection, .cursor, nil:
+                // Given up: they end by themselves and change nothing.
+                break
+            }
         }
-        before = nil
+        before = []
         await twin?.afterOthers()
     }
 
     /// Wait until it has ended, also when the later commands do not wait for it any more.
-    private func ended() async {
+    func ended() async {
         if !isOver {
             await withCheckedContinuation { followers.append($0) }
         }
@@ -139,9 +184,9 @@ final class CommandTurn {
         decide(Scope.$current.withValue(nil) { beginning?(self) })
     }
 
-    /// Drop the command: it does nothing.
+    /// Drop the command: it does nothing more than what it cannot leave undone.
     fileprivate func drop() {
-        decide(nil)
+        decide(Scope.$current.withValue(nil) { remainder?() })
     }
 
     /// Note what became of the command, for `finished`.
@@ -150,6 +195,7 @@ final class CommandTurn {
     private func decide(_ task: Task<Void, Never>?) {
         self.task = task
         beginning = nil
+        remainder = nil
         isDecided = true
         waiter?.resume()
         waiter = nil
@@ -173,10 +219,26 @@ final class CommandOrder {
     private(set) var running: CommandTurn?
     /// The commands that wait, in the order given.
     private var waiting: [CommandTurn] = []
+    /// The commands nobody waits for any more, but Undo: a row was clicked,
+    /// or something else begun, before they were over.
+    private var passed: [CommandTurn] = []
 
     /// Whether commands wait.
     var hasWaiting: Bool {
         !waiting.isEmpty
+    }
+
+    /// The commands under way and waiting, in the order given.
+    var turns: [CommandTurn] {
+        passed + (running.map { [$0] } ?? []) + waiting
+    }
+
+    /// Go on without waiting for the command under way.
+    private func passRunning() {
+        if let running {
+            passed.append(running)
+        }
+        running = nil
     }
 
     /// A command begins that does not depend on the one under way, but
@@ -186,9 +248,10 @@ final class CommandOrder {
     /// - Returns: Its turn.
     func begin(_ change: TargetChange) -> CommandTurn {
         dropWaiting()
-        let turn: CommandTurn = CommandTurn(in: self, change: change)
+        let turn: CommandTurn = CommandTurn(in: self, change: change, historyEffect: HistoryEffect(of: change))
+        passRunning()
         if change == .undone {
-            turn.before = running
+            turn.before = passed
         }
         running = turn
         return turn
@@ -197,10 +260,18 @@ final class CommandOrder {
     /// Put a command after those given before it. It begins in the same
     /// step in which the one before it arrives.
     ///
-    /// - Parameter beginning: How it begins; it ends the turn.
+    /// - Parameters:
+    ///   - historyEffect: What it is to do to the undo history.
+    ///   - remainder: What is done when it is dropped, for a command that
+    ///     did a part at once; `nil` for nothing.
+    ///   - beginning: How it begins; it ends the turn.
     /// - Returns: Its turn, to wait for (`CommandTurn.finished`).
-    func enqueue(_ beginning: @escaping CommandTurn.Beginning) -> CommandTurn {
-        let turn: CommandTurn = CommandTurn(in: self, beginning: beginning)
+    func enqueue(
+        historyEffect: HistoryEffect, remainder: (@MainActor () -> Task<Void, Never>)? = nil,
+        _ beginning: @escaping CommandTurn.Beginning
+    ) -> CommandTurn {
+        let turn: CommandTurn = CommandTurn(
+            in: self, historyEffect: historyEffect, beginning: beginning, remainder: remainder)
         waiting.append(turn)
         return turn
     }
@@ -221,6 +292,7 @@ final class CommandOrder {
     ///   - arrived: Whether it did what the user was going for.
     func end(_ turn: CommandTurn, arrived: Bool) {
         turn.end(arrived: arrived)
+        passed.removeAll { $0 === turn }
         guard running === turn else {
             return
         }
@@ -260,10 +332,10 @@ final class CommandOrder {
         switch running?.change {
         case .rows(let leaving):
             if !keepsSelection, !leaving.contains(row) {
-                running = nil
+                passRunning()
             }
         case .selection, .cursor, .undone:
-            running = nil
+            passRunning()
         case .list, .place, .flags, nil:
             break
         }

@@ -29,7 +29,7 @@ struct SidebarFolderAccessibility: ViewModifier {
             .accessibilityActions {
                 ForEach(items, id: \.self) { item in
                     Button(item.title) {
-                        Task { await model.performRowAccessibilityAction(item, on: row, at: anchor.menuPoint) }
+                        model.startRowAccessibilityAction(item, on: row, at: anchor.menuPoint)
                     }
                 }
             }

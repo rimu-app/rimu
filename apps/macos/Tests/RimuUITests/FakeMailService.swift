@@ -60,6 +60,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private(set) var folderCalls: [String] = []
     /// Holds a conversation list read after it was taken (see `FakeListHold`).
     let listHold: FakeListHold = FakeListHold()
+    /// Holds the next call, whichever it is, before it does anything.
+    let callHold: FakeListHold = FakeListHold()
     /// Undo closures by action id.
     private var undoActions: [Int64: () -> Void] = [:]
     /// The next action id.
@@ -222,6 +224,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     var archiveThreadHook: (@Sendable () -> Void)?
     /// Runs in `snoozeThread` before the conversation is snoozed, outside the lock.
     var snoozeThreadHook: (@Sendable () -> Void)?
+    /// The error `snoozeThread` and `unsnoozeThread` throw, if set.
+    var snoozeError: Error?
+    /// The error `addSenderAddress` throws, if set.
+    var addSenderAddressError: Error?
     /// Runs in `undoAll` before anything is taken back, outside the lock.
     var undoAllHook: (@Sendable () -> Void)?
     /// Runs in `moveThreadTo` once the conversation is moved, outside the lock.
@@ -964,7 +970,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: `false` for the account's own address.
     func addSenderAddress(accountId: Int64, email: String, displayName: String) throws -> Bool {
-        record("addSenderAddress") {
+        try recordThrowing("addSenderAddress") {
+            if let addSenderAddressError {
+                throw addSenderAddressError
+            }
             guard let account = accountList.first(where: { $0.id == accountId }),
                 !SenderAddresses.same(account.email, email)
             else {
@@ -2102,7 +2111,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// See `MailService.snoozeThread(threadId:until:)`.
     func snoozeThread(threadId: Int64, until: Int64) throws {
         locked { snoozeThreadHook }?()
-        record("snoozeThread") {
+        try recordThrowing("snoozeThread") {
+            if let snoozeError {
+                throw snoozeError
+            }
             snoozes[threadId] = until
             returnedThreads[threadId] = nil
         }
@@ -2112,7 +2124,12 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: The time it was snoozed until, if it was.
     func unsnoozeThread(threadId: Int64) throws -> Int64? {
-        record("unsnoozeThread") { snoozes.removeValue(forKey: threadId) }
+        try recordThrowing("unsnoozeThread") {
+            if let snoozeError {
+                throw snoozeError
+            }
+            return snoozes.removeValue(forKey: threadId)
+        }
     }
 
     /// See `MailService.returnDueSnoozes()`: against `snoozeClock`.
@@ -3895,7 +3912,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   - body: The work.
     /// - Returns: What `body` returned.
     private func record<T>(_ name: String, _ body: () -> T) -> T {
-        locked {
+        if !Thread.isMainThread {
+            callHold.passThrough()
+        }
+        return locked {
             callLog.append(name)
             if Thread.isMainThread {
                 mainThreadCalls += 1
@@ -3912,7 +3932,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: What `body` returned.
     /// - Throws: What `body` threw.
     private func recordThrowing<T>(_ name: String, _ body: () throws -> T) throws -> T {
-        try locked {
+        if !Thread.isMainThread {
+            callHold.passThrough()
+        }
+        return try locked {
             callLog.append(name)
             if Thread.isMainThread {
                 mainThreadCalls += 1

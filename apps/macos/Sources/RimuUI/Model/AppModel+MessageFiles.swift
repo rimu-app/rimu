@@ -125,15 +125,17 @@ extension AppModel {
     /// Carry out a source command for the source window that has the
     /// keyboard: save its message, or switch its view.
     ///
-    /// - Parameter command: One of the three source commands; any other does nothing.
-    func performInSourceWindow(_ command: MailCommand) async {
+    /// - Parameters:
+    ///   - command: One of the three source commands; any other does nothing.
+    ///   - target: What had the keyboard when the command was given.
+    func performInSourceWindow(_ command: MailCommand, of target: CommandTarget) async {
         switch command {
         case .saveMessage:
-            await saveMessageOpen()
+            await saveMessageOpen(of: target)
         case .showHeaders:
-            await showSourceOpen(.headers)
+            await showSourceOpen(.headers, of: target)
         case .showRawMessage:
-            await showSourceOpen(.raw)
+            await showSourceOpen(.raw, of: target)
         case .next, .previous, .archive, .trash, .spam, .snooze, .toggleStar, .markUnread, .markRead, .toggleRead,
             .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward, .nextInThread,
             .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount, .openInNewTab,

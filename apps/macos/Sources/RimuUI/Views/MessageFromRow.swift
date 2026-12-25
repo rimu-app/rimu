@@ -86,7 +86,7 @@ struct MessageFromRow: View {
                             onClose: { reader.closeUnsubscribe() },
                             onConfirm: {
                                 let row: MessageRow = row
-                                Task { await model.unsubscribe(from: row, in: reader) }
+                                model.startUnsubscribing(from: row, in: reader)
                             })
                     }
                 }

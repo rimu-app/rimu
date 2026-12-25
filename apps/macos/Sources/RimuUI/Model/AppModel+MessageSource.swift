@@ -15,12 +15,7 @@ extension AppModel {
     /// The message the commands take in the open conversation: the one a
     /// reply would answer, as Print… does; `nil` when they cannot run.
     var openSourceMessage: MessageRow? {
-        guard printUnavailableReason == nil, let row = actionRow else {
-            return nil
-        }
-        let shown: ReaderModel = activeReader
-        let messages: [MessageRow] = shown.state.row?.id == row.id ? shown.state.messages.map(\.message) : []
-        return messages.first { $0.id == shown.replyTargetID } ?? row
+        openTarget?.message
     }
 
     /// The message a right-click menu's item takes: on the open row the one
@@ -45,12 +40,15 @@ extension AppModel {
 
     /// `⇧⌘S`: save the message a reply would answer as an .eml file, after
     /// asking where. In a source window, that window's message.
-    public func saveMessageOpen() async {
-        if let window = sources.focused {
+    ///
+    /// - Parameter target: What was open, and which source window had the
+    ///   keyboard, when the command was given.
+    func saveMessageOpen(of target: CommandTarget) async {
+        if let window = target.sourceWindow {
             await saveMessage(id: window.messageID, subject: window.subject)
             return
         }
-        guard let message = openSourceMessage else {
+        guard let message = target.open?.message else {
             return
         }
         await saveMessage(id: message.id, subject: message.subject)
@@ -60,13 +58,15 @@ extension AppModel {
     /// reply would answer, in its source window. In a source window, switch
     /// that window's view.
     ///
-    /// - Parameter view: The view to show.
-    public func showSourceOpen(_ view: MessageSourceView) async {
-        if let window = sources.focused {
+    /// - Parameters:
+    ///   - view: The view to show.
+    ///   - target: What was open, and which source window had the keyboard, when the command was given.
+    func showSourceOpen(_ view: MessageSourceView, of target: CommandTarget) async {
+        if let window = target.sourceWindow {
             window.view = view
             return
         }
-        guard let message = openSourceMessage else {
+        guard let message = target.open?.message else {
             return
         }
         await showSource(of: message, view: view)

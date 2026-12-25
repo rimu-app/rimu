@@ -217,16 +217,27 @@ extension AppModel {
     /// Choose an order: close the menu and show the results again in it.
     ///
     /// - Parameter sort: The order.
-    public func chooseSort(_ sort: SearchResultsSort) async {
+    /// - Returns: The task that reads the results again.
+    @discardableResult
+    func startSorting(by sort: SearchResultsSort) -> Task<Void, Never> {
         sortMenu = nil
         guard sort != searchSort else {
-            return
+            return Task {}
         }
         searchSort = sort
         guard case .search(let query, _) = list.source else {
-            return
+            return Task {}
         }
-        reader.clear()
-        await list.show(.search(query: query, sort: sort))
+        return startChanging(.list) {
+            self.reader.clear()
+            await self.listShown(.search(query: query, sort: sort))
+        }
+    }
+
+    /// Carry out `startSorting`.
+    ///
+    /// - Parameter sort: The order.
+    public func chooseSort(_ sort: SearchResultsSort) async {
+        await startSorting(by: sort).value
     }
 }

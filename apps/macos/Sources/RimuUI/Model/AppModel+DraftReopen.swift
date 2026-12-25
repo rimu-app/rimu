@@ -20,15 +20,7 @@ extension AppModel {
     ///
     /// - Parameter id: The list row.
     public func activate(_ id: UInt64) async {
-        clearSelection()
-        if let row = list.rows.first(where: { $0.id == id }), isDraft(row) {
-            list.select(id)
-            if await reopenDraft(row) {
-                reader.clear()
-                return
-            }
-        }
-        await open(id)
+        await finish(beginActivating(.conversation(id)))
     }
 
     /// Open a child row the way a click or `o` does: a "Draft" child reopens
@@ -38,14 +30,56 @@ extension AppModel {
     ///   - rowID: The conversation's list row.
     ///   - messageID: The message.
     public func activateChild(row rowID: UInt64, message messageID: UInt64) async {
+        await finish(beginActivating(.child(row: rowID, message: messageID)))
+    }
+
+    /// The part of `activate` and `activateChild` that waits for nothing:
+    /// the cursor is on the row, and the reading pane shows that it loads.
+    /// Whether a draft opens in compose is not known yet.
+    ///
+    /// - Parameter item: The row, or the child row.
+    /// - Returns: What is left to do.
+    func beginActivating(_ item: ListItem) -> CursorMove {
         clearSelection()
-        if let message = list.children(of: rowID).first(where: { $0.id == messageID }), isDraft(message) {
-            list.selectChild(row: rowID, message: messageID)
-            if await reopenDraft(message) {
-                return
+        switch item {
+        case .conversation(let id):
+            if let row = list.rows.first(where: { $0.id == id }), isDraft(row) {
+                list.select(id)
+                return .draft(row, at: item)
+            }
+            return beginShow(id, markRead: true)
+        case .child(let id, let messageID):
+            if let message = list.children(of: id).first(where: { $0.id == messageID }), isDraft(message) {
+                list.selectChild(row: id, message: messageID)
+                return .draft(message, at: item)
+            }
+            return beginShow(id, markRead: true, child: messageID)
+        }
+    }
+
+    /// Open the draft of a row the cursor went to. When none can be opened
+    /// the message is shown as before, unless the cursor went on meanwhile.
+    ///
+    /// - Parameters:
+    ///   - message: The draft message.
+    ///   - item: The row, or the child row.
+    func finishDraft(_ message: MessageRow, at item: ListItem) async {
+        let isReopened: Bool = await reopenDraft(message)
+        guard list.selection == item else {
+            return
+        }
+        switch item {
+        case .conversation(let id):
+            if isReopened {
+                reader.clear()
+            } else {
+                await open(id)
+            }
+        case .child(let id, let messageID):
+            if !isReopened {
+                await openChild(row: id, message: messageID)
             }
         }
-        await openChild(row: rowID, message: messageID)
     }
 
     /// For a click on a collapsed message of the conversation on screen:

@@ -19,18 +19,25 @@ extension AppModel {
     ///
     /// - Parameter scope: One message or the whole conversation.
     public func printOpen(_ scope: PrintScope) async {
-        guard printUnavailableReason == nil, let row = actionRow else {
+        await printOpen(scope, of: openTarget)
+    }
+
+    /// Print what was open when the command was given.
+    ///
+    /// - Parameters:
+    ///   - scope: One message or the whole conversation.
+    ///   - open: What was open; `nil` prints nothing.
+    func printOpen(_ scope: PrintScope, of open: OpenTarget?) async {
+        guard let open else {
             return
         }
-        let shown: ReaderModel = activeReader
-        let messages: [MessageRow] = shown.state.row?.id == row.id ? shown.state.messages.map(\.message) : []
-        let allowed: Set<UInt64> = shown.remoteAllowed
         switch scope {
         case .message:
-            let target: MessageRow = messages.first { $0.id == shown.replyTargetID } ?? row
-            await printMessages([target], subjectOf: row, scope: .message, remoteAllowed: allowed)
+            await printMessages([open.message], subjectOf: open.row, scope: .message, remoteAllowed: open.remoteAllowed)
         case .conversation:
-            await printMessages(messages.isEmpty ? [row] : messages, subjectOf: row, scope: .conversation, remoteAllowed: allowed)
+            await printMessages(
+                open.messages.isEmpty ? [open.row] : open.messages, subjectOf: open.row, scope: .conversation,
+                remoteAllowed: open.remoteAllowed)
         }
     }
 

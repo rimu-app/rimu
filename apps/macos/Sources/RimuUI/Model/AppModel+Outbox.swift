@@ -111,9 +111,6 @@ extension AppModel {
         }
     }
 
-    /// Edit: take the message out of the queue and open it in compose.
-    ///
-    /// - Parameter id: The outbox id.
     /// "Send Now" on a scheduled message: it is due at once and a delivery pass starts.
     ///
     /// - Parameter id: The outbox id.
@@ -133,17 +130,35 @@ extension AppModel {
         }
     }
 
-    /// Take back a "Send Later": the message leaves the Outbox and opens
-    /// in a compose window again.
+    /// Show that a "Send Later" was taken back: the message is a saved draft
+    /// again (`askToTakeBack`), which opens in a compose window.
     ///
-    /// - Parameter outboxID: The scheduled message.
-    func undoScheduledSend(outboxID: Int64) async {
-        await editOutgoing(outboxID)
+    /// - Parameter answer: What the core said.
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func showScheduledSendUndone(answer: TimedUndoAnswer) async -> Bool {
         await outbox.refresh()
+        await refreshLive()
+        let isTakenBack: Bool
+        switch answer {
+        case .draft(let draftID?):
+            await openSavedDraft(draftID)
+            await refreshDrafts()
+            isTakenBack = true
+        case .draft(nil), .cancelled, .batch, .notAsked:
+            notice = Self.alreadyOnItsWay
+            isTakenBack = false
+        case .failed(let reason):
+            notice = "Could not take the message back: \(reason)"
+            isTakenBack = false
+        }
         await reloadOutgoingRows()
         await armDueTimer()
+        return isTakenBack
     }
 
+    /// Edit: take the message out of the queue and open it in compose.
+    ///
+    /// - Parameter id: The outbox id.
     public func editOutgoing(_ id: Int64) async {
         guard let draftID = await takeOutOfQueue(id) else {
             return
@@ -156,6 +171,26 @@ extension AppModel {
     ///
     /// - Parameter id: The outbox id.
     public func cancelOutgoing(_ id: Int64) async {
+        await cancelInOutbox(id)
+        if !outbox.entries.contains(where: { $0.id == id }) {
+            runningTurn?.arrive()
+        }
+    }
+
+    /// Carry out `cancelOutgoing` from a click: commands given from now on
+    /// wait until the message has left the Outbox.
+    ///
+    /// - Parameter id: The outbox id.
+    /// - Returns: The task.
+    @discardableResult
+    func startCancellingOutgoing(_ id: Int64) -> Task<Void, Never> {
+        startChanging(.rows([])) { await self.cancelOutgoing(id) }
+    }
+
+    /// Take a message out of the Outbox into Drafts, and offer Undo.
+    ///
+    /// - Parameter id: The outbox id.
+    private func cancelInOutbox(_ id: Int64) async {
         guard let entry = outbox.entries.first(where: { $0.id == id }), let draftID = await takeOutOfQueue(id) else {
             return
         }
@@ -233,14 +268,15 @@ extension AppModel {
     /// - Parameters:
     ///   - draftID: The saved draft.
     ///   - accountID: Its account when it was cancelled.
-    func sendCancelledAgain(draftID: Int64, accountID: Int64) async {
+    /// - Returns: Whether it is queued again; the bar or a notice says why not.
+    func sendCancelledAgain(draftID: Int64, accountID: Int64) async -> Bool {
         // From here to the end this Undo owns the draft: no new editor
         // opens on it and no editor sends or discards it.
         guard let token = compose.take(draftID) else {
             // A send or a discard owns it. If that fails the draft is
             // still there, so the offer stays.
             offerCancelUndo(draftID: draftID, accountID: accountID)
-            return
+            return false
         }
         defer { compose.giveBack(draftID, token) }
         let editors: [ComposeModel] = compose.editors(ofDraft: draftID)
@@ -248,7 +284,7 @@ extension AppModel {
             // Two editors with text of their own: saving one would write over the other.
             offerCancelUndo(
                 draftID: draftID, accountID: accountID, label: "Undo failed: the draft is open twice with different edits")
-            return
+            return false
         }
         var held: [ComposeModel] = []
         for editor in editors {
@@ -276,7 +312,7 @@ extension AppModel {
                     offerCancelUndo(draftID: draftID, accountID: accountID, label: why)
                 }
                 // Else it is being sent, or was sent or discarded just now: that decides what becomes of the draft.
-                return
+                return false
             }
             held.append(editor)
         }
@@ -300,9 +336,11 @@ extension AppModel {
                 after: DeliveryCoordinator.sendDelay(undoSeconds: undoSeconds))
             await refreshLive()
             await refreshDrafts()
+            return true
         } catch {
             held.forEach { $0.endHold(queued: nil) }
             notice = "Undo failed: \(ErrorText.describe(error))"
+            return false
         }
     }
 }
