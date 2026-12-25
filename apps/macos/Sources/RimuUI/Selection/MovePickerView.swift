@@ -135,7 +135,7 @@ struct MovePickerView: View {
                     .padding(.leading, 12)
                     ForEach(Array(list.enumerated()), id: \.element.id) { index, destination in
                         Button {
-                            Task { await model.choose(.destination(destination)) }
+                            model.startChoice(.destination(destination))
                         } label: {
                             PaletteRowView(
                                 icon: destination.icon, title: destination.title,
@@ -153,7 +153,7 @@ struct MovePickerView: View {
                     }
                     if let name = picker.createName {
                         Button {
-                            Task { await model.choose(.create(name: name)) }
+                            model.startChoice(.create(name: name))
                         } label: {
                             PaletteRowView(icon: .plus, title: "Create “\(name)”", state: .selected)
                         }
@@ -221,7 +221,7 @@ struct MovePickerView: View {
             picker.move(by: 1)
         case .run:
             if let choice = picker.choice {
-                Task { await model.choose(choice) }
+                model.startChoice(choice)
             }
         case .close:
             model.closeMovePicker()

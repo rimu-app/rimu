@@ -132,6 +132,7 @@ extension AppModel {
                 return
             }
             undo.present(UndoOffer(kind: .savedSearchRemoved(removed), label: SavedSearchText.removed(removed.name)))
+            runningTurn?.arrive()
         } catch {
             notice = "Could not remove the saved search: \(ErrorText.describe(error))"
         }

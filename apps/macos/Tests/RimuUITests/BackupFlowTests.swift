@@ -177,7 +177,7 @@ final class BackupFlowTests: XCTestCase {
         }
         await importFile(model)
         XCTAssertEqual(model.heldMessagesBanner?.title, "2 unsent messages are in the Outbox")
-        await model.showHeldMessages()
+        await model.startShowingHeldMessages().value
         XCTAssertEqual(model.sidebar.selection, .outbox)
         XCTAssertNil(model.heldMessagesBanner)
         await model.selectMailbox(10)

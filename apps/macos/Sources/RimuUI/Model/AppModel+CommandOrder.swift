@@ -236,19 +236,54 @@ extension AppModel {
         return tab.commandOrder
     }
 
+    /// Begin something that is no command but goes with those given before it
+    /// as one does: now, or once they are over.
+    ///
+    /// - Parameters:
+    ///   - command: The command it goes as.
+    ///   - beginning: How it begins, with its turn when it waited; that ends then or with its task.
+    /// - Returns: The task.
+    @discardableResult
+    func startInOrder(
+        as command: MailCommand, _ beginning: @escaping @MainActor (CommandOrder, CommandTurn?) -> Task<Void, Never>
+    ) -> Task<Void, Never> {
+        let window: MailTab? = messageWindows.focused
+        let order: CommandOrder = window?.commandOrder ?? commandOrder
+        guard mustWait(command, in: order) else {
+            return beginning(order, nil)
+        }
+        let turn: CommandTurn = order.enqueue(historyEffect: Self.historyEffect(of: command)) { [self] turn in
+            // It was meant for the window it was given in.
+            guard messageWindows.focused === window else {
+                order.end(turn, arrived: false)
+                return Task {}
+            }
+            return beginning(order, turn)
+        }
+        return Task { await turn.finished() }
+    }
+
     /// Begin something other than a command that changes what the next
     /// command acts on, such as a click in the sidebar: commands given from
     /// now on wait for it, also before its task runs.
     ///
     /// - Parameters:
-    ///   - change: What it changes.
+    ///   - change: What it changes; `nil` for nothing anybody waits for.
+    ///   - order: The order of the window it was given in; `nil` for the main window's.
+    ///   - given: Its turn, when it waited.
     ///   - work: What to do; it says when it has arrived (`runningTurn`).
     /// - Returns: The task.
     @discardableResult
-    func startChanging(_ change: TargetChange, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
-        let order: CommandOrder = commandOrder
-        let turn: CommandTurn = order.begin(change)
-        turn.tabChoices = tabs.choices
+    func startChanging(
+        _ change: TargetChange?, in order: CommandOrder? = nil, as given: CommandTurn? = nil,
+        _ work: @escaping @MainActor () async -> Void
+    ) -> Task<Void, Never> {
+        let order: CommandOrder = order ?? commandOrder
+        guard let change, let turn = takeTurn(change, in: order, as: given) else {
+            let task: Task<Void, Never> = Task { await work() }
+            given?.arrive()
+            return task
+        }
         return Task {
             await CommandTurn.Scope.$current.withValue(turn) { await work() }
             order.end(turn, arrived: false)

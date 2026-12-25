@@ -587,7 +587,7 @@ public final class AppModel {
     /// or the list shows something else by then.
     ///
     /// - Parameter source: What to show.
-    private func listShown(_ source: ListSource) async {
+    func listShown(_ source: ListSource) async {
         await list.show(source)
         if list.source == source, list.loadError == nil {
             runningTurn?.arrive()
@@ -666,12 +666,33 @@ public final class AppModel {
     /// Leave the search field for the results (Arrow Down in the field): open
     /// the first result and ask for list focus, keeping the query and the
     /// results. Does nothing unless search results are shown.
-    public func moveFromSearchToResults() async {
+    ///
+    /// - Returns: The task that loads the result.
+    @discardableResult
+    func startOnSearchResults() -> Task<Void, Never> {
         guard list.isSearch, let first = list.rows.first else {
-            return
+            return Task {}
         }
-        await open(first.id)
+        commandOrder.rowClicked(first.id, keepsSelection: false)
+        let move: CursorMove = beginShow(first.id, markRead: true)
         focusRequest = .list
+        return Task { await finish(move) }
+    }
+
+    /// Carry out `startOnSearchResults`.
+    public func moveFromSearchToResults() async {
+        await startOnSearchResults().value
+    }
+
+    /// Clear the search from a click or Esc in the field: the field is empty
+    /// at once, and commands given from now on wait for the mailbox.
+    ///
+    /// - Returns: The task.
+    @discardableResult
+    func startClearingSearch() -> Task<Void, Never> {
+        cancelTypedQuery()
+        searchText = ""
+        return startChanging(.list) { await self.clearSearch() }
     }
 
     /// Clear the search immediately and return to the mailbox.
@@ -1111,22 +1132,55 @@ public final class AppModel {
     ///
     /// - Parameter id: The message.
     public func expandMessage(_ id: UInt64) async {
-        if await reopenIfDraft(id) {
-            return
-        }
-        let shown: ReaderModel = activeReader
-        await markExpandedRead(await shown.expand(id), in: shown)
+        await startExpanding(id).value
+    }
+
+    /// Carry out `expandMessage` from a click: the focus is on the message at
+    /// once, so that Reply right after it answers that one.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The task that shows its text.
+    @discardableResult
+    func startExpanding(_ id: UInt64) -> Task<Void, Never> {
+        startTurning(to: id) { $0.beginExpand(id) }
     }
 
     /// Expand or collapse a message of the conversation on screen (a click on its header).
     ///
     /// - Parameter id: The message.
     public func toggleMessage(_ id: UInt64) async {
-        if await reopenIfDraft(id) {
-            return
-        }
+        await startToggling(id).value
+    }
+
+    /// Carry out `toggleMessage` from a click, as `startExpanding` does.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The task that shows its text.
+    @discardableResult
+    func startToggling(_ id: UInt64) -> Task<Void, Never> {
+        startTurning(to: id) { $0.beginToggle(id) }
+    }
+
+    /// Turn to a message of the conversation on screen, or reopen it in
+    /// compose when it is a draft that is not expanded.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - turn: Expands or collapses it in the reader; returns what is left to do.
+    /// - Returns: The task that does the rest.
+    private func startTurning(to id: UInt64, _ turn: @escaping @MainActor (ReaderModel) -> FocusMove?) -> Task<Void, Never> {
         let shown: ReaderModel = activeReader
-        await markExpandedRead(await shown.toggle(id), in: shown)
+        if shown.state.messages.contains(where: { $0.id == id && !$0.isExpanded && isDraft($0.message) }) {
+            return Task {
+                if await !reopenIfDraft(id), let arrival = turn(shown) {
+                    await finish(.message(arrival, in: shown))
+                }
+            }
+        }
+        guard let arrival = turn(shown) else {
+            return Task {}
+        }
+        return Task { await finish(.message(arrival, in: shown)) }
     }
 
     /// Mark newly expanded unread messages read, without undo offers, and

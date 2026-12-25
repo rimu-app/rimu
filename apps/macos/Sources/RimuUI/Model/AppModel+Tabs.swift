@@ -93,7 +93,7 @@ extension AppModel {
         guard list.isSearch, tabs.active == nil, list.selectedID != nil else {
             return false
         }
-        Task { await perform(.openInNewTab) }
+        start(.openInNewTab)
         return true
     }
 

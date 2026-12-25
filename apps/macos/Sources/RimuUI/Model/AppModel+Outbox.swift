@@ -171,6 +171,26 @@ extension AppModel {
     ///
     /// - Parameter id: The outbox id.
     public func cancelOutgoing(_ id: Int64) async {
+        await cancelInOutbox(id)
+        if !outbox.entries.contains(where: { $0.id == id }) {
+            runningTurn?.arrive()
+        }
+    }
+
+    /// Carry out `cancelOutgoing` from a click: commands given from now on
+    /// wait until the message has left the Outbox.
+    ///
+    /// - Parameter id: The outbox id.
+    /// - Returns: The task.
+    @discardableResult
+    func startCancellingOutgoing(_ id: Int64) -> Task<Void, Never> {
+        startChanging(.rows([])) { await self.cancelOutgoing(id) }
+    }
+
+    /// Take a message out of the Outbox into Drafts, and offer Undo.
+    ///
+    /// - Parameter id: The outbox id.
+    private func cancelInOutbox(_ id: Int64) async {
         guard let entry = outbox.entries.first(where: { $0.id == id }), let draftID = await takeOutOfQueue(id) else {
             return
         }

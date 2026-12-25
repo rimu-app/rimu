@@ -492,12 +492,10 @@ extension AppModel {
 
     /// Move the picker's conversations to a destination (Enter, a click).
     ///
-    /// - Parameter destination: The mailbox.
-    public func move(to destination: MoveDestination) async {
-        guard let picker = movePicker else {
-            return
-        }
-        movePicker = nil
+    /// - Parameters:
+    ///   - picker: The picker, closed by now.
+    ///   - destination: The mailbox.
+    private func move(_ picker: MovePickerModel, to destination: MoveDestination) async {
         let place: CommandPlace = picker.place.now
         await runBulk(.move(folder: destination.title), on: picker.rows, destination: destination.mailboxID, in: place)
     }
@@ -555,23 +553,41 @@ extension AppModel {
     /// create the folder or label first and then do the same with it.
     ///
     /// - Parameter choice: The row picked.
-    public func choose(_ choice: MovePickerModel.Choice) async {
+    /// - Returns: The task.
+    @discardableResult
+    func startChoice(_ choice: MovePickerModel.Choice) -> Task<Void, Never> {
         guard let picker = movePicker else {
-            return
+            return Task {}
         }
+        movePicker = nil
+        let ids: Set<UInt64> = Set(picker.rows.map(\.id))
+        return startChanging(movesCursor(removing: ids) ? .rows(ids) : .flags) { await self.carryOut(choice, in: picker) }
+    }
+
+    /// Carry out `startChoice`.
+    ///
+    /// - Parameter choice: The row picked.
+    public func choose(_ choice: MovePickerModel.Choice) async {
+        await startChoice(choice).value
+    }
+
+    /// Do what was picked.
+    ///
+    /// - Parameters:
+    ///   - choice: The row picked.
+    ///   - picker: The picker, closed by now.
+    private func carryOut(_ choice: MovePickerModel.Choice, in picker: MovePickerModel) async {
         let place: CommandPlace = picker.place.now
         switch choice {
         case .destination(let destination):
             switch picker.purpose {
             case .move:
-                await move(to: destination)
+                await move(picker, to: destination)
             case .label:
-                movePicker = nil
                 await setLabel(
                     destination, on: picker.rows, remove: picker.checked.contains(destination.mailboxID), in: place)
             }
         case .create(let name):
-            movePicker = nil
             guard let mailboxID = await createMailbox(named: name, accountID: picker.accountID) else {
                 return
             }

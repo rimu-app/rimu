@@ -48,6 +48,7 @@ extension AppModel {
             UndoOffer(
                 kind: .senderBlock(address: address, wasBlocked: !blocked, inSettings: false),
                 label: blocked ? BlockedSenderText.blocked(address) : BlockedSenderText.unblocked(address)))
+        runningTurn?.arrive()
     }
 
     /// Remove a sender from the blocked list (Settings › Rules): applies at

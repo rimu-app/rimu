@@ -240,17 +240,23 @@ extension AppModel {
     /// conversations are read again.
     ///
     /// - Parameter request: The question that was answered; ignored when it is no longer the open one.
-    func confirmDeletion(_ request: DeletionRequest) async {
+    /// - Returns: The task.
+    @discardableResult
+    func startConfirmedDeletion(_ request: DeletionRequest) -> Task<Void, Never> {
         guard deletion.request?.id == request.id else {
-            return
+            return Task {}
         }
         deletion.request = nil
         let ids: Set<UInt64> = Set(request.rows.map(\.id))
-        if isInList(request.place), movesCursor(removing: ids) {
-            await changing(.rows(ids)) { await deleteForGood(request) }
-        } else {
-            await deleteForGood(request)
-        }
+        let isUnderCursor: Bool = isInList(request.place) && movesCursor(removing: ids)
+        return startChanging(isUnderCursor ? .rows(ids) : .flags) { await self.deleteForGood(request) }
+    }
+
+    /// Carry out `startConfirmedDeletion`.
+    ///
+    /// - Parameter request: The question that was answered.
+    func confirmDeletion(_ request: DeletionRequest) async {
+        await startConfirmedDeletion(request).value
     }
 
     /// Carry out a deletion that was confirmed.

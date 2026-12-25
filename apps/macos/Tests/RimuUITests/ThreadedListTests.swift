@@ -135,7 +135,7 @@ final class ThreadedListTests: XCTestCase {
         let service: FakeMailService = makeService()
         let model: AppModel = await makeModel(service)
         await model.open(1)
-        await model.expandSelectedThread()
+        await model.handleThreadKey(.expand)
 
         await model.perform(.next)
 
@@ -161,25 +161,25 @@ final class ThreadedListTests: XCTestCase {
     /// child collapses and selects the conversation row.
     func testRightAndLeft() async {
         let model: AppModel = await makeModel(makeService())
-        await model.collapseSelectedThread()
+        await model.handleThreadKey(.collapse)
         XCTAssertNil(model.list.selection, "nothing selected: nothing happens")
         await model.open(4)
-        await model.expandSelectedThread()
+        await model.handleThreadKey(.expand)
         XCTAssertFalse(model.list.isExpanded(4))
 
         await model.open(1)
-        await model.expandSelectedThread()
+        await model.handleThreadKey(.expand)
         XCTAssertTrue(model.list.isExpanded(1))
         await model.openChild(row: 1, message: 2)
 
-        await model.collapseSelectedThread()
+        await model.handleThreadKey(.collapse)
 
         XCTAssertFalse(model.list.isExpanded(1))
         XCTAssertEqual(model.list.selection, .conversation(1))
         XCTAssertEqual(model.reader.state.row?.id, 1)
 
-        await model.expandSelectedThread()
-        await model.collapseSelectedThread()
+        await model.handleThreadKey(.expand)
+        await model.handleThreadKey(.collapse)
         XCTAssertFalse(model.list.isExpanded(1))
         XCTAssertEqual(model.list.selection, .conversation(1))
     }
@@ -249,7 +249,7 @@ final class ThreadedListTests: XCTestCase {
         model.updateSearch("x")
         await model.searchTask?.value
         await model.open(1)
-        await model.expandSelectedThread()
+        await model.handleThreadKey(.expand)
         XCTAssertEqual(model.list.visible.items, [.conversation(1)])
     }
 }

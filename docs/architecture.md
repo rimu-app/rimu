@@ -3919,6 +3919,14 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   that turn is dropped. Which action `z` is about is told from the order in
   which the actions and the commands under way came.
   A star or a read mark holds back only Undo and the next star or read mark.
+  So does whatever else can be undone but leaves the cursor alone (a row menu's
+  item on another row, a blocked sender, an answer to an invitation, an
+  unsubscribe mail): `z` right after it is about it.
+  All of this counts from the key or click, whatever its way: an item of a
+  row's menu or of VoiceOver's actions, a folder or a time picked, the button of
+  a question, ⌘Return on a search result, a Spotlight pick. A view therefore
+  calls a `start…` function (`startChanging`, `startInOrder`) and never puts
+  one of these into a task of its own, which begins later than the next key.
   A click on a row or a tab and a mailbox chosen in
   the sidebar are never held back: they drop what waits, and the commands
   after them are about what was clicked. One chosen in an open row menu acts on the menu's row in

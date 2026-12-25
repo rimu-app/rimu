@@ -43,8 +43,8 @@ struct SidebarView: View {
                     onFixSignIn: signInFailedAccount.map { account in
                         { model.beginSignInFix(for: account.id) }
                     },
-                    onOpenActivity: { Task { await model.perform(.showActivity) } },
-                    onRetry: model.canPerform(.sync) ? { Task { await model.perform(.sync) } } : nil
+                    onOpenActivity: { model.start(.showActivity) },
+                    onRetry: model.canPerform(.sync) ? { model.start(.sync) } : nil
                 )
             }
         }

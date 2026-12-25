@@ -51,12 +51,12 @@ struct OutboxListView: View {
                             .id(entry.id)
                             .onTapGesture {
                                 focus.wrappedValue = .list
-                                model.outbox.select(entry.id)
+                                model.startActivating(.outgoing(entry.id))
                             }
                             .rowAccessibilityActions(model: model, subject: .outgoing(entry.id)) {
                                 focus.wrappedValue = .list
                                 let id: Int64 = entry.id
-                                Task { await model.activateRow(.outgoing(id)) }
+                                model.startActivating(.outgoing(id))
                             }
                             .accessibilityFocused($spokenRow, equals: entry.id)
                         }

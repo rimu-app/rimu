@@ -53,8 +53,21 @@ extension AppModel {
         } else {
             deliverAll()
         }
+        runningTurn?.arrive()
         await invites.loadCard(for: messageID, reload: true)
         await outbox.refresh()
+    }
+
+    /// Carry out `answerInvite` from a click: Undo given from now on is about the answer.
+    ///
+    /// - Parameters:
+    ///   - answer: The answer.
+    ///   - row: The invitation's message.
+    ///   - reader: The reader that shows it.
+    /// - Returns: The task.
+    @discardableResult
+    func startAnswering(_ answer: InviteAnswer, for row: MessageRow, in reader: ReaderModel) -> Task<Void, Never> {
+        startChanging(.flags) { await self.answerInvite(answer, for: row, in: reader) }
     }
 
     /// Show what became of undoing an answer. The core took the reply out of

@@ -152,6 +152,8 @@ extension AppModel {
             return
         }
         guard let id = batch.id else {
+            // Everything was read.
+            runningTurn?.arrive()
             return
         }
         let label: String = BulkAction.markRead.label(count: Int(batch.messages))
@@ -160,6 +162,7 @@ extension AppModel {
                 kind: .markedAllRead(batchID: id, accountIDs: accountIDs), label: label,
                 accountID: accountIDs.count == 1 ? accountIDs.first : nil))
         await batchQueued(label, accountIDs: accountIDs, duration: ContinuousClock.now - started)
+        runningTurn?.arrive()
     }
 
     // MARK: Batches

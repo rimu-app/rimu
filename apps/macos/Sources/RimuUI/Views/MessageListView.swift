@@ -26,7 +26,7 @@ struct MessageListView: View {
                     .padding(8)
             }
             if let banner = model.heldMessagesBanner {
-                StatusBanner(content: banner, icon: .draft) { Task { await model.showHeldMessages() } }
+                StatusBanner(content: banner, icon: .draft) { model.startShowingHeldMessages() }
                     .padding(8)
             }
             content
@@ -130,7 +130,7 @@ struct MessageListView: View {
                                 isExpanded: model.list.hasChildren(row) ? expanded : nil,
                                 onToggle: {
                                     let id: UInt64 = row.id
-                                    Task { await model.toggleThread(id) }
+                                    model.startTogglingThread(id)
                                 },
                                 avatar: avatar(of: row),
                                 logos: model.logos
@@ -152,7 +152,7 @@ struct MessageListView: View {
                             ) {
                                 focus.wrappedValue = .list
                                 let id: UInt64 = row.id
-                                Task { await model.activateRow(.conversation(id)) }
+                                model.startActivating(.conversation(id))
                             }
                             .accessibilityFocused($spokenRow, equals: ListItem.conversation(row.id))
                             .onAppear {
@@ -231,7 +231,7 @@ struct MessageListView: View {
                 focus.wrappedValue = .list
                 let rowID: UInt64 = row.id
                 let messageID: UInt64 = message.id
-                Task { await model.activateRow(.child(row: rowID, message: messageID)) }
+                model.startActivating(.child(row: rowID, message: messageID))
             }
             .accessibilityFocused($spokenRow, equals: ListItem.child(row: row.id, message: message.id))
         }

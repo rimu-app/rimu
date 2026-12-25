@@ -45,20 +45,7 @@ extension AppModel {
         if command == .undo, messageFileUnavailableReason(.undo) == nil {
             return startUndo()
         }
-        let window: MailTab? = messageWindows.focused
-        let order: CommandOrder = window?.commandOrder ?? commandOrder
-        guard mustWait(command, in: order) else {
-            return begin(command, in: reader, order: order)
-        }
-        let turn: CommandTurn = order.enqueue(historyEffect: Self.historyEffect(of: command)) { [self] turn in
-            // It was meant for the window it was given in.
-            guard messageWindows.focused === window else {
-                order.end(turn, arrived: false)
-                return Task {}
-            }
-            return begin(command, in: reader, order: order, as: turn)
-        }
-        return Task { await turn.finished() }
+        return startInOrder(as: command) { [self] order, turn in begin(command, in: reader, order: order, as: turn) }
     }
 
     /// Begin a command that waits for no other: move the cursor, or take

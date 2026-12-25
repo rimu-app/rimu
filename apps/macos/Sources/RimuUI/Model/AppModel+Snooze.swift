@@ -81,8 +81,22 @@ extension AppModel {
         }
     }
 
-    /// Snooze the selection or the open conversation until a time chosen
-    /// in the menu bar's Snooze submenu.
+    /// Snooze the selection or the open conversation until a time chosen in
+    /// the menu bar's Snooze submenu, once what was given before it is over.
+    ///
+    /// - Parameter date: When they return.
+    /// - Returns: The task.
+    @discardableResult
+    func startSnoozing(until date: Date) -> Task<Void, Never> {
+        startInOrder(as: .snooze) { [self] order, turn in
+            let target: CommandTarget = commandTarget()
+            return startChanging(.rows(Set(target.rows.map(\.id))), in: order, as: turn) {
+                await self.snoozeTargets(until: date, on: target)
+            }
+        }
+    }
+
+    /// Carry out `startSnoozing`.
     ///
     /// - Parameters:
     ///   - date: When they return.
@@ -99,10 +113,17 @@ extension AppModel {
     /// Open "Pick Date and Time…" for the selection or the open
     /// conversation (the menu bar's Snooze submenu).
     ///
-    /// - Parameter target: What the command acts on.
-    func pickSnoozeTime(on target: CommandTarget) async {
-        await performSnooze(on: target)
-        snoozePicker?.opensAtPick = true
+    /// - Returns: The task.
+    @discardableResult
+    func startPickingSnoozeTime() -> Task<Void, Never> {
+        startInOrder(as: .snooze) { [self] order, turn in
+            let target: CommandTarget = commandTarget()
+            // The keys after it are the menu's: nothing waits for it.
+            return startChanging(.rows(Set(target.rows.map(\.id))), in: order, as: turn) {
+                await self.performSnooze(on: target)
+                self.snoozePicker?.opensAtPick = true
+            }
+        }
     }
 
     /// Close the Snooze menu without snoozing.
@@ -113,12 +134,23 @@ extension AppModel {
     /// A time was chosen in the Snooze menu: snooze its conversations.
     ///
     /// - Parameter date: When they return.
-    public func chooseSnooze(until date: Date) async {
+    /// - Returns: The task.
+    @discardableResult
+    func startChosenSnooze(until date: Date) -> Task<Void, Never> {
         guard let picker = snoozePicker else {
-            return
+            return Task {}
         }
         snoozePicker = nil
-        await changing(.rows(Set(picker.rows.map(\.id)))) { await snooze(picker.rows, until: date, in: picker.given?.now) }
+        return startChanging(.rows(Set(picker.rows.map(\.id)))) {
+            await self.snooze(picker.rows, until: date, in: picker.given?.now)
+        }
+    }
+
+    /// Carry out `startChosenSnooze`.
+    ///
+    /// - Parameter date: When they return.
+    public func chooseSnooze(until date: Date) async {
+        await startChosenSnooze(until: date).value
     }
 
     /// Hide conversations until a time and offer Undo ("Snoozed until …").

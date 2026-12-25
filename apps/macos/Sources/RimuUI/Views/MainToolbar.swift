@@ -40,7 +40,7 @@ struct MainToolbar: View {
             Spacer(minLength: isSmall ? 0 : 8)
             HStack(spacing: 4) {
                 Button {
-                    Task { await model.perform(.openCommandPalette) }
+                    model.start(.openCommandPalette)
                 } label: {
                     Keycap(text: "⌘K")
                 }
@@ -48,11 +48,11 @@ struct MainToolbar: View {
                 .help("Command palette (⌘K)")
                 .accessibilityLabel("Command palette")
                 IconButton(icon: .refresh, title: "Receive Mail", tooltip: "Receive mail (⌘R)") {
-                    Task { await model.perform(.sync) }
+                    model.start(.sync)
                 }
                 .disabled(!model.canPerform(.sync))
                 IconButton(icon: .compose, title: "New Message", tooltip: "New message (C)") {
-                    Task { await model.perform(.compose) }
+                    model.start(.compose)
                 }
                 .disabled(!model.canPerform(.compose))
             }

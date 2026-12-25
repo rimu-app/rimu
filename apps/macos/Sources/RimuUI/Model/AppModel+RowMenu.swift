@@ -197,13 +197,56 @@ extension AppModel {
     ///
     /// - Parameter press: The item and what it acts on; `nil` does nothing.
     public func chooseRowMenu(_ press: RowMenuPress?) async {
+        await startRowMenu(press).value
+    }
+
+    /// Carry out `chooseRowMenu` from the click or key: the menu closes at
+    /// once, and commands given from now on wait for what the item changes.
+    ///
+    /// - Parameter press: The item and what it acts on; `nil` does nothing.
+    /// - Returns: The task.
+    @discardableResult
+    func startRowMenu(_ press: RowMenuPress?) -> Task<Void, Never> {
         guard let press, let menu = rowMenu, menu.id == press.menuID,
             menu.entries.contains(.item(press.item, enabled: true))
         else {
-            return
+            return Task {}
         }
-        let origin: ReplyOrigin = press.origin
         rowMenu = nil
+        return startChanging(change(by: press.item, on: menu.target)) { await self.carryOut(press, of: menu) }
+    }
+
+    /// What an item changes for the commands given after it.
+    ///
+    /// - Parameters:
+    ///   - item: The item.
+    ///   - target: What the menu was for.
+    /// - Returns: The change; `nil` when they need not wait.
+    private func change(by item: RowMenuItem, on target: RowMenuTarget) -> TargetChange? {
+        let ids: Set<UInt64> = Set(rows(of: target).map(\.id))
+        switch item {
+        case .openInNewTab:
+            return ids.isEmpty ? nil : .place
+        case .archive, .trash, .deleteForGood, .spam, .notSpam, .snooze, .unsnooze, .move, .label:
+            // Rows beside the cursor's go without it: only Undo waits.
+            return movesCursor(removing: ids) ? .rows(ids) : .flags
+        case .cancelSend:
+            return .rows([])
+        case .markRead, .markUnread, .star, .unstar, .markAllRead, .blockSender, .unblockSender, .removeSavedSearch:
+            return .flags
+        case .reply, .replyAll, .forward, .openInWindow, .emptyTrash, .print, .saveMessage, .showHeaders, .showRawMessage,
+            .renameSavedSearch, .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder:
+            return nil
+        }
+    }
+
+    /// Do what was chosen in a menu.
+    ///
+    /// - Parameters:
+    ///   - press: The item and what it acts on.
+    ///   - menu: The menu, closed by now.
+    private func carryOut(_ press: RowMenuPress, of menu: RowMenuState) async {
+        let origin: ReplyOrigin = press.origin
         let target: RowMenuTarget = menu.target
         // The menu hangs from the mailbox tab's list, whichever tab is in front.
         let place: CommandPlace = CommandPlace(tab: nil, source: list.source)

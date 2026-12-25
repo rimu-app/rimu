@@ -116,7 +116,7 @@ struct ReadingPaneView: View {
                         if message.isExpanded {
                             ExpandedMessageView(model: model, reader: reader, message: message) {
                                 let id: UInt64 = message.id
-                                Task { await model.toggleMessage(id) }
+                                model.startToggling(id)
                             }
                         } else {
                             CollapsedMessageRow(
@@ -125,7 +125,7 @@ struct ReadingPaneView: View {
                                 isDraft: model.isDraft(message.message)
                             ) {
                                 let id: UInt64 = message.id
-                                Task { await model.expandMessage(id) }
+                                model.startExpanding(id)
                             }
                         }
                     }
@@ -791,7 +791,7 @@ struct ExpandedMessageView: View {
                         card: card, isMenuOpen: reader.inviteMenu == message.id,
                         onAnswer: { answer in
                             let row: MessageRow = message.message
-                            Task { await model.answerInvite(answer, for: row, in: reader) }
+                            model.startAnswering(answer, for: row, in: reader)
                         },
                         onAddToCalendar: {
                             let id: UInt64 = message.id

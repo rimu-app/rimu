@@ -116,7 +116,25 @@ extension AppModel {
         } else {
             deliverAll()
         }
+        runningTurn?.arrive()
         await outbox.refresh()
+    }
+
+    /// Carry out `unsubscribe` from a click. Undo given from now on is about
+    /// the email it sends; a web page or a request to the list's server
+    /// holds nothing back.
+    ///
+    /// - Parameters:
+    ///   - row: The message.
+    ///   - reader: The reader that shows it.
+    /// - Returns: The task.
+    @discardableResult
+    func startUnsubscribing(from row: MessageRow, in reader: ReaderModel) -> Task<Void, Never> {
+        var change: TargetChange?
+        if case .link(let offer)? = unsubscribe.state(for: row.id), case .email = offer.method {
+            change = .flags
+        }
+        return startChanging(change) { await self.unsubscribe(from: row, in: reader) }
     }
 
     /// Show that an unsubscribe email was taken out of the outbox: its link

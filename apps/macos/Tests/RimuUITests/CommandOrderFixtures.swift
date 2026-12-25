@@ -92,4 +92,41 @@ enum CommandOrderFixtures {
         await model.open(7)
         return (service, model)
     }
+
+    /// What commands left behind: the mail, what is shown and open, what can
+    /// be undone, and what was printed or saved.
+    ///
+    /// - Parameters:
+    ///   - service: The fake.
+    ///   - model: The app.
+    ///   - desk: What recorded the printing and saving.
+    /// - Returns: A line for each thing that can differ.
+    static func state(_ service: FakeMailService, _ model: AppModel, _ desk: RecordingDesk? = nil) -> [String] {
+        let mailboxes: [String] = [Int64(10), 11, 12, 13, 14].map { "mailbox \($0): \(service.ids(in: $0).sorted())" }
+        let marks: [String] = [7, 8, 9, 21, 22, 31, 32].compactMap { service.message($0) }.map {
+            "message \($0.id): \($0.isRead ? "read" : "unread")\($0.isStarred ? ", starred" : "")"
+        }
+        let list: [String] = [
+            "sidebar: \(String(describing: model.sidebar.selection))",
+            "list: \(String(describing: model.list.source)), rows \(model.list.rows.map(\.id))",
+            "cursor: \(String(describing: model.list.selection))",
+            "selection: \(model.list.multi.ids.sorted())",
+            "search field: \(model.searchText)",
+            "Outbox: \(model.outbox.entries.map(\.id)), \(String(describing: model.outbox.selectedID))",
+        ]
+        let readers: [String] = ([model.reader] + model.tabs.tabs.map(\.reader)).map { reader in
+            "open: \(String(describing: reader.state.row?.id)), at \(String(describing: reader.focusedID)), expanded "
+                + "\(reader.state.messages.filter(\.isExpanded).map(\.id)), find \(reader.find.isOpen)"
+        }
+        let around: [String] = [
+            "tabs: \(model.tabs.tabs.map(\.reader.state.row?.threadId)), in front \(String(describing: model.tabs.active?.reader.state.row?.threadId))",
+            "history: \(model.undo.history.entries.map(\.offer.label))",
+            "bar: \(model.undo.offer?.label ?? "none")", "notice: \(model.notice ?? "none")",
+            "over the window: \(WindowOverlay.allCases.filter { $0.isOpen(in: model) })",
+            "compose: \(model.compose.models.values.map(\.draft.subject).sorted())",
+            "sources: \(model.sources.windows.map(\.messageID))",
+            "printed: \(desk?.printed ?? []), saved: \(desk?.saved ?? []), folders: \(desk?.folders ?? 0)",
+        ]
+        return mailboxes + marks + list + readers + around
+    }
 }
