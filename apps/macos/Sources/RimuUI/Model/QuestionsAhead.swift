@@ -90,7 +90,7 @@ extension AppModel {
     /// - Parameter window: The window.
     /// - Returns: `true` when a shortcut there must act on nothing.
     func isAboutToBeCovered(_ window: MailWindow) -> Bool {
-        questions.areExpected(in: window) || editors.areExpected(in: window)
+        questions.areExpected(in: window) || editors.areExpected(from: .mail(window))
     }
 
     /// Whether a message window's shortcuts are off: while its confirmation

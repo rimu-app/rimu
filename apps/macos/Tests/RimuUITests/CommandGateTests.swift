@@ -302,7 +302,7 @@ final class CommandGateTests: XCTestCase {
         ],
         "keys of the window, which its monitor holds back": [
             "handleTabKey", "handleSearchKey", "handleFindKey", "handleQuickReplyKey", "startThreadKey", "usesThreadKey",
-            "startOnSearchResults", "suspendsShortcuts", "keepsKeys",
+            "startOnSearchResults", "suspendsShortcuts", "hasKeysOfItsOwn", "heldKeysState",
         ],
         "chooses what is shown": [
             "startClick", "startChildClick", "startActivating", "startSelecting", "startSavedSearch", "startSorting",

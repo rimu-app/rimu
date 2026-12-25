@@ -445,6 +445,7 @@ public final class AppModel {
         self.leftSecrets = LeftSecrets(preferences: environment.preferences, secrets: secrets)
         self.notifier = NewMailNotifier(
             service: service, settings: notificationSettings, poster: environment.notifications, now: environment.now)
+        compose.editors.isThere = { [weak self] in self?.isThere($0) ?? false }
         tabs.onChoice = { [weak self] in
             // Not when a command brought the tab in front itself.
             if CommandTurn.Scope.current == nil {

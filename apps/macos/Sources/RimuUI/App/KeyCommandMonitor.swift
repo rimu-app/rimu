@@ -16,20 +16,12 @@ final class KeyCommandMonitor {
     private var mouseMonitor: Any?
     /// The window whose key presses are handled; other windows (compose) are left alone.
     weak var window: NSWindow? {
-        didSet { delivery.window = window }
+        didSet { held.window = window }
     }
     /// While this returns `true` (the command palette is open) keys are left alone.
     var isSuspended: (@MainActor () -> Bool)?
-    /// Whether the keys are meant for an editor that a command is opening.
-    var keepsKeys: (@MainActor () -> Bool)?
-    /// Called with each key while they are.
-    var keepKey: (@MainActor (HeldKey) -> Void)?
-    /// Called when the reply box has the keyboard; returns what was typed for it before.
-    var boxTookKeyboard: (@MainActor () -> [HeldKey])?
-    /// Called for a mouse button pressed anywhere in the window.
-    var clicked: (@MainActor () -> Void)?
-    /// Types the kept keys into the reply box.
-    private let delivery: HeldKeyDelivery = HeldKeyDelivery()
+    /// Keeps the keys meant for an editor that a command is opening, and types them into the reply box.
+    let held: HeldKeyDelivery = HeldKeyDelivery()
     /// Whether the open quick-reply box takes typing keys (it is open and the
     /// search field does not have the keyboard).
     var quickReplyOwnsTyping: (@MainActor () -> Bool)?
@@ -83,7 +75,7 @@ final class KeyCommandMonitor {
                 guard let window = self?.window, event.window === window else {
                     return false
                 }
-                if let isTaken: Bool = self?.keep(event) {
+                if let isTaken: Bool = self?.held.keep(event) {
                     return isTaken
                 }
                 guard self?.isSuspended?() != true else {
@@ -196,11 +188,6 @@ final class KeyCommandMonitor {
             return handled ? nil : event
         }
         startMouseMonitor()
-        delivery.isInEditor = { [weak self] in self?.quickReplyOwnsTyping?() ?? false }
-        delivery.take = { [weak self] in
-            // Another key's turn may come first: then nothing is kept any more.
-            self?.keepsKeys?() == true ? self?.boxTookKeyboard?() ?? [] : []
-        }
     }
 
     /// Keep the keys pressed while a command opens an editor for that.
@@ -209,33 +196,11 @@ final class KeyCommandMonitor {
     ///   - model: The app.
     ///   - window: The window the keys are read in.
     func keepKeys(of model: AppModel, in window: @escaping @MainActor () -> MailWindow) {
-        keepsKeys = { [weak model] in model?.keepsKeys(of: window()) ?? false }
-        keepKey = { [weak model] in model?.editors.hold($0, in: window()) }
-        boxTookKeyboard = { [weak model] in model?.editors.boxTookKeyboard(in: window()) ?? [] }
-        clicked = { [weak model] in model?.editors.giveUp() }
-    }
-
-    /// Keep a key for the editor that a command is opening, if one is. A
-    /// chord with Command or Control goes on to the menus, which leave the
-    /// mail behind the editor alone; the window's own tab keys do nothing.
-    ///
-    /// - Parameter event: The key press.
-    /// - Returns: Whether the key is dealt with; `nil` when it is the
-    ///   window's, also when the reply box has the keyboard by now.
-    private func keep(_ event: NSEvent) -> Bool? {
-        guard keepsKeys?() == true else {
-            return nil
+        held.keepKeys(of: model.editors, in: { .mail(window()) }) { [weak model] in
+            model?.hasKeysOfItsOwn(window()) ?? false
+        } isInFront: { [weak model] in
+            model?.windowInFront == window()
         }
-        if delivery.hasKeyboard {
-            delivery.deliver()
-            return nil
-        }
-        let modifiers: NSEvent.ModifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard modifiers.isDisjoint(with: [.command, .control]) else {
-            return Self.tabKey(characters: event.chordCharacters, modifiers: modifiers) != nil
-        }
-        keepKey?(HeldKey(event))
-        return true
     }
 
     /// Start watching clicks, so a text field gives up the keyboard when the
@@ -251,7 +216,7 @@ final class KeyCommandMonitor {
                 guard let window = self?.window, event.window === window else {
                     return
                 }
-                self?.clicked?()
+                self?.held.clicked()
                 guard event.type == .leftMouseDown else {
                     return
                 }
@@ -550,5 +515,6 @@ struct KeyCommands: ViewModifier {
                     resultInTab: resultInTab)
             }
             .onDisappear { monitor.stop() }
+            .onChange(of: editors.map { $0.model.heldKeysState(of: $0.window()) }) { monitor.held.deliverSoon() }
     }
 }

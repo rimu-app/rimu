@@ -37,12 +37,14 @@ extension AppModel {
 
     /// A window closed: its questions are answered with Cancel, and one that
     /// is still counted for, or that a command given in it would lead to,
-    /// does not come, there or in another window. A quit that waits for its
+    /// does not come, there or in another window; nor is an editor waited
+    /// for that was opened in it (`EditorsAhead`). A quit that waits for its
     /// answer asks again when the window is back.
     ///
     /// - Parameter window: The window.
     func leaveQuestions(of window: MailWindow) {
         questions.drop(in: window)
+        editors.leave(window)
         cancelDeletion(in: window)
         switch window {
         case .main:

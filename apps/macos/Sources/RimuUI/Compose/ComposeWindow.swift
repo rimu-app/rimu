@@ -35,8 +35,8 @@ struct ComposeWindow: View {
     @State private var windowHandle: WindowHandle = WindowHandle()
     /// Compose keys.
     @State private var keyMonitor: ComposeKeyMonitor = ComposeKeyMonitor()
-    /// Types what was pressed for this window before it was there.
-    @State private var heldKeys: HeldKeyDelivery = HeldKeyDelivery()
+    /// Whether the window has had the keyboard before.
+    @State private var wasInFront: Bool = false
     /// Whether a file drag is over the editor (the drop highlight shows).
     @State private var isFileDragOver: Bool = false
     /// Places the traffic lights on the 52 pt title row.
@@ -91,7 +91,6 @@ struct ComposeWindow: View {
         .background(WindowReader { window in
             windowHandle.window = window
             keyMonitor.window = window
-            heldKeys.window = window
             trafficLights.attach(to: window)
             window?.isMovableByWindowBackground = true
         })
@@ -99,11 +98,10 @@ struct ComposeWindow: View {
             keyMonitor.preset = preset
             keyMonitor.start { key in handle(key) }
             let id: UUID = model.id
-            heldKeys.take = { [center] in center.editors.takeTyped(for: id) }
+            keyMonitor.held.keepKeys(of: center.editors, in: { .compose(id) })
             if windowHandle.window?.isKeyWindow == true {
                 // It got the keyboard before the notification below was listened to.
-                center.windowBecameKey(model.id)
-                heldKeys.deliverSoon()
+                tookKeyboard()
             }
             if model.initialFocus == .to {
                 focus = .to
@@ -132,8 +130,7 @@ struct ComposeWindow: View {
                 return
             }
             if window === windowHandle.window {
-                center.windowBecameKey(model.id)
-                heldKeys.deliverSoon()
+                tookKeyboard()
             } else if !(window is NSPanel) {
                 center.windowLostKeyboard(model.id)
             }
@@ -156,6 +153,18 @@ struct ComposeWindow: View {
                 windowHandle.close()
             }
         }
+    }
+
+    /// The window has the keyboard: so has its text, or is about to, and
+    /// what was typed for it goes there. A window that was open already and
+    /// has the keyboard in none of its texts gives it to none by itself: nothing waits for that.
+    private func tookKeyboard() {
+        center.windowBecameKey(model.id)
+        if wasInFront, !(windowHandle.window?.firstResponder is NSTextView) {
+            center.editors.forget(model.id)
+        }
+        wasInFront = true
+        keyMonitor.held.deliverSoon()
     }
 
     /// The Markdown source pane and, when Preview is on, the preview pane:
