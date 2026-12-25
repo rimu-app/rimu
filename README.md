@@ -199,10 +199,16 @@ Keychain service (`app.kitte.mail`, `app.shide.mail`) is copied to
 
 What exists only on this Mac (accounts without their passwords, rules,
 templates, drafts, snoozes and the like) is backed up to `backups/` in the
-data directory about once a day when it changed. The core can replace a
-damaged database from these; the damaged files are kept in `damaged/`. The
-app has no screen for this yet. See "Backup and recovery" in
-[docs/architecture.md](docs/architecture.md).
+data directory about once a day when it changed. When the database is
+damaged, the app opens a window that restores it, from the data still
+readable and else from these backups; the damaged files are kept in
+`damaged/`. Mail itself is not in a backup: message files still on disk are
+taken up again at the next sync and the rest is downloaded. Passwords and
+private keys are only in the Keychain. Settings › General shows the last
+backup and can export and import one; an imported account has to be signed in
+again. The `rimu` command has none of this. See the
+[app's README](apps/macos/README.md#backup-and-recovery) and, for what a
+backup holds, [docs/architecture.md](docs/architecture.md#backup-and-recovery).
 
 ## Building the app
 

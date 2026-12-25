@@ -3865,16 +3865,24 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   `BackupFailure`. The macOS app opens with `open_checked` and shows a window
   for `Damaged`, `NewerVersion` and `DiskFull` (`apps/macos/README.md`,
   "Backup and recovery").
-- Not built yet: change events from the core. The app re-queries the visible
-  window after each action and sync.
+- Events: `set_observer(CoreObserver)` reports changed mail, sync progress,
+  the live connection's state and what rules did (`CoreEvent`). They say that
+  something changed, not which rows: on one, and after its own actions and
+  syncs, the app reads the visible window, the counts and the open
+  conversation again (`AppModel+Live.swift`; `apps/macos/README.md`, "Live
+  updates and quitting").
 
 ## Testing
 
 - `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`.
-- Sync is tested against a scripted in-process IMAP server; optional tests
-  against a real Dovecot are `#[ignore]`d.
+- Sync and sending are tested against scripted in-process IMAP and SMTP
+  servers (`crates/rimu-sync/tests/fake_imap`, `fake_smtp`). Tests against a
+  real server such as Dovecot are planned; there are none yet. The tests
+  marked `#[ignore]` are measurements and ones that need the search model.
 - Sanitizer tests use a corpus of known XSS and tracking payloads.
-- The macOS app gets XCTest UI tests once it exists.
+- The macOS app has XCTest suites for its models, views, web view and the
+  bridge: `./build-core.sh`, then `swift test`, both from `apps/macos`. There
+  are no tests that drive the running app through its windows (XCUITest).
 
 ## Build order
 

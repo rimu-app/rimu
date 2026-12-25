@@ -1598,8 +1598,10 @@ collapsed message from you in its place.
 | `Tests/RimuCoreTests` | Bridge smoke test against a temporary data directory |
 
 Every bridge call blocks, so models run them through `Background.run`, off the
-main thread. Tests use the fake service only: they never open the real data
-directory, never sync and never send mail.
+main thread. Most tests use the fake service. The bridge tests and
+`RealCoreBackupTests` and `RealCoreKeyTests` open the real core on temporary
+directories, and the web view tests load messages into a real `WKWebView`. No
+test opens the real data directory, reaches a mail server or sends mail.
 
 ### Message rendering
 
@@ -3606,12 +3608,11 @@ python3 -m unittest discover -s scripts/tests
 
 ## Not built yet
 
-First-sync progress counts (the bridge reports none, so the banner is
-indeterminate); the inline-image thumbnail in the Markdown source and the
-collapsed-quote chip; Zen's hover header and full-screen presentation; the
-forwarded HTML original in the compose preview pane and in Zen, and a
-reply's quoted original as HTML (replies still quote as text); drafts
-on the server; a full
-outbox view; expanding an "Outgoing message" row in its conversation (no
-Figma frame draws it yet). Seam:
-`MailCommand` takes new commands (menus and the palette follow).
+- Zen: a header with the recipients on hover, a full-screen presentation, and
+  the original of a reply or forward. Its card is only in the compose
+  window, under the Markdown; the preview pane does not show it either.
+- Expanding an "Outgoing message" row in its conversation (no Figma frame
+  draws it yet). The Outbox shows the whole message.
+- Sending encrypted mail. Reading it and signing outgoing mail work.
+
+New commands go into `MailCommand`; the menus and the palette follow it.
