@@ -363,7 +363,7 @@ public final class AppModel {
                 ?? FileManager.default.temporaryDirectory.appendingPathComponent(
                     "rimu-themes-\(UUID().uuidString)", isDirectory: true),
             store: environment.preferences)
-        self.logos = SenderLogoStore(service: service, isEnabled: { appearance.showsSenderAvatars })
+        self.logos = SenderLogoStore(service: service, isEnabled: { appearance.usesCompanyLogos })
         self.settings = SettingsModel()
         self.privacy = PrivacySettings(store: environment.preferences)
         let general: GeneralSettings = GeneralSettings(store: environment.preferences)

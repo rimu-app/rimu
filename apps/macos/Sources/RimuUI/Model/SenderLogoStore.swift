@@ -6,8 +6,8 @@ import RimuCore
 /// stays smooth. A domain is asked for once: first the core's cache (fast,
 /// no network), then, when that answer is missing or stale, a network lookup
 /// off the main thread, at most `maxConcurrentLookups` at a time. Avatars show
-/// initials until a logo arrives. Nothing is looked up while sender avatars
-/// are off, or for a message whose sender the account's provider does not
+/// initials until a logo arrives. Nothing is looked up or shown while company
+/// logos are off, or for a message whose sender the account's provider does not
 /// vouch for: a forged sender must not get the real company's logo.
 @MainActor
 @Observable
@@ -53,8 +53,8 @@ public final class SenderLogoStore {
     @ObservationIgnored private var trustsEverySender: Bool = false
     /// The bridge.
     @ObservationIgnored private let service: MailService
-    /// Whether sender avatars are on (checked before every lookup).
-    @ObservationIgnored private let isEnabled: @MainActor () -> Bool
+    /// Whether company logos are on (checked before every lookup and by every avatar).
+    @ObservationIgnored let isEnabled: @MainActor () -> Bool
     /// Lookup domains by lower-cased address (`nil`: a person's provider).
     @ObservationIgnored private var domains: [String: String?] = [:]
     /// Lookups running now.
@@ -66,7 +66,7 @@ public final class SenderLogoStore {
     ///
     /// - Parameters:
     ///   - service: The bridge.
-    ///   - isEnabled: Whether sender avatars are on.
+    ///   - isEnabled: Whether company logos are on.
     public init(service: MailService, isEnabled: @escaping @MainActor () -> Bool) {
         self.service = service
         self.isEnabled = isEnabled
@@ -98,8 +98,8 @@ public final class SenderLogoStore {
     }
 
     /// Ask whether a message's sender is vouched for (once per message and
-    /// mailbox), and only then for the logo. Does nothing while sender
-    /// avatars are off. A message that cannot be read counts as not vouched
+    /// mailbox), and only then for the logo. Does nothing while company
+    /// logos are off. A message that cannot be read counts as not vouched
     /// for and is asked about again the next time.
     ///
     /// - Parameters:
@@ -135,7 +135,7 @@ public final class SenderLogoStore {
 
     /// Read a domain's logo from the cache, and look it up when the cache has
     /// none or an old one. Does nothing when the domain is already known or
-    /// being read, or while sender avatars are off.
+    /// being read, or while company logos are off.
     ///
     /// - Parameter domain: The lookup domain.
     func load(_ domain: String) async {
@@ -205,12 +205,13 @@ public final class SenderLogoStore {
         }
     }
 
-    /// Mark a domain that ended without a logo as having none.
+    /// Mark a domain that ended without a logo as having none, or forget it
+    /// when logos were turned off meanwhile: its lookup may not have run.
     ///
     /// - Parameter domain: The lookup domain.
     private func settle(_ domain: String) {
         if entries[domain] == .loading {
-            entries[domain] = Entry.none
+            entries[domain] = isEnabled() ? Entry.none : nil
         }
     }
 

@@ -52,8 +52,13 @@ struct AppearancePane: View {
                     isOn: $appearance.showsSnippets)
                 SettingsRow(title: "Group by day", caption: "Today, Yesterday, then dates", isOn: $appearance.groupsByDay)
                 SettingsRow(
-                    title: "Sender avatars", caption: "Initials or the sender's logo in the list",
-                    isOn: $appearance.showsSenderAvatars)
+                    title: "Sender avatars", caption: "Initials in the list", isOn: $appearance.showsSenderAvatars)
+                // Figma "Settings · Appearance, company logos". Without avatars there is nothing to show a logo on.
+                SettingsRow(
+                    title: "Company logos", caption: "Asks the sender's website for its logo",
+                    isOn: $appearance.showsCompanyLogos
+                )
+                .disabled(!appearance.showsSenderAvatars)
                 SettingsRow(
                     title: "Darken light emails",
                     caption: "In dark mode, show emails made for a white page in dark colors",

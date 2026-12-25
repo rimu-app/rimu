@@ -1,5 +1,6 @@
 import AppKit
 import RimuCore
+import SwiftUI
 import XCTest
 
 @testable import RimuUI
@@ -84,6 +85,108 @@ final class SenderAvatarTests: XCTestCase {
         XCTAssertTrue(first.showsSenderAvatars)
         first.showsSenderAvatars = false
         XCTAssertFalse(AppearanceSettings(store: store).showsSenderAvatars)
+    }
+
+    /// Company logos are on by default, a choice of their own that is kept.
+    func testCompanyLogosSetting() {
+        let store: MemoryPreferences = MemoryPreferences()
+        let first: AppearanceSettings = AppearanceSettings(store: store)
+        XCTAssertTrue(first.showsCompanyLogos)
+        XCTAssertTrue(first.usesCompanyLogos)
+        first.showsCompanyLogos = false
+        XCTAssertTrue(first.showsSenderAvatars)
+        XCTAssertFalse(first.usesCompanyLogos)
+        let second: AppearanceSettings = AppearanceSettings(store: store)
+        XCTAssertFalse(second.showsCompanyLogos)
+        XCTAssertTrue(second.showsSenderAvatars)
+    }
+
+    /// Someone who had turned avatars (and with them logos) off keeps logos
+    /// off, also after turning avatars on again.
+    func testLogosStayOffForSomeoneWhoHadAvatarsOff() {
+        let store: MemoryPreferences = MemoryPreferences()
+        store.set(false, forKey: AppearanceSettings.Keys.showsSenderAvatars)
+        let first: AppearanceSettings = AppearanceSettings(store: store)
+        XCTAssertFalse(first.showsCompanyLogos)
+        first.showsSenderAvatars = true
+        XCTAssertFalse(first.usesCompanyLogos)
+        XCTAssertFalse(AppearanceSettings(store: store).usesCompanyLogos)
+    }
+
+    /// Turning avatars off now hides logos without changing their own choice.
+    func testTurningAvatarsOffKeepsTheLogosChoice() {
+        let store: MemoryPreferences = MemoryPreferences()
+        let first: AppearanceSettings = AppearanceSettings(store: store)
+        first.showsSenderAvatars = false
+        XCTAssertFalse(first.usesCompanyLogos)
+        let second: AppearanceSettings = AppearanceSettings(store: store)
+        XCTAssertTrue(second.showsCompanyLogos)
+        second.showsSenderAvatars = true
+        XCTAssertTrue(second.usesCompanyLogos)
+    }
+
+    /// The window model's logo store follows both checkboxes: with logos off,
+    /// or avatars off, no message is checked, nothing is read from the cache
+    /// and nothing is looked up; the logo is asked for once both are on.
+    func testModelLooksNothingUpWithLogosOff() async throws {
+        let service: FakeMailService = FakeMailService()
+        service.setFoundLogo(logo("github.com", try png(width: 32), .favicon), for: "github.com")
+        let model: AppModel = AppModel(
+            service: service,
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "secret" }),
+            searchDebounce: .zero,
+            undo: UndoModel(window: .seconds(60)),
+            environment: AppEnvironment(
+                preferences: MemoryPreferences(), dock: NoDockBadge(), notifications: NoNotifications(),
+                isAppActive: { false }, activateApp: {}))
+        model.logos.reset(trustingEverySender: true)
+        let choices: [(avatars: Bool, logos: Bool)] = [(true, false), (false, true), (false, false)]
+        for choice in choices {
+            model.appearance.showsSenderAvatars = choice.avatars
+            model.appearance.showsCompanyLogos = choice.logos
+            await model.logos.load("github.com")
+            await model.logos.load("github.com", provenBy: proof())
+        }
+        XCTAssertTrue(service.senderLogoFetches.isEmpty)
+        for call: String in ["senderLogo", "fetchSenderLogo", "isSenderVerified"] {
+            XCTAssertFalse(service.calls.contains(call), call)
+        }
+        model.appearance.showsSenderAvatars = true
+        model.appearance.showsCompanyLogos = true
+        await model.logos.load("github.com", provenBy: proof())
+        XCTAssertEqual(service.senderLogoFetches.count, 1)
+        XCTAssertNotNil(model.logos.image(for: "github.com", provenBy: proof()))
+    }
+
+    /// A drawn avatar shows a known logo only while logos are on, and asks
+    /// for none while they are off.
+    func testAvatarDrawsInitialsWithLogosOff() async throws {
+        let service: FakeMailService = FakeMailService()
+        service.setFoundLogo(logo("github.com", try png(width: 32), .favicon), for: "github.com")
+        let store: MemoryPreferences = MemoryPreferences()
+        let appearance: AppearanceSettings = AppearanceSettings(store: store)
+        let logos: SenderLogoStore = SenderLogoStore(service: service, isEnabled: { appearance.usesCompanyLogos })
+        logos.reset(trustingEverySender: true)
+        let sender: AvatarSender = AvatarSender(name: "GitHub", email: "noreply@github.com", proof: proof())
+        let initials: Data = try picture(SenderAvatar(sender: sender, size: 32))
+        appearance.showsCompanyLogos = false
+        XCTAssertEqual(try picture(SenderAvatar(sender: sender, size: 32, logos: logos)), initials)
+        XCTAssertTrue(service.senderLogoFetches.isEmpty)
+        appearance.showsCompanyLogos = true
+        await logos.load("github.com", provenBy: proof())
+        XCTAssertNotEqual(try picture(SenderAvatar(sender: sender, size: 32, logos: logos)), initials, "the logo")
+        appearance.showsCompanyLogos = false
+        XCTAssertEqual(
+            try picture(SenderAvatar(sender: sender, size: 32, logos: logos)), initials, "the known logo is not drawn")
+        XCTAssertEqual(service.senderLogoFetches.count, 1)
+    }
+
+    /// Draw an avatar.
+    ///
+    /// - Parameter avatar: The avatar.
+    /// - Returns: Its picture's bytes.
+    private func picture(_ avatar: SenderAvatar) throws -> Data {
+        try XCTUnwrap(ImageRenderer(content: avatar).nsImage?.tiffRepresentation)
     }
 
     // MARK: Decoding
@@ -237,6 +340,13 @@ final class SenderAvatarTests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// The proof a message from a listed row gives.
+    ///
+    /// - Returns: The proof.
+    private func proof() -> SenderLogoStore.Proof {
+        SenderLogoStore.Proof(FakeMailService.row(id: 2, read: true))
+    }
 
     /// A cached logo record.
     ///

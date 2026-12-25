@@ -736,7 +736,8 @@ The label column and the box grow with the text size.
   for a snapshot run, in memory. Then Theme (see Themes),
   "Show snippets in the list"
   (off: rows without the snippet line) and "Group by day" (off: no day
-  headers), "Sender avatars" (on by default; see Sender avatars) and
+  headers), "Sender avatars" and "Company logos" (both on by default, the
+  second disabled while the first is off; see Sender avatars) and
   "Darken light emails" (on by default; off, HTML mail made for a white page
   is shown on the light paper card in a dark colour set; see Reading).
 - Reading (Figma "Settings · Reading, form with one control edge",
@@ -2560,13 +2561,17 @@ built-in set each of the eight fills stands at least 0.03 in OKLab from the
 fills it is drawn on (bg/window, bg/surface, bg/elevated, bg/hover and
 bg/selected), so the circle shows on a selected row too
 (`AvatarVisibilityTests`; Mono's avatar grey is #D4D4D4 in light and #404040
-in dark). A company gets
+in dark). With "Company logos" on as well (Figma "Settings · Appearance,
+company logos") a company gets
 its logo: 18 pt, radius 4, in a bg/surface circle with a 1 pt border/subtle
-edge. The reading pane follows the same switch: the From row's 32 pt avatar
+edge. The reading pane follows the same switches: the From row's 32 pt avatar
 (logo too), the collapsed messages' 24 pt and the folded senders' 22 pt
-avatars (initials only) take the colours. Off, the list has no avatars and
-looks exactly as before, the reading pane keeps its plain bg/inset initials,
-and no logo is looked up.
+avatars (initials only) take the colours. With "Company logos" off every
+avatar shows initials. With avatars off, the list has no avatars and
+looks exactly as before, and the reading pane keeps its plain bg/inset
+initials. Either way no logo is looked up. Someone who had turned avatars
+off when that was one switch for both keeps logos off
+(`appearance.companyLogos`).
 
 Logos come from the core (`senderLogoDomain`, `senderLogo`,
 `fetchSenderLogo`; see "Sender logos" in `docs/architecture.md`): personal
@@ -2586,8 +2591,8 @@ initials. Small favicons are drawn at 18 pt like any logo.
 named after their domain (`github.com.png`, `linear.app.svg`, `.ico`,
 `.gif`, `.jpg`, `.webp`) before the first picture, so a snapshot run without
 network shows logos, for every sender (use a data copy: they are written into the store).
-Launching with `-appearance.senderAvatars '<false/>'` turns the switch off for
-one run without changing the saved preference.
+Launching with `-appearance.senderAvatars '<false/>'` (or
+`-appearance.companyLogos '<false/>'`) turns the switch off for one run without changing the saved preference.
 
 ### Quick reply
 
