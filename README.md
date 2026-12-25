@@ -20,7 +20,7 @@ the Rust core and the `rimu` command line are the parts it will share.
   [rules](#rules), [themes](#themes)
 - Background: [architecture](docs/architecture.md), [the original
   brief](docs/brief.md), [the name](NAME.md)
-- [Report a problem](#reporting-a-problem)
+- [Report a problem](#reporting-a-problem), [contribute](CONTRIBUTING.md)
 
 ## Status
 
@@ -475,7 +475,7 @@ log you have not read through.
 crates/      Rust workspace, one crate per responsibility
 apps/macos/  SwiftUI app (Swift package)
 docs/        brief and architecture
-scripts/     maintenance scripts (tracker list seeding, theme colours from Figma)
+scripts/     maintenance scripts (tracker list, theme colours from Figma, licence notices)
 ```
 
 | Crate | What | State |
