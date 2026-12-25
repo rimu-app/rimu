@@ -34,7 +34,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 
 use super::automatic::{self, automatic_backups, timestamp, Files};
-use super::data::{LocalData, TemplateData};
+use super::data::{LocalData, TemplateData, TemplateFileData};
 use super::error::BackupError;
 use super::format::Backup;
 use super::omissions::LostFiles;
@@ -114,13 +114,26 @@ struct Plan {
     removed_templates: BTreeSet<String>,
 }
 
-/// What the plan of every version says.
+/// What the plan of an earlier version says.
 #[derive(Debug, Clone, Default, Deserialize)]
 struct EarlierPlan {
     /// As in [`Plan`].
     folder: String,
     /// As in [`Plan`].
     incomplete: BTreeSet<String>,
+    /// The files listed for each template that could not be read. Not every
+    /// version wrote them.
+    #[serde(default)]
+    stray_template_files: Vec<Vec<TemplateFileData>>,
+}
+
+impl EarlierPlan {
+    /// The templates it lists files of, as [`Plan::unread_templates`]. It does
+    /// not know their keys.
+    fn unread_templates(&self) -> Vec<TemplateData> {
+        let lists = self.stray_template_files.iter();
+        lists.map(|files| TemplateData { files: files.clone(), ..TemplateData::default() }).collect()
+    }
 }
 
 /// Whether a recovery was started and has not put its new database in place.
@@ -213,14 +226,16 @@ fn read_earlier_plan(work: &Path) -> Option<EarlierPlan> {
 ///
 /// Inputs: the places, the working directory with data that was salvaged and
 /// can be read, and the plan. The copy of the database tells the rest, unless
-/// it can be read less well by now than it was then. Nothing is written.
+/// it can be read less well by now than it was then: the files the plan lists
+/// are used in that case. Nothing is written.
 fn complete_plan(places: &RecoveryPlaces, work: &Path, earlier: EarlierPlan) -> Result<Plan, BackupError> {
     let salvaged = Backup::read(&work.join(SALVAGED))?.data;
     let templates = places.store.join(TEMPLATE_FILES_DIR);
     let copy = open_copy(work).map(|(conn, version)| read_copy(&conn, &templates, version));
-    let copy = copy.filter(|copy| copy.has_templates_of(&salvaged));
+    let listed = earlier.unread_templates();
+    let copy = copy.filter(|copy| copy.has_templates_of(&salvaged, &listed));
     let (unread_templates, removed_templates) =
-        copy.map(|copy| (copy.unread_templates, copy.removed_templates)).unwrap_or_default();
+        copy.map_or((listed, BTreeSet::new()), |copy| (copy.unread_templates, copy.removed_templates));
     Ok(Plan { folder: earlier.folder, incomplete: earlier.incomplete, unread_templates, removed_templates })
 }
 
@@ -242,7 +257,7 @@ fn salvage(places: &RecoveryPlaces, work: &Path, messages: &BlobStore, now: i64)
     }
     let _ = std::fs::remove_file(with_suffix(&work.join(COPY), "-shm"));
     check_damaged(&original, &work.join(COPY), &places.store.join(BLOBS_DIR))?;
-    let start = EarlierPlan { folder: free_folder(&places.damaged, now), incomplete: BTreeSet::new() };
+    let start = EarlierPlan { folder: free_folder(&places.damaged, now), ..EarlierPlan::default() };
     read_damaged(places, work, messages, start, now)
 }
 
@@ -261,7 +276,7 @@ fn read_damaged(
     let templates = places.store.join(TEMPLATE_FILES_DIR);
     let (snapshot, version) = match open_copy(work) {
         Some((conn, version)) => (read_copy(&conn, &templates, version), version),
-        None => (Snapshot::unreadable(), 0),
+        None => (Snapshot::unreadable(earlier.unread_templates()), 0),
     };
     let files = Files { messages, templates: &templates };
     let data = automatic::to_json(&snapshot)?;

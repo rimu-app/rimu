@@ -785,7 +785,8 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    ends, and write it as a backup file. Tables with missing rows are noted.
    What was written is not replaced as long as it can be read. When an earlier
    version began the recovery, its plan may say less of the templates, and
-   only that is read from the copy again.
+   only that is read from the copy again; where the copy says less by now, the
+   files that the plan lists (`stray_template_files`) are used.
 3. Build a new database beside it: first the salvaged data, then, for the noted
    tables only, the newest automatic backup that is whole. What the user
    deleted since that backup stays deleted wherever the table could be read;

@@ -694,6 +694,48 @@ fn a_recovery_without_its_files_starts_anew() {
     }
 }
 
+/// The list of templates is damaged, and there may be a backup without the
+/// permanent keys. The plan of an earlier version lists the files of those that could
+/// not be read: the clear ones go back, and the others are told as lost.
+#[test]
+fn files_only_an_earlier_plan_lists_are_given_back_or_told() {
+    let mut wrong = Vec::new();
+    for how in ["whole", "gone", "empty", "no database", "cut off"] {
+        for has_backup in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let places = places(dir.path());
+            let store = full_store(&places.store);
+            template(&store, "Quote", &["rates.txt"]);
+            let clear = "UPDATE template SET key = ''; UPDATE template_file SET template_key = ''";
+            store.write(|tx| Ok(tx.execute_batch(clear)?)).unwrap();
+            if has_backup {
+                store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+            }
+            template(&store, "New", &["later.txt"]);
+            store.write(|tx| Ok(tx.execute_batch(clear)?)).unwrap();
+            spoil_table(store, &places.store, "template");
+            let (work, plan) = salvaged(&places);
+            let files: Vec<_> = plan.unread_templates.iter().map(|template| &template.files).collect();
+            assert_eq!(files.len(), 3);
+            let json =
+                serde_json::json!({ "folder": plan.folder, "incomplete": plan.incomplete, "stray_template_files": files });
+            std::fs::write(work.join(PLAN), json.to_string()).unwrap();
+            spoil_copy(&work, how);
+            let report = recover(&places, NOW).unwrap();
+            let found = templates(&Store::open(&places.store).unwrap());
+            let (expected, lost) = if has_backup {
+                (list(&[("Offer", &["price.pdf"]), ("Quote", &["rates.txt"])]), lost_files(&[("", "later.txt")]))
+            } else {
+                (list(&[]), lost_files(&[("", "price.pdf"), ("", "rates.txt"), ("", "later.txt")]))
+            };
+            if found != expected || report.lost != lost {
+                wrong.push(format!("{how}, backup: {has_backup}: {found:?}, lost {:?}", report.lost));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// Read a damaged store as the first step of a recovery does.
 ///
 /// Input: the places. Returns the working directory and the plan.
