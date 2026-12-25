@@ -7,22 +7,19 @@ import RimuCore
 extension AppModel {
     /// What the Remove dialog asks about an account now.
     ///
-    /// - Parameters:
-    ///   - accountID: The account.
-    ///   - held: The editors of the drafts an earlier dialog named; one
-    ///     that has closed is named again while its draft is saved.
-    /// - Returns: The account, its open drafts, and the account that may
-    ///   keep them: the one new mail is sent from, else the first other one.
-    func removalRequest(for accountID: Int64, named held: [ComposeModel] = []) -> RemovalRequest {
+    /// - Parameter accountID: The account.
+    /// - Returns: The account, its open drafts and those an earlier dialog
+    ///   named that are left, and the account that may keep them: the one new
+    ///   mail is sent from, else the first other one.
+    func removalRequest(for accountID: Int64) -> RemovalRequest {
         let others: [AccountInfo] = sidebar.accounts.filter { $0.id != accountID && accountRemovals[$0.id] == nil }
         let keeper: AccountInfo? = others.first { $0.id == general.newMailAccountID } ?? others.first
+        let editors: [ComposeModel] =
+            openDrafts.filter(isOpenDraft) + settings.namedDrafts.named(for: accountID).filter(isDraftLeft)
         return RemovalRequest(
             accountID: accountID,
-            drafts: draftEditors(with: held)
-                .filter { editor in
-                    editor.draft.accountID == accountID
-                        && (isStillOpen(editor) || (held.contains { $0 === editor } && isClosedDraft(editor)))
-                }
+            drafts: compose.inOrderMade(editors)
+                .filter { $0.draft.accountID == accountID }
                 .map { RemovalRequest.Draft(id: $0.id, subject: $0.draft.subject) },
             keeper: keeper.map { RemovalRequest.Keeper(accountID: $0.id, name: AccountText.name(of: $0)) })
     }
@@ -54,8 +51,9 @@ extension AppModel {
 
     /// Carry out what the user chose for the open drafts of an account that
     /// is removed now. A named draft goes, or becomes a new draft of the
-    /// other account and is saved there, also when its editor closed while
-    /// the account was being removed. One that was not named (opened
+    /// other account and is saved there, in the version its last editor has,
+    /// also when that has closed. One the user gave another account since is
+    /// that account's. One that was not named (opened
     /// while the account was being removed) stays open as it is, without an
     /// account until the user chooses one in its From field. A quick reply
     /// that stays after its conversation went moves to a compose window; one
@@ -66,14 +64,16 @@ extension AppModel {
     /// - Parameters:
     ///   - accountID: The removed account.
     ///   - mailboxes: The mailboxes it had.
-    ///   - chosen: The user's choice.
-    ///   - held: The editors of the drafts that were named.
-    func settleDrafts(
-        ofRemoved accountID: Int64, mailboxes: Set<Int64>, chosen: RemovedDrafts, held: [ComposeModel] = []
-    ) async {
+    ///   - chosen: The user's choice for the drafts the dialog named.
+    func settleDrafts(ofRemoved accountID: Int64, mailboxes: Set<Int64>, chosen: RemovedDrafts) async {
         let accounts: [AccountInfo] = sidebar.accounts.filter { $0.id != accountID }
-        let (editors, chosen): ([ComposeModel], RemovedDrafts) = settledEditors(chosen, held: held)
-        for editor in editors where !editor.isDiscarded {
+        let open: [ComposeModel] = openDrafts
+        for editor in settings.namedDrafts.answered(for: accountID)
+        where editor.draft.accountID == accountID && isDraftLeft(editor) && !open.contains(where: { $0 === editor }) {
+            // Closed: whoever opens the draft from here on gets this editor.
+            compose.keepUnsaved(editor)
+        }
+        for editor in compose.inOrderMade(openDrafts) where !editor.isDiscarded {
             await editor.closeFinished()
             await editor.saveFinished()
             let reader: ReaderModel? = readerWithBox(of: editor)
@@ -92,7 +92,14 @@ extension AppModel {
                 await settle(editor, ofRemoved: accountID, for: accounts, losesConversation: losesConversation, chosen: chosen)
                 continue
             }
+            let isStored: Bool = editor.savedDraftID != nil
+            noteDeletedRow(of: editor, ofRemoved: accountID)
             editor.leaveRemovedAccount(accountID, for: accounts, withoutMessages: await deletedMessages(of: editor))
+            if isStored, editor.savedDraftID == nil {
+                // Given another account, but not saved there before the old one went.
+                await editor.saveNow(force: true)
+                compose.forgetIfSettled(editor.id)
+            }
             if losesConversation {
                 reader?.quickReply = nil
                 await editor.windowDidClose()
@@ -100,31 +107,6 @@ extension AppModel {
                     compose.keepUnsaved(editor)
                 }
             }
-        }
-    }
-
-    /// The editors a removal settles: those of the open drafts and, of the
-    /// named ones that have closed, those whose draft was still there. A
-    /// draft to keep that was opened in another editor since is kept there.
-    ///
-    /// - Parameters:
-    ///   - chosen: The user's choice.
-    ///   - held: The editors of the drafts that were named.
-    /// - Returns: The editors, and the choice with those other editors in it.
-    private func settledEditors(_ chosen: RemovedDrafts, held: [ComposeModel]) -> ([ComposeModel], RemovedDrafts) {
-        let others: [UUID] = held.filter { !isStillOpen($0) }.compactMap { editor in
-            editor.savedDraftID.flatMap { self.editor(ofDraft: $0) }?.id
-        }
-        let open: [ComposeModel] = openDrafts
-        let closed: [ComposeModel] = held.filter { editor in
-            !open.contains { $0 === editor } && isClosedDraft(editor)
-        }
-        closed.forEach(compose.keepUnsaved)
-        switch chosen {
-        case .delete(let named):
-            return (draftEditors(with: closed), .delete(named))
-        case .move(let named, let keeper):
-            return (draftEditors(with: closed), .move(named.union(others), to: keeper))
         }
     }
 
@@ -140,21 +122,19 @@ extension AppModel {
         _ editor: ComposeModel, ofRemoved accountID: Int64, for accounts: [AccountInfo], losesConversation: Bool,
         chosen: RemovedDrafts
     ) async {
-        var stays: Bool = isOpenDraft(editor)
-        if let id = editor.savedDraftID {
-            draftGone(id)
-        }
+        let isNamed: Bool = settings.namedDrafts.answered(for: accountID).contains { $0 === editor }
+        // A quick reply's box may have been closed since it was named.
+        let stays: Bool = isOpenDraft(editor) || (isNamed && editor.isWorthKeeping)
+        noteDeletedRow(of: editor, ofRemoved: accountID)
         let goes: Bool
         var destination: Int64?
         switch chosen {
-        case .delete(let named):
-            goes = named.contains(editor.id)
-        case .move(let named, let keeper):
+        case .delete:
+            goes = isNamed
+        case .move(let keeper):
             goes = false
-            // A quick reply's box may have been closed since it was named.
-            stays = stays || (named.contains(editor.id) && editor.isWorthKeeping)
             // The other account may be going too by now: then the draft stays without one.
-            if named.contains(editor.id), accountRemovals[keeper] == nil, accounts.contains(where: { $0.id == keeper }) {
+            if isNamed, accountRemovals[keeper] == nil, accounts.contains(where: { $0.id == keeper }) {
                 destination = keeper
             }
         }
@@ -172,10 +152,24 @@ extension AppModel {
         if destination != nil {
             await editor.saveNow(force: true)
             compose.forgetIfSettled(editor.id)
-            if compose.isKept(editor.id), editor.saveError != nil {
+            let isShown: Bool = compose.model(for: editor.id) != nil || readerWithBox(of: editor) != nil
+            if editor.saveError != nil, compose.isKept(editor.id) || !isShown {
                 // Saved nowhere now: its window says why.
                 showInWindow(editor)
             }
+        }
+    }
+
+    /// Note that the saved draft of an editor went with the account, when it
+    /// was that account's in the store: nothing opens or lists it any more.
+    ///
+    /// - Parameters:
+    ///   - editor: The draft's editor.
+    ///   - accountID: The removed account.
+    private func noteDeletedRow(of editor: ComposeModel, ofRemoved accountID: Int64) {
+        if let id = editor.savedDraftID, editor.isStored(inAccount: accountID) {
+            compose.noteChanged(id)
+            draftGone(id)
         }
     }
 
@@ -212,6 +206,15 @@ extension ComposeModel {
         return isAdding || (shouldSave && !isErasedAnswer && !owesDiscard)
     }
 
+    /// Whether the saved draft is one of an account in the store, whatever
+    /// account the editor has by now.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: `false` without a saved draft.
+    func isStored(inAccount accountID: Int64) -> Bool {
+        savedDraftID != nil && (savedContent ?? draft).accountID == accountID
+    }
+
     /// Stop writing this draft anywhere and close its window: the account it
     /// belongs to is gone. No undo is offered.
     func abandon() {
@@ -220,9 +223,9 @@ extension ComposeModel {
     }
 
     /// Go on without a removed account: links to deleted messages go. A
-    /// draft of it has no saved draft any more, and becomes one of another
-    /// account, with that account's signature in place of an untouched one,
-    /// only when that account is given.
+    /// draft stored in it has no saved draft any more. A draft of it becomes
+    /// one of another account, with that account's signature in place of an
+    /// untouched one, only when that account is given.
     ///
     /// - Parameters:
     ///   - removed: The removed account.
@@ -234,6 +237,7 @@ extension ComposeModel {
     ) {
         let wasUntouched: Bool = isUntouched
         let isOfRemoved: Bool = draft.accountID == removed
+        let hasLostRow: Bool = isStored(inAccount: removed)
         if let message = forwardOf, deleted.contains(message) {
             forwardOf = nil
         }
@@ -249,10 +253,10 @@ extension ComposeModel {
             setAccount(destination)
         }
         self.accounts = accounts
-        guard isOfRemoved else {
-            if wasUntouched {
-                startsFresh(with: draft)
-            }
+        if !isOfRemoved, wasUntouched {
+            startsFresh(with: draft)
+        }
+        guard hasLostRow || (isOfRemoved && savedDraftID == nil) else {
             return
         }
         savedDraftID = nil

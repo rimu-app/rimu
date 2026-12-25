@@ -206,9 +206,9 @@ pub struct Core {
     /// rows of encrypted messages are replaced, so that no message is
     /// indexed in a form that is being replaced.
     index_gate: Mutex<()>,
-    /// Whether the search indexes hold entries of deleted messages (see
+    /// Which search indexes hold entries of deleted messages (see
     /// `index_leftovers`).
-    index_leftovers: AtomicBool,
+    index_leftovers: Mutex<index_leftovers::Leftovers>,
     /// Held for the whole of a [`Core::recognize_step`], so that one file at
     /// a time is recognized. Nothing else waits for it.
     recognizing: Mutex<()>,
@@ -279,7 +279,7 @@ impl Core {
         }
         let trackers = trackers::load_tracker_list(&store)?;
         let encryption = encrypted_mail::EncryptionState::new(encrypted_mail::stored_search_setting(&store)?);
-        let index_leftovers = AtomicBool::new(index_leftovers::noted(&store)?);
+        let index_leftovers = Mutex::new(index_leftovers::noted(&store)?);
         let core = Self {
             store,
             index,
@@ -673,9 +673,17 @@ impl Core {
     ///
     /// Input: the ids of messages the store no longer has; call it after
     /// their rows are deleted. Entries that cannot be deleted are noted for
-    /// another try (`index_leftovers`), and the error is returned.
+    /// another try (`index_leftovers`), and the error is returned. Without an
+    /// embedder the vectors are out of reach, which is noted too.
     fn forget_indexed(&self, ids: &[DocId]) -> Result<()> {
-        self.delete_indexed(ids).inspect_err(|_| self.note_index_leftovers())
+        use index_leftovers::Leftovers;
+        let deleted = self.delete_indexed(ids);
+        if deleted.is_err() {
+            self.note_index_leftovers(Leftovers::Everywhere);
+        } else if self.semantic.is_none() && !ids.is_empty() {
+            self.note_index_leftovers(Leftovers::Vectors);
+        }
+        deleted
     }
 
     /// The body of [`Core::forget_indexed`].
@@ -684,8 +692,8 @@ impl Core {
     /// deletion is committed before the vectors are removed: background
     /// embedding writes a vector only for a message still in the committed
     /// index, under the vector store's lock, so a vector written before the
-    /// removal is removed by it and none is written after it. Returns the
-    /// first error.
+    /// removal is removed by it and none is written after it. Without an
+    /// embedder only the keyword index is changed. Returns the first error.
     fn delete_indexed(&self, ids: &[DocId]) -> Result<()> {
         if ids.is_empty() {
             return Ok(());

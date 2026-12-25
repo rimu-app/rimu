@@ -54,13 +54,17 @@ public struct RemovalRequest: Equatable, Sendable {
     }
 }
 
-/// What the user chose for the open drafts of an account being removed.
+/// What the user chose for the drafts the Remove dialog named (`NamedDrafts`).
 enum RemovedDrafts: Equatable, Sendable {
-    /// These go with the account.
-    case delete(Set<UUID>)
-    /// These become drafts of another account.
-    case move(Set<UUID>, to: Int64)
+    /// They go with the account.
+    case delete
+    /// They become drafts of another account.
+    case move(to: Int64)
 }
+
+/// Nothing was removed: the dialog was cancelled before the removal started,
+/// or asks again.
+struct RemovalNotConfirmed: Error {}
 
 /// The wording for a draft that is named in a question.
 enum UnsavedDraftText {

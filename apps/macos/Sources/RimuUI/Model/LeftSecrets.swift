@@ -4,6 +4,8 @@ import RimuCore
 /// Deletes the secrets of removed accounts from the Keychain, and remembers
 /// the addresses (never the secrets) of those that could not be deleted, or
 /// whose deletion was cut short by a quit, for another try at the next launch.
+/// The Keychain tells "One@example.com" from "one@example.com", so each
+/// spelling is an item of its own here: only the one an account has is its sign-in.
 /// The removal of an account and a sign-in for the same address take turns:
 /// each has the address to itself from its first step to its last.
 @MainActor
@@ -57,14 +59,19 @@ final class LeftSecrets {
         endTurn(address)
     }
 
-    /// Delete the secret of an account that was removed; a sign-in with the
-    /// address may be stored after that.
+    /// Delete the secret of an account that was removed, and what is left of
+    /// other spellings of its address; a sign-in with the address may be
+    /// stored after that.
     ///
     /// - Parameter address: The account's address.
-    /// - Returns: What failed; it is tried again at the next launch.
+    /// - Returns: What failed for the account's own; all of it is tried again at the next launch.
     func delete(_ address: String) async -> Error? {
         defer { endTurn(address) }
-        return await deleteListed(address)
+        let failure: Error? = await deleteListed(address)
+        for other in addresses where other != address && other.lowercased() == address.lowercased() {
+            _ = await deleteListed(other)
+        }
+        return failure
     }
 
     /// Try the deletions that are left again (at launch). An address that an
@@ -86,14 +93,15 @@ final class LeftSecrets {
 
     /// A secret is about to be stored for an address again: no deletion may
     /// come after that. Waits for one under way, and for the whole removal
-    /// of an account with the address. Ends with `settled(_:)`.
+    /// of an account with the address. Another spelling stays on the list:
+    /// its item is not the one that is replaced. Ends with `settled(_:)`.
     ///
     /// - Parameter address: The address.
     /// - Returns: The addresses let go of, for `giveBack(_:service:)` when
     ///   no account uses the new secret in the end.
     func keep(_ address: String) async -> [String] {
         await takeTurn(address)
-        let left: [String] = addresses.filter { $0.lowercased() == address.lowercased() }
+        let left: [String] = addresses.filter { $0 == address }
         forget(address)
         _ = await deletion?.value
         return left
@@ -134,8 +142,7 @@ final class LeftSecrets {
             } catch {
                 return error
             }
-            // Only this spelling: the Keychain tells them apart, and another one's item may be left.
-            addresses.removeAll { $0 == address }
+            forget(address)
             return nil
         }
         deletion = next
@@ -176,10 +183,10 @@ final class LeftSecrets {
         }
     }
 
-    /// Take an address off the list, however it is capitalized.
+    /// Take an address off the list, in this spelling only: another one's item may be left.
     ///
     /// - Parameter address: The address.
     private func forget(_ address: String) {
-        addresses.removeAll { $0.lowercased() == address.lowercased() }
+        addresses.removeAll { $0 == address }
     }
 }

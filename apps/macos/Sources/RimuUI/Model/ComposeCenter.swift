@@ -159,12 +159,11 @@ public final class ComposeCenter {
 
     /// Some editors in the order the app made them.
     ///
-    /// - Parameter editors: The editors by id.
-    /// - Returns: The editors, the oldest first.
-    func inOrderMade(_ editors: [UUID: ComposeModel]) -> [ComposeModel] {
-        let known: [ComposeModel] = made.compactMap(\.model).filter { editors[$0.id] === $0 }
-        let ids: Set<UUID> = Set(known.map(\.id))
-        return known + editors.values.filter { !ids.contains($0.id) }
+    /// - Parameter editors: The editors, some perhaps twice.
+    /// - Returns: Each editor once, the oldest first.
+    func inOrderMade(_ editors: [ComposeModel]) -> [ComposeModel] {
+        let ids: Set<UUID> = Set(editors.map(\.id))
+        return made.compactMap(\.model).filter { ids.contains($0.id) }
     }
 
     /// Keep an editor that closed with a save that failed, or while

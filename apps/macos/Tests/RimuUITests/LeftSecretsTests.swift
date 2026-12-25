@@ -139,12 +139,41 @@ final class LeftSecretsTests: XCTestCase {
     func testAnAccountKeepsItsSecret() async {
         let items: Items = Items()
         let preferences: MemoryPreferences = MemoryPreferences()
-        preferences.set(["One@example.com"], forKey: LeftSecrets.addressesKey)
-        items.fill("One@example.com")
+        preferences.set(["one@example.com"], forKey: LeftSecrets.addressesKey)
+        items.fill("one@example.com")
         let (service, model) = await launch(items, preferences)
         await model.leftSecrets.retry(service: service)
         XCTAssertEqual(items.deletions.value, [])
         XCTAssertEqual(model.leftSecrets.addresses, [])
+    }
+
+    /// What could not be deleted under one spelling stays noted when the
+    /// address is connected in another one. The account's own sign-in is
+    /// left alone; the old one goes at the next launch, or with the account.
+    func testAnotherSpellingIsAnotherItem() async throws {
+        let old: String = "\(SecretStore.keychainService)|one@example.com"
+        let new: String = "\(SecretStore.keychainService)|One@example.com"
+        for relaunches in [true, false] {
+            let items: Items = Items()
+            let preferences: MemoryPreferences = MemoryPreferences()
+            items.stored.update { $0 = [old: "s3cret"] }
+            items.refused.update { $0 = [SecretStore.keychainService] }
+            let (service, model) = await launch(items, preferences)
+            try await model.removeAccount(1)
+            items.refused.update { $0 = [] }
+            let connected: Int64? = try await connect("One@example.com", in: model)
+            let added: Int64 = try XCTUnwrap(connected)
+            XCTAssertEqual(items.stored.value, [old: "s3cret", new: "fresh"])
+            XCTAssertEqual(model.leftSecrets.addresses, ["one@example.com"])
+            if relaunches {
+                let later: LeftSecrets = LeftSecrets(preferences: preferences, secrets: items.secrets)
+                await later.retry(service: service)
+                XCTAssertEqual(items.stored.value, [new: "fresh"], "the account keeps its own")
+            }
+            try await model.removeAccount(added)
+            XCTAssertEqual(items.stored.value, [:], "relaunches: \(relaunches)")
+            XCTAssertNil(preferences.object(forKey: LeftSecrets.addressesKey))
+        }
     }
 
     /// The address is noted before the account goes, so an app that ends
@@ -359,6 +388,47 @@ final class LeftSecretsTests: XCTestCase {
         try await removal.value
         XCTAssertEqual(service.removedAccounts, [1])
         XCTAssertEqual(items.stored.value, [:])
+    }
+
+    /// Cancel counts while the removal still waits for a sign-in with the
+    /// address: the account, its draft and its sign-in are as they were. The
+    /// dialog opened again is another question, whose answer counts.
+    func testCancelWhileTheRemovalWaits() async throws {
+        for asksAgain in [false, true] {
+            let items: Items = Items()
+            items.fill("one@example.com")
+            let (service, model) = await launch(items, MemoryPreferences())
+            let draft: Int64 = try service.saveDraft(
+                draftId: nil, draft: ComposeDraft(accountID: 1, to: "", subject: "Kept", markdown: "Words").info())
+            await model.openSavedDraft(draft)
+            _ = await model.leftSecrets.keep("one@example.com")
+            model.askToRemove(1)
+            await model.compose.closeWindow(try XCTUnwrap(model.compose.models.values.first))
+            let removal: Task<RemovalOutcome, Never> = Task { await model.confirmRemoval(keepsDrafts: true) }
+            try await QuickReplyFixtures.waitUntil { model.accountRemovals[1] != nil }
+            model.settings.cancelRemoval()
+            var second: Task<RemovalOutcome, Never>?
+            if asksAgain {
+                model.askToRemove(1)
+                second = Task { await model.confirmRemoval() }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            model.leftSecrets.settled("one@example.com")
+            let outcome: RemovalOutcome = await removal.value
+            XCTAssertEqual(outcome, .notRemoved)
+            if let second {
+                let answered: RemovalOutcome = await second.value
+                XCTAssertEqual(answered, .removed)
+                XCTAssertEqual(items.stored.value, [:])
+                continue
+            }
+            XCTAssertNil(model.settings.removalRequest)
+            XCTAssertEqual(service.removedAccounts, [])
+            XCTAssertEqual(try service.drafts().map(\.accountId), [1])
+            XCTAssertEqual(items.secrets.secret(for: "one@example.com"), "s3cret")
+            XCTAssertEqual(model.leftSecrets.addresses, [])
+            XCTAssertNil(model.accountRemovals[1])
+        }
     }
 
     /// A sign-in that failed, in each way, leaves the address free.

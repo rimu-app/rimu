@@ -148,10 +148,12 @@ public final class SettingsModel {
     public private(set) var selectedAccountID: Int64?
     /// What the Remove dialog asks, while it is open.
     public private(set) var removalRequest: RemovalRequest?
-    /// The editors of the drafts the Remove dialog named, by account: held
-    /// until the removal worked or the user decided against it, so that a
-    /// draft whose window closes meanwhile is still known.
-    @ObservationIgnored private(set) var namedEditors: [Int64: [ComposeModel]] = [:]
+    /// The drafts Remove dialogs named: known until the removal worked or the
+    /// user decided against it, whatever becomes of their windows.
+    @ObservationIgnored var namedDrafts: NamedDrafts = NamedDrafts()
+    /// The number of the question the Remove dialog asks: one cancelled and
+    /// asked again is another one.
+    @ObservationIgnored private(set) var removalQuestion: Int = 0
     /// The last removal that failed, shown as a banner until a removal works.
     public private(set) var removalFailure: RemovalFailure?
     /// The Add address dialog's fields, while it is open.
@@ -219,30 +221,32 @@ public final class SettingsModel {
     ///   - request: What it asks.
     ///   - editors: The editors of the drafts it names.
     func askToRemove(_ request: RemovalRequest, naming editors: [ComposeModel] = []) {
-        namedEditors[request.accountID] = editors.isEmpty ? nil : editors
+        namedDrafts.name(editors, of: request.accountID)
+        removalQuestion += 1
         removalRequest = request
     }
 
-    /// Close the Remove dialog without removing (Cancel or Esc).
+    /// Close the Remove dialog without removing (Cancel or Esc). An answer
+    /// given before counts for nothing unless the core removes the account already.
     public func cancelRemoval() {
         // After a failure the banner's Retry still has to know the drafts.
         if let accountID = removalRequest?.accountID, removalFailure?.accountID != accountID {
-            namedEditors[accountID] = nil
+            namedDrafts.forget(accountID)
         }
         removalRequest = nil
     }
 
-    /// Record the outcome of a removal: the dialog closes; a failure shows its
+    /// Record the outcome of a removal: its dialog closes; a failure shows its
     /// banner, a success clears it.
     ///
     /// - Parameters:
     ///   - failure: The failure, or `nil` when the account was removed.
     ///   - accountID: The account.
     func removalEnded(_ failure: RemovalFailure?, of accountID: Int64) {
-        if failure == nil {
-            namedEditors[accountID] = nil
+        namedDrafts.removalEnded(accountID, isRemoved: failure == nil)
+        if removalRequest?.accountID == accountID {
+            removalRequest = nil
         }
-        removalRequest = nil
         removalFailure = failure
     }
 

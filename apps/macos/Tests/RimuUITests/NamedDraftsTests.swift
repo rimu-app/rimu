@@ -178,7 +178,7 @@ final class NamedDraftsTests: XCTestCase {
         XCTAssertEqual(outcome, .removed)
         try assertKept(service, in: 2)
         XCTAssertTrue(model.compose.models.isEmpty)
-        XCTAssertTrue(model.settings.namedEditors.isEmpty)
+        XCTAssertTrue(model.settings.namedDrafts.named(for: 1).isEmpty)
     }
 
     /// The draft was opened again and changed after its first window closed:
@@ -200,6 +200,115 @@ final class NamedDraftsTests: XCTestCase {
         XCTAssertEqual(second, .removed)
         try assertKept(service, in: 2)
         XCTAssertTrue(try service.loadDraft(draftId: try XCTUnwrap(try service.drafts().first?.id)).markdown.contains("more"))
+    }
+
+    /// The draft is closed, opened again, changed and closed again while the
+    /// core removes the account: the last version is kept, once, in the
+    /// account the dialog named or the one the user chose in the second window.
+    func testTheLastVersionWrittenDuringTheRemovalIsKept() async throws {
+        for chosen in [Int64?.none, 3] {
+            let (service, model) = await makeFake()
+            service.addAccount(id: 3, email: "club@example.com", displayName: "Club")
+            service.addMailbox(id: 30, accountID: 3, name: "INBOX", kind: .inbox)
+            await model.sidebar.load()
+            let id: UUID = try await write(model, from: 1)
+            let saved: Int64 = try XCTUnwrap(try service.drafts().first?.id)
+            model.askToRemove(1)
+            service.holdRemoval()
+            let removal: Task<RemovalOutcome, Never> = Task { await model.confirmRemoval(keepsDrafts: true) }
+            try await QuickReplyFixtures.waitUntil { service.isRemoving(1) }
+            try await close(id, in: model)
+            await model.openSavedDraft(saved)
+            let second: UUID = try {
+                let editor: ComposeModel = try XCTUnwrap(model.compose.models.values.first)
+                XCTAssertNotEqual(editor.id, id)
+                editor.setMarkdown("Words, more of them")
+                editor.attach([IncomingFile(filename: "map.txt", mime: "text/plain", data: Data("a map".utf8))])
+                if let chosen {
+                    editor.chooseFrom(accountID: chosen, email: "club@example.com")
+                }
+                return editor.id
+            }()
+            try await close(second, in: model)
+            service.releaseRemoval()
+            let outcome: RemovalOutcome = await removal.value
+            XCTAssertEqual(outcome, .removed)
+
+            let entry: DraftEntry = try XCTUnwrap(try service.drafts().first)
+            XCTAssertEqual(try service.drafts().map(\.accountId), [chosen ?? 2])
+            let draft: DraftInfo = try service.loadDraft(draftId: entry.id)
+            XCTAssertTrue(draft.markdown.contains("more of them"))
+            XCTAssertEqual(draft.attachments.map(\.filename), ["plan.txt", "map.txt"])
+            await model.refreshDrafts()
+            XCTAssertEqual(model.drafts.map(\.id), [entry.id], "the list shows the one there is")
+            XCTAssertTrue(model.compose.models.isEmpty)
+        }
+    }
+
+    /// Another account was chosen in the draft, but not saved yet when its
+    /// saved version went with the old account: it is saved in the new one.
+    func testAnAccountChosenJustBeforeTheRemoval() async throws {
+        let service: RimuMailService = try await openCore()
+        let (work, personal): (Int64, Int64) = try addAccounts(service)
+        let model: AppModel = await makeModel(service)
+        let id: UUID = try await write(model, from: work)
+        model.compose.model(for: id)?.chooseFrom(accountID: personal, email: "personal@example.com")
+        model.askToRemove(work)
+        XCTAssertNil(model.settings.removalRequest?.draftsText)
+        let outcome: RemovalOutcome = await model.confirmRemoval()
+        XCTAssertEqual(outcome, .removed)
+        try await close(id, in: model)
+        try assertKept(service, in: personal)
+        await model.refreshDrafts()
+        XCTAssertEqual(model.drafts.count, 1)
+    }
+
+    /// A quick reply is named, its box closes and the removal fails: Retry
+    /// asks about it again, and Keep keeps it.
+    func testRetryNamesAClosedBox() async throws {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "work@example.com", displayName: "Work")
+        service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
+        service.addMessages([1, 2, 3], to: 10, read: true)
+        service.setThread([1, 2, 3], threadId: 100)
+        service.addAccount(id: 2, email: "personal@example.com", displayName: "Personal")
+        service.addMailbox(id: 20, accountID: 2, name: "INBOX", kind: .inbox)
+        let model: AppModel = await QuickReplyFixtures.makeModel(service)
+        await model.perform(.reply)
+        let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply)
+        quick.setUserText("Words of mine")
+        await quick.compose.saveNow()
+        model.askToRemove(1)
+        model.closeQuickReply()
+        service.failRemove(with: RimuError.Storage(message: "database is locked"))
+        let failed: RemovalOutcome = await model.confirmRemoval(keepsDrafts: true)
+        XCTAssertEqual(failed, .failed)
+        service.failRemove(with: nil)
+        let retried: RemovalOutcome = await model.retryRemoval()
+        XCTAssertEqual(retried, .notRemoved)
+        XCTAssertEqual(service.removedAccounts, [])
+        XCTAssertEqual(model.settings.removalRequest?.drafts.map(\.id), [quick.compose.id])
+        let outcome: RemovalOutcome = await model.confirmRemoval(keepsDrafts: true)
+        XCTAssertEqual(outcome, .removed)
+        let entries: [DraftEntry] = try service.drafts()
+        XCTAssertEqual(entries.map(\.accountId), [2])
+        XCTAssertTrue(try service.loadDraft(draftId: try XCTUnwrap(entries.first).id).markdown.contains("Words of mine"))
+    }
+
+    /// Nothing is left of what was named: Retry still asks before it removes anything.
+    func testRetryAsksWhenTheNamedDraftIsGone() async throws {
+        let (service, model) = await makeFake()
+        let id: UUID = try await write(model, from: 1)
+        model.askToRemove(1)
+        service.failRemove(with: RimuError.Storage(message: "database is locked"))
+        _ = await model.confirmRemoval(keepsDrafts: true)
+        service.failRemove(with: nil)
+        await model.compose.model(for: id)?.discard()
+        let retried: RemovalOutcome = await model.retryRemoval()
+        XCTAssertEqual(retried, .notRemoved)
+        XCTAssertEqual(model.settings.removalRequest?.drafts, [])
+        let outcome: RemovalOutcome = await model.confirmRemoval()
+        XCTAssertEqual(outcome, .removed)
     }
 
     /// A draft the user discarded after the dialog named it stays gone.
