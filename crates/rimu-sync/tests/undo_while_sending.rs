@@ -5,6 +5,7 @@
 mod fake_imap;
 mod move_outcomes;
 mod synced_account;
+mod undo_outcomes;
 
 use std::future::Future;
 use std::sync::Arc;
