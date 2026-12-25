@@ -69,13 +69,7 @@ enum CommandOrderFixtures {
         service.addMessages([21, 22], to: 11, read: true)
         service.addMessages([31, 32], to: 12, read: true)
         for id: UInt64 in [7, 8, 9, 21, 22, 31, 32] {
-            // As the core writes it, or it is not printed.
-            service.setDocument(
-                "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n"
-                    + "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
-                    + "style-src 'unsafe-inline'; img-src data: rimu-cid:\">\n"
-                    + "<style id=\"rimu-base\">img{max-width:100%}</style>\n</head>\n<body>\n<p>Body \(id)</p>\n"
-                    + "</body>\n</html>\n", for: id)
+            makePrintable(id, in: service)
         }
         let model: AppModel = AppModel(
             service: service,
@@ -91,6 +85,20 @@ enum CommandOrderFixtures {
         await model.selectMailbox(10)
         await model.open(7)
         return (service, model)
+    }
+
+    /// Give a message a body as the core writes it, or it is not printed.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - service: The fake.
+    static func makePrintable(_ id: UInt64, in service: FakeMailService) {
+        service.setDocument(
+            "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n"
+                + "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
+                + "style-src 'unsafe-inline'; img-src data: rimu-cid:\">\n"
+                + "<style id=\"rimu-base\">img{max-width:100%}</style>\n</head>\n<body>\n<p>Body \(id)</p>\n"
+                + "</body>\n</html>\n", for: id)
     }
 
     /// What commands left behind: the mail, what is shown and open, what can

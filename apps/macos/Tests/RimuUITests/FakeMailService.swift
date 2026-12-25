@@ -60,6 +60,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private(set) var folderCalls: [String] = []
     /// Holds a conversation list read after it was taken (see `FakeListHold`).
     let listHold: FakeListHold = FakeListHold()
+    /// Holds the next call, whichever it is, before it does anything.
+    let callHold: FakeListHold = FakeListHold()
     /// Undo closures by action id.
     private var undoActions: [Int64: () -> Void] = [:]
     /// The next action id.
@@ -3910,7 +3912,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   - body: The work.
     /// - Returns: What `body` returned.
     private func record<T>(_ name: String, _ body: () -> T) -> T {
-        locked {
+        if !Thread.isMainThread {
+            callHold.passThrough()
+        }
+        return locked {
             callLog.append(name)
             if Thread.isMainThread {
                 mainThreadCalls += 1
@@ -3927,7 +3932,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Returns: What `body` returned.
     /// - Throws: What `body` threw.
     private func recordThrowing<T>(_ name: String, _ body: () throws -> T) throws -> T {
-        try locked {
+        if !Thread.isMainThread {
+            callHold.passThrough()
+        }
+        return try locked {
             callLog.append(name)
             if Thread.isMainThread {
                 mainThreadCalls += 1
