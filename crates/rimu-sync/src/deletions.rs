@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use async_imap::Session;
 use rimu_core::Core;
-use rimu_store::{ActionId, MailboxId, OtherCopy};
+use rimu_store::{ActionId, MailboxId, OtherCopy, Refused};
 
 use crate::actions::{blocking, refusal, store, Opened, Sent};
 use crate::batches::{uid_ranges, Outcome};
@@ -72,7 +72,7 @@ pub(crate) async fn sort_out_elsewhere<S: ImapStream>(
         outcomes.push((elsewhere, Sent::refused_unsent(STILL_ELSEWHERE)));
     }
     if !unsure.is_empty() {
-        outcomes.push((unsure, Sent::Postponed { reason: ELSEWHERE_UNKNOWN.into(), tried: false }));
+        outcomes.push((unsure, Sent::Postponed { reason: ELSEWHERE_UNKNOWN.into(), refused: Refused::Before }));
     }
     Ok(clear)
 }

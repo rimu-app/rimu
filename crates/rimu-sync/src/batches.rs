@@ -11,7 +11,7 @@ use std::collections::HashSet;
 
 use async_imap::Session;
 use rimu_core::Core;
-use rimu_store::{may_delete_for_good, Action, ActionId, ActionKind, Flags, PassFence};
+use rimu_store::{may_delete_for_good, Action, ActionId, ActionKind, Flags, PassFence, Refused};
 
 use crate::actions::{
     blocking, flag_names, open_to_change, refusal, store, under_fence, FlushReport, Opened, Sent, Server, NUMBERING_UNKNOWN,
@@ -124,17 +124,17 @@ impl Flush<'_> {
                 self.report.applied += done.unwrap_or(0);
             }
             // A batch changes flags one way only, so there is no half to change back.
-            Sent::Rejected { reason, tried: _ } => {
+            Sent::Rejected { reason, refused: _ } => {
                 tracing::warn!(?batch, reason, "server refused actions; rolling them back");
                 let dropped = under_fence(core, fence, || core.store().reject_batch(ids, &reason).map(Some))?;
                 self.report.rejected += dropped.unwrap_or(0);
             }
-            Sent::Postponed { reason, tried } => {
+            Sent::Postponed { reason, refused } => {
                 let now = self.now;
                 let waits =
-                    under_fence(core, fence, || core.store().postpone_batch(ids, &reason, tried, now).map(Some))?;
+                    under_fence(core, fence, || core.store().postpone_batch(ids, &reason, refused == Refused::First, now).map(Some))?;
                 if waits == Some(false) {
-                    return self.record(group, ids, Sent::Rejected { reason, tried });
+                    return self.record(group, ids, Sent::Rejected { reason, refused });
                 }
                 tracing::info!(?batch, reason, "server refused actions for now");
                 self.waiting.extend(group.iter().filter(|a| ids.contains(&a.id)).map(|a| a.doc_id));
@@ -296,6 +296,7 @@ mod tests {
             attempts: 0,
             uidvalidity: Some(1),
             batch: batch.map(BatchId),
+            takes_back: false,
         }
     }
 

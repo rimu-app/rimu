@@ -64,7 +64,7 @@ mod unreadable_files;
 mod unsubscribe_requests;
 mod waiting;
 
-pub use actions::{Action, ActionId, ActionKind, ActionTarget, ToSend};
+pub use actions::{Action, ActionId, ActionKind, ActionTarget, Refused, ToSend};
 pub use addresses::AddressSuggestion;
 pub use backup::{
     automatic_backups, backup_summary, recover, AccountToSignIn, AutomaticBackup, Backup, BackupError, BackupFile,

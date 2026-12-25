@@ -670,6 +670,53 @@ async fn a_flag_change_refused_halfway_is_changed_back() {
     }
 }
 
+/// The connection breaks at either half of a flag change, before or after it
+/// was carried out, and the server refuses the attempt after that for good.
+/// Both flags are as they were, whichever halves were done. What another
+/// client changed since stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unanswered_flag_change_that_is_refused_then_is_taken_back_whole() {
+    let halves = ["UID STORE 1 +FLAGS", "UID STORE 1 -FLAGS"];
+    for (half, kind, before, after, expected) in [
+        (halves[0], FaultKind::NotArrived, "\\Flagged", None, Flags::FLAGGED),
+        (halves[0], FaultKind::NoAnswer, "\\Flagged", None, Flags::FLAGGED),
+        (halves[1], FaultKind::NotArrived, "\\Flagged", None, Flags::FLAGGED),
+        (halves[1], FaultKind::NoAnswer, "\\Flagged", None, Flags::FLAGGED),
+        // Read already: only the star is gone.
+        (halves[1], FaultKind::NoAnswer, "\\Flagged \\Seen", None, Flags::FLAGGED.with(Flags::SEEN)),
+        // Answered in another client.
+        (halves[1], FaultKind::NoAnswer, "\\Flagged", Some("\\Seen \\Answered"), Flags::FLAGGED.with(Flags::ANSWERED)),
+        // Another client took the star off.
+        (halves[0], FaultKind::NotArrived, "\\Flagged", Some(""), Flags::default()),
+    ] {
+        let case = format!("{half} {kind:?}, {before} at first, {after:?} since");
+        let f = Fixture::new(vec![("INBOX", mailbox("", [(1, message(1, before))]))]).await;
+        let inbox = f.id("INBOX");
+        let marked =
+            f.core.set_flags(inbox, doc(&f, inbox, "Note 1"), Flags::SEEN, Flags::FLAGGED, Duration::ZERO).unwrap();
+        f.on_server("INBOX", |m| m.fault = Some(Fault { command: half, kind, pause: None }));
+        f.flush().await.unwrap_err();
+        f.on_server("INBOX", |m| {
+            m.refuse_next_select = true;
+            if let Some(after) = after {
+                m.messages.get_mut(&1).unwrap().flags = after.into();
+            }
+        });
+        assert_eq!(f.flush().await.unwrap(), FlushReport { applied: 1, rejected: 1 }, "{case}");
+        assert!(!f.core.undo(marked.unwrap()).unwrap(), "{case}: undone already");
+        for _ in 0..2 {
+            f.sync().await;
+            let on_server = f.on_server("INBOX", |m| m.messages[&1].flags.clone());
+            let names = [(Flags::FLAGGED, "\\Flagged"), (Flags::SEEN, "\\Seen"), (Flags::ANSWERED, "\\Answered")];
+            for (flag, name) in names {
+                assert_eq!(on_server.contains(name), expected.contains(flag), "{case}: {on_server}");
+            }
+            assert_eq!(f.core.store().mailbox_copies(inbox).unwrap(), [(1, expected)], "{case}");
+            assert_nothing_queued(&f, &case);
+        }
+    }
+}
+
 /// What the user did to the message since is left alone when a change before
 /// it is refused halfway: they undid it, or marked the message themselves.
 #[tokio::test(flavor = "multi_thread")]

@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use async_imap::types::Flag;
 use async_imap::Session;
 use rimu_core::Core;
-use rimu_store::{AccountId, Action, CopiedMove, CopiedMoveId, MailboxId, PassFence, ServerPlace};
+use rimu_store::{AccountId, Action, CopiedMove, CopiedMoveId, MailboxId, PassFence, Refused, ServerPlace};
 
 use crate::actions::{blocking, copy_command, flush_lock, refusal, store, under_fence, CopiedUid, Opened, Sent};
 use crate::commands::{self, uid_fetch};
@@ -126,7 +126,7 @@ pub(crate) async fn copy_and_delete<S: ImapStream>(
         // Sent again, a move whose copy has no name would make another one.
         return Ok(match place {
             Some(_) => Sent::refused_after_change(reason),
-            None => Sent::Rejected { reason, tried: false },
+            None => Sent::Rejected { reason, refused: Refused::Later },
         });
     }
     if has_uidplus {

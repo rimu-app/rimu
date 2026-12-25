@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use rimu_model::ParsedMessage;
-use rimu_store::{ActionKind, Arrival, Flags, Location, MailboxId, MailboxRole, Store, StoreError, ToSend};
+use rimu_store::{ActionKind, Arrival, Flags, Location, MailboxId, MailboxRole, Refused, Store, StoreError, ToSend};
 
 /// A store with an inbox holding message 1 (uid 5, unread) and an empty archive.
 fn fixture() -> (tempfile::TempDir, Store, MailboxId, MailboxId) {
@@ -188,7 +188,7 @@ fn a_message_without_a_copy_stays_while_something_waits_for_it() {
     let account = store.accounts().unwrap()[0].id;
     let id = store.enqueue_move(inbox, 1, archive, 0, 0).unwrap();
     assert!(store.claim_action(id).unwrap() && store.undo_action(id).unwrap());
-    store.reject_sent_action(id, false).unwrap();
+    store.reject_sent_action(id, Refused::Before).unwrap();
     store.remove_copy(inbox, 5).unwrap();
     assert!(store.purge_orphans(account).unwrap().is_empty(), "the way back waits");
     store.settle_undone_actions(account, 0, &HashSet::from([inbox])).unwrap();
