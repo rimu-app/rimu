@@ -1122,7 +1122,8 @@ books and hands out work; the app moves messages into the system's index.
   answer to it (`COPYUID`); the note goes when the move is done
   (`copied_moves.rs` in rimu-sync). Sent again, a move whose copy has a name
   goes on after the COPY. When it was refused for good, the next sync removes
-  that copy. A copy
+  that copy, but only while the server still shows the original, not marked
+  deleted: without it the move was done, and the copy is the message. A copy
   the server did not name is never removed, since nothing tells it from
   another client's: a duplicate is better than lost mail. The sync reports
   its mailbox once (`SyncReport::copies_left`).

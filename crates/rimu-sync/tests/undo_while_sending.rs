@@ -357,6 +357,169 @@ async fn the_named_copy_of_a_refused_move_is_removed() {
     }
 }
 
+/// The original is expunged, that answer is lost, and the server refuses to
+/// open the Inbox for the attempt after. The move was done, so its copy is
+/// the message and stays, also when the message has a copy in a third mailbox.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_copy_of_a_finished_move_stays_whatever_other_copies_there_are() {
+    let f = Fixture::new(vec![
+        ("INBOX", mailbox("", [(1, message(1, ""))])),
+        ("Archive", mailbox("\\Archive", [(2, message(2, ""))])),
+        ("Work", mailbox("", [(1, message(1, ""))])),
+    ])
+    .await;
+    archive_with_fault(&f, "UID EXPUNGE", FaultKind::NoAnswer).await;
+    f.on_server("INBOX", |m| m.refuse_next_select = true);
+    f.sync().await;
+    f.sync().await;
+    assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive"), uids(&f, "Work")), (vec![], vec![2, 3], vec![1]));
+    assert_eq!((here(&f, "INBOX"), here(&f, "Archive")), (own(&[]), own(&["Note 1", "Note 2"])));
+    assert_nothing_queued(&f, "finished");
+}
+
+/// When the user undoes the move of a [`a_move_by_copy_ends_well_wherever_it_stops`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Undone {
+    /// Not at all.
+    Never,
+    /// While the server is busy with the command that goes wrong.
+    Meanwhile,
+    /// After that.
+    After,
+}
+
+/// How many copies of message 1 are left in the Inbox and in Archive.
+const MOVED: (usize, usize) = (0, 1);
+/// As before the move.
+const IN_PLACE: (usize, usize) = (1, 0);
+/// In place, with a copy nobody can tell to be the move's.
+const IN_BOTH: (usize, usize) = (1, 1);
+/// Moved, with another such copy.
+const MOVED_TWICE: (usize, usize) = (0, 2);
+
+/// A move by COPY, a deletion mark and EXPUNGE, where one of the three does
+/// not arrive, is carried out without an answer, or is refused; undone or
+/// not; and sent again to a server that opens the Inbox or refuses to.
+///
+/// Message 1 is never lost, and both sides agree after two syncs with nothing
+/// left to send. A second copy stays only where the server did not name the
+/// first one, and is told once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_by_copy_ends_well_wherever_it_stops() {
+    use FaultKind::{NoAnswer, NotArrived, Refused};
+    // The command, what happens to it, whether the server names copies, and
+    // the outcome: kept and sent again, kept and refused then, undone and
+    // sent again, undone and refused then.
+    let table = [
+        ("UID COPY", NotArrived, true, [MOVED, IN_PLACE, IN_PLACE, IN_PLACE]),
+        ("UID COPY", NoAnswer, true, [MOVED_TWICE, IN_BOTH, IN_BOTH, IN_BOTH]),
+        ("UID COPY", Refused, true, [IN_PLACE; 4]),
+        ("UID STORE", NotArrived, true, [MOVED, IN_PLACE, IN_PLACE, IN_PLACE]),
+        ("UID STORE", NoAnswer, true, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
+        ("UID STORE", Refused, true, [IN_PLACE; 4]),
+        ("UID EXPUNGE", NotArrived, true, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
+        ("UID EXPUNGE", NoAnswer, true, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
+        ("UID EXPUNGE", Refused, true, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
+        ("UID COPY", NotArrived, false, [MOVED, IN_PLACE, IN_PLACE, IN_PLACE]),
+        ("UID COPY", NoAnswer, false, [MOVED_TWICE, IN_BOTH, IN_BOTH, IN_BOTH]),
+        ("UID COPY", Refused, false, [IN_PLACE; 4]),
+        ("UID STORE", NotArrived, false, [MOVED_TWICE, IN_BOTH, IN_BOTH, IN_BOTH]),
+        ("UID STORE", NoAnswer, false, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
+        ("UID STORE", Refused, false, [IN_BOTH; 4]),
+        ("UID EXPUNGE", NotArrived, false, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
+        ("UID EXPUNGE", NoAnswer, false, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
+        ("UID EXPUNGE", Refused, false, [MOVED, MOVED, IN_PLACE, IN_PLACE]),
+    ];
+    // Every row at the same time: each has a server and a store of its own.
+    let rows: Vec<_> = table.into_iter().map(|row| tokio::spawn(wrong_outcomes(row))).collect();
+    let mut wrong = Vec::new();
+    for row in rows {
+        wrong.extend(row.await.unwrap());
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A row of the table of [`a_move_by_copy_ends_well_wherever_it_stops`].
+type StoppedAt = (&'static str, FaultKind, bool, [(usize, usize); 4]);
+
+/// Run one row of that table, with every time to undo and both answers after.
+///
+/// Input: the row. Returns a line for each case that ended otherwise.
+async fn wrong_outcomes((command, kind, named, outcomes): StoppedAt) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for undone in [Undone::Never, Undone::Meanwhile, Undone::After] {
+        for refused in [false, true] {
+            let too_late = (command, kind, named, undone) == ("UID EXPUNGE", FaultKind::Refused, false, Undone::After);
+            let kept = undone == Undone::Never || too_late;
+            let expected = outcomes[usize::from(!kept) * 2 + usize::from(refused)];
+            let found = stopped_move(command, kind, named, undone, refused).await;
+            let told = usize::from(expected == IN_BOTH || expected == MOVED_TWICE);
+            if found != (expected, expected, told) {
+                wrong.push(format!(
+                    "{command} {kind:?}, named: {named}, undone: {undone:?}, then refused: {refused}: \
+                     {found:?} instead of {expected:?}"
+                ));
+            }
+        }
+    }
+    wrong
+}
+
+/// One case of [`a_move_by_copy_ends_well_wherever_it_stops`].
+///
+/// Inputs: the command, what happens to it, whether the server names copies,
+/// when the move is undone and whether the Inbox is refused once after that.
+/// Checks that nothing is queued and message 2 is untouched. Returns the
+/// copies of message 1 in the Inbox and in Archive on the server and here,
+/// and how many copies the syncs reported as left.
+async fn stopped_move(
+    command: &'static str,
+    kind: FaultKind,
+    named: bool,
+    undone: Undone,
+    refused: bool,
+) -> ((usize, usize), (usize, usize), usize) {
+    let f = account().await;
+    let pause = (undone == Undone::Meanwhile).then(|| Arc::new(Barrier::new(2)));
+    f.on_server("INBOX", |m| {
+        m.no_move = true;
+        m.no_copyuid = !named;
+        m.fault = Some(Fault { command, kind, pause: pause.clone() });
+    });
+    let archived = archive(&f);
+    let meanwhile = async {
+        if let Some(pause) = pause {
+            pause.wait().await;
+            assert!(f.core.undo(archived).unwrap());
+            pause.wait().await;
+        }
+    };
+    let (flushed, ()) = tokio::join!(f.flush(), meanwhile);
+    assert_eq!(flushed.is_err(), kind != FaultKind::Refused, "{command} {kind:?}");
+    if undone == Undone::After {
+        // A move that was rolled back has nothing to undo, and one that is
+        // done cannot be undone before a sync found its copy.
+        let done = kind != FaultKind::Refused || (command == "UID EXPUNGE" && named);
+        assert_eq!(f.core.undo(archived).unwrap(), done, "{command} {kind:?}");
+    }
+    f.on_server("INBOX", |m| m.refuse_next_select = refused);
+    // A pass of its own: one that is refused the Inbox would end there.
+    f.flush().await.unwrap();
+    f.on_server("INBOX", |m| m.refuse_next_select = false);
+    let mut told = 0;
+    for _ in 0..2 {
+        told += f.sync().await.copies_left.len();
+    }
+    assert_nothing_queued(&f, command);
+    let count = |found: Vec<String>| found.iter().filter(|subject| *subject == "Note 1").count();
+    assert_eq!(on_server(&f, "Archive").iter().filter(|subject| *subject == "Note 2").count(), 1);
+    (
+        (count(on_server(&f, "INBOX")), count(on_server(&f, "Archive"))),
+        (count(here(&f, "INBOX")), count(here(&f, "Archive"))),
+        told,
+    )
+}
+
 /// Texts as strings.
 fn own(texts: &[&str]) -> Vec<String> {
     texts.iter().map(|text| text.to_string()).collect()

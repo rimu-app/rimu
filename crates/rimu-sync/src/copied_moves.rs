@@ -5,7 +5,7 @@
 //! an answer. The copy is noted before it is made
 //! ([`rimu_store::Store::note_copied_move`]). When the server names it
 //! (`COPYUID`), a move sent again goes on after the COPY, and one refused for
-//! good has its copy removed. A copy
+//! good has its copy removed, as long as the original is still there. A copy
 //! the server did not name is never removed, since nothing tells it from one
 //! another client made.
 
@@ -152,7 +152,9 @@ fn forget(core: &Core, fence: &PassFence, note: Option<CopiedMoveId>) -> Result<
 /// Inputs: the core, the pass's fence, the session, the account and the
 /// mailboxes the server listed whole in this pass. No action is sent
 /// meanwhile. The copy of a move that was refused for good is removed when
-/// the server named it to that move. What the server refuses is tried again after the next sync.
+/// the server named it to that move and still has the original, unmarked;
+/// without the original the move was done after all, and the copy is the
+/// message. What the server refuses is tried again after the next sync.
 /// Returns the mailboxes in which a copy stays that nobody can tell to be the
 /// move's ([`rimu_store::Store::settle_unnamed_copies`]); errors mean the
 /// connection is unusable or the account was removed.
@@ -177,7 +179,7 @@ pub(crate) async fn settle<S: ImapStream>(
     Ok(twice.unwrap_or_default())
 }
 
-/// Remove the copy of a refused move.
+/// Remove the copy of a refused move, if its original is there.
 ///
 /// Inputs: the core, the pass's fence, the session, the copy and whether the
 /// server has UIDPLUS (without it the copy is only marked deleted, as the
@@ -190,8 +192,13 @@ async fn remove_unwanted<S: ImapStream>(
     copied: &CopiedMove,
     has_uidplus: bool,
 ) -> Result<()> {
-    let CopiedMove { id, copy, .. } = copied;
-    let marked = match look(session, copy).await? {
+    let CopiedMove { id, original, copy } = copied;
+    let mut there = look(session, original).await?;
+    if there == Ok(Found::There) {
+        // Last, so that its mailbox stays open for the removal.
+        there = look(session, copy).await?;
+    }
+    let marked = match there {
         Ok(Found::There) => refusal(store(session, copy.uid, "+FLAGS.SILENT (\\Deleted)").await)?,
         Ok(Found::Marked | Found::Gone) => return forget(core, fence, Some(*id)),
         Err(reason) => Some(reason),
