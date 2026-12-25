@@ -9,6 +9,9 @@ public enum RemovalOutcome: Equatable, Sendable {
     case removedLast
     /// The removal failed; nothing changed (the banner offers Retry).
     case failed
+    /// Nothing was removed: the dialog asks again, about a draft it did not
+    /// name before, or it was cancelled meanwhile.
+    case notRemoved
 }
 
 /// Accounts in Settings: editing details and removing an account.
@@ -18,18 +21,45 @@ extension AppModel {
         SenderAddresses.own(sidebar.accounts)
     }
 
-    /// Remove the account the Remove dialog asks about ("Remove").
+    /// "Remove account…": open the Remove dialog, which names the account's open drafts.
     ///
-    /// - Returns: How it ended; nothing happens without an open dialog.
-    @discardableResult
-    public func confirmRemoval() async -> RemovalOutcome {
-        guard let accountID = settings.removalCandidate else {
-            return .failed
-        }
-        return await remove(accountID)
+    /// - Parameter accountID: The account.
+    public func askToRemove(_ accountID: Int64) {
+        settings.askToRemove(removalRequest(for: accountID))
     }
 
-    /// Try the failed removal again (the banner's Retry).
+    /// Remove the account the Remove dialog asks about ("Remove", "Keep
+    /// Draft in <Account>"). An answer counts only for the drafts the dialog
+    /// named: with another one open by now it asks again, and so it does
+    /// when the account to keep them is another one by now.
+    ///
+    /// - Parameter keepsDrafts: Whether the open drafts go to the account the dialog names.
+    /// - Returns: How it ended; nothing happens without an open dialog.
+    @discardableResult
+    public func confirmRemoval(keepsDrafts: Bool = false) async -> RemovalOutcome {
+        guard let asked = settings.removalRequest else {
+            return .notRemoved
+        }
+        // A box just left may turn out to hold what it could not save.
+        await compose.closingFinished()
+        await sendsStarted(from: asked.accountID)
+        guard settings.removalRequest == asked else {
+            return .notRemoved
+        }
+        let now: RemovalRequest = removalRequest(for: asked.accountID)
+        guard asked.covers(now), !keepsDrafts || now.keeper?.accountID == asked.keeper?.accountID else {
+            settings.askToRemove(now)
+            return .notRemoved
+        }
+        let named: Set<UUID> = Set(asked.drafts.map(\.id))
+        if keepsDrafts, let keeper = asked.keeper {
+            return await remove(asked.accountID, drafts: .move(named, to: keeper.accountID))
+        }
+        return await remove(asked.accountID, drafts: .delete(named))
+    }
+
+    /// Try the failed removal again (the banner's Retry). With open drafts
+    /// of the account the dialog asks about them again.
     ///
     /// - Returns: How it ended.
     @discardableResult
@@ -37,17 +67,24 @@ extension AppModel {
         guard let accountID = settings.removalFailure?.accountID else {
             return .failed
         }
-        return await remove(accountID)
+        let request: RemovalRequest = removalRequest(for: accountID)
+        guard request.drafts.isEmpty else {
+            settings.askToRemove(request)
+            return .notRemoved
+        }
+        return await remove(accountID, drafts: .delete([]))
     }
 
     /// Remove an account and record the outcome in the Settings model.
     ///
-    /// - Parameter accountID: The account.
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - drafts: What becomes of its open drafts.
     /// - Returns: How it ended.
-    private func remove(_ accountID: Int64) async -> RemovalOutcome {
+    private func remove(_ accountID: Int64, drafts: RemovedDrafts) async -> RemovalOutcome {
         let name: String = sidebar.accounts.first { $0.id == accountID }.map(AccountText.name(of:)) ?? ""
         do {
-            try await removeAccount(accountID)
+            try await removeAccount(accountID, drafts: drafts)
         } catch {
             settings.removalEnded(RemovalFailure(accountID: accountID, name: name))
             return .failed
@@ -211,15 +248,18 @@ extension AppModel {
     /// opens onboarding. Asked again while it runs, the second request waits
     /// for the first and ends as it does.
     ///
-    /// - Parameter accountID: The account.
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - drafts: What the user chose for its open drafts; one that is not
+    ///     named stays open, without an account.
     /// - Throws: The core's error; nothing is changed then.
-    public func removeAccount(_ accountID: Int64) async throws {
+    func removeAccount(_ accountID: Int64, drafts: RemovedDrafts = .delete([])) async throws {
         if let removal = accountRemovals[accountID] {
             try await removal.value
             return
         }
         let removal: Task<Void, Error> = Task { @MainActor in
-            try await self.performRemoval(of: accountID)
+            try await self.performRemoval(of: accountID, drafts: drafts)
         }
         accountRemovals[accountID] = removal
         defer { accountRemovals[accountID] = nil }
@@ -230,17 +270,19 @@ extension AppModel {
     /// account (a round, a delivery pass, a send, live updates) and what its
     /// running work reports is dropped (no failure, Activity entry or
     /// notification); the core's removal stops that work and waits for it
-    /// before deleting, then the app moves drafts open in windows to another
-    /// account (`settleDrafts`), waits for its own side of the work, and lets
+    /// before deleting, then the app deletes or moves the account's open
+    /// drafts as the user chose (`settleDrafts`), waits for its own side of the work, and lets
     /// go of what it keeps for the account (its secret, "New mail from",
     /// the Activity filter, sync state, undo offers, notification settings,
     /// sidebar expansion, tabs, the rule editor). Account ids are never
     /// issued twice, so whatever still holds the id afterwards names no
     /// account. A failed removal lets the account work again.
     ///
-    /// - Parameter accountID: The account.
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - drafts: What becomes of its open drafts.
     /// - Throws: The core's error; nothing is changed then.
-    private func performRemoval(of accountID: Int64) async throws {
+    private func performRemoval(of accountID: Int64, drafts: RemovedDrafts) async throws {
         guard let section = sidebar.sections.first(where: { $0.id == accountID }) else {
             return
         }
@@ -258,7 +300,7 @@ extension AppModel {
             push.endRemoval(accountID)
             throw error
         }
-        await settleDrafts(ofRemoved: accountID, mailboxes: mailboxes)
+        await settleDrafts(ofRemoved: accountID, mailboxes: mailboxes, chosen: drafts)
         await round?.value
         await pass?.value
         if let error = await leftSecrets.delete(account.email) {

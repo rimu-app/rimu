@@ -146,8 +146,8 @@ public final class SettingsModel {
     public private(set) var pane: SettingsPane = .accounts
     /// The account selected in the Accounts pane.
     public private(set) var selectedAccountID: Int64?
-    /// The account the Remove dialog asks about, while it is open.
-    public private(set) var removalCandidate: Int64?
+    /// What the Remove dialog asks, while it is open.
+    public private(set) var removalRequest: RemovalRequest?
     /// The last removal that failed, shown as a banner until a removal works.
     public private(set) var removalFailure: RemovalFailure?
     /// The Add address dialog's fields, while it is open.
@@ -208,16 +208,17 @@ public final class SettingsModel {
         selectedAccountID = accountID
     }
 
-    /// Open the Remove dialog for an account ("Remove account…").
+    /// Open the Remove dialog ("Remove account…", `AppModel.askToRemove`),
+    /// or change what an open one asks.
     ///
-    /// - Parameter accountID: The account.
-    public func askToRemove(_ accountID: Int64) {
-        removalCandidate = accountID
+    /// - Parameter request: What it asks.
+    func askToRemove(_ request: RemovalRequest) {
+        removalRequest = request
     }
 
     /// Close the Remove dialog without removing (Cancel or Esc).
     public func cancelRemoval() {
-        removalCandidate = nil
+        removalRequest = nil
     }
 
     /// Record the outcome of a removal: the dialog closes; a failure shows its
@@ -225,7 +226,7 @@ public final class SettingsModel {
     ///
     /// - Parameter failure: The failure, or `nil` when the account was removed.
     func removalEnded(_ failure: RemovalFailure?) {
-        removalCandidate = nil
+        removalRequest = nil
         removalFailure = failure
     }
 

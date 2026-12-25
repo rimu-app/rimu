@@ -45,9 +45,11 @@ enum QuitRequest: CaseIterable, Equatable {
 /// is held. Only behind a modal dialog, which may have been opened from a
 /// main-actor task, it is refused too.
 ///
-/// An ordinary quit that leaves a draft unsaved ends there: nothing was sent
-/// or stopped, the app shows the draft, and the next quit tries again. The
-/// Mac's own request goes on whatever became of the saves.
+/// An ordinary quit that leaves a draft unsaved asks about it, one draft
+/// after another: go on without it, save it again, or stay. When the user
+/// stays, the app shows the drafts and the next quit starts anew. The Mac's
+/// own request goes on whatever became of the saves; it asks nothing, and
+/// answers a question that is open.
 @MainActor
 final class QuitCoordinator {
     /// How far the quit is.
@@ -111,48 +113,72 @@ final class QuitCoordinator {
             Task { @MainActor in await self.carryOut(work) }
         case .preparing(let isHeld, let ends):
             stage = .preparing(isHeld: isHeld || holds, sessionEnds: ends || sessionEnds)
+            if ends || sessionEnds {
+                work.dropQuestion()
+            } else {
+                work.showQuestion()
+            }
         }
         return holds ? .terminateLater : .terminateCancel
     }
 
     /// Save, send, save what was written while mail was sent, and stop; then
-    /// quit. An ordinary quit ends at a save that did not work out.
+    /// quit. An ordinary quit ends where the user cancels it.
     ///
     /// - Parameter work: The steps.
     private func carryOut(_ work: QuitWork) async {
-        guard goesOn(after: await work.save(), work) else {
+        var givenUp: Set<UUID> = []
+        guard await goesOn(work, without: &givenUp) else {
             return
         }
         await work.send()
-        guard goesOn(after: await work.save(), work) else {
+        guard await goesOn(work, without: &givenUp) else {
             return
         }
         await work.stop()
         finish()
     }
 
-    /// Whether the quit goes on after the saves. If not, the app stays: its
-    /// drafts are shown, and the next request starts anew.
+    /// Whether the session ends, which nothing may keep waiting.
+    private var sessionEnds: Bool {
+        switch stage {
+        case .preparing(_, let ends):
+            return ends
+        case .idle, .ready:
+            return false
+        }
+    }
+
+    /// Save, and ask about what is not saved until everything is, or the
+    /// user quits without it. If the user cancels, the app stays: its drafts
+    /// are shown, and the next request starts anew.
     ///
     /// - Parameters:
-    ///   - preparation: How the saves ended.
     ///   - work: The steps.
-    /// - Returns: `true` when everything is saved, or the session ends.
-    private func goesOn(after preparation: QuitPreparation, _ work: QuitWork) -> Bool {
-        let unsaved: [UUID]
-        switch preparation {
-        case .saved:
-            return true
-        case .failed(let editors), .timedOut(let editors):
-            unsaved = editors
-        }
-        switch stage {
-        case .preparing(_, sessionEnds: true):
-            return true
-        case .preparing(_, sessionEnds: false), .idle, .ready:
-            stage = .idle
-            work.stay(unsaved)
-            return false
+    ///   - givenUp: The editors the user quits without; more are added.
+    /// - Returns: Whether the quit goes on; always when the session ends.
+    private func goesOn(_ work: QuitWork, without givenUp: inout Set<UUID>) async -> Bool {
+        while true {
+            let unsaved: [UUID] = await work.save(givenUp).unsaved
+            if unsaved.isEmpty || sessionEnds {
+                return true
+            }
+            asking: for editor in unsaved {
+                let answer: QuitAnswer = await work.ask(editor)
+                if sessionEnds {
+                    return true
+                }
+                switch answer {
+                case .quitAnyway:
+                    givenUp.insert(editor)
+                case .tryAgain:
+                    break asking
+                case .cancel:
+                    stage = .idle
+                    work.stay(unsaved.filter { !givenUp.contains($0) })
+                    return false
+                }
+            }
         }
     }
 

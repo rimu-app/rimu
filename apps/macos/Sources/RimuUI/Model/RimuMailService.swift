@@ -531,13 +531,16 @@ public final class RimuMailService: MailService {
             outboxID: reply.outboxId, organizerName: reply.organizerName, previous: reply.previous.map(InviteBridge.stored))
     }
 
-    /// Forwards to `Rimu.restoreInviteAnswer(messageId:previous:)`.
+    /// Forwards to `Rimu.undoInviteAnswer(messageId:outboxId:previous:)`.
     ///
     /// - Parameters:
     ///   - messageID: The message.
+    ///   - outboxID: The queued reply.
     ///   - previous: The answer to put back, or `nil` for none.
-    public func restoreInviteAnswer(messageID: UInt64, previous: StoredInviteAnswer?) throws {
-        try core.restoreInviteAnswer(messageId: messageID, previous: previous.map(InviteBridge.coreStored))
+    /// - Returns: Whether it was undone.
+    public func undoInviteAnswer(messageID: UInt64, outboxID: Int64, previous: StoredInviteAnswer?) throws -> Bool {
+        try core.undoInviteAnswer(
+            messageId: messageID, outboxId: outboxID, previous: previous.map(InviteBridge.coreStored))
     }
 
     /// Forwards to `Rimu.inviteIcs(messageId:)`.

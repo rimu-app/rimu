@@ -147,6 +147,96 @@ final class QuitUnsavedDraftTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(model.compose.model(for: editor)).draft.markdown.contains("Almost lost"))
     }
 
+    /// The question's words: the subject and the reason, in the app's own words for a full disk.
+    func testTheWording() async throws {
+        let question: QuitQuestion = QuitQuestion(subject: "Q1 roadmap review", reason: "Not enough disk space.")
+        XCTAssertEqual(question.title, "“Q1 roadmap review” isn't saved")
+        XCTAssertEqual(QuitQuestion(subject: "", reason: "").title, "(no subject) isn't saved")
+        let (service, model) = await makeApp()
+        let editor: ComposeModel = try await compose("Unsaved", in: model)
+        for (message, reason) in [
+            ("database error: database or disk is full", "Not enough disk space."),
+            ("I/O error on drafts/1: No space left on device (os error 28)", "Not enough disk space."),
+            ("database error: database is locked", "Database error: database is locked."),
+        ] {
+            service.failSave(with: RimuError.Storage(message: message))
+            _ = await model.prepareForQuit(timeout: .seconds(5))
+            XCTAssertEqual(editor.unsavedReason, reason)
+        }
+        service.failSave(with: nil)
+        let saved: QuitPreparation = await model.prepareForQuit(timeout: .seconds(5))
+        XCTAssertEqual(saved, .saved)
+        service.saveDelay = 0.3
+        editor.setSubject("Changed")
+        let late: QuitPreparation = await model.prepareForQuit(timeout: .milliseconds(20))
+        XCTAssertEqual(late, .timedOut([editor.id]))
+        XCTAssertEqual(editor.unsavedReason, "Saving took too long.")
+        editor.beginAddition()
+        XCTAssertEqual(editor.unsavedReason, "Still adding a file or a template.")
+        editor.additionFailed("Could not read the file: gone")
+        XCTAssertEqual(editor.unsavedReason, "Could not read the file: gone.")
+        editor.endAddition()
+    }
+
+    /// Return tries again, Esc cancels, the arrows go on.
+    func testTheKeys() async throws {
+        for (key, expected) in [(PaletteKey.run, QuitAnswer.tryAgain), (.close, .cancel)] {
+            let question: QuitQuestionModel = QuitQuestionModel()
+            let answer: Task<QuitAnswer, Never> = Task { await question.ask(QuitQuestion(subject: "A", reason: "B.")) }
+            try await QuickReplyFixtures.waitUntil { question.question != nil }
+            XCTAssertFalse(question.handleKey(.up))
+            XCTAssertFalse(question.handleKey(.down))
+            XCTAssertTrue(question.handleKey(key))
+            let given: QuitAnswer = await answer.value
+            XCTAssertEqual(given, expected)
+            XCTAssertNil(question.question)
+        }
+    }
+
+    /// The whole quit over the model: it asks about the draft over the main
+    /// window, closing what is open there; Cancel shows the draft, and Try
+    /// Again goes on once the save works.
+    func testTheQuestionInTheApp() async throws {
+        let (service, model) = await makeApp()
+        let editor: ComposeModel = try await compose("Unsaved", in: model)
+        service.failSave(with: RimuError.Storage(message: "database error: database or disk is full"))
+        var quits: Int = 0
+        let quit: QuitCoordinator = QuitCoordinator(allowTermination: {}, quitAgain: { quits += 1 })
+        let work: QuitWork = model.quitWork(timeout: .seconds(5))
+        model.tabs.openMenu()
+        XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work), .terminateCancel)
+        try await QuickReplyFixtures.waitUntil { model.quitQuestion.question != nil }
+        XCTAssertFalse(model.tabs.isMenuOpen)
+        XCTAssertEqual(model.quitQuestion.question?.title, "“Unsaved” isn't saved")
+        XCTAssertEqual(model.quitQuestion.question?.reason, "Not enough disk space.")
+        XCTAssertEqual(model.compose.takePendingOpen(), [], "the draft is not shown before the answer")
+        model.quitQuestion.answer(.cancel)
+        try await QuickReplyFixtures.waitUntil { !model.compose.pendingOpen.isEmpty }
+        XCTAssertEqual(model.compose.takePendingOpen(), [editor.id])
+        XCTAssertEqual(quits, 0)
+
+        XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work), .terminateCancel)
+        try await QuickReplyFixtures.waitUntil { model.quitQuestion.question != nil }
+        service.failSave(with: nil)
+        model.quitQuestion.answer(.tryAgain)
+        try await QuickReplyFixtures.waitUntil { quits == 1 }
+        XCTAssertEqual(service.savedDraft(try XCTUnwrap(editor.savedDraftID))?.subject, "Unsaved")
+    }
+
+    /// Quit Anyway quits though the draft still cannot be saved.
+    func testQuittingWithoutTheDraft() async throws {
+        let (service, model) = await makeApp()
+        let editor: ComposeModel = try await compose("Unsaved", in: model)
+        service.failSave(with: RimuError.Storage(message: "database error: database or disk is full"))
+        var quits: Int = 0
+        let quit: QuitCoordinator = QuitCoordinator(allowTermination: {}, quitAgain: { quits += 1 })
+        XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: model.quitWork(timeout: .seconds(5))), .terminateCancel)
+        try await QuickReplyFixtures.waitUntil { model.quitQuestion.question != nil }
+        model.quitQuestion.answer(.quitAnyway)
+        try await QuickReplyFixtures.waitUntil { quits == 1 }
+        XCTAssertNil(editor.savedDraftID)
+    }
+
     /// The whole quit over the model: refused while the draft is unsaved, with live updates going on, then let through.
     func testTheTerminationDecision() async throws {
         let (service, model) = await makeApp()
@@ -159,7 +249,10 @@ final class QuitUnsavedDraftTests: XCTestCase {
         XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work), .terminateCancel)
         try await QuickReplyFixtures.waitUntil { self.mainWindowShown == 1 }
         XCTAssertEqual(quits, 0)
+        try await QuickReplyFixtures.waitUntil { model.quitQuestion.question != nil }
         XCTAssertNotNil(service.observer, "live updates go on")
+        model.quitQuestion.answer(.cancel)
+        try await QuickReplyFixtures.waitUntil { self.mainWindowShown == 2 }
         service.failSave(with: nil)
         XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: work), .terminateCancel)
         try await QuickReplyFixtures.waitUntil { quits == 1 }

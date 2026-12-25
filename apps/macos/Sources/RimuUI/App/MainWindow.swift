@@ -130,6 +130,9 @@ public struct MainWindow: View {
             if let request = model.deletionRequest(inMessageWindow: nil) {
                 DeletionDialog(model: model, request: request)
             }
+            if let question = model.quitQuestion.question {
+                QuitQuestionDialog(model: model.quitQuestion, question: question)
+            }
         }
         .modifier(KeyCommands(
             perform: { command in model.start(command) },

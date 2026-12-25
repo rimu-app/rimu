@@ -122,7 +122,7 @@ extension ComposeModel {
             await storeForwardLink(draftID: saved)
             onDraftsChanged?()
         } catch {
-            saveError = "Could not save the draft: \(ErrorText.describe(error))"
+            saveError = Self.saveFailed + ErrorText.describe(error)
             onSaveFailed?(self)
         }
     }
@@ -402,6 +402,22 @@ extension ComposeModel {
         } else if shouldSave {
             await saveNow()
         }
+    }
+
+    /// What `saveError` begins with for a save that failed; the reason follows.
+    static let saveFailed: String = "Could not save the draft: "
+
+    /// Why the draft was not saved for a quit: what the save said, else what
+    /// could not be added to it, or what is not over yet.
+    var unsavedReason: String {
+        if let saveError {
+            return UnsavedReason.text(
+                saveError.hasPrefix(Self.saveFailed) ? String(saveError.dropFirst(Self.saveFailed.count)) : saveError)
+        }
+        if let lastFailedAddition, attachmentNotice == lastFailedAddition {
+            return UnsavedReason.text(lastFailedAddition)
+        }
+        return isAdding ? UnsavedReason.text(Self.stillAdding) : UnsavedReason.tooSlow
     }
 
     /// Whether the editor holds something of the user's that is saved

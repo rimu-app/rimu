@@ -119,6 +119,8 @@ public enum WindowOverlay: CaseIterable, Sendable {
     case folderDeleteDialog
     /// The confirmation before mail is deleted for good, asked in the main window.
     case deletionDialog
+    /// The question about a draft that is not saved at a quit.
+    case quitDialog
 
     /// Whether the overlay is open.
     ///
@@ -155,6 +157,50 @@ public enum WindowOverlay: CaseIterable, Sendable {
             return model.folderDelete != nil
         case .deletionDialog:
             return model.deletionRequest(inMessageWindow: nil) != nil
+        case .quitDialog:
+            return model.quitQuestion.question != nil
+        }
+    }
+
+    /// Close the overlay without choosing anything in it.
+    ///
+    /// - Parameter model: The app model.
+    @MainActor
+    func close(in model: AppModel) {
+        guard isOpen(in: model) else {
+            return
+        }
+        switch self {
+        case .palette:
+            model.palette.close()
+        case .tabsMenu:
+            model.tabs.closeMenu()
+        case .movePicker:
+            model.closeMovePicker()
+        case .sortMenu:
+            model.closeSortMenu()
+        case .rowMenu:
+            model.closeRowMenu()
+        case .snoozePicker:
+            model.closeSnoozePicker()
+        case .trackersPopover:
+            model.reader.closeTrackers()
+        case .whyPopover:
+            model.reader.closeWhy()
+        case .remoteContentPopover:
+            model.reader.closeRemoteContent()
+        case .unsubscribePopover:
+            model.reader.closeUnsubscribe()
+        case .translationMenu:
+            model.reader.closeTranslationMenu()
+        case .inviteMenu:
+            model.reader.closeInviteMenu()
+        case .folderDeleteDialog:
+            model.cancelFolderDelete()
+        case .deletionDialog:
+            model.cancelDeletion()
+        case .quitDialog:
+            model.quitQuestion.answer(.cancel)
         }
     }
 }

@@ -10,6 +10,16 @@ enum QuitPreparation: Equatable, Sendable {
     /// A save was not over in time. The editors it was for.
     case timedOut([UUID])
 
+    /// The editors with something unsaved, in the order they are asked about.
+    var unsaved: [UUID] {
+        switch self {
+        case .saved:
+            return []
+        case .failed(let editors), .timedOut(let editors):
+            return editors
+        }
+    }
+
     /// The outcome of several editors' saves together: a failure counts
     /// for more than a save that is not over.
     ///
@@ -38,8 +48,14 @@ enum QuitPreparation: Equatable, Sendable {
 /// What the app does around a quit, step by step (`QuitCoordinator` decides
 /// which of them happen).
 struct QuitWork {
-    /// Save the open drafts, within a time limit.
-    let save: @MainActor () async -> QuitPreparation
+    /// Save the open drafts, within a time limit, but for these editors'.
+    let save: @MainActor (_ givenUp: Set<UUID>) async -> QuitPreparation
+    /// Ask about an editor whose draft is not saved.
+    let ask: @MainActor (UUID) async -> QuitAnswer
+    /// Bring the open question to the front: a quit was asked for again.
+    let showQuestion: @MainActor () -> Void
+    /// Answer the open question with Quit Anyway: the session ends, which waits for nobody.
+    let dropQuestion: @MainActor () -> Void
     /// Send the mail that waits in the Outbox.
     let send: @MainActor () async -> Void
     /// Stop what runs in the background. The app is not usable after it.

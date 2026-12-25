@@ -260,17 +260,20 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     ///   - messageID: The message whose stored invitation is answered.
     ///   - answer: The answer.
     ///   - undoSeconds: The undo-send delay; 0 sends at the next delivery.
-    /// - Returns: The queued reply (for `cancelSend`), the organizer's name and the answer it replaced.
+    /// - Returns: The queued reply (for `undoInviteAnswer`), the organizer's name and the answer it replaced.
     /// - Throws: `RimuError` on failure; nothing is queued or stored then.
     func answerInvite(messageID: UInt64, answer: InviteAnswer, undoSeconds: UInt32) throws -> InviteReply
 
-    /// Put back the answer stored before an undone reply (`nil`: no answer).
+    /// Take an answer back: cancel its queued reply and put back the answer
+    /// stored before, both or neither.
     ///
     /// - Parameters:
     ///   - messageID: The message whose invitation was answered.
-    ///   - previous: The answer `answerInvite` replaced.
-    /// - Throws: `RimuError` on failure.
-    func restoreInviteAnswer(messageID: UInt64, previous: StoredInviteAnswer?) throws
+    ///   - outboxID: The queued reply.
+    ///   - previous: The answer `answerInvite` replaced (`nil`: none).
+    /// - Returns: `false`, with nothing changed, when the reply is on its way or sent.
+    /// - Throws: `RimuError` on failure; nothing is changed then.
+    func undoInviteAnswer(messageID: UInt64, outboxID: Int64, previous: StoredInviteAnswer?) throws -> Bool
 
     /// The message's invitation as an iCalendar file, for the Mac's calendar app.
     ///
