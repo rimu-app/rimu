@@ -47,7 +47,14 @@ extension ComposeModel {
     /// hold yet, as far as the editor knows. Not the closing of a draft that
     /// was only read.
     var isStoring: Bool {
-        sendsUnderWay > 0 || (savesUnderWay > 0 && holdsUnsaved)
+        sendsUnderWay > 0 || savingInAccount != nil || (savesUnderWay > 0 && holdsUnsaved)
+    }
+
+    /// The accounts the draft may be stored in, or will be: the one chosen in
+    /// the editor, the one its saved draft was in as far as the editor knows,
+    /// and the one a save writes to right now.
+    var accountsConcerned: Set<Int64> {
+        Set([draft.accountID, savedContent?.accountID, savingInAccount].compactMap { $0 })
     }
 
     /// Wait until nothing is under way.

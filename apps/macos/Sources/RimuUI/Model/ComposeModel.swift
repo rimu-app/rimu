@@ -360,7 +360,11 @@ public final class ComposeModel: Identifiable {
     @ObservationIgnored var savesUnderWay: Int = 0
     /// The sends that have not ended (`beginWork`).
     @ObservationIgnored var sendsUnderWay: Int = 0
-    /// Called when the editor begins to save, close, discard or send, before it waits for anything.
+    /// The account the save that is with the core now writes to, whatever
+    /// account was chosen since: the core may have stored the draft there.
+    @ObservationIgnored var savingInAccount: Int64?
+    /// Called when the editor begins to save, close, discard or send, before
+    /// it waits for anything, and when a save goes to the core.
     @ObservationIgnored var onWorkBegun: (@MainActor (ComposeModel) -> Void)?
     /// The mail core, for the extensions.
     @ObservationIgnored var mailService: MailService { service }

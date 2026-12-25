@@ -50,14 +50,14 @@ extension AppModel {
     }
 
     /// A draft is being saved, closed or sent, was saved, or was taken out of
-    /// the Outbox. When an account it is or was in is being removed its
-    /// editor is held, so that it can be settled with the open ones, whether
-    /// it is closed by then or not (`settleDrafts`).
+    /// the Outbox. When an account it is or was in, or that a save writes it
+    /// to right now, is being removed its editor is held, so that it can be
+    /// settled with the open ones, whether it is closed by then or not
+    /// (`settleDrafts`).
     ///
     /// - Parameter editor: The draft's editor.
     func noteWritten(_ editor: ComposeModel) {
-        for accountID in Set([editor.draft.accountID, editor.savedContent?.accountID].compactMap { $0 })
-        where accountRemovals[accountID] != nil {
+        for accountID in editor.accountsConcerned where accountRemovals[accountID] != nil {
             settings.namedDrafts.noteWritten(editor, of: accountID)
         }
     }
