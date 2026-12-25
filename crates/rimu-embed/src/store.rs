@@ -101,8 +101,10 @@ pub struct VectorStore {
     index: HashMap<DocId, usize>,
     /// Chunks belonging to dead entries.
     dead_chunks: usize,
-    /// Encoded records not yet written to disk.
+    /// Encoded records not yet written to disk; a flush that fails keeps them.
     pending: Vec<u8>,
+    /// Length of the log up to its last complete flush.
+    written: u64,
 }
 
 /// Normalize `v` and quantize to int8 with a per-vector scale.
@@ -186,6 +188,7 @@ impl VectorStore {
             index: HashMap::new(),
             dead_chunks: 0,
             pending: Vec::new(),
+            written: 0,
         };
         let path = dir.join(SEG_NAME);
         let header = encode_header(model_id, dim);
@@ -206,6 +209,7 @@ impl VectorStore {
             f.set_len(valid as u64)?;
             f.sync_all()?;
         }
+        s.written = valid as u64;
         Ok(s)
     }
 
@@ -266,6 +270,7 @@ impl VectorStore {
         }
         fs::rename(&tmp, self.dir.join(SEG_NAME))?;
         sync_dir(&self.dir);
+        self.written = buf.len() as u64;
         self.pending.clear();
         if with_data {
             self.compact_memory();
@@ -413,7 +418,9 @@ impl VectorStore {
     ///
     /// Compacts (atomic temp-file rewrite) when dead chunks exceed 20% of all
     /// chunks; otherwise appends pending records and fsyncs. A crash mid-append
-    /// leaves a torn tail that the next open discards.
+    /// leaves a torn tail that the next open discards. After an error the
+    /// changes are still pending: the next call writes all of them, over
+    /// whatever part this one wrote.
     pub fn flush(&mut self) -> anyhow::Result<()> {
         let total = self.scales.len();
         if total > 0 && self.dead_chunks * 100 > total * COMPACT_DEAD_PCT {
@@ -423,8 +430,13 @@ impl VectorStore {
             return Ok(());
         }
         let mut f = OpenOptions::new().append(true).open(self.dir.join(SEG_NAME))?;
+        if f.metadata()?.len() > self.written {
+            // Part of a flush that failed: a reader would stop there.
+            f.set_len(self.written)?;
+        }
         f.write_all(&self.pending)?;
         f.sync_data()?;
+        self.written += self.pending.len() as u64;
         self.pending.clear();
         Ok(())
     }

@@ -15,10 +15,10 @@ fn open(dir: &Path) -> Core {
     Core::open_with_embedder(dir, Box::new(HashEmbedder::new(64))).unwrap()
 }
 
-/// Allow or forbid new files in the keyword index's directory.
-fn set_writable(dir: &Path, writable: bool) {
+/// Allow or forbid new files in the directory of an index ("index" or "vectors").
+fn set_writable(dir: &Path, index: &str, writable: bool) {
     let mode = if writable { 0o700 } else { 0o500 };
-    std::fs::set_permissions(dir.join("index"), std::fs::Permissions::from_mode(mode)).unwrap();
+    std::fs::set_permissions(dir.join(index), std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
 /// Add an account with two indexed and embedded messages with one subject.
@@ -51,14 +51,14 @@ fn an_account_is_removed_when_the_index_cannot_be_written() {
         add_account(&core, "kept@example.com", "letter");
         assert_eq!(entries(&core, "subject:parcel"), 2);
 
-        set_writable(dir.path(), false);
+        set_writable(dir.path(), "index", false);
         let removed = core.remove_account(gone);
         assert_eq!(removed.expect("the account is gone"), 2);
         assert!(core.store().account(gone).is_err());
         assert!(core.remove_account(gone).is_err(), "there is no such account any more");
         assert_eq!(entries(&core, "subject:parcel"), 2, "the index could not be written");
         assert_eq!(core.index_pending(10).unwrap(), 0, "still not writable: not an error");
-        set_writable(dir.path(), true);
+        set_writable(dir.path(), "index", true);
 
         if restarts {
             drop(core);
@@ -91,9 +91,9 @@ fn vectors_wait_for_a_core_that_can_open_them() {
         let gone = add_account(&core, "gone@example.com", "parcel");
         add_account(&core, "kept@example.com", "letter");
         if !removes_without_embedder {
-            set_writable(dir.path(), false);
+            set_writable(dir.path(), "index", false);
             core.remove_account(gone).unwrap();
-            set_writable(dir.path(), true);
+            set_writable(dir.path(), "index", true);
         }
         drop(core);
         assert_eq!(vectors(dir.path()), 4);
@@ -115,4 +115,23 @@ fn vectors_wait_for_a_core_that_can_open_them() {
         drop(core);
         assert_eq!(vectors(dir.path()), 2, "removes without an embedder: {removes_without_embedder}");
     }
+}
+
+/// The vectors are removed in memory but cannot be written: the next indexing
+/// in the same run writes that, though nothing is left to compare by then.
+#[test]
+fn vectors_that_could_not_be_written_are_written_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = open(dir.path());
+    let gone = add_account(&core, "gone@example.com", "parcel");
+    add_account(&core, "kept@example.com", "letter");
+    set_writable(dir.path(), "vectors", false);
+    assert_eq!(core.remove_account(gone).unwrap(), 2);
+    core.index_pending(10).unwrap();
+    assert_eq!(core.store().setting("index-leftovers").unwrap().as_deref(), Some("1"), "still not writable");
+    set_writable(dir.path(), "vectors", true);
+    core.index_pending(10).unwrap();
+    assert_eq!(core.store().setting("index-leftovers").unwrap().as_deref(), Some("0"));
+    drop(core);
+    assert_eq!(vectors(dir.path()), 2);
 }

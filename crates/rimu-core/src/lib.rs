@@ -707,9 +707,19 @@ impl Core {
             for id in ids {
                 vectors.remove(*id).map_err(CoreError::Search)?;
             }
-            vectors.flush().map_err(CoreError::Search)?;
         }
-        Ok(())
+        self.flush_vectors()
+    }
+
+    /// Write what was changed in the vector store to disk, also what an
+    /// earlier call could not write. Does nothing without an embedder.
+    /// Returns the store's error; the changes then still wait to be written.
+    fn flush_vectors(&self) -> Result<()> {
+        let Some(semantic) = &self.semantic else {
+            return Ok(());
+        };
+        let mut vectors = semantic.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        vectors.flush().map_err(CoreError::Search)
     }
 
     /// Search mail.

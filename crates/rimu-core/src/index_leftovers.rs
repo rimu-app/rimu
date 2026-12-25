@@ -99,6 +99,8 @@ impl Core {
         };
         let cleared = self.leftover_ids().and_then(|ids| {
             self.delete_indexed(&ids)?;
+            // Vectors removed before, but not written then, are in no list of ids any more.
+            self.flush_vectors()?;
             Ok(ids.len())
         });
         let left = match &cleared {
