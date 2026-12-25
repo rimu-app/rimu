@@ -116,9 +116,13 @@ impl BlobStore {
     ///
     /// Inputs: the hash of the bytes and the bytes. For a file that is
     /// missing or damaged: the new one is written beside it and renamed into
-    /// place. Returns an I/O error when it cannot be written.
-    pub(crate) fn replace(&self, hash: &ContentHash, raw: &[u8]) -> Result<()> {
-        write_compressed(&self.path_of(hash), hash, raw)
+    /// place. Returns whether there was no file before, or an I/O error when
+    /// it cannot be written.
+    pub(crate) fn replace(&self, hash: &ContentHash, raw: &[u8]) -> Result<bool> {
+        let path = self.path_of(hash);
+        let is_new = !path.exists() && !self.plain_path_of(hash).exists();
+        write_compressed(&path, hash, raw)?;
+        Ok(is_new)
     }
 
     /// Check that the message directory itself can be read.

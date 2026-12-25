@@ -170,6 +170,33 @@ fn files_that_are_gone_come_from_a_backup() {
     }
 }
 
+/// A template has a received message as its file, so both have the same
+/// bytes. The template's file, or the whole table of templates, comes from
+/// the backup, and the message's own file stays where it is.
+#[test]
+fn a_message_file_stays_when_a_template_has_the_same_bytes() {
+    for table in ["mailbox_message", "template"] {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let store = full_store(&places.store);
+        let me = store.accounts().unwrap()[0].id;
+        let file = store.store_template_file("mail.eml", "message/rfc822", &raw("one")).unwrap();
+        store.save_template(None, "Forward", "", "See the mail", std::slice::from_ref(&file)).unwrap();
+        store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+        std::fs::remove_file(crate::templates::file_path(&store.template_files, &file.key).unwrap()).unwrap();
+        spoil_table(store, &places.store, table);
+
+        let report = recover(&places, NOW).unwrap();
+        assert!(report.lost.is_empty(), "{table}: {report:?}");
+        assert_eq!(report.kept_files, 2, "{table}");
+        let store = Store::open(&places.store).unwrap();
+        let template = store.templates().unwrap().into_iter().find(|template| template.name == "Forward").unwrap();
+        assert_eq!(store.template_file_data(&template.files[0].key).unwrap(), Some(raw("one")), "{table}");
+        let kept = store.kept_message(me, raw("one").len() as u64, "<one@x.example>").unwrap();
+        assert_eq!(kept, Some(raw("one")), "{table}");
+    }
+}
+
 /// A table that could not be read is filled from the newest good backup,
 /// and a file that one lacks comes from an older one.
 #[test]
