@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
 import sys
 import tempfile
@@ -99,6 +100,26 @@ class PublishTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = pathlib.Path(folder.name)
         self.destination = self.folder / "site" / "appcast.xml"
+        self.updates = self.folder / "updates"
+        self.updates.mkdir()
+
+    def publish(self, feed: pathlib.Path, previous: pathlib.Path) -> None:
+        """Publish a feed with an archive that holds the feed's own text.
+
+        Inputs: the new feed and the saved copy of the one before it. Returns
+        nothing. Every release names its archive Rimu.zip, as two runs for one
+        build do.
+        """
+        staging = self.folder / f"staging-{feed.name}"
+        staging.mkdir(exist_ok=True)
+        archive = staging / "Rimu.zip"
+        archive.write_bytes(feed.read_bytes())
+        release_feed.publish(feed, previous, self.destination, archive, self.updates)
+
+    def assert_published(self, text: str) -> None:
+        """Fail unless both the feed and the archive are the ones made with text."""
+        self.assertEqual(self.destination.read_text(encoding="utf-8"), text)
+        self.assertEqual((self.updates / "Rimu.zip").read_text(encoding="utf-8"), text)
 
     def write(self, name: str, text: str) -> pathlib.Path:
         """Write a file in the folder. Inputs: its name and text. Returns its path."""
@@ -116,10 +137,10 @@ class PublishTests(unittest.TestCase):
                     self.destination.parent.mkdir(exist_ok=True)
                     self.destination.write_text(start, encoding="utf-8")
                     saved = self.write("saved.xml", start)
-                release_feed.publish(self.write("three.xml", "3 1"), saved, self.destination)
+                self.publish(self.write("three.xml", "3 1"), saved)
                 with self.assertRaises(release_feed.FeedError):
-                    release_feed.publish(self.write("two.xml", "2 1"), saved, self.destination)
-                self.assertEqual(self.destination.read_text(encoding="utf-8"), "3 1")
+                    self.publish(self.write("two.xml", "2 1"), saved)
+                self.assert_published("3 1")
 
     def test_releases_at_the_same_moment_take_turns(self) -> None:
         """Exactly one of many that started from the same feed is published."""
@@ -128,7 +149,7 @@ class PublishTests(unittest.TestCase):
         def release(name: str) -> None:
             """Publish one feed and note it when it was not refused."""
             try:
-                release_feed.publish(self.write(f"{name}.xml", name), self.folder / "nothing.xml", self.destination)
+                self.publish(self.write(f"{name}.xml", name), self.folder / "nothing.xml")
             except release_feed.FeedError:
                 return
             done.append(name)
@@ -139,19 +160,29 @@ class PublishTests(unittest.TestCase):
         for thread in threads:
             thread.join()
         self.assertEqual(len(done), 1)
-        self.assertEqual(self.destination.read_text(encoding="utf-8"), done[0])
+        self.assert_published(done[0])
 
     def test_a_failure_leaves_the_old_feed(self) -> None:
-        """When the rename fails the old feed is whole and no partial copy stays beside it."""
+        """When either rename fails the old feed is whole, no partial copy stays, and a new try works."""
         new, saved = self.write("new.xml", "new"), self.write("saved.xml", "old")
         self.destination.parent.mkdir()
         self.destination.write_text("old", encoding="utf-8")
-        with mock.patch("os.replace", side_effect=OSError("no")), self.assertRaises(OSError):
-            release_feed.publish(new, saved, self.destination)
-        self.assertEqual(self.destination.read_text(encoding="utf-8"), "old")
-        self.assertEqual(list(self.destination.parent.iterdir()), [self.destination])
-        release_feed.publish(new, saved, self.destination)
-        self.assertEqual(self.destination.read_text(encoding="utf-8"), "new")
+        rename = os.replace
+        for failing in ("Rimu.zip", "appcast.xml"):
+
+            def replace(source: pathlib.Path, target: pathlib.Path, failing: str = failing) -> None:
+                """Rename source to target, but fail for the file named by failing."""
+                if pathlib.Path(target).name == failing:
+                    raise OSError("no")
+                rename(source, target)
+
+            with self.subTest(failing=failing):
+                with mock.patch("os.replace", side_effect=replace), self.assertRaises(OSError):
+                    self.publish(new, saved)
+                self.assertEqual(self.destination.read_text(encoding="utf-8"), "old")
+                self.assertEqual(list(self.destination.parent.iterdir()), [self.destination])
+        self.publish(new, saved)
+        self.assert_published("new")
 
 
 if __name__ == "__main__":

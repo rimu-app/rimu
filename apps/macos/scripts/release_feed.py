@@ -4,13 +4,14 @@
     release_feed.py check-build --feed appcast.xml --build 171
     release_feed.py verify --feed new.xml --previous appcast.xml --archive Rimu.zip \\
         --app-version 1.0 --build 171 --url https://... --public-key KEY
-    release_feed.py publish --feed new.xml --previous saved.xml --destination appcast.xml
+    release_feed.py publish --feed new.xml --previous saved.xml --destination appcast.xml \\
+        --archive Rimu.zip --updates updates
 
 ``check-build`` refuses a build number that is not larger than every one in
 the feed. ``verify`` reads the entry of the new build out of the new feed and
 compares it with the archive, and makes sure the older entries are still
-there unchanged. ``publish`` puts the new feed in place in one step, unless
-the published one is no longer the one the new feed was made from. A feed
+there unchanged. ``publish`` puts the archive and then the new feed in place,
+unless the published feed is no longer the one the new feed was made from. A feed
 that does not exist yet counts as empty. Only the Python standard library is
 used; it runs with the Python 3.9 of Xcode.
 """
@@ -190,15 +191,22 @@ def feed_bytes(path: pathlib.Path) -> Optional[bytes]:
         return None
 
 
-def publish(feed: pathlib.Path, previous: pathlib.Path, destination: pathlib.Path) -> None:
-    """Replace the published feed in one step, if it is still the one the new feed was made from.
+def publish(
+    feed: pathlib.Path,
+    previous: pathlib.Path,
+    destination: pathlib.Path,
+    archive: pathlib.Path,
+    updates: pathlib.Path,
+) -> None:
+    """Put an archive and its feed in place, if the published feed is still the one the new feed was made from.
 
     Inputs: the new feed, the saved copy of the feed it was made from (no
-    such file when there was none) and the path it goes to. Returns nothing.
-    Raises FeedError when another release changed the published feed
-    meanwhile. Comparing and replacing happen under a lock. The copy is made
-    beside the destination and renamed over it, so a failure at any point
-    leaves the old feed whole.
+    such file when there was none), the path the feed goes to, the archive and
+    the folder it is moved to, on the same disk. Returns nothing. Raises
+    FeedError, with nothing moved, when another release changed the published
+    feed meanwhile. Comparing and moving happen under a lock. The archive goes
+    first and the feed is renamed over the old one last, so a failure at any
+    point leaves the old feed, which does not name the new archive.
     """
     destination.parent.mkdir(parents=True, exist_ok=True)
     with locked(destination.parent):
@@ -212,6 +220,7 @@ def publish(feed: pathlib.Path, previous: pathlib.Path, destination: pathlib.Pat
                 output.flush()
                 os.fsync(output.fileno())
             incoming.chmod(0o644)
+            os.replace(archive, updates / archive.name)
             os.replace(incoming, destination)
         except BaseException:
             incoming.unlink(missing_ok=True)
@@ -237,10 +246,12 @@ def main(argv: list[str]) -> int:
     verify.add_argument("--build", type=int, required=True)
     verify.add_argument("--url", required=True)
     verify.add_argument("--public-key", required=True)
-    put = commands.add_parser("publish", help="replace the feed in one step")
+    put = commands.add_parser("publish", help="put the archive and the feed in place")
     put.add_argument("--feed", type=pathlib.Path, required=True)
     put.add_argument("--previous", type=pathlib.Path, required=True)
     put.add_argument("--destination", type=pathlib.Path, required=True)
+    put.add_argument("--archive", type=pathlib.Path, required=True)
+    put.add_argument("--updates", type=pathlib.Path, required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "check-build":
@@ -250,7 +261,7 @@ def main(argv: list[str]) -> int:
             expected = Entry(args.build, args.app_version, args.url, length, signature="")
             verify_release(read_feed(args.feed), read_feed(args.previous), expected, args.archive, args.public_key)
         elif args.command == "publish":
-            publish(args.feed, args.previous, args.destination)
+            publish(args.feed, args.previous, args.destination, args.archive, args.updates)
         else:
             raise ValueError(f"Unhandled command: {args.command!r}")
     except (FeedError, OSError) as problem:
