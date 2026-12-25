@@ -83,6 +83,9 @@ final class SnapshotModeTests: XCTestCase {
         service.addAccount(id: 1, email: "me@example.com")
         service.addMailbox(id: 10, accountID: 1, name: "INBOX", kind: .inbox)
         service.addOutboxEntry(id: 30, accountID: 1, subject: "Plan", to: [Person(name: "", email: "lena@example.com")])
+        service.addOutboxEntry(
+            id: 31, accountID: 1, subject: "Later", to: [Person(name: "", email: "lena@example.com")],
+            notBefore: 4_000_000_000)
         let preferences: MemoryPreferences = MemoryPreferences()
         let general: GeneralSettings = GeneralSettings(store: preferences)
         general.searchByMeaning = true
@@ -130,6 +133,46 @@ final class SnapshotModeTests: XCTestCase {
         XCTAssertFalse(model.sync.isSyncing)
         XCTAssertNil(model.environment.systemSearch)
         XCTAssertNil(model.activity.searchModel)
+    }
+
+    /// The service of a snapshot run refuses every call that needs a server,
+    /// whatever asks for it: Connect in the account form, a sync, a folder.
+    func testServiceMakesNoCallThatNeedsAServer() async throws {
+        let directory: URL = support.appendingPathComponent("scratch", isDirectory: true)
+        let steps: LaunchSteps = LaunchSteps.snapshot(
+            preferences: MemoryPreferences(), environment: ["RIMU_SNAPSHOT_DIR": "/tmp/shots", "RIMU_DATA": directory.path],
+            applicationSupport: support)
+        let service: any MailService = try steps.open(directory)
+        // Nothing listens there; a call that were made would fail in other words.
+        let servers: ServerInfo = ServerInfo(imapHost: "127.0.0.1", imapPort: 1, smtpHost: "127.0.0.1", smtpPort: 1)
+        let account: Int64 = try service.addAccount(
+            email: "me@example.com", username: "me@example.com", displayName: "", servers: servers, auth: .password)
+        let opener: UrlOpener = BrowserURLOpener(open: { _ in XCTFail("a browser was opened") })
+        let calls: [(name: String, call: () throws -> Void)] = [
+            ("checkLogin", { try service.checkLogin(servers: servers, username: "me", secret: "x", auth: .password) }),
+            ("signInWithGoogle", { _ = try service.signInWithGoogle(loginHint: "", opener: opener) }),
+            ("signInWithMicrosoft", { _ = try service.signInWithMicrosoft(loginHint: "", opener: opener) }),
+            ("sync", { _ = try service.sync(accountId: account, secret: "x") }),
+            ("deliver", { _ = try service.deliver(accountId: account, secret: "x") }),
+            ("startPush", { try service.startPush(accountId: account, secret: "x") }),
+            ("fetchSenderLogo", { _ = try service.fetchSenderLogo(domain: "example.com", skipBimi: false) }),
+            ("downloadSearchModel", { _ = try service.downloadSearchModel(progress: { _, _ in }) }),
+            ("unsubscribeOneClick", { try service.unsubscribeOneClick(messageId: 1) }),
+            ("createMailbox", { _ = try service.createMailbox(accountId: account, secret: "x", name: "A") }),
+            ("createMailboxIn", { _ = try service.createMailboxIn(accountId: account, secret: "x", parentId: nil, name: "A") }),
+            ("renameMailbox", { _ = try service.renameMailbox(accountId: account, secret: "x", mailboxId: 1, name: "B") }),
+            ("deleteMailbox", { try service.deleteMailbox(accountId: account, secret: "x", mailboxId: 1) }),
+        ]
+        for (name, call) in calls {
+            XCTAssertThrowsError(try call(), name) { error in
+                XCTAssertEqual(ErrorText.describe(error), "a snapshot run does not use the network", name)
+            }
+        }
+        XCTAssertEqual(service.refreshTrackerList(), .notConfigured)
+        XCTAssertFalse(service.mailHostedByGoogle(email: "me@example.com"))
+        XCTAssertFalse(service.refreshPush(accountId: account))
+        let found: FoundServers = await service.findServers(email: "me@example.com")
+        XCTAssertEqual(found.servers, service.guessServers(email: "me@example.com"))
     }
 
     /// The run's preferences start empty, keep what is set and tell

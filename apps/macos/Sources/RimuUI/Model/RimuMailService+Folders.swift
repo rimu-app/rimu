@@ -15,7 +15,8 @@ extension RimuMailService {
     /// - Returns: The new mailbox.
     /// - Throws: `RimuError` when the name is refused or the server fails.
     public func createMailboxIn(accountId: Int64, secret: String, parentId: Int64?, name: String) throws -> MailboxInfo {
-        try core.createMailboxIn(accountId: accountId, secret: secret, parentId: parentId, name: name)
+        try checkNetworkIsAllowed()
+        return try core.createMailboxIn(accountId: accountId, secret: secret, parentId: parentId, name: name)
     }
 
     /// Forwards to `Rimu.renameMailbox(accountId:secret:mailboxId:name:)`,
@@ -29,7 +30,8 @@ extension RimuMailService {
     /// - Returns: The renamed mailbox.
     /// - Throws: `RimuError` when the folder is protected or busy, the name is refused, or the server fails.
     public func renameMailbox(accountId: Int64, secret: String, mailboxId: Int64, name: String) throws -> MailboxInfo {
-        try core.renameMailbox(accountId: accountId, secret: secret, mailboxId: mailboxId, name: name).mailbox
+        try checkNetworkIsAllowed()
+        return try core.renameMailbox(accountId: accountId, secret: secret, mailboxId: mailboxId, name: name).mailbox
     }
 
     /// Forwards to `Rimu.deleteMailbox(accountId:secret:mailboxId:)`, which
@@ -41,6 +43,7 @@ extension RimuMailService {
     ///   - mailboxId: The folder.
     /// - Throws: `RimuError` when the folder is protected or busy, or the server fails.
     public func deleteMailbox(accountId: Int64, secret: String, mailboxId: Int64) throws {
+        try checkNetworkIsAllowed()
         _ = try core.deleteMailbox(accountId: accountId, secret: secret, mailboxId: mailboxId)
     }
 

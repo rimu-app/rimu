@@ -26,7 +26,7 @@ extension LaunchSteps {
                 DevSnapshot.seedContrast(environment: environment)
                 return .directory(DataDirectory.resolve(environment: environment, applicationSupport: applicationSupport))
             },
-            open: { try RimuMailService.open(dataDirectory: $0, semantic: true) },
+            open: { try RimuMailService.open(dataDirectory: $0, semantic: true, usesNetwork: false) },
             recover: { try recoverDataDirectory(dataDir: $0.path) },
             newestBackup: { newestReadableBackup(in: $0) },
             makeModel: { makeSnapshotModel(service: $0, directory: $1, preferences: preferences, environment: environment) })

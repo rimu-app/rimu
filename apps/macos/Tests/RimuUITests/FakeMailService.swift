@@ -1353,16 +1353,19 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   - error: The last failure text.
     ///   - attempts: Failed attempts so far.
     ///   - queuedAt: When it was queued (Unix seconds).
+    ///   - notBefore: When its undo-send delay ends; when it was queued, unless given.
     ///   - lastAttempt: When the last attempt failed.
     ///   - attachments: Attachment names.
     func addOutboxEntry(
         id: Int64, accountID: Int64, subject: String, to: [Person], status: OutboxStatus = .queued, error: String? = nil,
-        attempts: UInt32 = 0, queuedAt: Int64 = 1_700_000_000, lastAttempt: Int64? = nil, attachments: [String] = []
+        attempts: UInt32 = 0, queuedAt: Int64 = 1_700_000_000, notBefore: Int64? = nil, lastAttempt: Int64? = nil,
+        attachments: [String] = []
     ) {
         locked {
             let entry: OutboxEntry = OutboxEntry(
                 id: id, accountId: accountID, fromAddress: "", subject: subject, recipients: to.map(\.email), status: status,
-                error: error, attempts: attempts, queuedAt: queuedAt, notBefore: queuedAt, lastAttempt: lastAttempt)
+                error: error, attempts: attempts, queuedAt: queuedAt, notBefore: notBefore ?? queuedAt,
+                lastAttempt: lastAttempt)
             outboxEntries.append((accountID, entry))
             outboxDrafts[id] = DraftInfo(
                 accountId: accountID, fromAddress: nil, to: to.map(\.email), cc: [], bcc: [], subject: subject,

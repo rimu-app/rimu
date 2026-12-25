@@ -1640,7 +1640,9 @@ delivery, live updates, tracker list refresh, search model download, logo
 lookup, background indexing, notifications or Spotlight, whatever is queued
 in the data (`AppEnvironment.startsServices`). Quitting leaves the Outbox as it
 is, the account form guesses servers without a lookup, and a one-click
-unsubscribe shows its result without a request. Two things can still use the network, both
+unsubscribe shows its result without a request. Whatever else is pressed, the
+bridge refuses every call that needs a server, also Connect in the account form
+(`RimuMailService.usesNetwork`). Two things can still use the network, both
 only when asked for: `RIMU_SNAPSHOT_TRANSLATION=translate` downloads
 a missing language model, and pictures load in mail from a sender the data
 directory always loads them for.
