@@ -439,7 +439,7 @@ impl LocalData {
         self.accounts.iter().flat_map(|account| &account.drafts).chain(&self.left_drafts)
     }
 
-    /// As [`LocalData::all_drafts`], to change them.
+    /// Every draft, in an account or without one, to change it.
     pub fn all_drafts_mut(&mut self) -> impl Iterator<Item = &mut DraftData> {
         self.accounts.iter_mut().flat_map(|account| &mut account.drafts).chain(&mut self.left_drafts)
     }
