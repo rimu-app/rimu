@@ -2643,6 +2643,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
+    /// Let one action be past undoing, as a move whose copy is not known yet.
+    ///
+    /// - Parameter actionID: The action.
+    func forgetUndo(of actionID: Int64) {
+        locked { _ = undoActions.removeValue(forKey: actionID) }
+    }
+
     /// See `MailService.undoAll(actionIds:)`.
     ///
     /// - Returns: Whether every action was undone.

@@ -128,9 +128,10 @@ impl Flush<'_> {
                 let dropped = under_fence(core, fence, || core.store().reject_batch(ids, &reason).map(Some))?;
                 self.report.rejected += dropped.unwrap_or(0);
             }
-            Sent::Postponed(reason) => {
+            Sent::Postponed { reason, tried } => {
                 let now = self.now;
-                let waits = under_fence(core, fence, || core.store().postpone_batch(ids, &reason, now).map(Some))?;
+                let waits =
+                    under_fence(core, fence, || core.store().postpone_batch(ids, &reason, tried, now).map(Some))?;
                 if waits == Some(false) {
                     return self.record(group, ids, Sent::Rejected(reason));
                 }

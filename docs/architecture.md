@@ -163,7 +163,17 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
 - `action`: the offline queue. A user action is applied to the local rows
   first and replayed to the server on the next sync, after its undo window.
   Undo before sending restores the rows; an action the server refuses is
-  rolled back the same way. A refusal that may pass (`refusals.rs`: a
+  rolled back the same way. Right before its first command an action is
+  claimed (`claim_action`, `action.claimed`), in one statement that finds it
+  still queued: one undone up to then is not sent. Undone after that, the
+  message shows as before at once and the opposite is queued behind the
+  action, which the server may carry out (`undo_action`). A claim blocks
+  nothing: an action whose answer was lost, or that was under way when the
+  app quit, is due as before and sent again, then its opposite. The opposite
+  of a move or an added label acts on a copy whose UID is not known yet: it
+  is queued with UID 0, is not due, and gets the UID from `COPYUID` or from
+  the next sync that finds the copy (`settle_undone_actions`); without one it
+  is given up after a day. A refusal that may pass (`refusals.rs`: a
   response code such as `UNAVAILABLE` or `INUSE`, or words like "try again")
   leaves the action queued instead: it is sent again after a pause that grows
   from a minute to an hour (`postpone_action`, `action.refused_since`,
@@ -235,7 +245,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   Right before its commands a group is claimed (`action.claimed`): an action
   undone up to then is not sent, and a claimed one is not taken back but
   reversed, because the server may have it already. The claim ends when the
-  server refuses for now, not when the connection breaks. A refusal rolls
+  server refuses the command for now, not when the connection breaks or the
+  mailbox could not be opened. A refusal rolls
   back the group and is kept on the batch with its reason
   (`action_batch.refused`, `last_error`). Undoing a batch takes back what was
   not sent and queues the opposite, as a batch of its own, for the rest, for
@@ -344,7 +355,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   before or after the message went, the search for copies, STORE, UID
   EXPUNGE) is logged and leaves the work for the next pass: the draft stays
   `dirty`, and a tombstone is cleared only after a search answered OK found
-  its copies and their deletion was answered OK. Only a lost connection or
+  its copies and their deletion was answered OK. A round and a delivery pass
+  that overlap take turns (a lock per account, held from before the pending
+  work is read), and right before a deletion the tombstone and its copies are
+  read again (`pending_draft_removal`): if they changed, by another process,
+  nothing is deleted in this pass. Only a lost connection or
   a time limit ends the pass there. Each
   save counts up the draft's `revision` (migration 0025), and an upload
   clears `dirty` only if the draft is still at the revision it uploaded, so
@@ -384,7 +399,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   dropped draft may be open in a window: its id stays in `draft_dropped`,
   and saving under it creates the draft again with a Message-ID of its own.
   Sending or discarding it ends that. A draft from before migration 0052 has
-  no copies known: the next sync compares the server's version with it
+  no copies known (`copies_unrecorded`, migration 0065, on the draft and its
+  tombstone; without that mark "no copies" means that none is its own, and
+  nothing is deleted; with it, everything under its Message-ID goes when it is
+  sent or discarded): the next sync compares the server's version with it
   (`recognise_draft_copies`), takes one that says the same for its own, and
   otherwise keeps both.
 - `address`: people seen in mail, with how often the user wrote to them and
@@ -601,10 +619,13 @@ must always be readable. A file of a newer format is refused with that reason.
 Limits: 100 MiB a file, 1 GiB and 10 000 files in all, 64 MiB of JSON. A file
 over a limit, gone from the disk or unreadable is left out and counted
 (`missing_files`), by reason (`OmittedFiles`; an earlier version noted no
-reasons). A draft or template comes back without such a file and a message of
-the outbox not at all; the summary of a file says how many there are
-(`without`), and the reports of an import and a recovery which were lost
-(`LostFile`). Rimu's own backup is completed with files still on this Mac, so
+reasons). Only the result of the export that made it also names these files
+(`omitted_files`: a filename, or an unsent message's subject); the file has no
+such list and the log gets no names. A draft or template comes back without
+such a file and a message of the outbox not at all; the summary of a file says
+how many there are (`without`), and the reports of an import and a recovery
+which were lost (`LostFile`). Those are counted by draft, by account and
+message, and by template, not by file: several may have shared one. Rimu's own backup is completed with files still on this Mac, so
 in a recovery only what is on neither side is lost.
 
 ### Automatic backups
@@ -1186,8 +1207,10 @@ books and hands out work; the app moves messages into the system's index.
   hidden; it stays while its placeholder waits): without a listed Sent the
   message waits for a later pass, and only an account that never had a
   Sent mailbox drops the copy. An append refused before or after the
-  message went leaves it waiting for the next pass and the pass goes on;
-  a lost connection or time limit ends the pass. Right before
+  message went leaves it waiting for the next pass and the pass goes on,
+  as does a message whose stored file is missing or damaged
+  (`SyncReport::sent_copies_unreadable`; its entry stays in the outbox as
+  sent); a lost connection or time limit ends the pass. Right before
   its SMTP transaction a message is claimed: queued becomes sending in one
   `UPDATE ... WHERE state = 'queued'`, and only the pass whose claim changed
   the row sends it; Cancel, Edit (`CoreError::AlreadySending`, no draft
@@ -1202,7 +1225,10 @@ books and hands out work; the app moves messages into the system's index.
   or stalled connection before the end of the data went out, puts it back
   to queued for a retry, since a server never keeps a message whose final
   dot it did not get. A server that hangs up during the data after a 5xx or
-  4xx reply (552, too large) is taken at its word. Messages tried less often
+  4xx reply (552, too large) is taken at its word, and so is one that hangs
+  up right after such a reply or at the RSET that follows it: the message is
+  settled by the reply, and the pass connects again for the messages it has
+  not tried (`send_connecting`). Messages tried less often
   go first, so one that breaks the connection every time does not hold up
   the others.
   A broken connection, time-out or senseless reply after the final dot
@@ -3832,8 +3858,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   draft opened from another mailbox: on Gmail All Mail lists them.
 - Every row names the mailbox to act on, so actions work from unified
   mailboxes and from search. Whole-conversation actions return several action
-  ids that are undone together. Actions on a whole mailbox (`batches.rs`)
-  return one batch id, for undo and for progress. Deleting for good
+  ids that are undone together, in one transaction (`undo_all`). Actions on a
+  whole mailbox (`batches.rs`) return one batch id, for undo and for progress.
+  Deleting for good
   (`deletions.rs`) first returns a plan with the number and size for the
   question, and deletes only what that plan names.
 - Message bodies cross the bridge as complete, sanitized HTML documents;

@@ -9,12 +9,14 @@
 //! Making one reads a few small tables over a read-only connection, so it
 //! holds up no write, and the raw files of drafts, templates and the outbox.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
 use super::error::BackupError;
 use super::format::{self, Backup, Header};
+use super::omissions::OmittedFile;
 use super::snapshot::Snapshot;
 use super::summary::BackupSummary;
 use crate::blobs::BlobStore;
@@ -177,7 +179,7 @@ fn parse_timestamp(text: &str) -> Option<i64> {
 /// Inputs: the snapshot, its data as JSON, where its files are, the path,
 /// the database's schema version and the current time, Unix seconds. The
 /// file takes its name only once all of it was read again and found good.
-/// Returns the backup.
+/// Returns the backup and the files that are not in it, by name.
 pub(super) fn write_snapshot(
     snapshot: &Snapshot,
     data: &[u8],
@@ -185,7 +187,7 @@ pub(super) fn write_snapshot(
     path: &Path,
     schema_version: u32,
     now: i64,
-) -> Result<Backup, BackupError> {
+) -> Result<(Backup, Vec<OmittedFile>), BackupError> {
     if data.len() as u64 > format::MAX_DATA {
         return Err(BackupError::TooLarge);
     }
@@ -198,13 +200,17 @@ pub(super) fn write_snapshot(
     };
     let hashes: Vec<String> = snapshot.data.file_hashes().into_iter().map(String::from).collect();
     let read = |hash: &str| snapshot.file(hash, files.messages, files.templates);
+    let mut left_out = HashMap::new();
     write_private(
         path,
-        |out| format::write(out, &header, data, &hashes, &read),
+        |out| {
+            left_out = format::write(out, &header, data, &hashes, &read)?;
+            Ok(())
+        },
         |written| Backup::read(written).map(|_| ()),
         |e| BackupError::io(path, e),
     )?;
-    Backup::read(path)
+    Ok((Backup::read(path)?, OmittedFile::named(&snapshot.data, &left_out)))
 }
 
 /// The text part of a backup.
@@ -258,7 +264,7 @@ pub(crate) fn back_up(
         created_at += 1;
         path = dir.join(name(created_at, kind));
     }
-    let backup = write_snapshot(&snapshot, &data, files, &path, crate::schema::version_of(conn)?, now)?;
+    let (backup, _) = write_snapshot(&snapshot, &data, files, &path, crate::schema::version_of(conn)?, now)?;
     if backup.missing_files() > 0 {
         tracing::warn!(omitted = ?backup.omitted, "files are missing from an automatic backup");
     }
@@ -305,7 +311,9 @@ impl Store {
     ///
     /// Inputs: the path (a file of that name is replaced) and the current
     /// time, Unix seconds. Only the user can read the file on this Mac.
-    /// Returns what it holds, or [`BackupError::NothingToBackUp`].
+    /// Returns what it holds, with the names of the files that had to be left
+    /// out, which the file itself does not list as such; or
+    /// [`BackupError::NothingToBackUp`].
     pub fn export_backup(&self, path: &Path, now: i64) -> Result<BackupSummary, BackupError> {
         self.with_reader(|conn| {
             let snapshot = whole_snapshot(conn, &self.template_files)?;
@@ -314,7 +322,8 @@ impl Store {
             }
             let files = Files { messages: &self.blobs, templates: &self.template_files };
             let version = crate::schema::version_of(conn)?;
-            write_snapshot(&snapshot, &to_json(&snapshot)?, files, path, version, now)?.summary()
+            let (backup, omitted_files) = write_snapshot(&snapshot, &to_json(&snapshot)?, files, path, version, now)?;
+            Ok(BackupSummary { omitted_files, ..backup.summary()? })
         })
     }
 

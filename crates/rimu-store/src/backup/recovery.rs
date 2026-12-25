@@ -33,7 +33,7 @@ use super::automatic::{self, automatic_backups, timestamp, Files};
 use super::data::LocalData;
 use super::error::BackupError;
 use super::format::Backup;
-use super::omissions::LostFile;
+use super::omissions::LostFiles;
 use super::restore::{Origin, RestoreReport};
 use super::snapshot::{tables, Snapshot};
 use crate::blobs::{BlobStore, ContentHash};
@@ -86,7 +86,7 @@ pub struct RecoveryReport {
     pub backup_created_at: Option<i64>,
     /// Drafts' files, messages of the outbox and templates' files that were
     /// named there and are neither on this Mac nor in that backup.
-    pub lost: BTreeSet<LostFile>,
+    pub lost: LostFiles,
     /// Where the damaged files are now.
     pub damaged_files: PathBuf,
     /// How many message files on disk need not be downloaded again.
@@ -314,7 +314,7 @@ fn rebuild(
     }
     let mut lost = salvaged_report.lost.clone();
     if let Some((report, _)) = &from_backup {
-        lost.extend(report.lost.iter().cloned());
+        lost.join(&report.lost);
         lost = store.still_lost(lost)?;
     }
     store.raise_account_ids(ids)?;

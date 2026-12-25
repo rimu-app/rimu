@@ -1,8 +1,10 @@
 //! Tests of the backups Rimu makes by itself.
 
-use super::super::fixture::{full_store, NOW};
+use super::super::fixture::{full_store, raw, NOW};
+use super::super::omissions::OmissionReason;
+use super::super::summary::backup_summary;
 use super::*;
-use crate::StoreProblem;
+use crate::{ContentHash, DraftAttachment, StoreProblem};
 
 const DAY: i64 = 86_400;
 
@@ -75,6 +77,37 @@ fn an_empty_store_makes_no_backup() {
     assert!(!dir.path().join("backups").exists());
     let error = store.export_backup(&dir.path().join("x"), NOW).unwrap_err();
     assert!(matches!(error, BackupError::NothingToBackUp));
+}
+
+/// An export names what it leaves out, with the reason: a file past the
+/// limit and one that is gone by their filenames, a message by its subject.
+/// Reading the backup again gives the numbers only.
+#[test]
+fn an_export_names_the_files_it_leaves_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = full_store(&dir.path().join("store"));
+    let path = dir.path().join("x");
+    assert!(store.export_backup(&path, NOW).unwrap().omitted_files.is_empty());
+
+    let id = store.drafts().unwrap()[0].id;
+    let mut draft = store.draft(id).unwrap();
+    let too_large = vec![0; format::MAX_FILE as usize + 1];
+    // Attached twice, it is still one file.
+    for filename in ["site-plan.mov", "copy.mov"] {
+        let data = too_large.clone();
+        draft.attachments.push(DraftAttachment { filename: filename.into(), data, ..DraftAttachment::default() });
+    }
+    store.save_draft(Some(id), &draft, NOW).unwrap();
+    for gone in [&b"the plan"[..], &raw("outgoing")] {
+        store.blobs.remove(&ContentHash::of(gone)).unwrap();
+    }
+    let exported = store.export_backup(&path, NOW).unwrap();
+    let named: Vec<_> = exported.omitted_files.iter().map(|file| (file.name.as_str(), file.reason)).collect();
+    use OmissionReason::{TooLarge, Unreadable};
+    assert_eq!(named, [("plan.txt", Unreadable), ("site-plan.mov", TooLarge), ("On its way", Unreadable)]);
+    assert_eq!((exported.missing_files, exported.omitted.too_large, exported.omitted.unreadable), (3, 1, 2));
+    let read = backup_summary(&path).unwrap();
+    assert_eq!(read, BackupSummary { omitted_files: Vec::new(), ..exported });
 }
 
 /// A backup reads while another connection writes, and the other way round.

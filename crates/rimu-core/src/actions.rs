@@ -178,16 +178,23 @@ impl Core {
     /// Undo an action.
     ///
     /// Input: the action id. An action still waiting in the queue is simply
-    /// taken back. One the server has already applied is undone by queueing
+    /// taken back. One being sent, or already applied, is undone by queueing
     /// its opposite (unstar, mark unread again, move back), which shows
     /// locally at once. Returns true when it was undone either way, false
     /// when that is no longer possible (undone before, older than a day, or
     /// a move whose new location has not been synced yet).
     pub fn undo(&self, action: ActionId) -> Result<bool> {
-        if self.store().undo_action(action)? {
-            return Ok(true);
-        }
-        Ok(self.store().reverse_action(action, unix_now())?.is_some())
+        self.undo_all(&[action])
+    }
+
+    /// Undo several actions as one, such as those of a whole conversation.
+    ///
+    /// Input: the action ids in the order they were made. Each is undone as
+    /// by [`Core::undo`], all in one transaction. One for which that is no
+    /// longer possible does not keep the others from it. Returns true only
+    /// if every one was undone, or an error with none of them undone.
+    pub fn undo_all(&self, actions: &[ActionId]) -> Result<bool> {
+        Ok(self.store().undo_actions(actions, unix_now())?)
     }
 }
 

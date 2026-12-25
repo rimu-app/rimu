@@ -24,6 +24,7 @@ final class MicrosoftAddressTests: XCTestCase {
             keychain: { keychain.read(service: $0, account: $1) }
         )
         let opener: UrlOpener = BrowserURLOpener(open: { _ in })
+        service.scriptMicrosoft([])
         let model: OnboardingModel = OnboardingModel(service: service, secrets: secrets, opener: opener)
         model.hostingDelay = .zero
         model.choose(.other)

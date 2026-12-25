@@ -11,7 +11,9 @@
 //! of it, at `large.example` the first of it before it answers 552 and hangs
 //! up, and at `cutoff.example` the first of it before it hangs up. At
 //! `late.example` it takes the data and replies after half a second, at
-//! `silent.example` never.
+//! `silent.example` never. A recipient at `slammed.example` is refused with
+//! 550 and one at `busyslam.example` deferred with 451, both followed by a hang-up; at
+//! `toobig.example` it takes the data, answers 552 and hangs up at the RSET.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -111,6 +113,17 @@ async fn serve<S: AsyncRead + AsyncWrite>(connection: S, bag: Mailbag, gate: Arc
             if addr.ends_with("@cut.example") {
                 break;
             }
+            let slammed: Option<&[u8]> = if addr.ends_with("@slammed.example") {
+                Some(b"550 5.1.1 no such user\r\n")
+            } else if addr.ends_with("@busyslam.example") {
+                Some(b"451 4.3.0 try again later\r\n")
+            } else {
+                None
+            };
+            if let Some(reply) = slammed {
+                let _ = write.write_all(reply).await;
+                break;
+            }
             if addr.ends_with("@refused.example") {
                 "550 5.1.1 no such user\r\n".into()
             } else if addr.ends_with("@busy.example") {
@@ -143,6 +156,12 @@ async fn serve<S: AsyncRead + AsyncWrite>(connection: S, bag: Mailbag, gate: Arc
                 }
                 data.push_str(&body_line);
                 data.push_str("\r\n");
+            }
+            if is_at("@toobig.example") {
+                let _ = write.write_all(b"552 5.3.4 message too big\r\n").await;
+                // The RSET that follows is never answered.
+                let _ = lines.next_line().await;
+                break;
             }
             bag.lock().unwrap().push(Delivered {
                 helo: helo.clone(),

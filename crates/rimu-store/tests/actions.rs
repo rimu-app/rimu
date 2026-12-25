@@ -79,6 +79,98 @@ fn undo_and_rejection_restore_flags() {
     assert!(matches!(store.reject_action(id), Err(StoreError::NotFound(_))));
 }
 
+/// A claim decides between sending and undoing: what is undone first cannot
+/// be claimed, and what is claimed stays queued with its opposite behind it.
+#[test]
+fn a_claimed_change_is_undone_by_its_opposite() {
+    let (_dir, store, inbox, _) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    let id = store.enqueue_set_flags(inbox, 1, Flags::SEEN, Flags::default(), 0, 0).unwrap().unwrap();
+    assert!(store.undo_action(id).unwrap());
+    assert!(!store.claim_action(id).unwrap(), "undone first: not to be sent");
+
+    let id = store.enqueue_set_flags(inbox, 1, Flags::SEEN, Flags::default(), 0, 0).unwrap().unwrap();
+    assert!(store.claim_action(id).unwrap());
+    assert!(store.undo_action(id).unwrap());
+    assert_eq!(flags_in(&store, inbox), vec![Flags::default()]);
+    assert!(!store.undo_action(id).unwrap(), "only once");
+    let due = store.due_actions(account, 0).unwrap();
+    assert_eq!(due.iter().map(|a| a.id).collect::<Vec<_>>()[0], id, "sent again, then the opposite");
+    assert_eq!(due[1].kind, ActionKind::SetFlags { add: Flags::default(), remove: Flags::SEEN });
+}
+
+/// A refusal of the command itself ends a claim; one before the command, or
+/// one after an attempt without an answer, does not.
+#[test]
+fn only_a_refused_command_ends_its_claim() {
+    // (claims made, whether the command was refused, actions queued after undo)
+    for (claims, tried, queued) in [(1, true, 0), (1, false, 2), (2, true, 2)] {
+        let (_dir, store, inbox, _) = fixture();
+        let account = store.accounts().unwrap()[0].id;
+        let id = store.enqueue_set_flags(inbox, 1, Flags::SEEN, Flags::default(), 0, 0).unwrap().unwrap();
+        for _ in 0..claims {
+            assert!(store.claim_action(id).unwrap());
+        }
+        assert!(store.postpone_action(id, "busy", tried, 100).unwrap());
+        assert!(store.undo_action(id).unwrap());
+        assert_eq!(flags_in(&store, inbox), vec![Flags::default()]);
+        assert_eq!(store.due_actions(account, i64::MAX).unwrap().len(), queued, "{claims} claims, tried: {tried}");
+    }
+}
+
+/// The opposite of a claimed move waits for the UID of the moved copy.
+#[test]
+fn a_claimed_move_goes_back_once_its_new_copy_is_known() {
+    let (_dir, store, inbox, archive) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    let id = store.enqueue_move(inbox, 1, archive, 0, 0).unwrap();
+    assert!(store.claim_action(id).unwrap() && store.undo_action(id).unwrap());
+    assert_eq!((flags_in(&store, inbox).len(), flags_in(&store, archive).len()), (1, 0), "back at once");
+    let due: Vec<_> = store.due_actions(account, i64::MAX).unwrap().iter().map(|a| a.id).collect();
+    assert_eq!(due, [id], "the way back is not due yet");
+    assert_eq!(store.settle_undone_actions(account, i64::MAX, true).unwrap(), 0, "nor given up");
+
+    store.complete_action(id, Some(42)).unwrap();
+    let due = store.due_actions(account, 0).unwrap();
+    assert_eq!((due.len(), due[0].mailbox, due[0].uid), (1, archive, 42));
+    assert_eq!(due[0].kind, ActionKind::Move { dest: inbox });
+    assert_eq!((flags_in(&store, inbox).len(), flags_in(&store, archive).len()), (1, 0));
+    store.complete_action(due[0].id, Some(6)).unwrap();
+    assert_eq!(store.mailbox_copies(inbox).unwrap(), vec![(6, Flags::default())]);
+}
+
+/// A way back whose copy never turns up does not stay for ever, and neither
+/// does the placeholder that stands for it.
+#[test]
+fn a_way_back_without_a_copy_is_given_up_after_a_day() {
+    let (_dir, store, inbox, archive) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    let id = store.enqueue_move(inbox, 1, archive, 0, 0).unwrap();
+    assert!(store.claim_action(id).unwrap() && store.undo_action(id).unwrap());
+    store.complete_action(id, None).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    assert_eq!(store.settle_undone_actions(account, now + 3_600, true).unwrap(), 0);
+    assert_eq!(flags_in(&store, inbox).len(), 1, "still waiting");
+    assert_eq!(store.settle_undone_actions(account, now + 90_000, false).unwrap(), 0);
+    assert!(flags_in(&store, inbox).is_empty() && store.pending_uids(archive).unwrap().is_empty());
+}
+
+/// A label undone during its command and given again is not taken off.
+#[test]
+fn a_label_given_again_after_an_undo_stays() {
+    let (_dir, store, inbox, label) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    let first = store.enqueue_add_label(inbox, 1, label, 0, 0).unwrap().unwrap();
+    assert!(store.claim_action(first).unwrap() && store.undo_action(first).unwrap());
+    assert!(flags_in(&store, label).is_empty());
+    let again = store.enqueue_add_label(inbox, 1, label, 0, 0).unwrap().unwrap();
+    store.complete_action(first, Some(42)).unwrap();
+    let due: Vec<_> = store.due_actions(account, i64::MAX).unwrap().iter().map(|a| a.id).collect();
+    assert_eq!(due, [again]);
+    store.complete_action(again, Some(42)).unwrap();
+    assert_eq!(store.mailbox_copies(label).unwrap(), vec![(42, Flags::default())]);
+}
+
 #[test]
 fn a_move_shows_in_the_destination_at_once() {
     let (_dir, store, inbox, archive) = fixture();

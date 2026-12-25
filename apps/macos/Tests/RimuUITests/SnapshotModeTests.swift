@@ -100,18 +100,30 @@ final class SnapshotModeTests: XCTestCase {
         model.setSearchByMeaning(true)
         model.delivery.schedule(.actions(accountID: 1), after: .zero)
         await model.logos.load("example.com")
+        model.beginOnboarding()
+        let onboarding: OnboardingModel = try XCTUnwrap(model.onboarding)
+        onboarding.hostingDelay = .zero
+        onboarding.choose(.other)
+        onboarding.setEmail("robin@example.org")
+        await onboarding.guessTask?.value
+        XCTAssertFalse(onboarding.imapHost.isEmpty, "the guess, which needs no network")
         // Long enough for a loop that did start to make its first call.
         try await Task.sleep(for: .milliseconds(300))
         _ = await model.prepareForQuit(timeout: .seconds(1))
+        let queue: [OutboxEntry] = try service.waitingOutbox()
+        XCTAssertFalse(queue.isEmpty)
         await model.sendWaitingMail(timeout: .milliseconds(100))
+        XCTAssertEqual(try service.waitingOutbox(), queue, "mail in its undo-send delay keeps it")
         await model.stopForQuit()
 
         let reachingOut: Set<String> = [
             "sync", "startPush", "refreshPush", "refreshTrackerList", "searchModelReady", "downloadSearchModel", "embedStep",
-            "recognizeScansStep", "fetchSenderLogo", "loadKeychainIdentities",
+            "recognizeScansStep", "fetchSenderLogo", "loadKeychainIdentities", "sendNow",
+            "googleSignInAvailable", "microsoftSignInAvailable", "unsubscribeOneClick",
         ]
         XCTAssertEqual(service.calls.filter(reachingOut.contains), [])
         XCTAssertEqual(service.deliverCalls, [])
+        XCTAssertTrue(service.serverSearches.addresses.isEmpty)
         XCTAssertTrue(service.syncPasswords.isEmpty)
         XCTAssertTrue(model.push.running.isEmpty)
         XCTAssertTrue(model.delivery.pending.isEmpty)

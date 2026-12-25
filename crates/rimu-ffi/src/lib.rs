@@ -54,7 +54,7 @@ use tokio::sync::Notify;
 
 pub use backup::{
     automatic_backups, backup_summary, recover_data_directory, AccountToSignIn, AutomaticBackupInfo, BackupContents,
-    BackupCounts, BackupFailure, ImportResult, OpenError, RecoveryResult,
+    BackupCounts, BackupFailure, ImportResult, OmissionReason, OmittedFile, OpenError, RecoveryResult,
 };
 pub use batches::{BatchAction, BatchInfo, BatchProgress, BatchUndoResult};
 pub use deletions::{DeletionPlanInfo, DeletionPartInfo, ListedConversation, ListedMessage};
@@ -1367,15 +1367,15 @@ impl Rimu {
         Ok(actions.into_iter().map(|a| a.0).collect())
     }
 
-    /// Undo several actions, newest first.
+    /// Undo several actions as one, newest first.
     ///
-    /// Returns true only if every one of them could still be undone.
+    /// Input: the action ids as returned. Those that can no longer be undone
+    /// are passed over. Returns true only if every one of them could still
+    /// be undone, or an error with nothing undone: calling it again then
+    /// undoes them all.
     pub fn undo_all(&self, action_ids: Vec<i64>) -> Result<bool> {
-        let mut all = true;
-        for id in action_ids.into_iter().rev() {
-            all &= self.core.undo(ActionId(id))?;
-        }
-        Ok(all)
+        let actions: Vec<ActionId> = action_ids.into_iter().map(ActionId).collect();
+        Ok(self.core.undo_all(&actions)?)
     }
 
     /// Undo an action that has not been sent to the server yet.

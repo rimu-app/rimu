@@ -426,6 +426,7 @@ final class GmailAppPasswordTests: XCTestCase {
     func testSnapshotSamplesShowTheirStates() async {
         for state: OnboardingSnapshotSample.State in OnboardingSnapshotSample.State.allCases {
             let rig: Rig = makeRig()
+            rig.service.scriptMicrosoft([])
             let app: AppModel = AppModel(service: rig.service, secrets: rig.secrets, searchDebounce: .zero)
             await app.loadInitialState()
 

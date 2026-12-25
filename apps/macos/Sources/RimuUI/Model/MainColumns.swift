@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Observation
 
@@ -69,6 +70,8 @@ public final class MainColumns {
 
     /// Where the columns are kept.
     @ObservationIgnored private let store: PreferenceStore
+    /// Hears of a new text size, which can give the sidebar its column back.
+    @ObservationIgnored private var textSizeChanges: AnyCancellable?
 
     /// The preference keys.
     enum Keys {
@@ -89,6 +92,18 @@ public final class MainColumns {
         showsSidebar = store.object(forKey: Keys.showsSidebar) as? Bool ?? true
         sidebarWidth = Self.width(store.object(forKey: Keys.sidebarWidth), in: Self.sidebarWidths) ?? Self.defaultSidebarWidth
         listWidth = Self.width(store.object(forKey: Keys.listWidth), in: Self.listWidths) ?? Self.defaultListWidth
+        textSizeChanges = NotificationCenter.default.publisher(for: TextScale.didChangeNotification).sink { [weak self] _ in
+            // Posted by `TextScale.apply`, on the main actor.
+            MainActor.assumeIsolated { self?.textSizeChanged() }
+        }
+    }
+
+    /// The text size changed: a sidebar open over the list closes for good
+    /// when the window is no longer too small for the sidebar's column.
+    private func textSizeChanged() {
+        if !isSmallWindow {
+            isSidebarOpenOverList = false
+        }
     }
 
     /// The window width below which the sidebar gives up its column at a
