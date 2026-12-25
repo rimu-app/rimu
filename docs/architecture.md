@@ -186,7 +186,7 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   the move or the label stands and counts among `actions_rejected`. The undo
   of an action that is done (`reverse_action`) is too late then. That holds
   for every move and label on a server without UIDPLUS once it was sent, and
-  for what was done before migration 0082, as earlier versions kept a copy
+  for what was done before migration 0080, as earlier versions kept a copy
   they had found like one that was named. An undo that was queued on such a
   copy already waits again since migration 0084, and is given up in the next
   pass. Every other undo too acts on the copy its
