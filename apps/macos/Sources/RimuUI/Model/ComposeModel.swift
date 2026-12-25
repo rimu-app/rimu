@@ -287,6 +287,8 @@ public final class ComposeModel: Identifiable {
     /// The save (or deletion) an editor makes when its box closed
     /// (`beginClose`), while it runs.
     @ObservationIgnored var closing: Task<Void, Never>?
+    /// Called when that is over.
+    @ObservationIgnored var onClosed: (@MainActor (ComposeModel) -> Void)?
     /// Called after the saved draft with this id was written, deleted
     /// or queued by this editor: a read of it that began before is stale.
     @ObservationIgnored var onDraftTouched: (@MainActor (Int64) -> Void)?

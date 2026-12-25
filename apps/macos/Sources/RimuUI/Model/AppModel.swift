@@ -185,6 +185,10 @@ public final class AppModel {
     @ObservationIgnored var trackerListTask: Task<Void, Never>?
     /// The background indexing for search by meaning (`startMeaningIndexing`).
     @ObservationIgnored var meaningTask: Task<Void, Never>?
+    /// The files and templates each editor had failed to add when the app was
+    /// asked to quit (`ComposeModel.failedAdditions`), until the quit is
+    /// given up; `nil` while nobody asked.
+    @ObservationIgnored var failuresBeforeQuit: [UUID: Int]?
     /// The background reading of scans (`startReadingScans`).
     @ObservationIgnored var scanTask: Task<Void, Never>?
     /// Reads the text in scans.

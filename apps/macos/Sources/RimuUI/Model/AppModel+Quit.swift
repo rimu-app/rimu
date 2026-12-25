@@ -23,6 +23,8 @@ extension AppModel {
     /// window or a quick reply's box, and those of boxes just left, and let
     /// an account removal under way finish, waiting at most `timeout`.
     /// Nothing else changes, so the app can stay open when a draft is not saved.
+    /// A file that could not be added counts from the first of the quit's
+    /// saves on, also when that was between two of them: the user has not decided about it.
     ///
     /// - Parameter timeout: The longest the quit may wait for saves.
     /// - Returns: Whether everything is saved now; if not, which editors
@@ -37,19 +39,40 @@ extension AppModel {
         }
         // Held here: nothing else may hold an editor whose box was left.
         let left: [ComposeModel] = compose.leftEditors
-        var editors: [ComposeModel] = quitEditors(with: left).filter { $0.shouldSave || $0.holdsUnsaved }
+        let failures: [UUID: Int] =
+            failuresBeforeQuit
+            ?? Dictionary(uniqueKeysWithValues: quitEditors(with: left).map { ($0.id, $0.failedAdditions) })
+        failuresBeforeQuit = failures
+        var editors: [ComposeModel] = quitEditors(with: left).filter {
+            $0.shouldSave || isUnfinished($0, failures: failures)
+        }
         var outcome: QuitPreparation
         repeat {
-            outcome = await save(editors, until: end)
+            outcome = await save(editors, until: end, failures: failures)
             _ = await Deadline.wait(for: removing, timeout: end - .now)
             // An edit made meanwhile, or a draft moved off a removed account.
-            editors = quitEditors(with: left).filter(\.holdsUnsaved)
+            editors = quitEditors(with: left).filter { isUnfinished($0, failures: failures) }
         } while outcome == .saved && !editors.isEmpty
         for editor in left
         where editor.holdsUnsaved && quickReply(composeID: editor.id) == nil && compose.model(for: editor.id) == nil {
             compose.keepUnsaved(editor)
         }
+        if outcome != .saved {
+            // The user sees what is wrong now.
+            failuresBeforeQuit = nil
+        }
         return outcome
+    }
+
+    /// Whether an editor keeps the app from quitting.
+    ///
+    /// - Parameters:
+    ///   - editor: The editor.
+    ///   - failures: What `failuresBeforeQuit` holds; an editor not in it was opened later.
+    /// - Returns: `true` when it holds something unsaved, or something could
+    ///   not be added to it since the app was asked to quit.
+    private func isUnfinished(_ editor: ComposeModel, failures: [UUID: Int]) -> Bool {
+        editor.holdsUnsaved || editor.hasFailedAddition(since: failures[editor.id] ?? 0)
     }
 
     /// The editors a quit looks at.
@@ -66,11 +89,14 @@ extension AppModel {
     /// - Parameters:
     ///   - editors: The editors.
     ///   - end: When to give up.
+    ///   - failures: What `failuresBeforeQuit` holds.
     /// - Returns: How it ended.
-    private func save(_ editors: [ComposeModel], until end: ContinuousClock.Instant) async -> QuitPreparation {
+    private func save(
+        _ editors: [ComposeModel], until end: ContinuousClock.Instant, failures: [UUID: Int]
+    ) async -> QuitPreparation {
         var outcomes: [UUID: QuitPreparation.DraftOutcome] = [:]
         let saving: [Task<Void, Never>] = editors.map { editor in
-            Task { @MainActor in outcomes[editor.id] = await editor.saveForQuit(until: end) }
+            Task { @MainActor in outcomes[editor.id] = await editor.saveForQuit(until: end, failures: failures[editor.id] ?? 0) }
         }
         let all: Task<Void, Never> = Task {
             for save in saving {

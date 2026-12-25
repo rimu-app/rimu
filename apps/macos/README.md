@@ -1594,7 +1594,8 @@ message being handed over; what could not be sent goes at the next launch
 (`AppModel+Quit`). An ordinary quit is refused while this runs and repeated
 by the app when it is done. A file, an image or a template still being added
 to a draft is waited for within the 3 s and saved with it, also when the
-draft is empty otherwise; one that cannot be added counts as a failed save.
+draft is empty otherwise or its window just closed
+(`ComposeCenter.awaitAdditions`); one that cannot be added at any time during the quit counts as a failed save.
 When a draft could not be saved, or not in time
 (`QuitPreparation`), it is not repeated: nothing is sent or stopped, the
 draft's window (or the tab with its quick reply) comes to the front with the

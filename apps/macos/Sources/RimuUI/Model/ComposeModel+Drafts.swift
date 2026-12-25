@@ -427,13 +427,15 @@ extension ComposeModel {
     /// send already under way. What is typed meanwhile is written too, and
     /// what is still being added, once it is there.
     ///
-    /// - Parameter end: When to give up; a save that runs is not broken off.
+    /// - Parameters:
+    ///   - end: When to give up; a save that runs is not broken off.
+    ///   - begun: `failedAdditions` when the app was asked to quit.
     /// - Returns: How it ended: failed too when something could not be
-    ///   added, which the user has not decided about (`saveError` or
-    ///   `attachmentNotice` says why).
-    func saveForQuit(until end: ContinuousClock.Instant) async -> QuitPreparation.DraftOutcome {
+    ///   added since then, which the user has not decided about (`saveError`
+    ///   or `attachmentNotice` says why).
+    func saveForQuit(until end: ContinuousClock.Instant, failures begun: Int) async -> QuitPreparation.DraftOutcome {
         await closeFinished()
-        var failures: Int = failedAdditions
+        var failures: Int = begun
         var isIncomplete: Bool = false
         while true {
             while phase == .sending {
@@ -476,6 +478,7 @@ extension ComposeModel {
         closing = Task { @MainActor in
             await previous?.value
             await self.windowDidClose()
+            self.onClosed?(self)
         }
     }
 
