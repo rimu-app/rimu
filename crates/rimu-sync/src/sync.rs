@@ -373,7 +373,7 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
         report.mailboxes += 1;
     }
     // A move undone while it was sent goes back once its new place is known.
-    let undone = account_write(core, fence, || core.store().settle_undone_actions(account, unix_now()))?;
+    let undone = account_write(core, fence, || core.store().settle_undone_actions(account))?;
     report.actions_rejected += undone.given_up;
     if undone.ready > 0 {
         let flushed = flush_fenced(core, fence, session, unix_now()).await?;

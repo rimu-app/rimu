@@ -342,11 +342,11 @@ impl Store {
     /// Give the opposites of undone moves and added labels the copy they act
     /// on, where it is known by now.
     ///
-    /// Inputs: the account and the current time in Unix seconds.
+    /// Input: the account.
     /// Called before the due actions are read and at the end of a sync; see
     /// `settle`. Returns how many can be sent now that could not before, and
     /// how many were given up.
-    pub fn settle_undone_actions(&self, account: AccountId, now: i64) -> Result<UndoneActions> {
+    pub fn settle_undone_actions(&self, account: AccountId) -> Result<UndoneActions> {
         const WAITING: &str = "SELECT id FROM action WHERE account_id = ?1 AND state = 'pending' AND uid = 0 ORDER BY id";
         if !self.read(|conn| Ok(conn.prepare_cached(WAITING)?.exists([account.0])?))? {
             return Ok(UndoneActions::default());
@@ -356,7 +356,7 @@ impl Store {
                 tx.prepare_cached(WAITING)?.query_map([account.0], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
             let mut settled = UndoneActions::default();
             for id in waiting {
-                match settle(tx, ActionId(id), now)? {
+                match settle(tx, ActionId(id))? {
                     Settled::Ready => settled.ready += 1,
                     Settled::GivenUp => settled.given_up += 1,
                     Settled::Waits | Settled::Pointless => {}
@@ -645,7 +645,7 @@ fn complete(
     // drop completed actions older than a day.
     tx.execute(
         "UPDATE action SET state = 'done', claimed = 0, done_at = unixepoch(), answered_at = ?2,
-                           new_uid = ?3, new_uidvalidity = ?4
+                           new_uid = ?3, new_uidvalidity = ?4, made = CASE WHEN ?3 IS NULL THEN made ELSE 1 END
          WHERE id = ?1",
         params![
             action.id.0,
@@ -655,7 +655,7 @@ fn complete(
         ],
     )?;
     if let (Some(opposite), Some(_)) = (undone, named) {
-        settle(tx, opposite, 0)?;
+        settle(tx, opposite)?;
     }
     forget_old_done(tx)
 }
@@ -1172,21 +1172,20 @@ enum Settled {
 
 /// Give an opposite that waits for its copy the copy's UID, or give it up.
 ///
-/// Inputs: the transaction, the opposite (UID 0, see [`queue_opposite`]) and
-/// the current time in Unix seconds. It waits as long as the action it
+/// Inputs: the transaction and the opposite (UID 0, see [`queue_opposite`]). It waits as long as the action it
 /// reverses is queued. Then, once the copy that action made is known
 /// ([`made_copies::find`]), it becomes an ordinary action on that copy, which
 /// leaves the list there. It is dropped when the user did the same again
 /// with that message since ([`was_repeated`]), or when the server refused the action and has the message where it
 /// was. It is given up when nothing tells which copy the action made, and
-/// when there is none, a day after the undo or as soon as the server refused
+/// when there was none, also if the server refused
 /// the action: that one may still have been carried out by an attempt without
 /// an answer. That there is none only a sync can say that opened the mailbox
 /// (for a move, both) after the server's last word on that action and read it
 /// to the end. Until then it waits, however long the device is offline.
 /// Returns what became of it.
-fn settle(tx: &Transaction<'_>, id: ActionId, now: i64) -> Result<Settled> {
-    let Some(Queued { action, prev_flags, not_before, .. }) = load_action(tx, id)? else { return Ok(Settled::Waits) };
+fn settle(tx: &Transaction<'_>, id: ActionId) -> Result<Settled> {
+    let Some(Queued { action, prev_flags, .. }) = load_action(tx, id)? else { return Ok(Settled::Waits) };
     let back_to = match action.kind {
         ActionKind::Move { dest } => Some(dest),
         ActionKind::RemoveLabel => None,
@@ -1239,9 +1238,7 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64) -> Result<Settled> {
         }
         MadeCopy::NotLookedFor => Ok(Settled::Waits),
         MadeCopy::None => {
-            let expired = looked && not_before < now - DONE_RETENTION_SECS;
-            if !refused && !expired {
-                // The server may take a while to show it.
+            if !looked {
                 return Ok(Settled::Waits);
             }
             revert(tx, &action, prev_flags)?;
@@ -1391,8 +1388,6 @@ struct Queued {
     prev_flags: u32,
     /// Whether the server may have carried it out ([`Store::claim_action`]).
     claimed: bool,
-    /// The time before which it is not sent, Unix seconds.
-    not_before: i64,
 }
 
 /// Load a queued action.
@@ -1401,15 +1396,13 @@ struct Queued {
 /// is not queued.
 fn load_action(tx: &Transaction<'_>, id: ActionId) -> Result<Option<Queued>> {
     let sql = format!(
-        "SELECT {ACTION_COLUMNS}, prev_flags, claimed > 0, not_before FROM action WHERE id = ?1 AND state = 'pending'"
+        "SELECT {ACTION_COLUMNS}, prev_flags, claimed > 0 FROM action WHERE id = ?1 AND state = 'pending'"
     );
     let row = tx
-        .query_row(&sql, [id.0], |row| Ok((action_from_row(row)?, row.get(13)?, row.get(14)?, row.get(15)?)))
+        .query_row(&sql, [id.0], |row| Ok((action_from_row(row)?, row.get(13)?, row.get(14)?)))
         .optional()?;
     match row {
-        Some((action, prev_flags, claimed, not_before)) => {
-            Ok(Some(Queued { action: action?, prev_flags, claimed, not_before }))
-        }
+        Some((action, prev_flags, claimed)) => Ok(Some(Queued { action: action?, prev_flags, claimed })),
         None => Ok(None),
     }
 }

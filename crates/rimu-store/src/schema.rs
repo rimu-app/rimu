@@ -78,6 +78,7 @@ const MIGRATIONS: &[&str] = &[
     // Holds the place of 0071, which is made elsewhere.
     "",
     include_str!("../migrations/0072_opposites.sql"),
+    include_str!("../migrations/0073_made_copies.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -804,6 +805,7 @@ mod tests {
                 "waiting_snooze_message_by_snooze",
                 "waiting_draft_link_by_message",
                 "kept_file_by_size",
+                "made_copy_went",
             ];
             after.retain(|(name, _)| !added.contains(&name.as_str()));
             assert_eq!(after, triggers_before, "every trigger and index as it was");

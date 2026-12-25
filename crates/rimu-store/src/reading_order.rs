@@ -13,6 +13,7 @@ use rusqlite::{params, Transaction};
 
 use crate::db::Store;
 use crate::error::Result;
+use crate::made_copies::record_findings;
 use crate::types::MailboxId;
 
 /// The place of a look at a mailbox in that order, taken before it is opened.
@@ -34,14 +35,15 @@ impl Store {
     /// Inputs: the mailbox, the number taken before it was opened and the
     /// UIDVALIDITY it was read under. Nothing is recorded for one that was
     /// renumbered or deleted here since. A later look that ended first keeps
-    /// its number.
+    /// its number. What it shows of the copies that moves and added labels
+    /// made there is recorded with it, for good.
     pub fn mailbox_was_read(&self, mailbox: MailboxId, start: ReadingStart, uidvalidity: Option<u32>) -> Result<()> {
         self.write(|tx| {
             tx.execute(
                 "UPDATE mailbox SET read_at = max(read_at, ?2) WHERE id = ?1 AND uidvalidity IS ?3",
                 params![mailbox.0, start.0, uidvalidity],
             )?;
-            Ok(())
+            record_findings(tx, mailbox)
         })
     }
 
@@ -55,6 +57,7 @@ impl Store {
             let mut stmt = tx.prepare_cached("UPDATE mailbox SET read_at = max(read_at, ?2) WHERE id = ?1")?;
             for mailbox in mailboxes {
                 stmt.execute(params![mailbox.0, start.0])?;
+                record_findings(tx, *mailbox)?;
             }
             Ok(())
         })
