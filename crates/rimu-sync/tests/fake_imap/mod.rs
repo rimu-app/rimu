@@ -98,6 +98,9 @@ pub struct FakeMailbox {
     /// When set, a flag change (`UID STORE` of `FLAGS`) in this mailbox is
     /// answered NO and changes nothing; the connection stays.
     pub refuse_store: bool,
+    /// When set, a flag change whose text starts with this (such as `-FLAGS`)
+    /// is answered NO because the server is busy, and changes nothing.
+    pub busy_for: Option<&'static str>,
     /// When set, a `UID FETCH` of `ENVELOPE` in this mailbox (the check of
     /// stored copies) is answered NO without any message.
     pub refuse_envelope_fetch: bool,
@@ -440,7 +443,8 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                     && names.split_whitespace().any(|n| !n.starts_with('\\') && !kept.split_whitespace().any(|k| k == n))
             });
             // Refused: nothing is touched.
-            let refused = mailbox.refuse_store || unknown_keyword;
+            let busy = mailbox.busy_for.is_some_and(|change| mode.starts_with(change));
+            let refused = mailbox.refuse_store || unknown_keyword || busy;
             let mut touched = if refused { None } else { Some(0) };
             for (uid, message) in mailbox.messages.iter_mut().filter(|_| !refused) {
                 if !in_set(&set, *uid) {
@@ -457,6 +461,7 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 touched = touched.map(|count| count + 1);
             }
             match touched {
+                None if busy => "NO [UNAVAILABLE] try again later".to_string(),
                 None => "NO [CANNOT] flags cannot be changed".to_string(),
                 Some(0) => "NO no such message".to_string(),
                 Some(_) => "OK STORE done".to_string(),

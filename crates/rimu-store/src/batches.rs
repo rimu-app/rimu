@@ -331,8 +331,8 @@ impl Store {
     /// Record that the server refused queued actions of a batch for a reason
     /// that may pass.
     ///
-    /// Inputs: the actions, the server's reason, whether it refused one of
-    /// their own commands and the current time in Unix seconds. As
+    /// Inputs: the actions, the server's reason, whether it refused the first
+    /// of their own commands and the current time in Unix seconds. As
     /// [`Store::postpone_action`]: they are due again after a pause, and can
     /// be taken back until then if nothing was changed.
     /// Returns false, changing nothing, once one of them has been refused

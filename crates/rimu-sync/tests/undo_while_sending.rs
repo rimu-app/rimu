@@ -9,9 +9,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rimu_core::Core;
-use rimu_store::{ActionId, BatchUndo, Flags, MailboxId, Scope};
+use rimu_store::{ActionId, ActionKind, BatchUndo, Flags, MailboxId, Scope};
 use rimu_sync::FlushReport;
-use synced_account::{mailbox, message, Fixture};
+use synced_account::{mailbox, message, now, Fixture};
 use tokio::sync::Barrier;
 
 use fake_imap::{FakeMailbox, FakeMessage};
@@ -316,6 +316,32 @@ async fn marks_undone_while_they_are_sent_are_changed_back() {
     }
 }
 
+/// Flags to add and to remove go in two commands. The server takes the first
+/// and is too busy for the second, once or again: undone then, the message
+/// gets its flags back at the next sync.
+#[tokio::test(flavor = "multi_thread")]
+async fn marks_of_which_the_server_took_half_are_changed_back() {
+    for times_refused in [1, 2] {
+        let f = account().await;
+        let inbox = f.id("INBOX");
+        let note = doc(&f, inbox, "Note 1");
+        let marked = f.core.set_flags(inbox, note, Flags::SEEN, Flags::FLAGGED, Duration::ZERO).unwrap().unwrap();
+        f.on_server("INBOX", |m| m.busy_for = Some("-FLAGS"));
+        for time in 0..times_refused {
+            assert_eq!(f.flush_at(now() + time * 100).await.unwrap(), FlushReport::default());
+        }
+        assert_eq!(f.on_server("INBOX", |m| m.messages[&1].flags.clone()), "\\Flagged \\Seen");
+        f.on_server("INBOX", |m| m.busy_for = None);
+        assert!(f.core.undo(marked).unwrap());
+        assert!(!f.core.undo(marked).unwrap(), "once");
+        assert_eq!(f.core.store().mailbox_copies(inbox).unwrap(), [(1, Flags::FLAGGED)], "here at once");
+        f.sync().await;
+        assert_eq!(f.on_server("INBOX", |m| m.messages[&1].flags.clone()), "\\Flagged", "{times_refused}");
+        assert_eq!(f.core.store().mailbox_copies(inbox).unwrap(), [(1, Flags::FLAGGED)], "{times_refused}");
+        assert_nothing_queued(&f, "half of the marks");
+    }
+}
+
 /// Labels: an added one goes again, a removed one comes back.
 #[tokio::test(flavor = "multi_thread")]
 async fn labels_undone_while_they_are_sent_are_changed_back() {
@@ -386,6 +412,13 @@ async fn a_busy_server_does_not_make_an_unanswered_change_unsent() {
         if let Some(batch) = batch {
             assert_eq!(f.core.undo_batch(batch).unwrap().undone, 1);
         }
-        assert_eq!(store.due_actions(f.account, i64::MAX).unwrap().len(), 2, "together: {together}");
+        // A single change waiting for its next attempt gives way to its opposite.
+        let queued = store.due_actions(f.account, i64::MAX).unwrap();
+        assert_eq!(queued.len(), if together { 2 } else { 1 }, "together: {together}");
+        assert_eq!(
+            queued.last().unwrap().kind,
+            ActionKind::SetFlags { add: Flags::default(), remove: Flags::SEEN },
+            "together: {together}"
+        );
     }
 }

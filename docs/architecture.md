@@ -180,7 +180,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   leaves the action queued instead: it is sent again after a pause that grows
   from a minute to an hour (`postpone_action`, `action.refused_since`,
   migration 0054), later changes to the same message wait for it, and after
-  a day it is rolled back. A moved message shows in its destination at once
+  a day it is rolled back. A refusal ends the claim only when it was of the
+  action's first command and no earlier attempt went unanswered; undone after
+  that, or after half of a flag change, the opposite is still sent. A moved
+  message shows in its destination at once
   through a placeholder copy with a negative UID, replaced by the real UID
   from `COPYUID` when the UIDVALIDITY `COPYUID` names is the one stored for
   the destination (recorded then if the destination has none and no copy

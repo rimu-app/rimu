@@ -236,6 +236,7 @@ async fn set_flags<S: ImapStream>(
     remove: Flags,
 ) -> Result<Sent> {
     let set = uid_ranges(uids);
+    let mut changed = false;
     for (sign, flags) in [('+', add), ('-', remove)] {
         if flags == Flags::default() {
             continue;
@@ -243,8 +244,9 @@ async fn set_flags<S: ImapStream>(
         let query = format!("{sign}FLAGS.SILENT ({})", flag_names(flags));
         if let Some(reason) = refusal(store(session, &set, &query).await)? {
             // A STORE that was done already is harmless to repeat.
-            return Ok(Sent::refused(reason));
+            return Ok(if changed { Sent::refused_after_change(reason) } else { Sent::refused(reason) });
         }
+        changed = true;
     }
     Ok(Sent::Applied(None))
 }

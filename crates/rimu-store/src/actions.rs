@@ -114,9 +114,9 @@ pub(crate) const REFUSED_PATIENCE_SECS: i64 = 86_400;
 /// an earlier claim got no answer, so the server may have carried it out.
 pub(crate) const CLAIM: &str = "min(claimed + 1, 2)";
 
-/// SQL for `action.claimed` after a passing refusal; `?5` is whether one of
-/// the action's own commands was refused. Only that ends a claim, and only
-/// one made for that command.
+/// SQL for `action.claimed` after a passing refusal; `?5` is whether the
+/// first of the action's own commands was refused. Only that ends a claim,
+/// and only one made for that command.
 pub(crate) const UNCLAIM: &str = "CASE WHEN ?5 AND claimed <= 1 THEN 0 ELSE claimed END";
 
 /// Columns selected for an [`Action`], in the order [`action_from_row`] reads them.
@@ -486,8 +486,9 @@ impl Store {
 
     /// Record that the server refused an action for a reason that may pass.
     ///
-    /// Inputs: the action id, the server's reason, whether it refused one of
-    /// the action's own commands (not only to open the mailbox) and the
+    /// Inputs: the action id, the server's reason, whether it refused the
+    /// first of the action's own commands (not only to open the mailbox, nor
+    /// after it carried out another of them) and the
     /// current time in Unix seconds. The action stays queued and is due again
     /// after a pause as long as it has been refused so far, from a minute to
     /// an hour. A refused command ends the claim, unless an earlier attempt
@@ -720,10 +721,34 @@ fn undo_queued(tx: &Transaction<'_>, id: ActionId) -> Result<bool> {
         return Ok(false);
     }
     if queued.claimed {
-        return queue_opposite(tx, &queued.action, queued.prev_flags);
+        let undone = queue_opposite(tx, &queued.action, queued.prev_flags)?;
+        if undone {
+            drop_paused_flags(tx, &queued.action)?;
+        }
+        return Ok(undone);
     }
     revert(tx, &queued.action, queued.prev_flags)?;
     Ok(true)
+}
+
+/// Drop a flag change that waits after a passing refusal, once its opposite
+/// is queued.
+///
+/// Inputs: the transaction and the action. The opposite sets every flag the
+/// change may have changed, so there is nothing left to repeat, and it need
+/// not wait for that. A change that may be under way stays, as does every
+/// other kind of action. Returns an error if the statement fails.
+fn drop_paused_flags(tx: &Transaction<'_>, action: &Action) -> Result<()> {
+    match action.kind {
+        ActionKind::SetFlags { .. } => {
+            tx.execute(
+                "DELETE FROM action WHERE id = ?1 AND refused_since IS NOT NULL AND not_before > unixepoch()",
+                [action.id.0],
+            )?;
+        }
+        ActionKind::Move { .. } | ActionKind::AddLabel { .. } | ActionKind::RemoveLabel | ActionKind::Delete => {}
+    }
+    Ok(())
 }
 
 /// Queue the opposite of an action the server has applied, in a transaction.
