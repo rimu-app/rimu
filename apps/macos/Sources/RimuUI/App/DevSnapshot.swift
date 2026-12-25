@@ -20,6 +20,8 @@ import WebKit
 /// saved with the other windows; `RIMU_SNAPSHOT_REMOVE_DIALOG=1` then opens
 /// the Remove dialog for the first account, `draft` as with a draft of it
 /// open (it removes nothing; see `DialogSnapshotSample`).
+/// `RIMU_SNAPSHOT_QUIT_DIALOG=1` shows the question a quit asks about a
+/// draft that is not saved.
 /// `RIMU_SNAPSHOT_GENERAL_MENU=account` (or `undo`, `quoted`) opens that pop-up menu
 /// of the General pane (with `RIMU_SNAPSHOT_SETTINGS=general`); `signature`
 /// opens the signature's "In replies and forwards" menu of the selected
@@ -311,6 +313,9 @@ public enum DevSnapshot {
                 let stored: KeymapPreset = model.keymap.preset
                 model.keymap.preset = preset
                 restoreKeymap = { model.keymap.preset = stored }
+            }
+            if let model {
+                DialogSnapshotSample.applyQuit(environment: environment, to: model)
             }
             if let name = environment["RIMU_SNAPSHOT_SETTINGS"], let pane = SettingsPane(snapshotName: name) {
                 model?.settings.select(pane)

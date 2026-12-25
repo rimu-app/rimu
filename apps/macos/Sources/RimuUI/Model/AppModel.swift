@@ -134,6 +134,8 @@ public final class AppModel {
     public internal(set) var folderDelete: FolderDeleteRequest?
     /// Deleting for good: the open confirmation and what the shown Trash holds (see `AppModel+Deletion`).
     let deletion: DeletionModel = DeletionModel()
+    /// What a quit asks about a draft that is not saved (see `AppModel+Quit`).
+    let quitQuestion: QuitQuestionModel = QuitQuestionModel()
     /// Development snapshots only: whether folder menus are enabled, whatever the connection.
     @ObservationIgnored var folderAvailabilityForSnapshot: Bool?
     /// The dock badge.

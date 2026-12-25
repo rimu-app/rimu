@@ -124,9 +124,14 @@ final class TabsMenuTests: XCTestCase {
                 model.deletion.request = DeletionRequest(
                     subject: .trash, plan: DeletionPlanInfo(messages: 1, bytes: 1, skipped: 0, parts: []), rows: [],
                     place: CommandPlace(tab: nil, source: .none), windowID: nil)
+            case .quitDialog:
+                Task { await model.quitQuestion.ask(QuitQuestion(subject: "Plan", reason: "Not enough disk space.")) }
+                try? await QuickReplyFixtures.waitUntil { model.quitQuestion.question != nil }
             }
             XCTAssertTrue(overlay.isOpen(in: model), "\(overlay)")
             XCTAssertTrue(model.suspendsWindowShortcuts, "\(overlay): open")
+            overlay.close(in: model)
+            XCTAssertFalse(overlay.isOpen(in: model), "\(overlay): closed again")
         }
     }
 

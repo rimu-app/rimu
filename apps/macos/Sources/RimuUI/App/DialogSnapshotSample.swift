@@ -5,11 +5,24 @@ import Foundation
 ///
 /// `RIMU_SNAPSHOT_REMOVE_DIALOG=1` (with `RIMU_SNAPSHOT_SETTINGS=accounts`)
 /// opens the Remove dialog for the first account; `draft` opens it as with
-/// a draft of that account open.
+/// a draft of that account open. `RIMU_SNAPSHOT_QUIT_DIALOG=1` shows the
+/// question a quit asks about a draft that is not saved.
 @MainActor
 enum DialogSnapshotSample {
     /// The subject of the draft the questions name.
     private static let subject: String = "Q1 roadmap review"
+
+    /// Show the question of a quit, if the environment asks for it.
+    ///
+    /// - Parameters:
+    ///   - environment: The process environment.
+    ///   - model: The window model.
+    static func applyQuit(environment: [String: String], to model: AppModel) {
+        guard environment["RIMU_SNAPSHOT_QUIT_DIALOG"] == "1" else {
+            return
+        }
+        Task { _ = await model.quitQuestion.ask(QuitQuestion(subject: subject, reason: UnsavedReason.diskFull)) }
+    }
 
     /// Open the Remove dialog the environment asks for.
     ///

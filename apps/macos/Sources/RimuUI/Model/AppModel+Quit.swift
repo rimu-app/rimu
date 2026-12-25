@@ -13,7 +13,10 @@ extension AppModel {
     /// - Returns: The steps, for `QuitCoordinator`; they hold the model weakly.
     func quitWork(timeout: Duration) -> QuitWork {
         QuitWork(
-            save: { [weak self] in await self?.prepareForQuit(timeout: timeout) ?? .saved },
+            save: { [weak self] in await self?.prepareForQuit(timeout: timeout, without: $0) ?? .saved },
+            ask: { [weak self] in await self?.askAboutUnsaved($0) ?? .quitAnyway },
+            showQuestion: { [weak self] in self?.showQuitQuestion() },
+            dropQuestion: { [weak self] in self?.quitQuestion.answer(.quitAnyway) },
             send: { [weak self] in await self?.sendWaitingMail() },
             stop: { [weak self] in await self?.stopForQuit() },
             stay: { [weak self] in self?.showUnsaved($0) })
@@ -24,10 +27,12 @@ extension AppModel {
     /// an account removal under way finish, waiting at most `timeout`.
     /// Nothing else changes, so the app can stay open when a draft is not saved.
     ///
-    /// - Parameter timeout: The longest the quit may wait for saves.
+    /// - Parameters:
+    ///   - timeout: The longest the quit may wait for saves.
+    ///   - givenUp: Editors the user quits without; they are not waited for.
     /// - Returns: Whether everything is saved now; if not, which editors
     ///   hold something unsaved. An account removal that is not over does not count.
-    func prepareForQuit(timeout: Duration) async -> QuitPreparation {
+    func prepareForQuit(timeout: Duration, without givenUp: Set<UUID> = []) async -> QuitPreparation {
         let end: ContinuousClock.Instant = .now + timeout
         let removals: [Task<Void, Error>] = Array(accountRemovals.values)
         let removing: Task<Void, Never> = Task { @MainActor in
@@ -37,13 +42,14 @@ extension AppModel {
         }
         // Held here: nothing else may hold an editor whose box was left.
         let left: [ComposeModel] = compose.leftEditors
-        var editors: [ComposeModel] = quitEditors(with: left).filter { $0.shouldSave || $0.holdsUnsaved }
+        var editors: [ComposeModel] = quitEditors(with: left, without: givenUp)
+            .filter { $0.shouldSave || $0.holdsUnsaved }
         var outcome: QuitPreparation
         repeat {
             outcome = await save(editors, until: end)
             _ = await Deadline.wait(for: removing, timeout: end - .now)
             // An edit made meanwhile, or a draft moved off a removed account.
-            editors = quitEditors(with: left).filter(\.holdsUnsaved)
+            editors = quitEditors(with: left, without: givenUp).filter(\.holdsUnsaved)
         } while outcome == .saved && !editors.isEmpty
         for editor in left
         where editor.holdsUnsaved && quickReply(composeID: editor.id) == nil && compose.model(for: editor.id) == nil {
@@ -54,10 +60,12 @@ extension AppModel {
 
     /// The editors a quit looks at.
     ///
-    /// - Parameter left: Editors whose box was left.
-    /// - Returns: Those and every open one, each once.
-    private func quitEditors(with left: [ComposeModel]) -> [ComposeModel] {
-        var seen: Set<UUID> = []
+    /// - Parameters:
+    ///   - left: Editors whose box was left.
+    ///   - givenUp: Editors the user quits without.
+    /// - Returns: Those left and every open one, each once, but for the given up.
+    private func quitEditors(with left: [ComposeModel], without givenUp: Set<UUID> = []) -> [ComposeModel] {
+        var seen: Set<UUID> = givenUp
         return (openDrafts + left).filter { seen.insert($0.id).inserted }
     }
 
@@ -89,6 +97,31 @@ extension AppModel {
         let service: MailService = self.service
         _ = try? await Background.run { service.setObserver(observer: nil) }
         eventRelay = nil
+    }
+
+    /// Ask about a draft that is not saved, over the main window.
+    ///
+    /// - Parameter id: Its editor.
+    /// - Returns: The answer; to try again for an editor that is gone, which has nothing to save any more.
+    private func askAboutUnsaved(_ id: UUID) async -> QuitAnswer {
+        guard let editor = quitEditors(with: compose.leftEditors).first(where: { $0.id == id }) else {
+            return .tryAgain
+        }
+        for overlay in WindowOverlay.allCases {
+            overlay.close(in: self)
+        }
+        environment.activateApp()
+        environment.showMainWindow()
+        return await quitQuestion.ask(QuitQuestion(subject: editor.draft.subject, reason: editor.unsavedReason))
+    }
+
+    /// Bring the main window to the front while it shows a question.
+    private func showQuitQuestion() {
+        guard quitQuestion.question != nil else {
+            return
+        }
+        environment.activateApp()
+        environment.showMainWindow()
     }
 
     /// The app stays open because drafts are not saved: bring them to the

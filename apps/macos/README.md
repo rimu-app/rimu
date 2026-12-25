@@ -1592,12 +1592,17 @@ by the app when it is done. A file, an image or a template still being added
 to a draft is waited for within the 3 s and saved with it, also when the
 draft is empty otherwise; one that cannot be added counts as a failed save.
 When a draft could not be saved, or not in time
-(`QuitPreparation`), it is not repeated: nothing is sent or stopped, the
-draft's window (or the tab with its quick reply) comes to the front with the
-error it shows for any failed save, and the next quit tries again, also after
-the draft was discarded. A quit for a logout, restart or shutdown (told by
+(`QuitPreparation`), the main window comes to the front and asks, "“Q1
+roadmap review” isn't saved" with the reason (`UnsavedReason`; Figma
+680:98375), one draft after another. Try Again (Return) saves again and goes
+on with the quit if that worked; Quit Anyway goes on without the draft;
+Cancel (Esc) keeps the app open: nothing is sent or stopped, the draft's
+window (or the tab with its quick reply) comes to the front with the error it
+shows for any failed save, and the next quit starts anew.
+`RIMU_SNAPSHOT_QUIT_DIALOG=1` photographs the question. A quit for a logout, restart or shutdown (told by
 the reason in the system's quit event) is held instead, so the Mac waits for
-Rimu and goes on, whatever became of the saves (`QuitCoordinator`, which says why the two differ); only
+Rimu and goes on, whatever became of the saves, without a question, also when
+one is open (`QuitCoordinator`, which says why the two differ); only
 with a modal dialog open it is refused, too.
 
 For layout checks without a person at the Mac, `RIMU_SNAPSHOT_DIR=/tmp/shots
