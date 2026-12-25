@@ -15,9 +15,9 @@ struct TextFieldFocuser: NSViewRepresentable {
     ///
     /// - Parameter context: Holds the last seen token.
     /// - Returns: An empty view placed next to the text field.
-    func makeNSView(context: Context) -> NSView {
+    func makeNSView(context: Context) -> ProbeView {
         context.coordinator.token = token
-        return NSView()
+        return ProbeView()
     }
 
     /// Focus the neighbouring text field when the token changed.
@@ -25,16 +25,42 @@ struct TextFieldFocuser: NSViewRepresentable {
     /// - Parameters:
     ///   - view: The probe.
     ///   - context: Holds the last seen token.
-    func updateNSView(_ view: NSView, context: Context) {
+    func updateNSView(_ view: ProbeView, context: Context) {
         guard context.coordinator.token != token else {
             return
         }
         context.coordinator.token = token
-        // After the current update, when the view tree is settled.
-        DispatchQueue.main.async {
-            guard let window: NSWindow = view.window, let field: NSTextField = TextFieldFocuser.nearestTextField(to: view) else {
+        view.focusField()
+    }
+
+    /// The probe: focuses the field next to it, at once or, when it is not
+    /// in a window yet (a field that has just appeared), as soon as it is.
+    final class ProbeView: NSView {
+        /// Whether the field is to be focused once there is a window.
+        private var isWaiting: Bool = false
+
+        /// Focus the field after the current update, when the view tree is settled.
+        func focusField() {
+            isWaiting = true
+            DispatchQueue.main.async { [weak self] in
+                self?.focusWaitingField()
+            }
+        }
+
+        /// Focus the field if that was asked for before there was a window.
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if isWaiting, window != nil {
+                focusField()
+            }
+        }
+
+        /// Focus the field that was asked for, if it is on screen.
+        private func focusWaitingField() {
+            guard isWaiting, let window, let field: NSTextField = TextFieldFocuser.nearestTextField(to: self) else {
                 return
             }
+            isWaiting = false
             window.makeFirstResponder(field)
         }
     }

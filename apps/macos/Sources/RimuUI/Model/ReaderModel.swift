@@ -118,6 +118,9 @@ public final class ReaderModel {
     /// What the pane shows.
     public private(set) var state: ReaderState = .empty {
         didSet {
+            if oldValue.row?.threadId != state.row?.threadId {
+                find.reset()
+            }
             tellNewest()
             if !isLoading {
                 let waiting: [CheckedContinuation<Void, Never>] = waitingForLoad
@@ -261,6 +264,9 @@ public final class ReaderModel {
     /// The link under the pointer or keyboard focus in this reader's message
     /// bodies, for the link destination label.
     public let linkHover: LinkHoverModel = LinkHoverModel()
+    /// Find in message: the bar over this reader's pane. Another
+    /// conversation closes it.
+    let find: FindInMessageModel = FindInMessageModel()
     /// The shown conversation's replies and forwards still waiting to go out
     /// (queued or failed), oldest first: its "Outgoing message" rows, the
     /// last rows of the thread card. Empty unless a conversation is shown.
@@ -302,6 +308,7 @@ public final class ReaderModel {
         self.shownQuotes = shownQuotes
         self.translationTarget = translationTarget
         self.alwaysTranslated = alwaysTranslated
+        find.order = { [weak self] in self?.visibleMessages.filter(\.isExpanded).map(\.id) ?? [] }
     }
 
     /// Loads inline images for the web view's `rimu-cid:` handler, off the main thread.

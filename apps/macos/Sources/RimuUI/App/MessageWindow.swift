@@ -51,7 +51,9 @@ struct MessageWindow: View {
             threadKey: { _ in false },
             preset: { [model] in model.keymap.preset },
             quickReplyOwnsTyping: { [model] in model.quickReplyOwnsTyping },
-            quickReplyKey: { [model] key in model.handleQuickReplyKey(key) }
+            quickReplyKey: { [model] key in model.handleQuickReplyKey(key) },
+            findOwnsTyping: { [model] in model.findOwnsTyping },
+            findKey: { [model] key in model.handleFindKey(key) }
         ))
         .onDisappear {
             trafficLights.detach()

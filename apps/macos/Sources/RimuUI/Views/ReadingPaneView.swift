@@ -13,7 +13,8 @@ import SwiftUI
 /// `n`/`p` moved the focus, the focused message has a 2 pt accent bar on its
 /// left edge and its header is scrolled into view. Once the thread header's
 /// buttons would scroll away, `PinnedMessageHeader` keeps them, and the Reply
-/// of the message being read, at the top of the pane.
+/// of the message being read, at the top of the pane. `⌘F` puts `FindBar`
+/// above it all.
 struct ReadingPaneView: View {
     /// The side padding of the mailbox tab's pane.
     static let mailboxSidePadding: CGFloat = 40
@@ -42,21 +43,27 @@ struct ReadingPaneView: View {
     /// The expanded messages whose top has gone under the pinned header.
     @State private var passedIDs: [UInt64] = []
 
-    /// The state-dependent content on the surface colour, with the link
+    /// The state-dependent content on the surface colour, below the find bar
+    /// while words are being found, with the link
     /// destination label at its bottom-left (12 from the edges) while a link
     /// in a message body is hovered or focused.
     var body: some View {
-        content
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(Palette.surface)
-            .environment(\.searchHighlight, reader.highlight)
-            .overlay(alignment: .bottomLeading) {
-                if let destination = reader.linkHover.shown {
-                    LinkDestinationLabel(destination: destination)
-                        .padding(.leading, 12)
-                        .padding(.bottom, 12)
-                }
+        VStack(spacing: 0) {
+            if reader.find.isOpen {
+                FindBar(find: reader.find, sidePadding: sidePadding) { model.leaveFind(reader.find) }
             }
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .background(Palette.surface)
+        .environment(\.searchHighlight, reader.highlight)
+        .overlay(alignment: .bottomLeading) {
+            if let destination = reader.linkHover.shown {
+                LinkDestinationLabel(destination: destination)
+                    .padding(.leading, 12)
+                    .padding(.bottom, 12)
+            }
+        }
     }
 
     /// The pane for each reader state.
@@ -803,7 +810,8 @@ struct ExpandedMessageView: View {
                 FittedMessageBody(
                     document: rendered.document, messageID: message.id, loader: reader.inlineImageLoader,
                     treatment: treatment,
-                    onLinkHover: { [linkHover = reader.linkHover] href in linkHover.report(href) }
+                    onLinkHover: { [linkHover = reader.linkHover] href in linkHover.report(href) },
+                    find: reader.find
                 )
                 // The pointer leaving the body hides the label even if the page missed it.
                 .onHover { inside in

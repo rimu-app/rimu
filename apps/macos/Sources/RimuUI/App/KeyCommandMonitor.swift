@@ -24,6 +24,10 @@ final class KeyCommandMonitor {
     /// Called for the box's keys while one of its fields is edited; returns
     /// whether it used the key (otherwise the field gets it).
     var quickReplyKey: (@MainActor (QuickReplyKey) -> Bool)?
+    /// Whether the find field is being edited.
+    var findOwnsTyping: (@MainActor () -> Bool)?
+    /// Called for the find field's keys while it is edited; returns whether it used the key.
+    var findKey: (@MainActor (FindKey) -> Bool)?
     /// The shortcut preset in use (Gmail when unset).
     var preset: (@MainActor () -> KeymapPreset)?
     /// Whether Up and Down (with or without Shift) move through the message
@@ -79,6 +83,13 @@ final class KeyCommandMonitor {
                 let chordCharacters: String = event.chordCharacters
                 if let key: TabKey = KeyCommandMonitor.tabKey(characters: chordCharacters, modifiers: modifiers) {
                     return tabKey(key)
+                }
+                if window.firstResponder is NSTextView, self?.findOwnsTyping?() == true {
+                    // Typing in the find field: its own keys; never the search's, whose Down opens a result.
+                    guard let key: FindKey = FindKey.from(characters: event.characters ?? "", modifiers: modifiers) else {
+                        return false
+                    }
+                    return self?.findKey?(key) ?? false
                 }
                 if window.firstResponder is NSTextView, self?.quickReplyOwnsTyping?() == true {
                     // Typing in the quick-reply box: only its own keys, never the search's or the list's.
@@ -445,6 +456,10 @@ struct KeyCommands: ViewModifier {
     var quickReplyOwnsTyping: (@MainActor () -> Bool)?
     /// Called for the quick-reply box's keys; returns whether the key was used.
     var quickReplyKey: (@MainActor (QuickReplyKey) -> Bool)?
+    /// Whether the find field is being edited.
+    var findOwnsTyping: (@MainActor () -> Bool)?
+    /// Called for the find field's keys; returns whether the key was used.
+    var findKey: (@MainActor (FindKey) -> Bool)?
     /// The monitor owned by this modifier.
     @State private var monitor: KeyCommandMonitor = KeyCommandMonitor()
 
@@ -461,6 +476,8 @@ struct KeyCommands: ViewModifier {
                 monitor.listArrows = listArrows
                 monitor.quickReplyOwnsTyping = quickReplyOwnsTyping
                 monitor.quickReplyKey = quickReplyKey
+                monitor.findOwnsTyping = findOwnsTyping
+                monitor.findKey = findKey
                 monitor.start(
                     perform: perform, leaveSearch: leaveSearch, searchKey: searchKey, tabKey: tabKey, threadKey: threadKey,
                     resultInTab: resultInTab)

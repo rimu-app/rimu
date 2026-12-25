@@ -33,7 +33,7 @@ extension AppModel {
             .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print,
             .printConversation, .toggleRead, .openInNewWindow, .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments, .saveMessage, .saveAllAttachments, .showHeaders,
-            .showRawMessage:
+            .showRawMessage, .findInMessage, .findNextMatch, .findPreviousMatch:
             return command.title
         }
     }

@@ -19,6 +19,8 @@ public enum ThemeStyle {
         ("--rimu-border-strong", .borderStrong),
         ("--rimu-icon-facet", .iconFacet),
         ("--rimu-highlight-match", .highlightMatch),
+        // Read by `FindScript` only: the outline of the current match.
+        ("--rimu-accent", .accentDefault),
     ]
 
     /// The prelude for a body: the theme's light set, and its dark set under

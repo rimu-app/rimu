@@ -83,7 +83,8 @@ extension AppModel {
             .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .print, .printConversation, .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments,
-            .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments:
+            .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
+            .findInMessage, .findNextMatch, .findPreviousMatch:
             return true
         }
     }
@@ -115,7 +116,8 @@ extension AppModel {
             .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation,
             .saveSearch,
-            .filterUnread, .filterStarred, .filterAttachments, .saveAllAttachments:
+            .filterUnread, .filterStarred, .filterAttachments, .saveAllAttachments,
+            .findInMessage, .findNextMatch, .findPreviousMatch:
             return false
         }
     }
@@ -138,7 +140,8 @@ extension AppModel {
             .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation,
             .saveSearch,
-            .filterUnread, .filterStarred, .filterAttachments, .saveAllAttachments:
+            .filterUnread, .filterStarred, .filterAttachments, .saveAllAttachments,
+            .findInMessage, .findNextMatch, .findPreviousMatch:
             return
         }
     }

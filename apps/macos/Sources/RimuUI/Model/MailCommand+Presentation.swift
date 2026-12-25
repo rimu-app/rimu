@@ -10,7 +10,7 @@ public enum CommandGroupKind: String, CaseIterable, Sendable {
     case writing
     /// The app itself (palette "Settings").
     case app
-    /// Multiple selection in the list: keys only, in no menu and not in the palette (no design).
+    /// Multiple selection in the list and stepping through matches: mostly keys only, not in the palette.
     case selection
 }
 
@@ -63,6 +63,9 @@ extension MailCommand {
         case .saveAllAttachments: return "Save All Attachments…"
         case .showHeaders: return "Show Headers"
         case .showRawMessage: return "Show Raw Message"
+        case .findInMessage: return "Find in Message"
+        case .findNextMatch: return "Find Next"
+        case .findPreviousMatch: return "Find Previous"
         }
     }
 
@@ -77,7 +80,7 @@ extension MailCommand {
         case .snooze: return .clock
         case .toggleStar: return .star
         case .markUnread, .markRead, .toggleRead: return .mail
-        case .focusSearch, .clearSearch, .saveSearch: return .search
+        case .focusSearch, .clearSearch, .saveSearch, .findInMessage, .findNextMatch, .findPreviousMatch: return .search
         case .filterUnread: return .mail
         case .filterStarred: return .star
         case .filterAttachments: return .paperclip
@@ -119,12 +122,16 @@ extension MailCommand {
             .filterUnread, .filterStarred, .filterAttachments, .sync, .openInNewTab, .openInNewWindow, .closeTab, .openConversation,
             .goToInbox:
             return .navigation
-        case .compose, .print, .printConversation, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments:
+        case .compose, .print, .printConversation, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
+            // Listed in the Edit menu, where a Mac app has them.
+            .findInMessage:
             return .writing
         case .openCommandPalette, .addAccount, .showActivity:
             return .app
         // The read toggle has a key only with the Apple Mail keys; menus and the palette keep Mark as Read / Unread.
-        case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .toggleRead:
+        case .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .toggleRead,
+            // About the open find bar, which the palette would take the keyboard from: the Edit menu has them.
+            .findNextMatch, .findPreviousMatch:
             return .selection
         }
     }

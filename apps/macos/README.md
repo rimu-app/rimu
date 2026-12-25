@@ -2002,6 +2002,41 @@ shortens and the buttons keep their size.
 `RIMU_SNAPSHOT_QUICK_FILTER=unread` (or `starred`, `attachments`, or several
 with commas) switches filters on for a snapshot, before the keys.
 
+### Find in message
+
+`Cmd+F` opens a bar over the reading pane that finds words in the messages
+being read (Figma "53 · Missing features"; `FindBar`, `FindInMessageModel`,
+`AppModel+Find`): a search field with the keyboard in it, "1 of 2" or "No
+matches", and the Previous and Next buttons. It pushes the conversation
+down. Every match has `highlight/match` behind it and the current one an
+`accent/default` outline; the pane scrolls to it, with the match in the
+middle, when it is not in view.
+
+- Return and `Shift+Return` in the field, `Cmd+G` and `Shift+Cmd+G`
+  anywhere, and the two buttons go to the next and previous match, around
+  the ends. Esc closes the bar and takes the marks away; `Cmd+F` in an open
+  bar puts the keyboard back into its field. The three commands are in the
+  Edit menu, with the same keys in every shortcut preset.
+- The expanded messages are searched, in their order on screen; collapsed
+  rows, headers and attachments are not. A message expanded or collapsed
+  meanwhile is counted or left out at once. Words in a folded quote count, and
+  going to one opens the quote.
+- Case and accents do not matter, any white space is one space, and a match
+  may run through several elements of a paragraph but not into the next one.
+  Text the mail hides is not found. A body is marked up to 5,000 times.
+- The marks of the search the message was opened from are not drawn while the bar has words.
+- The bar belongs to its conversation: another one closes it. Mail tabs and
+  message windows have a bar of their own; the source windows keep the
+  system's find bar.
+
+The words are found by `FindScript`, which runs in an isolated content world
+like `LinkHoverScript`; page JavaScript stays off. The words reach it as an
+argument, never as script text. It wraps the matches in elements with inline
+styles that move nothing, and puts the document back as it was.
+
+`RIMU_SNAPSHOT_FIND=<words>` (or `<words>:<n>` for the nth match) opens the
+bar for a snapshot, after the keys.
+
 ### Threaded list
 
 A conversation row of several messages shows a chevron after its count;
@@ -3135,7 +3170,7 @@ What VoiceOver and the keyboard get, none of it drawn:
 | Up / Down, Enter, Tab, Esc | In the search hint panel: move, insert an operator (Enter) or complete a value (Enter or Tab), close |
 | Enter | In the search field: search now |
 | Arrow Down | From the search field to the results (when the hint panel is closed) |
-| `Esc` | Clear the selection or the search; close a compose window |
+| `Esc` | Close the find bar; clear the selection or the search; close a compose window |
 | `c` | New message (also `Cmd+N`) |
 | `r` / `a` | Reply / reply all (quick reply) |
 | `f` | Forward (quick reply) |
@@ -3147,6 +3182,8 @@ What VoiceOver and the keyboard get, none of it drawn:
 | `Cmd+P` / `Option+Cmd+P` | Print the message a reply would answer / the whole conversation (not in compose, where `Cmd+P` is the preview) |
 | `Shift+Cmd+S` | Save the message a reply would answer as an .eml file |
 | `Shift+Cmd+H` / `Option+Cmd+U` | Show that message's headers / its raw text in its source window |
+| `Cmd+F` | Find in the open messages |
+| `Cmd+G` / `Shift+Cmd+G` | Next / previous match (also Return / `Shift+Return` in the find field) |
 | `Cmd+S` | Save the search on screen: name it in the sidebar's Saved searches |
 | `Cmd+R` | Receive mail: reconnect at once and sync every account |
 | `Cmd+K` | Command palette |
@@ -3154,8 +3191,8 @@ What VoiceOver and the keyboard get, none of it drawn:
 
 These are the Gmail keys, the default preset.
 
-Holding a key repeats only what moves about: next and previous conversation or
-message, the arrows and extending the selection (`MailCommand.repeatsWhileHeld`;
+Holding a key repeats only what moves about: next and previous conversation,
+message or match, the arrows and extending the selection (`MailCommand.repeatsWhileHeld`;
 scrolling is the system's). Every other command acts once per press, however
 long the key is held, also with the preset chords, the menu's key equivalents
 (`Cmd+Z` in a text still repeats) and Return or Esc in a menu or picker.
@@ -3197,7 +3234,7 @@ from Microsoft's "Keyboard shortcuts in Outlook for Mac").
 
 Unchanged in every preset: the arrows, Right / Left, `Cmd+1…9`, `Cmd+W`,
 `Cmd+A`, Shift+Down / Up, `Cmd+Return` on a search result, `Cmd+K`,
-`Cmd+Z`, `Cmd+P`, `Option+Cmd+P`, `Option+Cmd+0`, Esc, the compose keys
+`Cmd+Z`, `Cmd+F`, `Cmd+G`, `Shift+Cmd+G`, `Cmd+P`, `Option+Cmd+P`, `Option+Cmd+0`, Esc, the compose keys
 `Cmd+.` and `Cmd+P`, and every mouse gesture. Without a key in these two
 presets (still in the menus and the palette): next / previous / last /
 first message, open conversation, open in a new tab from the list, go to

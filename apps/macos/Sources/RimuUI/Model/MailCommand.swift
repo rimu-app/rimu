@@ -101,6 +101,12 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case filterStarred
     /// Show only conversations with attachments in the mailbox list, or all again (no key).
     case filterAttachments
+    /// Show the bar that finds words in the open messages (`Cmd+F`).
+    case findInMessage
+    /// Go to the next match of those words (`Cmd+G`).
+    case findNextMatch
+    /// Go to the previous match (`Shift+Cmd+G`).
+    case findPreviousMatch
 
     /// The shortcut as shown to the user with the Gmail keys (see `shortcutLabel(in:)`).
     public var shortcutLabel: String {
@@ -145,6 +151,9 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         case .saveMessage: return "⇧⌘S"
         case .showHeaders: return "⇧⌘H"
         case .showRawMessage: return "⌥⌘U"
+        case .findInMessage: return "⌘F"
+        case .findNextMatch: return "⌘G"
+        case .findPreviousMatch: return "⇧⌘G"
         case .toggleRead, .openInNewWindow, .saveAllAttachments, .filterUnread, .filterStarred, .filterAttachments:
             return ""
         }
@@ -186,7 +195,7 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
             .toggleSelection, .extendSelectionDown, .extendSelectionUp, .move, .label, .print, .printConversation,
             .toggleRead, .openInNewWindow, .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments, .saveMessage, .showHeaders, .showRawMessage,
-            .saveAllAttachments:
+            .saveAllAttachments, .findInMessage, .findNextMatch, .findPreviousMatch:
             return ""
         }
     }

@@ -17,6 +17,8 @@ struct IconButton: View {
     var facetColor: Color = Palette.iconFacet
     /// Whether the button shows its Active state (bg/selected).
     var isActive: Bool = false
+    /// How far the icon is turned (a chevron that points up).
+    var iconRotation: Angle = .zero
     /// What the button does.
     let action: () -> Void
 
@@ -37,6 +39,7 @@ struct IconButton: View {
     var body: some View {
         Button(action: action) {
             IconView(icon, size: Metrics.scaled(16), color: color, facetColor: facetColor)
+                .rotationEffect(iconRotation)
                 .padding(6)
                 .background(fill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .contentShape(Rectangle())

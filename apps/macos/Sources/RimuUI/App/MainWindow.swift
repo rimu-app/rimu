@@ -141,7 +141,9 @@ public struct MainWindow: View {
             listArrows: { [model] in model.tabs.active == nil },
             isSuspended: { [model] in model.suspendsWindowShortcuts },
             quickReplyOwnsTyping: { [model] in model.quickReplyOwnsTyping },
-            quickReplyKey: { [model] key in model.handleQuickReplyKey(key) }
+            quickReplyKey: { [model] key in model.handleQuickReplyKey(key) },
+            findOwnsTyping: { [model] in model.findOwnsTyping },
+            findKey: { [model] key in model.handleFindKey(key) }
         ))
         .defaultFocus($focus, .list)
         .onChange(of: model.focusRequest) { _, request in

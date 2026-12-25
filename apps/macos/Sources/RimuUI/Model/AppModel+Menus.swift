@@ -18,7 +18,7 @@ extension AppModel {
             .lastInThread, .firstInThread, .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox,
             .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print,
             .printConversation, .saveSearch, .saveMessage, .saveAllAttachments, .showHeaders, .showRawMessage,
-            .filterUnread, .filterStarred, .filterAttachments:
+            .filterUnread, .filterStarred, .filterAttachments, .findInMessage, .findNextMatch, .findPreviousMatch:
             return false
         }
     }

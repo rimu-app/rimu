@@ -192,6 +192,8 @@ import WebKit
 /// of the shown search results as found by meaning alone and shows those
 /// corrected words, in memory, after the keys (see `SearchSnapshotSample`);
 /// `RIMU_SNAPSHOT_SEARCH_SORT=newest` first shows the results newest first.
+/// `RIMU_SNAPSHOT_FIND=<words>` (or `<words>:<n>`) opens the find bar with
+/// those words, at the nth match, after the keys (see `FindSnapshotSample`).
 /// `RIMU_SNAPSHOT_MESSAGE_FILE=<path>` opens an .eml file in a message
 /// window and `RIMU_SNAPSHOT_SOURCE=headers` (or `raw`) the source window
 /// of that message, else of the open one (see `SourceSnapshotSample`).
@@ -426,6 +428,9 @@ public enum DevSnapshot {
             }
             if let model, let sample = environment["RIMU_SNAPSHOT_SEARCH_SAMPLE"] {
                 SearchSnapshotSample.apply(sample, to: model)
+            }
+            if let model, let words = environment["RIMU_SNAPSHOT_FIND"] {
+                await FindSnapshotSample.show(words, in: model)
             }
             if let model {
                 await SavedSearchSnapshotSample.apply(environment: environment, to: model)

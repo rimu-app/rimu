@@ -608,10 +608,10 @@ extension AppModel {
         }
     }
 
-    /// Whether the box takes typing keys now: it is open and the search
-    /// field does not have the keyboard.
+    /// Whether the box takes typing keys now: it is open and neither the
+    /// search field nor the find field has the keyboard.
     public var quickReplyOwnsTyping: Bool {
-        activeReader.quickReply?.isOpen == true && !searchFieldFocused
+        activeReader.quickReply?.isOpen == true && !searchFieldFocused && !findOwnsTyping
     }
 
     /// The first line of a saved reply (or quick-reply forward) draft of a

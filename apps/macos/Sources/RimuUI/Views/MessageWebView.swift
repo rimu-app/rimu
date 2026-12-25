@@ -38,6 +38,10 @@ import WebKit
 /// the document counts as finished: a fitted view is still collapsed for
 /// measuring then, so the light version is never seen.
 ///
+/// With `find` set, the body's words can be found from the bar over the pane:
+/// once its document has loaded the coordinator announces itself there
+/// (`MessageWebView+Find`), and `FindScript` (run the same way) marks the matches.
+///
 /// The context menu's "Open Image in New Window" and "Download Image" are
 /// carried out by `imageActions` (see `ImageMenuController`): the image opens
 /// in its default app or is saved to Downloads.
@@ -77,6 +81,8 @@ struct MessageWebView: NSViewRepresentable {
     /// (`nil` when there is none); `nil` installs no hover reporting (the
     /// compose preview).
     var onLinkHover: (@MainActor (String?) -> Void)?
+    /// The find bar the message's words are found from; `nil` where there is none.
+    var find: FindInMessageModel?
     /// Opens and saves images chosen from the context menu.
     var imageActions: MessageImageActions = .live
     /// Lends the web view and takes it back.
@@ -157,6 +163,7 @@ struct MessageWebView: NSViewRepresentable {
         webView.setAccessibilityLabel(Self.accessibilityLabel)
         coordinator.onContentHeight = onContentHeight
         coordinator.linkHover?.onLinkHover = onLinkHover
+        coordinator.find = find
         webView.passesScrollToParent = onContentHeight != nil
         let themed: String = ThemeStyle.inject(
             ThemeStyle.style(for: theme, onPaper: lightScheme) + reading.style, into: document)
@@ -334,18 +341,25 @@ struct MessageWebView: NSViewRepresentable {
         var quoteToggle: QuoteToggleMessageHandler? {
             didSet { quoteToggle?.onToggle = { [weak self] change in self?.quoteToggled(change: change) } }
         }
+        /// The find bar this body's words are found from, if any.
+        weak var find: FindInMessageModel?
+        /// The current match, to be scrolled to again once the view has its
+        /// new height (a folded quote was opened for it).
+        var matchToReveal: CGRect?
         /// The height last reported for the current document, once measured.
         private var measuredHeight: CGFloat?
         /// Lifts the dark pictures of a darkened document.
         var imageLifter: ImageLifter = .shared
         /// The message id and document last loaded, and the pane colour it
         /// is darkened onto (`nil` for a document shown as it is).
-        private var loaded: (messageID: UInt64?, document: String, darkenedPane: ThemeColor?)?
+        private(set) var loaded: (messageID: UInt64?, document: String, darkenedPane: ThemeColor?)?
         /// Counts loads, so work started for an earlier load can tell it is stale.
         private var generation: Int = 0
         /// Whether the current document finished loading (and, when it is
         /// darkened, the script has run).
-        private(set) var finished: Bool = false
+        private(set) var finished: Bool = false {
+            didSet { announceToFind(finished: finished, before: oldValue) }
+        }
         /// Whether the work that follows a load's end has started for the
         /// current document (`finishLoad`).
         private var finishing: Bool = false
@@ -358,7 +372,7 @@ struct MessageWebView: NSViewRepresentable {
         /// The debounced re-measure after width changes.
         private var widthTask: Task<Void, Never>?
         /// The web view.
-        private weak var webView: FittingWebView?
+        private(set) weak var webView: FittingWebView?
         /// The navigation of the document last loaded; only its finish counts.
         private var navigation: WKNavigation?
         /// Whether the coordinator let go of the web view (`detach`).
@@ -408,6 +422,7 @@ struct MessageWebView: NSViewRepresentable {
                 self?.didFinishLoading()
             }
             webView.onSizeChange = { [weak self] widthChanged in
+                self?.revealMatchAfterResize()
                 if widthChanged {
                     self?.widthChanged()
                 } else {
@@ -436,9 +451,10 @@ struct MessageWebView: NSViewRepresentable {
             patienceTask?.cancel()
             patienceTask = nil
             onContentHeight = nil
+            finished = false
+            find = nil
             loaded = nil
             navigation = nil
-            finished = false
             finishing = false
             reportedHeight = false
             needsMeasure = false
@@ -477,12 +493,12 @@ struct MessageWebView: NSViewRepresentable {
             if let loaded, loaded.messageID == messageID, loaded.document == document, loaded.darkenedPane == darkenedPane {
                 return
             }
+            finished = false
             loaded = (messageID, document, darkenedPane)
             if MessageWebViewPool.mayReachTheNetwork(document) {
                 allowedRemoteContent = true
             }
             generation += 1
-            finished = false
             finishing = false
             reportedHeight = false
             measuredHeight = nil

@@ -204,7 +204,7 @@ final class DesignGapTests: XCTestCase {
                 "Last / first message", "Open conversation",
                 "Open in a new tab", "Switch tab", "Close tab", "Go to Inbox", "Receive mail", "Search",
                 "From search to results", "Save search",
-                "Command palette",
+                "Find in message", "Command palette",
                 "Archive", "Delete", "Move to Spam / Not Spam", "Snooze / Unsnooze", "Reply / reply all / forward", "Compose", "Star", "Select",
                 "Extend selection",
                 "Select all", "Move", "Label", "Mark read / unread", "Print / print conversation", "Save message",

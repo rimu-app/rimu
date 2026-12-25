@@ -156,6 +156,8 @@ struct FittedMessageBody: View {
     let drawsCard: Bool
     /// Receives the link under the pointer or keyboard focus (`nil` for none).
     var onLinkHover: (@MainActor (String?) -> Void)?
+    /// The find bar the body's words are found from, if any.
+    let find: FindInMessageModel?
     /// Receives the body's height: the one known from an earlier visit when
     /// the view appears, then each measured one.
     var onHeight: (@MainActor (CGFloat) -> Void)?
@@ -174,11 +176,12 @@ struct FittedMessageBody: View {
     ///   - treatment: How the body is shown.
     ///   - drawsCard: Whether this view draws that card itself.
     ///   - onLinkHover: Receives the hovered or focused link's address.
+    ///   - find: The find bar the body's words are found from, if any.
     ///   - onHeight: Receives the body's height once known.
     init(
         document: String, messageID: UInt64, loader: @escaping CIDSchemeHandler.Loader,
         treatment: BodyTreatment = .asIs, drawsCard: Bool = true, onLinkHover: (@MainActor (String?) -> Void)? = nil,
-        onHeight: (@MainActor (CGFloat) -> Void)? = nil
+        find: FindInMessageModel? = nil, onHeight: (@MainActor (CGFloat) -> Void)? = nil
     ) {
         self.document = document
         self.messageID = messageID
@@ -186,6 +189,7 @@ struct FittedMessageBody: View {
         self.treatment = treatment
         self.drawsCard = drawsCard
         self.onLinkHover = onLinkHover
+        self.find = find
         self.onHeight = onHeight
         let cached: CGFloat? = BodyHeightCache.shared.height(
             for: BodyHeightCache.Key(messageID: messageID, document: document, treatment: treatment))
@@ -241,7 +245,8 @@ struct FittedMessageBody: View {
                 },
                 lightScheme: onPaper,
                 darkenedPane: darkenedPane,
-                onLinkHover: onLinkHover
+                onLinkHover: onLinkHover,
+                find: find
             )
             .frame(maxWidth: .infinity)
             // At 1 pt while measuring the web view shows nothing, so it needs no hiding.

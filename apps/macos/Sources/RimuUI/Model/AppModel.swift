@@ -700,6 +700,10 @@ public final class AppModel {
             notice = reason
             return
         }
+        if command == .clearSearch, let find = findToLeave {
+            leaveFind(find)
+            return
+        }
         if target.inMessageWindow, !Self.runsInMessageWindow(command) {
             // A message window has the keyboard: the main window's list, search and overlays stay put.
             return
@@ -848,6 +852,12 @@ public final class AppModel {
             await showSourceOpen(.headers)
         case .showRawMessage:
             await showSourceOpen(.raw)
+        case .findInMessage:
+            findInMessage()
+        case .findNextMatch:
+            await openFind?.step(by: 1)
+        case .findPreviousMatch:
+            await openFind?.step(by: -1)
         }
     }
 
@@ -864,7 +874,8 @@ public final class AppModel {
             .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation,
             .saveSearch,
-            .filterUnread, .filterStarred, .filterAttachments, .snooze, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments:
+            .filterUnread, .filterStarred, .filterAttachments, .snooze, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
+            .findInMessage, .findNextMatch, .findPreviousMatch:
             return false
         }
     }
@@ -887,6 +898,9 @@ public final class AppModel {
         }
         if let reason = messageFileUnavailableReason(command) {
             return reason
+        }
+        if command == .clearSearch, findToLeave != nil {
+            return nil
         }
         if messageWindows.focused != nil, !Self.runsInMessageWindow(command) {
             return Self.notInMessageWindow
@@ -965,6 +979,10 @@ public final class AppModel {
             return saveSearchUnavailableReason
         case .filterUnread, .filterStarred, .filterAttachments:
             return quickFilterUnavailableReason
+        case .findInMessage:
+            return findUnavailableReason
+        case .findNextMatch, .findPreviousMatch:
+            return openFind == nil ? Self.nothingToFind : nil
         }
     }
 

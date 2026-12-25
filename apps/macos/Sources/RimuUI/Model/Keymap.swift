@@ -101,6 +101,9 @@ public enum Keymap {
         case .saveMessage: return [self.command("s", .shift)]
         case .showHeaders: return [self.command("h", .shift)]
         case .showRawMessage: return [self.command("u", .option)]
+        case .findInMessage: return [self.command("f")]
+        case .findNextMatch: return [self.command("g")]
+        case .findPreviousMatch: return [self.command("g", .shift)]
         case .next, .previous, .archive, .trash, .spam, .snooze, .toggleStar, .markUnread, .markRead, .toggleRead,
             .focusSearch, .clearSearch, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
             .addAccount, .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .toggleSelection,
@@ -135,7 +138,7 @@ public enum Keymap {
         case .openInNewWindow: return [self.command("o")]
         case .undo, .openCommandPalette, .showActivity, .print, .printConversation, .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments, .saveMessage, .saveAllAttachments,
-            .showHeaders, .showRawMessage:
+            .showHeaders, .showRawMessage, .findInMessage, .findNextMatch, .findPreviousMatch:
             return gmailChords(command)
         case .next, .previous, .markUnread, .markRead, .clearSearch, .nextInThread, .previousInThread, .lastInThread,
             .firstInThread, .addAccount, .openInNewTab, .closeTab, .openConversation, .goToInbox, .toggleSelection,
@@ -172,7 +175,7 @@ public enum Keymap {
         case .openInNewWindow: return [self.command("o")]
         case .undo, .openCommandPalette, .showActivity, .print, .printConversation, .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments, .saveMessage, .saveAllAttachments,
-            .showHeaders, .showRawMessage:
+            .showHeaders, .showRawMessage, .findInMessage, .findNextMatch, .findPreviousMatch:
             return gmailChords(command)
         case .toggleRead, .clearSearch, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .addAccount,
             .openInNewTab, .closeTab, .openConversation, .goToInbox, .toggleSelection, .extendSelectionDown,

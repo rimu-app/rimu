@@ -105,7 +105,7 @@ final class KeyCommandMonitorTests: XCTestCase {
             Set(MailCommand.allCases.filter(\.repeatsWhileHeld).map { "\($0)" }),
             [
                 "next", "previous", "nextInThread", "previousInThread", "lastInThread", "firstInThread", "extendSelectionDown",
-                "extendSelectionUp",
+                "extendSelectionUp", "findNextMatch", "findPreviousMatch",
             ])
         for command in MailCommand.allCases where AppModel.actsThroughMailbox(command) {
             XCTAssertFalse(command.repeatsWhileHeld, "\(command)")

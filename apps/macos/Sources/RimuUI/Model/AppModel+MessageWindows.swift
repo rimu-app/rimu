@@ -72,7 +72,7 @@ extension AppModel {
         case .archive, .trash, .spam, .toggleStar, .markUnread, .markRead, .toggleRead, .nextInThread,
             .previousInThread, .lastInThread, .firstInThread, .undo, .sync, .compose, .reply, .replyAll, .forward, .addAccount,
             .showActivity, .print, .printConversation, .saveMessage, .showHeaders, .showRawMessage,
-            .saveAllAttachments:
+            .saveAllAttachments, .findInMessage, .findNextMatch, .findPreviousMatch:
             return true
         case .next, .previous, .snooze, .focusSearch, .clearSearch, .openCommandPalette, .openInNewTab, .openInNewWindow, .closeTab,
             .openConversation, .goToInbox, .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll,

@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The menus, built from `MailCommand` so they match the palette and keys:
 /// Rimu › Check for Updates… (under About), File (New Message, Add Account…, and Print… with Print Conversation…, Save Message…, Show Headers and Show Raw Message), Edit › Undo and Redo (which go to the
-/// text being edited while one has the keyboard), a Message menu and a
+/// text being edited while one has the keyboard), Find in Message, Find Next and Find Previous, a Message menu and a
 /// Mailbox menu. Only shortcuts with Command are menu key equivalents;
 /// single-key shortcuts are handled by the main window (so they never take
 /// keys from text fields) and appear in the item titles instead.
@@ -67,6 +67,11 @@ public struct RimuCommands: Commands {
                 }
             }
             .keyboardShortcut("z", modifiers: [.command, .shift])
+        }
+        CommandGroup(after: .textEditing) {
+            item(.findInMessage)
+            item(.findNextMatch)
+            item(.findPreviousMatch)
         }
         CommandMenu("Message") {
             ForEach(MailCommand.allCases.filter { $0.group == .message && $0 != .undo }, id: \.self) { command in
