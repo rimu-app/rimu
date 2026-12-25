@@ -176,8 +176,9 @@ is missing), unless you typed the servers yourself, and Connect uses exactly
 what the fields hold.
 
 A server is one line, "host · port · security" (Figma "Onboarding · Manual
-IMAP, STARTTLS" 662:97029; `ServerRow`). The IMAP security opens a menu with
-TLS and STARTTLS (`ImapSecurityMenu`); the port follows it between 993 and 143
+IMAP, STARTTLS" 662:97029; `ServerRow`). The IMAP security, with a small arrow
+after it, opens a menu with TLS and STARTTLS (`ImapSecurityMenu`, "security
+menu open" 673:96007); the port follows it between 993 and 143
 unless it is a port of your own, and typing 993 or 143 chooses the security
 that port stands for (`OnboardingModel+ImapSecurity`). SMTP has no choice: 465
 is TLS, every other port STARTTLS. "Edit servers…" and "Sign in again" keep

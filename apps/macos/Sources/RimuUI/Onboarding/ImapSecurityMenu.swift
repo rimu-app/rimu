@@ -62,8 +62,8 @@ enum ImapSecurityMenu {
     }
 }
 
-/// The security at the end of the IMAP server's row: plain text as in the
-/// frame, and a button that opens the menu.
+/// The security at the end of the IMAP server's row: the word and a small
+/// arrow, a button that opens the menu.
 struct ImapSecurityButton: View {
     /// The current security.
     let security: ImapSecurity
@@ -73,7 +73,7 @@ struct ImapSecurityButton: View {
     /// The view the menu is placed at.
     @State private var anchor: MenuAnchor = MenuAnchor()
 
-    /// The word.
+    /// The word and, 4 pt after it, a 12 pt chevron-down.
     var body: some View {
         Button {
             guard let view = anchor.view else {
@@ -81,8 +81,11 @@ struct ImapSecurityButton: View {
             }
             ImapSecurityMenu.toggle(anchor: view, current: security, onChoose: onChoose)
         } label: {
-            Text(ImapSecurityMenu.title(security))
-                .contentShape(Rectangle())
+            HStack(spacing: 4) {
+                Text(ImapSecurityMenu.title(security))
+                IconView(.chevronDown, size: Metrics.scaled(12), color: Palette.textSecondary)
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .background(MenuAnchorReader(anchor: anchor, opener: ImapSecurityMenu.opener))

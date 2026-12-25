@@ -106,7 +106,7 @@ final class ServerRowTests: XCTestCase {
             views(MenuAnchorView.self, in: window.contentView).first { $0.opener == ImapSecurityMenu.opener })
         let frame: CGRect = anchor.convert(anchor.bounds, to: nil)
         XCTAssertLessThanOrEqual(frame.maxX, 832 - 10 + 0.5)
-        XCTAssertGreaterThan(frame.width, 55, "STARTTLS in full")
+        XCTAssertGreaterThan(frame.width, 72, "STARTTLS in full, and its arrow")
         XCTAssertGreaterThan(try field("143", in: window).frame.width, 20)
     }
 
