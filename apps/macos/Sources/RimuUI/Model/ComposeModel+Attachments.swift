@@ -266,7 +266,8 @@ extension ComposeModel {
         return InlineImage(mime: attachment.mime, data: attachment.data)
     }
 
-    /// Whether files fit the size guard; sets the notice either way.
+    /// Whether files fit the size guard; sets the notice either way. One
+    /// about a file that could not be added stays until the user goes on.
     ///
     /// - Parameter files: The files to add.
     /// - Returns: `true` when they may be added.
@@ -277,13 +278,25 @@ extension ComposeModel {
                 "Too large: attachments would total \(AttachmentFormatting.size(UInt64(total))); the limit is 25 MB.")
             return false
         }
-        attachmentNotice = Self.sizeWarning(total: total)
+        settleFailures()
+        showSizeNotice(total: total)
         return true
     }
 
     /// Update the notice after a removal or a change of what is sent.
     func refreshSizeNotice() {
-        attachmentNotice = Self.sizeWarning(total: attachmentSendBytes)
+        settleFailures()
+        showSizeNotice(total: attachmentSendBytes)
+    }
+
+    /// Show what could not be added and is not settled, else the size warning.
+    ///
+    /// - Parameter total: The size of the attachments, in bytes.
+    private func showSizeNotice(total: Int) {
+        let text: String? = failureText(since: settledFailures) ?? Self.sizeWarning(total: total)
+        if text != attachmentNotice {
+            attachmentNotice = text
+        }
     }
 
     /// What the size warning starts with.

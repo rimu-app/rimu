@@ -161,7 +161,7 @@ final class QuitUnsavedDraftTests: XCTestCase {
         ] {
             service.failSave(with: RimuError.Storage(message: message))
             _ = await model.prepareForQuit(timeout: .seconds(5))
-            XCTAssertEqual(editor.unsavedReason, reason)
+            XCTAssertEqual(editor.unsavedReason(since: 0), reason)
         }
         service.failSave(with: nil)
         let saved: QuitPreparation = await model.prepareForQuit(timeout: .seconds(5))
@@ -170,11 +170,11 @@ final class QuitUnsavedDraftTests: XCTestCase {
         editor.setSubject("Changed")
         let late: QuitPreparation = await model.prepareForQuit(timeout: .milliseconds(20))
         XCTAssertEqual(late, .timedOut([editor.id]))
-        XCTAssertEqual(editor.unsavedReason, "Saving took too long.")
+        XCTAssertEqual(editor.unsavedReason(since: 0), "Saving took too long.")
         editor.beginAddition()
-        XCTAssertEqual(editor.unsavedReason, "Still adding a file or a template.")
+        XCTAssertEqual(editor.unsavedReason(since: 0), "Still adding a file or a template.")
         editor.additionFailed("Could not read the file: gone")
-        XCTAssertEqual(editor.unsavedReason, "Could not read the file: gone.")
+        XCTAssertEqual(editor.unsavedReason(since: 0), "Could not read the file: gone.")
         editor.endAddition()
     }
 

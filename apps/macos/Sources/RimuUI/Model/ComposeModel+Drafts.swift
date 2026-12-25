@@ -409,13 +409,17 @@ extension ComposeModel {
 
     /// Why the draft was not saved for a quit: what the save said, else what
     /// could not be added to it, or what is not over yet.
-    var unsavedReason: String {
+    ///
+    /// - Parameter failures: `failedAdditions` when the app was asked to
+    ///   quit: the user saw those before that.
+    /// - Returns: The reason, as sentences; one line for each thing that could not be added.
+    func unsavedReason(since failures: Int) -> String {
         if let saveError {
             return UnsavedReason.text(
                 saveError.hasPrefix(Self.saveFailed) ? String(saveError.dropFirst(Self.saveFailed.count)) : saveError)
         }
-        if let lastFailedAddition, attachmentNotice == lastFailedAddition {
-            return UnsavedReason.text(lastFailedAddition)
+        if let notAdded = failureText(since: failures) {
+            return notAdded.split(separator: "\n").map { UnsavedReason.text(String($0)) }.joined(separator: "\n")
         }
         return isAdding ? UnsavedReason.text(Self.stillAdding) : UnsavedReason.tooSlow
     }

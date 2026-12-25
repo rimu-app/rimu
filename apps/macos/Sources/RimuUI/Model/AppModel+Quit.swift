@@ -188,7 +188,9 @@ extension AppModel {
         }
         environment.activateApp()
         environment.showMainWindow()
-        return await quitQuestion.ask(QuitQuestion(subject: editor.draft.subject, reason: editor.unsavedReason))
+        let failures: Int = failuresBeforeQuit.map { $0[id] ?? 0 } ?? editor.failuresSeen
+        return await quitQuestion.ask(
+            QuitQuestion(subject: editor.draft.subject, reason: editor.unsavedReason(since: failures)))
     }
 
     /// Bring the main window to the front while it shows a question.

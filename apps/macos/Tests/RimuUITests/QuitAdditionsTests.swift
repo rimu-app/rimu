@@ -157,7 +157,7 @@ final class QuitAdditionsTests: XCTestCase {
             let prepared: QuitPreparation = await model.prepareForQuit(timeout: .seconds(3))
             XCTAssertEqual(prepared, .failed([editor.id]), "window: \(isWindow)")
             try await QuickReplyFixtures.waitUntil { model.compose.pendingOpen == [editor.id] }
-            XCTAssertEqual(editor.unsavedReason, "Could not read the file.")
+            XCTAssertEqual(editor.unsavedReason(since: 0), "Could not read the file.")
 
             // The user saw it.
             model.showUnsaved([editor.id])
@@ -425,5 +425,94 @@ final class QuitAdditionsTests: XCTestCase {
             XCTAssertNotNil(model.compose.model(for: editor.id), name)
             XCTAssertEqual(editor.attachmentNotice, "Could not read the file", name)
         }
+    }
+
+    /// Let files being read fail, and after them one arrive, as their callbacks do.
+    ///
+    /// - Parameters:
+    ///   - names: The files that cannot be read.
+    ///   - editor: The draft's editor, which waits for all of them.
+    private func queueFailures(_ names: [String], thenAFileIn editor: ComposeModel) {
+        Task { @MainActor in
+            for name in names {
+                editor.additionFailed("Could not read the file: \(name) is gone")
+                editor.endAddition()
+            }
+            editor.attach([self.file])
+            editor.endAddition()
+        }
+    }
+
+    /// A file that arrives after others could not be read does not hide
+    /// that: the window that opens again and the question of a quit name each of them.
+    func testAnotherFileDoesNotHideAFailure() async throws {
+        for names in [["missing.txt"], ["missing.txt", "lost.txt"]] {
+            let lines: [String] = names.map { "Could not read the file: \($0) is gone" }
+            for quits in [false, true] {
+                let name: String = "\(names), quits: \(quits)"
+                let (service, model, editor) = try await makeEditor()
+                _ = model.compose.takePendingOpen()
+                for _ in 0...names.count {
+                    editor.beginAddition()
+                }
+                queueFailures(names, thenAFileIn: editor)
+                if quits {
+                    var quit: Bool = false
+                    let coordinator: QuitCoordinator = QuitCoordinator(allowTermination: {}, quitAgain: { quit = true })
+                    _ = coordinator.answer(.ordinary, isModal: false, work: model.quitWork(timeout: .seconds(3)))
+                    try await QuickReplyFixtures.waitUntil { model.quitQuestion.question != nil || quit }
+                    XCTAssertEqual(
+                        model.quitQuestion.question?.reason, lines.map { $0 + "." }.joined(separator: "\n"), name)
+                    model.quitQuestion.answer(.cancel)
+                } else {
+                    model.compose.beginClosingWindow(editor)
+                }
+                try await QuickReplyFixtures.waitUntil { model.compose.pendingOpen == [editor.id] }
+                XCTAssertEqual(editor.attachmentNotice, lines.joined(separator: "\n"), name)
+                XCTAssertEqual(editor.draft.attachments.map(\.filename), ["notes.txt"], name)
+                XCTAssertEqual(savedFiles(editor, service), ["notes.txt"], name)
+            }
+        }
+    }
+
+    /// In an open window the line stays while files chosen with that one
+    /// arrive, and goes when the user adds or removes something after it.
+    func testTheLineGoesWhenTheUserGoesOn() async throws {
+        for removes in [false, true] {
+            let (_, _, editor) = try await makeEditor()
+            editor.beginAddition()
+            editor.beginAddition()
+            editor.additionFailed("Could not read the file")
+            editor.endAddition()
+            editor.attach([file])
+            editor.endAddition()
+            XCTAssertEqual(editor.attachmentNotice, "Could not read the file")
+            if removes {
+                editor.removeAttachment(try XCTUnwrap(editor.draft.attachments.first).id)
+            } else {
+                editor.beginAddition()
+                editor.attach([file])
+                editor.endAddition()
+            }
+            XCTAssertNil(editor.attachmentNotice, "removes: \(removes)")
+        }
+    }
+
+    /// The same for a quick reply's box, whose line is the app's notice.
+    func testTheNoticeOfAQuickReplyStays() async throws {
+        let (_, model, _) = try await makeEditor()
+        await model.perform(.reply)
+        let editor: ComposeModel = try XCTUnwrap(model.reader.quickReply).compose
+        editor.beginAddition()
+        editor.beginAddition()
+        editor.additionFailed("Could not read the file")
+        editor.endAddition()
+        editor.attach([file])
+        editor.endAddition()
+        XCTAssertEqual(model.notice, "Could not read the file")
+        editor.beginAddition()
+        editor.attach([file])
+        editor.endAddition()
+        XCTAssertNil(model.notice)
     }
 }

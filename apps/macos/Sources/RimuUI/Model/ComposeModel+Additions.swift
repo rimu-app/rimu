@@ -21,13 +21,40 @@ extension ComposeModel {
     /// A file, an image or a template's file could not be added. The line
     /// under the text says so, and a Send or an Undo of Cancel that waits
     /// for it stops: the user decides whether the message goes without it.
+    /// The line stays while others are still being added, and names each that failed.
     ///
-    /// - Parameter reason: The line.
+    /// - Parameter reason: What the line says about it.
     func additionFailed(_ reason: String) {
-        attachmentNotice = reason
-        failedAdditions += 1
-        lastFailedAddition = reason
-        onAdditionFailed?(reason)
+        failureReasons.append(reason)
+        let text: String = failureText(since: settledFailures) ?? reason
+        attachmentNotice = text
+        onAdditionFailed?(text)
+    }
+
+    /// Counts the files, images and templates' files that could not be added.
+    var failedAdditions: Int {
+        failureReasons.count
+    }
+
+    /// Why something could not be added since then, one line for each reason.
+    ///
+    /// - Parameter failures: `failedAdditions` at that time.
+    /// - Returns: The lines; `nil` when nothing failed.
+    func failureText(since failures: Int) -> String? {
+        var lines: [String] = []
+        for reason in failureReasons.dropFirst(failures) where !lines.contains(reason) {
+            lines.append(reason)
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    /// The user goes on with the draft, having seen what could not be added:
+    /// the line need not say it any longer. Not while something chosen
+    /// earlier is still being added, or when no window shows the draft.
+    func settleFailures() {
+        if additionsUnderWay == 0, failuresWhenLeft == nil {
+            settledFailures = failedAdditions
+        }
     }
 
     /// What failed in this draft matters no more: it was sent or discarded.
@@ -52,6 +79,7 @@ extension ComposeModel {
 
     /// Something is being read for the draft; `endAddition` ends it.
     func beginAddition() {
+        settleFailures()
         additionsUnderWay += 1
         additionsBegun += 1
     }
@@ -134,7 +162,7 @@ extension ComposeModel {
         case ended
         /// Something is still on its way.
         case stillAdding
-        /// Something could not be added, for this reason.
+        /// Something could not be added, for these reasons.
         case failed(String)
     }
 
@@ -156,7 +184,7 @@ extension ComposeModel {
             }
             try? await Task.sleep(for: .milliseconds(5))
         }
-        return .failed(lastFailedAddition ?? "")
+        return .failed(failureText(since: min(failures, settledFailures)) ?? "")
     }
 
     /// Take back the line about a Send that stopped for an addition once there is none.
