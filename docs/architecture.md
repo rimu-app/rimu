@@ -1166,7 +1166,10 @@ books and hands out work; the app moves messages into the system's index.
   or stalled connection before the end of the data went out, puts it back
   to queued for a retry, since a server never keeps a message whose final
   dot it did not get. A server that hangs up during the data after a 5xx or
-  4xx reply (552, too large) is taken at its word. Messages tried less often
+  4xx reply (552, too large) is taken at its word, and so is one that hangs
+  up right after such a reply or at the RSET that follows it: the message is
+  settled by the reply, and the pass connects again for the messages it has
+  not tried (`send_connecting`). Messages tried less often
   go first, so one that breaks the connection every time does not hold up
   the others.
   A broken connection, time-out or senseless reply after the final dot

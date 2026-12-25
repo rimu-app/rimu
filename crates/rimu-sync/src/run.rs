@@ -13,7 +13,7 @@ use crate::connect::{connect_tls, login_with, ImapConnection, ImapServer, ImapSt
 use crate::credential::{with_credential, Credential, CredentialSource};
 use crate::drafts::remove_deleted_drafts;
 use crate::error::{Result, SyncError};
-use crate::smtp::{connect_smtp_with, send_due, SendReport, SmtpServer};
+use crate::smtp::{connect_smtp_with, send_connecting, SendReport, SmtpServer};
 use crate::sync::{sync_fenced, unix_now, SyncProgress, SyncReport};
 
 /// What one round did.
@@ -57,7 +57,8 @@ fn send_lock(account: AccountId) -> Arc<tokio::sync::Mutex<()>> {
 /// process is under way for the account, so messages still marked as being
 /// sent were cut off by a crash: they are parked as possibly delivered
 /// first ([`rimu_store::Store::recover_interrupted_outgoing`]). Connects only
-/// when something is due.
+/// when something is due, and again when the server hangs up after refusing a
+/// message while others wait ([`send_connecting`]).
 /// When no SMTP server is configured or the connection or login fails,
 /// every due message stays queued with the failure recorded on it (its
 /// attempt count, time and error, as the outbox shows them); it is tried
@@ -70,33 +71,15 @@ async fn send_outgoing(core: &Core, account: &Account, credential: &Credential) 
     if recovered > 0 {
         tracing::warn!(account = account.id.0, recovered, "parked messages whose sending was interrupted");
     }
-    let due = tokio::task::block_in_place(|| core.store().due_outgoing(account.id, unix_now()))?;
-    if due.is_empty() {
-        return Ok(SendReport::default());
-    }
-    let connecting = async {
-        let (host, port) = account
-            .smtp
-            .clone()
+    let server = account.smtp.clone().map(|(host, port)| SmtpServer { host, port });
+    let needs_copy = server.as_ref().is_some_and(|server| !server.saves_sent_mail());
+    send_connecting(core, account.id, needs_copy, || async {
+        let server = server
+            .as_ref()
             .ok_or_else(|| SyncError::Smtp("mail is waiting but no SMTP server is configured".into()))?;
-        let server = SmtpServer { host, port };
-        let client = connect_smtp_with(&server, account.login_name(), credential).await?;
-        Ok::<_, SyncError>((server, client))
-    };
-    let (server, mut client) = match connecting.await {
-        Ok(connected) => connected,
-        Err(e) => {
-            let reason = e.to_string();
-            for item in &due {
-                tokio::task::block_in_place(|| core.store().defer_outgoing(item.id, &reason))?;
-            }
-            return Err(e);
-        }
-    };
-    let report = send_due(core, account.id, &mut client, !server.saves_sent_mail(), unix_now()).await?;
-    // A failed QUIT loses nothing: the messages are already accepted.
-    let _ = client.quit().await;
-    Ok(report)
+        connect_smtp_with(server, account.login_name(), credential).await
+    })
+    .await
 }
 
 /// Send an account's due mail, keeping a failure to send as data.
