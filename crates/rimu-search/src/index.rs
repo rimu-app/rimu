@@ -4,7 +4,7 @@
 //! single writer and become visible to searches after [`SearchIndex::commit`].
 
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 use rimu_model::{DocId, IndexDoc};
@@ -30,8 +30,11 @@ pub const WRITER_HEAP_BYTES: usize = 128 << 20;
 pub struct SearchIndex {
     /// Field handles.
     pub(crate) fields: Fields,
-    /// The single writer (holds Tantivy's directory lock).
-    writer: Mutex<IndexWriter>,
+    /// The index itself, to make a new writer.
+    index: Index,
+    /// The single writer (holds Tantivy's directory lock); `None` after a
+    /// failed write, until the next one.
+    writer: Mutex<Option<IndexWriter>>,
     /// Reader, reloaded on every commit.
     reader: IndexReader,
     /// The index held no message when [`SearchIndex::open`] opened it.
@@ -109,7 +112,7 @@ impl SearchIndex {
         }
         let reader: IndexReader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
         let fresh = reader.searcher().num_docs() == 0;
-        Ok(Self { fields, writer: Mutex::new(writer), reader, fresh })
+        Ok(Self { fields, index, writer: Mutex::new(Some(writer)), reader, fresh })
     }
 
     /// Whether the index held no message when [`SearchIndex::open`] opened
@@ -121,40 +124,55 @@ impl SearchIndex {
         self.fresh
     }
 
-    /// Lock the writer.
+    /// Change the index with its writer.
     ///
-    /// Returns the guard; a poisoned lock is an error.
-    fn writer(&self) -> Result<MutexGuard<'_, IndexWriter>> {
-        self.writer.lock().map_err(|_| anyhow::anyhow!("index writer lock poisoned"))
+    /// Input: the change. A writer that failed is not used again: Tantivy's
+    /// stops some of its threads then, and without them it takes documents
+    /// and commits, reports no error and stores nothing. The next change gets
+    /// a new one, which starts from the last commit. Returns what the change
+    /// returns, or an error of it or of making the writer; whatever was
+    /// queued since the last commit is then to be queued again.
+    fn write<T>(&self, change: impl FnOnce(&mut IndexWriter) -> tantivy::Result<T>) -> Result<T> {
+        let mut slot = self.writer.lock().map_err(|_| anyhow::anyhow!("index writer lock poisoned"))?;
+        let mut writer = match slot.take() {
+            Some(writer) => writer,
+            None => self.index.writer(WRITER_HEAP_BYTES)?,
+        };
+        let changed = change(&mut writer)?;
+        *slot = Some(writer);
+        Ok(changed)
     }
 
     /// Queue `doc` for indexing, replacing any document with the same
     /// `doc_id`, so there is always at most one document per message.
     ///
     /// Visible to searches after [`SearchIndex::commit`]. Returns an error
-    /// if the writer fails.
+    /// if the writer fails; everything since the last commit is then dropped.
     pub fn add(&self, doc: &IndexDoc) -> Result<()> {
         let tdoc = schema::to_tantivy(&self.fields, doc);
-        let writer = self.writer()?;
-        writer.delete_term(Term::from_field_u64(self.fields.doc_id, doc.doc_id));
-        writer.add_document(tdoc)?;
-        Ok(())
+        self.write(|writer| {
+            writer.delete_term(Term::from_field_u64(self.fields.doc_id, doc.doc_id));
+            writer.add_document(tdoc).map(|_| ())
+        })
     }
 
     /// Queue the removal of message `id` (a no-op if it is not indexed).
     ///
     /// Takes effect after [`SearchIndex::commit`]. Returns an error if the
-    /// writer lock is poisoned.
+    /// writer cannot be used.
     pub fn delete(&self, id: DocId) -> Result<()> {
-        self.writer()?.delete_term(Term::from_field_u64(self.fields.doc_id, id));
-        Ok(())
+        self.write(|writer| {
+            writer.delete_term(Term::from_field_u64(self.fields.doc_id, id));
+            Ok(())
+        })
     }
 
     /// Commit queued writes durably and make them visible to searches.
     ///
-    /// Returns an error if the commit or the reader reload fails.
+    /// Returns an error if the commit or the reader reload fails; what was
+    /// queued is dropped when the commit fails.
     pub fn commit(&self) -> Result<()> {
-        self.writer()?.commit()?;
+        self.write(|writer| writer.commit())?;
         self.reader.reload()?;
         Ok(())
     }
