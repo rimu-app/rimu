@@ -41,7 +41,7 @@ extension LaunchSteps {
             // choice and needs the model on disk (`AppModel.searchModelRound`).
             open: { try RimuMailService.open(dataDirectory: $0, semantic: true) },
             recover: { try recoverDataDirectory(dataDir: $0.path) },
-            newestBackup: newestReadableBackup,
+            newestBackup: { newestReadableBackup(in: $0) },
             makeModel: makeLiveModel)
     }
 

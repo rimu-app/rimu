@@ -17,13 +17,13 @@ final class RealCoreKeyTests: XCTestCase {
     private var directory: URL!
 
     /// Create the temporary directory.
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("rimu-real-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
     /// Give the key folder back its access and remove the temporary directory.
-    override func tearDownWithError() throws {
+    override func tearDown() async throws {
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: secretsFolder.path)
         try FileManager.default.removeItem(at: directory)
     }
@@ -374,7 +374,7 @@ final class RealCoreKeyTests: XCTestCase {
                 // Clear the Outbox for the next case.
                 let again: Int64 = try XCTUnwrap(try service.outbox(accountId: accountID).first?.id)
                 if let left = try service.outgoingToDraft(outboxId: again) {
-                    try service.deleteDraft(draftId: left)
+                    _ = try service.deleteDraft(draftId: left)
                 }
                 XCTAssertEqual(try queuedSigning(), [], name)
             }

@@ -25,7 +25,7 @@ final class QuitCoordinatorTests: XCTestCase {
     /// Saves that take a few turns, in the background too.
     private func prepare() async {
         try? await Task.sleep(for: .milliseconds(20))
-        await Task.detached { usleep(10_000) }.value
+        await Task.detached { _ = usleep(10_000) }.value
         prepared += 1
     }
 

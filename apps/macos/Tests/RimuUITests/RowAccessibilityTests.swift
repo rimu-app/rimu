@@ -247,7 +247,7 @@ final class RowAccessibilityTests: XCTestCase {
         defer { window.close() }
         window.orderFrontRegardless()
         host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        try await Task.sleep(for: .milliseconds(300))
         let expected: String = RowAccessibility.label(for: row, account: nil)
         let elements: [NSObject] = Self.descendants(of: host)
         try XCTSkipIf(elements.isEmpty, "the hosting view exposes no accessibility tree here")

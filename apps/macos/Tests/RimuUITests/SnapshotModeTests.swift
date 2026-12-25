@@ -11,14 +11,14 @@ final class SnapshotModeTests: XCTestCase {
     /// A temporary directory standing in for Application Support.
     private var support: URL!
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         support = FileManager.default.temporaryDirectory
             .appendingPathComponent("rimu-snapshot-mode-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(
             at: support.appendingPathComponent("Rimu", isDirectory: true), withIntermediateDirectories: true)
     }
 
-    override func tearDownWithError() throws {
+    override func tearDown() async throws {
         try FileManager.default.removeItem(at: support)
     }
 

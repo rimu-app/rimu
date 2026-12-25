@@ -4,6 +4,7 @@ import XCTest
 @testable import RimuUI
 
 /// The Reduce Motion helper and the recipient chip's accessibility label.
+@MainActor
 final class MotionTests: XCTestCase {
     /// With Reduce Motion off the base animation is kept; on, there is none.
     func testAnimationFollowsReduceMotion() {

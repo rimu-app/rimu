@@ -28,7 +28,7 @@ extension LaunchSteps {
             },
             open: { try RimuMailService.open(dataDirectory: $0, semantic: true) },
             recover: { try recoverDataDirectory(dataDir: $0.path) },
-            newestBackup: newestReadableBackup,
+            newestBackup: { newestReadableBackup(in: $0) },
             makeModel: { makeSnapshotModel(service: $0, directory: $1, preferences: preferences, environment: environment) })
     }
 

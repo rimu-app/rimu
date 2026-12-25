@@ -600,7 +600,7 @@ final class SendUnderWayTests: XCTestCase {
                     }
                     return nil
                 }
-                ComposeDrop.attach([provider], to: compose)
+                XCTAssertTrue(ComposeDrop.attach([provider], to: compose))
                 let asking: Task<Bool, Never> = Task { @MainActor in
                     undoes ? await compose.holdForQueueing() == .held : await compose.send() != nil
                 }

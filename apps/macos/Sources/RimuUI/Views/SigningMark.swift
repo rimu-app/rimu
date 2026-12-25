@@ -27,7 +27,7 @@ struct SigningMark: View {
     /// How far above the sender's text baseline the icon's top sits: the
     /// baseline of the 13/18 Headline is 13.5 down its line and the icon
     /// starts 1 down.
-    private static var rise: CGFloat { Metrics.scaled(12.5) }
+    private nonisolated static var rise: CGFloat { Metrics.scaled(12.5) }
 
     /// The mark and, while open, its popover.
     var body: some View {
