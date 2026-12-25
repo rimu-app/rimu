@@ -375,9 +375,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   and the sidebar position. One row per query and order (`UNIQUE (query,
   sort)`), names free. Local only; nothing about it reaches a mail server.
 - `garbled_text` (migration 0051): messages to read again once, because their
-  stored text may have been read in the wrong charset or (migration 0056)
-  because they are listed with a `winmail.dat`; only ever gets shorter. See
-  "Charsets" and "winmail.dat".
+  stored text may have been read in the wrong charset, because they are
+  listed with a `winmail.dat` (migration 0056) or because they may have a file
+  in the text that was not listed (migration 0064); only ever gets shorter. See
+  "Charsets", "winmail.dat" and "Files in the text of a message".
 - `scan` and `recognized_text` (migration 0063): the attachments that may be
   scans, with what is left to do for each, and the text recognized in them,
   one row per file (BLAKE3 of the decoded bytes) however many messages have
@@ -880,9 +881,7 @@ else is in the core (`rimu-core/src/scans.rs`, `rimu-store/src/scans.rs`,
   them its scans and their text, also when the answer is still to come. A
   message whose key is not there now is passed over, in memory, until the
   keys or the setting change.
-- Not read: pictures and PDFs inside zip files, and pictures that are part
-  of the message text instead of attachments (Apple Mail sends photos that
-  way in plain mail): `rimu-mime` does not list those.
+- Not read: pictures and PDFs inside zip files.
 
 ## List previews
 
@@ -2506,6 +2505,30 @@ shown as the message's own attachments.
 - Tests: `rimu-mime/tests/tnef.rs` (streams made by
   `tests/support/tnef_writer.rs`, cut off and damaged ones included) and
   `rimu-core/tests/winmail.rs`.
+
+## Files in the text of a message
+
+Apple Mail and the iPhone send photos and documents between two pieces of
+text, marked `Content-Disposition: inline`, mostly without a `Content-ID`.
+`mail-parser` follows RFC 8621 and counts such a photo as a piece of the body.
+
+- `message_files` (`rimu-mime/src/files.rs`) is the one list of a message's
+  files, in the order of the parts: the attachments, and the pictures, sounds
+  and films among the texts. Lists, opening by position, saving, forwarding,
+  invitations and the search index all take it from there.
+- A file is `inline`, that is, hidden from the reader's list, only when it is
+  marked so and the HTML names its `Content-ID` or `Content-Location`. What
+  the headers ask for is not enough: a file that nothing shows would be lost.
+- Not in the list at all: a nameless picture without a `Content-ID`, and the
+  signature part of signed mail.
+- `display_body` puts all texts of the body together, so what was written
+  after a photo is shown too. A message that is nothing but files opens with
+  an empty text.
+- Mail stored before: migration 0064 puts on the `garbled_text` list the
+  messages with a file marked inline, and those much larger than their text
+  and files can explain. The pass described under "Charsets" corrects them;
+  an open message is right at once.
+- Tests: `rimu-mime/src/files.rs` and `rimu-core/tests/files_in_the_text.rs`.
 
 ## Sender logos
 

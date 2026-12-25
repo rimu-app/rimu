@@ -509,9 +509,10 @@ mod smime {
         assert_eq!(f.signature(doc), None);
         let details = f.core.message_details(doc).unwrap();
         assert_eq!(details.subject, "Empty inside");
-        // It reads like any message that carries a file and no text: there
-        // is no body to draw, and nothing crashes on the way to saying so.
-        assert!(matches!(f.core.render_message(doc, false), Err(rimu_core::CoreError::NotAMessage)));
+        // It reads like any message that carries a file and no text: the
+        // file is listed below an empty body.
+        f.core.render_message(doc, false).unwrap();
+        assert_eq!(details.attachments.len(), 1);
         assert_eq!(f.core.raw_message(doc).unwrap(), raw.as_bytes());
         assert!(f.core.store().smime_certificates("anna@petrova.example").unwrap().is_empty());
     }

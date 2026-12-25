@@ -28,12 +28,12 @@ pub(crate) fn content_differs(conn: &Connection, id: i64, parsed: &ParsedMessage
         return Ok(true);
     }
     let mut stmt =
-        conn.prepare_cached("SELECT filename, mime, size FROM attachment WHERE message_id = ?1 ORDER BY ord")?;
-    let listed: Vec<(Option<String>, String, i64)> = stmt
-        .query_map([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        conn.prepare_cached("SELECT filename, mime, size, inline FROM attachment WHERE message_id = ?1 ORDER BY ord")?;
+    let listed: Vec<(Option<String>, String, i64, bool)> = stmt
+        .query_map([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let wanted: Vec<(Option<String>, String, i64)> =
-        parsed.attachments.iter().map(|a| (a.filename.clone(), a.mime.clone(), a.size as i64)).collect();
+    let wanted: Vec<(Option<String>, String, i64, bool)> =
+        parsed.attachments.iter().map(|a| (a.filename.clone(), a.mime.clone(), a.size as i64, a.inline)).collect();
     Ok(listed != wanted)
 }
 

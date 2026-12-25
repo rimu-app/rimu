@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use mail_parser::{MessagePart, PartKind};
 
 use crate::charset::part_text;
-use crate::display::is_regular_attachment;
+use crate::files::message_files;
 use crate::unwrapped::with_message;
 
 /// The largest calendar part accepted, in decoded bytes. A larger part is
@@ -58,9 +58,10 @@ pub fn invitation_calendar(raw: &[u8]) -> Option<Vec<u8>> {
 /// empty when there are none or the input is not a message.
 pub fn calendar_attachments(raw: &[u8]) -> Vec<CalendarAttachment> {
     let found = with_message(raw, |msg| {
-        let files = msg
-            .attachments()
-            .filter(is_regular_attachment)
+        let files = message_files(msg)
+            .into_iter()
+            .filter(|file| !file.inline)
+            .map(|file| file.part)
             .enumerate()
             .filter(|(_, part)| is_calendar_file(part) && part.decoded_len() <= MAX_CALENDAR_BYTES)
             .map(|(index, part)| CalendarAttachment { index, data: calendar_bytes(&part) })

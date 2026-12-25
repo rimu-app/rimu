@@ -3,6 +3,7 @@
 use mail_parser::PartKind;
 
 use crate::charset::part_text;
+use crate::files::message_files;
 use crate::ids::normalize_message_id;
 use crate::text::honest_name;
 use crate::unwrapped::with_message;
@@ -46,8 +47,8 @@ pub struct AttachmentData {
 /// attachment.
 pub fn attachment_data(raw: &[u8], index: usize) -> Option<AttachmentData> {
     with_message(raw, |msg| {
-        let part = msg.attachments().filter(is_regular_attachment).nth(index)?;
-        Some(data_of(&part))
+        let file = message_files(msg).into_iter().filter(|file| !file.inline).nth(index)?;
+        Some(data_of(&file.part))
     })
 }
 
@@ -58,8 +59,8 @@ pub fn attachment_data(raw: &[u8], index: usize) -> Option<AttachmentData> {
 /// the store. Returns the file, or `None` when there is no such attachment.
 pub fn listed_attachment_data(raw: &[u8], position: usize) -> Option<AttachmentData> {
     with_message(raw, |msg| {
-        let part = msg.attachments().filter(crate::parse::is_listed).nth(position)?;
-        Some(data_of(&part))
+        let file = message_files(msg).into_iter().nth(position)?;
+        Some(data_of(&file.part))
     })
 }
 
@@ -70,20 +71,6 @@ fn data_of(part: &mail_parser::MessagePart<'_>) -> AttachmentData {
         mime: mime_of(part),
         data: part.decoded().into_owned(),
     }
-}
-
-/// Whether an attachment part is a regular attachment, one the reader
-/// lists and [`attachment_data`] counts.
-///
-/// Input: a part from the message's attachments. Returns false for a part
-/// marked inline, for the signature half of a `multipart/signed` and,
-/// mirroring `parse_message`, for a nameless image without a `Content-ID`;
-/// true otherwise.
-pub(crate) fn is_regular_attachment(part: &mail_parser::MessagePart<'_>) -> bool {
-    let nameless_image = part.attachment_name().is_none()
-        && part.content_id().is_none()
-        && part.content_type().is_some_and(|ct| ct.ctype().eq_ignore_ascii_case("image"));
-    !part.is_inline() && !nameless_image && !crate::signed::is_signature_part(part)
 }
 
 /// The lower-cased MIME type of a part.
@@ -103,29 +90,64 @@ fn mime_of(part: &mail_parser::MessagePart<'_>) -> String {
 /// Pick the body to display.
 ///
 /// Input: the raw message. The HTML alternative is preferred; a message with
-/// only plain text yields text. Returns `None` for input that is not a
-/// message or has no body at all.
+/// only plain text yields text. A body in several pieces, as Apple Mail
+/// sends it around a photo and mailing lists around their footer, is put
+/// together in order; a piece of plain text among HTML becomes HTML. A
+/// message that is nothing but files yields an empty text. Returns `None`
+/// for input that is not a message or has nothing in it.
 pub fn display_body(raw: &[u8]) -> Option<DisplayBody> {
     with_message(raw, |msg| {
-        let is_html = |part: &mail_parser::MessagePart<'_>| match part.kind() {
-            PartKind::Html => true,
-            PartKind::Text | PartKind::Binary | PartKind::InlineBinary | PartKind::Message(_) | PartKind::Multipart => {
-                false
-            }
-        };
         if msg.html_body().any(|part| is_html(&part)) {
-            let html = match msg.html_body().next().filter(is_html) {
-                Some(part) => part_text(&part),
-                None => msg.body_html(0),
-            };
-            return html.map(|html| DisplayBody::Html(html.into_owned()));
+            return Some(DisplayBody::Html(whole_html(msg)?));
         }
         let text: Vec<String> = msg.text_body().filter_map(|part| part_text(&part)).map(|t| t.into_owned()).collect();
-        if text.is_empty() {
+        if text.is_empty() && message_files(msg).is_empty() {
             return None;
         }
         Some(DisplayBody::Text(text.join("\n")))
     })
+}
+
+/// Whether a part is HTML. Input: the part.
+fn is_html(part: &mail_parser::MessagePart<'_>) -> bool {
+    match part.kind() {
+        PartKind::Html => true,
+        PartKind::Text | PartKind::Binary | PartKind::InlineBinary | PartKind::Message(_) | PartKind::Multipart => false,
+    }
+}
+
+/// The texts of a message's HTML body as one HTML text.
+///
+/// Input: the message. A single one is returned exactly as sent. Of several,
+/// the blank ones are left out; HTML documents simply follow each other,
+/// which every HTML parser reads as one. Returns `None` when no text can be
+/// read.
+fn whole_html(msg: &mail_parser::Message<'_>) -> Option<String> {
+    let mut whole: Option<String> = None;
+    for part in msg.html_body() {
+        let Some(text) = part_text(&part) else { continue };
+        let html = if is_html(&part) { text.into_owned() } else { text_as_html(&text) };
+        match &mut whole {
+            None => whole = Some(html),
+            Some(_) if is_blank_html(&html) => {}
+            Some(whole) => {
+                whole.push('\n');
+                whole.push_str(&html);
+            }
+        }
+    }
+    whole
+}
+
+/// Whether HTML shows neither text nor a picture. Input: the HTML.
+fn is_blank_html(html: &str) -> bool {
+    !html.to_ascii_lowercase().contains("<img") && rimu_extract::html_to_text(html).trim().is_empty()
+}
+
+/// Plain text as HTML that looks the same. Input: the text.
+fn text_as_html(text: &str) -> String {
+    let escaped = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    format!("<div>{}</div>", escaped.trim_end().replace("\r\n", "\n").replace('\n', "<br>\n"))
 }
 
 /// Find the part an inline image reference (`cid:`) names.
@@ -239,6 +261,7 @@ mod tests {
         let raw = build_message(&OutgoingMessage {
             message_id: "m@x".into(),
             text: "see files".into(),
+            html: Some("<img src=\"cid:p\">see files".into()),
             attachments: vec![
                 OutgoingAttachment {
                     filename: "pic.png".into(),

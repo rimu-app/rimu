@@ -356,6 +356,8 @@ fn a_backup_of_the_first_format_version_is_still_read() {
     for data in [&mut expected, &mut found] {
         assert!(data.accounts[0].drafts[0].message_id.take().is_some());
     }
+    // The file is older than this field, and what it does not name is TLS.
+    expected.accounts[0].imap_security = Some("tls".into());
     assert_eq!(found, expected);
 }
 

@@ -2,10 +2,11 @@
 
 use std::borrow::Cow;
 
-use mail_parser::{AddressList, Message, MessagePart, PartKind, TextList};
+use mail_parser::{AddressList, Message, PartKind, TextList};
 use rimu_model::{Address, ParsedAttachment, ParsedMessage};
 
 use crate::charset::{extractor_bytes, part_text};
+use crate::files::{message_files, MessageFile};
 use crate::ids::{normalize_message_id, synthetic_message_id};
 use crate::text::{honest_name, is_html_document, preview_of, truncate_chars};
 use crate::unwrapped::with_message;
@@ -138,7 +139,7 @@ fn parsed_form(msg: &Message<'_>, raw: &[u8], extract: Extractor<'_>, body_use: 
 
     let mut budget = ExtractionBudget::per_message();
     let attachments: Vec<ParsedAttachment> =
-        msg.attachments().filter_map(|part| attachment_of(&part, extract, &mut budget)).collect();
+        message_files(msg).iter().map(|file| attachment_of(file, extract, &mut budget)).collect();
 
     ParsedMessage {
         message_id,
@@ -203,47 +204,21 @@ fn addresses(list: Option<AddressList<'_>>) -> Vec<Address> {
         .collect()
 }
 
-/// Whether an attachment part is one of [`ParsedMessage::attachments`].
-///
-/// Input: a part from the message's attachments. Returns false for a
-/// nameless image without a `Content-ID` (a signature logo, a tracking
-/// pixel) and for the signature half of a `multipart/signed`
-/// (`signature.asc`, `smime.p7s`), which the reader shows as a mark on the
-/// sender instead.
-pub(crate) fn is_listed(part: &MessagePart<'_>) -> bool {
-    if crate::signed::is_signature_part(part) {
-        return false;
-    }
-    match part.kind() {
-        PartKind::Message(_) => true,
-        PartKind::Text | PartKind::Html | PartKind::Binary | PartKind::InlineBinary | PartKind::Multipart => {
-            part.attachment_name().and_then(honest_name).is_some()
-                || part.content_id().map(normalize_message_id).is_some_and(|id| !id.is_empty())
-                || !part.content_type().is_some_and(|ct| ct.ctype().eq_ignore_ascii_case("image"))
-        }
-    }
-}
-
 /// Describe one attachment part, extracting its text.
 ///
-/// Inputs: the MIME part, the text extractor and what is left of the
-/// message's extraction budget (the text is cut to it, and the extractor is
-/// not called once it is spent; the name is kept). A part that is not
-/// listed ([`is_listed`]) yields `None`. Inline images that belong to the
-/// HTML body are not attachments at all; the renderer resolves their `cid:`
-/// references from the raw message. A nested message becomes a
+/// Inputs: the file, the text extractor and what is left of the message's
+/// extraction budget (the text is cut to it, and the extractor is not called
+/// once it is spent; the name is kept). A nested message becomes a
 /// `message/rfc822` attachment whose text is its subject and body (not its
 /// own attachments), charged to the budget as it is collected. A body is
 /// transfer-decoded only when it is handed to the extractor; its size is
 /// measured without decoding.
 fn attachment_of(
-    part: &MessagePart<'_>,
+    file: &MessageFile<'_>,
     extract: Extractor<'_>,
     budget: &mut ExtractionBudget,
-) -> Option<ParsedAttachment> {
-    if !is_listed(part) {
-        return None;
-    }
+) -> ParsedAttachment {
+    let MessageFile { part, inline } = file;
     let mime = part
         .content_type()
         .map(|ct| match ct.subtype() {
@@ -254,31 +229,30 @@ fn attachment_of(
         .to_lowercase();
     let filename = part.attachment_name().and_then(honest_name);
     let content_id = part.content_id().map(normalize_message_id).filter(|s| !s.is_empty());
-    let inline = part.is_inline();
 
     match part.kind() {
         PartKind::Message(nested) => {
             let subject = nested.subject().unwrap_or_default().to_string();
             let text = budget.nested(&subject, nested.text_bodies());
-            Some(ParsedAttachment {
+            ParsedAttachment {
                 filename: filename.or_else(|| honest_name(&format!("{subject}.eml"))),
                 mime: "message/rfc822".to_string(),
                 size: part.decoded_len() as u64,
                 content_id,
-                inline,
+                inline: *inline,
                 text,
-            })
+            }
         }
         PartKind::Text | PartKind::Html | PartKind::Binary | PartKind::InlineBinary | PartKind::Multipart => {
             let size = part.decoded_len();
-            Some(ParsedAttachment {
+            ParsedAttachment {
                 text: budget.extract(extract, size, || extractor_bytes(part), &mime, filename.as_deref()),
                 filename,
                 mime,
                 size: size as u64,
                 content_id,
-                inline,
-            })
+                inline: *inline,
+            }
         }
     }
 }

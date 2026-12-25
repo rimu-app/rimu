@@ -12,6 +12,7 @@ mod compose;
 mod display;
 mod encrypted;
 mod entity_writer;
+mod files;
 mod header_fields;
 mod header_list;
 mod ids;

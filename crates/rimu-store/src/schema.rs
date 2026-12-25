@@ -68,6 +68,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0060_action_batches.sql"),
     include_str!("../migrations/0062_restored_data.sql"),
     include_str!("../migrations/0063_scans.sql"),
+    include_str!("../migrations/0064_files_in_the_text.sql"),
 ];
 
 /// The newest schema version this build knows.
