@@ -1720,8 +1720,10 @@ impl Rimu {
     ///
     /// Input: the most messages to embed in this call. Call it repeatedly
     /// from a low-priority background thread, never the main thread: the
-    /// first call that has work loads the embedding model (downloading it
-    /// the first time), and each message takes about 50 ms of one core. The
+    /// first call that has work loads the embedding model from disk (it is
+    /// never downloaded here: [`Rimu::download_search_model`] does that
+    /// before search by meaning can be on), and each message takes about
+    /// 50 ms of one core. The
     /// model runs on the calling thread, so the thread's priority is the
     /// work's priority. Vectors are saved before the call returns, so the
     /// work continues where it stopped after a restart, and a search that

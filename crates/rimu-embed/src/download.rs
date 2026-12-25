@@ -9,9 +9,9 @@
 //! [`ModelSpec::is_ready`] is true only for a complete model and
 //! [`ModelSpec::is_verified`] only for one whose every file matched its hash.
 //!
-//! [`download_model`] (the app) takes a ready cache as it is;
-//! [`verify_or_download_model`] (the CLI) insists on the pinned commit with
-//! every file verified, hashing or fetching whatever is not.
+//! [`verify_or_download_model`], which both the app and the CLI call, insists
+//! on the pinned commit with every file verified, hashing or fetching whatever
+//! is not. [`download_model`] takes a ready cache as it is; neither calls it.
 //!
 //! The network sits behind [`ModelFetch`], one GET per call without
 //! following redirects; this module follows them itself (HTTPS only, a few
