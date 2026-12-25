@@ -17,7 +17,7 @@ extension AppModel {
     /// - Returns: The core's outcome, or `nil` when updates are off.
     @discardableResult
     func refreshTrackerList() async -> TrackerListRefresh? {
-        guard privacy.updatesTrackerListAutomatically else {
+        guard environment.startsServices, privacy.updatesTrackerListAutomatically else {
             return nil
         }
         let service: MailService = self.service
@@ -34,7 +34,7 @@ extension AppModel {
     }
 
     /// Read the tracker list's facts from the core (when it was updated,
-    /// whether the last check failed) for Settings › Remote content. A
+    /// whether the last check failed, whether it can be updated) for Settings › Remote content. A
     /// failed read keeps what was known.
     func loadTrackerListInfo() async {
         let service: MailService = self.service

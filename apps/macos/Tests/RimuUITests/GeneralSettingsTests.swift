@@ -229,8 +229,8 @@ final class GeneralSettingsTests: XCTestCase {
     func testHistoryKeepsEachSendsOwnWindow() {
         var history: UndoHistory = UndoHistory(sendWindow: 5)
         let start: Date = Date(timeIntervalSince1970: 1_700_000_000)
-        let slow: UndoOffer = UndoOffer(kind: .send(outboxID: 1, draftID: UUID()), label: "Sending…", accountID: 1)
-        let quick: UndoOffer = UndoOffer(kind: .send(outboxID: 2, draftID: UUID()), label: "Sending…", accountID: 1)
+        let slow: UndoOffer = UndoOffer(kind: .send(outboxID: 1), label: "Sending…", accountID: 1)
+        let quick: UndoOffer = UndoOffer(kind: .send(outboxID: 2), label: "Sending…", accountID: 1)
         history.push(slow, at: start, sendWindow: 30)
         history.push(quick, at: start)
         XCTAssertEqual(history.newest(now: start.addingTimeInterval(4)), quick)

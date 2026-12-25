@@ -52,11 +52,16 @@ extension AppModel {
     /// Undo a removal: set the sender's rule again. A failure shows as a notice.
     ///
     /// - Parameter address: The sender's lower-cased address.
-    func restoreRemoteSender(_ address: String) async {
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func restoreRemoteSender(_ address: String) async -> Bool {
         do {
-            try await setRemoteSenderRule(address, always: true)
+            if let error = try await setRemoteSenderRule(address, always: true) {
+                throw error
+            }
+            return true
         } catch {
             notice = "Could not change the rule: \(ErrorText.describe(error))"
+            return false
         }
     }
 
@@ -66,14 +71,17 @@ extension AppModel {
     /// - Parameters:
     ///   - address: The sender's lower-cased address.
     ///   - always: Whether its remote content always loads.
+    /// - Returns: Why the list could not be read again; `nil` when it was.
     /// - Throws: The core's error; nothing changed then.
-    private func setRemoteSenderRule(_ address: String, always: Bool) async throws {
+    @discardableResult
+    private func setRemoteSenderRule(_ address: String, always: Bool) async throws -> Error? {
         let service: MailService = self.service
         try await Background.run { try service.setRemoteSender(address: address, always: always) }
-        await remoteSenders.load()
+        let unread: Error? = await remoteSenders.load()
         await reader.senderRuleChanged(address, always: always)
         for tab in conversationTabs {
             await tab.reader.senderRuleChanged(address, always: always)
         }
+        return unread
     }
 }

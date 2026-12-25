@@ -27,6 +27,7 @@ use crate::db::Store;
 use crate::error::Result;
 use crate::snooze::end_snooze_of_message;
 use crate::types::{AccountId, MailboxId, MailboxRole, ThreadId};
+use crate::withheld::{shown_has_attachments, shown_subject, unknown_to_rules, withheld};
 
 /// `rules_state` of a message the rules will not run on by themselves.
 const SETTLED: i64 = 0;
@@ -63,10 +64,15 @@ pub struct InboxMessage {
     pub from_name: Option<String>,
     /// Sender address.
     pub from_email: Option<String>,
-    /// Subject.
+    /// Subject; empty when it is unknown.
     pub subject: String,
-    /// Whether the message has attachments.
+    /// Whether the message has attachments; false when that is unknown.
     pub has_attachments: bool,
+    /// Whether the subject and the attachments are unknown, so that no rule may go
+    /// by them: they may be from inside an encrypted message and are withheld
+    /// ([`Store::withheld_messages`]), or stand in for a header that could not
+    /// be read ([`crate::TextSource::StandIn`]). The sender is always known.
+    pub is_unknown: bool,
 }
 
 /// Record where a just stored copy leaves its message with the rules.
@@ -165,11 +171,15 @@ impl Store {
     ) -> Result<Vec<InboxMessage>> {
         self.read(|conn| {
             let sql = format!(
-                "SELECT m.id, m.thread_id, min(mm.mailbox_id), m.from_name, m.from_email, m.subject, m.has_attachments
+                "SELECT m.id, m.thread_id, min(mm.mailbox_id), m.from_name, m.from_email, {subject}, {has_attachments},
+                        {unknown}
                  FROM {from}
                  WHERE b.account_id = ?1 AND b.role = 'inbox' AND mm.uid > 0 {extra}
                  GROUP BY m.id
-                 ORDER BY m.id"
+                 ORDER BY m.id",
+                subject = shown_subject!("m"),
+                has_attachments = shown_has_attachments!("m"),
+                unknown = unknown_to_rules!("m"),
             );
             let mut stmt = conn.prepare_cached(&sql)?;
             let rows = stmt
@@ -182,6 +192,7 @@ impl Store {
                         from_email: row.get(4)?,
                         subject: row.get(5)?,
                         has_attachments: row.get(6)?,
+                        is_unknown: row.get(7)?,
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -192,17 +203,19 @@ impl Store {
     /// The attachment file names of every message in an account's Inbox.
     ///
     /// Input: the account. Inline parts and parts without a name are left
-    /// out. Returns the names by message, in MIME order; a message without
-    /// named attachments has no entry.
+    /// out, and so are the names that are withheld. Returns the names by message,
+    /// in MIME order; a message without named attachments has no entry.
     pub fn inbox_attachment_names(&self, account: AccountId) -> Result<HashMap<DocId, Vec<String>>> {
         self.read(|conn| {
-            let mut stmt = conn.prepare_cached(
-                "SELECT a.message_id, a.filename FROM attachment a
+            let mut stmt = conn.prepare_cached(concat!(
+                "SELECT a.message_id, a.filename FROM attachment a JOIN message m ON m.id = a.message_id
                  WHERE a.inline = 0 AND a.filename IS NOT NULL AND a.message_id IN (
                      SELECT mm.message_id FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
                      WHERE b.account_id = ?1 AND b.role = 'inbox' AND mm.uid > 0)
-                 ORDER BY a.message_id, a.ord",
-            )?;
+                   AND NOT ",
+                withheld!("m"),
+                " ORDER BY a.message_id, a.ord"
+            ))?;
             let rows = stmt
                 .query_map([account.0], |row| Ok((row.get::<_, i64>(0)? as DocId, row.get::<_, String>(1)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -232,14 +245,20 @@ impl Store {
     /// Settle pending messages of an account that are no longer in its
     /// Inbox (moved or deleted before the rules step got to them).
     ///
-    /// Input: the account. Returns how many were settled.
+    /// Input: the account. One that is on its way back into the Inbox, or
+    /// was moved there since the Inbox was last read to its end, goes on
+    /// waiting. Returns how many were settled.
     pub fn drop_rules_pending_outside_inbox(&self, account: AccountId) -> Result<usize> {
         self.write(|tx| {
             Ok(tx.execute(
                 "UPDATE message SET rules_state = ?2
                  WHERE account_id = ?1 AND rules_state != 0 AND rules_state = ?3 AND NOT EXISTS (
                      SELECT 1 FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
-                     WHERE mm.message_id = message.id AND b.role = 'inbox' AND mm.uid > 0)",
+                     WHERE mm.message_id = message.id AND b.role = 'inbox' AND mm.uid > 0)
+                   AND NOT EXISTS (
+                     SELECT 1 FROM action a JOIN mailbox b ON b.id = a.dest_mailbox_id
+                     WHERE a.message_id = message.id AND b.role = 'inbox'
+                       AND (a.state = 'pending' OR a.answered_at >= b.read_at))",
                 params![account.0, SETTLED, PENDING],
             )?)
         })

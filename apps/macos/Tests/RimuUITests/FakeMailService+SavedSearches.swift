@@ -137,6 +137,7 @@ extension FakeMailService {
     ///
     /// - Returns: The saved searches.
     func savedSearches() throws -> [SavedSearchInfo] {
+        try refuseRead("savedSearches")
         runSavedSearchesHook()
         return try savedSearchStore.list()
     }

@@ -122,8 +122,8 @@ public final class ComposeModel: Identifiable {
         }
     }
     /// Counts the changes of `draft`: one that was changed and changed
-    /// back is not the same (`sendingRecord`).
-    @ObservationIgnored private var draftRevision: Int = 0
+    /// back is not the same (`sendingRecord`, `quitVersion`).
+    @ObservationIgnored private(set) var draftRevision: Int = 0
     /// Whether `draft` is being put back after an edit that was not taken.
     @ObservationIgnored private var isRevertingDraft: Bool = false
     /// Whether the message was handed to the core to be queued and its
@@ -182,6 +182,14 @@ public final class ComposeModel: Identifiable {
     /// Outbox keeps how it was to be signed, for Undo). `nil` while
     /// nothing is known to be saved.
     @ObservationIgnored var savedContent: ComposeDraft?
+    /// The id under which the core keeps this draft without an account,
+    /// since its account was removed (`ComposeModel+WithoutAccount.swift`).
+    /// Apart from `savedDraftID`, as no account has it and no list shows it.
+    @ObservationIgnored var keptID: Int64?
+    /// What the core keeps under `keptID`, as far as that is known.
+    @ObservationIgnored var keptContent: ComposeDraft?
+    /// Called with `keptID` whenever the core has the draft without an account.
+    @ObservationIgnored var onKept: (@MainActor (Int64) -> Void)?
     /// When the draft was last saved, for "Saved HH:mm".
     public internal(set) var lastSavedAt: Date?
     /// Why the last save failed, if it did.
@@ -207,11 +215,17 @@ public final class ComposeModel: Identifiable {
     /// How many files, images and templates are being read for the draft
     /// (`adding`).
     @ObservationIgnored var additionsUnderWay: Int = 0
-    /// Counts the files, images and templates' files that could not be added.
-    @ObservationIgnored var failedAdditions: Int = 0
-    /// Why the last of them could not.
-    @ObservationIgnored var lastFailedAddition: String?
-    /// Called with the reason when one could not be added.
+    /// Counts how often something was begun to be added.
+    @ObservationIgnored var additionsBegun: Int = 0
+    /// Why files, images and templates' files could not be added, the
+    /// oldest first: each stays on record whatever `attachmentNotice` says next.
+    @ObservationIgnored var failureReasons: [String] = []
+    /// How many of those the user went on from, by adding or removing something after them.
+    @ObservationIgnored var settledFailures: Int = 0
+    /// What that count was when the editor left the screen for good, until
+    /// its window opens again; `nil` while it is shown.
+    @ObservationIgnored var failuresWhenLeft: Int?
+    /// Called with the note's text when one could not be added.
     @ObservationIgnored var onAdditionFailed: (@MainActor (String) -> Void)?
     /// How long a Send waits for those and for the editor (`additionsEnded`).
     @ObservationIgnored var additionWait: Duration = .seconds(1)
@@ -287,6 +301,8 @@ public final class ComposeModel: Identifiable {
     /// The save (or deletion) an editor makes when its box closed
     /// (`beginClose`), while it runs.
     @ObservationIgnored var closing: Task<Void, Never>?
+    /// Called when that is over.
+    @ObservationIgnored var onClosed: (@MainActor (ComposeModel) -> Void)?
     /// Called after the saved draft with this id was written, deleted
     /// or queued by this editor: a read of it that began before is stale.
     @ObservationIgnored var onDraftTouched: (@MainActor (Int64) -> Void)?
@@ -348,6 +364,16 @@ public final class ComposeModel: Identifiable {
     @ObservationIgnored public internal(set) var autosaveTask: Task<Void, Never>?
     /// The running or last save, so saves never overlap.
     @ObservationIgnored var saveChain: Task<Void, Never>?
+    /// The saves, closes and discards that have not ended (`beginWork`).
+    @ObservationIgnored var savesUnderWay: Int = 0
+    /// The sends that have not ended (`beginWork`).
+    @ObservationIgnored var sendsUnderWay: Int = 0
+    /// The account the save that is with the core now writes to, whatever
+    /// account was chosen since: the core may have stored the draft there.
+    @ObservationIgnored var savingInAccount: Int64?
+    /// Called when the editor begins to save, close, discard or send, before
+    /// it waits for anything, and when a save goes to the core.
+    @ObservationIgnored var onWorkBegun: (@MainActor (ComposeModel) -> Void)?
     /// The mail core, for the extensions.
     @ObservationIgnored var mailService: MailService { service }
 
@@ -419,7 +445,7 @@ public final class ComposeModel: Identifiable {
 
     /// Whether the From line opens a menu: more than one address in all.
     public var canChooseFrom: Bool {
-        FromMenu.addressCount(accounts) > 1
+        FromMenu.addressCount(accounts) > (account == nil ? 0 : 1)
     }
 
     /// The draft as the core's record (what is saved and sent).
@@ -431,10 +457,10 @@ public final class ComposeModel: Identifiable {
 
     /// Open the From menu on the current address (only with more than one address).
     public func openFromMenu() {
-        guard canChooseFrom, let current = currentFrom else {
+        guard canChooseFrom else {
             return
         }
-        fromMenu = FromMenu(accounts: accounts, currentAccount: draft.accountID, currentEmail: current.email)
+        fromMenu = FromMenu(accounts: accounts, currentAccount: draft.accountID, currentEmail: currentFrom?.email ?? "")
     }
 
     /// Close the From menu without choosing (Esc, a click outside).
@@ -955,6 +981,8 @@ public final class ComposeModel: Identifiable {
             return nil
         }
         sendError = nil
+        beginWork(.sending)
+        defer { endWork(.sending) }
         guard case .send(let sendAt) = await attachmentDecision(scheduled: scheduled), phase == .editing, !isDiscarding,
             !isDiscarded, sendEnvelope == pressed
         else {
@@ -984,7 +1012,7 @@ public final class ComposeModel: Identifiable {
         record.expectedSender = press.sender
         let info: DraftInfo = record
         let service: MailService = self.service
-        let savedID: Int64? = savedDraftID
+        let savedID: Int64? = savedDraftID ?? keptID
         // Read now: a change of the preference applies to the next send only.
         let undoSeconds: Int = max(0, undoSendSeconds())
         // Nothing waited since the record was made: it holds every edit taken.
@@ -1007,6 +1035,7 @@ public final class ComposeModel: Identifiable {
             if let savedID {
                 onDraftGone?(savedID)
             }
+            letGoOfKept()
             savedDraftID = nil
             lastSavedAt = nil
             phase = .sent(outboxID: outboxID)

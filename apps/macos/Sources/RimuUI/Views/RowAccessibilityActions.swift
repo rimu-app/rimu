@@ -36,12 +36,12 @@ struct RowAccessibilityActions: ViewModifier {
             .accessibilityActions {
                 if let isExpanded, case .conversation(let id) = subject {
                     Button(isExpanded ? "Collapse" : "Expand") {
-                        Task { await model.toggleThread(id) }
+                        model.startTogglingThread(id)
                     }
                 }
                 ForEach(items, id: \.self) { item in
                     Button(item.title) {
-                        Task { await model.performRowAccessibilityAction(item, on: subject, at: anchor.menuPoint) }
+                        model.startRowAccessibilityAction(item, on: subject, at: anchor.menuPoint)
                     }
                 }
             }

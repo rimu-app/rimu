@@ -45,6 +45,42 @@ extension AppModel {
         if case .synced(let summary) = report.outcome {
             // A round sends what its rules queued by itself; only the lines are left to write.
             logRuleRuns(summary.rules, accountID: report.accountID)
+            let unreadable: Set<Int64> = Set(summary.sentCopiesUnreadable)
+            if let entry = ActivityEvents.sentCopiesUnreadable(
+                accountID: report.accountID, accountName: report.accountName, unreadable: unreadable,
+                logged: sentCopiesUnreadable[report.accountID] ?? [], now: Date())
+            {
+                activity.record(entry, isNew: true)
+            }
+            sentCopiesUnreadable[report.accountID, default: []].formUnion(unreadable)
+            await logCopiesLeft(in: summary.copiesLeft, report: report)
+        }
+    }
+
+    /// Log the folders in which moves left second copies of messages, one
+    /// line for each folder that is still there.
+    ///
+    /// - Parameters:
+    ///   - mailboxIDs: The folders, one for each copy.
+    ///   - report: The sync call that found them.
+    private func logCopiesLeft(in mailboxIDs: [Int64], report: SyncReport) async {
+        guard !mailboxIDs.isEmpty else {
+            return
+        }
+        let service: MailService = self.service
+        let accountID: Int64 = report.accountID
+        let folders: [MailboxInfo] =
+            (try? await Background.run { try service.mailboxes(accountId: accountID) }) ?? []
+        for folder in folders {
+            let count: Int = mailboxIDs.count { $0 == folder.id }
+            guard count > 0 else {
+                continue
+            }
+            activity.record(
+                ActivityEvents.copiesLeft(
+                    accountID: accountID, accountName: report.accountName,
+                    folder: MailboxOrdering.displayName(of: folder), count: count, now: Date()),
+                isNew: true)
         }
     }
 
@@ -258,5 +294,25 @@ extension AppModel {
         }
         indexing.record(unindexed: counts.unindexed)
         activity.indexing = indexing
+    }
+
+    /// Write the Activity window's text to a file, off the main thread. A
+    /// failure leaves what was there.
+    ///
+    /// - Parameters:
+    ///   - text: The text.
+    ///   - destination: The file to write.
+    /// - Returns: Whether the file was written (a notice says why not).
+    @discardableResult
+    func saveActivityText(_ text: String, to destination: URL) async -> Bool {
+        do {
+            try await Background.run {
+                try text.write(to: destination, atomically: true, encoding: .utf8)
+            }
+            return true
+        } catch {
+            notice = "Could not save the log: \(ErrorText.describe(error))"
+            return false
+        }
     }
 }

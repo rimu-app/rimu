@@ -103,7 +103,8 @@ extension AppModel {
     ///   - displayName: Its name.
     ///   - wasDefault: Whether it was the default.
     ///   - accountID: The account.
-    func restoreSenderAddress(_ email: String, displayName: String, wasDefault: Bool, account accountID: Int64) async {
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func restoreSenderAddress(_ email: String, displayName: String, wasDefault: Bool, account accountID: Int64) async -> Bool {
         let service: MailService = self.service
         do {
             try await Background.run {
@@ -114,8 +115,14 @@ extension AppModel {
             }
             await sidebar.load()
             refreshSendersOfOpenDrafts()
+            if let error = sidebar.loadError {
+                notice = error
+                return false
+            }
+            return true
         } catch {
             notice = "Undo failed: \(ErrorText.describe(error))"
+            return false
         }
     }
 }

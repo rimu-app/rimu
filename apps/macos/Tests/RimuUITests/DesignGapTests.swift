@@ -96,18 +96,22 @@ final class DesignGapTests: XCTestCase {
     func testRemoveDialog() async {
         let rig: Rig = await Rig.make(second: true)
         let settings: SettingsModel = rig.model.settings
-        settings.askToRemove(1)
-        XCTAssertEqual(settings.removalCandidate, 1)
+        rig.model.askToRemove(1)
+        XCTAssertEqual(settings.removalRequest?.accountID, 1)
+        XCTAssertNil(settings.removalRequest?.draftsText, "no draft is open: the dialog says nothing of drafts")
+        XCTAssertNil(settings.removalRequest?.keepTitle)
         settings.cancelRemoval()
-        XCTAssertNil(settings.removalCandidate)
+        XCTAssertNil(settings.removalRequest)
+        let cancelled: RemovalOutcome = await rig.model.confirmRemoval()
+        XCTAssertEqual(cancelled, .notRemoved)
 
-        settings.askToRemove(1)
+        rig.model.askToRemove(1)
         let outcome: RemovalOutcome = await rig.model.confirmRemoval()
         XCTAssertEqual(outcome, .removed)
-        XCTAssertNil(settings.removalCandidate)
+        XCTAssertNil(settings.removalRequest)
         XCTAssertEqual(rig.service.removedAccounts, [1])
 
-        settings.askToRemove(2)
+        rig.model.askToRemove(2)
         let last: RemovalOutcome = await rig.model.confirmRemoval()
         XCTAssertEqual(last, .removedLast, "Settings closes and onboarding shows")
         XCTAssertTrue(rig.model.wantsOnboardingWindow)
@@ -118,7 +122,7 @@ final class DesignGapTests: XCTestCase {
     func testRemovalFailure() async {
         let rig: Rig = await Rig.make(second: true)
         rig.service.failRemove(with: RimuError.Storage(message: "locked"))
-        rig.model.settings.askToRemove(1)
+        rig.model.askToRemove(1)
         let outcome: RemovalOutcome = await rig.model.confirmRemoval()
         XCTAssertEqual(outcome, .failed)
         XCTAssertEqual(rig.model.sidebar.accounts.map(\.id), [1, 2])

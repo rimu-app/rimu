@@ -76,9 +76,14 @@ impl Fixture {
 
     /// Connect, log in and send the due actions.
     pub async fn flush(&self) -> rimu_sync::Result<FlushReport> {
+        self.flush_at(now()).await
+    }
+
+    /// [`Fixture::flush`] at a time, in Unix seconds.
+    pub async fn flush_at(&self, time: i64) -> rimu_sync::Result<FlushReport> {
         let stream = TcpStream::connect(self.addr).await.unwrap();
         let mut session = login(stream, "me@example.com", PASSWORD).await.unwrap();
-        flush_actions(&self.core, self.account, &mut session, now()).await
+        flush_actions(&self.core, self.account, &mut session, time).await
     }
 
     /// Change a mailbox on the server.

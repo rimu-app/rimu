@@ -142,7 +142,7 @@ extension AppModel {
         let throttle: SearchModelProgressThrottle = SearchModelProgressThrottle(step: Self.searchModelProgressStep)
         let outcome: SearchModelDownload
         do {
-            outcome = try await Background.run(qos: .utility) {
+            outcome = try await Background.run(qos: .utility) { [weak self] in
                 try service.downloadSearchModel { [weak self] done, total in
                     guard throttle.shouldReport(done: done, total: total) else {
                         return

@@ -117,7 +117,7 @@ pub fn build_schema() -> (Schema, Fields) {
 }
 
 /// Build the analyzer: cut into words, and scripts written without spaces
-/// into characters and pairs (see [`crate::words`]); drop tokens over 40
+/// into characters and pairs (see `crate::words`); drop tokens over 40
 /// bytes, lower-case, fold Latin diacritics and ё.
 ///
 /// Returns a fresh [`TextAnalyzer`].

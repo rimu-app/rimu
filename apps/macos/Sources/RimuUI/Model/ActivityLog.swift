@@ -54,6 +54,8 @@ public final class ActivityLog {
     public internal(set) var storage: StorageStats?
     /// The message count alone, for the footer while there are no statistics yet.
     public internal(set) var messageCount: UInt64?
+    /// The text the "Copy for a bug report" dialog shows, while it is open.
+    var report: String?
     /// Development snapshots only: operations shown instead of the real ones.
     public internal(set) var snapshotOperations: [ActivityOperation]?
     /// Development snapshots only: what the "Search by meaning" row shows instead of the real state.
@@ -99,11 +101,14 @@ public final class ActivityLog {
     }
 
     /// Log an entry and store it. An error that repeats the newest entry of
-    /// the same account (same text and message) is not logged again.
+    /// the same account (same text and message) is not logged again, unless
+    /// the caller knows that it is another one.
     ///
-    /// - Parameter entry: The entry.
-    public func record(_ entry: ActivityEntry) {
-        if entry.status == .error, let last = entries.first(where: { $0.accountID == entry.accountID }),
+    /// - Parameters:
+    ///   - entry: The entry.
+    ///   - isNew: Whether an error is new even when it reads like the newest entry.
+    public func record(_ entry: ActivityEntry, isNew: Bool = false) {
+        if !isNew, entry.status == .error, let last = entries.first(where: { $0.accountID == entry.accountID }),
             last.status == .error, last.text == entry.text, last.detail?.message == entry.detail?.message
         {
             return
@@ -156,6 +161,19 @@ public final class ActivityLog {
         return entries.filter { $0.accountID == accountFilter }
     }
 
+    /// The operations the RUNNING section shows: those of the selected
+    /// account, all without an account filter.
+    ///
+    /// - Parameter operations: What is running.
+    /// - Returns: The rows. Like the log, an account's own list leaves out
+    ///   work that belongs to no account.
+    public func visibleOperations(_ operations: [ActivityOperation]) -> [ActivityOperation] {
+        guard let accountFilter else {
+            return operations
+        }
+        return operations.filter { $0.accountID == accountFilter }
+    }
+
     /// Errors of the selected account, for the "Errors" segment's count.
     public var errorCount: Int {
         accountEntries.filter { $0.status == .error }.count
@@ -197,16 +215,46 @@ public final class ActivityLog {
         return ActivityFormat.dayTitle(kind, day: now(), now: now(), calendar: calendar, locale: locale)
     }
 
-    /// Plain text of the whole log, for Export log… (no filters, no running section).
+    /// Plain text of what the window shows under the current filters, for
+    /// Copy log and Export log…. An error's details are in it whether or not
+    /// its row is open.
     ///
     /// - Parameters:
+    ///   - operations: What is running; the filters apply to it too.
     ///   - calendar: The calendar and time zone.
     ///   - locale: The locale.
     /// - Returns: The text.
-    public func exportText(calendar: Calendar = .current, locale: Locale = .current) -> String {
+    public func visibleText(
+        operations: [ActivityOperation], calendar: Calendar = .current, locale: Locale = .current
+    ) -> String {
         ActivityFormat.plainText(
-            operations: nil,
-            sections: ActivityFormat.sections(entries, kind: .log, now: now(), calendar: calendar, locale: locale),
+            operations: showsRunning ? visibleOperations(operations) : nil, sections: sections(calendar: calendar, locale: locale),
+            calendar: calendar, locale: locale)
+    }
+
+    /// Whether the window shows a running operation or an entry under the current filters.
+    ///
+    /// - Parameter operations: What is running.
+    /// - Returns: `false` when there is nothing to report.
+    public func showsAnything(operations: [ActivityOperation]) -> Bool {
+        (showsRunning && !visibleOperations(operations).isEmpty) || !sections().isEmpty
+    }
+
+    /// What the window shows under the current filters, for a bug report:
+    /// without addresses, servers and other names (`ActivityReport`).
+    ///
+    /// - Parameters:
+    ///   - operations: What is running; the filters apply to it too.
+    ///   - accountIDs: The accounts in the sidebar's order.
+    ///   - calendar: The calendar and time zone.
+    ///   - locale: The locale.
+    /// - Returns: The text; empty when nothing is shown.
+    public func reportText(
+        operations: [ActivityOperation], accountIDs: [Int64], calendar: Calendar = .current, locale: Locale = .current
+    ) -> String {
+        ActivityReport.text(
+            operations: showsRunning ? visibleOperations(operations) : [],
+            entries: sections(calendar: calendar, locale: locale).flatMap(\.entries), accountIDs: accountIDs, now: now(),
             calendar: calendar, locale: locale)
     }
 

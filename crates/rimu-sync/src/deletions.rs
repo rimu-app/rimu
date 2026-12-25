@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use async_imap::Session;
 use rimu_core::Core;
-use rimu_store::{ActionId, MailboxId, OtherCopy};
+use rimu_store::{ActionId, MailboxId, OtherCopy, Refused};
 
 use crate::actions::{blocking, refusal, store, Opened, Sent};
 use crate::batches::{uid_ranges, Outcome};
@@ -69,10 +69,10 @@ pub(crate) async fn sort_out_elsewhere<S: ImapStream>(
     let (elsewhere, rest): (Vec<ActionId>, Vec<ActionId>) = ids.into_iter().partition(|id| present.contains(id));
     let (unsure, clear): (Vec<ActionId>, Vec<ActionId>) = rest.into_iter().partition(|id| unknown.contains(id));
     if !elsewhere.is_empty() {
-        outcomes.push((elsewhere, Sent::Rejected(STILL_ELSEWHERE.into())));
+        outcomes.push((elsewhere, Sent::refused_unsent(STILL_ELSEWHERE)));
     }
     if !unsure.is_empty() {
-        outcomes.push((unsure, Sent::Postponed(ELSEWHERE_UNKNOWN.into())));
+        outcomes.push((unsure, Sent::Postponed { reason: ELSEWHERE_UNKNOWN.into(), refused: Refused::Before }));
     }
     Ok(clear)
 }
@@ -136,7 +136,7 @@ pub(crate) async fn delete<S: ImapStream>(
 ) -> Result<Sent> {
     let there = match found(session, uids).await? {
         Ok(there) => there,
-        Err(reason) => return Ok(Sent::refused(reason)),
+        Err(reason) => return Ok(Sent::refused_before(reason)),
     };
     let mut uids = claim()?;
     if uids.is_empty() {

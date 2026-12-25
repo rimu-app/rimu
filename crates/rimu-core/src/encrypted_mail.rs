@@ -27,7 +27,7 @@ use rimu_crypto::{
 };
 use rimu_mime::{encrypted_message, parse_message, with_body_entity, with_decrypted_entity, EncryptedMessage};
 use rimu_model::{DocId, ParsedMessage};
-use rimu_store::AccountId;
+use rimu_store::{AccountId, MessageFile, TextSource, ENCRYPTED_PREVIEW};
 
 use crate::actions::unix_now;
 use crate::error::Result;
@@ -38,10 +38,6 @@ use crate::Core;
 
 /// The name the "Search encrypted mail" choice is stored under.
 const SEARCH_SETTING: &str = "search-encrypted-mail";
-
-/// What the list says in place of the first words of an encrypted
-/// message it holds nothing of.
-pub const ENCRYPTED_PREVIEW: &str = "Encrypted message";
 
 /// How many opened messages are remembered, in memory only, so that the
 /// several questions the reader asks about one message decrypt it once.
@@ -172,7 +168,7 @@ impl OwnPgpKey {
 /// whether it is that mailbox's own key, as the core asks before it
 /// signs with it.
 ///
-/// Inputs: the key as the app stores it ([`NewPgpKey::secret`]) and the
+/// Inputs: the key as the app stores it ([`OwnPgpKey::secret`]) and the
 /// address, in any spelling of its domain. Returns false for bytes that
 /// are not a key.
 pub fn pgp_key_names_mailbox(secret: &[u8], address: &str) -> bool {
@@ -684,13 +680,30 @@ impl Core {
     /// encrypted messages that open are listed and queued for the index
     /// by what is inside; turned off, what was kept of them is replaced
     /// and removed from the index, the vectors and the system's search
-    /// (at the app's next pass over it). Returns how many
-    /// messages changed.
+    /// (at the app's next pass over it). Turned off, no search finds an
+    /// encrypted message by what the indexes hold of it from the moment the
+    /// choice is stored, also when the program ends then or an index cannot
+    /// be written (see `stale_index`), and no list shows what a row may have
+    /// from inside (`Store::withheld_messages`): shortly after an upgrade that
+    /// can be any mail, of which the newest is looked at before this returns.
+    /// Returns how many messages changed.
     pub fn set_search_encrypted_mail(&self, on: bool) -> Result<usize> {
-        self.store().set_setting(SEARCH_SETTING, if on { "1" } else { "0" })?;
-        self.encryption.search.store(on, Ordering::SeqCst);
+        if on {
+            self.store().set_setting(SEARCH_SETTING, "1")?;
+            self.encryption.search.store(true, Ordering::SeqCst);
+        } else {
+            // First, so that nothing read from here on has the inside of a
+            // message: what was read before is noted by the next step.
+            let before = self.encryption.search.swap(false, Ordering::SeqCst);
+            if let Err(error) = self.store().set_setting_against_encrypted_text(SEARCH_SETTING, "0") {
+                self.encryption.search.store(before, Ordering::SeqCst);
+                return Err(error.into());
+            }
+        }
         self.encryption.listing_changed();
-        self.relist_encrypted_mail()
+        let changed = self.relist_encrypted_mail()?;
+        self.look_at_newest_withheld()?;
+        Ok(changed)
     }
 
     /// Bring what is stored of every encrypted message in line with the
@@ -704,7 +717,8 @@ impl Core {
     /// ([`Core::system_search_removed`]) and is given the message again.
     /// Indexing is held off meanwhile, so no message is indexed in a form
     /// that is being replaced. A pass that was cut short is finished by the
-    /// next one. Returns how many messages changed.
+    /// next one, and an index that cannot be written now is put right by the
+    /// next indexing. Returns how many messages changed.
     pub fn relist_encrypted_mail(&self) -> Result<usize> {
         let _gate = self.index_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut changed = 0;
@@ -713,22 +727,55 @@ impl Core {
                 changed += 1;
             }
         }
+        self.remove_replaced_text();
         Ok(changed)
     }
 
     /// The step of [`Core::relist_encrypted_mail`] for one message; the
     /// caller holds `index_gate`.
     ///
-    /// Input: the message. One that was purged meanwhile is passed over.
-    /// Returns whether its row said something else.
+    /// Input: the message. One that was purged meanwhile is passed over. One
+    /// whose file cannot be read now loses what its row may say of its
+    /// inside ([`Core::withhold_unreadable`]). Returns whether its row said something else.
     fn relist_encrypted_message(&self, id: DocId) -> Result<bool> {
-        let Ok(raw) = self.store().raw_message(id) else { return Ok(false) };
-        let Some(parsed) = self.listed(&raw, &rimu_mime::no_extract) else { return Ok(false) };
-        let changed = self.store().relist_message(id, &parsed)?;
-        if changed {
-            self.forget_indexed(&[id])?;
+        let raw = match self.store().message_file(id) {
+            Ok(MessageFile::Read(raw)) => raw,
+            Ok(MessageFile::Purged) => return Ok(false),
+            Ok(MessageFile::Unreadable) => return self.withhold_unreadable(id),
+            Err(error) => {
+                tracing::warn!(%error, "cannot read an encrypted message to list it again");
+                return self.withhold_unreadable(id);
+            }
+        };
+        let Some((parsed, source)) = self.listed_from(&raw, &rimu_mime::no_extract) else { return Ok(false) };
+        Ok(self.store().relist_message(id, &parsed, source)?)
+    }
+
+    /// Take what the row of an encrypted message may say of its inside away
+    /// without reading the message.
+    ///
+    /// Input: the message. Its subject goes with the preview: which of the
+    /// two subjects the row has cannot be told. What is left stands in for the
+    /// outer header until that can be read ([`TextSource::StandIn`]): the
+    /// message is listed again once it was downloaded anew or at a later look,
+    /// and the rules wait for that. Nothing changes while "Search
+    /// encrypted mail" is on, or when the store recorded that the row says
+    /// only the outside. Returns whether the row changed.
+    fn withhold_unreadable(&self, id: DocId) -> Result<bool> {
+        if self.search_encrypted_mail() || self.store().says_only_the_outside(id)? {
+            return Ok(false);
         }
-        Ok(changed)
+        let outside = ParsedMessage { preview: ENCRYPTED_PREVIEW.to_string(), ..ParsedMessage::default() };
+        Ok(self.store().relist_message(id, &outside, TextSource::StandIn)?)
+    }
+
+    /// Take what was replaced out of the search indexes; the caller holds
+    /// `index_gate`. A failure is logged: no search uses it any more, and the
+    /// next indexing tries again.
+    pub(crate) fn remove_replaced_text(&self) {
+        if let Err(error) = self.remove_stale_entries() {
+            tracing::warn!(%error, "the old text of encrypted messages is still in a search index");
+        }
     }
 
     /// Look again at an encrypted message that was just stored, when the
@@ -739,7 +786,7 @@ impl Core {
     /// Inputs: the message, stored and marked as encrypted, and
     /// [`EncryptionState::listing_changes`] from before it was read. A
     /// change after the last look has its own pass still ahead, which finds
-    /// the message. Returns an error when the row or an index cannot be
+    /// the message. Returns an error when the row cannot be
     /// written.
     pub(crate) fn relist_if_changed(&self, id: DocId, mut seen: u64) -> Result<()> {
         loop {
@@ -749,7 +796,9 @@ impl Core {
             }
             seen = changes;
             let _gate = self.index_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            self.relist_encrypted_message(id)?;
+            if self.relist_encrypted_message(id)? {
+                self.remove_replaced_text();
+            }
         }
     }
 
@@ -763,15 +812,28 @@ impl Core {
     /// a preview and no body or attachments. Returns the parsed message,
     /// or `None` for bytes that are not a message.
     pub(crate) fn listed(&self, raw: &[u8], extract: rimu_mime::Extractor<'_>) -> Option<ParsedMessage> {
+        self.listed_from(raw, extract).map(|(parsed, _)| parsed)
+    }
+
+    /// [`Core::listed`], with where the text is from, which the store keeps
+    /// with it.
+    ///
+    /// Inputs: as [`Core::listed`]. Returns the parsed message and the source.
+    pub(crate) fn listed_from(
+        &self,
+        raw: &[u8],
+        extract: rimu_mime::Extractor<'_>,
+    ) -> Option<(ParsedMessage, TextSource)> {
         if let Some(readable) = self.keepable(raw.to_vec()) {
-            return parse_message(&readable, extract);
+            let source = if is_encrypted(raw) { TextSource::Inside } else { TextSource::Plain };
+            return Some((parse_message(&readable, extract)?, source));
         }
         let mut parsed = parse_message(raw, &rimu_mime::no_extract)?;
         parsed.body_text = String::new();
         parsed.preview = ENCRYPTED_PREVIEW.to_string();
         parsed.has_html = false;
         parsed.attachments = Vec::new();
-        Some(parsed)
+        Some((parsed, TextSource::Outside))
     }
 
     /// The readable form of a message whose content the store and the index

@@ -35,6 +35,8 @@ struct ComposeWindow: View {
     @State private var windowHandle: WindowHandle = WindowHandle()
     /// Compose keys.
     @State private var keyMonitor: ComposeKeyMonitor = ComposeKeyMonitor()
+    /// Whether the window has had the keyboard before.
+    @State private var wasInFront: Bool = false
     /// Whether a file drag is over the editor (the drop highlight shows).
     @State private var isFileDragOver: Bool = false
     /// Places the traffic lights on the 52 pt title row.
@@ -95,9 +97,11 @@ struct ComposeWindow: View {
         .onAppear {
             keyMonitor.preset = preset
             keyMonitor.start { key in handle(key) }
+            let id: UUID = model.id
+            keyMonitor.held.keepKeys(of: center.editors, in: { .compose(id) })
             if windowHandle.window?.isKeyWindow == true {
                 // It got the keyboard before the notification below was listened to.
-                center.windowBecameKey(model.id)
+                tookKeyboard()
             }
             if model.initialFocus == .to {
                 focus = .to
@@ -115,12 +119,8 @@ struct ComposeWindow: View {
         .onDisappear {
             keyMonitor.stop()
             trafficLights.detach()
-            let model: ComposeModel = self.model
-            let center: ComposeCenter = self.center
             center.windowLostKeyboard(model.id)
-            Task { @MainActor in
-                await center.closeWindow(model)
-            }
+            center.beginClosingWindow(model)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             // The palette's "Insert Template…" writes into the window used last, and the
@@ -130,7 +130,7 @@ struct ComposeWindow: View {
                 return
             }
             if window === windowHandle.window {
-                center.windowBecameKey(model.id)
+                tookKeyboard()
             } else if !(window is NSPanel) {
                 center.windowLostKeyboard(model.id)
             }
@@ -153,6 +153,18 @@ struct ComposeWindow: View {
                 windowHandle.close()
             }
         }
+    }
+
+    /// The window has the keyboard: so has its text, or is about to, and
+    /// what was typed for it goes there. A window that was open already and
+    /// has the keyboard in none of its texts gives it to none by itself: nothing waits for that.
+    private func tookKeyboard() {
+        center.windowBecameKey(model.id)
+        if wasInFront, !(windowHandle.window?.firstResponder is NSTextView) {
+            center.editors.forget(model.id)
+        }
+        wasInFront = true
+        keyMonitor.held.deliverSoon()
     }
 
     /// The Markdown source pane and, when Preview is on, the preview pane:
@@ -311,8 +323,8 @@ struct ComposePane<Content: View>: View {
 /// right end, 18 from the edge and centred on the bar, the draft's status
 /// (Caption): a note about attachments or "Saved 09:51" (text/tertiary).
 /// A send or save error shows in the bottom bar, before its buttons
-/// (`ComposeBottomBar`); Zen has no bottom bar, so there the error takes
-/// the status's place. The two sides are equally wide, at least 90 each, so
+/// (`ComposeBottomBar`), a save error up here when a send error is there;
+/// Zen has no bottom bar, so there both show here (`ComposeStatus`). The two sides are equally wide, at least 90 each, so
 /// the title stays centred whatever the status says; a status too long for
 /// its side takes a second line.
 struct ComposeTitleBar: View {
@@ -324,7 +336,9 @@ struct ComposeTitleBar: View {
 
     /// The lights' space, the centred title and the status.
     var body: some View {
-        let status: (text: String, color: Color) = self.status
+        let status: ComposeStatus = ComposeStatus(
+            sendError: model.sendError, saveError: model.saveError, attachmentNotice: model.attachmentNotice,
+            savedText: model.savedText, isZen: model.isZen)
         HStack(spacing: 12) {
             Color.clear
                 .frame(minWidth: Self.sideMinWidth, maxWidth: .infinity)
@@ -333,14 +347,9 @@ struct ComposeTitleBar: View {
                 .foregroundStyle(Palette.textPrimary)
                 .lineLimit(1)
                 .layoutPriority(1)
-            Text(status.text)
-                .font(Typography.caption)
-                .tracking(Typography.captionTracking)
-                .foregroundStyle(status.color)
-                .lineLimit(2)
-                .multilineTextAlignment(.trailing)
+            ComposeStatusView(status: status)
                 .frame(minWidth: Self.sideMinWidth, maxWidth: .infinity, alignment: .trailing)
-                .accessibilityHidden(status.text.isEmpty)
+                .accessibilityHidden(status.lines.isEmpty)
         }
         .padding(.horizontal, 18)
         .frame(maxWidth: .infinity)
@@ -349,42 +358,6 @@ struct ComposeTitleBar: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
         }
-    }
-
-    /// The status's text and colour: a note about attachments
-    /// (status/warning) or "Saved 09:51" (text/tertiary; nothing before the
-    /// first save); in Zen a send or save error first (status/danger).
-    private var status: (text: String, color: Color) {
-        let text: String = Self.statusText(
-            sendError: model.sendError, saveError: model.saveError, attachmentNotice: model.attachmentNotice,
-            savedText: model.savedText, isZen: model.isZen)
-        if model.isZen, model.sendError != nil || model.saveError != nil {
-            return (text, Palette.danger)
-        }
-        if model.attachmentNotice != nil {
-            return (text, Palette.warning)
-        }
-        return (text, Palette.textTertiary)
-    }
-
-    /// The text of the status: the attachment notice if there is one, else
-    /// the saved text. A send or save error is not a status outside Zen: it
-    /// shows in the bottom bar (`ComposeBottomBar.errorText`), as does the
-    /// missing attachment warning. Zen has no bottom bar, so there an error
-    /// comes first.
-    ///
-    /// - Parameters:
-    ///   - sendError: Why the message could not be sent, if it could not.
-    ///   - saveError: Why the draft could not be saved, if it could not.
-    ///   - attachmentNotice: A note about an attachment, if there is one.
-    ///   - savedText: "Saved 09:51" once the draft has been saved.
-    ///   - isZen: Whether the window is in Zen, which has no bottom bar.
-    /// - Returns: The text to show; empty when there is nothing to say.
-    static func statusText(
-        sendError: String?, saveError: String?, attachmentNotice: String?, savedText: String?, isZen: Bool
-    ) -> String {
-        let error: String? = isZen ? ComposeBottomBar.errorText(sendError: sendError, saveError: saveError) : nil
-        return error ?? attachmentNotice ?? savedText ?? ""
     }
 }
 

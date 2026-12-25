@@ -63,8 +63,10 @@ extension ComposeModel {
     /// Save now (off the main thread), after any save already running.
     ///
     /// - Parameter force: Save even when `shouldSave` is false (after an undone
-    ///   send, whose saved draft the core deleted).
+    ///   discard, whose saved draft is deleted) or the draft holds the text.
     public func saveNow(force: Bool = false) async {
+        beginWork(.saving)
+        defer { endWork(.saving) }
         let previous: Task<Void, Never>? = saveChain
         let chain: Task<Void, Never> = Task { @MainActor [weak self] in
             await previous?.value
@@ -100,12 +102,16 @@ extension ComposeModel {
         let service: MailService = mailService
         let writing: ComposeDraft = draft
         let info: DraftInfo = writing.info()
-        let id: Int64? = savedDraftID
+        let id: Int64? = savedDraftID ?? keptID
         // An emptied reply written over a saved draft that held more.
         let erasing: Bool = isEmptiedAnswer && savedContent != writing
         let emptied: Bool = isEmptiedAnswer
+        savingInAccount = writing.accountID
+        defer { savingInAccount = nil }
+        onWorkBegun?(self)
         do {
             let saved: Int64 = try await Background.run { try service.saveDraft(draftId: id, draft: info) }
+            letGoOfKept()
             savedDraftID = saved
             if phase == .sending || isDiscarding {
                 // The send or discard this save ran into owns the draft
@@ -122,7 +128,11 @@ extension ComposeModel {
             await storeForwardLink(draftID: saved)
             onDraftsChanged?()
         } catch {
-            saveError = "Could not save the draft: \(ErrorText.describe(error))"
+            if keptID != nil || account == nil {
+                // No account has it: what is new in it is kept without one.
+                await storeWithoutAccount()
+            }
+            saveError = Self.saveFailed + ErrorText.describe(error)
             onSaveFailed?(self)
         }
     }
@@ -165,9 +175,11 @@ extension ComposeModel {
             return
         }
         isDiscarding = true
+        beginWork(.saving)
         defer {
             isDiscarding = false
             disownDraft()
+            endWork(.saving)
         }
         autosaveTask?.cancel()
         await saveChain?.value
@@ -189,13 +201,14 @@ extension ComposeModel {
     }
 
     /// Delete the saved draft, if any, in the core (which also removes the
-    /// copy uploaded to the server's Drafts mailbox at the next sync).
+    /// copy uploaded to the server's Drafts mailbox at the next sync), or the
+    /// one it keeps without an account.
     ///
     /// - Returns: Whether there is no saved draft any more. `false` when
     ///   the deletion failed: the id is kept, `saveError` says why and
     ///   `onSaveFailed` is called.
     private func deleteSavedDraft() async -> Bool {
-        guard let id = savedDraftID else {
+        guard let id = savedDraftID ?? keptID else {
             return true
         }
         let service: MailService = mailService
@@ -210,6 +223,7 @@ extension ComposeModel {
             onSaveFailed?(self)
             return false
         }
+        letGoOfKept()
         savedDraftID = nil
         savedContent = nil
         lastSavedAt = nil
@@ -231,7 +245,7 @@ extension ComposeModel {
         let previous: Task<Void, Never>? = saveChain
         let chain: Task<Void, Never> = Task { @MainActor [weak self] in
             await previous?.value
-            guard let self, self.isErasedAnswer else {
+            guard let self, self.isErasedAnswer || self.isEmptiedKept else {
                 return
             }
             // A failure keeps the id, so the deletion can be tried again
@@ -251,6 +265,28 @@ extension ComposeModel {
         if save {
             await saveNow(force: true)
         }
+    }
+
+    /// Edit a message again that was taken back out of the Outbox, where the
+    /// core made it a saved draft. That draft is this editor's from here on,
+    /// also when the save that follows fails or never comes.
+    /// The editor's own text is written over it: the core read the draft from
+    /// the message, where a picture may be a smaller copy.
+    ///
+    /// - Parameter draftID: The saved draft.
+    func goOn(asDraft draftID: Int64) async {
+        reopenAfterUndo()
+        savedDraftID = draftID
+        savedContent = nil
+        lastSavedAt = Date()
+        onDraftTouched?(draftID)
+        onDraftsChanged?()
+        await saveNow(force: true)
+    }
+
+    /// Whether the user emptied a draft that has no account and that the core keeps.
+    private var isEmptiedKept: Bool {
+        keptID != nil && !shouldSave && phase == .editing && !isDiscarded
     }
 
     /// Whether the user emptied this saved reply or forward, so that its
@@ -394,13 +430,100 @@ extension ComposeModel {
     }
 
     /// Write what the editor holds, as a close does: a reply or forward
-    /// the user emptied (`isErasedAnswer`) loses its saved draft,
+    /// the user emptied (`isErasedAnswer`) loses its saved draft, a draft
+    /// without an account they emptied the one the core keeps, and
     /// anything else worth keeping is saved.
     public func writeOrDrop() async {
-        if isErasedAnswer {
+        if isErasedAnswer || isEmptiedKept {
             await dropEmptiedAnswer()
         } else if shouldSave {
             await saveNow()
+        }
+    }
+
+    /// What `saveError` begins with for a save that failed; the reason follows.
+    static let saveFailed: String = "Could not save the draft: "
+
+    /// Why the draft was not saved for a quit: what the save said and what
+    /// could not be added to it, else what is not over yet.
+    ///
+    /// - Parameter failures: `failedAdditions` when the app was asked to
+    ///   quit: the user saw those before that.
+    /// - Returns: The reason, as sentences; one line for each.
+    func unsavedReason(since failures: Int) -> String {
+        let notSaved: String? = saveError.map { error in
+            error.hasPrefix(Self.saveFailed) ? String(error.dropFirst(Self.saveFailed.count)) : error
+        }
+        let notAdded: [String] = failureText(since: failures)?.split(separator: "\n").map(String.init) ?? []
+        let reasons: [String] = [notSaved].compactMap { $0 } + notAdded
+        if !reasons.isEmpty {
+            return reasons.map(UnsavedReason.text).joined(separator: "\n")
+        }
+        return isAdding ? UnsavedReason.text(Self.stillAdding) : UnsavedReason.tooSlow
+    }
+
+    /// Whether the editor holds something of the user's that is saved
+    /// nowhere yet, also a file, an image or a template still being added to
+    /// an empty draft, or a message not yet handed to the Outbox. Not a reply the user emptied or a draft they threw
+    /// away, also when the saved draft could not be deleted: nothing of
+    /// theirs is lost with it.
+    var holdsUnsaved: Bool {
+        guard !isDiscarded else {
+            return false
+        }
+        switch phase {
+        case .editing:
+            return isAdding || (shouldSave && hasUnsavedEdit && !isErasedAnswer && !owesDiscard)
+        case .sending:
+            return true
+        case .sent:
+            return false
+        }
+    }
+
+    /// Write what the editor holds before the app quits, after a close or a
+    /// send already under way. What is typed meanwhile is written too, and
+    /// what is still being added, once it is there.
+    ///
+    /// - Parameters:
+    ///   - end: When to give up; a save that runs is not broken off.
+    ///   - begun: `failedAdditions` when the app was asked to quit.
+    /// - Returns: How it ended: failed too when something could not be
+    ///   added since then, which the user has not decided about (`saveError`
+    ///   or `attachmentNotice` says why).
+    func saveForQuit(until end: ContinuousClock.Instant, failures begun: Int) async -> QuitPreparation.DraftOutcome {
+        await closeFinished()
+        var failures: Int = begun
+        var isIncomplete: Bool = false
+        while true {
+            while phase == .sending {
+                guard ContinuousClock.now < end else {
+                    return .timedOut
+                }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            // What is there is saved first: the rest may not come.
+            await writeOrDrop()
+            switch await additionsEnded(since: failures, until: end) {
+            case .ended:
+                break
+            case .stillAdding:
+                return isIncomplete ? .failed : .timedOut
+            case .failed:
+                // The other files are still waited for and saved.
+                failures = failedAdditions
+                isIncomplete = true
+                continue
+            }
+            if !holdsUnsaved || isKeptWithoutAccount {
+                return isIncomplete ? .failed : .saved
+            }
+            if saveError != nil {
+                return .failed
+            }
+            guard ContinuousClock.now < end else {
+                return .timedOut
+            }
         }
     }
 
@@ -409,10 +532,14 @@ extension ComposeModel {
     /// which `closeFinished()` waits for.
     public func beginClose() {
         noteLeft()
+        failuresWhenLeft = failedAdditions
+        beginWork(.saving)
         let previous: Task<Void, Never>? = closing
         closing = Task { @MainActor in
             await previous?.value
             await self.windowDidClose()
+            self.onClosed?(self)
+            self.endWork(.saving)
         }
     }
 

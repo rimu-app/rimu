@@ -149,16 +149,23 @@ extension AppModel {
     /// Undo a removal: the template is back with its files. A failure shows as a notice.
     ///
     /// - Parameter removed: The removed template.
-    func restoreTemplate(_ removed: TemplateInfo) async {
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func restoreTemplate(_ removed: TemplateInfo) async -> Bool {
         let service: MailService = self.service
+        var isBack: Bool = false
         do {
-            if try await Background.run({ try service.restoreTemplate(template: removed) }) == false {
+            isBack = try await Background.run { try service.restoreTemplate(template: removed) }
+            if !isBack {
                 notice = "Could not bring “\(removed.name)” back: another template has its name, or its files are gone."
             }
         } catch {
             notice = "Could not bring the template back: \(ErrorText.describe(error))"
         }
-        await templates.load()
+        if let error = await templates.load(), isBack {
+            notice = "Could not bring the template back: \(ErrorText.describe(error))"
+            isBack = false
+        }
+        return isBack
     }
 
     /// Delete the copies of files no template uses, in the background.

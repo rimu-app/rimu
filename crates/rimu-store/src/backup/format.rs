@@ -8,7 +8,8 @@
 //!     data                   JSON (`LocalData`), `Header::data_bytes` long, and a line end
 //!     for each file:         one line of JSON (`Entry::File`), then its bytes
 //!     end                    one line of JSON (`Entry::End`): the blake3 hash of
-//!                            everything before it in the stream
+//!                            everything before it in the stream, and how
+//!                            many files were left out and why
 //! ```
 //!
 //! The end line tells a whole file from one that was cut off or changed. The
@@ -29,6 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use super::data::LocalData;
 use super::error::BackupError;
+use super::omissions::{OmissionReason, OmittedFiles};
 
 /// The first bytes of every backup file.
 const MAGIC: &[u8; 8] = b"RIMUBKUP";
@@ -112,6 +114,10 @@ enum Entry {
     End {
         /// The blake3 hash of everything before this line, hex.
         hash: String,
+        /// The files the data names that were left out. Known only once all
+        /// files were read, so it is here and not in the header.
+        #[serde(default, skip_serializing_if = "OmittedFiles::is_none")]
+        omitted: OmittedFiles,
     },
 }
 
@@ -126,7 +132,22 @@ pub struct Backup {
     pub(super) data: LocalData,
     /// The files in it: their sizes by hash.
     pub(super) files: HashMap<String, u64>,
+    /// How many files were left out when it was made, and why.
+    pub(super) omitted: OmittedFiles,
 }
+
+/// What the files of a backup may have at most.
+struct Limits {
+    /// Bytes of one file.
+    file: u64,
+    /// Bytes of all files together.
+    total: u64,
+    /// The number of files.
+    count: usize,
+}
+
+/// The limits every reader checks.
+const LIMITS: Limits = Limits { file: MAX_FILE, total: MAX_FILES_TOTAL, count: MAX_FILES };
 
 /// Write a backup.
 ///
@@ -135,14 +156,29 @@ pub struct Backup {
 /// and what reads one. A file that cannot be read, or whose bytes do not
 /// have the hash, is left out: the data still names it, and
 /// [`Backup::missing_files`] counts it. So is one past the limits a reader
-/// checks. Returns the first write error.
+/// checks. The last line says how many were left out and why. Returns which
+/// were, by hash, or the first write error.
 pub(super) fn write(
     out: &mut dyn Write,
     header: &Header,
     data: &[u8],
     files: &[String],
     read: &dyn Fn(&str) -> Option<Vec<u8>>,
-) -> std::io::Result<()> {
+) -> std::io::Result<HashMap<String, OmissionReason>> {
+    write_within(&LIMITS, out, header, data, files, read)
+}
+
+/// [`write`] with other limits, for the tests.
+///
+/// Inputs: the limits, and as [`write`]. Returns the same.
+fn write_within(
+    limits: &Limits,
+    out: &mut dyn Write,
+    header: &Header,
+    data: &[u8],
+    files: &[String],
+    read: &dyn Fn(&str) -> Option<Vec<u8>>,
+) -> std::io::Result<HashMap<String, OmissionReason>> {
     out.write_all(MAGIC)?;
     out.write_all(&FORMAT_VERSION.to_le_bytes())?;
     let mut stream = HashingWriter { inner: zstd::Encoder::new(out, ZSTD_LEVEL)?, hash: blake3::Hasher::new() };
@@ -152,19 +188,40 @@ pub(super) fn write(
     stream.write_all(data)?;
     stream.write_all(b"\n")?;
     let mut total = 0u64;
-    for hash in files.iter().take(MAX_FILES) {
-        let Some(bytes) = read(hash) else { continue };
+    let mut count = 0usize;
+    let mut omitted = OmittedFiles::default();
+    let mut left_out = HashMap::new();
+    let mut leave_out = |hash: &String, reason| {
+        omitted.add(reason);
+        left_out.insert(hash.clone(), reason);
+    };
+    for hash in files {
+        if count >= limits.count {
+            leave_out(hash, OmissionReason::OverCount);
+            continue;
+        }
+        let Some(bytes) = read(hash).filter(|bytes| blake3::hash(bytes).to_hex().as_str() == hash) else {
+            leave_out(hash, OmissionReason::Unreadable);
+            continue;
+        };
         let size = bytes.len() as u64;
-        if size > MAX_FILE || total + size > MAX_FILES_TOTAL || blake3::hash(&bytes).to_hex().as_str() != hash {
+        if size > limits.file {
+            leave_out(hash, OmissionReason::TooLarge);
+            continue;
+        }
+        if total + size > limits.total {
+            leave_out(hash, OmissionReason::OverTotal);
             continue;
         }
         total += size;
+        count += 1;
         write_line(&mut stream, &Entry::File { hash: hash.clone(), size })?;
         stream.write_all(&bytes)?;
     }
     let hash = stream.hash.finalize().to_hex().to_string();
-    write_line(&mut stream, &Entry::End { hash })?;
-    stream.inner.finish()?.flush()
+    write_line(&mut stream, &Entry::End { hash, omitted })?;
+    stream.inner.finish()?.flush()?;
+    Ok(left_out)
 }
 
 /// Write a value as one line of JSON.
@@ -283,7 +340,7 @@ pub(super) type TakeFile<'a> = dyn FnMut(&str, Vec<u8>) -> Result<(), BackupErro
 impl Backup {
     /// Read a backup file and check all of it.
     ///
-    /// Input: its path. No file's bytes are kept; [`Backup::for_each_file`]
+    /// Input: its path. No file's bytes are kept; `Backup::for_each_file`
     /// reads them again. Returns the backup, or why it cannot be used: no
     /// backup at all, one of a newer Rimu, damaged, or past the limits.
     pub fn read(path: &Path) -> Result<Self, BackupError> {
@@ -300,7 +357,7 @@ impl Backup {
         }
         let mut files = HashMap::new();
         let mut total = 0u64;
-        loop {
+        let omitted = loop {
             let (entry, before) = stream.line()?;
             match entry {
                 Entry::File { hash, size } => {
@@ -315,11 +372,11 @@ impl Backup {
                     }
                     files.insert(hash, size);
                 }
-                Entry::End { hash } if hash == before => break,
+                Entry::End { hash, omitted } if hash == before => break omitted,
                 Entry::End { .. } => return Err(BackupError::Damaged("its end does not fit".into())),
             }
-        }
-        Ok(Self { path: path.to_path_buf(), header, data: parse(version, &data, STEPS)?, files })
+        };
+        Ok(Self { path: path.to_path_buf(), header, data: parse(version, &data, STEPS)?, files, omitted })
     }
 
     /// Hand every file in the backup to `take`, one at a time.
@@ -399,6 +456,7 @@ pub(super) fn data_hash(path: &Path) -> Option<String> {
 mod tests {
     use super::*;
     use crate::backup::data::{AccountData, SettingData, TemplateData, TemplateFileData};
+    use crate::backup::omissions::LostParts;
 
     /// Data with one account and a template with one file.
     fn sample(file: &str) -> LocalData {
@@ -410,6 +468,7 @@ mod tests {
                     filename: "a.txt".into(),
                     mime: "text/plain".into(),
                     file: file.into(),
+                    key: String::new(),
                 }],
                 ..Default::default()
             }],
@@ -518,6 +577,53 @@ mod tests {
         assert_eq!(STEPS.len() as u32 + 1, FORMAT_VERSION, "a new version comes with the step to it");
     }
 
+    /// Every reason for leaving a file out is counted on its own, and the
+    /// files that fit are there.
+    #[test]
+    fn files_past_the_limits_are_left_out_and_counted_by_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let contents: [&[u8]; 6] = [b"gone", b"12345", b"123456", b"1234", b"123", b"12"];
+        let hashes = contents.map(|bytes| blake3::hash(bytes).to_hex().to_string());
+        let mut data = sample(&hashes[0]);
+        let file = data.templates[0].files[0].clone();
+        data.templates[0].files =
+            hashes.iter().map(|hash| TemplateFileData { file: hash.clone(), ..file.clone() }).collect();
+        let read = |hash: &str| {
+            let at = hashes.iter().position(|known| known == hash).unwrap();
+            (at > 0).then(|| contents[at].to_vec())
+        };
+        // "12345" fits, "123456" is too large, "1234" is past the total,
+        // "123" fits and "12" is one file too many.
+        let limits = Limits { file: 5, total: 8, count: 2 };
+        let path = dir.path().join("limited");
+        let json = serde_json::to_vec(&data).unwrap();
+        let mut out = File::create(&path).unwrap();
+        let left_out = write_within(&limits, &mut out, &Header::default(), &json, &hashes, &read).unwrap();
+        let reasons = [0, 2, 3, 5].map(|at| left_out[&hashes[at]]);
+        use OmissionReason::{OverCount, OverTotal, TooLarge, Unreadable};
+        assert_eq!((left_out.len(), reasons), (4, [Unreadable, TooLarge, OverTotal, OverCount]));
+        let backup = Backup::read(&path).unwrap();
+        assert_eq!(backup.omitted, OmittedFiles { too_large: 1, over_total: 1, over_count: 1, unreadable: 1 });
+        assert_eq!((backup.files.len(), backup.missing_files()), (2, 4));
+        let summary = backup.summary().unwrap();
+        assert_eq!((summary.omitted, summary.missing_files), (backup.omitted, 4));
+        assert_eq!(summary.without, LostParts { template_files: 4, ..LostParts::default() });
+    }
+
+    /// The last line of an earlier version, and one with a field to come.
+    #[test]
+    fn a_last_line_with_other_fields_is_read() {
+        for (line, unreadable) in [
+            (r#"{"end":{"hash":"x"}}"#, 0),
+            (r#"{"end":{"hash":"x","omitted":{"unreadable":2,"later":1},"later":1}}"#, 2),
+        ] {
+            match serde_json::from_str(line).unwrap() {
+                Entry::End { hash, omitted } => assert_eq!((hash.as_str(), omitted.unreadable), ("x", unreadable)),
+                other @ Entry::File { .. } => panic!("{other:?}"),
+            }
+        }
+    }
+
     /// Nothing is read into a file that a reader would refuse.
     #[test]
     fn a_file_that_is_gone_or_changed_is_left_out_and_counted() {
@@ -528,7 +634,9 @@ mod tests {
             let path = dir.path().join("b");
             let mut file = File::create(&path).unwrap();
             write(&mut file, &Header::default(), &data, std::slice::from_ref(&hash), &read).unwrap();
-            assert_eq!(Backup::read(&path).unwrap().missing_files(), 1);
+            let backup = Backup::read(&path).unwrap();
+            assert_eq!(backup.missing_files(), 1);
+            assert_eq!(backup.omitted, OmittedFiles { unreadable: 1, ..OmittedFiles::default() });
         }
     }
 }

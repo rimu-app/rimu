@@ -6,8 +6,8 @@ import RimuCore
 enum DeletionSubject: Equatable, Sendable {
     /// Everything in a Trash.
     case trash
-    /// One message (a search result).
-    case message
+    /// Some messages (search results), at least one.
+    case messages(Int)
     /// Some conversations, at least one.
     case conversations(Int)
 }
@@ -23,10 +23,8 @@ struct DeletionRequest: Equatable, Identifiable {
     let plan: DeletionPlanInfo
     /// The list rows that go; none when a Trash is emptied.
     let rows: [MessageRow]
-    /// Where the command was given.
+    /// Where the command was given; the question is asked in its window.
     let place: CommandPlace
-    /// The message window it was given in; `nil` for the main window.
-    let windowID: UUID?
 
     /// The dialog's title.
     var title: String {
@@ -70,11 +68,34 @@ struct TrashContentsKey: Equatable, Sendable {
 @MainActor
 @Observable
 final class DeletionModel {
-    /// The open confirmation, if any.
-    var request: DeletionRequest?
+    /// The open confirmations: each window has its own, with its own answer.
+    private(set) var requests: [MailWindow: DeletionRequest] = [:]
     /// What the shown Trash holds, once counted.
     var contents: TrashContents?
 
     /// Create it with nothing asked.
     init() {}
+
+    /// Ask in the window the request names. A question that window has
+    /// already stays, and this one does not come.
+    ///
+    /// - Parameter request: The question.
+    func ask(_ request: DeletionRequest) {
+        if requests[request.place.window] == nil {
+            requests[request.place.window] = request
+        }
+    }
+
+    /// Take a question off its window's screen, unless that shows another one by now.
+    ///
+    /// - Parameter request: The question.
+    /// - Returns: Whether it was there: only then its answer counts.
+    @discardableResult
+    func end(_ request: DeletionRequest) -> Bool {
+        guard requests[request.place.window]?.id == request.id else {
+            return false
+        }
+        requests.removeValue(forKey: request.place.window)
+        return true
+    }
 }

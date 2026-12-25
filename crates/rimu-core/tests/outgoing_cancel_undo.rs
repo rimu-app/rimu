@@ -193,6 +193,7 @@ fn as_an_earlier_version_queued_it(
         sign: Some(OutgoingSigning::Pgp),
         footer: None,
         marks: None,
+        files: &[],
     };
     core.store().enqueue_outgoing(&outgoing, now(), 600).unwrap()
 }

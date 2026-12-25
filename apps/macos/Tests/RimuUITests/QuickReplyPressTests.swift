@@ -133,9 +133,9 @@ final class QuickReplyPressTests: XCTestCase {
                     attachment: photo.id, limit: compose.imageReductionLimit(for: photo))
                 await compose.imageReductionsSettled()
                 compose.imageReductions[key] = nil
-                var released: Bool = false
+                let released: LockedBox<Bool> = LockedBox(false)
                 compose.imageReductionTasks[key] = Task { @MainActor in
-                    while !released {
+                    while !released.value {
                         try? await Task.sleep(for: .milliseconds(5))
                     }
                     return .noSaving
@@ -166,7 +166,7 @@ final class QuickReplyPressTests: XCTestCase {
                 try await settle()
                 alter(false)
                 compose.setMarkdown("Here it is, at last")
-                released = true
+                released.update { $0 = true }
                 let sent: Int64? = await sending.value
 
                 if wait == "first save" {

@@ -57,6 +57,16 @@ public enum ErrorToast: Equatable, Sendable {
             return false
         }
     }
+
+    /// Whether what Retry repeats opens an editor: the keys after it are typed (`EditorsAhead`).
+    var retryOpensEditor: Bool {
+        switch self {
+        case .forwardNotStarted:
+            return true
+        case .ruleNotSaved, .draftNotSaved, .draftNotDiscarded, .mailRuleNotSaved, .folderFailed:
+            return false
+        }
+    }
 }
 
 extension AppModel {
@@ -83,6 +93,21 @@ extension AppModel {
         if errorToast == .draftNotDiscarded, errorToastDraft == draftID {
             clearErrorToast()
         }
+    }
+
+    /// Carry out `retryErrorToast` from a click, unless the mail it is about
+    /// is out of reach. A toast of Settings is shown there, where nothing is over it.
+    ///
+    /// - Returns: The task.
+    @discardableResult
+    func startRetryingError() -> Task<Void, Never> {
+        guard errorToast?.showsInSettings == true || acceptsClickInFront() else {
+            return Task {}
+        }
+        guard errorToast?.retryOpensEditor == true else {
+            return Task { await retryErrorToast() }
+        }
+        return startOpeningEditor { Task { await retryErrorToast() } }
     }
 
     /// Retry the failed change (the toast's action). The toast goes; a new

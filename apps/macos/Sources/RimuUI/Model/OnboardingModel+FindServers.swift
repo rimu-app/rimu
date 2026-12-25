@@ -63,7 +63,7 @@ extension OnboardingModel {
         case .gmail, .outlook:
             isLookedUp = false
         case .other:
-            isLookedUp = step == .form
+            isLookedUp = step == .form && looksUp
         }
         guard isLookedUp, AddressList.isValid(address), let domain = address.split(separator: "@").last?.lowercased() else {
             cancelServerSearch()

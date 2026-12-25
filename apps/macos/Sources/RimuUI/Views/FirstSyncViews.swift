@@ -52,9 +52,10 @@ struct FirstSyncBanner: View {
         }
     }
 
-    /// How many messages are downloaded and how many remain, once known.
-    /// Kept to those two numbers on purpose: the owner found the earlier
-    /// caption (account, mailbox, search note, next accounts) too detailed.
+    /// How many messages are downloaded and how many remain, or nothing
+    /// while the server's count is not known. Only those two numbers: they
+    /// say how long the download goes on, and a short line stays readable
+    /// while it changes. The Activity window has the details.
     private var caption: String? {
         guard let done = progress.done, let total = progress.total else {
             return nil

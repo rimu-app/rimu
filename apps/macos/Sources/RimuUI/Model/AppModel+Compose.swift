@@ -30,6 +30,11 @@ extension AppModel {
     /// (`CommandTarget`), and so is what Reply, Reply all and Forward answer
     /// (`ReplyOrigin`): it is that also when another tab comes forward, or
     /// another message is focused or selected, before the command's task runs.
+    /// Esc out of a selection and the commands that move the cursor
+    /// (`moveCursorNow`) do so at once, so that a command right after them acts on what is seen.
+    /// While a command given before still changes what this one is to act on
+    /// (it archives, selects all, opens a mailbox), all of that is done once
+    /// it has, or not at all when it does not get there (`CommandOrder`).
     ///
     /// - Parameters:
     ///   - command: The command.
@@ -37,9 +42,140 @@ extension AppModel {
     /// - Returns: The command's task.
     @discardableResult
     public func start(_ command: MailCommand, in reader: ReaderModel? = nil) -> Task<Void, Never> {
+        guard accepts(command) else {
+            // It is meant for the question or the editor in front, or for what is about to be there.
+            return Task {}
+        }
+        if command == .undo, messageFileUnavailableReason(.undo) == nil {
+            let opensText: Bool = undoTarget(in: messageWindows.focused?.commandOrder ?? commandOrder)?.opensText ?? false
+            return opensText ? startOpeningEditor { startUndo() } : startUndo()
+        }
+        guard Self.opensEditor(command) else {
+            return startInOrder(as: command) { [self] order, turn in begin(command, in: reader, order: order, as: turn) }
+        }
+        return startOpeningEditor {
+            let editor: UUID? = EditorsAhead.asked
+            return startInOrder(as: command) { [self] order, turn in
+                // Also when it begins later, in its turn.
+                EditorsAhead.$asked.withValue(editor) { begin(command, in: reader, order: order, as: turn) }
+            }
+        }
+    }
+
+    /// Begin a command that waits for no other: move the cursor, or take
+    /// what the command acts on, now (`start`).
+    ///
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - reader: The reader clicked in; `nil` for the active one.
+    ///   - order: The order of the window it was given in.
+    ///   - given: Its turn, when it waited. It ends here for a command that changes nothing for the next one.
+    /// - Returns: The command's task.
+    private func begin(
+        _ command: MailCommand, in reader: ReaderModel?, order: CommandOrder, as given: CommandTurn? = nil
+    ) -> Task<Void, Never> {
+        if command == .clearSearch, escapeEndsSelection {
+            let move: CursorMove = endSelection()
+            return beginning(as: given) { await self.finish(move) }
+        }
+        if let move = moveCursorNow(command) {
+            return beginning(as: given) { await self.finish(move) }
+        }
         let origin: ReplyOrigin = replyOrigin(in: reader)
         let target: CommandTarget = commandTarget()
-        return Task { await perform(command, from: origin, on: target) }
+        if opensOverWindow(command, on: target) {
+            // The keys after it are meant for that.
+            given.map { order.end($0, arrived: false) }
+            return Task {}
+        }
+        noteAtPress(command, on: target)
+        guard let change = change(by: command, on: target), let turn = takeTurn(
+            change, in: order, as: given, messages: Set(target.rows.map(\.id)))
+        else {
+            return beginning(as: given) { await self.perform(command, from: origin, on: target) }
+        }
+        turn.historyEffect = Self.historyEffect(of: command)
+        return Task { await run(command, from: origin, on: target, as: turn, in: order) }
+    }
+
+    /// Open what a command opens over the window, when nothing has to be
+    /// read for it: the palette, the field for a saved search's name, the
+    /// Move picker or the Snooze menu.
+    ///
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - target: What it acts on.
+    /// - Returns: Whether it is open; `false` leaves everything to `perform`.
+    private func opensOverWindow(_ command: MailCommand, on target: CommandTarget) -> Bool {
+        guard target.sourceWindow == nil, !target.place.window.isMessageWindow, !target.isInOutbox,
+            messageFileUnavailableReason(command) == nil
+        else {
+            return false
+        }
+        if command == .openCommandPalette {
+            openPalette()
+            return true
+        }
+        if command == .saveSearch {
+            beginSavingSearch()
+            return true
+        }
+        guard command == .move || command == .snooze, !target.rows.isEmpty,
+            target.selection != nil || target.rows.allSatisfy({ $0.mailboxId != nil && actionMailboxIsListed($0) })
+        else {
+            return false
+        }
+        if command == .move {
+            openMovePicker(for: target.rows, in: target.place)
+            return movePicker != nil
+        }
+        return openSnoozePicker(on: target)
+    }
+
+    /// Note what later work is to know of a command from the moment it is given.
+    ///
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - target: What it acts on.
+    private func noteAtPress(_ command: MailCommand, on target: CommandTarget) {
+        switch command {
+        case .markUnread, .markRead, .toggleRead:
+            noteMarks(target.rows)
+        case .goToInbox, .filterUnread, .filterStarred, .filterAttachments, .selectAll,
+            .next, .extendSelectionDown:
+            // A step counts here when its row is still to be read, else with the move.
+            if change(by: command, on: target) != nil {
+                noteChoice(.list)
+            }
+        case .clearSearch:
+            if list.isSearch || !searchText.isEmpty {
+                noteChoice(.list)
+            }
+        case .openInNewTab, .openInNewWindow, .closeTab:
+            if change(by: command, on: target) != nil {
+                noteChoice(.front)
+            }
+        case .previous, .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .focusSearch,
+            .undo, .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread,
+            .firstInThread, .openCommandPalette, .addAccount,
+            .openConversation, .showActivity, .toggleSelection, .extendSelectionUp,
+            .print, .printConversation, .saveSearch, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
+            .findInMessage, .findNextMatch, .findPreviousMatch:
+            break
+        }
+    }
+
+    /// The task of a command after which the next one can begin at once:
+    /// that one's task comes after this.
+    ///
+    /// - Parameters:
+    ///   - given: The command's turn, when it waited.
+    ///   - work: What is left to do.
+    /// - Returns: The task.
+    private func beginning(as given: CommandTurn?, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let task: Task<Void, Never> = Task { await work() }
+        given?.arrive()
+        return task
     }
 
     /// Reply to the open message (in the shown tab) in the quick-reply box
@@ -130,25 +266,48 @@ extension AppModel {
     /// A draft that Undo of Cancel is queuing is not opened.
     ///
     /// - Parameter id: The draft id.
-    public func openSavedDraft(_ id: Int64) async {
+    /// - Returns: `false` when it could not be read, and a notice says why;
+    ///   `true` when it is open, or belongs to an Undo, a send or a discard
+    ///   under way.
+    @discardableResult
+    public func openSavedDraft(_ id: Int64) async -> Bool {
+        await openingEditor { await readSavedDraft(id) }
+    }
+
+    /// Carry out `openSavedDraft` from a click on its row.
+    ///
+    /// - Parameter id: The draft id.
+    /// - Returns: The task.
+    @discardableResult
+    func startOpeningSavedDraft(_ id: Int64) -> Task<Void, Never> {
+        startOpeningEditor { Task { await openSavedDraft(id) } }
+    }
+
+    /// Carry out `openSavedDraft`.
+    ///
+    /// - Parameter id: The draft id.
+    /// - Returns: What `openSavedDraft` returns.
+    private func readSavedDraft(_ id: Int64) async -> Bool {
+        let reading: UUID = workUnderWay.begin(drafts.first { $0.id == id }?.accountId)
+        defer { workUnderWay.end(reading) }
         // An editor whose first save made this draft may not have its
         // id yet: it is that draft's editor, or the send that owns it.
         await compose.firstSavesFinished()
         guard !compose.isQueueing(id) else {
-            return
+            return true
         }
         if let editor = editor(ofDraft: id) {
             showInWindow(editor)
-            return
+            return true
         }
         // A quick reply that is closing writes its last text first.
         await compose.closingFinished(ofDraft: id)
         guard !compose.isQueueing(id) else {
-            return
+            return true
         }
         if let editor = editor(ofDraft: id) {
             showInWindow(editor)
-            return
+            return true
         }
         let service: MailService = self.service
         do {
@@ -169,18 +328,20 @@ extension AppModel {
             }
             // While it was read: Undo began to queue it, or it was opened elsewhere.
             guard let info = read, !compose.isQueueing(id) else {
-                return
+                return compose.isQueueing(id)
             }
             if let editor = editor(ofDraft: id) {
                 showInWindow(editor)
-                return
+                return true
             }
             let model: ComposeModel = makeComposeModel(ComposeDraft(info: info), focus: .body, savedDraftID: id)
             model.isCancelledMessage = cancelled
             compose.open(model)
+            return true
         } catch {
             notice = "Could not open the draft: \(ErrorText.describe(error))"
             await refreshDrafts()
+            return false
         }
     }
 
@@ -205,16 +366,17 @@ extension AppModel {
     ///
     /// - Parameter editor: The editor.
     func showInWindow(_ editor: ComposeModel) {
+        // The compose window shows the whole text: the attachment check reads all of it.
+        editor.attachmentWarning.ownText = nil
+        editor.templates.fillsLater = true
         if compose.model(for: editor.id) != nil {
             compose.requestWindow(editor.id)
             return
         }
+        editors.moves(editor.id)
         for reader in [reader] + conversationTabs.map(\.reader) where reader.quickReply?.compose === editor {
             reader.quickReply = nil
         }
-        // The compose window shows the whole text: the attachment check reads all of it.
-        editor.attachmentWarning.ownText = nil
-        editor.templates.fillsLater = true
         compose.open(editor)
     }
 
@@ -260,11 +422,25 @@ extension AppModel {
         model.giveDraftBack = { [weak self] id, token in
             self?.compose.giveBack(id, token)
         }
-        model.onDraftTouched = { [weak self] id in
+        model.onDraftTouched = { [weak self, weak model] id in
             self?.draftChanged(id)
+            if let model {
+                self?.noteWritten(model)
+            }
+        }
+        model.onWorkBegun = { [weak self] model in
+            if model.isBeingSent {
+                self?.settings.namedDrafts.noteSent(model)
+            }
+            if model.isStoring {
+                self?.noteWritten(model)
+            }
         }
         model.onDraftGone = { [weak self] id in
             self?.draftGone(id)
+        }
+        model.onKept = { [weak self] id in
+            self?.compose.noteKept(id)
         }
         model.onSenderChanged = { [weak self] in
             Task {
@@ -304,6 +480,7 @@ extension AppModel {
         wireDraftCallbacks(model)
         wireAttachmentWarning(model)
         compose.note(model)
+        settings.namedDrafts.follow(model)
         return model
     }
 
@@ -321,15 +498,12 @@ extension AppModel {
             UndoOffer(
                 kind: .scheduledSend(outboxID: outboxID),
                 label: "Scheduled for \(LaterTimes.label(scheduled, now: environment.now()))"))
-        let draftID: UUID = model.id
         queuedRefreshTask = Task { @MainActor [weak self] in
             await self?.showQueuedMessage()
             guard let self else {
                 return
             }
-            if let sent = self.compose.model(for: draftID), sent.phase != .editing {
-                self.compose.remove(draftID)
-            }
+            self.compose.forget(sentAs: outboxID)
             await self.outbox.refresh()
             await self.armDueTimer()
         }
@@ -344,7 +518,7 @@ extension AppModel {
     ///
     /// - Parameters:
     ///   - model: The sent draft (its window closes itself).
-    ///   - outboxID: The outbox id for `cancelSend`.
+    ///   - outboxID: The outbox id for `outgoingToDraft`.
     func handleSent(_ model: ComposeModel, outboxID: Int64) {
         if let scheduled = model.sentScheduledFor {
             handleScheduled(model, outboxID: outboxID, for: scheduled)
@@ -354,7 +528,7 @@ extension AppModel {
         if undoSeconds > 0 {
             undo.present(
                 UndoOffer(
-                    kind: .send(outboxID: outboxID, draftID: model.id), label: "Sending…", accountID: model.draft.accountID),
+                    kind: .send(outboxID: outboxID), label: "Sending…", accountID: model.draft.accountID),
                 lifetime: .seconds(undoSeconds))
         }
         delivery.schedule(
@@ -364,7 +538,6 @@ extension AppModel {
             await self?.showQueuedMessage()
         }
         let delay: Duration = sendFollowUpDelay(undoSeconds: undoSeconds)
-        let draftID: UUID = model.id
         sendFollowUpTask = Task { @MainActor [weak self] in
             do {
                 try await Task.sleep(for: delay)
@@ -374,48 +547,50 @@ extension AppModel {
             guard let self else {
                 return
             }
-            if let sent = self.compose.model(for: draftID), sent.phase != .editing {
-                self.compose.remove(draftID)
-            }
+            self.compose.forget(sentAs: outboxID)
             await self.outbox.refresh()
         }
     }
 
-    /// Undo a send: take the message out of the outbox and reopen its draft
-    /// where it was written; its row leaves the conversation and the list
-    /// row goes back to where it was.
+    /// Show that a send was taken back, or that it was too late
+    /// (`askToTakeBack` did it): its row leaves the conversation and the list
+    /// row goes back to where it was, and its draft opens where it was written.
+    /// It is left alone when it was sent again or thrown away meanwhile.
     ///
-    /// - Parameters:
-    ///   - outboxID: The outbox id.
-    ///   - draftID: The compose window id.
-    func undoSend(outboxID: Int64, draftID: UUID) async {
-        delivery.cancelSend(outboxID: outboxID)
-        let service: MailService = self.service
-        do {
-            let cancelled: Bool = try await Background.run { try service.cancelSend(outboxId: outboxID) }
+    /// - Parameter answer: What the core said.
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func showSendUndone(answer: TimedUndoAnswer) async -> Bool {
+        let editor: ComposeModel
+        switch answer {
+        case .reopened(let reopened):
+            editor = reopened
+        case .draft:
+            return await showScheduledSendUndone(answer: answer)
+        case .cancelled, .batch, .failed, .notAsked:
             await outbox.refresh()
             await refreshLive()
-            guard cancelled else {
-                notice = "Too late to undo: the message is already on its way."
-                return
-            }
-            guard let model = compose.model(for: draftID) else {
-                notice = "The send was cancelled, but its draft is gone."
-                return
-            }
-            model.reopenAfterUndo()
-            // The core deleted the saved draft when the message was queued; save it again.
-            await model.saveNow(force: true)
-            if let quick = quickReply(composeID: draftID) {
-                // A quick reply comes back in its box, not in a window.
-                compose.remove(draftID)
-                quick.open()
-            } else {
-                compose.requestWindow(draftID)
-            }
-        } catch {
-            notice = "Undo failed: \(ErrorText.describe(error))"
+            return tellWhetherCancelled(answer)
         }
+        await outbox.refresh()
+        await refreshLive()
+        switch editor.phase {
+        case .sending, .sent:
+            // The text belongs to the newer send.
+            return true
+        case .editing:
+            break
+        }
+        guard !editor.isDiscarded else {
+            return true
+        }
+        if let quick = quickReply(composeID: editor.id) {
+            // A quick reply comes back in its box, not in a window.
+            compose.remove(editor.id)
+            showRestoredBox(quick)
+        } else {
+            compose.open(editor)
+        }
+        return true
     }
 }
 
@@ -462,27 +637,19 @@ extension AppModel {
 
     /// `o`: open the selected row in the reading pane (the first row when
     /// none is selected) and give the list the keyboard, as a click does.
-    func openSelectedConversation() async {
-        guard tabs.active == nil else {
-            return
+    ///
+    /// - Returns: What is left to do.
+    func beginOpeningSelected() -> CursorMove {
+        guard frontTab == nil, let item = list.selection ?? list.rows.first.map({ .conversation($0.id) }) else {
+            return .nothing
         }
-        switch list.selection {
-        case .conversation(let id):
-            await activate(id)
-        case .child(let row, let message):
-            await activateChild(row: row, message: message)
-        case .none:
-            guard let first = list.rows.first else {
-                return
-            }
-            await activate(first.id)
-        }
+        let move: CursorMove = beginActivating(item)
         focusRequest = .list
+        return move
     }
 
     /// `g` `i`: show All inboxes in the mailbox tab.
     func goToInbox() async {
-        tabs.selectMailbox()
         await select(.smart(.allInboxes))
     }
 }

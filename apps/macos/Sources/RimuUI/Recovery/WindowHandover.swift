@@ -27,6 +27,20 @@ enum WindowHandover {
         }
     }
 
+    /// Bring the window of a scene to the front. A closed one shows again:
+    /// SwiftUI keeps the window of a `Window` scene. One in the Dock comes out of it.
+    ///
+    /// - Parameter id: The scene id.
+    static func bringForward(_ id: String) {
+        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == id }) else {
+            return
+        }
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
+        }
+        window.makeKeyAndOrderFront(nil)
+    }
+
     /// Whether the window of a scene is on screen.
     ///
     /// - Parameter id: The scene id, which SwiftUI gives the window as its identifier.

@@ -149,6 +149,53 @@ public enum ActivityEvents {
         }
     }
 
+    /// The entry for sent messages whose copy cannot go to the Sent mailbox,
+    /// since their stored file cannot be read. Every round names them again,
+    /// so only the ones not logged yet are counted.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - accountName: Its name.
+    ///   - unreadable: The outbox ids of the messages now.
+    ///   - logged: The ids that were logged before.
+    ///   - now: The time to log.
+    ///   - locale: The locale for the count.
+    /// - Returns: The entry, or `nil` when there is none to add.
+    public static func sentCopiesUnreadable(
+        accountID: Int64, accountName: String, unreadable: Set<Int64>, logged: Set<Int64>, now: Date,
+        locale: Locale = .current
+    ) -> ActivityEntry? {
+        let new: Int = unreadable.subtracting(logged).count
+        guard new > 0 else {
+            return nil
+        }
+        let number: String = ActivityFormat.count(UInt64(new), locale: locale)
+        return ActivityEntry(
+            time: now, accountID: accountID, accountName: accountName, status: .error,
+            text: "Couldn't save \(number) sent \(new == 1 ? "message" : "messages") to Sent", result: nil,
+            detail: nil)
+    }
+
+    /// The entry for a folder in which moves left second copies of messages,
+    /// because the connection broke before the server confirmed them.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - accountName: Its name.
+    ///   - folder: The folder's name.
+    ///   - count: How many copies, at least one.
+    ///   - now: The time to log.
+    ///   - locale: The locale for the count.
+    /// - Returns: The entry.
+    public static func copiesLeft(
+        accountID: Int64, accountName: String, folder: String, count: Int, now: Date, locale: Locale = .current
+    ) -> ActivityEntry {
+        let copies: String = count == 1 ? "a copy" : "\(ActivityFormat.count(UInt64(count), locale: locale)) copies"
+        return ActivityEntry(
+            time: now, accountID: accountID, accountName: accountName, status: .error, text: "Left \(copies) in \(folder)",
+            result: nil, detail: nil)
+    }
+
     /// Whether a successful round changed nothing: no mail in or out, no
     /// queued action replayed or refused, nothing indexed, and no failure
     /// to reach the outgoing server.
@@ -299,5 +346,39 @@ public enum ActivityEvents {
         ActivityEntry(
             time: now, accountID: accountID, accountName: accountName, status: .done, text: "Signed in",
             result: ActivityFormat.duration(duration), detail: nil)
+    }
+
+    /// "Couldn't send N messages" for mail of a removed account that the
+    /// server may have, with the subjects and what is known as details.
+    ///
+    /// - Parameters:
+    ///   - messages: The messages.
+    ///   - accountName: The name the account had.
+    ///   - now: The time to log.
+    ///   - locale: The locale for the count.
+    /// - Returns: The entry; it belongs to no account that is still there.
+    static func undelivered(
+        _ messages: [UndeliveredMessage], accountName: String, now: Date, locale: Locale = .current
+    ) -> ActivityEntry {
+        ActivityEntry(
+            time: now, accountID: nil, accountName: accountName, status: .error,
+            text: "Couldn't send \(ActivityFormat.messages(UInt64(messages.count), locale: locale))", result: nil,
+            detail: ActivityErrorDetail(
+                host: nil, message: messages.map { "\($0.subject): \($0.error)" }.joined(separator: "\n"), fixable: false))
+    }
+
+    /// "Couldn't delete the sign-in from the Keychain" of a removed account,
+    /// with the items that are left as details.
+    ///
+    /// - Parameters:
+    ///   - accountName: The name the account had.
+    ///   - reason: Which items, and why.
+    ///   - now: The time to log.
+    /// - Returns: The entry; it belongs to no account that is still there.
+    static func secretNotDeleted(accountName: String, reason: String, now: Date) -> ActivityEntry {
+        ActivityEntry(
+            time: now, accountID: nil, accountName: accountName, status: .error,
+            text: "Couldn't delete the sign-in from the Keychain", result: nil,
+            detail: ActivityErrorDetail(host: nil, message: reason, fixable: false))
     }
 }

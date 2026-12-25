@@ -41,14 +41,6 @@ extension AppModel {
         activeReader.find.isOpen && activeReader.find.isFieldFocused
     }
 
-    /// Show the find bar over the reading pane in front, or put the
-    /// keyboard back into its field.
-    func findInMessage() {
-        if findUnavailableReason == nil {
-            activeReader.find.open()
-        }
-    }
-
     /// Carry out one of the find field's keys.
     ///
     /// - Parameter key: The key.

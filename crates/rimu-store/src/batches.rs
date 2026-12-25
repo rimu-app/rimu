@@ -19,7 +19,9 @@
 
 use rusqlite::{params, OptionalExtension, Transaction};
 
-use crate::actions::{forget_old_done, ActionId, DONE_RETENTION_SECS, REFUSED_PATIENCE_SECS, REFUSED_PAUSE_SECS};
+use crate::actions::{
+    forget_old_done, ActionId, CLAIM, DONE_RETENTION_SECS, REFUSED_PATIENCE_SECS, REFUSED_PAUSE_SECS, UNCLAIM,
+};
 use crate::conversations::Scope;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
@@ -272,10 +274,10 @@ impl Store {
     /// server's answer) is returned again.
     pub fn claim_batch(&self, ids: &[ActionId]) -> Result<Vec<(ActionId, u32)>> {
         self.write(|tx| {
-            let mut stmt = tx.prepare_cached(
-                "UPDATE action SET claimed = 1
-                 WHERE id IN (SELECT value FROM json_each(?1)) AND state = 'pending' RETURNING id, uid",
-            )?;
+            let mut stmt = tx.prepare_cached(&format!(
+                "UPDATE action SET claimed = {CLAIM}
+                 WHERE id IN (SELECT value FROM json_each(?1)) AND state = 'pending' RETURNING id, uid"
+            ))?;
             let rows = stmt
                 .query_map([list(ids)], |row| Ok((ActionId(row.get(0)?), row.get(1)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -329,12 +331,13 @@ impl Store {
     /// Record that the server refused queued actions of a batch for a reason
     /// that may pass.
     ///
-    /// Inputs: the actions, the server's reason and the current time in Unix
-    /// seconds. As [`Store::postpone_action`]: they are due again after a
-    /// pause, and can be undone until then, since nothing was changed.
+    /// Inputs: the actions, the server's reason, whether it refused the first
+    /// of their own commands and the current time in Unix seconds. As
+    /// [`Store::postpone_action`]: they are due again after a pause, and can
+    /// be taken back until then if nothing was changed.
     /// Returns false, changing nothing, once one of them has been refused
     /// for a day: the caller then rejects them ([`Store::reject_batch`]).
-    pub fn postpone_batch(&self, ids: &[ActionId], reason: &str, now: i64) -> Result<bool> {
+    pub fn postpone_batch(&self, ids: &[ActionId], reason: &str, tried: bool, now: i64) -> Result<bool> {
         self.write(|tx| {
             let ids = list(ids);
             let since: Option<i64> = tx.query_row(
@@ -349,10 +352,12 @@ impl Store {
             }
             let pause = refused_for.clamp(*REFUSED_PAUSE_SECS.start(), *REFUSED_PAUSE_SECS.end());
             tx.execute(
-                "UPDATE action SET attempts = attempts + 1, claimed = 0, last_error = ?2, refused_since = ?3,
-                                   not_before = ?4
-                 WHERE id IN (SELECT value FROM json_each(?1)) AND state = 'pending'",
-                params![ids, reason, since.unwrap_or(now), now + pause],
+                &format!(
+                    "UPDATE action SET attempts = attempts + 1, claimed = {UNCLAIM}, last_error = ?2, refused_since = ?3,
+                                       not_before = ?4
+                     WHERE id IN (SELECT value FROM json_each(?1)) AND state = 'pending'"
+                ),
+                params![ids, reason, since.unwrap_or(now), now + pause, tried],
             )?;
             Ok(true)
         })

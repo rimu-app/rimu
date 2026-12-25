@@ -40,13 +40,19 @@ pub(super) fn clean(data: &mut LocalData) -> Result<usize, BackupError> {
     for account in &mut data.accounts {
         clean_account(account);
     }
+    for draft in &mut data.left_drafts {
+        clean_draft(draft);
+    }
     data.templates.retain_mut(|template| {
         clean_line(&mut template.name);
         clean_line(&mut template.subject);
         for file in &mut template.files {
             clean_file(&mut file.filename, &mut file.mime);
         }
-        template.files.retain(|file| is_hash(&file.file));
+        template.files.retain(|file| is_hash(&file.file) || file.is_missing());
+        if !crate::templates::valid_key(&template.key) {
+            template.key.clear();
+        }
         !template.name.is_empty()
     });
     data.saved_searches.retain_mut(|search| {
@@ -75,11 +81,10 @@ fn items(data: &LocalData) -> usize {
             + account.rules.len()
             + account.snoozes.len()
             + account.invite_answers.len()
-            + account.drafts.len()
             + account.outbox.len()
-            + account.drafts.iter().map(|draft| draft.attachments.len()).sum::<usize>()
     });
     of_accounts.sum::<usize>()
+        + data.all_drafts().map(|draft| 1 + draft.attachments.len()).sum::<usize>()
         + data.templates.iter().map(|template| 1 + template.files.len()).sum::<usize>()
         + data.saved_searches.len()
         + data.blocked_senders.len()
@@ -102,6 +107,7 @@ fn check_sizes(data: &LocalData) -> Result<(), BackupError> {
         check(account.drafts.len());
         check(account.outbox.len());
     }
+    check(data.left_drafts.len());
     check(data.templates.len());
     check(data.saved_searches.len());
     check(data.blocked_senders.len());
@@ -165,6 +171,12 @@ fn clean_account(account: &mut AccountData) {
         for way in [&mut message.sign, &mut message.signed_as] {
             *way = way.take().filter(|way| OutgoingSigning::parse(way).is_ok());
         }
+        message.files.retain_mut(|file| {
+            clean_file(&mut file.filename, &mut file.mime);
+            file.place >= 0
+                && file.inline_cid.as_deref().is_none_or(is_message_id)
+                && file.file.as_deref().is_none_or(is_hash)
+        });
         is_hash(&message.file) && is_address(&message.mail_from) && !message.rcpt_to.is_empty()
     });
 }
@@ -247,16 +259,23 @@ fn clean_line(text: &mut String) {
     *text = line.trim().chars().take(MAX_LINE).collect::<String>();
 }
 
-/// Make a file name a name: only the part after the last path separator,
-/// without control characters, and never `.`, `..` or nothing. A media type
-/// that is none becomes [`PLAIN_BYTES`].
-fn clean_file(name: &mut String, mime: &mut String) {
+/// Make a file name a name.
+///
+/// Input: the name. Returns only the part after the last path separator,
+/// without control characters, and never `.`, `..` or nothing.
+pub(super) fn clean_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let mut last: String = last.chars().filter(|c| !c.is_control()).take(255).collect();
     if last.trim_matches(['.', ' ']).is_empty() {
         last = "file".into();
     }
-    *name = last;
+    last
+}
+
+/// Make a file name a name ([`clean_name`]), and a media type that is none
+/// [`PLAIN_BYTES`].
+fn clean_file(name: &mut String, mime: &mut String) {
+    *name = clean_name(name);
     let token = |part: &str| {
         !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&b))
     };

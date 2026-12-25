@@ -1,10 +1,12 @@
 //! Putting unsent drafts and their files back.
 
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 
-use super::super::data::{AttachmentData, DraftData};
+use super::super::data::DraftData;
+use super::super::omissions::LostFile;
 use super::super::snapshot::tables;
 use super::{message_file, Origin, Restore};
+use crate::drafts::DraftId;
 use crate::error::Result;
 use crate::types::AccountId;
 use crate::waiting;
@@ -40,7 +42,7 @@ impl Restore<'_> {
         if there.is_some() || sent {
             self.report.already_there.drafts += 1;
             if let Some(draft) = there.filter(|_| self.incomplete.contains(tables::DRAFT_ATTACHMENT.name)) {
-                self.draft_files(draft, &source.attachments)?;
+                self.draft_files(draft, source)?;
             }
             return Ok(());
         }
@@ -82,7 +84,7 @@ impl Restore<'_> {
                 )?;
             }
         }
-        self.draft_files(draft.0, &source.attachments)?;
+        self.draft_files(draft.0, source)?;
         for (kind, target) in [(waiting::REPLY, &source.reply_to), (waiting::FORWARD, &source.forward_of)] {
             if let Some(target) = target {
                 waiting::link_draft(self.tx, draft.0, kind, target)?;
@@ -92,20 +94,87 @@ impl Restore<'_> {
         Ok(())
     }
 
+    /// Add a draft without an account, unless the store has it.
+    ///
+    /// Known by its recipients, subject and text, also when the user gave it
+    /// an account since. The message it answers or forwards is found by its
+    /// `Message-ID` only when it is stored: such a draft does not wait for mail.
+    pub(super) fn left_draft(&mut self, source: &DraftData) -> Result<()> {
+        let list = |addresses: &[String]| addresses.join("\n");
+        let find = |table: &str| -> Result<Option<i64>> {
+            let sql = format!(
+                "SELECT max(id) FROM {table} WHERE to_list = ?1 AND cc_list = ?2 AND bcc_list = ?3 AND subject = ?4
+                     AND markdown = ?5"
+            );
+            let lists = [list(&source.to), list(&source.cc), list(&source.bcc)];
+            let values = params![lists[0], lists[1], lists[2], source.subject, source.markdown];
+            Ok(self.tx.query_row(&sql, values, |row| row.get(0))?)
+        };
+        let there = find("left_draft")?;
+        if there.is_some() || find("draft")?.is_some() {
+            self.report.already_there.drafts += 1;
+            let incomplete = self.incomplete.contains(tables::LEFT_DRAFT_ATTACHMENT.name);
+            if let Some(draft) = there.filter(|_| incomplete) {
+                self.files_of("left_draft_attachment", draft, source)?;
+            }
+            return Ok(());
+        }
+        let stored = |message: &Option<String>| -> Result<Option<i64>> {
+            let Some(id) = message else { return Ok(None) };
+            let sql = "SELECT m.id FROM account a CROSS JOIN message m ON m.account_id = a.id AND m.message_id = ?1
+                       ORDER BY m.id LIMIT 1";
+            Ok(self.tx.query_row(sql, [id], |row| row.get(0)).optional()?)
+        };
+        let draft = crate::left_drafts::new_draft_id(self.tx)?;
+        self.tx.execute(
+            "INSERT INTO left_draft (id, to_list, cc_list, bcc_list, subject, markdown, quoted_html, quoted_text,
+                                     adds_signature, in_reply_to, forward_of, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![
+                draft.0,
+                list(&source.to),
+                list(&source.cc),
+                list(&source.bcc),
+                source.subject,
+                source.markdown,
+                source.quoted_html,
+                source.quoted_text,
+                source.adds_signature,
+                stored(&source.reply_to)?,
+                stored(&source.forward_of)?,
+                source.updated_at
+            ],
+        )?;
+        self.files_of("left_draft_attachment", draft.0, source)?;
+        self.report.added.drafts += 1;
+        Ok(())
+    }
+
+    /// Add the files a draft of an account does not have
+    /// ([`Restore::files_of`]).
+    fn draft_files(&mut self, draft: i64, source: &DraftData) -> Result<()> {
+        self.files_of("draft_attachment", draft, source)
+    }
+
     /// Add the files a draft does not have, after those it has.
-    fn draft_files(&mut self, draft: i64, files: &[AttachmentData]) -> Result<()> {
-        for file in files {
+    ///
+    /// Inputs: the table of the files, the draft's row id and the draft in
+    /// the backup. A file that is not there is noted as lost.
+    fn files_of(&mut self, table: &str, draft: i64, source: &DraftData) -> Result<()> {
+        for file in &source.attachments {
             let Some(hash) = message_file(&file.file).filter(|_| self.files.contains(&file.file)) else {
-                self.report.missing_files += 1;
+                let (filename, hash) = (file.filename.clone(), file.file.clone());
+                self.lose(&file.file, LostFile::DraftAttachment { draft: DraftId(draft), filename, file: hash });
                 continue;
             };
             self.tx.execute(
-                "INSERT INTO draft_attachment (draft_id, ord, filename, mime, inline_cid, content_hash,
-                                               reduce_file_size)
-                 SELECT ?1, (SELECT coalesce(max(ord), -1) + 1 FROM draft_attachment WHERE draft_id = ?1),
-                        ?2, ?3, ?4, ?5, ?6
-                 WHERE NOT EXISTS (SELECT 1 FROM draft_attachment
-                                   WHERE draft_id = ?1 AND content_hash = ?5 AND filename = ?2)",
+                &format!(
+                    "INSERT INTO {table} (draft_id, ord, filename, mime, inline_cid, content_hash, reduce_file_size)
+                     SELECT ?1, (SELECT coalesce(max(ord), -1) + 1 FROM {table} WHERE draft_id = ?1),
+                            ?2, ?3, ?4, ?5, ?6
+                     WHERE NOT EXISTS (SELECT 1 FROM {table}
+                                       WHERE draft_id = ?1 AND content_hash = ?5 AND filename = ?2)"
+                ),
                 params![draft, file.filename, file.mime, file.inline_cid, &hash.0[..], file.reduce_file_size],
             )?;
         }

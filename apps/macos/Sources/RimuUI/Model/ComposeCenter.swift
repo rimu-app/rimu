@@ -18,7 +18,11 @@ public final class ComposeCenter {
     /// "Insert Template…" writes into it).
     public private(set) var activeID: UUID?
     /// The compose window that has the keyboard now, if one has.
-    private var keyboardID: UUID?
+    private(set) var keyboardID: UUID?
+    /// How often a window was asked for.
+    @ObservationIgnored private(set) var windowRequests: Int = 0
+    /// The editors a command is opening, these windows among them.
+    @ObservationIgnored let editors: EditorsAhead = EditorsAhead()
 
     /// Every editor the app made, held weakly: compose windows, quick
     /// replies, and editors that closed and are still saving (their
@@ -39,9 +43,16 @@ public final class ComposeCenter {
     @ObservationIgnored private var changedTimes: [Int64: Int] = [:]
     /// The saved drafts that are gone (`noteGone`).
     @ObservationIgnored private var gone: Set<Int64> = []
+    /// The saved drafts the core kept when it deleted their account (`noteLeft`).
+    @ObservationIgnored private var left: Set<Int64> = []
+    /// The drafts without an account that an editor has or had (`noteKept`).
+    @ObservationIgnored private var withoutAccount: Set<Int64> = []
     /// The editors kept after they closed because their last save
     /// failed: registered, with no window and no keyboard.
     @ObservationIgnored private var kept: Set<UUID> = []
+    /// The sent messages that are being taken back (`beginTakingBack`), and
+    /// whether their editor was to be let go of meanwhile.
+    @ObservationIgnored private var takenBack: [Int64: Bool] = [:]
 
     /// A weak reference to an editor.
     private struct WeakEditor {
@@ -59,6 +70,19 @@ public final class ComposeCenter {
     public func note(_ model: ComposeModel) {
         made.removeAll { $0.model == nil }
         made.append(WeakEditor(model: model))
+        model.onClosed = { [weak self] in self?.boxClosed($0) }
+    }
+
+    /// A quick reply's box that was left has written what it holds: its
+    /// editor is let go of, unless something is still being added to it or
+    /// could not be (`awaitAdditions`). One whose text is saved nowhere, since that
+    /// failed, gets a window, as a compose window does then (`windowClosed`).
+    ///
+    /// - Parameter model: The box's editor.
+    private func boxClosed(_ model: ComposeModel) {
+        if !awaitAdditions(of: model), model.isEditing, model.saveError != nil, model.savedDraftID == nil {
+            open(model)
+        }
     }
 
     /// Take a saved draft for one operation (Undo of Cancel, a send or
@@ -103,6 +127,37 @@ public final class ComposeCenter {
     /// - Returns: `true` once it was deleted, sent or queued.
     public func isGone(_ draftID: Int64) -> Bool {
         gone.contains(draftID)
+    }
+
+    /// Note the saved drafts the core kept without an account as it deleted theirs.
+    ///
+    /// - Parameter draftIDs: Their ids.
+    func noteLeft(_ draftIDs: [Int64]) {
+        left.formUnion(draftIDs)
+    }
+
+    /// Whether the core kept a saved draft as it deleted its account.
+    ///
+    /// - Parameter draftID: The saved draft.
+    /// - Returns: `true` also when it was saved, sent or thrown away since.
+    func isLeft(_ draftID: Int64) -> Bool {
+        left.contains(draftID)
+    }
+
+    /// Note that the core keeps a draft without an account that an editor here has.
+    ///
+    /// - Parameter draftID: Its id.
+    func noteKept(_ draftID: Int64) {
+        withoutAccount.insert(draftID)
+    }
+
+    /// Whether a draft the core keeps, or kept, without an account got an
+    /// editor since the app started. It needs no other, whatever became of it.
+    ///
+    /// - Parameter draftID: Its id.
+    /// - Returns: `true` once `noteKept` was called for it.
+    func hasKept(_ draftID: Int64) -> Bool {
+        withoutAccount.contains(draftID)
     }
 
     /// Wait for every first save that is running: an editor whose
@@ -150,7 +205,73 @@ public final class ComposeCenter {
         }
     }
 
-    /// Keep an editor that closed with a save that failed: it stays
+    /// The editors whose box was left (`ComposeModel.beginClose`) and that
+    /// are still there, as while they write what they hold.
+    var leftEditors: [ComposeModel] {
+        made.compactMap(\.model).filter { $0.closing != nil }
+    }
+
+    /// The editors that are saving or sending something that may be stored
+    /// nowhere yet, also those that nothing shows any more.
+    var storingEditors: [ComposeModel] {
+        made.compactMap(\.model).filter(\.isStoring)
+    }
+
+    /// The editor a message in the Outbox was sent from.
+    ///
+    /// - Parameter outboxID: The message.
+    /// - Returns: The editor, while something still holds it.
+    func editor(sentAs outboxID: Int64) -> ComposeModel? {
+        made.compactMap(\.model).first { $0.phase == .sent(outboxID: outboxID) }
+    }
+
+    /// Note that a sent message is being taken back: its editor stays,
+    /// however long the answer takes, as the text is nowhere else once the
+    /// core has cancelled the message.
+    ///
+    /// - Parameter outboxID: The message.
+    func beginTakingBack(_ outboxID: Int64) {
+        takenBack[outboxID] = false
+    }
+
+    /// Note the answer to `beginTakingBack`. When the message was not taken
+    /// back, its editor goes now if it was to go meanwhile.
+    ///
+    /// - Parameters:
+    ///   - outboxID: The message.
+    ///   - isTakenBack: Whether it was taken back: its editor stays.
+    func endTakingBack(_ outboxID: Int64, isTakenBack: Bool) {
+        if takenBack.removeValue(forKey: outboxID) == true, !isTakenBack {
+            forget(sentAs: outboxID)
+        }
+    }
+
+    /// Let go of the editor of a sent message that needs it no more. It
+    /// belongs to the message it was sent as last: one that is written again,
+    /// was sent again since or whose message is being taken back stays.
+    ///
+    /// - Parameter outboxID: The message.
+    func forget(sentAs outboxID: Int64) {
+        guard takenBack[outboxID] == nil else {
+            takenBack[outboxID] = true
+            return
+        }
+        if let editor = editor(sentAs: outboxID) {
+            remove(editor.id)
+        }
+    }
+
+    /// Some editors in the order the app made them.
+    ///
+    /// - Parameter editors: The editors, some perhaps twice.
+    /// - Returns: Each editor once, the oldest first.
+    func inOrderMade(_ editors: [ComposeModel]) -> [ComposeModel] {
+        let ids: Set<UUID> = Set(editors.map(\.id))
+        return made.compactMap(\.model).filter { ids.contains($0.id) }
+    }
+
+    /// Keep an editor that closed with a save that failed, or while
+    /// something is still being added to it: it stays
     /// registered, so opening its draft brings the text back and Undo of
     /// Cancel saves it first, but it has no window, so it is not where
     /// "Insert Template…" writes.
@@ -167,19 +288,84 @@ public final class ComposeCenter {
     /// Whether an editor is kept without a window (`keepUnsaved`).
     ///
     /// - Parameter id: The editor's id.
-    /// - Returns: `true` for an editor that closed with a save that failed.
+    /// - Returns: `true` for an editor that closed with a save that failed,
+    ///   or while something is still being added to it.
     public func isKept(_ id: UUID) -> Bool {
         kept.contains(id)
     }
 
     /// A compose window closed: its editor leaves the screen, writes
-    /// what it holds, and is forgotten or kept (`windowClosed`).
+    /// what it holds, and is forgotten or kept (`windowClosed`). One that
+    /// something is still being added to, or was while it was written, is
+    /// forgotten after that (`awaitAdditions`). What the user saw of it is
+    /// noted here, not in the task: a file being read can fail before that runs.
+    ///
+    /// - Parameter model: The window's editor.
+    /// - Returns: The writing and what follows it.
+    @discardableResult
+    public func beginClosingWindow(_ model: ComposeModel) -> Task<Void, Never> {
+        editors.forget(model.id)
+        model.noteLeft()
+        model.failuresWhenLeft = model.failedAdditions
+        model.beginWork(.saving)
+        let closing: Task<Void, Never> = Task { @MainActor in
+            await model.windowDidClose()
+            if !awaitAdditions(of: model) {
+                windowClosed(model.id)
+            }
+            model.endWork(.saving)
+        }
+        return closing
+    }
+
+    /// Close a compose window (`beginClosingWindow`) and wait until its editor is written.
     ///
     /// - Parameter model: The window's editor.
     public func closeWindow(_ model: ComposeModel) async {
-        model.noteLeft()
-        await model.windowDidClose()
-        windowClosed(model.id)
+        await beginClosingWindow(model).value
+    }
+
+    /// Keep an editor nothing shows any more while a file, an image or a
+    /// template is still being added to it, so that a quit waits for that
+    /// too, and then write it and forget it. The same for one that changed
+    /// while it was written: its saved draft lacks that. When something could not be
+    /// added its window opens again, where the line under the text says so,
+    /// next to the error of a save that failed too.
+    ///
+    /// - Parameter model: The editor, which has written what it held.
+    /// - Returns: Whether it is kept; `false` when the saved draft has
+    ///   everything, or its text could not be saved and nothing else is
+    ///   open, or it is saved nowhere, which `windowClosed` deals with.
+    @discardableResult
+    func awaitAdditions(of model: ComposeModel) -> Bool {
+        guard model.isUnfinishedAfterClose, model.saveError == nil || model.savedDraftID != nil else {
+            return false
+        }
+        let id: UUID = model.id
+        keepUnsaved(model)
+        Task { @MainActor [weak self] in
+            // Its window may open again meanwhile, whose editor then goes on with it.
+            while self?.isKept(id) == true, model.isUnfinishedAfterClose {
+                if model.isAdding {
+                    model.insertWithoutEditor()
+                    try? await Task.sleep(for: .milliseconds(20))
+                    if model.saveError != nil, !model.isAdding {
+                        // What arrived is written too, with the text that could not be saved before.
+                        await model.windowDidClose()
+                    }
+                } else if model.hasFailedAddition(since: model.failuresSeen) {
+                    self?.requestWindow(id)
+                    return
+                } else {
+                    await model.windowDidClose()
+                }
+            }
+            guard let self, self.isKept(id) else {
+                return
+            }
+            self.windowClosed(id)
+        }
+        return true
     }
 
     /// Forget a kept editor that has nothing unsaved any more (its save
@@ -187,7 +373,7 @@ public final class ComposeCenter {
     ///
     /// - Parameter id: The editor's id.
     public func forgetIfSettled(_ id: UUID) {
-        guard kept.contains(id), let model = models[id], model.saveError == nil,
+        guard kept.contains(id), let model = models[id], model.saveError == nil, !model.isAdding,
             model.savedDraftID == nil || !model.hasUnsavedEdit
         else {
             return
@@ -241,19 +427,29 @@ public final class ComposeCenter {
     ///
     /// - Parameter id: The window id.
     public func requestWindow(_ id: UUID) {
-        guard models[id] != nil, !pendingOpen.contains(id) else {
+        guard models[id] != nil else {
             return
         }
         kept.remove(id)
-        pendingOpen.append(id)
+        windowRequests += 1
+        if id != keyboardID {
+            editors.opens(.window(id))
+        }
+        if !pendingOpen.contains(id) {
+            pendingOpen.append(id)
+        }
     }
 
-    /// Hand the queued window requests to the view and clear them.
+    /// Hand the queued window requests to the view and clear them. The
+    /// windows show what could not be added to their drafts.
     ///
     /// - Returns: The window ids to open, oldest first.
     public func takePendingOpen() -> [UUID] {
         let pending: [UUID] = pendingOpen
         pendingOpen = []
+        for id in pending {
+            models[id]?.failuresWhenLeft = nil
+        }
         return pending
     }
 
@@ -264,6 +460,7 @@ public final class ComposeCenter {
         if models[id] != nil {
             activeID = id
             keyboardID = id
+            editors.windowTookKeyboard(id)
         }
     }
 
@@ -309,6 +506,7 @@ public final class ComposeCenter {
             activeID = nil
         }
         windowLostKeyboard(id)
+        editors.forget(id)
         pendingOpen.removeAll { $0 == id }
     }
 
@@ -322,6 +520,7 @@ public final class ComposeCenter {
     ///
     /// - Parameter id: The window id.
     public func windowClosed(_ id: UUID) {
+        editors.forget(id)
         guard let model = models[id], !model.isDiscarded else {
             return
         }

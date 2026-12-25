@@ -275,6 +275,23 @@ mod tests {
         (dir, rimu)
     }
 
+    /// Close a core so that its directory can be opened again.
+    ///
+    /// Input: the only handle to the core. Returns once the background threads
+    /// started at open have let go of it too: until then the index is locked.
+    /// Panics if that takes more than 30 seconds.
+    fn close(rimu: std::sync::Arc<Rimu>) {
+        let core = std::sync::Arc::downgrade(&rimu.core);
+        drop(rimu);
+        for _ in 0..3000 {
+            if core.strong_count() == 0 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the core is still in use");
+    }
+
     /// Without the model, search by meaning stays off whatever is asked.
     #[test]
     fn stays_off_without_the_model() {
@@ -324,7 +341,7 @@ mod tests {
         assert!(!rimu.set_search_by_meaning(false));
         assert!(!rimu.search_by_meaning());
 
-        drop(rimu);
+        close(rimu);
         let again = Rimu::open(dir.path().to_string_lossy().into_owned(), true).unwrap();
         assert!(again.search_by_meaning(), "on at open when the model is complete");
     }

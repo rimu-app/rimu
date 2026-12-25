@@ -8,11 +8,14 @@ mod accounts;
 mod actions;
 mod addresses;
 mod arrival_dates;
+mod attached_files;
 mod backup;
 mod batches;
 mod blobs;
 mod blocked_senders;
+mod conversation_actions;
 mod conversations;
+mod copied_moves;
 mod counts;
 mod damage;
 mod db;
@@ -31,6 +34,8 @@ mod invite_answers;
 mod invite_versions;
 mod kept_files;
 mod labels;
+mod left_drafts;
+mod made_copies;
 mod mailbox_admin;
 mod mailbox_name;
 mod outbox;
@@ -41,6 +46,7 @@ mod private_file;
 mod query;
 #[cfg(test)]
 mod query_plans;
+mod reading_order;
 mod remote_senders;
 mod rule_queue;
 mod rules;
@@ -53,6 +59,7 @@ mod senders;
 mod sent_marks;
 mod signing_keys;
 mod snooze;
+mod stale_index;
 mod system_search;
 mod templates;
 mod threading;
@@ -61,23 +68,28 @@ mod types;
 mod unreadable_files;
 mod unsubscribe_requests;
 mod waiting;
+mod withheld;
 
-pub use actions::{Action, ActionId, ActionKind, ActionTarget, ToSend};
+pub use accounts::{RemovedRows, UnsentDraft};
+pub use actions::{Action, ActionId, ActionKind, ActionTarget, Claim, LabelCopy, Refused, ToSend, UndoneActions};
 pub use addresses::AddressSuggestion;
+pub use attached_files::{AttachedFile, SentCopy};
 pub use backup::{
     automatic_backups, backup_summary, recover, AccountToSignIn, AutomaticBackup, Backup, BackupError, BackupFile,
-    BackupKind, BackupSummary, Counts, DraftData, LocalData, Origin, OutboxData, PgpKeyData, RecoveryPlaces,
-    RecoveryReport, RestoreReport, BACKUP_EXTENSION,
+    BackupKind, BackupSummary, Counts, DraftData, LocalData, LostFile, LostFiles, LostParts, OmissionReason,
+    OmittedFile, OmittedFiles, Origin, OutboxData, PgpKeyData, RecoveryPlaces, RecoveryReport, RestoreReport,
+    BACKUP_EXTENSION,
 };
 pub use batches::{BatchId, BatchKind, BatchStatus, BatchTarget, BatchUndo, QueuedBatch};
 pub use blobs::{CompressionPass, ContentHash};
 pub use blocked_senders::BlockedSender;
 pub use conversations::{Conversation, ConversationFilter, Scope};
+pub use copied_moves::{CopiedMove, CopiedMoveId, ServerPlace};
 pub use damage::StoreProblem;
 pub use db::Store;
 pub use deletions::{may_delete_for_good, DeletionPart, DeletionPlan, DeletionScope, OtherCopy};
 pub use draft_copies::{CopyPlace, DraftCopy, DraftCopyId, SettledDrafts, UnchangedDraft};
-pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftSummary, DraftUpload, DraftVersion};
+pub use drafts::{DraftAttachment, DraftContent, DraftId, DraftRemoval, DraftSummary, DraftUpload, DraftVersion};
 pub use error::{Result, StoreError};
 pub use fence::{Fenced, PassFence, Superseded};
 pub use hosts::{host_is_or_under, is_gmail_host};
@@ -85,19 +97,25 @@ pub use imap_security::ImapSecurity;
 pub use invite_answers::{InviteAnswer, InviteKey, StoredInviteAnswer};
 pub use invite_versions::InviteVersion;
 pub use labels::label_spelling;
+pub use left_drafts::{GoingDrafts, LeftDraft, NO_ACCOUNT};
+pub use made_copies::KnownUids;
 pub use mailbox_admin::{
     delimiter_for, is_below, subtree_of, AppliedListing, ListedMailbox, MailboxAdminEpoch, MailboxAdminGuard,
     MailboxDeleteSummary, MailboxRenamed, FALLBACK_DELIMITER,
 };
 pub use mailbox_name::{decode_mailbox_name, encode_mailbox_name};
-pub use outbox::{NewOutgoing, OutboxId, OutboxItem, OutboxState, MAY_HAVE_BEEN_DELIVERED};
+pub use outbox::{
+    NewOutgoing, OutboxId, OutboxItem, OutboxState, RemovedOutgoing, TakenDraft, MAY_HAVE_BEEN_DELIVERED,
+};
 pub use outgoing_signing::OutgoingSigning;
 pub use private_dir::{create_private_dir, restrict_to_owner};
+pub use reading_order::ReadingStart;
 pub use rule_queue::{Arrival, InboxMessage};
 pub use rules::{
     MatchMode, Rule, RuleAction, RuleActionKind, RuleCondition, RuleDraft, RuleError, RuleField, RuleId, RuleProblem,
     RuleTest,
 };
+pub use stale_index::{IndexKind, StaleEntry};
 pub use saved_searches::{SavedSearch, SavedSearchId, SavedSearchSort};
 pub use scans::{QueuedScan, ScanStart, WaitingScan, MAX_ATTEMPTS};
 pub use templates::{SaveTemplate, Template, TemplateFile, TemplateId, TEMPLATE_FILES_LIMIT};
@@ -111,3 +129,4 @@ pub use types::{
     MessageSummary, SignatureOptions, SignaturePlacement, SyncCursor, ThreadId,
 };
 pub use unreadable_files::MessageFile;
+pub use withheld::{TextSource, ENCRYPTED_PREVIEW};

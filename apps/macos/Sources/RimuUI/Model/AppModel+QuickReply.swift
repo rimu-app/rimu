@@ -28,6 +28,22 @@ private enum RetargetOutcome {
 /// keys, Esc (keep as a draft), `⌘O` (full editor) and sending. The draft,
 /// saving, sending and undo are the compose code (`ComposeModel`).
 extension AppModel {
+    /// "Reply to this message" of a pinned header.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - reader: The reader clicked in; `nil` for the active one.
+    /// - Returns: The task.
+    @discardableResult
+    func startReplying(to id: UInt64, in reader: ReaderModel?) -> Task<Void, Never> {
+        guard acceptsClick(in: reader ?? activeReader) else {
+            return Task {}
+        }
+        // Taken at the click: another conversation may be shown when the task runs.
+        let place: QuickReplyPlace? = quickReplyPlace(in: reader)
+        return startOpeningEditor { Task { await openQuickReply(.reply, to: id, in: place) } }
+    }
+
     /// Open the shown conversation's quick reply.
     ///
     /// An open or closed reply of this conversation that is still being
@@ -99,6 +115,24 @@ extension AppModel {
         func wantedTarget(_ quick: QuickReplyModel) -> UInt64 {
             messageID ?? (mode == nil && !showsFocus ? quick.pendingRetarget?.targetID ?? quick.targetID : target)
         }
+        /// Show the window a saved reply is open in. It gets what was typed
+        /// only when that reply was asked for as it is, or a forward of its message:
+        /// for a new reply it can be to other people, for another message or a forward it is.
+        func show(_ editor: ComposeModel) {
+            let forwarded: UInt64? = editor.forwardOf ?? editor.draft.forwardOf
+            let asksForMessage: Bool = messageID != nil || mode != nil || showsFocus
+            let asksForOther: Bool = asksForMessage && (forwarded ?? editor.draft.inReplyTo) != target
+            let isAskedForAsItIs: Bool =
+                switch mode {
+                case nil: true
+                case .forward: forwarded != nil
+                case .reply, .replyAll: false
+                }
+            if asksForOther || !isAskedForAsItIs {
+                editors.opensAnother()
+            }
+            showInWindow(editor)
+        }
         /// Whether this request may still put a box into the reader after
         /// a wait. A closed box that automatic restoration put there
         /// meanwhile is opened instead; an open one is being written. A
@@ -128,7 +162,7 @@ extension AppModel {
                 return
             }
             if let editor = editor(ofDraft: entry.id) {
-                showInWindow(editor)
+                show(editor)
                 return
             }
             let outcome: QuickReplyRead = await restoreQuickReply(
@@ -149,7 +183,7 @@ extension AppModel {
                     return
                 }
                 if let editor = editor(ofDraft: entry.id) {
-                    showInWindow(editor)
+                    show(editor)
                     return
                 }
                 tried.formUnion(drafts.map(\.id))
@@ -193,9 +227,11 @@ extension AppModel {
             ComposeDraft.answering(
                 info, signature: signature(of: info.accountId, for: newMode.kind, originalApart: info.quoted != nil)))
         let model: ComposeModel = makeComposeModel(draft, focus: Self.composeFocus(for: newMode))
-        reader.quickReply = QuickReplyModel(
+        let quick: QuickReplyModel = QuickReplyModel(
             compose: model, threadID: row.threadId, mode: newMode, targetID: target, newestID: reader.newestMessageID,
             original: info.markdown, userText: "", isOpen: true)
+        reader.quickReply = quick
+        expectKeyboard(of: quick)
     }
 
     /// Where a quick reply asked for now belongs (`QuickReplyPlace`).
@@ -338,8 +374,12 @@ extension AppModel {
         switch await retargetQuickReply(
             quick, mode: mode ?? quick.pendingRetarget?.mode ?? quick.mode, to: target, knownGone: knownGone)
         {
+        case .applied where quick.targetID == target:
+            showBox(quick)
         case .applied, .failed:
-            quick.open()
+            // The box answers another message than the one asked for: it
+            // stays as it is, and gets nothing of what was typed.
+            return
         case .superseded:
             // Esc closed the box meanwhile, or a later request opens it.
             return
@@ -563,11 +603,12 @@ extension AppModel {
         guard let quick = reader.quickReply else {
             return
         }
+        editors.moves(quick.compose.id)
         reader.quickReply = nil
         // The compose window shows the whole text: the attachment check reads all of it.
         quick.compose.attachmentWarning.ownText = nil
         quick.compose.templates.fillsLater = true
-        compose.open(quick.compose)
+        openNow { compose.open(quick.compose) }
     }
 
     /// A key while a field of the open box is edited.

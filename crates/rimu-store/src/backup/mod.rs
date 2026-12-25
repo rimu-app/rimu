@@ -13,8 +13,10 @@ mod error;
 mod fixture;
 mod format;
 mod hex;
+mod omissions;
 mod raw_table;
 mod recovery;
+mod recovery_templates;
 mod restore;
 mod snapshot;
 mod summary;
@@ -24,6 +26,7 @@ pub use automatic::{automatic_backups, AutomaticBackup, BackupFile, BackupKind, 
 pub use data::{DraftData, LocalData, OutboxData, PgpKeyData};
 pub use error::BackupError;
 pub use format::Backup;
+pub use omissions::{LostFile, LostFiles, LostParts, OmissionReason, OmittedFile, OmittedFiles};
 pub use recovery::{recover, RecoveryPlaces, RecoveryReport};
 pub use restore::{AccountToSignIn, Origin, RestoreReport};
 pub use summary::{backup_summary, BackupSummary, Counts};

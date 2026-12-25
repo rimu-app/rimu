@@ -4,6 +4,11 @@ import WebKit
 
 /// Development aid: lets the app photograph its own window.
 ///
+/// Such a run is kept apart from the app in daily use (`SnapshotMode`,
+/// `LaunchSteps.snapshot`): it needs `RIMU_DATA` and refuses the app's own
+/// data directory, starts with empty preferences in memory, reads no
+/// credentials and starts no service, whatever is set or queued.
+///
 /// With `RIMU_SNAPSHOT_DIR` set, the app waits for the window to settle,
 /// saves a picture of it, types the keys in `RIMU_SNAPSHOT_KEYS` (for example
 /// `j` to open the first message), saves a second picture and one of the
@@ -18,7 +23,10 @@ import WebKit
 /// `RIMU_SNAPSHOT_SETTINGS=accounts` (or `shortcuts`, `appearance`,
 /// `reading`, `notifications`) opens Settings on that pane before the keys, so it is
 /// saved with the other windows; `RIMU_SNAPSHOT_REMOVE_DIALOG=1` then opens
-/// the Remove dialog for the first account (it removes nothing).
+/// the Remove dialog for the first account, `draft` as with a draft of it
+/// open (it removes nothing; see `DialogSnapshotSample`).
+/// `RIMU_SNAPSHOT_QUIT_DIALOG=1` shows the question a quit asks about a
+/// draft that is not saved.
 /// `RIMU_SNAPSHOT_GENERAL_MENU=account` (or `undo`, `quoted`) opens that pop-up menu
 /// of the General pane (with `RIMU_SNAPSHOT_SETTINGS=general`); `signature`
 /// opens the signature's "In replies and forwards" menu of the selected
@@ -245,8 +253,8 @@ import WebKit
 /// `RIMU_SNAPSHOT_RECOVERY=damaged` (or `damaged-no-backup`, `restoring`,
 /// `failed`, `newer`, `disk`) starts on that recovery window without opening
 /// the database (see `RecoverySnapshotSample`); `RIMU_SNAPSHOT_BACKUP=row`
-/// (or `import`, `failed`, with `RIMU_SNAPSHOT_SETTINGS=general`; or
-/// `banner`) shows a state of backups in memory (see `BackupSnapshotSample`).
+/// (or `import`, `import-missing`, `exported`, `lost`, `failed`, with
+/// `RIMU_SNAPSHOT_SETTINGS=general`; or `banner`, `recovered`) shows a state of backups in memory (see `BackupSnapshotSample`).
 @MainActor
 public enum DevSnapshot {
     /// Seconds to wait for launch, sync and rendering before each picture.
@@ -278,6 +286,8 @@ public enum DevSnapshot {
                 await LogoSnapshotSample.seed(from: logos)
             }
             try? await Task.sleep(for: .seconds(0.5))
+            // The size of a picture is not the size the user left the window at.
+            topLevelWindows.first?.setFrameAutosaveName("")
             TrackersSnapshotSample.sizeWindow(environment: environment)
             try? await Task.sleep(for: .seconds(settleSeconds))
             AccountShapeSnapshotSample.apply(environment: environment)
@@ -311,6 +321,9 @@ public enum DevSnapshot {
                 model.keymap.preset = preset
                 restoreKeymap = { model.keymap.preset = stored }
             }
+            if let model {
+                DialogSnapshotSample.applyQuit(environment: environment, to: model)
+            }
             if let name = environment["RIMU_SNAPSHOT_SETTINGS"], let pane = SettingsPane(snapshotName: name) {
                 model?.settings.select(pane)
                 if let model, pane == .rules {
@@ -319,10 +332,8 @@ public enum DevSnapshot {
                 if let model, pane == .templates {
                     TemplatesSnapshotSample.apply(environment: environment, to: model)
                 }
-                if environment["RIMU_SNAPSHOT_REMOVE_DIALOG"] == "1", let first = model?.sidebar.accounts.first {
-                    model?.settings.askToRemove(first.id)
-                }
                 if let model {
+                    DialogSnapshotSample.applyRemoval(environment: environment, to: model)
                     SearchModelSnapshotSample.apply(environment: environment, to: model)
                     await BackupSnapshotSample.apply(environment: environment, to: model)
                 }

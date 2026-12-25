@@ -220,10 +220,10 @@ fn a_refusal_brings_the_messages_back_with_its_reason() {
     assert_eq!(status.last_error.as_deref(), Some("no access"));
 
     // A refusal that may pass: sent again after a pause, for a day at most.
-    assert!(f.store.postpone_batch(&due[2..], "busy", 100).unwrap());
+    assert!(f.store.postpone_batch(&due[2..], "busy", true, 100).unwrap());
     assert!(f.store.due_actions(f.account, 159).unwrap().is_empty());
     assert_eq!(f.store.due_actions(f.account, 160).unwrap().len(), 1);
-    assert!(!f.store.postpone_batch(&due[2..], "busy", 100 + 86_400).unwrap());
+    assert!(!f.store.postpone_batch(&due[2..], "busy", true, 100 + 86_400).unwrap());
     assert_eq!(f.store.batch_status(batch).unwrap().unwrap().last_error.as_deref(), Some("busy"));
 }
 

@@ -25,8 +25,8 @@ public struct UndoOffer: Equatable, Sendable {
         /// accounts; like a send, it can only be taken back until the server
         /// hears of it. `messageID` is the row to open again, if one was deleted.
         case deletedForGood(batchID: Int64, messageID: UInt64?, accountIDs: Set<Int64>)
-        /// A message was queued for sending; undone with `cancelSend(outboxId:)`.
-        case send(outboxID: Int64, draftID: UUID)
+        /// A message was queued for sending; undone with `outgoingToDraft(outboxId:)`.
+        case send(outboxID: Int64)
         /// A sender's always-load rule was removed (Settings › Remote content);
         /// undone by setting it again.
         case remoteSender(address: String)
@@ -119,6 +119,43 @@ public struct UndoOffer: Equatable, Sendable {
         }
     }
 
+    /// The entry in the Outbox that undoing takes back; `nil` for anything but a message that was queued.
+    var outboxID: Int64? {
+        switch kind {
+        case .send(let id), .unsubscribeEmail(let id, _), .inviteAnswer(let id, _, _), .scheduledSend(let id):
+            return id
+        case .move, .flag, .markedAllRead, .deletedForGood, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled,
+            .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .snooze, .unsnooze, .done,
+            .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
+            return nil
+        }
+    }
+
+    /// Whether it can be taken back only until a moment that comes by itself:
+    /// mail leaves, or the server hears of a deletion. Such an Undo is asked of the core at once.
+    var hasTimeLimit: Bool {
+        switch kind {
+        case .send, .unsubscribeEmail, .inviteAnswer, .deletedForGood, .scheduledSend:
+            return true
+        case .move, .flag, .markedAllRead, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled,
+            .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .snooze, .unsnooze, .done,
+            .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
+            return false
+        }
+    }
+
+    /// Whether taking it back opens the text it was written in: the next keys are typed there.
+    var opensText: Bool {
+        switch kind {
+        case .send, .scheduledSend, .draftDiscarded:
+            return true
+        case .unsubscribeEmail, .inviteAnswer, .deletedForGood, .move, .flag, .markedAllRead, .remoteSender, .senderBlock,
+            .senderAddress, .outgoingCancelled, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved,
+            .snooze, .unsnooze, .done, .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
+            return false
+        }
+    }
+
     /// The message a move or flag changed; `nil` for a send.
     public var messageID: UInt64? {
         switch kind {
@@ -148,6 +185,8 @@ public struct UndoHistory: Equatable, Sendable {
         public let time: Date
         /// For a send: how long it can be cancelled, in seconds.
         public let sendWindow: TimeInterval
+        /// When its command was given (`CommandTurn.given`); when it was recorded, for one without a turn.
+        let given: ContinuousClock.Instant
     }
 
     /// The entries, newest first.
@@ -162,15 +201,21 @@ public struct UndoHistory: Equatable, Sendable {
         self.sendWindow = sendWindow
     }
 
-    /// Record an action, dropping the oldest beyond `capacity`.
+    /// Record an action, dropping the oldest beyond `capacity`. It goes
+    /// under those whose command was given after its own.
     ///
     /// - Parameters:
     ///   - offer: The action.
     ///   - time: When it happened.
     ///   - sendWindow: For a send, how long it can be cancelled, in seconds
     ///     (the undo-send delay it was queued with); `nil` uses the default.
-    public mutating func push(_ offer: UndoOffer, at time: Date, sendWindow: TimeInterval? = nil) {
-        entries.insert(Entry(offer: offer, time: time, sendWindow: sendWindow ?? self.sendWindow), at: 0)
+    ///   - given: When its command was given.
+    mutating func push(
+        _ offer: UndoOffer, at time: Date, sendWindow: TimeInterval? = nil, given: ContinuousClock.Instant = .now
+    ) {
+        let place: Int = entries.firstIndex { $0.given <= given } ?? entries.count
+        entries.insert(
+            Entry(offer: offer, time: time, sendWindow: sendWindow ?? self.sendWindow, given: given), at: place)
         if entries.count > Self.capacity {
             entries.removeLast(entries.count - Self.capacity)
         }
@@ -185,18 +230,6 @@ public struct UndoHistory: Equatable, Sendable {
         entries.first { !Self.isExpired($0, now: now) }?.offer
     }
 
-    /// Remove and return the newest undoable action; expired sends in front of it are dropped.
-    ///
-    /// - Parameter now: The current time.
-    /// - Returns: The action, or `nil` when nothing can be undone.
-    public mutating func popNewest(now: Date) -> UndoOffer? {
-        dropExpired(now: now)
-        guard !entries.isEmpty else {
-            return nil
-        }
-        return entries.removeFirst().offer
-    }
-
     /// Drop every send whose window has passed.
     ///
     /// - Parameter now: The current time.
@@ -209,6 +242,17 @@ public struct UndoHistory: Equatable, Sendable {
     /// - Parameter id: The offer's id.
     public mutating func remove(_ id: UUID) {
         entries.removeAll { $0.offer.id == id }
+    }
+
+    /// Put back an action whose undo failed, at the place its time gives it.
+    ///
+    /// - Parameter entry: The entry as it was; an expired one is dropped by the next undo.
+    mutating func putBack(_ entry: Entry) {
+        let place: Int = entries.firstIndex { $0.given <= entry.given } ?? entries.count
+        entries.insert(entry, at: place)
+        if entries.count > Self.capacity {
+            entries.removeLast(entries.count - Self.capacity)
+        }
     }
 
     /// Remove an account's actions (the account was removed).
@@ -252,6 +296,8 @@ public final class UndoModel {
 
     /// Called whenever an offer is shown (another toast then gives way).
     @ObservationIgnored var onPresent: (@MainActor () -> Void)?
+    /// Actions being undone, by offer, as they were in the history.
+    @ObservationIgnored private var taken: [UUID: UndoHistory.Entry] = [:]
     /// How long an offer stays.
     @ObservationIgnored private let window: Duration
     /// Waits for the window; injected so tests need not wait.
@@ -292,15 +338,22 @@ public final class UndoModel {
         history.newest(now: now())
     }
 
-    /// Show a new offer, replacing any earlier one, and start its timer.
+    /// Show a new offer, replacing any earlier one, and start its timer. One
+    /// whose command was given before that of the offer shown, and only took
+    /// longer, is recorded alone, unless its time is limited.
     ///
     /// - Parameters:
     ///   - offer: The offer.
     ///   - lifetime: How long this offer stays and, for a send, how long it
     ///     can be cancelled (its undo-send delay); `nil` uses the model's window.
     public func present(_ offer: UndoOffer, lifetime: Duration? = nil) {
+        history.push(
+            offer, at: now(), sendWindow: lifetime.map(Self.seconds), given: CommandTurn.Scope.current?.given ?? .now)
+        guard offer.hasTimeLimit || history.entries.first?.offer == offer || self.offer == nil else {
+            // The bar is about something done after it.
+            return
+        }
         expiryTask?.cancel()
-        history.push(offer, at: now(), sendWindow: lifetime.map(Self.seconds))
         self.offer = offer
         Announcer.say(offer.label)
         onPresent?()
@@ -344,64 +397,56 @@ public final class UndoModel {
         }
     }
 
-    /// Remove the offer on screen (and its history entry) and hand it to the
-    /// caller, who undoes it: the bar's Undo.
+    /// The entries that can still be taken back, oldest first; expired sends are dropped.
     ///
-    /// - Returns: The offer, or `nil` when none is shown.
-    public func take() -> UndoOffer? {
-        let current: UndoOffer? = offer
-        if let current {
-            history.remove(current.id)
-        }
-        dismiss()
-        return current
+    /// - Returns: The entries.
+    func usableEntries() -> [UndoHistory.Entry] {
+        history.dropExpired(now: now())
+        return history.entries.reversed()
     }
 
-    /// Remove the newest undoable action from the history and hand it to the
-    /// caller, who undoes it (`z` / `⌘Z`); expired sends are dropped on the
-    /// way. The bar goes too when it showed that action.
+    /// Remove one action from the history, and from the bar when that shows
+    /// it: the caller undoes it.
     ///
-    /// - Returns: The action, or `nil` when nothing can be undone.
-    public func takeNewest() -> UndoOffer? {
-        guard let newest = history.popNewest(now: now()) else {
-            return nil
-        }
-        if offer?.id == newest.id {
+    /// - Parameter chosen: The action.
+    func take(_ chosen: UndoOffer) {
+        taken[chosen.id] = history.entries.first { $0.offer.id == chosen.id }
+        history.remove(chosen.id)
+        if offer?.id == chosen.id {
             dismiss()
         }
-        return newest
     }
 
-    /// Remove the undo offer of a send from the history (and the bar when it
-    /// shows it) and hand back its compose id, so the caller undoes it: the
-    /// "Undo" link of the send's row in its conversation. A send whose window
-    /// has passed is not handed back.
+    /// End the undo of an action handed out by `take`.
+    ///
+    /// - Parameters:
+    ///   - offer: The action.
+    ///   - failed: Whether an error kept it from being undone, with nothing
+    ///     changed: it goes back into the history, so the next `z` / `⌘Z`
+    ///     tries again. Not for one that can no longer be undone.
+    func undoEnded(_ offer: UndoOffer, failed: Bool) {
+        guard let entry = taken.removeValue(forKey: offer.id), failed else {
+            return
+        }
+        history.putBack(entry)
+    }
+
+    /// The undo offer of a send: the "Undo" link of the send's row in its
+    /// conversation takes that. None for a send whose window has passed.
     ///
     /// - Parameter outboxID: The queued message.
-    /// - Returns: The sent draft's compose id, or `nil` when no offer of that send is left.
-    public func takeSend(outboxID: Int64) -> UUID? {
-        history.dropExpired(now: now())
-        for entry in history.entries {
-            switch entry.offer.kind {
-            case .send(let id, let draftID) where id == outboxID:
-                history.remove(entry.offer.id)
-                if offer?.id == entry.offer.id {
-                    dismiss()
-                }
-                return draftID
-            case .send, .move, .flag, .markedAllRead, .deletedForGood, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
-            .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles,
-            .folderCreated, .folderRenamed, .folderDeleted:
-                continue
-            }
+    /// - Returns: The offer, or `nil` when none of that send is left.
+    func sendOffer(outboxID: Int64) -> UndoOffer? {
+        usableEntries().map(\.offer).first { offer in
+            if case .send(outboxID) = offer.kind { true } else { false }
         }
-        return nil
     }
 
     /// Drop an account's actions (the account was removed), and the bar when it showed one.
     ///
     /// - Parameter accountID: The account.
     public func forget(accountID: Int64) {
+        taken = taken.filter { $0.value.offer.accountID != accountID }
         history.removeAccount(accountID)
         if offer?.accountID == accountID {
             dismiss()
@@ -413,6 +458,7 @@ public final class UndoModel {
     ///
     /// - Parameter isGone: Whether an action is to go.
     public func forget(where isGone: (UndoOffer) -> Bool) {
+        taken = taken.filter { !isGone($0.value.offer) }
         history.remove(where: isGone)
         if let offer, isGone(offer) {
             dismiss()

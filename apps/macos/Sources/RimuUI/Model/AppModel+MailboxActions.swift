@@ -95,8 +95,8 @@ extension AppModel {
     ///   - entries: Its lines.
     ///   - point: The click, in the window's coordinates (top-left origin).
     func openSidebarMenu(_ target: RowMenuTarget, entries: [RowMenuEntry], at point: CGPoint) {
-        guard !palette.isOpen, !tabs.isMenuOpen, movePicker == nil, sortMenu == nil, folderDelete == nil,
-            deletion.request == nil, !entries.isEmpty
+        guard !palette.isOpen, !tabs.isMenuOpen, movePicker == nil, sortMenu == nil,
+            acceptsClick(in: mainWindow), !entries.isEmpty
         else {
             rowMenu = nil
             return
@@ -152,6 +152,8 @@ extension AppModel {
             return
         }
         guard let id = batch.id else {
+            // Everything was read.
+            runningTurn?.arrive()
             return
         }
         let label: String = BulkAction.markRead.label(count: Int(batch.messages))
@@ -160,6 +162,7 @@ extension AppModel {
                 kind: .markedAllRead(batchID: id, accountIDs: accountIDs), label: label,
                 accountID: accountIDs.count == 1 ? accountIDs.first : nil))
         await batchQueued(label, accountIDs: accountIDs, duration: ContinuousClock.now - started)
+        runningTurn?.arrive()
     }
 
     // MARK: Batches
@@ -191,30 +194,65 @@ extension AppModel {
         }
     }
 
-    /// Take a batch back. What the server has already is reversed there by
-    /// the next delivery; a notice says when that was too late for some of it.
+    /// Take a batch back that has no time limit. What the server has already
+    /// is reversed there by the next delivery.
     ///
     /// - Parameters:
     ///   - batchID: The batch.
     ///   - accountIDs: The accounts it is in.
-    ///   - messageID: The row to open again when it is back in the list, unless another was opened meanwhile.
-    func undoBatch(_ batchID: Int64, accountIDs: Set<Int64>, reselecting messageID: UInt64? = nil) async {
+    /// - Returns: What became of it: `.failed` when an error changed
+    ///   nothing, `.refused` when some or all of it came too late.
+    func undoBatch(_ batchID: Int64, accountIDs: Set<Int64>) async -> UndoOutcome {
         let service: MailService = self.service
-        let choices: Int = reader.choices
+        let answer: TimedUndoAnswer
         do {
-            let result: BatchUndoResult = try await Background.run { try service.undoBatch(batchId: batchID) }
-            if result.tooLate > 0 || result.undone == 0 {
-                notice = Self.tooLateToUndo
-            }
-            if result.undone > 0 {
-                scheduleActions(of: accountIDs)
-                await refreshAfterChange()
-                if let messageID, choices == reader.choices, list.rows.contains(where: { $0.id == messageID }) {
-                    await show(messageID, markRead: false, isChoice: false)
-                }
-            }
+            answer = .batch(try await Background.run { try service.undoBatch(batchId: batchID) })
         } catch {
-            notice = "Undo failed: \(ErrorText.describe(error))"
+            answer = .failed(ErrorText.describe(error))
         }
+        return await showBatchUndone(answer, accountIDs: accountIDs)
+    }
+
+    /// Show what came back of a batch; a notice says when it was too late for some of it.
+    ///
+    /// - Parameters:
+    ///   - answer: What the core said.
+    ///   - accountIDs: The accounts it is in.
+    ///   - messageID: The row to open again when it is back in the list.
+    ///   - choice: `UserChoices.inList` when Undo was asked for: the row is
+    ///     left alone when something else was chosen in the list since.
+    /// - Returns: What became of it: `.failed` when an error changed
+    ///   nothing, `.refused` when some or all of it came too late.
+    func showBatchUndone(
+        _ answer: TimedUndoAnswer, accountIDs: Set<Int64>, reselecting messageID: UInt64? = nil, since choice: Int? = nil
+    ) async -> UndoOutcome {
+        let result: BatchUndoResult
+        switch answer {
+        case .batch(let undone):
+            result = undone
+        case .failed(let reason):
+            notice = "Undo failed: \(reason)"
+            return .failed
+        case .cancelled, .reopened, .draft, .notAsked:
+            return .failed
+        }
+        guard result.undone > 0 else {
+            notice = Self.tooLateToUndo
+            return .refused
+        }
+        scheduleActions(of: accountIDs)
+        await refreshAfterChange()
+        var opening: CursorMove = .nothing
+        if let messageID, choice == choices.inList, list.rows.contains(where: { $0.id == messageID }) {
+            opening = beginShow(messageID, markRead: false, isChoice: false)
+        }
+        if result.tooLate == 0 {
+            undoArrived()
+        } else {
+            // Opening the row took the last notice away.
+            notice = Self.tooLateToUndo
+        }
+        await finish(opening)
+        return result.tooLate == 0 ? .takenBack : .refused
     }
 }

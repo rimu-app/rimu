@@ -74,8 +74,20 @@ struct QuickReplyIdleRow: View {
     /// The draft shown instead of the placeholder, if any.
     let draft: QuickReplyIdleDraft?
 
-    /// The field and the two buttons.
+    /// The field and the two buttons, with the keycaps where they fit
+    /// beside whole titles.
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(showsKeycaps: true)
+            row(showsKeycaps: false)
+        }
+    }
+
+    /// The field and the two buttons.
+    ///
+    /// - Parameter showsKeycaps: Whether they carry their keycaps.
+    /// - Returns: The row; its ideal width leaves room for most of the placeholder.
+    private func row(showsKeycaps: Bool) -> some View {
         HStack(spacing: 8) {
             Button {
                 model.start(.reply, in: reader)
@@ -86,7 +98,7 @@ struct QuickReplyIdleRow: View {
                         .font(Typography.body)
                         .foregroundStyle(draft?.line == nil ? Palette.textTertiary : Palette.textSecondary)
                         .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(minWidth: 0, idealWidth: Metrics.scaled(80), maxWidth: .infinity, alignment: .leading)
                         .frame(height: Metrics.scaled(18))
                     if draft != nil {
                         Text("Draft")
@@ -95,7 +107,9 @@ struct QuickReplyIdleRow: View {
                             .foregroundStyle(Palette.textTertiary)
                             .fixedSize()
                     }
-                    Keycap(text: MailCommand.reply.keycap(in: model.keymap.preset))
+                    if showsKeycaps {
+                        Keycap(text: MailCommand.reply.keycap(in: model.keymap.preset))
+                    }
                 }
                 .padding(.top, 7)
                 .padding(.bottom, 7)
@@ -109,8 +123,8 @@ struct QuickReplyIdleRow: View {
             .help("Reply (\(MailCommand.reply.shortcutLabel(in: model.keymap.preset)))")
             .accessibilityLabel(draft?.line ?? "Write a reply")
             if draft == nil {
-                button(.replyAll, title: "Reply all", icon: .replyAll)
-                button(.forward, title: "Forward", icon: .forward)
+                button(.replyAll, title: "Reply all", icon: .replyAll, showsKeycap: showsKeycaps)
+                button(.forward, title: "Forward", icon: .forward, showsKeycap: showsKeycaps)
             }
         }
     }
@@ -121,8 +135,9 @@ struct QuickReplyIdleRow: View {
     ///   - command: The command it performs.
     ///   - title: The label.
     ///   - icon: The icon.
+    ///   - showsKeycap: Whether it carries its keycap.
     /// - Returns: The button, with the title and the preset's key as its hover text.
-    private func button(_ command: MailCommand, title: String, icon: Icon) -> some View {
+    private func button(_ command: MailCommand, title: String, icon: Icon, showsKeycap: Bool) -> some View {
         let enabled: Bool = model.canPerform(command)
         let tooltip: String = "\(title) (\(command.shortcutLabel(in: model.keymap.preset)))"
         return Button {
@@ -133,8 +148,11 @@ struct QuickReplyIdleRow: View {
                 Text(title)
                     .font(Typography.bodyMedium)
                     .foregroundStyle(Palette.textPrimary)
+                    .fixedSize()
                     .frame(height: Metrics.scaled(18))
-                Keycap(text: command.keycap(in: model.keymap.preset))
+                if showsKeycap {
+                    Keycap(text: command.keycap(in: model.keymap.preset))
+                }
             }
             .padding(.top, 6)
             .padding(.bottom, 6)

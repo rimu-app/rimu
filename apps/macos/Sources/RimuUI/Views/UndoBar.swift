@@ -100,7 +100,7 @@ struct UndoBar: View {
                 .frame(height: Metrics.scaled(18))
             if UndoToastStyle.offersUndo(offer) {
                 Button {
-                    Task { await model.undoFromBar() }
+                    model.startUndoFromBar()
                 } label: {
                     Text("Undo")
                         .font(Typography.bodyMedium)
@@ -152,7 +152,7 @@ struct UndoBar: View {
                 .frame(height: Metrics.scaled(18))
             if let action = failure.action {
                 Button {
-                    Task { await model.retryErrorToast() }
+                    model.startRetryingError()
                 } label: {
                     Text(action)
                         .font(Typography.bodyMedium)

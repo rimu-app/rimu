@@ -49,10 +49,17 @@ public final class RulesModel {
     }
 
     /// Read the rules off the main thread; a failure keeps the old list.
-    public func load() async {
+    ///
+    /// - Returns: Why it could not be read; `nil` when it was.
+    @discardableResult
+    public func load() async -> Error? {
         let service: MailService = self.service
-        if let loaded = try? await Background.run({ try service.rules(accountId: nil) }) {
+        do {
+            let loaded: [RuleInfo] = try await Background.run { try service.rules(accountId: nil) }
             rules = loaded
+            return nil
+        } catch {
+            return error
         }
     }
 

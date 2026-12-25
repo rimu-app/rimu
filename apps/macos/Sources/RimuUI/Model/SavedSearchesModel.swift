@@ -72,10 +72,17 @@ public final class SavedSearchesModel {
     }
 
     /// Read the saved searches off the main thread; a failure keeps the old list.
-    public func load() async {
+    ///
+    /// - Returns: Why it could not be read; `nil` when it was.
+    @discardableResult
+    public func load() async -> Error? {
         let service: SavedSearchService = self.service
-        if let loaded = try? await Background.run({ try service.savedSearches() }) {
+        do {
+            let loaded: [SavedSearchInfo] = try await Background.run { try service.savedSearches() }
             items = loaded
+            return nil
+        } catch {
+            return error
         }
     }
 
@@ -190,12 +197,14 @@ public final class SavedSearchesModel {
     ///
     /// - Parameter removed: What `remove(_:)` returned.
     /// - Returns: `false` when the same search was saved again meanwhile.
-    /// - Throws: `RimuError` when the store fails.
+    /// - Throws: `RimuError` when the store fails, or the list cannot be read again.
     @discardableResult
     public func restore(_ removed: SavedSearchInfo) async throws -> Bool {
         let service: SavedSearchService = self.service
         let restored: Bool = try await Background.run { try service.restoreSavedSearch(removed: removed) }
-        await load()
+        if let error = await load() {
+            throw error
+        }
         return restored
     }
 }

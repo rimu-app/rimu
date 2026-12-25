@@ -236,6 +236,109 @@ impl From<rimu_core::Counts> for BackupCounts {
     }
 }
 
+/// How many files of drafts, templates and the outbox were left out of a
+/// backup, by reason. All zero in a file of a version that did not note the
+/// reasons, although files may be missing from it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Record)]
+pub struct BackupOmissions {
+    /// Larger than one file in a backup may be (100 MiB).
+    #[uniffi(default = 0)]
+    pub too_large: u32,
+    /// Did not fit in what the files may have together (1 GiB).
+    #[uniffi(default = 0)]
+    pub over_total: u32,
+    /// More files than a backup may have (10,000).
+    #[uniffi(default = 0)]
+    pub over_count: u32,
+    /// Gone from the Mac, or not readable, when the backup was made.
+    #[uniffi(default = 0)]
+    pub unreadable: u32,
+}
+
+impl From<rimu_core::OmittedFiles> for BackupOmissions {
+    /// Carry the numbers across the bridge.
+    fn from(omitted: rimu_core::OmittedFiles) -> Self {
+        BackupOmissions {
+            too_large: omitted.too_large,
+            over_total: omitted.over_total,
+            over_count: omitted.over_count,
+            unreadable: omitted.unreadable,
+        }
+    }
+}
+
+/// Why a file was left out of a backup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum OmissionReason {
+    /// Larger than one file in a backup may be (100 MiB).
+    TooLarge,
+    /// Did not fit in what the files may have together (1 GiB).
+    OverTotal,
+    /// More files than a backup may have (10,000).
+    OverCount,
+    /// Gone from the Mac, or not readable, when the backup was made.
+    Unreadable,
+}
+
+impl From<rimu_core::OmissionReason> for OmissionReason {
+    /// Carry a reason across the bridge.
+    fn from(reason: rimu_core::OmissionReason) -> Self {
+        match reason {
+            rimu_core::OmissionReason::TooLarge => OmissionReason::TooLarge,
+            rimu_core::OmissionReason::OverTotal => OmissionReason::OverTotal,
+            rimu_core::OmissionReason::OverCount => OmissionReason::OverCount,
+            rimu_core::OmissionReason::Unreadable => OmissionReason::Unreadable,
+        }
+    }
+}
+
+/// A file left out of the backup just made.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OmittedFile {
+    /// The filename of a draft's or template's file; the subject of an
+    /// unsent message, empty when it has none.
+    pub name: String,
+    /// Why it was left out.
+    pub reason: OmissionReason,
+    /// What it belongs to: the name of a template, or the subject of a
+    /// draft, which may be empty. Empty for an unsent message.
+    #[uniffi(default = "")]
+    pub owner: String,
+}
+
+impl From<rimu_core::OmittedFile> for OmittedFile {
+    /// Carry a file's name, reason and owner across the bridge.
+    fn from(file: rimu_core::OmittedFile) -> Self {
+        OmittedFile { name: file.name, reason: file.reason.into(), owner: file.owner }
+    }
+}
+
+/// How many things are lost, or not whole, because their file is not there.
+/// All zero says that nothing is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Record)]
+pub struct BackupLosses {
+    /// Files of drafts; the drafts are there without them.
+    #[uniffi(default = 0)]
+    pub draft_attachments: u32,
+    /// Unsent messages of the outbox, gone altogether.
+    #[uniffi(default = 0)]
+    pub outgoing_messages: u32,
+    /// Files of templates; the templates are there without them.
+    #[uniffi(default = 0)]
+    pub template_files: u32,
+}
+
+impl From<rimu_core::LostParts> for BackupLosses {
+    /// Carry the numbers across the bridge.
+    fn from(lost: rimu_core::LostParts) -> Self {
+        BackupLosses {
+            draft_attachments: lost.draft_attachments as u32,
+            outgoing_messages: lost.outgoing_messages as u32,
+            template_files: lost.template_files as u32,
+        }
+    }
+}
+
 /// What a backup file holds.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct BackupContents {
@@ -251,6 +354,19 @@ pub struct BackupContents {
     pub file_bytes: u64,
     /// How many of those files were too large or missing when it was made.
     pub missing_files: u32,
+    /// Why they are not in it.
+    #[uniffi(default)]
+    pub omitted: BackupOmissions,
+    /// Which files they are, each for every draft and template that has it
+    /// (so there may be more than `missing_files`): only from [`Rimu::export_backup`],
+    /// for the backup it just made. [`backup_summary`] gives none, since the
+    /// file does not say.
+    #[uniffi(default = [])]
+    pub omitted_files: Vec<OmittedFile>,
+    /// What putting it back leaves out for want of them. The counts above
+    /// include these drafts, messages and templates.
+    #[uniffi(default)]
+    pub without: BackupLosses,
 }
 
 impl From<rimu_core::BackupSummary> for BackupContents {
@@ -263,6 +379,9 @@ impl From<rimu_core::BackupSummary> for BackupContents {
             counts: summary.counts.into(),
             file_bytes: summary.file_bytes,
             missing_files: summary.missing_files as u32,
+            omitted: summary.omitted.into(),
+            omitted_files: summary.omitted_files.into_iter().map(OmittedFile::from).collect(),
+            without: summary.without.into(),
         }
     }
 }
@@ -316,7 +435,7 @@ pub struct ImportResult {
     pub already_there: BackupCounts,
     /// Entries of the file that cannot be used.
     pub unusable: u32,
-    /// Files of drafts and templates that are not in the backup.
+    /// Files of drafts, templates and the outbox that are not in the backup.
     pub missing_files: u32,
     /// Rules added switched off, as the account has another of that name.
     pub rules_switched_off: u32,
@@ -326,12 +445,20 @@ pub struct ImportResult {
     pub snoozes_waiting: u32,
     /// The accounts to sign in to.
     pub accounts_to_sign_in: Vec<AccountToSignIn>,
+    /// What was not added, or added without a file, for want of the files
+    /// that are missing.
+    #[uniffi(default)]
+    pub lost: BackupLosses,
+    /// Why files were left out of the backup when it was made.
+    #[uniffi(default)]
+    pub omitted: BackupOmissions,
 }
 
 impl From<rimu_core::ImportReport> for ImportResult {
     /// Carry a report across the bridge.
     fn from(report: rimu_core::ImportReport) -> Self {
         let restored = report.restored;
+        let lost = rimu_core::LostParts::of(&restored.lost);
         ImportResult {
             created_at: report.created_at,
             added: restored.added.into(),
@@ -342,6 +469,8 @@ impl From<rimu_core::ImportReport> for ImportResult {
             rules_without_folder: restored.rules_without_folder as u32,
             snoozes_waiting: restored.snoozes_waiting as u32,
             accounts_to_sign_in: restored.accounts_to_sign_in.into_iter().map(Into::into).collect(),
+            lost: lost.into(),
+            omitted: restored.omitted.into(),
         }
     }
 }
@@ -362,6 +491,10 @@ pub struct RecoveryResult {
     pub damaged_files: String,
     /// How many messages on this Mac need not be downloaded again.
     pub kept_messages: u32,
+    /// What was not put back, or put back without a file, because the file
+    /// is neither on this Mac nor in any automatic backup.
+    #[uniffi(default)]
+    pub lost: BackupLosses,
 }
 
 impl From<rimu_core::RecoveryReport> for RecoveryResult {
@@ -374,6 +507,7 @@ impl From<rimu_core::RecoveryReport> for RecoveryResult {
             backup_created_at: report.backup_created_at,
             damaged_files: report.damaged_files.to_string_lossy().into_owned(),
             kept_messages: report.kept_files as u32,
+            lost: rimu_core::LostParts::of(&report.lost).into(),
         }
     }
 }
@@ -437,7 +571,8 @@ impl Rimu {
     ///
     /// Input: the path; a file of that name is replaced. The file has no
     /// password, token or private key in it, but drafts and signatures as
-    /// plain text. Returns what it holds, or why it was not written.
+    /// plain text. Returns what it holds and which files were left out, or
+    /// why it was not written.
     pub fn export_backup(&self, path: String) -> Result<BackupContents, BackupFailure> {
         Ok(self.core.export_backup(Path::new(&path))?.into())
     }
@@ -533,6 +668,80 @@ mod tests {
         let rimu = Rimu::open_checked(path, false).unwrap();
         assert_eq!(rimu.templates().unwrap()[0].name, "Thanks");
         assert!(!rimu.database_damaged());
+    }
+
+    /// What a backup lacks and an import and a recovery lose crosses with
+    /// its reasons; a whole one says nothing is missing.
+    #[test]
+    fn missing_files_and_what_is_lost_with_them_cross_the_bridge() {
+        use rimu_store::{ContentHash, NewOutgoing, OutgoingSigning};
+        let (dir, path) = directory();
+        let file = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        let core = Core::open(Path::new(&path)).unwrap();
+        let account = core.store().accounts().unwrap()[0].id;
+        let raw = b"Message-ID: <out@x>\r\nSubject: Out\r\n\r\nText\r\n";
+        let message = NewOutgoing {
+            account,
+            raw,
+            mail_from: "me@example.com",
+            rcpt_to: &["you@example.com".to_string()],
+            subject: "Out",
+            thread_anchor: None,
+            preview: "Text",
+            sign: None::<OutgoingSigning>,
+            footer: None,
+            marks: None,
+            files: &[],
+        };
+        core.store().enqueue_outgoing(&message, 1, 0).unwrap();
+        drop(core);
+        let export = |name: &str| {
+            let rimu = Rimu::open_checked(path.clone(), false).unwrap();
+            rimu.export_backup(file(name)).unwrap()
+        };
+        let whole = export("whole.rimubackup");
+        assert_eq!((whole.counts.outbox, whole.missing_files), (1, 0));
+        assert_eq!((whole.omitted, whole.without), (BackupOmissions::default(), BackupLosses::default()));
+
+        let hash = ContentHash::of(raw).to_hex();
+        let folder = Path::new(&path).join("store").join("messages").join(&hash[..2]).join(&hash[2..4]);
+        std::fs::remove_dir_all(folder).unwrap();
+        let partial = export("partial.rimubackup");
+        let omitted = BackupOmissions { unreadable: 1, ..BackupOmissions::default() };
+        let lost = BackupLosses { outgoing_messages: 1, ..BackupLosses::default() };
+        assert_eq!((partial.missing_files, partial.omitted, partial.without), (1, omitted, lost));
+        let message = OmittedFile { name: "Out".into(), reason: OmissionReason::Unreadable, owner: String::new() };
+        assert_eq!((&whole.omitted_files, &partial.omitted_files), (&vec![], &vec![message]));
+        let read = backup_summary(file("partial.rimubackup")).unwrap();
+        assert_eq!(read, BackupContents { omitted_files: Vec::new(), ..partial }, "the file does not list names");
+
+        for (name, omitted, lost) in [
+            ("partial", omitted, lost),
+            ("whole", BackupOmissions::default(), BackupLosses::default()),
+        ] {
+            let rimu = Rimu::open_checked(file(&format!("into-{name}")), false).unwrap();
+            let result = rimu.import_backup(file(&format!("{name}.rimubackup"))).unwrap();
+            assert_eq!((result.omitted, result.lost), (omitted, lost), "{name}");
+            assert_eq!(result.added.outbox, 1 - lost.outgoing_messages, "{name}");
+        }
+
+        // The same bytes, queued in two accounts, are two messages.
+        let message = |account| rimu_core::LostFile::OutgoingMessage {
+            account: rimu_store::AccountId(account),
+            queued_at: 1,
+            file: hash.clone(),
+        };
+        let lost = BackupLosses { outgoing_messages: 2, ..lost };
+        let report = rimu_core::RecoveryReport {
+            salvaged: Default::default(),
+            salvaged_all: true,
+            from_backup: None,
+            backup_created_at: None,
+            lost: [message(1), message(2)].into_iter().collect(),
+            damaged_files: PathBuf::new(),
+            kept_files: 0,
+        };
+        assert_eq!(RecoveryResult::from(report).lost, lost);
     }
 
     #[test]

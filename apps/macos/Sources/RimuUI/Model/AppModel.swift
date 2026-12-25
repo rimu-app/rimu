@@ -41,6 +41,8 @@ public final class AppModel {
     public let reader: ReaderModel
     /// The mail tabs and which tab is shown.
     public let tabs: TabsModel
+    /// The commands given in the main window, while one is under way.
+    @ObservationIgnored let commandOrder: CommandOrder = CommandOrder()
     /// Conversations open in windows of their own, and which has the keyboard.
     public let messageWindows: MessageWindowCenter
     /// The undo offer.
@@ -51,6 +53,11 @@ public final class AppModel {
     public let compose: ComposeCenter
     /// The outbox summary.
     public let outbox: OutboxModel
+    /// When the user last marked a conversation read or unread, by its thread.
+    @ObservationIgnored private var marked: [Int64: ContinuousClock.Instant] = [:]
+    /// Storing that expanded messages are read (`markExpandedRead`): the last
+    /// time, which is over once those before it are.
+    @ObservationIgnored var markingExpanded: Task<Void, Error>?
     /// Live inbox updates per account.
     public let push: PushCoordinator
     /// Sending queued mail and applying queued actions between sync rounds.
@@ -132,8 +139,14 @@ public final class AppModel {
     public let folderEdit: FolderEditModel = FolderEditModel()
     /// The open "Delete the folder …?" confirmation, if any (see `AppModel+Folders`).
     public internal(set) var folderDelete: FolderDeleteRequest?
+    /// How often the main window was closed (`MailWindow`).
+    private(set) var mainWindowClosings: Int = 0
     /// Deleting for good: the open confirmation and what the shown Trash holds (see `AppModel+Deletion`).
     let deletion: DeletionModel = DeletionModel()
+    /// The questions that are counted for and not on screen yet.
+    @ObservationIgnored let questions: QuestionsAhead = QuestionsAhead()
+    /// What a quit asks about a draft that is not saved (see `AppModel+Quit`).
+    let quitQuestion: QuitQuestionModel = QuitQuestionModel()
     /// Development snapshots only: whether folder menus are enabled, whatever the connection.
     @ObservationIgnored var folderAvailabilityForSnapshot: Bool?
     /// The dock badge.
@@ -142,10 +155,8 @@ public final class AppModel {
     @ObservationIgnored public let notifier: NewMailNotifier
     /// The system pieces (dock, notifications, activation).
     @ObservationIgnored let environment: AppEnvironment
-    /// Counts the conversations opened in tabs and windows, and the queries
-    /// typed: a Spotlight result whose row is found late does not come in
-    /// front of a later one.
-    @ObservationIgnored var openings: Int = 0
+    /// What the user chose in the main window so far.
+    @ObservationIgnored var choices: UserChoices = UserChoices()
 
     /// The search field's text.
     public internal(set) var searchText: String = ""
@@ -185,6 +196,16 @@ public final class AppModel {
     @ObservationIgnored var trackerListTask: Task<Void, Never>?
     /// The background indexing for search by meaning (`startMeaningIndexing`).
     @ObservationIgnored var meaningTask: Task<Void, Never>?
+    /// The files and templates each editor had failed to add when the app was
+    /// asked to quit (`ComposeModel.failedAdditions`), until the quit is
+    /// given up; `nil` while nobody asked.
+    @ObservationIgnored var failuresBeforeQuit: [UUID: Int]?
+    /// The start of what a quit had stopped before it was given up (`resumeAfterQuit`).
+    @ObservationIgnored var resuming: Task<Void, Never>?
+    /// The outbox ids of sent messages without a copy in Sent, since their
+    /// file cannot be read, by account, that were logged (`logSync`). The
+    /// store never uses an id twice.
+    @ObservationIgnored var sentCopiesUnreadable: [Int64: Set<Int64>] = [:]
     /// The background reading of scans (`startReadingScans`).
     @ObservationIgnored var scanTask: Task<Void, Never>?
     /// Reads the text in scans.
@@ -244,6 +265,8 @@ public final class AppModel {
     @ObservationIgnored let service: MailService
     /// Password lookup and storage.
     @ObservationIgnored let secrets: SecretStore
+    /// Deletes the secrets of removed accounts.
+    @ObservationIgnored let leftSecrets: LeftSecrets
     /// Where the accounts' OpenPGP secret keys are kept between runs.
     @ObservationIgnored let pgpKeys: PgpKeyStore
     /// The user's own keys and certificates and the choice to search encrypted mail.
@@ -256,9 +279,9 @@ public final class AppModel {
     @ObservationIgnored private let searchDebounce: Duration
     /// The pending debounced search; exposed so tests can await it.
     @ObservationIgnored public private(set) var searchTask: Task<Void, Never>?
-    /// What was chosen last when the query that waits for the debounce was
+    /// `UserChoices.all` when the query that waits for the debounce was
     /// typed; `nil` when none waits.
-    @ObservationIgnored private var typedQuery: OpeningMark?
+    @ObservationIgnored private var typedQuery: Int?
     /// The sidebar row to return to when the search is cleared.
     @ObservationIgnored var selectionBeforeSearch: SidebarSelection?
     /// Wait after a send before the sync that sends it.
@@ -302,6 +325,14 @@ public final class AppModel {
     /// Account removals under way, by account (`removeAccount`): a second
     /// request waits for the first, and quitting waits for them.
     @ObservationIgnored var accountRemovals: [Int64: Task<Void, Error>] = [:]
+    /// Drafts and waiting messages being read, taken back or queued, which a removal waits for.
+    @ObservationIgnored var workUnderWay: WorkUnderWay = WorkUnderWay()
+    /// The messages Cancel took out of the Outbox that no list shows yet, by
+    /// saved draft: until then only this holds them, should their account be
+    /// removed (`holdTakenBack`).
+    @ObservationIgnored var takenBack: [Int64: TakenBack] = [:]
+    /// The message of the last notice that Undo came too late (`forgetTooLate`).
+    @ObservationIgnored var tooLateToUndo: Int64?
 
     /// Create the model.
     ///
@@ -347,7 +378,8 @@ public final class AppModel {
         pgpKeys: PgpKeyStore = .none()
     ) {
         self.pgpKeys = pgpKeys
-        self.delivery = DeliveryCoordinator(service: service, secrets: secrets, sleep: deliverySleep)
+        self.delivery = DeliveryCoordinator(
+            service: service, secrets: secrets, isOn: environment.startsServices, sleep: deliverySleep)
         self.activity = ActivityLog(storage: activityStorage, statsMemory: storageStatsMemory)
         self.progressRefreshInterval = progressRefreshInterval
         self.environment = environment
@@ -360,7 +392,8 @@ public final class AppModel {
                 ?? FileManager.default.temporaryDirectory.appendingPathComponent(
                     "rimu-themes-\(UUID().uuidString)", isDirectory: true),
             store: environment.preferences)
-        self.logos = SenderLogoStore(service: service, isEnabled: { appearance.showsSenderAvatars })
+        self.logos = SenderLogoStore(
+            service: service, asksNetwork: environment.startsServices, isEnabled: { appearance.usesCompanyLogos })
         self.settings = SettingsModel()
         self.privacy = PrivacySettings(store: environment.preferences)
         let general: GeneralSettings = GeneralSettings(store: environment.preferences)
@@ -370,7 +403,7 @@ public final class AppModel {
         let simplified: SimplifiedChoices = SimplifiedChoices(simplifiesByDefault: { reading.simplifiesEmails })
         self.simplified = simplified
         self.keymap = KeymapSettings(store: environment.preferences)
-        self.columns = MainColumns(store: environment.columnPreferences)
+        self.columns = MainColumns(store: environment.preferences)
         self.spotlight = SpotlightCoordinator(service: service, index: environment.systemSearch, settings: general)
         self.remoteSenders = RemoteSendersModel(service: service)
         self.blockedSenders = BlockedSendersModel(service: service)
@@ -405,12 +438,20 @@ public final class AppModel {
         self.tabs = TabsModel()
         self.messageWindows = MessageWindowCenter()
         self.undo = undo
-        self.sync = SyncCoordinator(service: service, secrets: secrets)
-        self.push = PushCoordinator(service: service, secrets: secrets)
+        self.sync = SyncCoordinator(service: service, secrets: secrets, isOn: environment.startsServices)
+        self.push = PushCoordinator(service: service, secrets: secrets, isOn: environment.startsServices)
         self.palette = PaletteModel()
         self.secrets = secrets
+        self.leftSecrets = LeftSecrets(preferences: environment.preferences, secrets: secrets)
         self.notifier = NewMailNotifier(
             service: service, settings: notificationSettings, poster: environment.notifications, now: environment.now)
+        compose.editors.isThere = { [weak self] in self?.isThere($0) ?? false }
+        tabs.onChoice = { [weak self] in
+            // Not when a command brought the tab in front itself.
+            if CommandTurn.Scope.current == nil {
+                self?.placeChosen()
+            }
+        }
         sidebar.onLoaded = { [weak self] smart in self?.refreshBadge(smart: smart) }
         sidebar.onMailboxesVanished = { [weak self] vanished in await self?.mailboxesVanished(vanished) }
         sync.onAccountSynced = { [weak self] report in await self?.accountSynced(report) }
@@ -434,6 +475,7 @@ public final class AppModel {
     /// mailbox or a search was chosen meanwhile. A Spotlight result that
     /// started the app stays in front, or comes there once it is found: the
     /// default selection is shown behind it and counts as nobody's choice.
+    /// Drafts whose account was removed before the app ended open in their windows.
     public func loadInitialState() async {
         let before: SidebarSelection? = sidebar.selection
         await sidebar.load()
@@ -448,6 +490,7 @@ public final class AppModel {
         }
         await outbox.refresh()
         await refreshDrafts()
+        await openLeftDrafts()
     }
 
     /// Load the initial state, sync once, and sync again every five minutes;
@@ -462,6 +505,8 @@ public final class AppModel {
         // Before any mail is shown: the keys that open encrypted mail.
         await prepareEncryption()
         await loadInitialState()
+        // In the background: the Keychain may ask or wait.
+        Task { [leftSecrets, service] in await leftSecrets.retry(service: service) }
         startTrackerListSchedule()
         startMeaningIndexing()
         startReadingScans()
@@ -522,7 +567,19 @@ public final class AppModel {
     ///     choice.
     public func select(_ selection: SidebarSelection, revealsMailboxTab: Bool = true) async {
         if revealsMailboxTab {
-            tabs.selectMailbox()
+            noteChoice(.list)
+        }
+        await changing(.list) { await showMailbox(selection, revealsMailboxTab: revealsMailboxTab) }
+    }
+
+    /// Carry out `select`.
+    ///
+    /// - Parameters:
+    ///   - selection: The row.
+    ///   - revealsMailboxTab: Whether the mailbox tab is brought to the front.
+    private func showMailbox(_ selection: SidebarSelection, revealsMailboxTab: Bool) async {
+        if revealsMailboxTab {
+            revealMailboxTab()
             cancelTypedQuery()
             columns.closeSidebarOverList()
         }
@@ -533,6 +590,9 @@ public final class AppModel {
         if selection == .outbox {
             backup.heldMessages = 0
         }
+        if revealsMailboxTab {
+            backup.recoveryLoss = nil
+        }
         sidebar.select(selection)
         reader.clear(isChoice: revealsMailboxTab)
         await endTabHighlights()
@@ -540,7 +600,19 @@ public final class AppModel {
             // Another row was chosen or a search ran meanwhile.
             return
         }
-        await list.show(sidebar.source(for: selection))
+        await listShown(sidebar.source(for: selection))
+    }
+
+    /// Show a source in the list. The commands that wait for it begin when
+    /// its first window is there; they are dropped when that cannot be read,
+    /// or the list shows something else by then.
+    ///
+    /// - Parameter source: What to show.
+    func listShown(_ source: ListSource) async {
+        await list.show(source)
+        if list.source == source, list.loadError == nil {
+            runningTurn?.arrive()
+        }
     }
 
     /// Show one mailbox (a folder, or any mailbox by id).
@@ -588,7 +660,8 @@ public final class AppModel {
         }
         refreshSearchHints(textChanged: true, readsCaret: caret == nil)
         searchTask?.cancel()
-        let typed: OpeningMark = markOpening()
+        noteChoice(.list)
+        let typed: Int = choices.all
         typedQuery = typed
         let debounce: Duration = searchDebounce
         searchTask = Task { @MainActor [weak self] in
@@ -601,7 +674,7 @@ public final class AppModel {
                 return
             }
             typedQuery = nil
-            await applySearch(text, revealsMailboxTab: isLatestChoice(typed))
+            await applySearch(text, revealsMailboxTab: typed == choices.all)
         }
     }
 
@@ -615,16 +688,39 @@ public final class AppModel {
     /// Leave the search field for the results (Arrow Down in the field): open
     /// the first result and ask for list focus, keeping the query and the
     /// results. Does nothing unless search results are shown.
-    public func moveFromSearchToResults() async {
+    ///
+    /// - Returns: The task that loads the result.
+    @discardableResult
+    func startOnSearchResults() -> Task<Void, Never> {
         guard list.isSearch, let first = list.rows.first else {
-            return
+            return Task {}
         }
-        await open(first.id)
+        commandOrder.rowClicked(first.id, keepsSelection: false)
+        let move: CursorMove = beginShow(first.id, markRead: true)
         focusRequest = .list
+        return Task { await finish(move) }
+    }
+
+    /// Carry out `startOnSearchResults`.
+    public func moveFromSearchToResults() async {
+        await startOnSearchResults().value
+    }
+
+    /// Clear the search from a click or Esc in the field: the field is empty
+    /// at once, and commands given from now on wait for the mailbox.
+    ///
+    /// - Returns: The task.
+    @discardableResult
+    func startClearingSearch() -> Task<Void, Never> {
+        cancelTypedQuery()
+        searchText = ""
+        noteChoice(.list)
+        return startChanging(.list) { await self.clearSearch() }
     }
 
     /// Clear the search immediately and return to the mailbox.
     public func clearSearch() async {
+        noteChoice(.list)
         cancelTypedQuery()
         searchText = ""
         await applySearch("")
@@ -639,6 +735,15 @@ public final class AppModel {
     ///     front; `false` changes it behind what was opened after the query
     ///     was typed.
     func applySearch(_ text: String, revealsMailboxTab: Bool = true) async {
+        await changing(.list) { await showResults(of: text, revealsMailboxTab: revealsMailboxTab) }
+    }
+
+    /// Carry out `applySearch`.
+    ///
+    /// - Parameters:
+    ///   - text: The query.
+    ///   - revealsMailboxTab: Whether the mailbox tab is brought to the front.
+    private func showResults(of text: String, revealsMailboxTab: Bool) async {
         let query: String = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if query.isEmpty {
             // The chosen order lasts until the field is cleared.
@@ -654,12 +759,12 @@ public final class AppModel {
             } else {
                 reader.clear(isChoice: revealsMailboxTab)
                 await endTabHighlights()
-                await list.show(.none)
+                await listShown(.none)
             }
             return
         }
         if revealsMailboxTab {
-            tabs.selectMailbox()
+            revealMailboxTab()
         }
         if !list.isSearch {
             selectionBeforeSearch = sidebar.selection
@@ -673,7 +778,7 @@ public final class AppModel {
                 return
             }
         }
-        await list.show(.search(query: query, sort: searchSort))
+        await listShown(.search(query: query, sort: searchSort))
     }
 
     // MARK: Commands
@@ -698,11 +803,33 @@ public final class AppModel {
     ///     what is shown when the command begins to run.
     ///   - target: What every other command about a conversation acts on.
     func perform(_ command: MailCommand, from origin: ReplyOrigin? = nil, on target: CommandTarget) async {
+        let order: CommandOrder = order(for: target)
+        if command == .undo, CommandTurn.Scope.current == nil, messageFileUnavailableReason(.undo) == nil {
+            await startUndo(in: order).value
+            return
+        }
+        guard CommandTurn.Scope.current == nil, let change = change(by: command, on: target),
+            let turn = takeTurn(change, in: order)
+        else {
+            await carryOut(command, from: origin, on: target)
+            return
+        }
+        await run(command, from: origin, on: target, as: turn, in: order)
+    }
+
+    /// Carry out a command, within its turn when it has one (`run`).
+    ///
+    /// - Parameters:
+    ///   - command: The command.
+    ///   - origin: What Reply, Reply all and Forward answer; `nil` for
+    ///     what is shown now.
+    ///   - target: What every other command about a conversation acts on.
+    func carryOut(_ command: MailCommand, from origin: ReplyOrigin?, on target: CommandTarget) async {
         // Taken before anything below waits.
         let origin: ReplyOrigin = origin ?? replyOrigin()
-        if sources.focused != nil, Self.actsOnSourceWindow(command) {
+        if target.sourceWindow != nil, Self.actsOnSourceWindow(command) {
             // A source window has the keyboard: the three commands are about its message.
-            await performInSourceWindow(command)
+            await performInSourceWindow(command, of: target)
             return
         }
         if let reason = messageFileUnavailableReason(command) {
@@ -713,16 +840,16 @@ public final class AppModel {
             leaveFind(find)
             return
         }
-        if target.inMessageWindow, !Self.runsInMessageWindow(command) {
+        if target.place.window.isMessageWindow, !Self.runsInMessageWindow(command) {
             // A message window has the keyboard: the main window's list, search and overlays stay put.
             return
         }
         if target.isInOutbox, await performInOutbox(command, on: target.outgoingID) {
             return
         }
-        if command == .clearSearch, !list.multi.isEmpty {
-            // Esc clears the selection first; the cursor row stays.
-            clearSelection()
+        if command == .clearSearch, !list.multi.isEmpty, mayComeInFront {
+            // Esc clears the selection first, but not one made after the key.
+            await leaveSelection()
             return
         }
         if let selection = target.selection, await performBulk(command, on: selection, in: target.place) {
@@ -733,14 +860,25 @@ public final class AppModel {
             return
         }
         switch command {
-        case .next:
-            guard tabs.active == nil else { return }
-            clearSelection()
-            await step(by: 1)
-        case .previous:
-            guard tabs.active == nil else { return }
-            clearSelection()
-            await step(by: -1)
+        case .next, .previous, .nextInThread, .previousInThread, .lastInThread, .firstInThread, .toggleSelection,
+            .extendSelectionDown, .extendSelectionUp, .openConversation, .findInMessage:
+            guard CommandTurn.Scope.current?.goesOn ?? true else {
+                // The user went somewhere else before this began: it is not about that.
+                return
+            }
+            if stepNeedsMoreRows(command) {
+                guard await readRowsForStep() else {
+                    return
+                }
+            }
+            let place: WindowPlace? = CommandTurn.Scope.current?.isLeft == true ? WindowPlace(tab: target.place.tab) : nil
+            let moved: CursorMove? = WindowPlace.$left.withValue(place) {
+                moveCursor(command, in: target.place.tab?.reader ?? reader)
+            }
+            if let move = moved {
+                runningTurn?.arrive()
+                await finish(move)
+            }
         case .archive:
             await move(
                 .archive, of: target, label: "Archived", failure: MailCommand.archive.title,
@@ -775,18 +913,6 @@ public final class AppModel {
         case .toggleRead:
             guard let row = target.row else { return }
             await setRead(!row.isRead, of: target)
-        case .nextInThread:
-            let shown: ReaderModel = target.place.tab?.reader ?? reader
-            await markExpandedRead(await shown.focus(by: 1), in: shown)
-        case .previousInThread:
-            let shown: ReaderModel = target.place.tab?.reader ?? reader
-            await markExpandedRead(await shown.focus(by: -1), in: shown)
-        case .lastInThread:
-            let shown: ReaderModel = target.place.tab?.reader ?? reader
-            await markExpandedRead(await shown.focus(end: .last), in: shown)
-        case .firstInThread:
-            let shown: ReaderModel = target.place.tab?.reader ?? reader
-            await markExpandedRead(await shown.focus(end: .first), in: shown)
         case .focusSearch:
             focusRequest = .search
             searchFocusToken += 1
@@ -796,7 +922,8 @@ public final class AppModel {
                 await clearSearch()
             }
         case .undo:
-            await undoLast()
+            // Not from a key or a menu: `start` and `perform` have that done at once.
+            await carryOut(undoRequest(in: order(for: target)))
         case .sync:
             await receiveMail()
         case .compose:
@@ -821,21 +948,13 @@ public final class AppModel {
             if let tab = target.place.tab {
                 tabs.close(tab)
             }
-        case .openConversation:
-            await openSelectedConversation()
         case .goToInbox:
             await goToInbox()
         case .showActivity:
             activityWindowRequest += 1
-        case .toggleSelection:
-            if let cursor = list.selectedID {
-                await toggleSelection(cursor)
-            }
-        case .extendSelectionDown:
-            await extendSelection(by: 1)
-        case .extendSelectionUp:
-            await extendSelection(by: -1)
         case .selectAll:
+            // Not when it was given in a mail tab, which has no list, and the mailbox tab came in front since.
+            guard target.place.tab == nil else { return }
             await selectAllConversations()
         case .move:
             if let row = target.row {
@@ -846,9 +965,9 @@ public final class AppModel {
                 await openLabelPicker(for: [row], in: target.place)
             }
         case .print:
-            await printOpen(.message)
+            await printOpen(.message, of: target.open)
         case .printConversation:
-            await printOpen(.conversation)
+            await printOpen(.conversation, of: target.open)
         case .saveSearch:
             beginSavingSearch()
         case .filterUnread:
@@ -858,19 +977,17 @@ public final class AppModel {
         case .filterAttachments:
             await toggleQuickFilter(.attachments)
         case .saveMessage:
-            await saveMessageOpen()
+            await saveMessageOpen(of: target)
         case .saveAllAttachments:
-            await saveAllAttachmentsOpen()
+            await saveAllAttachmentsOpen(of: target.open)
         case .showHeaders:
-            await showSourceOpen(.headers)
+            await showSourceOpen(.headers, of: target)
         case .showRawMessage:
-            await showSourceOpen(.raw)
-        case .findInMessage:
-            findInMessage()
+            await showSourceOpen(.raw, of: target)
         case .findNextMatch:
-            await openFind?.step(by: 1)
+            await target.openFind?.step(by: 1)
         case .findPreviousMatch:
-            await openFind?.step(by: -1)
+            await target.openFind?.step(by: -1)
         }
     }
 
@@ -1037,28 +1154,7 @@ public final class AppModel {
     ///   - isChoice: Whether somebody chose the row (`ReaderModel.choices`);
     ///     `false` for the next one after a command took one away.
     func show(_ id: UInt64?, markRead: Bool, child: UInt64? = nil, isChoice: Bool = true) async {
-        if let id, let child {
-            list.selectChild(row: id, message: child)
-        } else {
-            list.select(id)
-        }
-        guard let id, let row = list.selectedRow else {
-            reader.clear(isChoice: isChoice)
-            return
-        }
-        notice = nil
-        if firstSync?.isDone == true {
-            firstSync = nil
-        }
-        // A search result is one message: open its whole conversation with that message expanded.
-        let hit: UInt64? = list.showsConversations ? nil : row.id
-        let expanded: [MessageRow] = await reader.show(
-            row, conversation: true, expanding: child ?? hit, highlight: searchHighlight(for: row), isChoice: isChoice)
-        if markRead {
-            await markExpandedRead(expanded)
-        }
-        await clearReturned(row)
-        await list.loadMoreIfNeeded(near: id)
+        await finish(beginShow(id, markRead: markRead, child: child, isChoice: isChoice))
     }
 
     /// Expand a message of the conversation on screen (a click on a collapsed
@@ -1066,22 +1162,62 @@ public final class AppModel {
     ///
     /// - Parameter id: The message.
     public func expandMessage(_ id: UInt64) async {
-        if await reopenIfDraft(id) {
-            return
-        }
-        let shown: ReaderModel = activeReader
-        await markExpandedRead(await shown.expand(id), in: shown)
+        await startExpanding(id).value
+    }
+
+    /// Carry out `expandMessage` from a click: the focus is on the message at
+    /// once, so that Reply right after it answers that one.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The task that shows its text.
+    @discardableResult
+    func startExpanding(_ id: UInt64) -> Task<Void, Never> {
+        startTurning(to: id) { $0.beginExpand(id) }
     }
 
     /// Expand or collapse a message of the conversation on screen (a click on its header).
     ///
     /// - Parameter id: The message.
     public func toggleMessage(_ id: UInt64) async {
-        if await reopenIfDraft(id) {
-            return
-        }
+        await startToggling(id).value
+    }
+
+    /// Carry out `toggleMessage` from a click, as `startExpanding` does.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The task that shows its text.
+    @discardableResult
+    func startToggling(_ id: UInt64) -> Task<Void, Never> {
+        startTurning(to: id) { $0.beginToggle(id) }
+    }
+
+    /// Turn to a message of the conversation on screen, or reopen it in
+    /// compose when it is a draft that is not expanded.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - turn: Expands or collapses it in the reader; returns what is left to do.
+    /// - Returns: The task that does the rest.
+    private func startTurning(to id: UInt64, _ turn: @escaping @MainActor (ReaderModel) -> FocusMove?) -> Task<Void, Never> {
         let shown: ReaderModel = activeReader
-        await markExpandedRead(await shown.toggle(id), in: shown)
+        noteChoice(in: shown)
+        if shown.state.messages.contains(where: { $0.id == id && !$0.isExpanded && isDraft($0.message) }) {
+            return startOpeningEditor {
+                Task {
+                    guard await !reopenIfDraft(id) else {
+                        return
+                    }
+                    editorStaysAway()
+                    if let arrival = turn(shown) {
+                        await finish(.message(arrival, in: shown))
+                    }
+                }
+            }
+        }
+        guard let arrival = turn(shown) else {
+            return Task {}
+        }
+        return Task { await finish(.message(arrival, in: shown)) }
     }
 
     /// Mark newly expanded unread messages read, without undo offers, and
@@ -1092,11 +1228,13 @@ public final class AppModel {
     ///   - messages: The messages the reader expanded.
     ///   - shown: The reader that expanded them; the mailbox tab's when `nil`.
     func markExpandedRead(_ messages: [MessageRow], in shown: ReaderModel? = nil) async {
-        let unread: [MessageRow] = messages.filter { !$0.isRead && $0.mailboxId != nil }
+        let target: ReaderModel = shown ?? reader
+        let unread: [MessageRow] = messages.filter { message in
+            !message.isRead && message.mailboxId != nil && !(marked[message.threadId].map { $0 > target.expandedAt } ?? false)
+        }
         guard !unread.isEmpty else {
             return
         }
-        let target: ReaderModel = shown ?? reader
         let isMailboxReader: Bool = target === reader
         let service: MailService = self.service
         let targets: [(Int64, UInt64)] = unread.compactMap { row in row.mailboxId.map { ($0, row.id) } }
@@ -1106,12 +1244,18 @@ public final class AppModel {
         if isMailboxReader {
             updateRowReadState()
         }
-        do {
+        let earlier: Task<Void, Error>? = markingExpanded
+        let marking: Task<Void, Error> = Task {
+            _ = await earlier?.result
             try await Background.run {
                 for (mailbox, message) in targets {
                     _ = try service.setRead(mailboxId: mailbox, messageId: message, read: true)
                 }
             }
+        }
+        markingExpanded = marking
+        do {
+            try await marking.value
             await sidebar.load()
             if !isMailboxReader {
                 await list.reload()
@@ -1126,6 +1270,16 @@ public final class AppModel {
         }
     }
 
+    /// The user marks conversations read or unread: a message of theirs
+    /// expanded before that is not marked read any more.
+    ///
+    /// - Parameter rows: Their rows.
+    func noteMarks(_ rows: [MessageRow]) {
+        for row in rows {
+            marked[row.threadId] = .now
+        }
+    }
+
     /// The selected row reads as read when every message the reader holds is read.
     private func updateRowReadState() {
         guard let id = list.selectedID, reader.state.row?.id == id else {
@@ -1133,22 +1287,6 @@ public final class AppModel {
         }
         let allRead: Bool = reader.allRead
         list.update(id) { $0.isRead = allRead }
-    }
-
-    /// Move the selection by `delta` visible rows (through the children of
-    /// expanded conversations) and open the new row.
-    ///
-    /// - Parameter delta: Steps; positive moves down.
-    private func step(by delta: Int) async {
-        guard let target = list.neighbour(by: delta), target != list.selection else {
-            return
-        }
-        switch target {
-        case .conversation(let id):
-            await open(id)
-        case .child(let row, let message):
-            await openChild(row: row, message: message)
-        }
     }
 
     /// Run a move action (archive, trash) on the command's row, through the
@@ -1195,22 +1333,36 @@ public final class AppModel {
                 // A mail tab's or message window's conversation is gone from its
                 // mailbox: close it and refresh the mailbox tab, whose list may
                 // show it. So may the list of another mailbox chosen meanwhile.
-                if let tab = place.tabToClose {
-                    closeDetached(tab)
-                }
                 offerUndo(UndoOffer(kind: .move(actions, messageID: id), label: label, accountID: accountID))
-                await refreshAfterChange()
+                await leaveTab(of: place)
                 return
             }
             let wasSelected: Bool = list.selectedID == id
             let next: UInt64? = list.remove(id)
             offerUndo(UndoOffer(kind: .move(actions, messageID: id), label: label, accountID: accountID))
-            if wasSelected {
-                await show(next, markRead: true, isChoice: false)
-            }
+            let opening: CursorMove = wasSelected ? beginShow(next, markRead: true, isChoice: false) : .nothing
+            // The cursor is on the next row: a command that waits need not see it load.
+            runningTurn?.arrive()
+            await finish(opening)
             await sidebar.load()
         } catch {
             notice = "\(failure) failed: \(ErrorText.describe(error))"
+        }
+    }
+
+    /// After a command moved the conversation of a mail tab or a message
+    /// window: close that and refresh the mailbox tab. The next command can
+    /// begin once the list does not show the conversation any more.
+    ///
+    /// - Parameter place: Where the command was given.
+    func leaveTab(of place: CommandPlace) async {
+        let tab: MailTab? = place.tabToClose
+        if let tab {
+            closeDetached(tab)
+        }
+        await refreshAfterChange()
+        if tab != nil, list.loadError == nil {
+            runningTurn?.arrive()
         }
     }
 
@@ -1251,6 +1403,7 @@ public final class AppModel {
                         kind: .flag(.single(actionID), messageID: id), label: label,
                         accountID: sidebar.account(owning: mailbox)?.id))
             }
+            runningTurn?.arrive()
             await sidebar.load()
         } catch {
             notice = "\(failure) failed: \(ErrorText.describe(error))"
@@ -1274,6 +1427,8 @@ public final class AppModel {
         let tab: MailTab? = target.place.tab
         let accountID: Int64? = sidebar.account(owning: mailbox)?.id
         let label: String = read ? "Marked read" : "Marked unread"
+        // It comes after the mark a message got by being expanded.
+        _ = await markingExpanded?.result
         let failure: String = read ? MailCommand.markRead.title : MailCommand.markUnread.title
         do {
             let actions: UndoOffer.Actions? = try await Background.run {
@@ -1289,95 +1444,178 @@ public final class AppModel {
                     offerUndo(UndoOffer(kind: .flag(actions, messageID: id), label: label, accountID: accountID))
                 }
                 await refreshAfterChange()
+                runningTurn?.arrive()
                 return
             }
             list.update(id) { $0.isRead = read }
             list.setChildrenRead(wholeThread ? list.children(of: id).map(\.id) : [id], read: read)
-            if reader.state.row?.id == id {
-                reader.setRead(reader.state.messages.map(\.id), read: read)
-            }
+            showRead([row], read: read, scope: target.place.scope)
             if let actions {
                 offerUndo(UndoOffer(kind: .flag(actions, messageID: id), label: label, accountID: accountID))
             }
+            runningTurn?.arrive()
             await sidebar.load()
         } catch {
             notice = "\(failure) failed: \(ErrorText.describe(error))"
         }
     }
 
-    /// Undo the newest action of the history (`z`, `⌘Z`, Edit › Undo, the
-    /// palette), with no time limit; each call steps one action further back.
-    private func undoLast() async {
-        guard let offer = undo.takeNewest() else {
-            return
+    /// Whether Undo of an action changes what the next command acts on: the
+    /// rows of the list on screen, their marks or the cursor.
+    ///
+    /// - Parameter offer: The action.
+    /// - Returns: `false` when the next command need not wait.
+    func movesCursorBack(_ offer: UndoOffer) -> Bool {
+        switch offer.kind {
+        case .move, .flag, .markedAllRead, .deletedForGood, .send, .snooze, .unsnooze, .scheduledSend:
+            return true
+        case .folderCreated(_, let mailboxID, _, _):
+            return sidebar.selection == .mailbox(id: mailboxID)
+        case .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
+            .templateRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .folderRenamed, .folderDeleted, .done,
+            .savedFiles:
+            return false
         }
-        await takeBack(offer)
     }
 
-    /// Undo the action on the undo bar (its Undo button, or `z` in Settings
-    /// while the bar shows); it leaves the history too.
-    public func undoFromBar() async {
-        guard let offer = undo.take() else {
-            return
-        }
-        await takeBack(offer)
+    /// Note that the main window closed: what was asked for in it is over.
+    func mainWindowClosed() {
+        mainWindowClosings += 1
     }
 
     /// Take back one action: a move or flag through the core's action queue
     /// (then reload and reselect the message), a send by cancelling it, a
     /// removed sender rule by setting it again. A refusal shows the failure
-    /// notice; the action is gone from the history either way.
+    /// notice, and the action is gone from the history. A move, a flag or a
+    /// batch that an error kept from being undone stays there for another try.
+    /// The next command can begin when the list and the cursor are where this
+    /// puts them, and not at all when what was to come back did not: it would
+    /// act on something else, and hide why. Nor when a text came back in a
+    /// window or in the reply box: the keys belong to that, and not to the mail behind it.
+    ///
+    /// - Parameter request: What to take back, asked of the core already
+    ///   when that has a time limit.
+    func takeBack(_ request: UndoRequest) async {
+        guard request.offer.opensText else {
+            await showTakenBack(request)
+            return
+        }
+        await openingEditor { await showTakenBack(request) }
+    }
+
+    /// Carry out `takeBack`.
+    ///
+    /// - Parameter request: What to take back.
+    private func showTakenBack(_ request: UndoRequest) async {
+        let offer: UndoOffer = request.offer
+        defer { request.work.map { workUnderWay.end($0) } }
+        if waitsForServer(offer) {
+            CommandTurn.Scope.current?.arrive()
+        }
+        let windowRequests: Int = compose.windowRequests
+        let box: QuickReplyModel? = openQuickReplyBox
+        let outcome: UndoOutcome = await outcome(of: request, answer: await request.answer?.value ?? .notAsked)
+        undo.undoEnded(offer, failed: outcome == .failed)
+        switch outcome {
+        case .takenBack:
+            if compose.windowRequests != windowRequests || openQuickReplyBox.map({ $0 !== box }) ?? false {
+                // The keys after it are the text's (`EditorsAhead`).
+                break
+            } else if movesCursorBack(offer) {
+                undoArrived()
+            } else {
+                CommandTurn.Scope.current?.arrive()
+            }
+        case .refused:
+            if offer.outboxID != nil, notice == Self.alreadyOnItsWay {
+                tooLateToUndo = offer.outboxID
+            }
+        case .failed:
+            break
+        }
+    }
+
+    /// The reply box that is open and written in in the conversation in front, if one is.
+    private var openQuickReplyBox: QuickReplyModel? {
+        activeReader.quickReply.flatMap { $0.isOpen && $0.compose.isEditing ? $0 : nil }
+    }
+
+    /// Whether Undo of an action is a call to the mail server that changes
+    /// nothing the next command acts on: that one is not held up for as long as the server takes.
     ///
     /// - Parameter offer: The action.
-    private func takeBack(_ offer: UndoOffer) async {
+    /// - Returns: `false` for everything else.
+    func waitsForServer(_ offer: UndoOffer) -> Bool {
         switch offer.kind {
+        case .folderCreated:
+            return !movesCursorBack(offer)
+        case .folderRenamed, .folderDeleted:
+            return true
+        case .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress,
+            .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved,
+            .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles:
+            return false
+        }
+    }
+
+    /// Carry out `takeBack`.
+    ///
+    /// - Parameters:
+    ///   - request: What to take back.
+    ///   - answer: What the core said, when it was asked already.
+    /// - Returns: What became of it.
+    private func outcome(of request: UndoRequest, answer: TimedUndoAnswer) async -> UndoOutcome {
+        switch request.offer.kind {
         case .move(let actions, let messageID):
-            await undoAction(actions, messageID: messageID, reselect: true)
+            return await undoAction(actions, messageID: messageID, since: request.choice)
         case .flag(let actions, let messageID):
-            await undoAction(actions, messageID: messageID, reselect: false)
+            return await undoAction(actions, messageID: messageID, since: nil)
         case .markedAllRead(let batchID, let accountIDs):
-            await undoBatch(batchID, accountIDs: accountIDs)
-        case .deletedForGood(let batchID, let messageID, let accountIDs):
-            await undoBatch(batchID, accountIDs: accountIDs, reselecting: messageID)
-        case .send(let outboxID, let draftID):
-            await undoSend(outboxID: outboxID, draftID: draftID)
+            return await undoBatch(batchID, accountIDs: accountIDs)
+        case .deletedForGood(_, let messageID, let accountIDs):
+            return await showBatchUndone(answer, accountIDs: accountIDs, reselecting: messageID, since: request.choice)
+        case .send:
+            return .of(await showSendUndone(answer: answer))
         case .remoteSender(let address):
-            await restoreRemoteSender(address)
+            return .of(await restoreRemoteSender(address))
         case .senderBlock(let address, let wasBlocked, _):
-            await restoreSenderBlock(address, blocked: wasBlocked)
+            return .of(await restoreSenderBlock(address, blocked: wasBlocked))
         case .senderAddress(let accountID, let email, let displayName, let wasDefault):
-            await restoreSenderAddress(email, displayName: displayName, wasDefault: wasDefault, account: accountID)
+            return .of(
+                await restoreSenderAddress(email, displayName: displayName, wasDefault: wasDefault, account: accountID))
         case .outgoingCancelled(let draftID, let accountID):
-            await sendCancelledAgain(draftID: draftID, accountID: accountID)
+            return .of(await sendCancelledAgain(draftID: draftID, accountID: accountID))
         case .draftDiscarded(let draftID):
-            await restoreDiscardedDraft(draftID)
+            return .of(await restoreDiscardedDraft(draftID))
         case .themeRemoved(let removed):
-            restoreTheme(removed)
+            return .of(restoreTheme(removed))
         case .ruleRemoved(let removed):
-            await restoreRule(removed)
+            return .of(await restoreRule(removed))
         case .templateRemoved(let removed):
-            await restoreTemplate(removed)
+            return .of(await restoreTemplate(removed))
         case .savedSearchRemoved(let removed):
-            await restoreSavedSearch(removed)
-        case .unsubscribeEmail(let outboxID, let sender):
-            await undoUnsubscribeEmail(outboxID: outboxID, sender: sender)
-        case .inviteAnswer(let outboxID, let messageID, let previous):
-            await undoInviteAnswer(outboxID: outboxID, messageID: messageID, previous: previous)
+            return .of(await restoreSavedSearch(removed))
+        case .unsubscribeEmail(_, let sender):
+            return .of(await showUnsubscribeUndone(sender: sender, answer: answer))
+        case .inviteAnswer(_, let messageID, _):
+            return .of(await showInviteAnswerUndone(messageID: messageID, answer: answer))
         case .snooze(let threadIDs):
-            await undoSnooze(threadIDs: threadIDs)
+            return .of(await undoSnooze(threadIDs: threadIDs))
         case .unsnooze(let records):
-            await undoUnsnooze(records)
-        case .scheduledSend(let outboxID):
-            await undoScheduledSend(outboxID: outboxID)
+            return .of(await undoUnsnooze(records))
+        case .scheduledSend:
+            return .of(await showScheduledSendUndone(answer: answer))
         case .folderCreated(let accountID, let mailboxID, let name, let isLabel):
-            await undoFolderCreated(accountID: accountID, mailboxID: mailboxID, name: name, isLabel: isLabel)
+            return .of(await undoFolderCreated(accountID: accountID, mailboxID: mailboxID, name: name, isLabel: isLabel))
         case .folderRenamed(let accountID, let mailboxID, let path, let from, let to):
             await undoFolderRenamed(accountID: accountID, mailboxID: mailboxID, path: path, from: from, to: to)
+            return .takenBack
         case .folderDeleted(let deleted):
             await undoFolderDeleted(deleted)
+            return .takenBack
         case .done, .savedFiles:
             // Nothing to take back: the bar only said that something was done.
-            break
+            return .takenBack
         }
     }
 
@@ -1387,11 +1625,13 @@ public final class AppModel {
     /// - Parameters:
     ///   - actions: The core's actions.
     ///   - messageID: The row it changed.
-    ///   - reselect: Whether to open the row again (it came back to the
-    ///     list), unless something else was opened meanwhile.
-    private func undoAction(_ actions: UndoOffer.Actions, messageID: UInt64, reselect: Bool) async {
+    ///   - choice: `UserChoices.inList` when Undo was asked for: the row is
+    ///     opened again (it came back to the list) unless something else was
+    ///     chosen since; `nil` leaves the cursor alone.
+    /// - Returns: What became of it: `.failed` when an error changed
+    ///   nothing, `.refused` when some or all of it came too late.
+    private func undoAction(_ actions: UndoOffer.Actions, messageID: UInt64, since choice: Int?) async -> UndoOutcome {
         let service: MailService = self.service
-        let choices: Int = reader.choices
         do {
             let undone: Bool = try await Background.run {
                 switch actions {
@@ -1401,21 +1641,36 @@ public final class AppModel {
                     return try service.undoAll(actionIds: ids)
                 }
             }
-            guard undone else {
+            if !undone, case .single = actions {
                 notice = Self.tooLateToUndo
-                return
+                return .refused
             }
+            // Of a conversation the rest may have come back.
             await refreshAfterChange()
-            guard list.rows.contains(where: { $0.id == messageID }) else {
-                return
-            }
-            if reselect, choices == reader.choices {
-                await show(messageID, markRead: false, isChoice: false)
+            var opening: CursorMove = .nothing
+            if let choice, choice == choices.inList, list.rows.contains(where: { $0.id == messageID }) {
+                opening = beginShow(messageID, markRead: false, isChoice: false)
             } else if list.selectedID == messageID, let row = list.selectedRow {
                 reader.refresh(row)
             }
+            if undone {
+                undoArrived()
+            } else {
+                // Opening the row took the last notice away.
+                notice = Self.tooLateToUndo
+            }
+            await finish(opening)
+            return undone ? .takenBack : .refused
         } catch {
             notice = "Undo failed: \(ErrorText.describe(error))"
+            return .failed
+        }
+    }
+
+    /// The cursor is where Undo puts it, unless the list could not be read again.
+    func undoArrived() {
+        if list.loadError == nil {
+            CommandTurn.Scope.current?.arrive()
         }
     }
 

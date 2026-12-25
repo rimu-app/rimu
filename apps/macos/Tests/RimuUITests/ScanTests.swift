@@ -237,7 +237,7 @@ final class ScanLoopTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(service.answersToScans.count, 2)
-        _ = await model.prepareForQuit(timeout: .seconds(1))
+        await model.stopForQuit()
         service.setScans([file])
         let round: ScanRound = await model.scanRound()
         XCTAssertEqual(round, .held)

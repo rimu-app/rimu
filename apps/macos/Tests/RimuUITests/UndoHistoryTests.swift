@@ -25,7 +25,22 @@ final class UndoHistoryTests: XCTestCase {
     ///
     /// - Returns: The offer.
     private func send() -> UndoOffer {
-        UndoOffer(kind: .send(outboxID: 7, draftID: UUID()), label: "Sending…", accountID: 1)
+        UndoOffer(kind: .send(outboxID: 7), label: "Sending…", accountID: 1)
+    }
+
+    /// Take the newest action that can be undone, as Undo does.
+    ///
+    /// - Parameters:
+    ///   - history: The history.
+    ///   - time: The current time.
+    /// - Returns: The action, if there is one.
+    private func pop(from history: inout UndoHistory, at time: Date) -> UndoOffer? {
+        history.dropExpired(now: time)
+        let newest: UndoOffer? = history.newest(now: time)
+        if let newest {
+            history.remove(newest.id)
+        }
+        return newest
     }
 
     // MARK: The pure history
@@ -38,10 +53,10 @@ final class UndoHistoryTests: XCTestCase {
             history.push(offer, at: start)
         }
         XCTAssertEqual(history.newest(now: start), offers[2])
-        XCTAssertEqual(history.popNewest(now: start), offers[2])
-        XCTAssertEqual(history.popNewest(now: start), offers[1])
-        XCTAssertEqual(history.popNewest(now: start), offers[0])
-        XCTAssertNil(history.popNewest(now: start))
+        XCTAssertEqual(pop(from: &history, at: start), offers[2])
+        XCTAssertEqual(pop(from: &history, at: start), offers[1])
+        XCTAssertEqual(pop(from: &history, at: start), offers[0])
+        XCTAssertNil(pop(from: &history, at: start))
         XCTAssertNil(history.newest(now: start))
     }
 
@@ -66,7 +81,7 @@ final class UndoHistoryTests: XCTestCase {
         history.push(sending, at: start.addingTimeInterval(1))
         XCTAssertEqual(history.newest(now: start.addingTimeInterval(5)), sending, "still within its window")
         XCTAssertEqual(history.newest(now: start.addingTimeInterval(6)), older)
-        XCTAssertEqual(history.popNewest(now: start.addingTimeInterval(6)), older)
+        XCTAssertEqual(pop(from: &history, at: start.addingTimeInterval(6)), older)
         XCTAssertTrue(history.entries.isEmpty, "the expired send was dropped too")
     }
 
@@ -167,7 +182,7 @@ final class UndoHistoryTests: XCTestCase {
         clock.now = start.addingTimeInterval(10)
         await model.perform(.undo)
         XCTAssertEqual(service.ids(in: 10), [1, 2, 3, 4, 5])
-        XCTAssertFalse(service.calls.contains("cancelSend"))
+        XCTAssertFalse(service.calls.contains("outgoingToDraft"))
     }
 
     /// An undo the core rejects is dropped with the failure notice; the next press goes on.
@@ -185,6 +200,28 @@ final class UndoHistoryTests: XCTestCase {
         XCTAssertNotNil(model.notice)
         await model.perform(.undo)
         XCTAssertEqual(service.ids(in: 10), [1, 2, 3, 4, 5], "the archive before it was undone")
+    }
+
+    /// An undo that an error stops, with nothing undone, can be tried again,
+    /// from the bar and from the keyboard, before what was done earlier.
+    func testFailedUndoCanBeTriedAgain() async {
+        let (service, model) = await makeApp(undo: UndoModel(window: .seconds(60)))
+        await model.open(1)
+        await model.perform(.toggleStar)
+        await model.open(2)
+        await model.perform(.archive)
+        service.failUndo(RimuError.Storage(message: "database is locked"))
+        await model.undoFromBar()
+        XCTAssertEqual(model.notice, "Undo failed: database is locked")
+        await model.perform(.undo)
+        XCTAssertFalse(service.ids(in: 10).contains(2))
+        service.failUndo(nil)
+        await model.perform(.undo)
+        XCTAssertEqual(service.ids(in: 10), [1, 2, 3, 4, 5])
+        XCTAssertEqual(service.message(1)?.isStarred, true, "the archive came first")
+        await model.perform(.undo)
+        XCTAssertEqual(service.message(1)?.isStarred, false)
+        XCTAssertNil(model.undo.newest)
     }
 
     /// Undo from the bar removes the entry, so ⌘Z does not undo it twice.

@@ -140,6 +140,14 @@ pub struct TrackerListInfo {
     pub checked_at: Option<i64>,
     /// Set when the most recent check failed; cleared by the next success.
     pub last_failure: Option<TrackerListFailure>,
+    /// Whether there is an address to download a newer list from.
+    pub has_address: bool,
+}
+
+/// The address the list is downloaded from: `RIMU_TRACKER_LIST_URL` when
+/// set, else the built-in one, else `None`.
+fn list_url() -> Option<String> {
+    rimu_trackers::configured_url(std::env::var(rimu_trackers::URL_OVERRIDE_ENV).ok())
 }
 
 /// Remove tracking parameters (`utm_*`, `fbclid`, `mc_eid`, ...) from a link.
@@ -163,15 +171,15 @@ impl Rimu {
     /// yet). Checks at most once a day. A failure leaves the list in use
     /// alone. Returns the outcome for the log.
     pub fn refresh_tracker_list(&self) -> TrackerListRefresh {
-        let url = rimu_trackers::configured_url(std::env::var(rimu_trackers::URL_OVERRIDE_ENV).ok());
+        let url = list_url();
         let shared = self.core.tracker_lists();
         self.trackers.refresh(self.core.store(), shared, url.as_deref(), unix_now()).into()
     }
 
     /// Describe the tracker list in use; never touches the network.
     ///
-    /// Returns its size, revision, source, update time, last check and the
-    /// last failure, or a storage error.
+    /// Returns its size, revision, source, update time, last check, the
+    /// last failure and whether it can be updated, or a storage error.
     pub fn tracker_list_info(&self) -> Result<TrackerListInfo> {
         let info = rimu_trackers::info(self.core.store(), self.core.tracker_lists())?;
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
@@ -183,6 +191,7 @@ impl Rimu {
             updated_at: info.updated_at,
             checked_at: info.checked_at,
             last_failure: info.failure.map(|(at, reason)| TrackerListFailure { at, reason }),
+            has_address: list_url().is_some(),
         })
     }
 }
@@ -210,7 +219,8 @@ mod tests {
         assert_eq!(info.source, TrackerListSource::Bundled);
         assert!(info.entries >= 20 && info.patterns >= 70, "{info:?}");
         assert_eq!((info.checked_at, info.last_failure), (None, None));
-        if std::env::var(rimu_trackers::URL_OVERRIDE_ENV).is_err() && rimu_trackers::TRACKER_LIST_URL.is_none() {
+        assert_eq!(info.has_address, list_url().is_some());
+        if !info.has_address {
             assert_eq!(rimu.refresh_tracker_list(), TrackerListRefresh::NotConfigured);
         }
     }

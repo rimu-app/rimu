@@ -5,7 +5,7 @@ import SwiftUI
 /// with the collapse button, the Mailboxes group (unified smart mailboxes),
 /// Accounts (each expanding to its mailboxes and folders or labels), Saved
 /// searches (while there are any, or one is being named), then the
-/// sync status.
+/// sync status (nothing without an account).
 ///
 /// Built from plain stacks of `SidebarItem` buttons rather than a sidebar
 /// `List`, so row height, insets and selection colour are exactly the design's.
@@ -34,17 +34,19 @@ struct SidebarView: View {
                 .scrollIndicators(.never)
             }
             Spacer(minLength: 0)
-            StatusLine(
-                status: model.statusLineStatus,
-                statusText: model.statusLineText,
-                pushStatus: model.push.statusText,
-                signInAccount: signInFailedAccount.map(AccountText.name(of:)),
-                onFixSignIn: signInFailedAccount.map { account in
-                    { model.beginSignInFix(for: account.id) }
-                },
-                onOpenActivity: { Task { await model.perform(.showActivity) } },
-                onRetry: model.canPerform(.sync) ? { Task { await model.perform(.sync) } } : nil
-            )
+            if !model.hasNoAccount {
+                StatusLine(
+                    status: model.statusLineStatus,
+                    statusText: model.statusLineText,
+                    pushStatus: model.push.statusText,
+                    signInAccount: signInFailedAccount.map(AccountText.name(of:)),
+                    onFixSignIn: signInFailedAccount.map { account in
+                        { model.beginSignInFix(for: account.id) }
+                    },
+                    onOpenActivity: { model.start(.showActivity) },
+                    onRetry: model.canPerform(.sync) ? { model.start(.sync) } : nil
+                )
+            }
         }
         .padding(.horizontal, 8)
         .padding(.bottom, 12)
@@ -111,8 +113,8 @@ struct SidebarView: View {
                 let selection: SidebarSelection = .smart(smart.kind)
                 SidebarItem(
                     title: SmartMailboxText.title(of: smart.kind),
-                    count: smart.kind == .snoozed ? smart.total : smart.unread,
-                    isSelected: model.sidebar.selection == selection,
+                    count: model.smartRowCount(smart),
+                    isSelected: model.isSmartRowSelected(smart.kind),
                     action: { choose(selection) },
                     leading: { IconView(SmartMailboxText.icon(of: smart.kind)) }
                 )
@@ -186,7 +188,7 @@ struct SidebarView: View {
                             count: 0,
                             isSelected: model.activeSavedSearchID == item.id,
                             tooltip: item.query,
-                            action: { Task { await model.openSavedSearch(item.id) } },
+                            action: { model.startSavedSearch(item.id) },
                             leading: { IconView(.search) }
                         )
                         .rowMenu(
@@ -223,6 +225,6 @@ struct SidebarView: View {
         guard selection != model.sidebar.selection else {
             return
         }
-        Task { await model.select(selection) }
+        model.startSelecting(selection)
     }
 }

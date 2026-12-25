@@ -1,5 +1,5 @@
-//! Parse raw RFC 5322 mail into Rimu's [`ParsedMessage`], and build outgoing
-//! mail ([`build_message`]).
+//! Parse raw RFC 5322 mail into Rimu's [`rimu_model::ParsedMessage`], and build
+//! outgoing mail ([`build_message`]).
 //!
 //! The heavy lifting (MIME structure, charsets, encoded words) is done by
 //! `mail-parser`; this crate maps its output to the model, caps text sizes and

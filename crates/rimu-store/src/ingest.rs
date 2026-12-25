@@ -13,6 +13,7 @@ use crate::outgoing_threads::{
 use crate::rule_queue::{note_arrival, Arrival};
 use crate::threading::assign_thread;
 use crate::types::{AccountId, CopyIdentity, Flags, Ingested, Location, MailboxId, ThreadId};
+use crate::withheld::TextSource;
 
 impl Store {
     /// Store one downloaded message.
@@ -42,7 +43,9 @@ impl Store {
     /// was already there when its mailbox was first synced. New mail is
     /// marked for the rules step in the same transaction (see
     /// `rule_queue`): pending when the copy is in the Inbox, and otherwise
-    /// remembered in case its Inbox copy follows. Returns as [`Store::ingest`].
+    /// remembered in case its Inbox copy follows. Whether the message is
+    /// encrypted stays unknown ([`Store::messages_to_look_at`]). Returns as
+    /// [`Store::ingest`].
     pub fn ingest_as(
         &self,
         location: &Location,
@@ -50,14 +53,37 @@ impl Store {
         parsed: &ParsedMessage,
         arrival: Arrival,
     ) -> Result<Ingested> {
-        self.ingest_at(location.mailbox, i64::from(location.uid), location.flags, location.modseq, raw, parsed, arrival)
+        let Location { mailbox, uid, flags, modseq } = *location;
+        self.ingest_at(mailbox, i64::from(uid), flags, modseq, raw, parsed, None, arrival)
+    }
+
+    /// Store one downloaded message, saying whether it is encrypted.
+    ///
+    /// Inputs: as [`Store::ingest_as`], plus where the parsed form is from:
+    /// whether the message is encrypted, and whether the form says something
+    /// of its inside. That is stored in the transaction that stores the
+    /// message, so none is ever there without it. Returns as
+    /// [`Store::ingest`].
+    pub fn ingest_known(
+        &self,
+        location: &Location,
+        raw: &[u8],
+        parsed: &ParsedMessage,
+        source: TextSource,
+        arrival: Arrival,
+    ) -> Result<Ingested> {
+        let Location { mailbox, uid, flags, modseq } = *location;
+        self.ingest_at(mailbox, i64::from(uid), flags, modseq, raw, parsed, Some(source), arrival)
     }
 
     /// Store one message with a copy at any UID, a negative one being a
     /// local placeholder.
     ///
     /// Inputs: the mailbox, the UID, the copy's flags and MODSEQ, the raw
-    /// bytes, their parsed form and how the copy was come across (see
+    /// bytes, their parsed form, where that is from (`None`
+    /// when nobody looked: then it is taken to be the message as it was sent,
+    /// with nothing decrypted; a message that is stored already keeps what is
+    /// known of it, unless it gets these bytes in place of its own) and how the copy was come across (see
     /// [`Store::ingest_as`]). A positive UID (a server copy) adopts a
     /// locally filed sent message with the same Message-ID (or, where the
     /// server gave the copy an id of its own, the one it names as the
@@ -71,6 +97,7 @@ impl Store {
         modseq: Option<u64>,
         raw: &[u8],
         parsed: &ParsedMessage,
+        source: Option<TextSource>,
         arrival: Arrival,
     ) -> Result<Ingested> {
         let hash = self.store_message_file(raw)?;
@@ -109,14 +136,30 @@ impl Store {
             }
 
             let (message, thread, is_new) = match existing {
-                Some((message, thread)) => (message, thread, false),
+                Some((message, thread)) => {
+                    if replaced.is_some() {
+                        // What was known was about the bytes it had before. A
+                        // row that has a stand-in still has it, and stays unknown.
+                        tx.execute(
+                            "UPDATE message SET encrypted = ?2, encryption_known = ?3 AND (encryption_known OR NOT encrypted)
+                             WHERE id = ?1",
+                            params![
+                                message,
+                                source.is_some_and(TextSource::is_encrypted),
+                                source.is_some_and(TextSource::is_known)
+                            ],
+                        )?;
+                    }
+                    (message, thread, false)
+                }
                 None => {
                     let thread = assign_thread(tx, AccountId(account), parsed)?;
                     let sender = parsed.from.first();
                     tx.execute(
                         "INSERT INTO message (account_id, content_hash, message_id, thread_id, date, subject,
-                                              from_name, from_email, preview, size, has_attachments, has_html, id)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                              from_name, from_email, preview, size, has_attachments, has_html, id,
+                                              encrypted, encryption_known, outside_only)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
                         params![
                             account,
                             &hash.0[..],
@@ -131,6 +174,9 @@ impl Store {
                             parsed.attachments.iter().any(|a| !a.inline),
                             parsed.has_html,
                             crate::waiting::first_message_id(tx)?,
+                            source.is_some_and(TextSource::is_encrypted),
+                            source.is_some_and(TextSource::is_known),
+                            source.is_none_or(TextSource::is_outside_only),
                         ],
                     )?;
                     let message = tx.last_insert_rowid();
@@ -333,7 +379,7 @@ impl Store {
     /// Convert raw message files stored before compression to compressed ones.
     ///
     /// Input: the most files to convert in this call. Safe to run while the
-    /// store is in use and to interrupt; see [`crate::blobs::BlobStore::compress_plain`].
+    /// store is in use and to interrupt; see `crate::blobs::BlobStore::compress_plain`.
     /// Each converted file is deleted again, under the write lock, when no
     /// row uses it (its message was purged while it was being converted).
     /// Returns how many were converted and whether more may remain.
@@ -353,8 +399,28 @@ impl Store {
     /// system's search index gets a removal note (see
     /// [`Store::system_search_removed`]). Returns the ids of the deleted
     /// messages, which the caller must also remove from the search indexes.
+    /// One with a queued action stays until that is settled, and one that was
+    /// moved until the mailbox it went to was read since.
     pub fn purge_orphans(&self, account: AccountId) -> Result<Vec<DocId>> {
-        let orphans = self.write(|tx| delete_orphans(tx, account))?;
+        self.purge_except(account, KEEP_QUEUED)
+    }
+
+    /// [`Store::purge_orphans`] after a sync that could not read every mailbox.
+    ///
+    /// Input: the account. A message may have a copy the sync did not see, so
+    /// one that waits for something (a forwarded or answered mark, the rules)
+    /// stays as well. Returns as [`Store::purge_orphans`].
+    pub fn purge_orphans_so_far(&self, account: AccountId) -> Result<Vec<DocId>> {
+        self.purge_except(account, KEEP_WAITING)
+    }
+
+    /// The body of [`Store::purge_orphans`].
+    ///
+    /// Inputs: the account and which messages stay, as for
+    /// [`delete_orphans_except`].
+    fn purge_except(&self, account: AccountId, keep: &str) -> Result<Vec<DocId>> {
+        let keep = format!("({keep} OR {MOVED_UNSEEN})");
+        let orphans = self.write(|tx| delete_orphans_except(tx, account, &keep))?;
         let mut ids = Vec::with_capacity(orphans.len());
         for (id, hash) in &orphans {
             self.discard_stored_hash(hash);
@@ -363,6 +429,24 @@ impl Store {
         Ok(ids)
     }
 }
+
+/// SQL that holds for a message whose deletion for good is queued.
+const KEEP_DELETIONS: &str =
+    "EXISTS (SELECT 1 FROM action a WHERE a.message_id = message.id AND a.kind = 'delete' AND a.state = 'pending')";
+
+/// SQL that holds for a message with anything queued: deleting it would drop
+/// that too.
+const KEEP_QUEUED: &str = "EXISTS (SELECT 1 FROM action a WHERE a.message_id = message.id AND a.state = 'pending')";
+
+/// SQL that holds for a message with anything queued or waiting.
+const KEEP_WAITING: &str = "(message.marks_waiting != 0 OR message.rules_state != 0
+    OR EXISTS (SELECT 1 FROM copied_move c WHERE c.message_id = message.id)
+    OR EXISTS (SELECT 1 FROM action a WHERE a.message_id = message.id AND a.state = 'pending'))";
+
+/// SQL that holds for a message the server moved to a mailbox that was not
+/// read to its end since: it has a copy there that is not known here.
+const MOVED_UNSEEN: &str = "EXISTS (SELECT 1 FROM action a JOIN mailbox d ON d.id = a.dest_mailbox_id
+    WHERE a.message_id = message.id AND a.state = 'done' AND a.answered_at >= d.read_at)";
 
 /// Delete an account's messages that have no copy left, in a transaction.
 ///
@@ -375,14 +459,21 @@ impl Store {
 /// stored is never taken for an orphan. Returns the id and stored content
 /// hash of each deleted message; the caller deletes the files after the commit.
 pub(crate) fn delete_orphans(tx: &Transaction<'_>, account: AccountId) -> Result<Vec<(i64, Vec<u8>)>> {
-    let mut stmt = tx.prepare(
+    delete_orphans_except(tx, account, KEEP_DELETIONS)
+}
+
+/// [`delete_orphans`] with the choice which messages stay.
+///
+/// Inputs: the transaction, the account and an SQL condition on `message` that
+/// holds for those that stay without a copy. Returns as [`delete_orphans`].
+fn delete_orphans_except(tx: &Transaction<'_>, account: AccountId, keep: &str) -> Result<Vec<(i64, Vec<u8>)>> {
+    let mut stmt = tx.prepare(&format!(
         "DELETE FROM message
          WHERE account_id = ?1
            AND NOT EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = message.id)
-           AND NOT EXISTS (SELECT 1 FROM action a
-                           WHERE a.message_id = message.id AND a.kind = 'delete' AND a.state = 'pending')
-         RETURNING id, content_hash, system_search",
-    )?;
+           AND NOT {keep}
+         RETURNING id, content_hash, system_search"
+    ))?;
     let deleted: Vec<(i64, Vec<u8>, bool)> = stmt
         .query_map([account.0], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;

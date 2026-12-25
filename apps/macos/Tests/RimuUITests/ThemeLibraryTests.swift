@@ -99,7 +99,7 @@ final class ThemeLibraryTests: XCTestCase {
     }
 
     /// Removing the selected theme switches to Arctic; restoring brings back the theme and the selection.
-    func testRemoveAndRestore() {
+    func testRemoveAndRestore() throws {
         let library: ThemeLibrary = ThemeLibrary(folder: folder, store: MemoryPreferences())
         library.importTheme(data: file("One"), fileName: "1.json")
         library.importTheme(data: file("Two"), fileName: "2.json")
@@ -109,13 +109,13 @@ final class ThemeLibraryTests: XCTestCase {
         XCTAssertTrue(removed.wasSelected)
         XCTAssertEqual(library.active.name, "Arctic")
         XCTAssertEqual(library.imported.map(\.name), ["One"])
-        library.restore(removed)
+        try library.restore(removed)
         XCTAssertEqual(library.imported.map(\.name), ["One", "Two"])
         XCTAssertEqual(library.active.name, "Two")
         library.select("Monokai")
         guard let other = library.remove("One") else { return XCTFail("not removed") }
         XCTAssertFalse(other.wasSelected)
-        library.restore(other)
+        try library.restore(other)
         XCTAssertEqual(library.imported.map(\.name), ["One", "Two"], "back in its place")
         XCTAssertEqual(library.active.name, "Monokai")
     }

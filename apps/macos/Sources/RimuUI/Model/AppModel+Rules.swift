@@ -77,12 +77,14 @@ extension AppModel {
     /// back at its place among its account's rules. A failure shows as a notice.
     ///
     /// - Parameter removed: The removed rule.
-    func restoreRule(_ removed: RemovedRule) async {
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func restoreRule(_ removed: RemovedRule) async -> Bool {
         let rule: RuleInfo = removed.rule
         let draft: RuleDraftInfo = RuleDraftInfo(
             accountId: rule.accountId, name: rule.name, enabled: rule.enabled, mode: rule.mode,
             conditions: rule.conditions, actions: rule.actions)
         let service: MailService = self.service
+        var isBack: Bool = true
         do {
             try await Background.run {
                 let id: Int64 = try service.createRule(draft: draft)
@@ -93,8 +95,13 @@ extension AppModel {
             }
         } catch {
             notice = "Could not bring the rule back: \(ErrorText.describe(error))"
+            isBack = false
         }
-        await rules.load()
+        if let error = await rules.load(), isBack {
+            notice = "Could not bring the rule back: \(ErrorText.describe(error))"
+            isBack = false
+        }
+        return isBack
     }
 
     // MARK: The editor

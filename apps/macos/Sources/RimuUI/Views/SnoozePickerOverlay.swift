@@ -21,7 +21,7 @@ struct SnoozePickerOverlay: View {
                 size: LaterPicker.size(of: stage, purpose: .snooze, now: picker.now, scale: Metrics.factor), in: frame)
             LaterPicker(
                 purpose: .snooze, anchor: anchor, now: picker.now, opensAt: stage,
-                onChoose: { date in Task { await model.chooseSnooze(until: date) } },
+                onChoose: { date in model.startChosenSnooze(until: date) },
                 onClose: { model.closeSnoozePicker() }
             )
             .fixedSize()

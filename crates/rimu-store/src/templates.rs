@@ -14,7 +14,7 @@
 //! when the template is saved, and is deleted by
 //! [`Store::collect_template_files`] only once no row refers to it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -121,7 +121,7 @@ fn files_of(conn: &Connection, id: i64) -> Result<Vec<TemplateFile>> {
 
 /// Whether a key is plain hex: 1 to 64 characters of `0-9a-f`, so that it can
 /// never name a path.
-fn valid_key(key: &str) -> bool {
+pub(crate) fn valid_key(key: &str) -> bool {
     !key.is_empty() && key.len() <= 64 && key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
@@ -142,13 +142,59 @@ fn size_on_disk(dir: &Path, key: &str) -> Option<u64> {
     meta.is_file().then_some(meta.len())
 }
 
-/// Insert the file rows of a template, in order.
+/// Insert a template without files, under an id no template had before.
+///
+/// Inputs: a transaction, its name, which no other may have, its subject and
+/// text, and the permanent key it had before, if it had one. That is used
+/// unless it is malformed or another template has it; otherwise the template
+/// gets a new random one. Returns its id.
+pub(crate) fn insert_template(
+    tx: &Transaction<'_>,
+    name: &str,
+    subject: &str,
+    markdown: &str,
+    key: Option<&str>,
+) -> Result<i64> {
+    let key = key.filter(|key| valid_key(key)).unwrap_or_default();
+    tx.execute(
+        "INSERT INTO template (id, name, name_key, subject, markdown, key)
+         SELECT 1 + max(coalesce((SELECT max(id) FROM template), 0), coalesce((SELECT max(id) FROM template_removed), 0)),
+                ?1, ?2, ?3, ?4,
+                CASE WHEN ?5 = '' OR EXISTS (SELECT 1 FROM template WHERE key = ?5)
+                     THEN lower(hex(randomblob(16))) ELSE ?5 END",
+        params![name, name_key(name), subject, markdown, key],
+    )?;
+    let id = tx.last_insert_rowid();
+    tx.execute("UPDATE template_removed SET key = '' WHERE key = ?1", params![key])?;
+    Ok(id)
+}
+
+/// Keep in a new database which templates the user removed from the old one.
+///
+/// Inputs: a transaction and their permanent keys, after every template that
+/// is left was put back. Each gets an id that no template has. The next
+/// recovery may read the same backup again.
+pub(crate) fn keep_removed_keys(tx: &Transaction<'_>, keys: &BTreeSet<String>) -> Result<()> {
+    let mut stmt = tx.prepare(
+        "INSERT INTO template_removed (id, key)
+         SELECT 1 + max(coalesce((SELECT max(id) FROM template), 0), coalesce((SELECT max(id) FROM template_removed), 0)), ?1
+         WHERE NOT EXISTS (SELECT 1 FROM template WHERE key = ?1)",
+    )?;
+    for key in keys.iter().filter(|key| valid_key(key)) {
+        stmt.execute([key])?;
+    }
+    Ok(())
+}
+
+/// Insert the file rows of a template, in order, each with the template's
+/// permanent key.
 ///
 /// Inputs: a transaction, the template id and the files (sizes already
 /// taken from disk).
-fn insert_files(tx: &Transaction<'_>, id: i64, files: &[TemplateFile]) -> Result<()> {
+pub(crate) fn insert_files(tx: &Transaction<'_>, id: i64, files: &[TemplateFile]) -> Result<()> {
     let mut stmt = tx.prepare(
-        "INSERT INTO template_file (template_id, position, filename, mime, size, key) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO template_file (template_id, position, filename, mime, size, key, template_key)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT key FROM template WHERE id = ?1))",
     )?;
     for (position, file) in files.iter().enumerate() {
         stmt.execute(params![id, position as i64, file.filename, file.mime, file.size as i64, file.key])?;
@@ -225,12 +271,54 @@ impl Store {
     /// [`Store::save_template`] is given it. Returns the record, with the
     /// key and the size, or an error when the file cannot be written.
     pub fn store_template_file(&self, filename: &str, mime: &str, data: &[u8]) -> Result<TemplateFile> {
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random)
+            .map_err(|e| StoreError::io(&self.template_files, std::io::Error::other(e.to_string())))?;
+        let key: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        self.write_template_file(&key, data)?;
+        Ok(TemplateFile { filename: filename.to_string(), mime: mime.to_string(), size: data.len() as u64, key })
+    }
+
+    /// Write a file of a template under the key it had before.
+    ///
+    /// Inputs: the key, the file name, its media type and its bytes. As
+    /// [`Store::store_template_file`]; a file that is there with the same
+    /// bytes is used as it is, also by several templates. A key never names
+    /// other bytes, so anything else found there is damaged and is replaced:
+    /// the caller must be sure that these bytes are the key's. Returns the
+    /// record, or `None` with nothing written when the key is malformed or
+    /// what is there can be neither read nor replaced.
+    pub(crate) fn store_template_file_as(
+        &self,
+        key: &str,
+        filename: &str,
+        mime: &str,
+        data: &[u8],
+    ) -> Result<Option<TemplateFile>> {
+        if !valid_key(key) {
+            return Ok(None);
+        }
+        match self.template_file_data(key) {
+            Ok(Some(there)) if there == data => {}
+            Ok(None | Some(_)) => self.write_template_file(key, data)?,
+            Err(_) => {
+                if self.write_template_file(key, data).is_err() {
+                    return Ok(None);
+                }
+            }
+        }
+        let (filename, mime, key) = (filename.to_string(), mime.to_string(), key.to_string());
+        Ok(Some(TemplateFile { filename, mime, size: data.len() as u64, key }))
+    }
+
+    /// Write bytes under a key, whole or not at all.
+    ///
+    /// Inputs: a valid key and the bytes. Returns an error when the file
+    /// cannot be written.
+    fn write_template_file(&self, key: &str, data: &[u8]) -> Result<()> {
         static WRITES: AtomicU64 = AtomicU64::new(0);
         let dir = &self.template_files;
-        let mut random = [0u8; 16];
-        getrandom::fill(&mut random).map_err(|e| StoreError::io(dir, std::io::Error::other(e.to_string())))?;
-        let key: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-        let path = dir.join(&key);
+        let path = dir.join(key);
         let tmp = dir.join(format!(".{key}.{}.{}.tmp", std::process::id(), WRITES.fetch_add(1, Ordering::Relaxed)));
         let write = || -> std::io::Result<()> {
             std::fs::create_dir_all(dir)?;
@@ -246,8 +334,7 @@ impl Store {
         write().map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
             StoreError::io(path.clone(), e)
-        })?;
-        Ok(TemplateFile { filename: filename.to_string(), mime: mime.to_string(), size: data.len() as u64, key })
+        })
     }
 
     /// The bytes of a template file.
@@ -316,13 +403,7 @@ impl Store {
                 Err(refusal) => return Ok(refusal),
             };
             let id = match id {
-                None => {
-                    tx.execute(
-                        "INSERT INTO template (name, name_key, subject, markdown) VALUES (?1, ?2, ?3, ?4)",
-                        params![name, key, subject, markdown],
-                    )?;
-                    tx.last_insert_rowid()
-                }
+                None => insert_template(tx, name, subject, markdown, None)?,
                 Some(id) => {
                     tx.execute(
                         "UPDATE template SET name = ?1, name_key = ?2, subject = ?3, markdown = ?4 WHERE id = ?5",
@@ -358,6 +439,10 @@ impl Store {
                 return Ok(None);
             };
             removed.files = files_of(tx, id.0)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO template_removed (id, key) SELECT id, key FROM template WHERE id = ?1",
+                params![id.0],
+            )?;
             // The file rows go with the template (ON DELETE CASCADE).
             tx.execute("DELETE FROM template WHERE id = ?1", params![id.0])?;
             Ok(Some(removed))
@@ -367,7 +452,7 @@ impl Store {
     /// Put a removed template back with its files (undo of a removal).
     ///
     /// Input: the row [`Store::remove_template`] returned. It comes back
-    /// with its id and its files in order. Returns `true` when it was put
+    /// with its id, its permanent key and its files in order. Returns `true` when it was put
     /// back and `false`, changing nothing, when it could not be: its id is in
     /// use again, another template has its name ignoring case, or the bytes
     /// of one of its files are gone.
@@ -387,12 +472,15 @@ impl Store {
                 }
             };
             let inserted = tx.execute(
-                "INSERT OR IGNORE INTO template (id, name, name_key, subject, markdown) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT OR IGNORE INTO template (id, name, name_key, subject, markdown, key)
+                 VALUES (?1, ?2, ?3, ?4, ?5,
+                         coalesce((SELECT key FROM template_removed WHERE id = ?1 AND key != ''), lower(hex(randomblob(16)))))",
                 params![removed.id.0, name, name_key(name), removed.subject, removed.markdown],
             )?;
             if inserted == 0 {
                 return Ok(false);
             }
+            tx.execute("UPDATE template_removed SET key = '' WHERE id = ?1", params![removed.id.0])?;
             insert_files(tx, removed.id.0, &files)?;
             Ok(true)
         })
@@ -725,5 +813,47 @@ mod tests {
         assert!(!store.restore_template(&removed).unwrap());
         assert_eq!(store.templates().unwrap(), vec![saved]);
         assert!(store.template_file_data(&used.key).unwrap().is_some());
+    }
+
+    /// The permanent keys: of each template by name, and those its files name.
+    fn permanent_keys(store: &Store) -> Vec<(String, String, Vec<String>)> {
+        let read = |conn: &Connection| {
+            let mut files = conn.prepare("SELECT template_key FROM template_file WHERE template_id = ?1 ORDER BY id")?;
+            let mut stmt = conn.prepare("SELECT id, name, key FROM template ORDER BY name_key")?;
+            let rows = stmt.query_map([], |row| {
+                let of_files = files.query_map([row.get::<_, i64>(0)?], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+                Ok((row.get(1)?, row.get(2)?, of_files))
+            })?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        };
+        store.read(read).unwrap()
+    }
+
+    /// A template keeps its permanent key when it is edited and when it is
+    /// removed and put back, also when others came and went between, and its
+    /// files name it.
+    #[test]
+    fn a_template_keeps_its_permanent_key() {
+        let (_dir, store) = fixture();
+        let file = |name: &str| store.store_template_file(name, "text/plain", b"x").unwrap();
+        let one = add_with(&store, "One", &[file("a"), file("b")]);
+        let key = permanent_keys(&store).remove(0).1;
+        assert!(valid_key(&key) && key.len() == 32, "{key}");
+        let expected = |name: &str, files: usize| vec![(name.to_string(), key.clone(), vec![key.clone(); files])];
+        assert_eq!(permanent_keys(&store), expected("One", 2));
+
+        let saved = store.save_template(Some(one.id), "Other", "New", "New", &[file("c")]).unwrap();
+        assert!(matches!(saved, SaveTemplate::Saved(_)));
+        assert_eq!(permanent_keys(&store), expected("Other", 1));
+
+        for _ in 0..2 {
+            let removed = store.remove_template(one.id).unwrap().unwrap();
+            let between = add(&store, "Between");
+            assert_ne!(between.id, one.id, "the id is not used again");
+            assert_ne!(permanent_keys(&store)[0].1, key);
+            store.remove_template(between.id).unwrap();
+            assert!(store.restore_template(&removed).unwrap());
+            assert_eq!(permanent_keys(&store), expected("Other", 1));
+        }
     }
 }

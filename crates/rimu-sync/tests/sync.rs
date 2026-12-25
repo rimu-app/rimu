@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use fake_imap::{AppendRefusal, FakeMailbox, FakeMessage, Mailboxes};
 use rimu_core::Core;
-use rimu_store::{AccountId, Flags, MailboxId, MailboxRole, SyncCursor};
+use rimu_store::{AccountId, Flags, MailboxId, MailboxRole, OutboxId, OutboxState, SyncCursor};
 use rimu_sync::{
     create_mailbox_on, flush_actions, login, sync_account, sync_account_with, watch_mailbox, SyncError, SyncProgress,
     SyncReport,
@@ -726,6 +726,7 @@ async fn sent_mail_is_copied_to_the_sent_mailbox_and_comes_back_as_one_message()
         sign: None,
         footer: None,
         marks: None,
+        files: &[],
     };
     let id = core.store().enqueue_outgoing(&outgoing, 0, 0).unwrap();
     assert!(core.store().claim_outgoing(id).unwrap());
@@ -744,8 +745,9 @@ async fn sent_mail_is_copied_to_the_sent_mailbox_and_comes_back_as_one_message()
 }
 
 /// Queue a message, let the SMTP server "accept" it and file it locally in
-/// Sent, as a send does; it then waits for its copy on the server.
-fn sent_and_waiting_for_its_copy(core: &Core, account: AccountId, raw: &[u8]) {
+/// Sent, as a send does; it then waits for its copy on the server. Returns
+/// its outbox entry.
+fn sent_and_waiting_for_its_copy(core: &Core, account: AccountId, raw: &[u8]) -> OutboxId {
     let rcpt = vec!["anna@example.com".to_string()];
     let outgoing = rimu_store::NewOutgoing {
         account,
@@ -758,11 +760,13 @@ fn sent_and_waiting_for_its_copy(core: &Core, account: AccountId, raw: &[u8]) {
         sign: None,
         footer: None,
         marks: None,
+        files: &[],
     };
     let id = core.store().enqueue_outgoing(&outgoing, 0, 0).unwrap();
     assert!(core.store().claim_outgoing(id).unwrap());
     assert!(core.store().mark_outgoing_sent(id, true).unwrap());
     assert!(core.file_sent_locally(account, id, raw).unwrap());
+    id
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -834,6 +838,81 @@ async fn a_sent_copy_waits_while_the_server_lists_no_sent_mailbox_and_the_pass_g
     let report = sync(&core, account, addr).await;
     assert_eq!(report.sent_copies, 1, "{report:?}");
     assert!(core.store().outbox(account).unwrap().is_empty());
+}
+
+/// A sent message whose file is gone waits for its copy by itself: the other
+/// copies go up and the mailboxes are synced.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sent_copy_that_cannot_be_read_holds_up_nothing_else() {
+    let state = server_state();
+    state
+        .lock()
+        .unwrap()
+        .insert("Sent".into(), FakeMailbox { attributes: "\\Sent".into(), uidvalidity: 1, ..Default::default() });
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let files = dir.path().join("store").join("messages");
+    let stored = |known: &BTreeMap<std::path::PathBuf, Vec<u8>>| -> BTreeMap<std::path::PathBuf, Vec<u8>> {
+        let mut found = BTreeMap::new();
+        let mut folders = vec![files.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if !known.contains_key(&path) {
+                    found.insert(path.clone(), std::fs::read(&path).unwrap());
+                }
+            }
+        }
+        found
+    };
+    let before = stored(&BTreeMap::new());
+    let (first, second) = (raw("sent-1@x", "First sent", "One."), raw("sent-2@x", "Second sent", "Two."));
+    let first_id = sent_and_waiting_for_its_copy(&core, account, &first);
+    let lost = stored(&before);
+    assert_eq!(lost.len(), 1);
+    sent_and_waiting_for_its_copy(&core, account, &second);
+    for (damaged, text) in [(false, "gone"), (true, "damaged")] {
+        for path in lost.keys() {
+            if damaged {
+                std::fs::write(path, b"not what was sent").unwrap();
+            } else {
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+        let uid = if damaged { 4 } else { 3 };
+        let new = raw(&format!("new-{uid}@x"), "Fresh news", "Hello again.");
+        state.lock().unwrap().get_mut("INBOX").unwrap().messages.insert(uid, message("", new));
+
+        let report = sync(&core, account, addr).await;
+        let copied = usize::from(!damaged);
+        assert_eq!((report.sent_copies, &report.sent_copies_unreadable), (copied, &vec![first_id]), "{text}: {report:?}");
+        assert_eq!(report.new_messages, 1, "{text}: {report:?}");
+        assert_eq!(state.lock().unwrap()["Sent"].messages.values().map(|m| &m.raw).collect::<Vec<_>>(), [&second]);
+        let outbox = core.store().outbox(account).unwrap();
+        assert_eq!(outbox.iter().map(|item| item.state).collect::<Vec<_>>(), [OutboxState::Sent], "{text}");
+        assert!(core.store().due_outgoing(account, i64::MAX).unwrap().is_empty(), "{text}: not sent again");
+    }
+
+    // With the file back, its copy goes up like any other. Another message
+    // that cannot be read now is reported as itself.
+    for (path, bytes) in &lost {
+        std::fs::write(path, bytes).unwrap();
+    }
+    let before = stored(&BTreeMap::new());
+    let third_id = sent_and_waiting_for_its_copy(&core, account, &raw("sent-3@x", "Third sent", "Three."));
+    for path in stored(&before).keys() {
+        std::fs::remove_file(path).unwrap();
+    }
+    assert_ne!(third_id, first_id);
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.sent_copies, &report.sent_copies_unreadable), (1, &vec![third_id]), "{report:?}");
+    assert_eq!(state.lock().unwrap()["Sent"].messages.len(), 2);
+    let outbox = core.store().outbox(account).unwrap();
+    assert_eq!(outbox.iter().map(|item| (item.id, item.state)).collect::<Vec<_>>(), [(third_id, OutboxState::Sent)]);
+    assert!(core.store().due_outgoing(account, i64::MAX).unwrap().is_empty(), "not sent again");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1459,6 +1538,33 @@ fn rule_on_subject(core: &Core, account: AccountId, name: &str, text: &str, acti
         actions,
     };
     core.create_rule(&draft).unwrap();
+}
+
+/// New mail seen first in another mailbox waits for the look at the Inbox.
+/// The rules run on it once the Inbox is listed, however often the server
+/// refused that before.
+#[tokio::test(flavor = "multi_thread")]
+async fn new_mail_waits_for_the_rules_until_the_inbox_is_listed() {
+    let state = server_state();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    rule_on_subject(&core, account, "Star", "Dinner", vec![rimu_store::RuleAction::Star]);
+    sync(&core, account, addr).await;
+    {
+        let mut boxes = state.lock().unwrap();
+        let dinner = || message("", raw("6@x", "Dinner", "Pasta?"));
+        boxes.get_mut("Archive").unwrap().messages.insert(9, dinner());
+        let inbox = boxes.get_mut("INBOX").unwrap();
+        inbox.messages.insert(3, dinner());
+        inbox.refuse_search = true;
+    }
+    for _ in 0..2 {
+        assert!(sync(&core, account, addr).await.rules.rules.is_empty(), "not seen in the Inbox yet");
+    }
+    state.lock().unwrap().get_mut("INBOX").unwrap().refuse_search = false;
+    let report = sync(&core, account, addr).await;
+    assert_eq!(report.rules.rules.iter().map(|rule| rule.acted).collect::<Vec<_>>(), [1], "{report:?}");
+    assert_eq!(state.lock().unwrap()["INBOX"].messages[&3].flags, "\\Flagged");
 }
 
 #[tokio::test(flavor = "multi_thread")]

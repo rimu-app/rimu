@@ -112,7 +112,9 @@ public final class AppLauncher {
         let recover: @Sendable (URL) throws -> RecoveryResult = steps.recover
         do {
             let result: RecoveryResult = try await Background.run { try recover(directory.url) }
-            await open(directory, heldMessages: Int(result.salvaged.outbox + (result.fromBackup?.outbox ?? 0)))
+            await open(
+                directory, heldMessages: Int(result.salvaged.outbox + (result.fromBackup?.outbox ?? 0)),
+                loss: BackupText.lossBanner(for: result.lost, hasBackup: result.fromBackup != nil))
         } catch {
             await restoreFailed(error, in: directory)
         }
@@ -148,7 +150,8 @@ public final class AppLauncher {
     /// - Parameters:
     ///   - directory: The data directory.
     ///   - heldMessages: How many messages a recovery just put into the Outbox.
-    private func open(_ directory: DataDirectory, heldMessages: Int = 0) async {
+    ///   - loss: The banner about what that recovery could not put back.
+    private func open(_ directory: DataDirectory, heldMessages: Int = 0, loss: BannerContent? = nil) async {
         let openCore: @Sendable (URL) throws -> MailService = steps.open
         let service: MailService
         do {
@@ -160,6 +163,7 @@ public final class AppLauncher {
         }
         let model: AppModel = steps.makeModel(service, directory)
         model.backup.heldMessages = heldMessages
+        model.backup.recoveryLoss = loss
         isWorking = false
         restoreFailure = nil
         state = .ready(model)
@@ -194,11 +198,9 @@ public final class AppLauncher {
     ///
     /// - Parameter model: The window model.
     private func start(_ model: AppModel) async {
-        RimuAppDelegate.prepareForQuit = { [weak model] in
-            _ = await model?.prepareForQuit(timeout: RimuAppDelegate.quitTimeout)
-        }
+        RimuAppDelegate.quitWork = model.quitWork(timeout: RimuAppDelegate.quitTimeout)
         RimuAppDelegate.openSpotlightItem = { [weak model] identifier in
-            Task { await model?.openSpotlightItem(identifier) }
+            model?.startOpeningSpotlightItem(identifier)
         }
         RimuAppDelegate.openMessageFile = { [weak model] url in
             Task { await model?.openMessageFile(url) }

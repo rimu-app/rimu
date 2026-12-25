@@ -191,6 +191,31 @@ impl Store {
     /// result.
     pub(crate) fn write<T>(&self, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
         let mut conn = self.writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.write_with(&mut conn, f)
+    }
+
+    /// Run `f` inside a write transaction that is on the disk when this
+    /// returns.
+    ///
+    /// Input: a closure doing the writes, as for [`Store::write`], after which
+    /// a crash of the system or a power failure can lose the last commits.
+    /// This one waits for the disk (some milliseconds), and for everything
+    /// committed before. Returns the closure's result.
+    pub(crate) fn write_to_disk<T>(&self, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+        let mut conn = self.writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        conn.pragma_update(None, "fullfsync", true)?;
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        let result = self.write_with(&mut conn, f);
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "fullfsync", false)?;
+        result
+    }
+
+    /// The transaction of [`Store::write`].
+    ///
+    /// Inputs: the locked writer and the closure. Returns the closure's
+    /// result.
+    fn write_with<T>(&self, conn: &mut Connection, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
         let run = || {
             let tx = conn.transaction()?;
             self.check_active_fence(&tx)?;
@@ -264,16 +289,25 @@ fn back_up_before_update(conn: &Connection, files: (&BlobStore, &Path), backups:
 /// newest former name that exists is taken) and no `rimu.db`, the database
 /// is renamed together with its write-ahead log, so commits that only the
 /// log holds come along. A directory that already has `rimu.db` is left
-/// alone. Returns an error when a file cannot be renamed; the store is then
-/// not opened, so a new empty database never takes the place of the
-/// existing one.
+/// alone. Returns an error when a file cannot be renamed or looked for; the
+/// store is then not opened, so a new empty database never takes the place
+/// of the existing one.
 pub(crate) fn adopt_legacy_database(dir: &Path) -> Result<()> {
-    if dir.join(DB_NAME).exists() {
+    let is_there = |name: &str| {
+        let path = dir.join(name);
+        path.try_exists().map_err(|e| StoreError::io(&path, e))
+    };
+    if is_there(DB_NAME)? {
         return Ok(());
     }
-    let Some(legacy_name) = LEGACY_DB_NAMES.into_iter().find(|name| dir.join(name).exists()) else {
-        return Ok(());
-    };
+    let mut found = None;
+    for name in LEGACY_DB_NAMES {
+        if is_there(name)? {
+            found = Some(name);
+            break;
+        }
+    }
+    let Some(legacy_name) = found else { return Ok(()) };
     for suffix in DB_FILE_SUFFIXES {
         let from = dir.join(format!("{legacy_name}{suffix}"));
         let to = dir.join(format!("{DB_NAME}{suffix}"));

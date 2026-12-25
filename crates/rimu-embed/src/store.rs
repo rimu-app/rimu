@@ -99,10 +99,15 @@ pub struct VectorStore {
     entries: Vec<Entry>,
     /// Doc id to its live entry index.
     index: HashMap<DocId, usize>,
+    /// Docs whose vectors were made from a text they no longer have; in
+    /// memory only (see [`VectorStore::set_stale`]).
+    stale: HashSet<DocId>,
     /// Chunks belonging to dead entries.
     dead_chunks: usize,
-    /// Encoded records not yet written to disk.
+    /// Encoded records not yet written to disk; a flush that fails keeps them.
     pending: Vec<u8>,
+    /// Length of the log up to its last complete flush.
+    written: u64,
 }
 
 /// Normalize `v` and quantize to int8 with a per-vector scale.
@@ -184,8 +189,10 @@ impl VectorStore {
             scales: Vec::new(),
             entries: Vec::new(),
             index: HashMap::new(),
+            stale: HashSet::new(),
             dead_chunks: 0,
             pending: Vec::new(),
+            written: 0,
         };
         let path = dir.join(SEG_NAME);
         let header = encode_header(model_id, dim);
@@ -206,6 +213,7 @@ impl VectorStore {
             f.set_len(valid as u64)?;
             f.sync_all()?;
         }
+        s.written = valid as u64;
         Ok(s)
     }
 
@@ -266,6 +274,7 @@ impl VectorStore {
         }
         fs::rename(&tmp, self.dir.join(SEG_NAME))?;
         sync_dir(&self.dir);
+        self.written = buf.len() as u64;
         self.pending.clear();
         if with_data {
             self.compact_memory();
@@ -308,15 +317,35 @@ impl VectorStore {
 
     /// Mark `doc` dead in RAM if present.
     fn apply_remove(&mut self, doc: DocId) {
+        self.stale.remove(&doc);
         if let Some(i) = self.index.remove(&doc) {
             self.entries[i].alive = false;
             self.dead_chunks += self.entries[i].count;
         }
     }
 
-    /// Whether `doc` has vectors stored.
+    /// Say which docs have vectors of a text they no longer have.
+    ///
+    /// Input: their ids, which replace those given before. Searches pass
+    /// over them and [`VectorStore::is_current`] is false for them, until
+    /// they are removed or replaced.
+    pub fn set_stale(&mut self, docs: impl IntoIterator<Item = DocId>) {
+        self.stale = docs.into_iter().filter(|doc| self.index.contains_key(doc)).collect();
+    }
+
+    /// Whether `doc` has vectors that were made from the text it has now.
+    pub fn is_current(&self, doc: DocId) -> bool {
+        self.contains(doc) && !self.stale.contains(&doc)
+    }
+
+    /// Whether `doc` has vectors stored, stale ones included.
     pub fn contains(&self, doc: DocId) -> bool {
         self.index.contains_key(&doc)
+    }
+
+    /// The ids of the docs stored, in no set order.
+    pub fn doc_ids(&self) -> impl Iterator<Item = DocId> + '_ {
+        self.index.keys().copied()
     }
 
     /// Number of docs stored.
@@ -356,7 +385,7 @@ impl VectorStore {
     }
 
     /// Top-`k` docs by max cosine similarity to `query`, best first, optionally
-    /// restricted to `allow`. A wrong-length query returns nothing.
+    /// restricted to `allow`, without stale docs. A wrong-length query returns nothing.
     pub fn search(&self, query: &[f32], k: usize, allow: Option<&HashSet<DocId>>) -> Vec<(DocId, f32)> {
         if k == 0 || query.len() != self.dim || self.index.is_empty() {
             return Vec::new();
@@ -371,6 +400,7 @@ impl VectorStore {
                 .fold(f32::NEG_INFINITY, f32::max);
             Cand { score: best * qs, doc: e.doc }
         };
+        let is_searched = |doc: &DocId| self.stale.is_empty() || !self.stale.contains(doc);
         let merge = |mut a: BinaryHeap<Cand>, b: BinaryHeap<Cand>| {
             for c in b {
                 push_top(&mut a, c, k);
@@ -380,7 +410,7 @@ impl VectorStore {
         let heap = match allow {
             Some(set) => {
                 let ids: Vec<&Entry> =
-                    set.iter().filter_map(|d| self.index.get(d)).map(|&i| &self.entries[i]).collect();
+                    set.iter().filter(|d| is_searched(d)).filter_map(|d| self.index.get(d)).map(|&i| &self.entries[i]).collect();
                 ids.par_chunks(SCAN_BLOCK)
                     .map(|blk| {
                         let mut h = BinaryHeap::new();
@@ -394,7 +424,7 @@ impl VectorStore {
                 .par_chunks(SCAN_BLOCK)
                 .map(|blk| {
                     let mut h = BinaryHeap::new();
-                    blk.iter().filter(|e| e.alive).for_each(|e| push_top(&mut h, score_entry(e), k));
+                    blk.iter().filter(|e| e.alive && is_searched(&e.doc)).for_each(|e| push_top(&mut h, score_entry(e), k));
                     h
                 })
                 .reduce(BinaryHeap::new, merge),
@@ -408,7 +438,9 @@ impl VectorStore {
     ///
     /// Compacts (atomic temp-file rewrite) when dead chunks exceed 20% of all
     /// chunks; otherwise appends pending records and fsyncs. A crash mid-append
-    /// leaves a torn tail that the next open discards.
+    /// leaves a torn tail that the next open discards. After an error the
+    /// changes are still pending: the next call writes all of them, over
+    /// whatever part this one wrote.
     pub fn flush(&mut self) -> anyhow::Result<()> {
         let total = self.scales.len();
         if total > 0 && self.dead_chunks * 100 > total * COMPACT_DEAD_PCT {
@@ -418,8 +450,13 @@ impl VectorStore {
             return Ok(());
         }
         let mut f = OpenOptions::new().append(true).open(self.dir.join(SEG_NAME))?;
+        if f.metadata()?.len() > self.written {
+            // Part of a flush that failed: a reader would stop there.
+            f.set_len(self.written)?;
+        }
         f.write_all(&self.pending)?;
         f.sync_data()?;
+        self.written += self.pending.len() as u64;
         self.pending.clear();
         Ok(())
     }

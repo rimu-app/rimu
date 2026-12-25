@@ -3,6 +3,35 @@
 Nov 28, 2026. Companion to the [product brief](brief.md). This file records
 what the code is built from and why. Update it when a choice changes.
 
+## Contents
+
+- **Foundations**: [Rules for dependencies](#rules-for-dependencies),
+  [Shape](#shape), [Choices](#choices), [Bridge](#bridge),
+  [Testing](#testing), [Build order](#build-order)
+- **Data**: [Store](#store), [Backup and recovery](#backup-and-recovery),
+  [Search](#search), [Search model](#search-model),
+  [System search](#system-search), [List previews](#list-previews),
+  [Charsets](#charsets)
+- **Servers**: [Sync](#sync), [finding the servers](#finding-the-servers),
+  [Folder management](#folder-management), [Rules](#rules), [Snooze](#snooze),
+  [Scheduled send](#scheduled-send)
+- **Writing**: [Signatures](#signatures),
+  [Reply recipients](#reply-recipients), [Forwarding](#forwarding),
+  [Answered and forwarded marks](#answered-and-forwarded-marks),
+  [Missing attachment warning](#missing-attachment-warning),
+  [Templates](#templates)
+- **Showing mail**: [Rendering](#rendering), [Tracker list](#tracker-list),
+  [Link cleaning](#link-cleaning), [Names in mail](#names-in-mail),
+  [winmail.dat](#winmaildat),
+  [Files in the text of a message](#files-in-the-text-of-a-message),
+  [Sender logos](#sender-logos), [Translation](#translation),
+  [Accessibility](#accessibility), [Calendar invites](#calendar-invites)
+- **Signing and encryption**: [Signed mail](#signed-mail),
+  [Encrypted mail](#encrypted-mail),
+  [Signing outgoing mail](#signing-outgoing-mail)
+- **Files**: [Saving attachments](#saving-attachments),
+  [Message source and message files](#message-source-and-message-files)
+
 ## Rules for dependencies
 
 1. Take a library when the problem is a protocol or a format with a long tail
@@ -134,12 +163,57 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
 - `action`: the offline queue. A user action is applied to the local rows
   first and replayed to the server on the next sync, after its undo window.
   Undo before sending restores the rows; an action the server refuses is
-  rolled back the same way. A refusal that may pass (`refusals.rs`: a
+  rolled back the same way. Right before its first command an action is
+  claimed (`claim_action`, `action.claimed`), in one statement that finds it
+  still queued: one undone up to then is not sent. Undone after that, the
+  message shows as before at once and the opposite is queued behind the
+  action, which the server may carry out (`undo_action`). A claim blocks
+  nothing: an action whose answer was lost, or that was under way when the
+  app quit, is due as before and sent again, then its opposite. An opposite
+  names the action it reverses by its id (`action.reverses`, migration 0075),
+  since several copies of one message may be on the way between the same
+  mailboxes. The opposite
+  of a move or an added label acts on the copy that action made and on no
+  other (`made_copies.rs`), whose UID is not known yet: it
+  is queued with UID 0, is not due, and gets the UID and UIDVALIDITY that the
+  server names in the answer to that very command (`COPYUID`; also in the
+  answer to an earlier attempt's COPY) once the action has ended
+  (`settle_undone_actions`). Nothing else says which copy it is, and no copy
+  is searched: a new one in the destination may be another client's. So
+  without `COPYUID`, or with one that cannot be read, has a 0 or a UID twice in
+  a set (whichever message that is about), or names a copy that was
+  known there before the command (`KnownUids`), the undo is given up at once:
+  the move or the label stands and counts among `actions_rejected`. The undo
+  of an action that is done (`reverse_action`) is too late then. That holds
+  for every move and label on a server without UIDPLUS once it was sent, and
+  for what was done before migration 0080, as earlier versions kept a copy
+  they had found like one that was named. An undo that was queued on such a
+  copy already waits again since migration 0083, and is given up in the next
+  pass. Every other undo too acts on the copy its
+  action was about, by UID and UIDVALIDITY (`exact_copy`), and is too late
+  when that is gone, whatever other copies there are: flags go back on the
+  copy they were changed on, and only those that were changed; a label goes
+  back through the copy it was taken off through (`action.via_uid`,
+  migration 0077). A move that is refused in the end may have made a named
+  copy before. Whether its original is still there, so that there is nothing
+  to move back, only a sync can say that opened both mailboxes after the
+  refusal and read them to the end (see "Order" under "Sync"); the undo waits
+  for it. A refusal that may pass (`refusals.rs`: a
   response code such as `UNAVAILABLE` or `INUSE`, or words like "try again")
   leaves the action queued instead: it is sent again after a pause that grows
   from a minute to an hour (`postpone_action`, `action.refused_since`,
   migration 0054), later changes to the same message wait for it, and after
-  a day it is rolled back. A moved message shows in its destination at once
+  a day it is rolled back. A refusal ends the claim only when it was of the
+  action's first command and no earlier attempt went unanswered; undone after
+  that, or after half of a flag change, the opposite is still sent. When the
+  server refuses the other half for good, the half it may have taken is
+  changed back there in the same flush (`reject_sent_action`). After an
+  attempt without an answer it may have taken both: the message's flags are
+  read first, and both are changed back as far as they show that
+  (`Action::takes_back`, migration 0068). That change takes the id of the
+  refused one, so it is sent before a move queued since, and the copy that
+  move makes gets the right flags; flags changed later stay. A moved
+  message shows in its destination at once
   through a placeholder copy with a negative UID, replaced by the real UID
   from `COPYUID` when the UIDVALIDITY `COPYUID` names is the one stored for
   the destination (recorded then if the destination has none and no copy
@@ -187,7 +261,14 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   Two more kinds work on labels there: `add_label` keeps the copy acted on
   and puts a placeholder in the label's mailbox; `remove_label` acts on the
   copy in the label's mailbox and drops only that copy. Each is undone by the
-  other once sent.
+  other once sent. A label that a sync found on the message before its turn
+  came is not added again (`Claim::HasLabel`), and an undo leaves it: another
+  client added it.
+  Gmail takes a label off the message, whichever copy stands for it. So
+  before the undo of an added label is sent, also again after a refusal, the
+  label's mailbox is asked for the copy that label made
+  (`ActionTarget::label_copy`, `label_still_there`). With another copy in its
+  place the undo is given up; without any the label is off already.
 - `action_batch` (migration 0060): actions on many messages at once ("mark
   all as read"). The batch is what the app shows and undoes; its actions are
   ordinary `action` rows with `batch_id`, one per copy, written with the
@@ -206,7 +287,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   Right before its commands a group is claimed (`action.claimed`): an action
   undone up to then is not sent, and a claimed one is not taken back but
   reversed, because the server may have it already. The claim ends when the
-  server refuses for now, not when the connection breaks. A refusal rolls
+  server refuses the command for now, not when the connection breaks or the
+  mailbox could not be opened. A refusal rolls
   back the group and is kept on the batch with its reason
   (`action_batch.refused`, `last_error`). Undoing a batch takes back what was
   not sent and queues the opposite, as a batch of its own, for the rest, for
@@ -293,7 +375,15 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   An image's "Reduce file size" choice is stored per attachment
   (`draft_attachment.reduce_file_size`, migration 0043). The core only
   remembers it: the draft keeps the original bytes, and the macOS app
-  makes the smaller copy (ImageIO) and hands that to `send` in its place.
+  makes the smaller copy (ImageIO) and hands that to `send` in its place,
+  with the original beside it (`DraftFile.original`). A message in the
+  outbox keeps what it does not say about its files itself (`outbox_file`,
+  migration 0082, `attached_files.rs`): the original of such a picture, the
+  choice to reduce one, and the name of a picture in the text. The draft it
+  becomes when it is taken back has the files as they were attached; the
+  rows and their files go when the message was sent or is discarded. The
+  smaller copies stay on that draft (`draft_sent_copy`) while nothing in it
+  changes, for Undo of Cancel.
   A draft is saved only once it differs from what its window or quick
   reply started with (`ComposeModel.isUntouched`; for a quick reply the
   start follows its mode and message, so switching those alone saves
@@ -315,7 +405,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   before or after the message went, the search for copies, STORE, UID
   EXPUNGE) is logged and leaves the work for the next pass: the draft stays
   `dirty`, and a tombstone is cleared only after a search answered OK found
-  its copies and their deletion was answered OK. Only a lost connection or
+  its copies and their deletion was answered OK. A round and a delivery pass
+  that overlap take turns (a lock per account, held from before the pending
+  work is read), and right before a deletion the tombstone and its copies are
+  read again (`pending_draft_removal`): if they changed, by another process,
+  nothing is deleted in this pass. Only a lost connection or
   a time limit ends the pass there. Each
   save counts up the draft's `revision` (migration 0025), and an upload
   clears `dirty` only if the draft is still at the revision it uploaded, so
@@ -355,7 +449,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   dropped draft may be open in a window: its id stays in `draft_dropped`,
   and saving under it creates the draft again with a Message-ID of its own.
   Sending or discarding it ends that. A draft from before migration 0052 has
-  no copies known: the next sync compares the server's version with it
+  no copies known (`copies_unrecorded`, migration 0065, on the draft and its
+  tombstone; without that mark "no copies" means that none is its own, and
+  nothing is deleted; with it, everything under its Message-ID goes when it is
+  sent or discarded; it holds for that account only, not for one the draft is
+  moved to): the next sync compares the server's version with it
   (`recognise_draft_copies`), takes one that says the same for its own, and
   otherwise keeps both.
 - `address`: people seen in mail, with how often the user wrote to them and
@@ -393,14 +491,20 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   already taken in, so indexing resumes after a crash. A message whose PDF
   found the parser busy is added to the index but keeps `indexed = 0`; the
   core skips it (in memory) until the parser is free, then indexes it again.
+- `stale_index` (migration 0071): the messages, some of them deleted, of which
+  the search indexes may hold an old text. See "Stale index entries" below.
 - `message.system_search`, `system_search_removed` and `system_search`: the
   books of the feed into the operating system's search. See "System search".
 - A message whose last copy was expunged is deleted only at the end of its
   account's sync pass (`purge_orphans(account)`, which looks at that
   account's messages only, since other accounts sync at the same time), so
   a move seen as "expunge here, appear there" never re-downloads or
-  re-indexes. A message row and its first copy are written in one
-  transaction, so the purge never takes a message being stored.
+  re-indexes. A message with a queued action stays until that is settled, one
+  the server moved until the mailbox it went to was read since,
+  and after a pass that could not read every mailbox to the end so does one
+  that waits for the rules or a mark (`purge_orphans_so_far`). A message row
+  and its first copy are written in one transaction, so the purge never
+  takes a message being stored.
 - A content-addressed file is deleted only when no message, outbox entry or
   draft attachment uses it, checked and deleted under the write lock
   (`remove_blob_if_unused`). The launch conversion of plain `.eml` files
@@ -427,18 +531,66 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   damaged is not noticed until something queues it again.
 - Removing an account deletes its copies, its messages and the account row
   (with everything that cascades from it) in one transaction, then the files
-  no one else uses. Before that the bridge (`Rimu::remove_account`,
+  no one else uses and the search entries. When the search index cannot be
+  written then, the account is removed all the same: every deleted message is
+  noted in the deletion's own transaction (see "Stale index entries"), and
+  the next indexing, also after a restart, removes what is left. Before it deletes anything the bridge (`Rimu::remove_account`,
   `crates/rimu-ffi/src/account_work.rs`) stops the account's sync round,
   delivery pass and live connection, each dropped at its next network wait
   (the store writes in between are synchronous, so none is cut in half),
   and waits until they have ended; until the removal is over, new ones for
-  the account fail with `NotFound`. A sync of that account still running
+  the account fail with `NotFound`. A delivery pass is not dropped at once:
+  it begins no further message (`Core::stop_sending`), and the removal
+  waits up to 10 seconds for the one it is sending. The transaction that
+  deletes the account reads its outbox first, and `remove_account` returns
+  it: a message that was surely not handed to the server as a draft
+  (`RemovedAccount.unsent`), one the server may have with its subject and
+  what is known (`undelivered`). One that was sent is not mentioned.
+  The same transaction keeps those drafts, and the saved ones that do not go
+  with the account, as drafts without an account (`left_draft`,
+  `left_draft_attachment`, migration 0081; `left_drafts.rs`). They have their
+  own tables, which no list, sync, upload or search reads, and keep the id
+  they had in `draft`. One leaves in the transaction that saves it in an
+  account, queues it or throws it away (`Store::save_draft`, the outbox's
+  `enqueue`, `Store::delete_draft`, each called with that id), so after a
+  crash it is in one place. Its files count as used (`BLOB_IN_USE`).
+  `Store::drafts_going_with` says which saved drafts go, before the removal
+  waits for anything: one made or saved again after that stays, and so
+  does one opened meanwhile (`OpenedDrafts` in the bridge). The user can
+  choose to delete one that has no account already with the next account; it
+  goes in that transaction. The app names the drafts that have an editor
+  (`AppModel+LeftDrafts.swift`), stores what is typed in them later
+  (`Rimu::keep_left_draft`), and opens those no editor has had
+  (`Rimu::left_drafts`) at every start and after an import.
+  A sync of that account still running
   meanwhile stores nothing more and fails with `NotFound`. Account ids are
   reused by SQLite (no `AUTOINCREMENT`; mailbox ids were too before
   migration 0035), so this does not rest on the rows being gone: see
   "Fences" below. A mailbox the server no longer lists is deleted by the
   sync the same way: its copies first, its messages by that purge (see
   "Sync").
+- Stale index entries (`stale_index` in the store, `stale_index.rs` in the
+  store and in the core). The keyword index and the vectors are written after
+  the store, so they can hold a text a message no longer has: it was deleted
+  (a trigger notes that), or an encrypted message, one with garbled text, a
+  sender or an HTML preview was listed anew. The note is a row written in the
+  transaction of the change, one flag for each index, so it cannot be lost.
+  From then on every search passes over what that index holds of the message,
+  and the embedding backlog counts it. A word that a search gives back (a
+  correction, a word to highlight) counts only when a message the search may
+  use has it in that field: `expand.rs` asks the postings, as the term
+  dictionary also has the words of passed-over and deleted mail. Relisting, the garbled-text pass and
+  each `index_pending` remove the old entries and clear the flags; a clear
+  names the change it is about, so a later one stays noted. A vector made
+  from a text read before such a removal is thrown away. A core without an
+  embedder (the CLI by default) cannot open the vectors: their flags stay
+  until one with an embedder has followed them, also when it cannot be told
+  whether there are vectors (only a directory that is missing, or was read
+  and is empty, has none). An encrypted message whose file cannot be read
+  when search of its inside is turned off loses subject and preview in the
+  list until a later relisting can read it. An index deletion noted by no
+  row (versions before migration 0071) is looked for once, by comparing the
+  ids in the indexes with the store's.
 - Fences (`fence.rs`). Sync passes of an account overlap (a full pass, the
   live inbox watch, a delivery pass) and run on after reading their rows. A
   pass takes a `PassFence` on its account before it reads anything
@@ -523,7 +675,8 @@ A backup has these tables (all in `snapshot.rs`, `tables`):
 | Snoozes, those waiting for mail too | `snooze`, `waiting_snooze`, `waiting_snooze_message` | |
 | Answers to invitations | `invite_answer` | |
 | Drafts with their files, and the uploaded versions they are known by | `draft`, `draft_attachment`, `draft_copy`, `waiting_draft_link` | revision; what a cancelled message was built with; where a copy is on the server |
-| Outbox, with the raw messages | `outbox` | times and "Send Later": a restored message is held; the message it answers or forwards, so that one gets no mark when it is sent after all |
+| Drafts without an account, with their files | `left_draft`, `left_draft_attachment` | |
+| Outbox, with the raw messages and the originals of pictures they have smaller | `outbox`, `outbox_file` | times and "Send Later": a restored message is held; the message it answers or forwards, so that one gets no mark when it is sent after all |
 | Templates with their files | `template`, `template_file` | |
 | Saved searches | `saved_search` | |
 | Blocked, trusted and unsubscribed senders | `blocked_sender`, `remote_sender`, `unsubscribe_request` | |
@@ -535,10 +688,20 @@ Everything else is left out on purpose: mail and what is derived from it
 `address`, `invite_version`, `smime_certificate`, `scan`, `recognized_text`,
 counters, index queues), with the marks for answered and forwarded mail that
 only this Mac has when a server cannot keep them;
-what is fetched again (`sender_logo`, `tracker_list`); and queued changes of
-mail (`action`, `action_batch`, `draft_tombstone`), because repeating a delete or a move on
+what is fetched again (`sender_logo`, `tracker_list`); what is noted about
+the search indexes (`stale_index`); and queued changes of
+mail (`action`, `action_batch`, `copied_move`, `draft_tombstone`), because repeating a delete or a move on
 the word of an old file could undo what happened since. A message deleted or
 a draft discarded just before the damage may therefore be back.
+
+The keys of removed templates (`template_removed`) are not in a backup
+either; a recovery reads them from the damaged database and puts them into the
+new one, since the next recovery may read the same backup.
+
+A draft without an account (its account was removed) is put back without one,
+once: not when an account has a draft with the same recipients, subject and
+text by then. It counts as a draft in the summary and the reports. The message
+it answers is linked again only when that is stored already.
 
 `snapshot_tests.rs` compares both lists with the schema: a new table or column
 fails the test until it is backed up or named as left out.
@@ -558,7 +721,8 @@ activity log.
 
 `RIMUBKUP`, the format version (u32), then one zstd stream: a header line
 (time, versions, sizes, highest row ids), the data as JSON (`data.rs`), each
-file once under its BLAKE3 hash, and a last line with the hash of all of it. A
+file once under its BLAKE3 hash, and a last line with the hash of all of it and
+how many files were left out, by reason. A
 file that is cut short or changed anywhere is refused as a whole. Row ids are
 not used across databases: accounts go by address, folders by server name
 (then role), messages by `Message-ID`, files by hash.
@@ -569,7 +733,20 @@ older JSON into the newer. `tests/fixtures/backup-v1.rimubackup` is frozen and
 must always be readable. A file of a newer format is refused with that reason.
 
 Limits: 100 MiB a file, 1 GiB and 10 000 files in all, 64 MiB of JSON. A file
-over a limit is left out and counted (`missing_files`).
+over a limit, gone from the disk or unreadable is left out and counted
+(`missing_files`), by reason (`OmittedFiles`; an earlier version noted no
+reasons). A template's file that cannot be read has no known hash and is named
+by a mark instead (`TemplateFileData::missing`). Only the result of the export
+that made it also names these files (`omitted_files`: a filename with the
+draft's subject or the template's name as `owner`, once for each of them that
+has the file, or an unsent message's subject); the file has no such list and
+the log gets no names. A draft or template comes back without
+such a file and a message of the outbox not at all; the summary of a file says
+how many there are (`without`), and the reports of an import and a recovery
+which were lost (`LostFile`). Those are counted by draft, by account and
+message, and by template, not by file: several may have shared one. Rimu's own
+backup is completed with files still on this Mac, and in a recovery with those
+of the automatic backups, so only what is in none of these is lost.
 
 ### Automatic backups
 
@@ -589,7 +766,12 @@ An export is the same file. An import merges, in one transaction, after an
 automatic backup of the present state. What is there always wins: only empty
 names and signatures are filled, equal entries are skipped, a template whose
 name is taken becomes "Name (2)", a rule whose name is taken by a different one
-is added switched off. Importing a file twice adds nothing.
+is added switched off. Importing a file twice adds nothing; files of templates
+that neither the store nor the file has are reported each time. Templates are
+equal only when their files are, by name and by hash; a backup may know the hash
+of bytes it lacks, and a file that is gone on either side still has its name.
+Among "Name", "Name (2)" and so on, one with all the files comes before one
+that lacks some.
 
 An imported file is untrusted. Besides the limits: addresses, host names,
 message ids, file names and MIME types are checked or cleaned, and rules are
@@ -635,9 +817,38 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    full check runs; without damage recovery stops, having changed nothing.
 2. Read the local-only data from the copy, each table on its own and from both
    ends, and write it as a backup file. Tables with missing rows are noted.
+   What was written is not replaced as long as it can be read. When an earlier
+   version began the recovery, its plan may say less of the templates, and
+   only that is read from the copy again; where the copy says less by now, the
+   files that the plan lists (`stray_template_files`) are used.
 3. Build a new database beside it: first the salvaged data, then, for the noted
    tables only, the newest automatic backup that is whole. What the user
-   deleted since that backup stays deleted wherever the table could be read.
+   deleted since that backup stays deleted wherever the table could be read;
+   from a table that could not be read whole, deleted entries may come back.
+   Templates are two tables, put together by the permanent key that both have
+   and the backup too (`recovery_templates.rs`). One that was read gets back
+   the files the backup has for it. One that was not comes back from the
+   backup with the files still listed for it, unless `template_removed` says
+   that the user removed it. No two are merged, however equal they are, as an
+   import does it: each keeps its key and its name. Only when one from the
+   backup has the name of one that was read, it gets a number after it. The
+   files listed for one the backup does not know
+   are told as lost. In a database or a backup from before the keys a file
+   goes back only where all that is known agrees: to a template of the same
+   name, subject and text while every file of it is still on this Mac and no
+   other template had it, or, without the list of templates, to the one with
+   exactly the files listed when no other had any of them. Every other file is
+   told as lost and its template comes back without it: a file must not end up
+   in a template it did not belong to.
+   A file that a draft, an unsent message or a template of either still names
+   and that is gone or damaged on this Mac is taken from the newest automatic
+   backup that has it (`fetch_files`): by its hash, or for a template's file by
+   its random key, which backups note since the hash went with the file. The
+   file keeps that key when it is put back, and templates that shared one go
+   on sharing it, so that the same backup can give it back again; an import always gives new keys. Only
+   bytes are taken this way, no rows. The exception is a template's file that
+   can be read but has wrong bytes: nothing on this Mac knows its right hash,
+   so it stays as it is, without a word.
 4. Move the damaged files to `<data>/damaged/<time>/`, delete the search index
    and the vectors (they name messages by row id), put the new database in
    place.
@@ -1034,6 +1245,30 @@ books and hands out work; the app moves messages into the system's index.
   neither sinks to the bottom nor stays on top.
 - A copy marked `\Deleted` counts as gone (`UID SEARCH UNDELETED`): a server
   without MOVE and UIDPLUS keeps moved mail in its old mailbox that way.
+- Without MOVE a move is a COPY and then a deletion, and may stop in between:
+  the answer is lost and the user undoes the move, or the deletion is refused.
+  Each such COPY is noted before it is sent (`copied_move`, migration 0067),
+  with the original's place, then with the UID the server names in the
+  answer to it (`COPYUID`); the note goes when the move is done
+  (`copied_moves.rs` in rimu-sync). Sent again, a move whose copy has a name
+  goes on after the COPY, also when the server has MOVE by then. When it was refused for good, the next sync removes
+  that copy, but only while the server still shows the original, not marked
+  deleted: without it the move was done, and the copy is the message. A copy
+  the server did not name is never removed, since nothing tells it from
+  another client's: a duplicate is better than lost mail. The sync reports
+  its mailbox once (`SyncReport::copies_left`), if a second copy is there
+  that was not known in it before the COPY (`copied_move.known_uid`).
+- Order: a flush and a sync of one account overlap, so what a sync did not
+  find in a mailbox may have been put there since it opened it. Both take
+  numbers from one counter in the store, not from the clock
+  (`reading_order.rs` in rimu-store, `reading_clock`, migration 0069): a
+  mailbox keeps the number its last whole reading (`Visit::Searched`) began
+  with (`mailbox.read_at`), an action the number of the server's last word on
+  it (`action.answered_at`). Whatever is concluded from a copy that is not
+  there compares the two: an undo that waits, a copy left by a move, the
+  purge, and mail that waits for the rules. For the same reason a sync drops
+  only copies that were stored before it opened the mailbox. Drafts need no
+  number, as the server is asked again before one is dropped.
 - A mailbox's UIDVALIDITY is stored before the first copy of a download
   (`Store::begin_mailbox_generation`, with `uidnext` 0 marking the download
   unfinished, `Mailbox::download_finished`); the whole cursor is written
@@ -1150,8 +1385,10 @@ books and hands out work; the app moves messages into the system's index.
   hidden; it stays while its placeholder waits): without a listed Sent the
   message waits for a later pass, and only an account that never had a
   Sent mailbox drops the copy. An append refused before or after the
-  message went leaves it waiting for the next pass and the pass goes on;
-  a lost connection or time limit ends the pass. Right before
+  message went leaves it waiting for the next pass and the pass goes on,
+  as does a message whose stored file is missing or damaged
+  (`SyncReport::sent_copies_unreadable`; its entry stays in the outbox as
+  sent); a lost connection or time limit ends the pass. Right before
   its SMTP transaction a message is claimed: queued becomes sending in one
   `UPDATE ... WHERE state = 'queued'`, and only the pass whose claim changed
   the row sends it; Cancel, Edit (`CoreError::AlreadySending`, no draft
@@ -1166,24 +1403,39 @@ books and hands out work; the app moves messages into the system's index.
   or stalled connection before the end of the data went out, puts it back
   to queued for a retry, since a server never keeps a message whose final
   dot it did not get. A server that hangs up during the data after a 5xx or
-  4xx reply (552, too large) is taken at its word. Messages tried less often
+  4xx reply (552, too large), or then takes no more of it, is taken at its
+  word (`cut_off`: its reply is read before the upload counts as failed, for
+  at most a second when the upload just stood still), and so is one that hangs
+  up right after such a reply or at the RSET that follows it: the message is
+  settled by the reply, and the pass connects again for the messages it has
+  not tried (`send_connecting`). Every such reply, to MAIL, RCPT, DATA or the
+  final dot, is stored before the RSET goes out: a program that ends while it
+  waits for that answer does not forget a refusal and send the message again.
+  Messages tried less often
   go first, so one that breaks the connection every time does not hold up
   the others.
   A broken connection, time-out or senseless reply after the final dot
   went out and before the final reply leaves it unknown whether the server
   took it: the message is parked as failed with an error starting "May have
   been delivered; check Sent before retrying." (`MAY_HAVE_BEEN_DELIVERED`)
-  and is not sent again unless the user retries. A delivery pass (and the
-  CLI's send) first parks the same way any message of its account still
-  marked sending: with the account's send lock held, no send of this
-  process owns one, so it was cut off by a crash. A send from another
-  process at the same moment (the CLI beside the app) is not protected by
-  that lock; its outcome then finds the row no longer sending, which is
-  logged, and the message reads as possibly delivered.
+  and is not sent again unless the user retries. That the server may have it
+  is a fact of its own (`outbox.delivery_doubt`, `OutboxItem::in_doubt`): when
+  a later attempt is refused, put off or never gets through, the message
+  stays in doubt and its error goes on saying so, until the server accepts it
+  or the user takes it back. The data goes
+  out without its end first; then `outbox.handed_over` is set, on the disk
+  before the last bytes leave (`note_handed_over`), so it is known at any
+  time whether the server can have the message. When that cannot be
+  written, or the row is gone or claimed by another pass, the end does not
+  go out. A delivery pass (and the CLI's send) first settles any message of
+  its account still marked sending: with the account's send lock held, no
+  send of this process owns one, so it was cut off by a crash. One that was
+  handed over is parked as above, any other is queued again.
   When the SMTP server is not set, cannot be reached or refuses the login,
   the due mail stays queued with that error on it and is tried again on the
   next round or delivery pass; the IMAP part runs anyway, and the report
-  carries the error (`send_error`, bridged in `SyncSummary` and
+  carries the error (`send_error`, next to the counts of what was sent and
+  refused before it, bridged in `SyncSummary` and
   `DeliverySummary`).
 - Every network step has a time limit (30 s to connect and log in, 60 s per
   command, 5 min per download batch). A timeout drops the connection. An
@@ -1478,15 +1730,17 @@ ran only delays them. After every sync of the Inbox (the full pass and the
 IDLE watch alike, also when nothing was downloaded) `Core::run_pending_rules`
 handles what is pending, message by message, and each stops being pending
 once handled. A message a rule must read and whose file is missing or
-damaged is passed over and stays pending until it was downloaded again. Mail the first sync found, mail from before rules existed and
+damaged is passed over, with every rule, and stays pending until it was
+downloaded again; so is one whose row does not know what a rule asks
+(`InboxMessage::is_unknown`, see "Encrypted mail"). Mail the first sync found, mail from before rules existed and
 mail the user moves back into the Inbox are never pending.
 
 On Gmail a new message can be downloaded from All Mail a moment before a
 sync sees its Inbox copy (it arrived while a pass was between the two). A
 new message stored outside the Inbox is therefore "fresh" (`rules_state` 1)
-and becomes pending if its Inbox copy turns up; a full pass settles the
-fresh messages that existed before it looked at the Inbox and were not
-there, so an old message moved into the Inbox later is not taken for new
+and becomes pending if its Inbox copy turns up; a full pass that read the
+Inbox to the end settles the fresh messages that existed before it looked
+and were not there, so an old message moved into the Inbox later is not taken for new
 mail.
 
 Mail sent to oneself is stored before the server shows it: the copy filed
@@ -2065,6 +2319,13 @@ global and local: no account, no server.
 - **Names.** `name_key` is the trimmed name in lower case under a unique
   index; `Store::save_template` answers `NameTaken` instead of failing, and
   the app shows that in the editor. Lists are ordered by `name_key`.
+- **Permanent key.** `template.key` (0078) is random and stays when the
+  template is renamed, edited, or removed and put back; each of its rows in
+  `template_file` has it as `template_key`, and backups note it. It is how a
+  recovery knows a template again, never by name, text or files.
+  `template_removed` keeps the key of a removed template under its id, which
+  is not given out again, so that `restore_template` finds it. A template from
+  a chosen file gets a new key.
 - **Files.** The bytes are copies in `<data>/template-files/<random hex
   key>`, apart from the drafts' content-addressed files so that no other
   clean-up can delete them. `store_template_file` writes a copy before the
@@ -2858,13 +3119,15 @@ and acting works it out again rather than taking anything from the app.
   `rimu-store/src/invite_answers.rs`), one row per account, `UID` and
   `RECURRENCE-ID` (empty for the whole event) with the answered
   `SEQUENCE`, the answer and the time; it goes with its account. It is
-  written when the answer is queued, and the previous row is returned.
-  Undo is the app's `cancel_send` followed by `restore_invite_answer`
-  with that previous row, which writes it back or deletes the row.
+  written in the transaction that queues the answer, and the previous row
+  is returned. `undo_invite_answer` cancels the queued answer and writes
+  that previous row back (or deletes the row), also in one transaction; the
+  app still does the two with `cancel_send` and `restore_invite_answer`.
 - "Add to Calendar": `Core::invite_ics` returns the calendar bytes
   whenever there is a card; the app hands them to the system.
 - Across the bridge (`rimu-ffi/src/invite.rs`): `invite_card`,
   `answer_invite(message_id, answer, undo_seconds)`,
+  `undo_invite_answer(message_id, outbox_id, previous)`,
   `restore_invite_answer(message_id, previous)`, `invite_ics`, and the
   records and enums `InviteCard`, `InviteTime`, `InviteState`,
   `InviteAnswer`, `InviteReply`, `StoredInviteAnswer`.
@@ -3166,17 +3429,61 @@ Sending encrypted mail is a later slice; signing what is sent is under
   "Encrypted message", it lists no attachments, and the search index and
   the meaning vectors hold nothing from inside. On: the row, the index and
   the vectors are made from the readable form, and text in its scans is
-  recognized (see "Text in scans"). Changing the setting or the
+  recognized (see "Text in scans"). Turning the setting off notes every
+  encrypted message as stale in the setting's own transaction (see "Stale
+  index entries"), and every message it is not known of yet whether it is
+  encrypted: from then on no search uses what the index or the vectors
+  hold of it, also when the program ends there, an index cannot be written or
+  no embedder is loaded. What rows show follows at the same moment (see the
+  next point). Changing the setting or the
   keys runs `relist_encrypted_mail`, which rewrites the rows, removes the
   index documents and vectors, has the system's search drop its entries
   (see "System search") and queues the messages again; a mutex
   (`index_gate`) keeps it apart from indexing. A message being stored
   meanwhile is not known to that pass: it is looked at once more after it
   is stored when the setting or a key changed since it was read
-  (`relist_if_changed`). Tantivy keeps deleted
+  (`relist_if_changed`). Whether a message is encrypted is stored in the
+  transaction that stores the message (`message.encrypted`,
+  `message.encryption_known`, migration 0072). For mail stored before that a
+  missing mark can be a lost one: a background thread reads each such message
+  once, the newest first (`look_through_stored_mail`), and marks and relists
+  the encrypted ones.
+  A file counts only when its content is that of its message
+  (`Store::message_file`): one that is missing, damaged or holds something
+  else leaves the message unknown until sync has downloaded it again or the
+  next launch.
+  Tantivy keeps deleted
   documents on disk until their segments merge, so turning the setting
   off stops finding the text at once but does not wipe it from the index
   files at once.
+- What rows show (`rimu-store/src/withheld.rs`): each row records whether its
+  subject, preview and attachments are known to hold nothing from inside an
+  encrypted message (`message.outside_only`, migration 0079; written with the
+  text, `TextSource`). While the setting is off, a row that is not is
+  *withheld*, by one SQL condition (`withheld!`) that every query handing out
+  such text uses: the lists, conversations, search results, notifications and
+  the rules see an empty subject, no attachments and an empty preview
+  ("Encrypted message" when it is known to be encrypted). Both searches pass
+  the message over, and the system's search is not fed it. So the setting
+  holds for all of them from its own transaction on, also for a message whose
+  file cannot be read; the system's search drops what it has of one that
+  nobody can check (`withdraw_withheld_from_system_search`). The pass over
+  encrypted mail then takes the inside out of the rows themselves; a message
+  whose file cannot be read loses its subject too, as nobody can tell which of
+  the two it is (`withhold_unreadable`). What is left is a stand-in
+  (`TextSource::StandIn`, stored as encrypted with `encryption_known` 0): it
+  is read again when the message was downloaded anew and at the next launch.
+  What a rule may go by is a question of its own, also with the setting on:
+  of a row that is withheld or has a stand-in only the sender is known
+  (`InboxMessage::is_unknown`). The rules look at such a message first, and
+  when it cannot be read, a rule that asks for anything else gives no answer:
+  the message waits, and is not counted or acted on. After the upgrade
+  that brought the column, all mail of a user who had turned the setting off
+  is withheld until it was looked at: the newest 500 messages before the core
+  is open, the rest on the background thread, and the app reads its lists
+  again when that is over (`Rimu::relist_encrypted_mail` waits for it). Who
+  never touched the setting has nothing stored from inside, and nothing is
+  withheld. The command line tool looks at everything before its command.
 - Remote content (`remote_limit`): mail that was decrypted never loads
   remote content by a sender's "always" rule. OpenPGP mail and S/MIME
   mail with AES-GCM load it when the user asks for that message. S/MIME
@@ -3334,7 +3641,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   A saved draft has one editor: opening it where another editor holds
   it shows that editor (`AppModel.editor(ofDraft:)`, `showInWindow`),
   and an editor that closed with a save that failed stays with the
-  compose center until its text is saved or discarded. While Undo
+  compose center until its text is saved or discarded. It gets a window
+  again at once when its text is saved nowhere, or when a file could not be
+  added to it either. While Undo
   runs it owns the draft (`ComposeCenter.take`, `giveBack`), which is
   not opened. Cancel puts the forward link back on the draft from the
   conversation the message was queued in (`set_forward_target`).
@@ -3582,7 +3891,8 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   of the Outbox leaves what it was queued to be signed with on its draft
   (`draft.cancelled_sign`, migration 0045, from `outbox.sign` or, once
   signed, `outbox.signed_as`); Undo queues it with that, whatever the
-  account and the keys say by then. Any change to the draft clears it,
+  account and the keys say by then, and with the smaller copies of its
+  pictures it had. Any change to the draft clears it,
   and Edit followed by Send decides anew. A message signed by the
   version before migration 0045 and still in the Outbox (the server
   refused it) has neither column filled in; for it Cancel reads the
@@ -3763,14 +4073,151 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   the conversation than are shown. An opening that waits for a read leaves
   alone what was opened or chosen after it (`ReaderModel.choices`), and a
   Spotlight result whose message is still looked up does not come in front of
-  a later opening, tab or message (`OpeningMark`). An opening that ends after
-  a later one was asked for does not count as chosen after it, and neither
-  does what comes in front when a conversation goes: its folder was deleted,
+  a later opening, tab or message (`UserChoices`). An opening counts when it
+  is asked for, not when it ends, and what comes in front when a conversation
+  goes does not count: its folder was deleted,
   or it was archived, moved or snoozed. The mailbox the app starts with does
   not count either, and a result that started the app stays in front of it.
   A command acts on what was open or selected when it was given, also when
   another tab comes forward before its task begins (`CommandTarget`, taken in
-  `AppModel.start`); one chosen in an open row menu acts on the menu's row in
+  `AppModel.start`), and so do those that print, save or show the source of
+  what is open (`OpenTarget`). What the user chose in the main window is
+  counted in one place (`UserChoices`): a row, a step of the cursor, a change
+  of the selection, a mailbox, a filter, a search, a tab, a message of a
+  conversation. It counts with the key or click, or when a key that waited in line
+  begins, and never for what a command does by itself. Whatever moves the
+  cursor, the reading pane or the tab in front after a wait compares: Undo puts the
+  cursor back only while nothing was chosen in the list since, and a
+  command that shows the mailbox tab or a new one does not come in front of
+  a tab, a row or a mailbox chosen after it. Two counts are left beside it: a
+  conversation's own (`ReaderModel.choices`), as what is chosen elsewhere takes nothing from
+  one that was opened, and a tab's (`MailTab.choices`), as only choosing that
+  tab again keeps a command from closing it. A key or a click that moves the cursor, the focus in a
+  conversation or the selection therefore does so at once, and its task only
+  loads what is shown (`CursorMove`): `j` and `e` in quick succession archive
+  the row `j` went to. What a command changes only once the core or the list
+  has answered (Archive, Delete, Spam, a bulk action, Select All, Undo, Go to
+  Inbox, a mailbox opened from the sidebar, a new tab, `j` past the last row
+  read so far) cannot be done at once, so a command
+  given meanwhile that acts on the list, the cursor or what is open waits for
+  it and takes its target only then, in the order given (`CommandOrder`, one
+  for the main window and one for each message window). It takes it in the
+  very step in which the one before is done, so a click finds it either
+  waiting, and drops it, or with its target. It waits until the
+  cursor is there, not until the next conversation has loaded. When the first
+  one fails or does not get there, or opens a question or a picker, those
+  that wait are dropped. The palette, the Move picker, the Snooze menu and the
+  field for a saved search's name open within the key press, so the next key is
+  theirs; the label picker, which reads the labels first, stays closed when
+  something else was opened meanwhile. What counts or reads before it asks
+  (Empty Trash, Delete for Good, the deletion of a folder, the label picker)
+  has the window's keys from the click on (`QuestionsAhead`): a shortcut acts
+  on nothing until the question is there, or it is known that none comes.
+  A question is asked in the window its command was given in (`MailWindow`,
+  taken with the click or key). A window that closes takes along what was asked
+  for in it, whether the command has begun, counts or asks already: nothing
+  comes up in another window, nor in the main window opened again.
+  All ways to act on mail pass one gate (`AppModel+Gate`): keys, the menu bar
+  with the Snooze submenu, the palette, buttons, row menus, accessibility
+  actions and links. While a question is prepared for a window or is on its
+  screen, the menu items about the mail behind it are off, and what is asked
+  for all the same does nothing. Commands that need no mail, choosing another
+  row, tab or mailbox, and a notification's actions, which name their own
+  message, stay. `CommandGateTests` goes through every command and every call
+  the windows make, so a new one has to be put on one side or the other.
+  The gate is about the window a command is given in. The history of Undo is
+  one for all windows: Undo given in a message window can put mail back into the
+  list of the main window while a question is open there. The question keeps
+  what it counted, and deletes only that, as far as it is still in the Trash.
+  A command that does nothing where it is
+  given holds nothing back. Compose, the search field, the palette and Sync wait
+  for nothing; Go to Inbox only follows what already waits, and Undo what
+  is being moved or marked, which it is to take back. The next command waits
+  until the list and the cursor are where Undo puts them, also when Undo was
+  given in a message window, and is dropped when Undo, of whatever kind, fails
+  or comes too late, also for a part (`UndoOutcome`), or when what came back
+  cannot be opened or shown again: it would act on something
+  else, and take the reason off the screen. A text that Undo opens in a compose
+  window or the reply box has the next key too, and what waits is dropped.
+  Every command that opens a text (Compose, the replies and Forward, also from
+  a row's menu, Undo of a send or a discarded draft, a saved draft in a list or
+  in its conversation, Edit in the Outbox, Retry of a forward, a mailto link, the
+  full editor, a template put into the reply box) has the keys from its own
+  press or click on (`EditorsAhead`; `EditorOpenersTests` goes through them,
+  and through every call in the sources that opens one): until the text has the keyboard they act on no
+  mail, and what they type is kept and typed into it then
+  (`HeldKeyDelivery`). What waits is one draft, known by its
+  `ComposeModel.id` once it is open: another text that has the keyboard
+  meanwhile, of another reply or compose window or the search field, gets none
+  of the keys, nor Paste. In a window that shows mail an `EditorMarker` around
+  the reply box says whose the text with the keyboard is, as the model can be
+  about another conversation before the views are. The keys are the window's
+  again when something is clicked or chosen, or Esc pressed, which also drops
+  what was kept, and when nothing opens or the draft is closed: they are for
+  one opening of it, and opened again it starts with none. A reply or forward
+  that cannot be made leaves the box of another one as it is, closed or open.
+  When the conversation's saved reply has its own window, that window comes
+  forward. `r` resumes it as it is, with the keys; Reply to a message and
+  Reply All may be for other people than that draft, and Forward for another
+  message, so the keys until then are swallowed (`EditorsAhead.opensAnother`). No time limit
+  gives them back: the next key would act on the mail then. While a call to the
+  core hangs, a click or Esc is the way out; the editor still opens when the
+  call returns, without what was typed for it. For the same reason every reply
+  box gives a text the keyboard when it opens, and ends a selection in the list
+  that would hide it. A
+  reply box has the keys of its own window and of the one its command was given
+  in, a compose window those of all. A reply that Undo brings back in another
+  tab or window comes in front for them (`showRestoredBox`), without that
+  counting as a choice; when something else was chosen since, it waits where it
+  is, and what was typed is dropped. A draft that moves from its box into a
+  window of its own (`EditorsAhead.moves`) has the keys there: the box's text,
+  which has the keyboard until its view is gone, gets no more of them. Only Undo of a folder's renaming
+  or deletion, and of the making of one that is not on screen, holds nothing
+  back: the server takes its time for it.
+  What can be taken back for a limited time only (a send, also a scheduled or
+  an unsubscribe one, an answer to an invitation, a deletion for good) is
+  asked of the core at the click or key, before any of that is waited for
+  (`UndoRequest`); only what it changes on screen comes in its turn, also when
+  that turn is dropped. A send belongs to its number in the Outbox, not to the
+  editor it was written in: an editor sent again after an Undo is the newer
+  send's. What clears up after a send (`ComposeCenter.forget(sentAs:)`) lets go
+  of an editor only while that send is its newest, and never while its Undo is
+  asked; that Undo opens the editor unless it was sent again or thrown away
+  since, so the newest text is there once, in the Outbox or in an editor. The
+  core makes the message a saved draft in the transaction that takes it out of
+  the Outbox (`outgoing_to_draft`), so it is stored at every moment, also when
+  the disk is full or the app ends right then; the editor takes that draft over
+  and saves its own text into it (`ComposeModel.goOn(asDraft:)`). `cancel_send`,
+  which keeps nothing, is only for mail the user did not write: an unsubscribe
+  message.
+  Which action `z` is about is told from the order in
+  which the actions and the commands under way came.
+  An action goes into the history by when its command was given, not by when
+  the core was done with it, and `z` after a click is still about an action
+  that was under way at the click.
+  A star or a read mark holds back only Undo, the next star or read mark, and
+  what comes out otherwise without it: Archive, Delete and Spam, the Unread
+  and Starred filters, and what opens or steps through the conversation.
+  A conversation opened marks what it expands read by itself; a mark given
+  after that wins, however late the other is stored (`AppModel.noteMarks`).
+  What is about the messages of the open conversation (`n`, `p`, Find, Print,
+  Save, the source) waits while they are read, and a click on a row drops it.
+  So does whatever else can be undone but leaves the cursor alone (a row menu's
+  item on another row, a blocked sender, an answer to an invitation, an
+  unsubscribe mail): `z` right after it is about it.
+  All of this counts from the key or click, whatever its way: an item of a
+  row's menu or of VoiceOver's actions, a folder or a time picked, the button of
+  a question, ⌘Return on a search result, a Spotlight pick. A view therefore
+  calls a `start…` function (`startChanging`, `startInOrder`) and never puts
+  one of these into a task of its own, which begins later than the next key.
+  A click on a row or a tab and a mailbox chosen in
+  the sidebar are never held back: they drop what waits, and the commands
+  after them are about what was clicked. A tab chosen, the mailbox tab too, leaves what is
+  under way where it was given (`CommandOrder.chose`, `WindowPlace`): a Print that waits for its
+  conversation or a step to a row still to be read goes on there, commands in the
+  tab wait only when it changes mail the tab shows, and none of them is
+  dropped when it fails. Back at its own place it is waited for again.
+  One chosen in an open row menu acts on the menu's row in
   the mailbox tab, whichever tab is in front by then. An entry of the command
   palette takes it, and the text a template goes into, when it is chosen
   (`startPaletteEntry`). The list of templates does not come up when another
@@ -3794,8 +4241,9 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   draft opened from another mailbox: on Gmail All Mail lists them.
 - Every row names the mailbox to act on, so actions work from unified
   mailboxes and from search. Whole-conversation actions return several action
-  ids that are undone together. Actions on a whole mailbox (`batches.rs`)
-  return one batch id, for undo and for progress. Deleting for good
+  ids that are undone together, in one transaction (`undo_all`). Actions on a
+  whole mailbox (`batches.rs`) return one batch id, for undo and for progress.
+  Deleting for good
   (`deletions.rs`) first returns a plan with the number and size for the
   question, and deletes only what that plan names.
 - Message bodies cross the bridge as complete, sanitized HTML documents;
@@ -3865,16 +4313,25 @@ RFC 3156) or S/MIME (RFC 8551). Encrypting what is sent is a later slice.
   `BackupFailure`. The macOS app opens with `open_checked` and shows a window
   for `Damaged`, `NewerVersion` and `DiskFull` (`apps/macos/README.md`,
   "Backup and recovery").
-- Not built yet: change events from the core. The app re-queries the visible
-  window after each action and sync.
+- Events: `set_observer(CoreObserver)` reports changed mail, sync progress,
+  the live connection's state and what rules did (`CoreEvent`). They say that
+  something changed, not which rows: on one, and after its own actions and
+  syncs, the app reads the visible window, the counts and the open
+  conversation again (`AppModel+Live.swift`; `apps/macos/README.md`, "Live
+  updates and quitting").
 
 ## Testing
 
 - `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`.
-- Sync is tested against a scripted in-process IMAP server; optional tests
-  against a real Dovecot are `#[ignore]`d.
+- Sync and sending are tested against scripted in-process IMAP and SMTP
+  servers (`crates/rimu-sync/tests/fake_imap`, `fake_smtp`). Tests against a
+  real server such as Dovecot are planned; there are none yet. The tests
+  marked `#[ignore]` are measurements, ones that need the search model, and
+  the one that wrote the frozen backup file of the first format version.
 - Sanitizer tests use a corpus of known XSS and tracking payloads.
-- The macOS app gets XCTest UI tests once it exists.
+- The macOS app has XCTest suites for its models, views, web view and the
+  bridge: `./build-core.sh`, then `swift test`, both from `apps/macos`. There
+  are no tests that drive the running app through its windows (XCUITest).
 
 ## Build order
 

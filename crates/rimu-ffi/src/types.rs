@@ -786,6 +786,7 @@ impl From<rimu_core::OutgoingAttachment> for DraftFile {
             data: file.data,
             inline_cid: file.inline_cid,
             reduce_file_size: false,
+            original: None,
         }
     }
 }
@@ -890,6 +891,22 @@ pub struct DraftFile {
     /// before it sends; the core only remembers the choice with the draft.
     #[uniffi(default = false)]
     pub reduce_file_size: bool,
+    /// For sending only: the file as the user attached it, when the above is
+    /// a smaller copy of it. The draft that a message taken back becomes
+    /// ([`crate::Rimu::outgoing_to_draft`]) has this one again.
+    #[uniffi(default = None)]
+    pub original: Option<OriginalFile>,
+}
+
+/// A picture as the user attached it, of which a smaller copy is sent.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OriginalFile {
+    /// File name.
+    pub filename: String,
+    /// MIME type.
+    pub mime: String,
+    /// The file's bytes.
+    pub data: Vec<u8>,
 }
 
 /// A saved draft in the drafts list.
@@ -929,6 +946,61 @@ pub enum OutboxStatus {
     Sent,
     /// Refused by the server.
     Failed,
+}
+
+/// What was deleted with an account ([`crate::Rimu::remove_account`]).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RemovedAccount {
+    /// How many messages were deleted locally.
+    pub messages: u64,
+    /// The saved drafts that are without an account now, under their ids
+    /// ([`crate::Rimu::left_drafts`]).
+    pub drafts: Vec<i64>,
+    /// The messages in its outbox that were not handed to the server, oldest first.
+    pub unsent: Vec<UnsentMessage>,
+    /// Those that do not come back, oldest first: the server may have them,
+    /// or they could not be read. One the server accepted is not named.
+    pub undelivered: Vec<UndeliveredMessage>,
+}
+
+/// A message that was not sent when its account was removed.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct UnsentMessage {
+    /// The entry it had in the outbox.
+    pub outbox_id: i64,
+    /// The draft without an account it is now ([`crate::Rimu::left_drafts`]).
+    pub draft_id: i64,
+    /// What it says. The account it names is gone.
+    pub draft: DraftInfo,
+}
+
+/// A draft without an account ([`crate::Rimu::left_drafts`]).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct LeftDraft {
+    /// Its id, which no other draft has.
+    pub draft_id: i64,
+    /// What it says. It names no account: its account id is 0.
+    pub draft: DraftInfo,
+}
+
+/// A message of a removed account that may have been sent.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct UndeliveredMessage {
+    /// The entry it had in the outbox.
+    pub outbox_id: i64,
+    /// Its subject.
+    pub subject: String,
+    /// What is known about it, as [`OutboxEntry::error`].
+    pub error: String,
+}
+
+/// A waiting message that was taken out of the outbox and saved as a draft.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TakenBack {
+    /// The saved draft, for [`crate::Rimu::load_draft`].
+    pub draft_id: i64,
+    /// What was saved, as [`crate::Rimu::load_draft`] gives it.
+    pub draft: DraftInfo,
 }
 
 /// One outbox entry.
@@ -1243,6 +1315,16 @@ pub struct SyncSummary {
     /// this error on it, and the rest of the round ran anyway.
     #[uniffi(default = None)]
     pub send_error: Option<String>,
+    /// The outbox ids of sent messages that still wait for their copy in the
+    /// Sent mailbox because their stored file cannot be read. Every round
+    /// names them again.
+    #[uniffi(default = [])]
+    pub sent_copies_unreadable: Vec<i64>,
+    /// The mailboxes in which a move left a second copy of a message, one
+    /// for each message, told once. The copies stay there: the server did not
+    /// say which ones the moves made.
+    #[uniffi(default = [])]
+    pub copies_left: Vec<i64>,
 }
 
 /// A sender whose new Inbox mail goes to Junk without a notification.

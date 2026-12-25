@@ -14,6 +14,7 @@
 
 use rimu_mime::no_extract;
 use rimu_model::{DocId, ParsedMessage};
+use rimu_store::{MessageFile, TextSource};
 
 use crate::encrypted_mail::is_encrypted;
 use crate::error::Result;
@@ -36,33 +37,35 @@ impl Core {
     ///
     /// Input: the most messages to look at in this call. Made to be called
     /// again and again from a background thread until nothing is left. A
-    /// corrected message leaves the keyword index and the vectors first,
-    /// then its row, its people's names in the address book and the lists
-    /// of what waits for the indexes change in one short transaction, so a
-    /// step cut short anywhere is done again by the next one. The caller
+    /// corrected message's row, its people's names in the address book and the
+    /// lists of what waits for the indexes change in one short transaction,
+    /// from which on no search uses its old text; then it leaves the keyword
+    /// index and the vectors, or does so at the next indexing when they
+    /// cannot be written (see `stale_index`). The caller
     /// then runs [`Core::index_pending`]. Flags, dates and threads stay. A
     /// message that cannot be read is logged and not tried again. Returns
     /// what was done, or the first error of the store or an index.
     pub fn repair_garbled_text_step(&self, max_messages: usize) -> Result<GarbledTextStep> {
-        // No message may be indexed between leaving the index and getting
-        // its new row.
+        // A batch being indexed would mark a message read with its old text.
         let _gate = self.index_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let ids = self.store.garbled_messages(max_messages)?;
-        let mut wrong: Vec<(DocId, ParsedMessage)> = Vec::new();
+        let mut wrong: Vec<(DocId, ParsedMessage, TextSource)> = Vec::new();
         let mut fine: Vec<DocId> = Vec::new();
         for &id in &ids {
             match self.reread(id) {
-                Some(parsed) if self.store.text_differs(id, &parsed)? => wrong.push((id, parsed)),
+                Some((parsed, source)) if self.store.text_differs(id, &parsed)? => wrong.push((id, parsed, source)),
                 Some(_) | None => fine.push(id),
             }
         }
         self.store.forget_garbled(&fine)?;
-        self.forget_indexed(&wrong.iter().map(|(id, _)| *id).collect::<Vec<_>>())?;
         let mut corrected = 0;
-        for (id, parsed) in &wrong {
-            if self.store.repair_garbled(*id, parsed)? {
+        for (id, parsed, source) in &wrong {
+            if self.store.repair_garbled(*id, parsed, *source)? {
                 corrected += 1;
             }
+        }
+        if let Err(error) = self.remove_stale_entries() {
+            tracing::warn!(%error, "the old text of corrected messages is still in a search index");
         }
         Ok(GarbledTextStep { checked: ids.len(), corrected })
     }
@@ -72,12 +75,14 @@ impl Core {
     /// Input: the message. An encrypted one is listed by its outer header
     /// and the fixed preview while "Search encrypted mail" is off; while it
     /// is on, its row depends on keys that may not be loaded yet, so it is
-    /// left to [`Core::relist_encrypted_mail`]. Returns `None` for such a
+    /// left to [`Core::relist_encrypted_mail`]. Returns it with where its text
+    /// is from, or `None` for such a
     /// message, for one that was purged, and for one whose file cannot be
     /// read (which is logged) or is not a message.
-    fn reread(&self, id: DocId) -> Option<ParsedMessage> {
-        let raw = match self.store.raw_message(id) {
-            Ok(raw) => raw,
+    fn reread(&self, id: DocId) -> Option<(ParsedMessage, TextSource)> {
+        let raw = match self.store.message_file(id) {
+            Ok(MessageFile::Read(raw)) => raw,
+            Ok(MessageFile::Purged | MessageFile::Unreadable) => return None,
             Err(error) => {
                 tracing::warn!(%error, id, "could not read a message to correct its text");
                 return None;
@@ -86,6 +91,6 @@ impl Core {
         if is_encrypted(&raw) && self.search_encrypted_mail() {
             return None;
         }
-        self.listed(&raw, &no_extract)
+        self.listed_from(&raw, &no_extract)
     }
 }

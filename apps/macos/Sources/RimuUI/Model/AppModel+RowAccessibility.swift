@@ -36,27 +36,54 @@ extension AppModel {
     ///   - subject: The row.
     ///   - point: Where a menu it opens goes, in the window's coordinates (top-left origin).
     public func performRowAccessibilityAction(_ item: RowMenuItem, on subject: RowMenuSubject, at point: CGPoint) async {
-        guard let (target, entries) = accessibilityMenu(for: subject), entries.contains(.item(item, enabled: true)) else {
-            return
+        await startRowAccessibilityAction(item, on: subject, at: point).value
+    }
+
+    /// Carry out `performRowAccessibilityAction` as a click in the row's menu does (`startRowMenu`).
+    ///
+    /// - Parameters:
+    ///   - item: The action.
+    ///   - subject: The row.
+    ///   - point: Where a menu it opens goes.
+    /// - Returns: The task.
+    @discardableResult
+    func startRowAccessibilityAction(
+        _ item: RowMenuItem, on subject: RowMenuSubject, at point: CGPoint
+    ) -> Task<Void, Never> {
+        guard acceptsClick(in: mainWindow), let (target, entries) = accessibilityMenu(for: subject),
+            entries.contains(.item(item, enabled: true))
+        else {
+            return Task {}
         }
         rowMenu = RowMenuState(target: target, entries: entries, point: point, highlighted: nil)
-        await chooseRowMenu(item)
+        return startRowMenu(rowMenuPress(item))
     }
 
     /// The default accessibility action of a row: what a plain click does.
     ///
     /// - Parameter subject: The row.
     public func activateRow(_ subject: RowMenuSubject) async {
+        await startActivating(subject).value
+    }
+
+    /// Carry out `activateRow` as the click itself does.
+    ///
+    /// - Parameter subject: The row.
+    /// - Returns: The task.
+    @discardableResult
+    func startActivating(_ subject: RowMenuSubject) -> Task<Void, Never> {
         switch subject {
         case .conversation(let id):
-            await rowClicked(id, .activate)
+            return startClick(id, .activate)
         case .child(let row, let message):
-            await childClicked(row: row, message: message, .activate)
+            return startChildClick(row: row, message: message, .activate)
         case .outgoing(let id):
+            commandOrder.dropWaiting()
             outbox.select(id)
+            return Task {}
         case .savedSearch, .folder, .smartMailbox:
             // Sidebar rows activate as their own buttons do.
-            return
+            return Task {}
         }
     }
 

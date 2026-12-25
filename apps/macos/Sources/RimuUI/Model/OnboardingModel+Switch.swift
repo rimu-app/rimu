@@ -83,21 +83,22 @@ extension OnboardingModel {
         step = .google
     }
 
-    /// Put back the secret a failed switch replaced in the Keychain (or
-    /// remove the new one when there was none). A failure here is not shown:
-    /// the attempt's own error is, and "Sign in again" stays available.
+    /// Put the Keychain back as it was before `finish` stored a secret for
+    /// an account that could not be added or updated. When that fails, or
+    /// what was there was itself to be deleted, the address is handed to
+    /// `onSecretsLeft`.
     ///
     /// - Parameters:
-    ///   - secret: The secret that was there before, if any.
-    ///   - address: The account's address, the Keychain key.
-    func restoreSecret(_ secret: String?, for address: String) async {
+    ///   - secret: What was there; `nil` for nothing.
+    ///   - address: The address.
+    ///   - left: The addresses `willStoreSecret` let go of.
+    func restoreSecret(_ secret: String?, for address: String, left: [String]) async {
         let secrets: SecretStore = secretStore
-        _ = try? await Background.run {
-            if let secret {
-                try secrets.store(secret, for: address)
-            } else {
-                try secrets.remove(for: address)
-            }
+        let isRestored: Bool = (try? await Background.run { try secrets.restore(secret, for: address) }) != nil
+        onSecretSettled?(address)
+        let unused: [String] = isRestored || left.contains(address) ? left : left + [address]
+        if !unused.isEmpty {
+            await onSecretsLeft?(unused)
         }
     }
 }

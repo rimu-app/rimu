@@ -10,15 +10,19 @@ public final class RimuMailService: MailService {
     let core: Rimu
     /// The core's data directory, where its automatic backups are; `nil` when not known.
     let dataDirectory: URL?
+    /// Whether calls that need the network are made; a snapshot run makes none.
+    let usesNetwork: Bool
 
     /// Wrap an already opened core.
     ///
     /// - Parameters:
     ///   - core: The bridge object.
     ///   - dataDirectory: Its data directory, if known.
-    public init(core: Rimu, dataDirectory: URL? = nil) {
+    ///   - usesNetwork: Whether calls that need the network are made.
+    public init(core: Rimu, dataDirectory: URL? = nil, usesNetwork: Bool = true) {
         self.core = core
         self.dataDirectory = dataDirectory
+        self.usesNetwork = usesNetwork
     }
 
     /// Open the core in a data directory. Blocks; call off the main thread.
@@ -27,11 +31,24 @@ public final class RimuMailService: MailService {
     ///   - dataDirectory: The data directory (created if missing).
     ///   - semantic: Whether the core can search by meaning (it does only
     ///     while the model is on disk and `setSearchByMeaning` says so).
+    ///   - usesNetwork: Whether calls that need the network are made. If not,
+    ///     they fail with `RimuError.Network` or find nothing, except the
+    ///     download of a translation model.
     /// - Returns: The service.
     /// - Throws: `OpenError`, by what can be done about it.
-    public static func open(dataDirectory: URL, semantic: Bool) throws -> RimuMailService {
+    public static func open(dataDirectory: URL, semantic: Bool, usesNetwork: Bool = true) throws -> RimuMailService {
         RimuMailService(
-            core: try Rimu.openChecked(dataDir: dataDirectory.path, semantic: semantic), dataDirectory: dataDirectory)
+            core: try Rimu.openChecked(dataDir: dataDirectory.path, semantic: semantic), dataDirectory: dataDirectory,
+            usesNetwork: usesNetwork)
+    }
+
+    /// Refuse a call that needs the network where none may be used.
+    ///
+    /// - Throws: `RimuError.Network` in a snapshot run.
+    func checkNetworkIsAllowed() throws {
+        guard usesNetwork else {
+            throw RimuError.Network(message: "a snapshot run does not use the network")
+        }
     }
 
     /// Forwards to `Rimu.accounts()`.
@@ -91,14 +108,15 @@ public final class RimuMailService: MailService {
     ///   - skipBimi: Take the favicon instead of BIMI.
     /// - Returns: The logo, or `nil`.
     public func fetchSenderLogo(domain: String, skipBimi: Bool) throws -> SenderLogo? {
-        try core.fetchSenderLogo(domain: domain, skipBimi: skipBimi)
+        try checkNetworkIsAllowed()
+        return try core.fetchSenderLogo(domain: domain, skipBimi: skipBimi)
     }
 
     /// Forwards to `Rimu.refreshTrackerList()`.
     ///
     /// - Returns: The outcome.
     public func refreshTrackerList() -> TrackerListRefresh {
-        core.refreshTrackerList()
+        usesNetwork ? core.refreshTrackerList() : .notConfigured
     }
 
     /// Forwards to `Rimu.embedStep(maxMessages:)`.
@@ -139,7 +157,8 @@ public final class RimuMailService: MailService {
     /// - Returns: How the download ended.
     /// - Throws: `RimuError` when it failed or one is already running.
     public func downloadSearchModel(progress: @escaping @Sendable (UInt64, UInt64) -> Void) throws -> SearchModelDownload {
-        try core.downloadSearchModel(listener: SearchModelProgressListener(progress: progress))
+        try checkNetworkIsAllowed()
+        return try core.downloadSearchModel(listener: SearchModelProgressListener(progress: progress))
     }
 
     /// Forwards to `Rimu.stopSearchModelDownload()`.
@@ -214,12 +233,32 @@ public final class RimuMailService: MailService {
         try core.setSignatureOptions(accountId: accountId, options: options)
     }
 
-    /// Forwards to `Rimu.removeAccount(accountId:)`.
+    /// Forwards to `Rimu.removeAccount(accountId:keptDrafts:deletedDrafts:)`.
     ///
-    /// - Parameter accountId: The account.
-    /// - Returns: Messages deleted.
-    public func removeAccount(accountId: Int64) throws -> UInt64 {
-        try core.removeAccount(accountId: accountId)
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - keptDrafts: The saved drafts that stay.
+    ///   - deletedDrafts: Those the user chose to delete.
+    /// - Returns: Messages deleted, the saved drafts that stay, and what was in the outbox and not sent.
+    public func removeAccount(accountId: Int64, keptDrafts: [Int64], deletedDrafts: [Int64]) throws -> RemovedAccount {
+        try core.removeAccount(accountId: accountId, keptDrafts: keptDrafts, deletedDrafts: deletedDrafts)
+    }
+
+    /// Forwards to `Rimu.leftDrafts`.
+    ///
+    /// - Returns: The drafts without an account.
+    public func leftDrafts() throws -> [LeftDraft] {
+        try core.leftDrafts()
+    }
+
+    /// Forwards to `Rimu.keepLeftDraft`.
+    ///
+    /// - Parameters:
+    ///   - draftId: Its id, or `nil` for a new one.
+    ///   - draft: The draft.
+    /// - Returns: Its id.
+    public func keepLeftDraft(draftId: Int64?, draft: DraftInfo) throws -> Int64 {
+        try core.keepLeftDraft(draftId: draftId, draft: draft)
     }
 
     /// Forwards to `Rimu.mailboxes(accountId:)`.
@@ -329,7 +368,8 @@ public final class RimuMailService: MailService {
     ///
     /// - Returns: The round's summary.
     public func sync(accountId: Int64, secret: String) throws -> SyncSummary {
-        try core.sync(accountId: accountId, secret: secret)
+        try checkNetworkIsAllowed()
+        return try core.sync(accountId: accountId, secret: secret)
     }
 
     /// Forwards to `Rimu.messageDetails(messageId:)`.
@@ -489,6 +529,7 @@ public final class RimuMailService: MailService {
 
     /// Forwards to `Rimu.unsubscribeOneClick(messageId:)`.
     public func unsubscribeOneClick(messageId: UInt64) throws {
+        try checkNetworkIsAllowed()
         try core.unsubscribeOneClick(messageId: messageId)
     }
 
@@ -531,13 +572,16 @@ public final class RimuMailService: MailService {
             outboxID: reply.outboxId, organizerName: reply.organizerName, previous: reply.previous.map(InviteBridge.stored))
     }
 
-    /// Forwards to `Rimu.restoreInviteAnswer(messageId:previous:)`.
+    /// Forwards to `Rimu.undoInviteAnswer(messageId:outboxId:previous:)`.
     ///
     /// - Parameters:
     ///   - messageID: The message.
+    ///   - outboxID: The queued reply.
     ///   - previous: The answer to put back, or `nil` for none.
-    public func restoreInviteAnswer(messageID: UInt64, previous: StoredInviteAnswer?) throws {
-        try core.restoreInviteAnswer(messageId: messageID, previous: previous.map(InviteBridge.coreStored))
+    /// - Returns: Whether it was undone.
+    public func undoInviteAnswer(messageID: UInt64, outboxID: Int64, previous: StoredInviteAnswer?) throws -> Bool {
+        try core.undoInviteAnswer(
+            messageId: messageID, outboxId: outboxID, previous: previous.map(InviteBridge.coreStored))
     }
 
     /// Forwards to `Rimu.inviteIcs(messageId:)`.
@@ -660,7 +704,7 @@ public final class RimuMailService: MailService {
     ///
     /// - Returns: Whether the domain's mail is Google's.
     public func mailHostedByGoogle(email: String) -> Bool {
-        core.mailHostedByGoogle(email: email)
+        usesNetwork && core.mailHostedByGoogle(email: email)
     }
 
     /// Forwards to the bridge's `microsoftServers()`.
@@ -675,11 +719,15 @@ public final class RimuMailService: MailService {
     /// - Parameter email: The address.
     /// - Returns: The servers found, or the guess.
     public func findServers(email: String) async -> FoundServers {
-        await core.findServers(email: email)
+        guard usesNetwork else {
+            return FoundServers(servers: guessServers(email: email), username: "", source: .guess, outsideDomain: false)
+        }
+        return await core.findServers(email: email)
     }
 
     /// Forwards to `Rimu.checkLogin(servers:username:secret:auth:)`.
     public func checkLogin(servers: ServerInfo, username: String, secret: String, auth: AuthMethod) throws {
+        try checkNetworkIsAllowed()
         try core.checkLogin(servers: servers, username: username, secret: secret, auth: auth)
     }
 
@@ -699,6 +747,7 @@ public final class RimuMailService: MailService {
 
     /// Forwards to `Rimu.startPush(accountId:secret:)`.
     public func startPush(accountId: Int64, secret: String) throws {
+        try checkNetworkIsAllowed()
         try core.startPush(accountId: accountId, secret: secret)
     }
 
@@ -713,7 +762,8 @@ public final class RimuMailService: MailService {
     ///
     /// - Returns: The refresh token.
     public func signInWithGoogle(loginHint: String, opener: UrlOpener) throws -> String {
-        try core.signInWithGoogle(loginHint: loginHint, opener: opener)
+        try checkNetworkIsAllowed()
+        return try core.signInWithGoogle(loginHint: loginHint, opener: opener)
     }
 
     /// Forwards to `Rimu.microsoftSignInAvailable()`.
@@ -730,7 +780,8 @@ public final class RimuMailService: MailService {
     ///   - opener: Opens the sign-in URL.
     /// - Returns: The refresh token.
     public func signInWithMicrosoft(loginHint: String, opener: UrlOpener) throws -> String {
-        try core.signInWithMicrosoft(loginHint: loginHint, opener: opener)
+        try checkNetworkIsAllowed()
+        return try core.signInWithMicrosoft(loginHint: loginHint, opener: opener)
     }
 
     /// Forwards to `Rimu.rotatedSecret(secret:)`.
@@ -748,7 +799,7 @@ public final class RimuMailService: MailService {
 
     /// Forwards to `Rimu.refreshPush(accountId:)`.
     public func refreshPush(accountId: Int64) -> Bool {
-        core.refreshPush(accountId: accountId)
+        usesNetwork && core.refreshPush(accountId: accountId)
     }
 
     /// Forwards to `Rimu.mailboxesConversations(mailboxIds:offset:limit:)`.
@@ -814,7 +865,8 @@ public final class RimuMailService: MailService {
     ///
     /// - Returns: The new mailbox's id.
     public func createMailbox(accountId: Int64, secret: String, name: String) throws -> Int64 {
-        try core.createMailbox(accountId: accountId, secret: secret, name: name)
+        try checkNetworkIsAllowed()
+        return try core.createMailbox(accountId: accountId, secret: secret, name: name)
     }
 
     /// Forwards to `Rimu.waitingOutbox()`.
@@ -870,8 +922,8 @@ public final class RimuMailService: MailService {
 
     /// Forwards to `Rimu.outgoingToDraft(outboxId:)`.
     ///
-    /// - Returns: The saved draft id, or `nil`.
-    public func outgoingToDraft(outboxId: Int64) throws -> Int64? {
+    /// - Returns: The saved draft, or `nil`.
+    public func outgoingToDraft(outboxId: Int64) throws -> TakenBack? {
         try core.outgoingToDraft(outboxId: outboxId)
     }
 
@@ -882,7 +934,8 @@ public final class RimuMailService: MailService {
     ///   - secret: Its secret.
     /// - Returns: What was sent and applied.
     public func deliver(accountId: Int64, secret: String) throws -> DeliverySummary {
-        try core.deliver(accountId: accountId, secret: secret)
+        try checkNetworkIsAllowed()
+        return try core.deliver(accountId: accountId, secret: secret)
     }
 
     /// Forwards to `Rimu.draftForMessage(messageId:)`.

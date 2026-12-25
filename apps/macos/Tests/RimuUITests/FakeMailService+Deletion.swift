@@ -68,6 +68,8 @@ extension FakeMailService {
     /// - Returns: The plan.
     /// - Throws: The scripted failure.
     private func plan(_ copies: [(Int64, [UInt64])]) throws -> DeletionPlanInfo {
+        callHold.passThrough()
+        try refuseRead("plan")
         try batches.check()
         batches.countPlan(onMainThread: Thread.isMainThread)
         let held: Set<UInt64> = batches.unconfirmed

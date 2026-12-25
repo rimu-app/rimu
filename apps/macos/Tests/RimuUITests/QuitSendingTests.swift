@@ -48,9 +48,10 @@ final class QuitSendingTests: XCTestCase {
         _ = await draft.send()
         XCTAssertTrue(service.deliverCalls.isEmpty)
 
-        let finished: Bool = await model.prepareForQuit(timeout: .seconds(3))
+        let prepared: QuitPreparation = await model.prepareForQuit(timeout: .seconds(3))
+        await model.sendWaitingMail()
 
-        XCTAssertTrue(finished)
+        XCTAssertEqual(prepared, .saved)
         XCTAssertEqual(calls("sendNow", service), 1, "due at once, not after the delay")
         XCTAssertEqual(service.deliverCalls, [1], "only the account with waiting mail")
         XCTAssertTrue(try service.waitingOutbox().isEmpty)
@@ -61,7 +62,7 @@ final class QuitSendingTests: XCTestCase {
         let (service, model) = await makeApp()
         service.addOutboxEntry(id: 5, accountID: 1, subject: "Refused", to: [], status: .failed, error: "No such user")
 
-        _ = await model.prepareForQuit(timeout: .seconds(3))
+        await model.sendWaitingMail()
 
         XCTAssertTrue(service.deliverCalls.isEmpty)
         XCTAssertEqual(try service.waitingOutbox().map(\.id), [5])
@@ -76,7 +77,7 @@ final class QuitSendingTests: XCTestCase {
                 inReplyTo: nil, attachments: []),
             savedDraftId: nil, sendAt: Int64(Date().timeIntervalSince1970) + 3600)
 
-        _ = await model.prepareForQuit(timeout: .seconds(3))
+        await model.sendWaitingMail()
 
         XCTAssertTrue(service.deliverCalls.isEmpty)
         XCTAssertEqual(calls("sendNow", service), 0)
@@ -91,7 +92,7 @@ final class QuitSendingTests: XCTestCase {
         service.holdDelivery(for: 1)
         let start: Date = Date()
 
-        _ = await model.prepareForQuit(timeout: .seconds(3), sendTimeout: .milliseconds(200))
+        await model.sendWaitingMail(timeout: .milliseconds(200))
 
         XCTAssertLessThan(Date().timeIntervalSince(start), 2)
         XCTAssertEqual(try service.waitingOutbox().map(\.status), [.queued])
@@ -105,7 +106,7 @@ final class QuitSendingTests: XCTestCase {
         service.holdDelivery(for: 1)
         var hasQuit: Bool = false
         let quit: Task<Void, Never> = Task {
-            _ = await model.prepareForQuit(timeout: .seconds(3), sendTimeout: .milliseconds(200))
+            await model.sendWaitingMail(timeout: .milliseconds(200))
             hasQuit = true
         }
         for _ in 0..<400 where service.runningDeliveries(of: 1) == 0 {

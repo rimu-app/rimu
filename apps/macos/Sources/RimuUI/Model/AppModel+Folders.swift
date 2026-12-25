@@ -276,16 +276,20 @@ extension AppModel {
         rowMenu = nil
         let service: MailService = self.service
         let summary: FolderDeleteSummary
+        let isWanted: Bool
+        let question: UUID = questions.begin(in: mainWindow)
         do {
             summary = try await Background.run { try service.mailboxDeleteSummary(mailboxId: mailboxID) }
+            isWanted = questions.end(question)
         } catch {
+            questions.end(question)
             showFailure(FolderDeleteText.failed(.delete, reason: ErrorText.describe(error)))
             return
         }
         let request: FolderDeleteRequest = deleteRequest(for: mailbox, in: section, summary: summary)
         if summary.deletesWithoutAsking {
             await performFolderDelete(request)
-        } else {
+        } else if isWanted, folderDelete == nil {
             folderDelete = request
         }
     }
@@ -393,7 +397,8 @@ extension AppModel {
     ///   - mailboxID: The folder that was created.
     ///   - name: Its own name.
     ///   - isLabel: Whether the account has labels (Gmail).
-    func undoFolderCreated(accountID: Int64, mailboxID: Int64, name: String, isLabel: Bool) async {
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func undoFolderCreated(accountID: Int64, mailboxID: Int64, name: String, isLabel: Bool) async -> Bool {
         do {
             try requireFolder(mailboxID, accountID: accountID)
             try await withFolderSecret(accountID) { service, secret in
@@ -401,9 +406,16 @@ extension AppModel {
             }
         } catch {
             showFailure(FolderDeleteText.failed(.delete, reason: ErrorText.describe(error)))
-            return
+            return false
         }
         await leaveDeletedFolders()
+        if let error = sidebar.loadError {
+            // The sidebar still lists it.
+            notice = error
+            return false
+        }
+        undoArrived()
+        return true
     }
 
     /// Undo a rename: give the folder its old own name back; refused

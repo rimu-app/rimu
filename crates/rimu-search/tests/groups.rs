@@ -61,7 +61,7 @@ impl Fixture {
 
     /// Run `query` with the given mode, order and window.
     fn search(&self, query: &str, mode: SearchMode, sort: SortOrder, limit: usize, offset: usize) -> SearchResults {
-        let opts = SearchOptions { mode, sort, limit, offset };
+        let opts = SearchOptions { mode, sort, limit, offset, ..SearchOptions::default() };
         let sem = Some((&self.embedder as &dyn Embedder, &self.store));
         self.index.search_with(&parse_query(query), None, sem, &opts).unwrap()
     }

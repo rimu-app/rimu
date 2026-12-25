@@ -14,9 +14,14 @@ use rimu_sync::{deliver_account, send_due, Credential, DeliveryReport, SendRepor
 
 /// Open a core with one account.
 fn core() -> (tempfile::TempDir, Core, AccountId) {
+    core_of("me@example.com")
+}
+
+/// Open a core with one account that has the given address.
+fn core_of(email: &str) -> (tempfile::TempDir, Core, AccountId) {
     let dir = tempfile::tempdir().unwrap();
     let core = Core::open(dir.path()).unwrap();
-    let account = core.store().add_account("me@example.com", "Me").unwrap();
+    let account = core.store().add_account(email, "Me").unwrap();
     (dir, core, account)
 }
 
@@ -229,6 +234,34 @@ async fn a_connection_lost_after_the_data_parks_the_message_as_possibly_delivere
     assert_eq!(core.store().outgoing(id).unwrap().unwrap().state, OutboxState::Failed);
 }
 
+/// The user sends a message the server may have once more, and the server
+/// refuses it, puts it off or cannot be reached: it still may have it from
+/// the first time, and removing the account does not hand it back as unsent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_in_doubt_stays_so_when_it_is_tried_again() {
+    for again in ["drop.example", "slammed.example", "toobig.example", "busyslam.example", "cut.example"] {
+        let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+        let addr = fake_smtp::start(bag.clone()).await;
+        let (_dir, core, account) = core();
+        let id = core.send(&draft(account, &format!("anna@{again}"), "Lost reply"), Duration::ZERO).unwrap();
+        assert!(core.store().claim_outgoing(id).unwrap());
+        assert!(core.store().doubt_outgoing(id, "No answer.").unwrap());
+
+        assert!(core.store().retry_outgoing(id).unwrap());
+        let connector = rimu_sync_test_connector();
+        let builder = SmtpClientBuilder::new_with_tls_connector("127.0.0.1", addr.port(), connector)
+            .credentials(("me@example.com", "test-password"));
+        let mut client = builder.connect_plain().await.unwrap();
+        let _ = send_due(&core, account, &mut client, false, unix_now()).await;
+        let item = core.store().outgoing(id).unwrap().unwrap();
+        assert_eq!(item.attempts, 2, "{again}");
+        assert!(item.last_error.unwrap().starts_with(MAY_HAVE_BEEN_DELIVERED), "{again}: the outbox says it");
+        let removed = core.remove_account_with_outgoing(account).unwrap();
+        assert!(removed.unsent.is_empty(), "{again}");
+        assert_eq!(removed.undelivered.iter().map(|message| message.id).collect::<Vec<_>>(), [id], "{again}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failure_before_the_data_leaves_the_message_queued_for_the_next_pass() {
     let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
@@ -250,12 +283,14 @@ async fn a_failure_before_the_data_leaves_the_message_queued_for_the_next_pass()
     assert!(bag.lock().unwrap().is_empty());
 }
 
+/// A pass that was cut off by a crash: whether the message goes again by
+/// itself or waits for the user is told by how far it had got.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_delivery_pass_recovers_a_message_left_sending() {
     let (_dir, core, account) = core();
     let id = core.send(&draft(account, "anna@example.com", "Interrupted"), Duration::ZERO).unwrap();
-    // A send that was cut off by a crash: claimed, never settled.
     assert!(core.store().claim_outgoing(id).unwrap());
+    assert!(core.store().note_handed_over(id, 0).unwrap());
 
     let stored = core.store().account(account).unwrap();
     let password = Credential::Password("test-password".into());
@@ -264,6 +299,329 @@ async fn a_delivery_pass_recovers_a_message_left_sending() {
     assert_eq!(item.state, OutboxState::Failed);
     assert!(item.last_error.unwrap().starts_with(MAY_HAVE_BEEN_DELIVERED));
     assert!(core.store().due_outgoing(account, i64::MAX / 2).unwrap().is_empty(), "not sent again by itself");
+
+    let begun = core.send(&draft(account, "anna@example.com", "Begun"), Duration::ZERO).unwrap();
+    assert!(core.store().claim_outgoing(begun).unwrap());
+    // It is due again; this account has no server to send it with.
+    assert!(deliver_account(&core, &stored, &password).await.unwrap().send_error.is_some());
+    let item = core.store().outgoing(begun).unwrap().unwrap();
+    assert_eq!((item.state, item.delivery_doubt()), (OutboxState::Queued, None));
+}
+
+/// How far a message is on its way out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// It waits for a pass.
+    Queued,
+    /// A pass has it, and the server has not asked for its data yet.
+    Claimed,
+    /// Some of its data went out.
+    BodyUnderWay,
+    /// All of it went out, and the server has not answered.
+    EndSent,
+    /// The server refused it.
+    Refused,
+    /// The server refused it or put it off while its data went out, and took
+    /// no more of it without hanging up.
+    Stalled {
+        /// Whether it refused the message for good.
+        for_good: bool,
+        /// Whether an earlier attempt had left the message in doubt.
+        doubted: bool,
+    },
+    /// The connection was lost before the server answered.
+    InDoubt,
+    /// As before, and the user sent it again: it waits for a pass.
+    RetriedInDoubt,
+    /// As before, and a pass has it.
+    ClaimedInDoubt,
+    /// The server refused it or put it off, and has not answered the RSET
+    /// that follows.
+    Answered {
+        /// What the server answered so.
+        at: Point,
+        /// Whether it refused the message for good.
+        for_good: bool,
+        /// Whether an earlier attempt had left the message in doubt.
+        doubted: bool,
+    },
+}
+
+/// A point at which a server can refuse a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Point {
+    /// MAIL FROM.
+    Sender,
+    /// RCPT TO.
+    Recipient,
+    /// DATA.
+    Data,
+    /// The final dot.
+    End,
+}
+
+impl Stage {
+    /// Every stage.
+    fn all() -> Vec<Stage> {
+        let mut stages = vec![
+            Stage::Queued,
+            Stage::Claimed,
+            Stage::BodyUnderWay,
+            Stage::EndSent,
+            Stage::Refused,
+            Stage::InDoubt,
+            Stage::RetriedInDoubt,
+            Stage::ClaimedInDoubt,
+        ];
+        for for_good in [true, false] {
+            stages.extend([true, false].map(|doubted| Stage::Stalled { for_good, doubted }));
+        }
+        for at in [Point::Sender, Point::Recipient, Point::Data, Point::End] {
+            for for_good in [true, false] {
+                stages.extend([true, false].map(|doubted| Stage::Answered { at, for_good, doubted }));
+            }
+        }
+        stages
+    }
+
+    /// The addresses whose domains make the server take the message this far.
+    ///
+    /// Returns the sender's and the recipient's.
+    fn addresses(self) -> (String, String) {
+        let to = |recipient: &str| ("me@example.com".to_string(), recipient.to_string());
+        match self {
+            Stage::Queued | Stage::RetriedInDoubt => to("anna@example.com"),
+            Stage::Claimed | Stage::ClaimedInDoubt => to("anna@asked.example"),
+            Stage::BodyUnderWay => to("anna@halfway.example"),
+            Stage::EndSent => to("anna@gated.example"),
+            Stage::Refused => to("anna@slammed.example"),
+            Stage::Stalled { for_good: true, doubted: _ } => to("anna@body552.stuck.example"),
+            Stage::Stalled { for_good: false, doubted: _ } => to("anna@body452.stuck.example"),
+            Stage::InDoubt => to("anna@drop.example"),
+            Stage::Answered { at, for_good, doubted: _ } => {
+                let code = if for_good { 550 } else { 451 };
+                match at {
+                    Point::Sender => (format!("me@mail{code}.held.example"), "anna@example.com".to_string()),
+                    Point::Recipient => to(&format!("anna@rcpt{code}.held.example")),
+                    Point::Data => to(&format!("anna@data{code}.held.example")),
+                    Point::End => to(&format!("anna@end{code}.held.example")),
+                }
+            }
+        }
+    }
+
+    /// Whether an attempt before this one left the message in doubt.
+    fn was_in_doubt(self) -> bool {
+        match self {
+            Stage::Queued
+            | Stage::Claimed
+            | Stage::BodyUnderWay
+            | Stage::EndSent
+            | Stage::Refused
+            | Stage::InDoubt => false,
+            Stage::RetriedInDoubt | Stage::ClaimedInDoubt => true,
+            Stage::Answered { at: _, for_good: _, doubted } | Stage::Stalled { for_good: _, doubted } => doubted,
+        }
+    }
+
+    /// Whether it goes out again by itself when the program ends here.
+    fn goes_by_itself(self) -> bool {
+        match self {
+            Stage::EndSent | Stage::Refused | Stage::InDoubt => false,
+            Stage::Queued
+            | Stage::Claimed
+            | Stage::BodyUnderWay
+            | Stage::RetriedInDoubt
+            | Stage::ClaimedInDoubt => true,
+            Stage::Answered { at: _, for_good, doubted: _ } | Stage::Stalled { for_good, doubted: _ } => !for_good,
+        }
+    }
+
+    /// What the outbox says of the message at this stage.
+    fn state(self) -> OutboxState {
+        match self {
+            Stage::Queued | Stage::RetriedInDoubt => OutboxState::Queued,
+            Stage::Claimed | Stage::BodyUnderWay | Stage::EndSent | Stage::ClaimedInDoubt => OutboxState::Sending,
+            Stage::Refused | Stage::InDoubt => OutboxState::Failed,
+            // The server's word is stored before anything else is waited for.
+            Stage::Answered { at: _, for_good: true, doubted: _ } | Stage::Stalled { for_good: true, doubted: _ } => {
+                OutboxState::Failed
+            }
+            Stage::Answered { at: _, for_good: false, doubted: _ } | Stage::Stalled { for_good: false, doubted: _ } => {
+                OutboxState::Queued
+            }
+        }
+    }
+
+    /// Whether the server may have the message.
+    fn may_be_delivered(self) -> bool {
+        match self {
+            Stage::Queued | Stage::Claimed | Stage::BodyUnderWay | Stage::Refused => false,
+            Stage::EndSent | Stage::InDoubt | Stage::RetriedInDoubt | Stage::ClaimedInDoubt => true,
+            Stage::Answered { at: _, for_good: _, doubted } | Stage::Stalled { for_good: _, doubted } => doubted,
+        }
+    }
+
+    /// Whether a pass waits for the server at this stage.
+    fn is_under_way(self) -> bool {
+        match self {
+            Stage::Claimed
+            | Stage::BodyUnderWay
+            | Stage::EndSent
+            | Stage::ClaimedInDoubt
+            | Stage::Answered { .. } => true,
+            Stage::Queued
+            | Stage::Refused
+            | Stage::Stalled { .. }
+            | Stage::InDoubt
+            | Stage::RetriedInDoubt => false,
+        }
+    }
+
+    /// How long the connection may take nothing before the pass gives up.
+    fn patience(self) -> Duration {
+        match self {
+            Stage::Stalled { .. } => Duration::from_millis(200),
+            Stage::Queued
+            | Stage::Claimed
+            | Stage::BodyUnderWay
+            | Stage::EndSent
+            | Stage::Refused
+            | Stage::InDoubt
+            | Stage::RetriedInDoubt
+            | Stage::ClaimedInDoubt
+            | Stage::Answered { .. } => PATIENCE,
+        }
+    }
+}
+
+/// How long the connection of a test may take nothing where that is not tested.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// What happens to a message at some stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Event {
+    /// Its account is removed while the pass that has it goes on.
+    RemovedDuringThePass,
+    /// Its account is removed after the pass was given up.
+    Removed,
+    /// The program ends and starts again, and the account is removed then.
+    Restarted,
+    /// The same, and the message is sent once more first.
+    RestartedAndRetried,
+}
+
+/// Run a pass over a connection that holds only 4 KB.
+///
+/// Inputs: the core, the account, the server's bag and gate, and how long the
+/// connection may take nothing.
+async fn pass_over_a_pipe(core: &Core, account: AccountId, bag: &Mailbag, gate: &Arc<Gate>, patience: Duration) {
+    let (near, far) = tokio::io::duplex(4096);
+    fake_smtp::serve_on(far, bag.clone(), gate.clone());
+    let mut client = SmtpClient { stream: near, timeout: patience };
+    assert_eq!(client.read().await.unwrap().code, 220);
+    let _ = send_due(core, account, &mut client, true, unix_now()).await;
+}
+
+/// At every stage and whatever happens then: a message that surely was not
+/// sent comes back with its account's removal and never goes out after that,
+/// and one the server may have never looks unsent.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_unsent_is_lost_and_nothing_delivered_looks_unsent() {
+    for stage in Stage::all() {
+        for event in [Event::RemovedDuringThePass, Event::Removed, Event::Restarted, Event::RestartedAndRetried] {
+            let case = format!("{stage:?}, {event:?}");
+            let (bag, gate) = (Mailbag::default(), Arc::new(Gate::default()));
+            let (from, to) = stage.addresses();
+            let (dir, core, account) = core_of(&from);
+            let mut message = draft(account, &to, "On its way");
+            message.attachments.push(OutgoingAttachment {
+                filename: "photo.bin".to_string(),
+                mime: "application/octet-stream".to_string(),
+                data: vec![7; 60_000],
+                inline_cid: None,
+            });
+            let id = core.send(&message, Duration::ZERO).unwrap();
+            if stage.was_in_doubt() {
+                assert!(core.store().claim_outgoing(id).unwrap());
+                assert!(core.store().doubt_outgoing(id, "No answer.").unwrap());
+                assert!(core.store().retry_outgoing(id).unwrap());
+            }
+            let mut pass = Box::pin(pass_over_a_pipe(&core, account, &bag, &gate, stage.patience()));
+            if stage.is_under_way() {
+                tokio::select! {
+                    () = &mut pass => panic!("{case}: the pass ended"),
+                    () = gate.arrived.notified() => {}
+                }
+            } else if matches!(stage, Stage::Refused | Stage::InDoubt | Stage::Stalled { .. }) {
+                pass.as_mut().await;
+            }
+            let item = core.store().outgoing(id).unwrap().unwrap();
+            assert_eq!(item.state, stage.state(), "{case}: {item:?}");
+            let delivered = bag.lock().unwrap().len();
+
+            let removed = match event {
+                Event::RemovedDuringThePass => {
+                    let removed = core.remove_account_with_outgoing(account).unwrap();
+                    gate.release.notify_one();
+                    if stage.is_under_way() {
+                        pass.await;
+                    }
+                    removed
+                }
+                Event::Removed => {
+                    drop(pass);
+                    core.remove_account_with_outgoing(account).unwrap()
+                }
+                Event::Restarted | Event::RestartedAndRetried => {
+                    drop(pass);
+                    drop(core);
+                    let core = Core::open(dir.path()).unwrap();
+                    core.store().recover_interrupted_outgoing(account).unwrap();
+                    let item = core.store().outgoing(id).unwrap().unwrap();
+                    assert_eq!(item.delivery_doubt().is_some(), stage.may_be_delivered(), "{case}: {item:?}");
+                    assert_eq!(item.state == OutboxState::Queued, stage.goes_by_itself(), "{case}: {item:?}");
+                    if event == Event::RestartedAndRetried {
+                        core.store().retry_outgoing(id).unwrap();
+                        core.store().claim_outgoing(id).unwrap();
+                        core.store().fail_outgoing(id, "451 later", false).unwrap();
+                    }
+                    core.remove_account_with_outgoing(account).unwrap()
+                }
+            };
+            let unsent: Vec<OutboxId> = removed.unsent.iter().map(|message| message.outbox).collect();
+            let named: Vec<OutboxId> = removed.undelivered.iter().map(|message| message.id).collect();
+            if stage.may_be_delivered() {
+                assert_eq!((unsent, named), (vec![], vec![id]), "{case}");
+            } else {
+                assert_eq!((unsent, named), (vec![id], vec![]), "{case}");
+                assert_eq!(removed.unsent[0].content.attachments[0].data.len(), 60_000, "{case}");
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert_eq!(bag.lock().unwrap().len(), delivered, "{case}: nothing goes out after the removal");
+        }
+    }
+}
+
+/// What was cut off by a crash before its end went out goes with the next
+/// pass, once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_cut_off_before_its_end_is_sent_once_by_the_next_pass() {
+    let (bag, gate) = (Mailbag::default(), Arc::new(Gate::default()));
+    let (dir, core, account) = core();
+    core.send(&draft(account, "anna@asked.example", "Cut off"), Duration::ZERO).unwrap();
+    tokio::select! {
+        () = pass_over_a_pipe(&core, account, &bag, &gate, PATIENCE) => panic!("the pass ended"),
+        () = gate.arrived.notified() => {}
+    }
+    drop(core);
+    let core = Core::open(dir.path()).unwrap();
+    assert_eq!(core.store().recover_interrupted_outgoing(account).unwrap(), 0);
+    let gate = Arc::new(Gate::default());
+    gate.release.notify_one();
+    pass_over_a_pipe(&core, account, &bag, &gate, PATIENCE).await;
+    assert_eq!(bag.lock().unwrap().len(), 1);
+    assert_eq!(core.store().outbox(account).unwrap()[0].state, OutboxState::Sent);
 }
 
 /// A message cancelled after the pass listed what is due and before it got
@@ -289,6 +647,33 @@ async fn a_message_cancelled_during_the_pass_is_skipped_and_the_next_one_goes() 
     let delivered: Vec<Vec<String>> = bag.lock().unwrap().iter().map(|d| d.rcpt_to.clone()).collect();
     assert_eq!(delivered, vec![vec!["anna@gated.example".to_string()], vec!["cleo@example.com".to_string()]]);
     assert!(core.store().outbox(account).unwrap().is_empty());
+}
+
+/// An account that is being removed while a message goes out: that one ends
+/// as any, and the next is not begun but comes back with the removal.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_more_is_sent_once_an_accounts_sending_is_stopped() {
+    let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+    let gate = Arc::new(Gate::default());
+    let addr = fake_smtp::start_gated(bag.clone(), gate.clone()).await;
+    let (_dir, core, account) = core();
+    core.send(&draft(account, "anna@gated.example", "First"), Duration::ZERO).unwrap();
+    let next = core.send(&draft(account, "bob@example.com", "Next"), Duration::ZERO).unwrap();
+
+    let removal = async {
+        gate.arrived.notified().await;
+        let stop = core.stop_sending(account);
+        gate.release.notify_one();
+        stop
+    };
+    let (report, stop) = tokio::join!(send(&core, account, addr, true, unix_now()), removal);
+    assert_eq!(report, SendReport { sent: 1, ..Default::default() });
+    assert_eq!(bag.lock().unwrap().len(), 1);
+    drop(stop);
+    assert!(!core.sending_stopped(account), "a removal that failed lets it send again");
+    let removed = core.remove_account_with_outgoing(account).unwrap();
+    assert_eq!(removed.unsent.iter().map(|message| message.outbox).collect::<Vec<_>>(), [next], "the first was sent");
+    assert!(removed.undelivered.is_empty());
 }
 
 /// A message whose stored file is missing fails on its own, with the reason
@@ -680,4 +1065,38 @@ async fn no_answer_after_the_whole_message_parks_it_as_possibly_delivered() {
     let item = core.store().outgoing(id).unwrap().unwrap();
     assert_eq!(item.state, OutboxState::Failed);
     assert!(item.last_error.unwrap().starts_with(MAY_HAVE_BEEN_DELIVERED));
+}
+
+/// What the server said about a message stands when it hangs up right after,
+/// and at the reset that follows a refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_verdict_stands_when_the_server_hangs_up_after_it() {
+    for (to, state, counts, reason) in [
+        ("nobody@slammed.example", OutboxState::Failed, SendReport { failed: 1, ..Default::default() }, "550"),
+        ("anna@toobig.example", OutboxState::Failed, SendReport { failed: 1, ..Default::default() }, "552"),
+        ("anna@busyslam.example", OutboxState::Queued, SendReport { deferred: 1, ..Default::default() }, "451"),
+    ] {
+        let bag: Mailbag = Arc::new(Mutex::new(Vec::new()));
+        let addr = fake_smtp::start(bag.clone()).await;
+        let (_dir, core, account) = core();
+        core.send(&draft(account, to, "Judged"), Duration::ZERO).unwrap();
+        core.send(&draft(account, "anna@example.com", "Next"), Duration::ZERO).unwrap();
+        let pass = || async {
+            let connector = rimu_sync_test_connector();
+            let builder = SmtpClientBuilder::new_with_tls_connector("127.0.0.1", addr.port(), connector)
+                .credentials(("me@example.com", "test-password"));
+            let mut client = builder.connect_plain().await.unwrap();
+            send_due(&core, account, &mut client, false, unix_now()).await.unwrap()
+        };
+
+        assert_eq!(pass().await, counts, "{to}");
+        let outbox = core.store().outbox(account).unwrap();
+        assert_eq!((outbox[0].state, outbox[0].attempts), (state, 1), "{to}");
+        let error = outbox[0].last_error.as_deref().unwrap();
+        assert!(error.contains(reason) && !error.starts_with(MAY_HAVE_BEEN_DELIVERED), "{to}: {error}");
+        assert_eq!((outbox[1].state, outbox[1].attempts), (OutboxState::Queued, 0), "{to}: the next one is untouched");
+
+        // A refused message is not tried again by itself.
+        assert_eq!((pass().await.sent, bag.lock().unwrap().len()), (1, 1), "{to}");
+    }
 }

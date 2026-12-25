@@ -57,8 +57,32 @@ extension AppModel {
     ///
     /// - Parameter target: What the command acts on.
     func performSnooze(on target: CommandTarget) async {
+        await performSnooze(on: target.rows, place: snoozeMenuPlace(for: target), in: target.place)
+    }
+
+    /// Where the Snooze menu goes for a command.
+    ///
+    /// - Parameter target: What the command acts on.
+    /// - Returns: Under the toolbar's button for the open conversation, when that shows.
+    private func snoozeMenuPlace(for target: CommandTarget) -> SnoozePickerState.Place {
         let isOpenRow: Bool = target.selection == nil && target.place.tab == nil
-        await performSnooze(on: target.rows, place: isOpenRow && snoozeButtonFrame != nil ? .toolbar : .window, in: target.place)
+        return isOpenRow && snoozeButtonFrame != nil ? .toolbar : .window
+    }
+
+    /// Open the Snooze menu for a command at once.
+    ///
+    /// - Parameter target: What the command acts on.
+    /// - Returns: Whether it is open: not where Snooze is disabled or brings
+    ///   the conversations back instead.
+    func openSnoozePicker(on target: CommandTarget) -> Bool {
+        let state: (action: SnoozeAction, enabled: Bool) = SnoozeAction.resolve(rows: target.rows, in: sidebar.sections)
+        guard state.enabled, state.action == .snooze, isOpen(target.place.window), question(in: mainWindow) == nil else {
+            return false
+        }
+        snoozePicker = SnoozePickerState(
+            rows: target.rows, place: target.selection == nil ? snoozeMenuPlace(for: target) : .window,
+            now: environment.now(), given: target.place)
+        return true
     }
 
     /// Snooze or unsnooze some conversations: the menu opens for the first,
@@ -75,14 +99,34 @@ extension AppModel {
         }
         switch state.action {
         case .snooze:
+            guard isOpen(given.window) else {
+                return
+            }
             snoozePicker = SnoozePickerState(rows: rows, place: place, now: environment.now(), given: given)
         case .unsnooze:
             await unsnooze(rows, in: given)
         }
     }
 
-    /// Snooze the selection or the open conversation until a time chosen
-    /// in the menu bar's Snooze submenu.
+    /// Snooze the selection or the open conversation until a time chosen in
+    /// the menu bar's Snooze submenu, once what was given before it is over.
+    ///
+    /// - Parameter date: When they return.
+    /// - Returns: The task.
+    @discardableResult
+    func startSnoozing(until date: Date) -> Task<Void, Never> {
+        guard menuAccepts(.snooze) else {
+            return Task {}
+        }
+        return startInOrder(as: .snooze) { [self] order, turn in
+            let target: CommandTarget = commandTarget()
+            return startChanging(.rows(Set(target.rows.map(\.id))), in: order, as: turn) {
+                await self.snoozeTargets(until: date, on: target)
+            }
+        }
+    }
+
+    /// Carry out `startSnoozing`.
     ///
     /// - Parameters:
     ///   - date: When they return.
@@ -93,16 +137,26 @@ extension AppModel {
         guard state.enabled, state.action == .snooze else {
             return
         }
-        await snooze(rows, until: date, in: target.place)
+        await changing(.rows(Set(rows.map(\.id)))) { await snooze(rows, until: date, in: target.place) }
     }
 
     /// Open "Pick Date and Time…" for the selection or the open
     /// conversation (the menu bar's Snooze submenu).
     ///
-    /// - Parameter target: What the command acts on.
-    func pickSnoozeTime(on target: CommandTarget) async {
-        await performSnooze(on: target)
-        snoozePicker?.opensAtPick = true
+    /// - Returns: The task.
+    @discardableResult
+    func startPickingSnoozeTime() -> Task<Void, Never> {
+        guard menuAccepts(.snooze) else {
+            return Task {}
+        }
+        return startInOrder(as: .snooze) { [self] order, turn in
+            let target: CommandTarget = commandTarget()
+            // The keys after it are the menu's: nothing waits for it.
+            return startChanging(.rows(Set(target.rows.map(\.id))), in: order, as: turn) {
+                await self.performSnooze(on: target)
+                self.snoozePicker?.opensAtPick = true
+            }
+        }
     }
 
     /// Close the Snooze menu without snoozing.
@@ -113,12 +167,23 @@ extension AppModel {
     /// A time was chosen in the Snooze menu: snooze its conversations.
     ///
     /// - Parameter date: When they return.
-    public func chooseSnooze(until date: Date) async {
-        guard let picker = snoozePicker else {
-            return
+    /// - Returns: The task.
+    @discardableResult
+    func startChosenSnooze(until date: Date) -> Task<Void, Never> {
+        guard let picker = snoozePicker, acceptsClick(in: mainWindow) else {
+            return Task {}
         }
         snoozePicker = nil
-        await snooze(picker.rows, until: date, in: picker.given?.now)
+        return startChanging(.rows(Set(picker.rows.map(\.id)))) {
+            await self.snooze(picker.rows, until: date, in: picker.given?.now)
+        }
+    }
+
+    /// Carry out `startChosenSnooze`.
+    ///
+    /// - Parameter date: When they return.
+    public func chooseSnooze(until date: Date) async {
+        await startChosenSnooze(until: date).value
     }
 
     /// Hide conversations until a time and offer Undo ("Snoozed until …").
@@ -194,8 +259,10 @@ extension AppModel {
     /// Take back a snooze: the conversations are in the Inbox again.
     ///
     /// - Parameter threadIDs: The conversations.
-    func undoSnooze(threadIDs: [Int64]) async {
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func undoSnooze(threadIDs: [Int64]) async -> Bool {
         let service: MailService = self.service
+        var isBack: Bool = true
         do {
             try await Background.run {
                 for threadID in threadIDs {
@@ -203,17 +270,24 @@ extension AppModel {
                 }
             }
         } catch {
+            isBack = false
             notice = "Undo failed: \(ErrorText.describe(error))"
         }
         await refreshAfterChange()
+        if isBack {
+            undoArrived()
+        }
         await armDueTimer()
+        return isBack
     }
 
     /// Take back an "Unsnooze": the conversations are snoozed again until the time they had.
     ///
     /// - Parameter records: The conversations with their times.
-    func undoUnsnooze(_ records: [SnoozeRecord]) async {
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func undoUnsnooze(_ records: [SnoozeRecord]) async -> Bool {
         let service: MailService = self.service
+        var isBack: Bool = true
         do {
             try await Background.run {
                 for record in records {
@@ -221,10 +295,15 @@ extension AppModel {
                 }
             }
         } catch {
+            isBack = false
             notice = "Undo failed: \(ErrorText.describe(error))"
         }
         await refreshAfterChange()
+        if isBack {
+            undoArrived()
+        }
         await armDueTimer()
+        return isBack
     }
 
     /// After conversations were snoozed or unsnoozed: the open one gives
@@ -237,22 +316,27 @@ extension AppModel {
     ///   - place: Where the command was given.
     private func leaveList(_ done: [MessageRow], among rows: [MessageRow], in place: CommandPlace) async {
         guard isInList(place) else {
-            if let tab = place.tabToClose {
-                closeDetached(tab)
-            }
-            await refreshAfterChange()
+            await leaveTab(of: place)
             return
         }
+        let isComplete: Bool = done.count == rows.count
         if Set(rows.map(\.id)) == list.multi.ids {
             list.multi.clear()
         }
         if listHidesChanged, done.count == 1, done[0].id == list.selectedID {
             let next: UInt64? = list.remove(done[0].id)
-            await show(next, markRead: true, isChoice: false)
+            let opening: CursorMove = beginShow(next, markRead: true, isChoice: false)
+            if isComplete {
+                runningTurn?.arrive()
+            }
+            await finish(opening)
             await sidebar.load()
             return
         }
         await refreshAfterChange()
+        if isComplete {
+            runningTurn?.arrive()
+        }
     }
 
     /// Whether the list on screen drops a conversation whose snooze just

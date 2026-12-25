@@ -3,12 +3,36 @@
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 use crate::db::Store;
+use crate::drafts::{DraftContent, DraftId};
 use crate::error::{Result, StoreError};
 use crate::imap_security::ImapSecurity;
 use crate::ingest::delete_orphans;
+use crate::left_drafts::{delete_chosen, leave_drafts, new_draft_id, GoingDrafts};
 use crate::types::{
     Account, AccountId, AuthKind, Mailbox, MailboxId, MailboxRole, SignatureOptions, SignaturePlacement, SyncCursor,
 };
+
+/// What [`Store::remove_account_with_outgoing`] deleted and kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovedRows {
+    /// The ids of the deleted messages.
+    pub messages: Vec<rimu_model::DocId>,
+    /// The saved drafts that are without an account now, under their ids.
+    pub drafts: Vec<DraftId>,
+    /// The messages of the outbox that are drafts without an account now, oldest first.
+    pub unsent: Vec<UnsentDraft>,
+}
+
+/// A message of the outbox that became a draft when its account was removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsentDraft {
+    /// The entry it had in the outbox.
+    pub outbox: crate::OutboxId,
+    /// The draft without an account it is now ([`Store::left_drafts`]).
+    pub draft: DraftId,
+    /// What it says.
+    pub content: DraftContent,
+}
 
 /// Columns selected for an [`Account`], in the order [`account_from_row`] reads them.
 const ACCOUNT_COLUMNS: &str = "id, email, display_name, imap_host, imap_port, smtp_host, smtp_port, signature, auth, \
@@ -39,7 +63,7 @@ impl Store {
     ///
     /// Inputs: the account's e-mail address (its unique key) and the name to
     /// show. A new account gets an id never issued before
-    /// ([`next_account_id`]), also when an account with the same address
+    /// (`next_account_id`), also when an account with the same address
     /// was removed; an existing one keeps its id. Returns the account id.
     pub fn add_account(&self, email: &str, display_name: &str) -> Result<AccountId> {
         self.write(|tx| {
@@ -205,22 +229,54 @@ impl Store {
     /// looked at. After the commit the files of its messages, outbox entries
     /// and draft attachments, and those kept from a database that was
     /// replaced (see `kept_files.rs`), are deleted, each unless a message, outbox entry
-    /// or draft attachment of another account still uses the same bytes; a
+    /// or draft attachment that is left still uses the same bytes; a
     /// file that cannot be deleted is logged and left behind, since the
     /// account is gone by then. Returns the ids of the messages deleted with
     /// it, which the caller must also remove from the search indexes, or
     /// [`StoreError::NotFound`] if the account does not exist. A sync pass
     /// of the account that is still running stores nothing from then on
     /// (see [`Store::fenced`]). The id is never issued again
-    /// ([`next_account_id`]).
+    /// (`next_account_id`).
     pub fn remove_account(&self, account: AccountId) -> Result<Vec<rimu_model::DocId>> {
-        let (messages, files) = self.write(|tx| {
+        Ok(self.remove_account_with_outgoing(account, None, &mut |_| None)?.messages)
+    }
+
+    /// [`Store::remove_account`] that keeps what the user wrote, as drafts
+    /// without an account ([`Store::left_drafts`]), in the same transaction.
+    ///
+    /// Inputs: the account, the saved drafts that go with it
+    /// ([`Store::drafts_going_with`]; `None` for all), and what is asked
+    /// about every entry of its outbox, oldest first: the draft it becomes,
+    /// or `None` for one that goes. A message queued just before is among
+    /// them, and one queued later is refused. Returns what was deleted and
+    /// kept; fails as [`Store::remove_account`], with nothing changed.
+    pub fn remove_account_with_outgoing(
+        &self,
+        account: AccountId,
+        going: Option<&GoingDrafts>,
+        unsent: &mut dyn FnMut(&crate::RemovedOutgoing) -> Option<DraftContent>,
+    ) -> Result<RemovedRows> {
+        let mut put = Vec::new();
+        let written = self.write(|tx| {
             let exists: bool =
                 tx.query_row("SELECT EXISTS (SELECT 1 FROM account WHERE id = ?1)", params![account.0], |row| {
                     row.get(0)
                 })?;
             if !exists {
                 return Err(StoreError::NotFound("account"));
+            }
+            let (deleted, drafts) = match going {
+                // First: what is left below is not among those deleted.
+                Some(going) => (delete_chosen(tx, going)?, leave_drafts(tx, account, going)?),
+                None => (Vec::new(), Vec::new()),
+            };
+            let mut kept = Vec::new();
+            for message in self.outgoing_to_remove(tx, account)? {
+                if let Some(content) = unsent(&message) {
+                    let draft = new_draft_id(tx)?;
+                    self.write_left_draft(tx, draft, &content, None, message.item.queued_at, &mut put)?;
+                    kept.push(UnsentDraft { outbox: message.item.id, draft, content });
+                }
             }
             self.note_removed_account(account);
             tx.execute(
@@ -235,17 +291,33 @@ impl Store {
             let mut stmt = tx.prepare(
                 "SELECT content_hash FROM outbox WHERE account_id = ?1
                  UNION
+                 SELECT f.content_hash FROM outbox_file f JOIN outbox o ON o.id = f.outbox_id
+                 WHERE o.account_id = ?1 AND f.content_hash IS NOT NULL
+                 UNION
                  SELECT a.content_hash FROM draft_attachment a JOIN draft d ON d.id = a.draft_id
+                 WHERE d.account_id = ?1
+                 UNION
+                 SELECT c.content_hash FROM draft_sent_copy c JOIN draft d ON d.id = c.draft_id
                  WHERE d.account_id = ?1
                  UNION
                  SELECT content_hash FROM kept_file WHERE account_id = ?1",
             )?;
-            let files =
+            let mut files =
                 stmt.query_map(params![account.0], |row| row.get(0))?.collect::<rusqlite::Result<Vec<Vec<u8>>>>()?;
             drop(stmt);
+            files.extend(deleted.iter().map(|hash| hash.0.to_vec()));
             tx.execute("DELETE FROM account WHERE id = ?1", params![account.0])?;
-            Ok((messages, files))
-        })?;
+            Ok((messages, files, drafts, kept))
+        });
+        let (messages, files, drafts, unsent) = match written {
+            Ok(written) => written,
+            Err(error) => {
+                for hash in &put {
+                    self.discard_blob_if_unused(hash);
+                }
+                return Err(error);
+            }
+        };
         let mut removed = Vec::with_capacity(messages.len());
         for (id, hash) in &messages {
             self.discard_stored_hash(hash);
@@ -254,7 +326,7 @@ impl Store {
         for hash in &files {
             self.discard_stored_hash(hash);
         }
-        Ok(removed)
+        Ok(RemovedRows { messages: removed, drafts, unsent })
     }
 
     /// Set the name an account signs in with.
@@ -295,7 +367,7 @@ impl Store {
     ///
     /// Inputs: the owning account, the full server-side name and the special
     /// role, if any. A new row gets an id never issued before
-    /// ([`next_mailbox_id`]). Returns the mailbox id.
+    /// (`next_mailbox_id`). Returns the mailbox id.
     pub fn upsert_mailbox(&self, account: AccountId, name: &str, role: Option<MailboxRole>) -> Result<MailboxId> {
         self.write(|tx| {
             let fresh = next_mailbox_id(tx)?;
@@ -455,7 +527,7 @@ impl Store {
             crate::actions::drop_pending_actions_in(tx, mailbox)?;
             let removed = tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid > 0", [mailbox.0])?;
             tx.execute(
-                "UPDATE mailbox SET uidvalidity = NULL, uidnext = NULL, highestmodseq = NULL WHERE id = ?1",
+                "UPDATE mailbox SET uidvalidity = NULL, uidnext = NULL, highestmodseq = NULL, read_at = 0 WHERE id = ?1",
                 [mailbox.0],
             )?;
             Ok(removed)
@@ -478,7 +550,7 @@ impl Store {
     /// (kept for undo) go with it. An id that does not exist is passed over.
     /// A sync pass still working on a deleted mailbox stores nothing more in
     /// it (see [`Store::fenced`]). The ids are never given to a new mailbox
-    /// ([`next_mailbox_id`]). Returns the ids that were deleted, in the
+    /// (`next_mailbox_id`). Returns the ids that were deleted, in the
     /// order given.
     pub fn retire_mailboxes(&self, mailboxes: &[MailboxId]) -> Result<Vec<MailboxId>> {
         self.write(|tx| self.retire_in(tx, mailboxes))

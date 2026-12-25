@@ -6,14 +6,14 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use rimu_core::Core;
-use rimu_store::{Account, AccountId, PassFence};
+use rimu_store::{Account, AccountId, PassFence, StoreError};
 
 use crate::actions::{flush_fenced, FlushReport};
 use crate::connect::{connect_tls, login_with, ImapConnection, ImapServer, ImapStream};
 use crate::credential::{with_credential, Credential, CredentialSource};
 use crate::drafts::remove_deleted_drafts;
 use crate::error::{Result, SyncError};
-use crate::smtp::{connect_smtp_with, send_due, SendReport, SmtpServer};
+use crate::smtp::{connect_smtp_with, send_connecting, SendReport, SmtpServer};
 use crate::sync::{sync_fenced, unix_now, SyncProgress, SyncReport};
 
 /// What one round did.
@@ -23,9 +23,10 @@ pub struct RunReport {
     pub sent: SendReport,
     /// IMAP results.
     pub sync: SyncReport,
-    /// Why the due mail could not be sent, when sending failed as a whole
-    /// (no SMTP server configured, no connection, login refused, the
-    /// connection broke); the mail stays queued and the IMAP part ran anyway.
+    /// Why due mail could not be sent, when sending stopped (no SMTP server
+    /// configured, no connection, login refused, the connection broke). What
+    /// was not tried stays queued, `sent` counts what went before, and the
+    /// IMAP part ran anyway.
     pub send_error: Option<String>,
 }
 
@@ -55,48 +56,37 @@ fn send_lock(account: AccountId) -> Arc<tokio::sync::Mutex<()>> {
 /// send lock and reads the outbox only after taking it, so concurrent
 /// callers send each message once. With the lock held no send of this
 /// process is under way for the account, so messages still marked as being
-/// sent were cut off by a crash: they are parked as possibly delivered
-/// first ([`rimu_store::Store::recover_interrupted_outgoing`]). Connects only
-/// when something is due.
+/// sent were cut off by a crash: first they are queued again, or parked as
+/// possibly delivered when the server may have them
+/// ([`rimu_store::Store::recover_interrupted_outgoing`]). Connects only
+/// when something is due, and again when the server hangs up after refusing a
+/// message while others wait ([`send_connecting`]).
 /// When no SMTP server is configured or the connection or login fails,
 /// every due message stays queued with the failure recorded on it (its
 /// attempt count, time and error, as the outbox shows them); it is tried
-/// again on the next round or delivery pass, not at once. Returns the
-/// counts, or that error.
-async fn send_outgoing(core: &Core, account: &Account, credential: &Credential) -> Result<SendReport> {
+/// again on the next round or delivery pass, not at once. What was sent and
+/// refused is added to `report`, also before an error. Returns that error.
+async fn send_outgoing(
+    core: &Core,
+    account: &Account,
+    credential: &Credential,
+    report: &Mutex<SendReport>,
+) -> Result<()> {
     let lock = send_lock(account.id);
     let _sending = lock.lock().await;
     let recovered = tokio::task::block_in_place(|| core.store().recover_interrupted_outgoing(account.id))?;
     if recovered > 0 {
         tracing::warn!(account = account.id.0, recovered, "parked messages whose sending was interrupted");
     }
-    let due = tokio::task::block_in_place(|| core.store().due_outgoing(account.id, unix_now()))?;
-    if due.is_empty() {
-        return Ok(SendReport::default());
-    }
-    let connecting = async {
-        let (host, port) = account
-            .smtp
-            .clone()
+    let server = account.smtp.clone().map(|(host, port)| SmtpServer { host, port });
+    let needs_copy = server.as_ref().is_some_and(|server| !server.saves_sent_mail());
+    let connect = || async {
+        let server = server
+            .as_ref()
             .ok_or_else(|| SyncError::Smtp("mail is waiting but no SMTP server is configured".into()))?;
-        let server = SmtpServer { host, port };
-        let client = connect_smtp_with(&server, account.login_name(), credential).await?;
-        Ok::<_, SyncError>((server, client))
+        connect_smtp_with(server, account.login_name(), credential).await
     };
-    let (server, mut client) = match connecting.await {
-        Ok(connected) => connected,
-        Err(e) => {
-            let reason = e.to_string();
-            for item in &due {
-                tokio::task::block_in_place(|| core.store().defer_outgoing(item.id, &reason))?;
-            }
-            return Err(e);
-        }
-    };
-    let report = send_due(core, account.id, &mut client, !server.saves_sent_mail(), unix_now()).await?;
-    // A failed QUIT loses nothing: the messages are already accepted.
-    let _ = client.quit().await;
-    Ok(report)
+    send_connecting(core, account.id, needs_copy, connect, report).await
 }
 
 /// Send an account's due mail, keeping a failure to send as data.
@@ -105,18 +95,23 @@ async fn send_outgoing(core: &Core, account: &Account, credential: &Credential) 
 /// access token the SMTP server refuses is replaced and sending tried once
 /// more ([`with_credential`]). A failure of the server or the connection
 /// (no SMTP server configured, no connection, login refused, a broken
-/// conversation) is logged and returned as its text next to empty counts,
-/// so the IMAP part of the caller still runs. Returns the counts and that
-/// text, or an error only when the local store fails.
+/// conversation) is logged and returned as its text next to the counts of
+/// what went before it, so the IMAP part of the caller still runs. Returns
+/// the counts and that text, or an error only when the local store fails.
 async fn send_reporting(
     core: &Core,
     account: &Account,
     credentials: &dyn CredentialSource,
 ) -> Result<(SendReport, Option<String>)> {
-    let sending =
-        with_credential(credentials, |credential| async move { send_outgoing(core, account, &credential).await });
-    match sending.await {
-        Ok(report) => Ok((report, None)),
+    let report = Mutex::new(SendReport::default());
+    let report_to = &report;
+    let sending = with_credential(credentials, |credential| async move {
+        send_outgoing(core, account, &credential, report_to).await
+    });
+    let result = sending.await;
+    let report = *report.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    match result {
+        Ok(()) => Ok((report, None)),
         Err(e @ SyncError::Core(_)) => Err(e),
         Err(
             e @ (SyncError::Io(_)
@@ -128,8 +123,8 @@ async fn send_reporting(
             | SyncError::Smtp(_)
             | SyncError::Protocol(_)),
         ) => {
-            tracing::warn!(account = account.id.0, error = %e, "could not send; the mail stays queued");
-            Ok((SendReport::default(), Some(e.to_string())))
+            tracing::warn!(account = account.id.0, error = %e, ?report, "could not send the rest; it stays in the outbox");
+            Ok((report, Some(e.to_string())))
         }
     }
 }
@@ -180,18 +175,20 @@ where
 {
     let (sent, send_error) = send_reporting(core, account, credentials).await?;
     // A mark that waited for its message to arrive somewhere may go now.
-    let due = tokio::task::block_in_place(|| {
+    let (undone, due) = tokio::task::block_in_place(|| {
         core.store().queue_waiting_marks(account.id, unix_now())?;
-        core.store().due_actions(account.id, unix_now())
+        let undone = core.store().settle_undone_actions(account.id)?;
+        Ok::<_, StoreError>((undone, core.store().due_actions(account.id, unix_now())?))
     })?;
     // A sent or discarded draft's copy on the server goes now, not at the next round.
     let drafts_gone = tokio::task::block_in_place(|| core.store().draft_tombstones(account.id))?;
-    let actions = if due.is_empty() && drafts_gone.is_empty() {
+    let mut actions = if due.is_empty() && drafts_gone.is_empty() {
         FlushReport::default()
     } else {
         with_credential(credentials, |credential| async move { flush_once(core, account, &credential, connect).await })
             .await?
     };
+    actions.rejected += undone.given_up;
     Ok(DeliveryReport { sent, actions, send_error })
 }
 
@@ -444,6 +441,23 @@ mod tests {
         assert_eq!(report.actions, FlushReport { applied: 1, rejected: 0 });
         assert_eq!(state.lock().unwrap()["INBOX"].messages[&1].flags, "\\Seen");
         assert_still_queued_with_the_error(&core, &account);
+    }
+
+    /// An undo that no name of a copy came for before the app quit is given up
+    /// by the delivery pass, and told in its report.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_delivery_pass_tells_of_an_undo_that_is_given_up() {
+        let (_dir, core, account, _state) = queued_with_broken_smtp().await;
+        let store = core.store();
+        let inbox = store.mailboxes(account.id).unwrap()[0].id;
+        let archive = store.upsert_mailbox(account.id, "Archive", None).unwrap();
+        let note = store.list_mailbox(inbox, 0, 1).unwrap()[0].doc_id;
+        let moved = store.enqueue_move(inbox, note, archive, 0, 0).unwrap();
+        assert!(store.claim_action(moved).unwrap() && store.undo_action(moved).unwrap());
+        store.complete_action(moved, None).unwrap();
+        let password = Credential::Password(PASSWORD.into());
+        let report = deliver_over(&core, &account, &password, &connect_plain).await.unwrap();
+        assert_eq!(report.actions.rejected, 1);
     }
 
     /// A draft that was sent or discarded leaves the server's Drafts mailbox

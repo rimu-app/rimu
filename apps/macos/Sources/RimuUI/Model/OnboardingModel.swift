@@ -164,6 +164,10 @@ public final class OnboardingModel {
     public internal(set) var keepsSavedPassword: Bool = false
     /// Whether this build can sign in with Google; `nil` until known.
     public private(set) var googleAvailable: Bool?
+    /// Whether it asks the network for servers and reads the sign-in clients.
+    @ObservationIgnored let looksUp: Bool
+    /// Whether this build can sign in with Microsoft; `nil` until known.
+    public private(set) var microsoftAvailable: Bool?
     /// Whether the typed address's domain gets its mail through Google (its
     /// MX records or the servers found say so), although the form is not Gmail's.
     public internal(set) var googleHosted: Bool = false
@@ -175,6 +179,14 @@ public final class OnboardingModel {
     @ObservationIgnored private let service: MailService
     /// Where the password is stored.
     @ObservationIgnored private let secrets: SecretStore
+    /// Awaited before a secret is stored, with the address it is for.
+    @ObservationIgnored var willStoreSecret: (@MainActor (String) async -> [String])?
+    /// Called once the account is added with the secret stored after
+    /// `willStoreSecret`, or could not be and the secret is dealt with, with the address.
+    @ObservationIgnored var onSecretSettled: (@MainActor (String) -> Void)?
+    /// Called with addresses whose secrets no account uses, since adding one
+    /// failed: they are to be deleted (`LeftSecrets.giveBack`).
+    @ObservationIgnored var onSecretsLeft: (@MainActor ([String]) async -> Void)?
     /// Called after the account was added (or its password fixed), with its id.
     @ObservationIgnored var onAdded: (@MainActor (Int64) async -> Void)?
     /// Asked once the account was added: whether to show the "Search by
@@ -215,7 +227,12 @@ public final class OnboardingModel {
     ///   - secrets: Where the secret is stored.
     ///   - opener: Opens the Google sign-in page in the browser.
     ///   - suggestedName: What Name starts as (`SuggestedName.forNewAccount`); empty for none.
-    public init(service: MailService, secrets: SecretStore, opener: UrlOpener, suggestedName: String = "") {
+    ///   - looksUp: Whether it asks the network for servers and reads the
+    ///     sign-in clients; not in a snapshot run.
+    public init(
+        service: MailService, secrets: SecretStore, opener: UrlOpener, suggestedName: String = "", looksUp: Bool = true
+    ) {
+        self.looksUp = looksUp
         self.name = FormText.oneLine(suggestedName)
         self.service = service
         self.secrets = secrets
@@ -226,7 +243,7 @@ public final class OnboardingModel {
         self.proposed = nil
         self.editsServers = false
         self.step = .welcome
-        checkGoogleAvailability()
+        checkSignInAvailability()
     }
 
     /// Start fixing an account's sign-in, with its address fixed: the Google
@@ -245,10 +262,12 @@ public final class OnboardingModel {
     ///   - service: The mail core.
     ///   - secrets: Where the secret is stored.
     ///   - opener: Opens the Google sign-in page in the browser.
+    ///   - looksUp: As for a new account.
     public init(
         fixing account: AccountInfo, editsServers: Bool = false, proposed: ServerInfo? = nil, service: MailService,
-        secrets: SecretStore, opener: UrlOpener
+        secrets: SecretStore, opener: UrlOpener, looksUp: Bool = true
     ) {
+        self.looksUp = looksUp
         self.service = service
         self.secrets = secrets
         self.opener = opener
@@ -282,7 +301,7 @@ public final class OnboardingModel {
             checkFixedHosting()
         }
         updateGuess()
-        checkGoogleAvailability()
+        checkSignInAvailability()
     }
 
     // MARK: Steps
@@ -305,12 +324,19 @@ public final class OnboardingModel {
         updateGuess()
     }
 
-    /// Ask the core off the main thread whether Google sign-in is configured.
-    private func checkGoogleAvailability() {
+    /// Ask the core off the main thread whether Google and Microsoft sign-in
+    /// are configured, so the welcome screen knows before anything is typed.
+    private func checkSignInAvailability() {
+        guard looksUp else {
+            return
+        }
         let service: MailService = self.service
         availabilityTask = Task { @MainActor [weak self] in
-            let available: Bool = (try? await Background.run { service.googleSignInAvailable() }) ?? false
-            self?.googleAvailable = available
+            let available: (google: Bool, microsoft: Bool) = await Background.value {
+                (service.googleSignInAvailable(), service.microsoftSignInAvailable())
+            }
+            self?.googleAvailable = available.google
+            self?.microsoftAvailable = available.microsoft
         }
     }
 
@@ -567,18 +593,20 @@ public final class OnboardingModel {
             return nil
         }
         phase = .adding
-        // A switch or an edit replaces a working secret: remember it, to put it back if the account cannot be updated.
-        let switching: Bool = switchingToAppPassword || editsServers
+        let left: [String] = await willStoreSecret?(address) ?? []
+        // What is there now: put back if the account cannot be added, switched or edited.
         let replaced: String?
         do {
             // The Keychain key stays the address, so secrets saved before keep working.
             replaced = try await Background.run {
-                let previous: String? = switching ? secrets.secret(for: address) : nil
                 // The check may already have traded a refresh token for a newer one: keep that one.
-                try secrets.store(SecretRotation.newest(of: secret, auth: auth, service: service), for: address)
-                return previous
+                try secrets.replace(with: SecretRotation.newest(of: secret, auth: auth, service: service), for: address)
             }
         } catch {
+            onSecretSettled?(address)
+            if !left.isEmpty {
+                await onSecretsLeft?(left)
+            }
             phase = .failed(.keychain(error.localizedDescription))
             return nil
         }
@@ -589,12 +617,18 @@ public final class OnboardingModel {
                     email: address, username: login, displayName: displayName, servers: servers, auth: auth)
             }
         } catch {
-            if switching {
-                await restoreSecret(replaced, for: address)
+            if fixingAccountID != nil, !switchingToAppPassword, !editsServers {
+                // The account's old password was refused and this one works: it
+                // stays, unless the account is gone by now.
+                onSecretSettled?(address)
+                await onSecretsLeft?([address])
+            } else {
+                await restoreSecret(replaced, for: address, left: left)
             }
             phase = .failed(OnboardingError.classify(error, auth: auth, appPasswordShape: appPasswordShape))
             return nil
         }
+        onSecretSettled?(address)
         phase = .added(accountID: accountID)
         if await offersSearchByMeaning?() == true {
             step = .meaning
@@ -776,11 +810,10 @@ public enum OnboardingError: Equatable, Sendable {
         case .login:
             return "The server refused the address or password. Check them."
         case .googlePassword(looksLikeAppPassword: false):
-            return "Google refused this password. Gmail accepts only an app password here, not your normal Google password. "
-                + "Create one with Open App passwords and paste it."
+            return "Google refused this password. It is not an app password."
         case .googlePassword(looksLikeAppPassword: true):
-            return "Google refused this app password. Check the address and that all 16 letters were copied, "
-                + "or create a new one: app passwords stop working when the Google password changes."
+            return "Google refused this app password. Check the address; "
+                + "app passwords stop working when the Google password changes."
         case .googleRefused:
             return "Google sign-in did not complete: it was cancelled, or Google refused it. Try again."
         case .googleUnavailable:

@@ -15,6 +15,45 @@ full Xcode 26 or newer, whose `actool` reads Icon Composer files
 (`Packaging/Rimu.icon`); the command line tools alone are not enough. Built
 and tested with Xcode 27.2.
 
+## Contents
+
+- **Start**: [Build and run](#build-and-run),
+  [Adding an account](#adding-an-account),
+  [Coming from Kitte or Shide](#coming-from-kitte-or-shide),
+  [Settings](#settings), [Shortcuts](#shortcuts)
+- **Read and find**: [Reading](#reading), [Threaded list](#threaded-list),
+  [Search field](#search-field), [Quick filters](#quick-filters),
+  [Saved searches](#saved-searches), [Search by meaning](#search-by-meaning),
+  [Find in message](#find-in-message), [Tabs](#tabs),
+  [Message windows](#message-windows), [Printing](#printing)
+- **File mail**: [Multiple selection](#multiple-selection),
+  [Folders and labels](#folders-and-labels),
+  [Deleting for good](#deleting-for-good), [Snooze](#snooze), [Rules](#rules),
+  [Spam and blocked senders](#spam-and-blocked-senders),
+  [Unsubscribe](#unsubscribe)
+- **Write**: [Quick reply](#quick-reply),
+  [Compose and sending](#compose-and-sending), [Templates](#templates),
+  [Send later](#send-later), [Outbox](#outbox),
+  [Calendar invites](#calendar-invites)
+- **Privacy and safety**: [Signed mail](#signed-mail),
+  [Encrypted mail](#encrypted-mail),
+  [Signing outgoing mail](#signing-outgoing-mail),
+  [Backup and recovery](#backup-and-recovery), [Translation](#translation)
+- **Look and access**: [Themes](#themes),
+  [Reading font and simplified emails](#reading-font-and-simplified-emails),
+  [Accessibility](#accessibility),
+  [Notifications and the dock](#notifications-and-the-dock),
+  [Spotlight](#spotlight)
+- **For contributors**: [Layout](#layout),
+  [Message rendering](#message-rendering), [Design](#design),
+  [Live updates and quitting](#live-updates-and-quitting),
+  [Activity](#activity), [Updates](#updates),
+  [Installing a build on this Mac](#installing-a-build-on-this-mac),
+  [Releasing](#releasing), [Not built yet](#not-built-yet)
+
+Each section also names the Figma frames it follows, the code behind it and the
+`RIMU_SNAPSHOT_*` variables that photograph it; readers of the app can skip those.
+
 ## Build and run
 
 The app links the core as a dynamic library from `../../target/release`.
@@ -37,6 +76,18 @@ swift build
 ```bash
 swift test
 ```
+
+`CommandPair…Tests` give every two commands at once and compare the result
+with the same two given one after another. Of commands that work alike they
+take one; `RIMU_ALL_PAIRS=1 swift test --filter CommandPair` takes them all.
+Both also compare the mail that is gone with `IntendedMail`, which knows only
+what was seen and chosen at each press; `CommandTripleTests` do that for a
+command, a click or a step, and a command that removes mail
+(`RIMU_ALL_PAIRS=1` takes all of these too).
+
+A test never uses the system Keychain: `SecretStore` takes each of its
+operations by name (`SecretStore+Tests.swift` fills in ones that do nothing),
+and in a debug build `SystemKeychain` ends a test run that calls it.
 
 ```bash
 swift run Rimu
@@ -112,7 +163,7 @@ app used last.
 | --- | --- |
 | Data directory | `Application Support/Kitte` (or `Shide`, when there is no `Kitte`) is renamed to `Application Support/Rimu` (one rename, nothing is copied) when Rimu's is absent or empty. If the old and the new one both hold data neither is touched and Rimu's is used. If the rename fails, the old directory is used where it is. While the former app that owns that directory is still running the launch stops with "Kitte is still open. Quit it, then open Rimu again." A directory given with `RIMU_DATA` (or the old `KITTE_DATA` or `SHIDE_DATA`) is used as it is. |
 | Database | `store/kitte.db` (or `store/shide.db`) is renamed to `store/rimu.db` together with its `-wal` file when the store opens. |
-| Sign-ins | Every Keychain item of service `app.kitte.mail`, then of `app.shide.mail`, is copied to `app.rimu.mail`; the old items stay. macOS may ask once per item whether Rimu may read it. A refused item is skipped; it is looked up in the old services again when that account next needs it. Removing an account deletes its item under all three services. |
+| Sign-ins | Every Keychain item of service `app.kitte.mail`, then of `app.shide.mail`, is copied to `app.rimu.mail`; the old items stay. macOS may ask once per item whether Rimu may read it. A refused item is skipped; it is looked up in the old services again when that account next needs it. Removing an account deletes its item under all three services, each whatever became of the others. |
 | Settings | The defaults of `app.kitte.mail`, then those of `app.shide.mail`, are copied into Rimu's before the first window opens (window positions included). Keys Rimu already has are kept; the old files stay. The `migration.*` notes of the earlier takeover are not copied. |
 | Spotlight | Rimu's own index starts empty and is filled in the background. The entries made as Kitte or Shide can only be deleted by a process signed with that name's identifier, so `package.sh` puts one copy of a small tool per former name in the bundle (`Contents/Helpers/rimu-legacy-spotlight-kitte`, `…-shide`), each signed as that name, and the app runs each once. |
 | Notifications | Permission belongs to the bundle identifier: macOS asks again. |
@@ -132,7 +183,7 @@ those ids are stored and thread the mail already there.
 ### Adding an account
 
 The "Add Account" window follows the Figma "Onboarding" frames: a welcome
-screen (Sign in with Gmail, Sign in with Outlook, Other IMAP account…), then
+screen (Gmail with an app password, Sign in with Outlook, Other IMAP account…), then
 one form with the account (name, address, password) beside the servers,
 which are filled in from the address until you edit them (see "Finding the
 servers" below), and the user name, which follows the address, or is the one
@@ -148,7 +199,7 @@ removed as they are set, a pasted password loses whitespace at both ends,
 ports keep digits only, and every value is trimmed when it is used.
 "Sign in again" and "Edit servers…" start with the servers the account has
 (`accountServers`), not with a guess.
-"Sign in with Gmail" is an app-password form (Figma "Onboarding · Gmail app
+"Gmail with an app password" is a form (Figma "Onboarding · Gmail app
 password"): name, Gmail address and app password on the left, and on the
 right, in place of the servers, a guide: three steps, "Open App passwords"
 and "2-Step Verification" (they open Google's pages in the browser), and the
@@ -204,8 +255,11 @@ step uses Outlook's servers (`microsoftServers`: `outlook.office365.com:993`,
 `smtp-mail.outlook.com:587` with STARTTLS), whatever the address's domain, and
 the address as the user name. A sign-in that was cancelled or refused says
 "Microsoft sign-in did not complete: it was cancelled, or Microsoft refused
-it. Try again."; a build without a Microsoft client id says "Sign in with
-Microsoft isn’t available in this build of Rimu." and opens no page.
+it. Try again.". In a build without a Microsoft client id the welcome screen's
+button reads "Outlook, not in this build" and is disabled (`offersOutlook`,
+asked as the window opens). The "Other IMAP account…" form then shows "Sign in
+with Microsoft isn’t available in this build of Rimu." as its notice, with the
+button disabled; "Sign in again" says the same when pressed and opens no page.
 
 The "Other IMAP account…" form offers the same sign-in while its IMAP server
 is Microsoft's (`outlook.office365.com`, `outlook.office.com`,
@@ -518,7 +572,13 @@ each account's sync call that changed something ("Synced" · "2 new ·
 0.4 s", "Sent 1 message", "Indexed 1,000 messages", "Couldn't send 2
 messages", or "Couldn't send" with the server's error when the waiting mail
 could not be handed to the outgoing server at all, in which case the rest of
-the round still runs; a round that changed nothing logs nothing), failures ("Couldn't
+the round still runs; a round that changed nothing logs nothing), a sent
+message whose stored file cannot be read for its copy in Sent ("Couldn't save 1
+sent message to Sent", once for each message and not every round,
+`AppModel.sentCopiesUnreadable`; the copy is made when the file is back), a
+folder in which a move left a second copy of a message ("Left a copy in
+Archive", `SyncSummary.copiesLeft`),
+failures ("Couldn't
 reach imap.example.com" for an unreachable server, named by the account's
 configured host from `accountServers`, looked up once per account; else the
 status line's words), new inbox mail from live updates, a dropped live
@@ -533,7 +593,9 @@ core checks at most once a day and does nothing until a list URL is
 configured, so an unchanged list or an unconfigured build logs nothing. An error row's
 "Details" shows the account and host, then the raw server message, with "Fix" for a
 refused sign-in and "Copy details". "Copy log" copies what is shown as plain
-text; "Export log…" saves the whole log as a text file. The footer shows the
+text and "Export log…" saves the same text as a file: both follow the account
+and segment filters, and both hold every shown error's details, open or not. A
+file that cannot be written is reported in the main window. The footer shows the
 store's message count and size. The line is there as soon as the window
 opens: the last measured figures are remembered in
 `<data dir>/storage-stats.json` (`StorageStatsMemory`) and shown at launch,
@@ -543,11 +605,16 @@ window opens and after each sync round, never twice at once; during a round
 the samples read only `messageCounts`, because measuring the size walks
 every file of the store. With nothing remembered yet (the first launch) the
 footer shows the count alone, "237,276 messages", until the size is measured. The log is kept as JSON Lines in
-`<data dir>/activity.log` for seven days; it holds no message bodies,
-subjects, correspondents' addresses, passwords or tokens (an error keeps the
-server's message as its detail). `RIMU_SNAPSHOT_ACTIVITY=1` opens the window
+`<data dir>/activity.log` for seven days; the app writes no
+message bodies, subjects, correspondents' addresses, passwords or tokens into
+it, but an error keeps the server's message word for word, which can name an
+address or a host: read the text before sharing it. "Copy for a bug report…"
+in the footer makes a text without them: it shows at most 100 lines of what
+the window shows, running work first and then the newest entries, with accounts as "Account 1" and only phrases the app knows
+(`ActivityReport`), and copies exactly that after a click on Copy. A new kind of
+log entry must be added to its list of phrases, else it reads "Other event". `RIMU_SNAPSHOT_ACTIVITY=1` opens the window
 in a snapshot run; `RIMU_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`,
-`running`, `idle`, `empty`) first fills the log, in memory only, with the
+`running`, `idle`, `empty`, `report`) first fills the log, in memory only, with the
 Figma frame's example rows; `trackers` (or `tracker-details`, with the
 failure's details open) shows the two tracker list rows of Figma 201:24178.
 Rows that belong to no account (the tracker list, indexing meaning, the
@@ -687,19 +754,60 @@ The label column and the box grow with the text size.
   password field keeps the saved password, shown as dots, and Save checks
   the login on the new servers before anything changes. Nothing is looked up.
   `RIMU_SNAPSHOT_ONBOARDING=edit-servers` photographs it. "Remove account…" asks "Remove <Account>?" over the window
-  (Esc or Cancel keep it; Return does nothing); Remove first lets nothing
+  (Esc or Cancel keep it; Return does nothing). With open drafts of the
+  account (compose windows, quick replies) it names them, "1 open draft:
+  “Q1 roadmap review”." (Figma 680:98360): Remove deletes them with the
+  account, "Keep Draft in <Account>" (the default account for new mail, else
+  the first other one; not there without another account) makes them drafts
+  of that account, with its address and signature. A draft never changes
+  accounts without that answer: one the dialog did not name makes it ask
+  again (`confirmRemoval`); one it named counts until it is discarded or
+  sent, whatever becomes of its window (`NamedDrafts`): it is kept in its
+  last version, or in the account chosen in it meanwhile. Sending it is
+  newer than the answer: with Remove and with Keep it comes back like any
+  message sent meanwhile. One opened or
+  written while the removal runs stays with "Choose an account" in From; if
+  it was closed by then, its window opens again. So does the window of a
+  draft that could not be saved in the account chosen for it, with that
+  account and the error. Whatever saves, closes, sends, opens or takes back
+  a draft or a waiting message is noted before its first wait
+  (`ComposeModel.beginWork`, `WorkUnderWay`), and the removal waits for it
+  once the core has deleted the account. A message that was waiting in the
+  Outbox, or was sent or scheduled meanwhile, comes back the same way, as a
+  draft with "Choose an account" (`takeIn`), and so does one that Cancel took
+  out of the Outbox and no list shows yet (`takenBack`); an invite answer does as the
+  plain mail that Cancel in the Outbox makes of it. One the server may have
+  already does not come back: Activity shows "Couldn't send 1 message" with
+  its subject. The core keeps every draft with "Choose an account" from the
+  step that deletes the account (`ComposeModel.keptID`), and what is typed
+  in it since, until it is saved in an account, sent or thrown away: when the app
+  ends before that, by a crash too, the next start opens its window again
+  (`openLeftDrafts`), so quitting does not ask about it. Cancel
+  counts until the core starts deleting. Remove first lets nothing
   new start for the account (a sync round, a delivery pass, a send, live
   updates) and drops what its running work still reports (no failure,
   Activity entry or notification), then deletes the account's local mail in
   the core (`removeAccount`, which stops the account's running sync,
   delivery and live connection and waits for them first, so removing may
   take a moment; the server is untouched), its Keychain item and
-  preferences, and closes its mail tabs. A draft of the account open in a
-  compose window becomes a draft of the first account left, or closes when
-  none is; its other drafts and quick replies go with it. If that fails, "Couldn't remove
-  <Account>" with Retry shows on top and the account works as before. Asked
+  preferences, and closes its mail tabs. Its saved drafts that are not open
+  go with it. If that fails, "Couldn't remove
+  <Account>" with Retry shows on top and the account works as before; Retry
+  asks again when there are drafts, or were when it was asked first. Asked
   again meanwhile, Remove waits for the removal under way; quitting waits
-  for it within the quit's time limit.
+  for it within the quit's time limit. A Keychain item that cannot be
+  deleted is an error in the Activity log, with its service name and the
+  Keychain's reason; the address is remembered (`LeftSecrets`, noted before
+  the account is removed, in case the app ends in between) and the
+  deletion tried again, silently, at every launch until it works or the
+  address is added again, spelled the same (each capitalization is an item
+  of its own in the Keychain). A sign-in with the same address waits until the
+  removal is over, and a removal until such a sign-in is stored.
+  When adding an account fails after its secret was stored, the Keychain
+  gets back what it had for the address. An item that is there but cannot be
+  read (`SecretStore.replace`) is never written over: the attempt fails with
+  the Keychain's reason. A secret still to be deleted is
+  deleted or stays noted.
   Removing the last account closes Settings and opens onboarding.
 - Shortcuts: the Preset control (Gmail, Apple Mail, Outlook; Gmail is the
   default, the choice is kept as `shortcuts.preset` and applies at once),
@@ -736,7 +844,8 @@ The label column and the box grow with the text size.
   for a snapshot run, in memory. Then Theme (see Themes),
   "Show snippets in the list"
   (off: rows without the snippet line) and "Group by day" (off: no day
-  headers), "Sender avatars" (on by default; see Sender avatars) and
+  headers), "Sender avatars" and "Company logos" (both on by default, the
+  second disabled while the first is off; see Sender avatars) and
   "Darken light emails" (on by default; off, HTML mail made for a white page
   is shown on the light paper card in a dark colour set; see Reading).
 - Reading (Figma "Settings · Reading, form with one control edge",
@@ -754,8 +863,11 @@ The label column and the box grow with the text size.
   only), "Unread count in the dock", and on/off per account (checkbox, icon,
   name): the only place for these settings. When macOS does not allow Rimu's notifications, a
   banner says so with "Open" (System Settings).
-- Remote content: "Blocked by default. Trackers are always blocked.", then
-  "Update the tracker list automatically" (on by default, the
+- Remote content: "Images are blocked by default. Known trackers stay
+  blocked.", then the tracker list. While the core has no address to update it
+  from (`TRACKER_LIST_URL` in `rimu-trackers`; the list's facts tell,
+  `TrackerListInfo.hasAddress`) that is "Tracker list" with "Built in · <the list's
+  date>" and no checkbox. With an address it is "Update the tracker list automatically" (on by default, the
   `privacy.updatesTrackerList` preference) with the caption "Updated
   <date>" (the list's `updatedAt`, read with `trackerListInfo` when the pane
   opens and after each check, in the Accounts pane's sync wording: "just
@@ -778,7 +890,7 @@ The label column and the box grow with the text size.
 All preferences are kept in `UserDefaults`. `RIMU_SNAPSHOT_SETTINGS=<pane>`
 opens Settings on a pane during a snapshot run; with
 `RIMU_SNAPSHOT_REMOVE_DIALOG=1` it also opens the Remove dialog for the
-first account (nothing is removed). `RIMU_SNAPSHOT_ALWAYS_SENDER=<address>`
+first account, with `draft` as with a draft of it open (nothing is removed). `RIMU_SNAPSHOT_ALWAYS_SENDER=<address>`
 stores an always-load rule in the data directory first (use a copy).
 `RIMU_SNAPSHOT_SENDERS=many` (or `filtering`, `no-matches`, `short`) shows
 the Figma sample senders and filter text in Remote content, in memory only
@@ -1009,10 +1121,10 @@ named people). Then, by state:
 
 Answering (a button, or a row of the menu "Change" opens) has the core
 queue the reply to the organizer through the Outbox with the undo-send
-delay and store the answer; the bar reads "Accepted, reply sent to
-<organizer>" ("Answered maybe, …", "Declined, …") with Undo while the delay
-runs. Undo (the bar or `z`) cancels the reply, puts back the answer stored
-before and the card's buttons. A reply that cannot be queued changes
+delay and store the answer; the bar reads "Accepted, reply to
+<organizer> queued" ("Answered maybe, …", "Declined, …") with Undo while the
+delay runs. Undo (the bar or `z`) cancels the reply and puts back the answer
+stored before, both or neither, and the card's buttons. A reply that cannot be queued changes
 nothing and shows "Reply failed: …".
 
 "Add to Calendar" writes the invitation to `<title>.ics` in a new
@@ -1370,15 +1482,24 @@ and recovery" in `docs/architecture.md`). The app shows it in three places.
 
 **Settings › General, "Backup:"** (`BackupRow`): "Last backup today at 09:12"
 (the newest automatic backup; "No backup yet" without one), "Export…" and
-"Import…". Export asks for a place ("Rimu backup 2026-12-25.rimubackup") and
+"Import…". Export asks for a place ("Rimu backup 2026-12-25.rimubackup"; the
+panel says "Not encrypted. Passwords and downloaded mail are not included.") and
 writes the file. Import asks for a file, reads it and opens "Import this
 backup?" (`ImportBackupDialog`) with its date and its rules, templates,
-signatures, saved searches and drafts, without the kinds it has none of.
-Return imports, Esc cancels. Afterwards everything an import can add is read
-again (`AppModel+Backup`). A failure is a Danger banner at the top of the pane
+signatures, saved searches, drafts and unsent messages, without the kinds it
+has none of, and what is missing from it ("Missing: 2 attachments."). Return
+imports, Esc cancels. Afterwards everything an import can add is read again
+(`AppModel+Backup`). An Info banner at the top of the pane names the files an
+export left out ("Backup saved without 2 files", with the
+reason before the names, as in "Larger than 100 MB: tour.mov", and files of one
+name with their template or draft, "terms.pdf (Offer)"; a long list is cut
+and shows whole as a tooltip) or says that an
+import could not put an unsent message or an attachment back ("1 unsent message
+could not be restored"). A
+failure is a Danger banner at the top of the pane
 ("Couldn't read <file>", "Couldn't export the backup", "Couldn't import the
 backup") with a short reason (`BackupFailure.reason`), until the next attempt
-or until the pane is left.
+or until the pane is left; the Info banners go the same way.
 
 **Accounts of an import** have no servers in the core, because a file must not
 decide where a password goes. For each, one after another, the "Sign in
@@ -1407,7 +1528,8 @@ damaged window.
 
 **Unsent messages** that a restore or an import puts into the Outbox are held
 there. Until the Outbox is shown, a banner over the list says so ("3 unsent
-messages are in the Outbox", "Show").
+messages are in the Outbox", "Show"). One that a restore could not put back is
+named in a banner there too, until another mailbox is chosen.
 
 `LaunchSteps` holds what launching asks of the core, so tests start
 `AppLauncher` on a fake (`AppLauncherTests`) or on the real core in a
@@ -1416,7 +1538,8 @@ temporary directory (`RealCoreBackupTests`).
 Snapshot runs, all in memory: `RIMU_SNAPSHOT_RECOVERY` = `damaged`,
 `damaged-no-backup`, `restoring`, `failed`, `newer` or `disk`;
 `RIMU_SNAPSHOT_SETTINGS=general` with `RIMU_SNAPSHOT_BACKUP` = `row`,
-`import` or `failed`; `RIMU_SNAPSHOT_BACKUP=banner`.
+`import`, `import-missing`, `exported`, `lost` or `failed`;
+`RIMU_SNAPSHOT_BACKUP=banner` or `recovered`.
 
 ### Spotlight
 
@@ -1533,18 +1656,41 @@ new mail). Events of an account being removed (or removed) are dropped. On
 quit the app saves every open draft that changed (compose windows and quick
 replies) and lets an account
 removal under way finish (waiting at most 3 s), sends the mail waiting in the
-Outbox, stops live updates and detaches the observer. A message still in its
+Outbox, saves again, stops live updates and detaches the observer, and saves
+what was written meanwhile before it ends. A message still in its
 undo-send delay goes at once; one scheduled with Send Later keeps its time.
 The quit waits at most 10 s to reach the servers, but never breaks off a
 message being handed over; what could not be sent goes at the next launch
 (`AppModel+Quit`). An ordinary quit is refused while this runs and repeated
-by the app when it is done. A quit for a logout, restart or shutdown (told by
+by the app when it is done. A file, an image or a template still being added
+to a draft is waited for within the 3 s and saved with it, also when the
+draft is empty otherwise or its window just closed, even when it arrives
+while the closing window saves
+(`ComposeCenter.awaitAdditions`); one that cannot be added at any time from the quit request on counts as a failed save.
+Each file that could not be added stays on record (`ComposeModel.failureReasons`):
+the question below names it, a line for each, also when another file arrives
+after it, until the user adds or removes something. The title bar has room for
+two lines; its tooltip names the others.
+When the save of a closing window fails too, the window opens again with the
+unsaved text and both errors, also when an older version of the draft is saved.
+When a draft could not be saved, or not in time
+(`QuitPreparation`), the main window comes to the front and asks, "“Q1
+roadmap review” isn't saved" with the reason (`UnsavedReason`; Figma
+680:98375), one draft after another. Try Again (Return) saves again and goes
+on with the quit if that worked (a file that could not be read is not read
+again, so the question comes back); Quit Anyway goes on without what the draft
+holds then, and what is typed or added after that is saved or asked about (`QuitVersion`);
+Cancel (Esc) keeps the app open: what was stopped by then starts again, the draft's
+window (or the tab with its quick reply) comes to the front with the error it
+shows for any failed save, and the next quit starts anew.
+`RIMU_SNAPSHOT_QUIT_DIALOG=1` photographs the question. A quit for a logout, restart or shutdown (told by
 the reason in the system's quit event) is held instead, so the Mac waits for
-Rimu and goes on (`QuitCoordinator`, which says why the two differ); only
+Rimu and goes on, whatever became of the saves, without a question, also when
+one is open (`QuitCoordinator`, which says why the two differ); only
 with a modal dialog open it is refused, too.
 
-For layout checks without a person at the Mac, `RIMU_SNAPSHOT_DIR=/tmp/shots
-RIMU_SNAPSHOT_KEYS=jc swift run Rimu` photographs the window, types the keys
+For layout checks without a person at the Mac, `RIMU_DATA="$(mktemp -d)"
+RIMU_SNAPSHOT_DIR=/tmp/shots RIMU_SNAPSHOT_KEYS=jc swift run Rimu` photographs the window, types the keys
 (`j` opens the first message, `c` opens compose; `↓`/`↑` type the arrow keys
 and `⌘` holds Command for the next key, as in `⌘2`), photographs every window
 again (each with its child windows, such as the recipient suggestions, drawn
@@ -1554,8 +1700,28 @@ missing from the window pictures) and quits. `RIMU_SNAPSHOT_SETTLE=1` shortens t
 `RIMU_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance. `RIMU_SNAPSHOT_SIGNATURE=<text>` sets every account's signature in the data
 directory first (use a copy). `RIMU_SNAPSHOT_UNREAD=1` marks
 the list's first conversation unread in the data directory before the keys
-(use a copy), to photograph a long thread with every message expanded. To photograph the empty states without touching your mail, point
-`RIMU_DATA` at an empty temporary directory.
+(use a copy), to photograph a long thread with every message expanded.
+
+A snapshot run is kept apart from the app in daily use (`SnapshotMode`,
+`LaunchSteps.snapshot`). It needs `RIMU_DATA`: an empty directory for the
+empty states, or a copy of a data directory, since several sample states
+change what they show. Without it, or when it names the app's own directory
+(also under a former name, through a link or inside it), the run ends with
+the reason on standard error. Its preferences start empty, are kept in memory
+(`MemoryDefaults`) and are gone when it quits. It reads no password, sign-in
+token or key from the Keychain or `dev-secrets`, and starts no sync,
+delivery, live updates, tracker list refresh, search model download, logo
+lookup, background indexing, notifications or Spotlight, whatever is queued
+in the data (`AppEnvironment.startsServices`). Quitting leaves the Outbox as it
+is, the account form guesses servers without a lookup, and a one-click
+unsubscribe shows its result without a request. Whatever else is pressed, the
+bridge refuses every call that needs a server, also Connect in the account form
+(`RimuMailService.usesNetwork`). Two things can still use the network, both
+only when asked for: `RIMU_SNAPSHOT_TRANSLATION=translate` downloads
+a missing language model, and pictures load in mail from a sender the data
+directory always loads them for, or after a click on "Load once" in the note.
+
+More variables of a snapshot run:
 `RIMU_SNAPSHOT_LOGOS=<directory>` seeds sender logos (see Sender avatars).
 `RIMU_SNAPSHOT_DOUBLE_CLICK=1` double-clicks the first list row after the
 keys, so its message window is photographed with the other windows.
@@ -1598,8 +1764,10 @@ collapsed message from you in its place.
 | `Tests/RimuCoreTests` | Bridge smoke test against a temporary data directory |
 
 Every bridge call blocks, so models run them through `Background.run`, off the
-main thread. Tests use the fake service only: they never open the real data
-directory, never sync and never send mail.
+main thread. Most tests use the fake service. The bridge tests and
+`RealCoreBackupTests` and `RealCoreKeyTests` open the real core on temporary
+directories, and the web view tests load messages into a real `WKWebView`. No
+test opens the real data directory, reaches a mail server or sends mail.
 
 ### Message rendering
 
@@ -1751,7 +1919,9 @@ icon/facet) and lines (stroked 1.25, mitred, butt caps). To refresh the icons,
 read every `icon/*` component on the Components page with the Figma plugin API
 (child vectors' `name`, `x`, `y` and `vectorPaths[].data`, skipping the
 "v1"/"unused" sets) into `scripts/icons.json`, then run
-`python3 scripts/gen_icons.py scripts/icons.json > Sources/RimuUI/Design/Icons/Icon.swift`.
+`python3 scripts/gen_icons.py`, which replaces `Icon.swift` once the new file is
+complete. Do not edit `Icon.swift` by hand: a test compares it with the
+generator's output.
 
 ### Account icons
 
@@ -1803,11 +1973,15 @@ sidebar order (`-` keeps the icon) in a snapshot run, in memory.
 
 Whether the sidebar shows, its width (200 to 320, 232 at first) and the
 message list's (280 to 560, 380 at first) are kept in the app's preferences
-(`MainColumns`) and are the same at the next launch. A snapshot run has the
-first ones and changes nothing.
+(`MainColumns`) and are the same at the next launch.
 
 In a window narrower than 1100 (Figma "Reading view, small window") the
-sidebar has no column, so the list and the message keep their room. The
+sidebar has no column, so the list and the message keep their room; at the
+larger text sizes that width grows with what the message needs (about 1246 at
+Larger). A list dragged wide is drawn narrower while the message would not be
+readable beside it. In a narrow message an invitation's actions wrap, the
+Outbox strip's links go under its text, and the reply row drops its keycaps
+before it cuts a title. The
 toolbar's sidebar button opens it over the list; the button in the sidebar,
 a click beside it, Esc and choosing a mailbox or saved search close it. The
 choice made in a wider window comes back with the room. The window's
@@ -1867,12 +2041,17 @@ and "Empty Trash confirmation"; `AppModel+Deletion`, `DeletionModel`,
 - **Delete for Good…** is what the delete command (`#`, Delete) and the row
   menu's line are for a row listed in Trash; the menu has no spam line there.
   It asks "Delete this conversation for good?" (a search result: "this
-  message"; a selection: "3 conversations"). In a selection with mail from
+  message"; a selection: "3 conversations", or "3 messages" in search
+  results). In a selection with mail from
   elsewhere the command moves that mail to Trash and leaves the rest.
 
 The dialog (`ConfirmationDialog`, shared with the folder delete
 confirmation) shows in the window the command was given in, also a message
-window. Cancel, Esc or a click on the dim cancels; Return does nothing. What
+window. Each window has its own question with its own answer
+(`WindowQuestion`): one never replaces or closes another, a window that closes
+takes its question along, and a quit's question stands in front of the main
+window's, which is there again after its answer. Cancel, Esc or a click on the
+dim cancels; Return does nothing. What
 is deleted is the plan the dialog counted, so mail that arrives in Trash
 meanwhile stays. The rows go at once, the next conversation opens, and the
 toast ("Deleted", "Deleted 46 messages") offers Undo for its five seconds:
@@ -2249,8 +2428,11 @@ Cmd-click toggles a conversation (a child row's Cmd-click selects its
 conversation), Shift-click selects the range from the cursor, `x` toggles the
 cursor row, `Shift+J`/`Shift+K` and Shift+Down/Up extend or shrink from the
 anchor, and `Cmd+A` selects every conversation (loading the rest of the list
-first). Esc clears and keeps the cursor; a plain click, `j`/`k`, changing
-mailbox, searching or reloading also clear it. A selected row has the
+first; when that fails or another list is chosen meanwhile, the selection
+stays as it is). Esc clears and puts the cursor back on the conversation the reading
+pane shows (`Shift+J` and the like move the cursor without opening anything),
+or opens the cursor's row when that conversation left the list; a plain
+click, `j`/`k`, changing mailbox, searching or reloading also clear it. A selected row has the
 bg/selected fill and a 32 pt accent circle with a check in place of its
 avatar (rows without avatars show neither); the cursor keeps its outline
 (see Accessibility) and its fill only while selected. With two or more selected the reading pane shows
@@ -2261,7 +2443,12 @@ keys act on the whole selection. Each bulk action is one undo (`undoAll` over
 every action id) and one Activity row ("Archived 3 conversations", "Moved 3
 conversations to Trash", "Moved 3 conversations to Invoices", "Marked 3 as
 read", "Starred 3", singular forms for one); delivery is scheduled once per
-account. A partial failure keeps what succeeded (undoable) and shows the
+account. In search results each selected row is its one message: Archive,
+Delete, Spam and the read marks leave the rest of its conversation alone, and
+the wording counts messages ("Archived 3 messages"). What a row stands for is
+settled where the command is given (`CommandPlace.scope`, `RowScope`). Only
+Move and Label, whose picker says "conversation", and Snooze take the whole
+conversation there too: the bridge has no call for one message. A partial failure keeps what succeeded (undoable) and shows the
 "<Command> failed: …" notice. After archive, delete or move the selection
 clears and the cursor goes to the row above the removed ones while unread
 mail remains above them, else to the row after the last removed one.
@@ -2341,7 +2528,8 @@ The click does not open the row, mark it read or change the selection: a row
 outside the selection gets a 2 pt accent ring and the items act on it alone.
 On the open row the items run the keys' own commands; on any other row
 Archive, Move to Trash and the read and star items run as a bulk action over
-that one row (the open conversation stays), and Reply, Reply All and Forward
+that one row (the open conversation stays; a search result is its one
+message, opened or not), and Reply, Reply All and Forward
 open a compose window. On a child row those three answer that message and
 the rest acts on its conversation. Up/Down move, Return or a click chooses,
 Esc or a click outside closes; single-key shortcuts are off while it is open.
@@ -2543,6 +2731,16 @@ Mail tabs show the same rows. The rows are read again with the conversation
 after each send, undo, cancel, edit, retry and delivery pass, on every core
 change and on the regular tick.
 
+### Nothing to show
+
+One state is told once (`AppModel+EmptyStates`). Without an account (Figma "No
+account yet") the list says "No account yet" over an "Add Account" button,
+which opens the Add Account window; All inboxes is drawn selected, and the
+reading pane, the status line at the bottom of the sidebar and the counts are
+empty. A search that finds nothing says so in the list only: the toolbar's
+title stays "Search" and the reading pane is empty. A failed search, one while
+mail is still downloading, and an offline or failed sync keep their own words.
+
 ### Sender avatars
 
 With Settings › Appearance › "Sender avatars" on (Figma "Main window, with
@@ -2557,13 +2755,17 @@ built-in set each of the eight fills stands at least 0.03 in OKLab from the
 fills it is drawn on (bg/window, bg/surface, bg/elevated, bg/hover and
 bg/selected), so the circle shows on a selected row too
 (`AvatarVisibilityTests`; Mono's avatar grey is #D4D4D4 in light and #404040
-in dark). A company gets
+in dark). With "Company logos" on as well (Figma "Settings · Appearance,
+company logos") a company gets
 its logo: 18 pt, radius 4, in a bg/surface circle with a 1 pt border/subtle
-edge. The reading pane follows the same switch: the From row's 32 pt avatar
+edge. The reading pane follows the same switches: the From row's 32 pt avatar
 (logo too), the collapsed messages' 24 pt and the folded senders' 22 pt
-avatars (initials only) take the colours. Off, the list has no avatars and
-looks exactly as before, the reading pane keeps its plain bg/inset initials,
-and no logo is looked up.
+avatars (initials only) take the colours. With "Company logos" off every
+avatar shows initials. With avatars off, the list has no avatars and
+looks exactly as before, and the reading pane keeps its plain bg/inset
+initials. Either way no logo is looked up. Someone who had turned avatars
+off when that was one switch for both keeps logos off
+(`appearance.companyLogos`).
 
 Logos come from the core (`senderLogoDomain`, `senderLogo`,
 `fetchSenderLogo`; see "Sender logos" in `docs/architecture.md`): personal
@@ -2583,8 +2785,8 @@ initials. Small favicons are drawn at 18 pt like any logo.
 named after their domain (`github.com.png`, `linear.app.svg`, `.ico`,
 `.gif`, `.jpg`, `.webp`) before the first picture, so a snapshot run without
 network shows logos, for every sender (use a data copy: they are written into the store).
-Launching with `-appearance.senderAvatars '<false/>'` turns the switch off for
-one run without changing the saved preference.
+Launching with `-appearance.senderAvatars '<false/>'` (or
+`-appearance.companyLogos '<false/>'`) turns the switch off for one run without changing the saved preference.
 
 ### Quick reply
 
@@ -2619,7 +2821,8 @@ Compose), "Full editor ⌘ O" and "Send ⌘ Enter". The box is a
 `ComposeModel` (`QuickReplyModel`): the draft is the user's text followed by
 the tail compose would start a reply with (empty lines, signature, quote),
 so it saves, sends (undo bar "Sending…", delivery, Outbox) and undoes exactly
-as compose; undo brings the box back. Only the user's part is shown
+as compose; undo brings the box back, and its tab or window in front unless
+something else was clicked or chosen since. Only the user's part is shown
 (`QuickReplyText`: a saved draft that still ends with the regenerated tail
 splits back; otherwise the box edits all of it). Send without any recipient
 sends nothing: "To" and "Add a recipient" turn red and the caret goes to the
@@ -2656,18 +2859,28 @@ typing are untouched).
 
 `e`, `#`, `Shift+I` and `Shift+U` act on the whole conversation in the
 mailbox you are in (`archiveThread`, `trashThread`, `setThreadRead`), with
-one undo for all its messages (`undoAll`); `s` stars the newest message.
+one undo for all its messages (`undoAll`); `s` stars the newest message. On a
+search result they act on that one message.
 
 Every undoable action (archive, trash, star and read changes, a removed
 sender rule, a send) goes on an undo history of the last 20 actions of this
 run, kept in memory only. `z`, `Cmd+Z` (Edit › Undo, "Undo <action>") and the
 palette's Undo take back its newest action with no time limit, one per press,
-restoring the list and selection as the undo bar does; the core undoes even
-changes that already reached the server. The undo bar still shows only the
+restoring the list and selection as the undo bar does. The core also undoes
+changes that already reached the server: read marks and stars, and a label
+taken off, as long as the copy they were made on is there. A move (archive,
+trash) or an added label can be undone then only if the server named the new
+copy in its answer (`COPYUID`, from servers with UIDPLUS); before it is sent,
+always. Otherwise the undo is refused. One pressed while the change is on its
+way is accepted and may still be given up, when the answer names no copy or
+that copy is gone or replaced: the change stands then, which so far only the
+count `actions_rejected` says. The undo bar still shows only the
 latest action for five seconds (a send: for its undo-send delay), and its
 Undo removes that action from the history. A send can only be cancelled
 within its undo-send delay (Settings › General, five seconds by default;
-with "Off" a send is never offered for undo); after that it
+with "Off" a send is never offered for undo): it is cancelled with the click
+or key, also while an earlier command still runs, and its draft opens after
+that; after the delay it
 leaves the history and the next press undoes the action before it. So does
 mail deleted for good, after its five seconds. An undo
 the core refuses shows the failure notice and leaves the history. Removing an
@@ -2970,9 +3183,10 @@ Drafts are saved on this Mac one second after the last edit and when the
 window closes, and the next sync mirrors them to the server's Drafts folder;
 an untouched new message is never saved. The title bar shows "Saved 09:51" at its right end (Caption,
 text/tertiary, 18 from the edge; Figma "Title bar" 570:72161), also in Zen; a note about attachments takes its
-place there (`ComposeTitleBar.statusText`). A send or save error shows in the bottom bar, right aligned 8 before
+place there (`ComposeStatus`). A send or save error shows in the bottom bar, right aligned 8 before
 Preview, Zen and Send (Caption, status/danger, one line; Figma 583:76340; `ComposeBottomBar.errorText`), so it
-and "Saved 09:51" can both show; Zen has no bottom bar, so there the error shows in the title bar. Closing never asks; a new message
+and "Saved 09:51" can both show. With both errors the send error is there and the save error in the title bar, before
+the note about attachments, each on one line; Zen has no bottom bar, so there both errors share that line. The tooltip has the whole text. Closing never asks; a new message
 that cannot be saved opens its window again with the error. The trash
 icon in the bottom bar discards the draft and closes the window, and the main
 window offers "Draft discarded" with Undo (`z`), which reopens it. Saved
@@ -3055,9 +3269,11 @@ image unless Settings › General › "Reduce file size of new images" is on
 (`ComposeModel.newAttachment` is the one place that decides it), and is
 saved with the draft (`DraftFile.reduceFileSize`, the
 `draft_attachment.reduce_file_size` column). The draft always keeps the
-original file; the copy is what is sent and what the 20 MB and 25 MB size
-guard counts. An image sent reduced says so on its chip ("PNG · 420 KB, was
-1.8 MB · shown in the text"), and its chip in the text gives the sent size.
+original file, also the draft that a message becomes when it is taken back
+(`DraftFile.original` gives it to the core with the copy); the copy is what
+is sent and what the 20 MB and 25 MB size guard counts. An image sent
+reduced says so on its chip ("PNG · 420 KB, was 1.8 MB · shown in the
+text"), and its chip in the text gives the sent size.
 
 The copy (`ImageReducer`, ImageIO) is scaled down, never up: to twice the
 shown width for Small, Medium, Large or a width typed by hand, and to 2000
@@ -3121,6 +3337,16 @@ text as its preview. A reply is anchored to its conversation by
 the app sends passes it).
 Esc or `Cmd+W` closes a compose window, keeping the draft.
 
+What is typed right after a key that opens a reply box or a compose window
+goes into its text, however long that takes to appear, and never acts on the
+mail behind (`EditorsAhead`), nor goes into another text that still has the
+keyboard. A click, choosing something else or Esc ends the wait and drops what
+was typed; from then on the keys act on the mail again, also while the editor
+is still being opened. A reply or forward that cannot be started leaves the
+reply that is there as it is, and what was typed for it is dropped. A chord with Command or Control is not kept: New
+Message, Quit and the like work, Paste goes nowhere until the text is there.
+The same goes for "Full editor" (`Cmd+O`), from the key on.
+
 While a compose window has the keyboard (`ComposeCenter.hasKeyboard`; a file
 panel in front of it counts as the window) the menus' commands about mail,
 the list, search and tabs are disabled with their key equivalents, so nothing
@@ -3129,7 +3355,9 @@ Receive Mail, Add Account…, Command Palette and Show Activity stay
 (`AppModel.runsInComposeWindow`, `menuEnables`), and so do Undo and Redo of
 the text; undoing a mail action waits for the main window. The palette opens
 over the main window and keeps all its commands there. A message window acts
-on its own conversation as before.
+on its own conversation as before. The same items are off while a question is
+prepared or on screen in the window with the keyboard, and while a menu,
+picker or popover is open over the main window (`AppModel.menuAccepts`).
 
 Formatting (the Figma "Compose, formatting toolbar" frames, light and dark):
 between the fields and the text the compose window has a toolbar of icon
@@ -3535,7 +3763,10 @@ The version is `version` in the root `Cargo.toml`
 (`CFBundleShortVersionString`); the build number is the number of commits
 (`git rev-list --count HEAD`, `CFBundleVersion`). Sparkle compares build
 numbers, so a release must be built from a commit later than the last
-release's.
+release's: `release.sh` stops before building when the feed already has that
+number or a larger one. `scripts/build_number.sh` counts the commits, and
+refuses a shallow checkout for a signed build (`git fetch --unshallow` gets
+the rest); an ad-hoc build only gets a warning.
 
 Once, before the first release:
 
@@ -3550,6 +3781,8 @@ Once, before the first release:
 3. The archives are assets of releases of this repository,
    `rimu-app/rimu`, so it must be public before the first release:
    downloads from a private repository's releases need a sign-in.
+4. Check that the name is free: trademarks, domains, and package names
+   (Homebrew, crates.io, npm, Flathub, app stores). Not done yet for Rimu.
 
 For each release, from this directory:
 
@@ -3561,7 +3794,13 @@ It runs `package.sh` (signed, notarized, stapled), zips the app as
 `build/updates/Rimu-<version>-<build>.zip`, signs the archive and adds it to
 `public/appcast.xml` in the website's repository,
 [rimu-app/website](https://github.com/rimu-app/website) (older entries are
-kept). It expects that repository checked out next to this one, as
+kept). Before it writes the feed it reads the new entry back and compares its
+version, address, length and signature with the archive, using the public key
+in the app (`scripts/release_feed.py`); if anything differs, an older entry
+changed in any way, or another release replaced the feed meanwhile, the old
+feed stays. If a release was prepared but never published, restore the feed in the
+website's checkout before running the script again for the same commit. It
+expects the website's repository checked out next to this one, as
 `../website` from the root of this repository; `RIMU_RELEASE_SITE` names its
 `public` folder when it is somewhere else. The entry has the download
 address
@@ -3577,20 +3816,32 @@ uploads nothing. Then:
    `https://rimu.email/appcast.xml`. Do this after the asset is up: apps
    start downloading as soon as the feed names it.
 
-`RIMU_RELEASE_UNSIGNED=1` with `RIMU_PACKAGE_DIR`, `RIMU_RELEASE_SITE`,
-`RIMU_SPARKLE_PUBLIC_KEY` and `RIMU_SPARKLE_KEY_FILE` tries the script with
-an ad-hoc signed build and a throwaway key, away from `build/Rimu.app` and
-the site; such a build must not be published. The build is for Apple
-silicon only, as `package.sh` builds for the Mac it runs on.
+Archives of earlier releases stay in `build/updates`; delete them by hand.
+
+To try the script, set `RIMU_RELEASE_UNSIGNED=1` and a throwaway key
+(`RIMU_SPARKLE_PUBLIC_KEY` and `RIMU_SPARKLE_KEY_FILE`; without them it
+stops). A trial is ad-hoc signed, reads the website's feed if there is one,
+and writes the app, the archive and the new feed to a new temporary folder
+that it names at the end; `RIMU_PACKAGE_DIR` moves only the app. It never
+writes to `build/updates` or the website. Such a build must not be
+published. The build is for Apple silicon only, as `package.sh` builds for
+the Mac it runs on.
+
+The tests of these scripts run them in a temporary checkout with stand-ins
+for the compilers, the signing tools and Sparkle's generator (from this
+directory):
+
+```bash
+python3 -m unittest discover -s scripts/tests
+```
 
 ## Not built yet
 
-First-sync progress counts (the bridge reports none, so the banner is
-indeterminate); the inline-image thumbnail in the Markdown source and the
-collapsed-quote chip; Zen's hover header and full-screen presentation; the
-forwarded HTML original in the compose preview pane and in Zen, and a
-reply's quoted original as HTML (replies still quote as text); drafts
-on the server; a full
-outbox view; expanding an "Outgoing message" row in its conversation (no
-Figma frame draws it yet). Seam:
-`MailCommand` takes new commands (menus and the palette follow).
+- Zen: a header with the recipients on hover, a full-screen presentation, and
+  the original of a reply or forward. Its card is only in the compose
+  window, under the Markdown; the preview pane does not show it either.
+- Expanding an "Outgoing message" row in its conversation (no Figma frame
+  draws it yet). The Outbox shows the whole message.
+- Sending encrypted mail. Reading it and signing outgoing mail work.
+
+New commands go into `MailCommand`; the menus and the palette follow it.

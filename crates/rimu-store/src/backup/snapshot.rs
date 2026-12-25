@@ -9,7 +9,7 @@
 //! "Backup and recovery" in `docs/architecture.md`, and in [`tests`], which
 //! fail when a table or column is added that neither list has.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
@@ -98,6 +98,19 @@ pub(super) mod tables {
         columns: &["draft_id", "ord", "filename", "mime", "inline_cid", "content_hash", "reduce_file_size"],
         key: &["draft_id", "ord"],
     };
+    pub const LEFT_DRAFT: Table = Table {
+        name: "left_draft",
+        columns: &[
+            "id", "to_list", "cc_list", "bcc_list", "subject", "markdown", "quoted_html", "quoted_text",
+            "adds_signature", "in_reply_to", "forward_of", "updated_at",
+        ],
+        key: &["id"],
+    };
+    pub const LEFT_DRAFT_ATTACHMENT: Table = Table {
+        name: "left_draft_attachment",
+        columns: &["draft_id", "ord", "filename", "mime", "inline_cid", "content_hash", "reduce_file_size"],
+        key: &["draft_id", "ord"],
+    };
     pub const DRAFT_COPY: Table = Table {
         name: "draft_copy",
         columns: &["id", "account_id", "message_id", "content_hash", "added_at"],
@@ -116,16 +129,24 @@ pub(super) mod tables {
         ],
         key: &["id"],
     };
+    pub const OUTBOX_FILE: Table = Table {
+        name: "outbox_file",
+        columns: &["outbox_id", "ord", "inline_cid", "place", "filename", "mime", "reduce_file_size", "content_hash"],
+        key: &["outbox_id", "ord"],
+    };
     pub const TEMPLATE: Table = Table {
         name: "template",
-        columns: &["id", "name", "subject", "markdown"],
+        columns: &["id", "name", "subject", "markdown", "key"],
         key: &["id"],
     };
     pub const TEMPLATE_FILE: Table = Table {
         name: "template_file",
-        columns: &["id", "template_id", "position", "filename", "mime", "key"],
+        columns: &["id", "template_id", "position", "filename", "mime", "key", "template_key"],
         key: &["id"],
     };
+    /// Not among the local tables: no backup has it, and one that cannot be
+    /// read only means that nobody knows what was removed.
+    pub const TEMPLATE_REMOVED: Table = Table { name: "template_removed", columns: &["id", "key"], key: &["id"] };
     pub const SAVED_SEARCH: Table = Table {
         name: "saved_search",
         columns: &["id", "name", "query", "sort", "position"],
@@ -150,7 +171,7 @@ pub(super) mod tables {
 }
 
 /// Every table a backup is read from.
-pub(super) const LOCAL_TABLES: [Table; 25] = [
+pub(super) const LOCAL_TABLES: [Table; 28] = [
     tables::ACCOUNT,
     tables::ACCOUNT_ADDRESS,
     tables::MAILBOX,
@@ -163,9 +184,12 @@ pub(super) const LOCAL_TABLES: [Table; 25] = [
     tables::INVITE_ANSWER,
     tables::DRAFT,
     tables::DRAFT_ATTACHMENT,
+    tables::LEFT_DRAFT,
+    tables::LEFT_DRAFT_ATTACHMENT,
     tables::DRAFT_COPY,
     tables::WAITING_DRAFT_LINK,
     tables::OUTBOX,
+    tables::OUTBOX_FILE,
     tables::TEMPLATE,
     tables::TEMPLATE_FILE,
     tables::SAVED_SEARCH,
@@ -196,6 +220,12 @@ pub(super) struct Snapshot {
     pub ids: HighestIds,
     /// The tables some of whose rows could not be read.
     pub incomplete: BTreeSet<&'static str>,
+    /// The templates whose own row could not be read: only the files listed
+    /// for them and their keys. No backup is made of such a database;
+    /// recovery needs them.
+    pub unread_templates: Vec<TemplateData>,
+    /// The keys of the templates the user removed, as far as they are known.
+    pub removed_templates: BTreeSet<String>,
     /// Where the files are, by hash (hex).
     sources: HashMap<String, FileSource>,
 }
@@ -251,9 +281,11 @@ impl Reader<'_> {
 
 impl Snapshot {
     /// What is known of a database that cannot be read at all: nothing,
-    /// with every table missing.
-    pub(super) fn unreadable() -> Self {
-        Self { incomplete: LOCAL_TABLES.iter().map(|table| table.name).collect(), ..Self::default() }
+    /// with every table missing. Input: the templates of which the files were
+    /// read before.
+    pub(super) fn unreadable(unread_templates: Vec<TemplateData>) -> Self {
+        let incomplete = LOCAL_TABLES.iter().map(|table| table.name).collect();
+        Self { incomplete, unread_templates, ..Self::default() }
     }
 
     /// Read the local-only data of a database.
@@ -264,9 +296,13 @@ impl Snapshot {
     pub fn read(conn: &Connection, template_files: &Path) -> Self {
         let mut reader = Reader { conn, incomplete: BTreeSet::new() };
         let mut sources = HashMap::new();
+        let (templates, unread_templates) = templates(&mut reader, template_files, &mut sources);
+        let removed = raw_table::read(conn, &tables::TEMPLATE_REMOVED).rows;
+        let removed_templates = removed.iter().filter_map(|row| row.text("key")).filter(|key| !key.is_empty()).collect();
         let data = LocalData {
             accounts: accounts(&mut reader, &mut sources),
-            templates: templates(&mut reader, template_files, &mut sources),
+            left_drafts: left_drafts(&mut reader, &mut sources),
+            templates,
             saved_searches: saved_searches(&mut reader),
             blocked_senders: senders(&mut reader, &tables::BLOCKED_SENDER),
             trusted_senders: senders(&mut reader, &tables::REMOTE_SENDER),
@@ -274,7 +310,23 @@ impl Snapshot {
             settings: settings(&mut reader),
             pgp_keys: pgp_keys(&mut reader),
         };
-        Self { data, ids: highest_ids(conn), incomplete: reader.incomplete, sources }
+        let (ids, incomplete) = (highest_ids(conn), reader.incomplete);
+        Self { data, ids, incomplete, unread_templates, removed_templates, sources }
+    }
+
+    /// Whether the templates read before, from the same database, are here too.
+    ///
+    /// Inputs: the data of that reading and the templates of which it had only
+    /// the files. Each has to have its name and files.
+    pub(super) fn has_templates_of(&self, before: &LocalData, unread: &[TemplateData]) -> bool {
+        let is_in = |old: &TemplateData, templates: &[TemplateData]| {
+            templates.iter().any(|new| {
+                let has = |file: &TemplateFileData| new.files.iter().any(|one| one.key == file.key);
+                new.name == old.name && old.files.iter().all(has)
+            })
+        };
+        before.templates.iter().all(|old| is_in(old, &self.data.templates))
+            && unread.iter().all(|old| is_in(old, &self.unread_templates))
     }
 
     /// Read a file the data names.
@@ -326,6 +378,7 @@ fn accounts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) 
     let mut answers = reader.rows_by(&tables::INVITE_ANSWER, "account_id");
     let mut drafts = drafts(reader, sources);
     let mut outbox = reader.rows_by(&tables::OUTBOX, "account_id");
+    let mut outbox_files = reader.rows_by(&tables::OUTBOX_FILE, "outbox_id");
     let mut accounts = Vec::new();
     for row in rows {
         let (Some(id), Some(email)) = (row.int("id"), row.text("email")) else { continue };
@@ -344,7 +397,10 @@ fn accounts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) 
             answer: answer.int("answer").unwrap_or(-1),
             answered_at: answer.int("answered_at").unwrap_or(0),
         });
-        let outbox = outbox.remove(&id).unwrap_or_default();
+        let outbox = outbox.remove(&id).unwrap_or_default().into_iter().filter_map(|message| {
+            let files = message.int("id").and_then(|id| outbox_files.remove(&id)).unwrap_or_default();
+            outbox_message(&message, files, sources)
+        });
         accounts.push(AccountData {
             id,
             email,
@@ -368,7 +424,7 @@ fn accounts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) 
             snoozes: snoozes.remove(&id).unwrap_or_default(),
             invite_answers: answers.collect(),
             drafts: drafts.remove(&id).unwrap_or_default(),
-            outbox: outbox.iter().filter_map(|message| outbox_message(message, sources)).collect(),
+            outbox: outbox.collect(),
         });
     }
     accounts
@@ -487,19 +543,11 @@ fn drafts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) ->
         let own_copies = copies.get(&account).into_iter().flatten().filter(|copy| {
             message_id.is_some() && copy.text("message_id") == message_id
         });
+        let written = written_draft(reader, &row, attachments.remove(&id).unwrap_or_default(), sources);
         by_account.entry(account).or_default().push(DraftData {
             from: row.text("from_address"),
-            to: lines(&row, "to_list"),
-            cc: lines(&row, "cc_list"),
-            bcc: lines(&row, "bcc_list"),
-            subject: row.text_or_empty("subject"),
-            markdown: row.text_or_empty("markdown"),
-            quoted_html: row.text("quoted_html"),
-            quoted_text: row.text("quoted_text"),
-            adds_signature: row.int("adds_signature").map(|choice| choice != 0),
-            reply_to: reader.message_id(row.int("in_reply_to")).or_else(|| waiting(crate::waiting::REPLY)),
-            forward_of: reader.message_id(row.int("forward_of")).or_else(|| waiting(crate::waiting::FORWARD)),
-            updated_at: row.int("updated_at").unwrap_or(0),
+            reply_to: written.reply_to.or_else(|| waiting(crate::waiting::REPLY)),
+            forward_of: written.forward_of.or_else(|| waiting(crate::waiting::FORWARD)),
             dirty: row.flag("dirty", true),
             copies: own_copies
                 .filter_map(|copy| {
@@ -507,28 +555,84 @@ fn drafts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) ->
                     Some(DraftCopyData { hash, added_at: copy.int("added_at").unwrap_or(0) })
                 })
                 .collect(),
-            attachments: attachments
-                .remove(&id)
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|file| {
-                    Some(AttachmentData {
-                        filename: file.text_or_empty("filename"),
-                        mime: file.text_or_empty("mime"),
-                        inline_cid: file.text("inline_cid"),
-                        reduce_file_size: file.flag("reduce_file_size", false),
-                        file: message_file(file.bytes("content_hash")?, sources)?,
-                    })
-                })
-                .collect(),
             message_id,
+            ..written
         });
     }
     by_account
 }
 
-/// An outbox message. Returns `None` for a row without a usable file hash.
-fn outbox_message(row: &RawRow, sources: &mut HashMap<String, FileSource>) -> Option<OutboxData> {
+/// The drafts without an account, by id.
+fn left_drafts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) -> Vec<DraftData> {
+    let rows = reader.rows(&tables::LEFT_DRAFT);
+    let mut attachments = reader.rows_by(&tables::LEFT_DRAFT_ATTACHMENT, "draft_id");
+    let mut drafts = Vec::with_capacity(rows.len());
+    for row in rows {
+        let files = row.int("id").and_then(|id| attachments.remove(&id)).unwrap_or_default();
+        drafts.push(written_draft(reader, &row, files, sources));
+    }
+    drafts
+}
+
+/// What the user wrote in a draft: the columns that `draft` and `left_draft`
+/// have in common.
+///
+/// Inputs: the reader, the draft's row, those of its files, and the files so
+/// far. Returns it as one that was never uploaded.
+fn written_draft(
+    reader: &mut Reader<'_>,
+    row: &RawRow,
+    files: Vec<RawRow>,
+    sources: &mut HashMap<String, FileSource>,
+) -> DraftData {
+    let attachments = files.iter().filter_map(|file| {
+        Some(AttachmentData {
+            filename: file.text_or_empty("filename"),
+            mime: file.text_or_empty("mime"),
+            inline_cid: file.text("inline_cid"),
+            reduce_file_size: file.flag("reduce_file_size", false),
+            file: message_file(file.bytes("content_hash")?, sources)?,
+        })
+    });
+    DraftData {
+        to: lines(row, "to_list"),
+        cc: lines(row, "cc_list"),
+        bcc: lines(row, "bcc_list"),
+        subject: row.text_or_empty("subject"),
+        markdown: row.text_or_empty("markdown"),
+        quoted_html: row.text("quoted_html"),
+        quoted_text: row.text("quoted_text"),
+        adds_signature: row.int("adds_signature").map(|choice| choice != 0),
+        attachments: attachments.collect(),
+        reply_to: reader.message_id(row.int("in_reply_to")),
+        forward_of: reader.message_id(row.int("forward_of")),
+        updated_at: row.int("updated_at").unwrap_or(0),
+        dirty: true,
+        ..DraftData::default()
+    }
+}
+
+/// An outbox message.
+///
+/// Inputs: its row, those of its files as they were attached, and the files
+/// so far. Returns `None` for a row without a usable file hash.
+fn outbox_message(
+    row: &RawRow,
+    files: Vec<RawRow>,
+    sources: &mut HashMap<String, FileSource>,
+) -> Option<OutboxData> {
+    let mut attached = Vec::with_capacity(files.len());
+    for file in &files {
+        let hash = file.bytes("content_hash").and_then(|hash| message_file(hash, sources));
+        attached.push(OutboxFileData {
+            inline_cid: file.text("inline_cid"),
+            place: file.int("place").unwrap_or(-1),
+            filename: file.text_or_empty("filename"),
+            mime: file.text_or_empty("mime"),
+            reduce_file_size: file.flag("reduce_file_size", false),
+            file: hash,
+        });
+    }
     Some(OutboxData {
         file: message_file(row.bytes("content_hash")?, sources)?,
         mail_from: row.text_or_empty("mail_from"),
@@ -544,6 +648,7 @@ fn outbox_message(row: &RawRow, sources: &mut HashMap<String, FileSource>) -> Op
         sign: row.text("sign"),
         signed_as: row.text("signed_as"),
         footer: row.text("footer"),
+        files: attached,
     })
 }
 
@@ -564,34 +669,51 @@ fn message_file(stored: &[u8], sources: &mut HashMap<String, FileSource>) -> Opt
 }
 
 /// The templates, by id. Their files are hashed here: the store names them
-/// by random keys. A file that is gone is left out of its template.
+/// by random keys. A file that is gone or cannot be read is still named, by
+/// a mark in place of its hash ([`TemplateFileData::missing`]). Returns them
+/// and those of which only the files are listed, with nothing but these and
+/// the key.
 fn templates(
     reader: &mut Reader<'_>,
     template_files: &Path,
     sources: &mut HashMap<String, FileSource>,
-) -> Vec<TemplateData> {
+) -> (Vec<TemplateData>, Vec<TemplateData>) {
     let rows = reader.rows(&tables::TEMPLATE);
     let mut files = reader.rows_by(&tables::TEMPLATE_FILE, "template_id");
+    let mut described = |mut files: Vec<RawRow>| -> Vec<TemplateFileData> {
+        files.sort_by_key(|file| (file.int("position"), file.int("id")));
+        let described = files.iter().filter_map(|file| {
+            let missing = TemplateFileData::missing(file.int("id")?);
+            let key = file.text_or_empty("key");
+            let hash = match crate::templates::file_path(template_files, &key).and_then(|path| hash_file(&path)) {
+                Some(hash) => {
+                    sources.entry(hash.clone()).or_insert_with(|| FileSource::Template(key.clone()));
+                    hash
+                }
+                None => missing,
+            };
+            let (filename, mime) = (file.text_or_empty("filename"), file.text_or_empty("mime"));
+            Some(TemplateFileData { filename, mime, file: hash, key })
+        });
+        described.collect()
+    };
     let mut templates = Vec::new();
     for row in rows {
         let (Some(id), Some(name)) = (row.int("id"), row.text("name")) else { continue };
-        let mut files = files.remove(&id).unwrap_or_default();
-        files.sort_by_key(|file| (file.int("position"), file.int("id")));
-        let files = files.iter().filter_map(|file| {
-            let key = file.text("key")?;
-            let hash = hash_file(&crate::templates::file_path(template_files, &key)?)?;
-            sources.entry(hash.clone()).or_insert(FileSource::Template(key));
-            let (filename, mime) = (file.text_or_empty("filename"), file.text_or_empty("mime"));
-            Some(TemplateFileData { filename, mime, file: hash })
-        });
         templates.push(TemplateData {
             name,
             subject: row.text_or_empty("subject"),
             markdown: row.text_or_empty("markdown"),
-            files: files.collect(),
+            files: described(files.remove(&id).unwrap_or_default()),
+            key: row.text_or_empty("key"),
         });
     }
-    templates
+    let unread: BTreeMap<i64, Vec<RawRow>> = files.into_iter().collect();
+    let unread = unread.into_values().map(|files| {
+        let key = files.iter().find_map(|file| file.text("template_key")).unwrap_or_default();
+        TemplateData { files: described(files), key, ..TemplateData::default() }
+    });
+    (templates, unread.collect())
 }
 
 /// The hash of a file's bytes as hex, or `None` when it cannot be read.

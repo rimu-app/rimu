@@ -36,6 +36,61 @@ final class ActivityWiringTests: XCTestCase {
         }
     }
 
+    /// Exporting writes the text; a file that cannot be written says so.
+    func testExportReportsAFailedWrite() async throws {
+        let (_, model) = await makeApp()
+        let folder: URL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file: URL = folder.appendingPathComponent("log.txt")
+        let saved: Bool = await model.saveActivityText("LOG", to: file)
+        XCTAssertTrue(saved)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "LOG")
+        XCTAssertNil(model.notice)
+        let failed: Bool = await model.saveActivityText("LOG", to: folder.appendingPathComponent("missing/log.txt"))
+        XCTAssertFalse(failed)
+        XCTAssertEqual(model.notice?.hasPrefix("Could not save the log: "), true)
+    }
+
+    /// A sent message that cannot be copied to Sent is logged once, although
+    /// every round names it, and another one is logged also when the first is
+    /// copied meanwhile and the number stays the same.
+    func testAnUnreadableSentCopyIsLoggedOnce() async {
+        let (_, model) = await makeApp()
+        let rounds: [(unreadable: [Int64], logged: Int)] = [
+            ([], 0), ([7], 1), ([7], 1), ([9], 2), ([9], 2), ([9, 10, 11], 3), ([], 3), ([9, 10], 3),
+        ]
+        for (unreadable, expected) in rounds {
+            var summary: SyncSummary = SyncSummary(
+                sent: 0, sendFailures: 0, newMessages: 0, actionsApplied: 0, actionsRejected: 0, indexed: 0)
+            summary.sentCopiesUnreadable = unreadable
+            await model.logSync(
+                SyncReport(accountID: 1, accountName: "Work", outcome: .synced(summary), duration: .seconds(1), isLarge: false))
+            XCTAssertEqual(
+                model.activity.entries.filter { $0.text.hasPrefix("Couldn't save") }.count, expected, "\(unreadable)")
+        }
+        let logged: [ActivityEntry] = model.activity.entries.filter { $0.text.hasPrefix("Couldn't save") }
+        XCTAssertEqual(
+            Set(logged.map(\.text)), ["Couldn't save 1 sent message to Sent", "Couldn't save 2 sent messages to Sent"])
+        XCTAssertTrue(logged.allSatisfy { $0.status == .error && $0.accountID == 1 })
+    }
+
+    /// Copies that moves left behind are logged once for each folder, by the
+    /// name the sidebar shows, also when the round changed nothing else.
+    func testCopiesLeftByMovesAreLogged() async {
+        let (_, model) = await makeApp()
+        var summary: SyncSummary = SyncSummary(
+            sent: 0, sendFailures: 0, newMessages: 0, actionsApplied: 0, actionsRejected: 0, indexed: 0)
+        for copies: [Int64] in [[], [11], [10, 11, 10, 99]] {
+            summary.copiesLeft = copies
+            await model.logSync(
+                SyncReport(accountID: 1, accountName: "Work", outcome: .synced(summary), duration: .seconds(1), isLarge: false))
+        }
+        XCTAssertEqual(
+            model.activity.entries.map(\.text).sorted(),
+            ["Left 2 copies in Inbox", "Left a copy in Invoices", "Left a copy in Invoices"])
+    }
+
     /// ⌥⌘0 is a menu key equivalent, so it works from any window.
     func testShortcut() {
         XCTAssertEqual(MailCommand.showActivity.menuShortcut, KeyboardShortcut("0", modifiers: [.option, .command]))

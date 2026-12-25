@@ -14,6 +14,9 @@ public enum MicrosoftSetup {
     /// The title of the Microsoft step when adding an account.
     public static let title: String = "Sign in with Outlook"
 
+    /// The welcome screen's Outlook button in a build that has no Microsoft client.
+    static let unavailableTitle: String = "Outlook, not in this build"
+
     /// The line under the Microsoft step's title.
     public static let subtitle: String = "You sign in on Microsoft’s page in your browser. Rimu never sees your password."
 
@@ -43,6 +46,17 @@ public enum MicrosoftSetup {
 /// handing the refresh token to the shared check → Keychain → add sequence
 /// work as for Google.
 extension OnboardingModel {
+    /// Whether the welcome screen's Outlook button can be pressed: not in a
+    /// build known to have no Microsoft client.
+    var offersOutlook: Bool {
+        microsoftAvailable != false
+    }
+
+    /// The title of the welcome screen's Outlook button.
+    var outlookButtonTitle: String {
+        offersOutlook ? MicrosoftSetup.title : MicrosoftSetup.unavailableTitle
+    }
+
     /// Whether the form signs in with Microsoft instead of a password: its
     /// IMAP host field holds a Microsoft host, on a form that is not Gmail's,
     /// while adding an account ("Sign in again" for a password account keeps
@@ -74,10 +88,19 @@ extension OnboardingModel {
         connectBlocker == nil && !isBusy && !usesMicrosoftSignIn && !isWaitingForServers
     }
 
-    /// Why "Continue with Microsoft" is not possible yet, if it is not: the
-    /// address is missing or malformed, or, in the form, a server is.
-    /// A password is not asked for.
+    /// The notice's text: where a Microsoft account signs in, or that this
+    /// build cannot sign in there.
+    var microsoftNotice: String {
+        offersOutlook ? MicrosoftSetup.notice : OnboardingError.microsoftUnavailable.text
+    }
+
+    /// Why "Continue with Microsoft" is not possible yet, if it is not: in
+    /// the form, the build has no Microsoft client or a server is missing;
+    /// or the address is missing or malformed. A password is not asked for.
     public var microsoftBlocker: String? {
+        if usesMicrosoftSignIn && !offersOutlook {
+            return microsoftNotice
+        }
         if !AddressList.isValid(FormText.used(email)) {
             return "Enter your e-mail address."
         }

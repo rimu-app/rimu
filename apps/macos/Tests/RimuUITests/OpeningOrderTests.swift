@@ -38,7 +38,7 @@ final class OpeningOrderTests: XCTestCase, SpotlightPicking {
                 if later == "picked" {
                     await pick(1, in: model)
                 } else {
-                    _ = await reader.focus(by: -1)
+                    await model.perform(.previousInThread)
                 }
                 hold.release()
                 await earlier.value

@@ -5,6 +5,7 @@
 //! sockets: it asks for rows and bodies, issues actions, and triggers sync.
 
 mod account_work;
+mod attached_files;
 mod attachment_mention;
 mod backup;
 mod batches;
@@ -15,6 +16,7 @@ mod folders;
 mod garbled_text;
 mod index_refill;
 mod invite;
+mod left_drafts;
 mod logos;
 mod message_source;
 mod oauth_sources;
@@ -34,6 +36,7 @@ mod templates;
 mod trackers;
 mod translation;
 mod types;
+mod unmarked_encrypted_mail;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -44,8 +47,8 @@ use rimu_core::{Core, Draft, OutgoingAttachment, DEFAULT_UNDO_WINDOW};
 use rimu_embed::{FastEmbedOptions, FastEmbedder};
 use rimu_model::Address;
 use rimu_store::{
-    AccountId, ActionId, DraftAttachment, DraftContent, DraftId, Flags, MailboxId, MailboxRole, OutboxId, Scope,
-    ThreadId,
+    AccountId, ActionId, DraftAttachment, DraftContent, DraftId, Flags, MailboxId, MailboxRole, OutboxId, OutboxState,
+    Scope, ThreadId,
 };
 use rimu_sync::{
     Credential, CredentialSource, OAuthClient, OAuthCredentials, OAuthProvider, PushEvent, ServerSettings, SmtpServer,
@@ -54,7 +57,7 @@ use tokio::sync::Notify;
 
 pub use backup::{
     automatic_backups, backup_summary, recover_data_directory, AccountToSignIn, AutomaticBackupInfo, BackupContents,
-    BackupCounts, BackupFailure, ImportResult, OpenError, RecoveryResult,
+    BackupCounts, BackupFailure, ImportResult, OmissionReason, OmittedFile, OpenError, RecoveryResult,
 };
 pub use batches::{BatchAction, BatchInfo, BatchProgress, BatchUndoResult};
 pub use deletions::{DeletionPlanInfo, DeletionPartInfo, ListedConversation, ListedMessage};
@@ -82,12 +85,14 @@ pub use trackers::{
 pub use translation::{
     InstalledTranslationModel, TranslatedBody, TranslationDownload, TranslationDownloadListener, TranslationNeed,
 };
+use attached_files::attached_files;
 pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
     DraftInfo, EmbedProgress, ImapSecurity, InlineImage, ListFilter, MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo,
-    MessageLayout, MessageRow, OutboxEntry, OutboxStatus, OutgoingMessage, Person, QuotedDocument, QuotedKind, RenderedBody,
+    MessageLayout, MessageRow, OriginalFile, OutboxEntry, OutboxStatus, OutgoingMessage, Person, QuotedDocument, QuotedKind, RenderedBody,
     SearchCorrection, SearchResults, SearchSort, SenderAddressInfo, SenderTrust, ServerInfo, SignatureChoices,
     SignaturePosition, SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
+    RemovedAccount, TakenBack, UndeliveredMessage, UnsentMessage,
 };
 
 uniffi::setup_scaffolding!();
@@ -183,7 +188,7 @@ pub trait CoreObserver: Send + Sync {
 /// Cut a text the app draws into matched and unmatched pieces.
 ///
 /// Inputs: the text as shown (a subject, a sender name, a preview, a file
-/// name) and the matching list of the search's [`SearchHighlight`]. A word is
+/// name) and the matching list of the search's `SearchHighlight`. A word is
 /// matched whole, whatever its case or accents. Returns the pieces in order,
 /// the text unchanged when joined; empty when nothing matches, so the caller
 /// draws the plain text.
@@ -324,6 +329,8 @@ pub struct Rimu {
     /// Each account's running sync rounds, delivery passes and live
     /// connection, which removing the account stops and waits for.
     work: Arc<account_work::AccountWork>,
+    /// The saved drafts opened while an account is being removed.
+    opened: left_drafts::OpenedDrafts,
     /// Whether stored mail is still being put into the search index.
     refill: Arc<index_refill::IndexRefill>,
     /// Access-token sources for accounts that sign in with Google or
@@ -369,6 +376,7 @@ impl Rimu {
         recount_in_background(Arc::clone(&core));
         compress_in_background(Arc::clone(&core));
         garbled_text::repair_in_background(Arc::clone(&core));
+        unmarked_encrypted_mail::find_in_background(Arc::clone(&core));
         backup::back_up_in_background(&core, dir.to_path_buf());
         let refill = index_refill::IndexRefill::start(Arc::clone(&core));
         Ok(Arc::new(Self {
@@ -376,6 +384,7 @@ impl Rimu {
             observer: Arc::new(Mutex::new(None)),
             pushes: Mutex::new(HashMap::new()),
             work: Arc::new(account_work::AccountWork::default()),
+            opened: left_drafts::OpenedDrafts::default(),
             refill,
             oauth_sources: oauth_sources::OAuthSources::default(),
             data_dir: dir.to_path_buf(),
@@ -694,20 +703,62 @@ impl Rimu {
 
     /// Remove an account from this device.
     ///
-    /// Input: the account. First stops the account's work and waits for it
+    /// Inputs: the account, the saved drafts that stay (those the user has
+    /// open) and those the user chose to delete. First stops the account's work and waits for it
     /// to end: its live connection, and any sync round or delivery pass
     /// running for it, which end at their next network wait and return a
-    /// `NotFound` error; until the removal is over, new ones (and
+    /// `NotFound` error, but not before the message being handed to the
+    /// server is through (10 seconds at most; no other follows it). Until the
+    /// removal is over, new ones (and
     /// [`Rimu::start_push`]) fail the same way. Then deletes its local mail,
-    /// drafts and queued work; nothing changes on the server. Blocks until
+    /// drafts and queued work; nothing changes on the server. Of its saved
+    /// drafts those named to stay are kept without an account
+    /// ([`Rimu::left_drafts`]), and so is one that was made, or saved again,
+    /// after this was called, or opened since then ([`Rimu::load_draft`]),
+    /// unless it is named to be deleted. Blocks until
     /// done: call it off the main thread. Asked for twice at once, the second
     /// call finds the account gone and fails with `NotFound`. The caller
     /// removes the account's secret from the Keychain. Returns how many
-    /// messages were deleted locally.
-    pub fn remove_account(&self, account_id: i64) -> Result<u64> {
+    /// messages were deleted locally, and what waited to go out: a message
+    /// that was not handed to the server comes back as a draft without an
+    /// account, stored in the step that deletes the account.
+    pub fn remove_account(
+        &self,
+        account_id: i64,
+        kept_drafts: Vec<i64>,
+        deleted_drafts: Vec<i64>,
+    ) -> Result<RemovedAccount> {
+        // Before anything is waited for: what is written or opened meanwhile stays.
+        let noting = self.opened.note_from_now();
+        let ids = |drafts: Vec<i64>| drafts.into_iter().map(DraftId).collect::<Vec<_>>();
+        let (kept, deleted) = (ids(kept_drafts), ids(deleted_drafts));
+        let mut going = self.core.store().drafts_going_with(AccountId(account_id), &kept, &deleted)?;
+        let _stop = self.core.stop_sending(AccountId(account_id));
         let _removal = self.work.quiesce(account_id);
         self.stop_push(account_id);
-        Ok(self.core.remove_account(AccountId(account_id))? as u64)
+        // Held to the end: a draft is opened before the account goes, and stays, or is gone.
+        let opened = noting.opened();
+        going.keep_opened(|draft| opened.has(draft));
+        let removed = self.core.remove_account_keeping(AccountId(account_id), Some(&going))?;
+        drop(opened);
+        Ok(RemovedAccount {
+            messages: removed.messages as u64,
+            drafts: removed.drafts.into_iter().map(|draft| draft.0).collect(),
+            unsent: removed
+                .unsent
+                .into_iter()
+                .map(|message| UnsentMessage {
+                    outbox_id: message.outbox.0,
+                    draft_id: message.draft.0,
+                    draft: stored_draft_info(message.content),
+                })
+                .collect(),
+            undelivered: removed
+                .undelivered
+                .into_iter()
+                .map(|m| UndeliveredMessage { outbox_id: m.id.0, subject: m.subject, error: m.error })
+                .collect(),
+        })
     }
 
     /// The servers configured for an account, for display (for example in
@@ -829,7 +880,7 @@ impl Rimu {
     }
 
     /// One window of a mailbox's conversations under quick filters; otherwise
-    /// as [`MailCore::mailbox_conversations`].
+    /// as [`Rimu::mailbox_conversations`].
     ///
     /// Inputs: the mailbox, the filters, the threads listed whether they match
     /// or not (the ones the user opened under these filters), the number of
@@ -846,7 +897,7 @@ impl Rimu {
     }
 
     /// One window of the conversations of several mailboxes together under
-    /// quick filters; otherwise as [`MailCore::mailboxes_conversations`].
+    /// quick filters; otherwise as [`Rimu::mailboxes_conversations`].
     ///
     /// Inputs: the mailboxes, the filters, the threads listed whether they
     /// match or not, the number of listed rows to skip and the number to return.
@@ -863,7 +914,7 @@ impl Rimu {
     }
 
     /// One window of a smart mailbox's conversations under quick filters;
-    /// otherwise as [`MailCore::smart_conversations`].
+    /// otherwise as [`Rimu::smart_conversations`].
     ///
     /// Inputs: the smart mailbox, the filters, the threads listed whether
     /// they match or not, the number of listed rows to skip and the number
@@ -988,7 +1039,7 @@ impl Rimu {
     /// the body.
     ///
     /// Inputs: as [`Rimu::render_message`], plus the words to mark
-    /// ([`SearchHighlight::body`] of the search being browsed; empty marks
+    /// (`SearchHighlight::body` of the search being browsed; empty marks
     /// nothing). Each matched word is wrapped whole in
     /// `<mark class="rimu-match">`, drawn by the document's base style with
     /// the `--rimu-highlight-match` background. Returns the document and
@@ -1086,7 +1137,7 @@ impl Rimu {
     /// Undo an unblock: block the sender again with its original time.
     ///
     /// Inputs: the address and the `added_at` of the
-    /// [`types::BlockedSenderInfo`] that was removed. Returns a storage
+    /// `BlockedSenderInfo` that was removed. Returns a storage
     /// error on failure.
     pub fn restore_blocked_sender(&self, address: String, added_at: i64) -> Result<()> {
         Ok(self.core.restore_blocked_sender(&address, added_at)?)
@@ -1211,7 +1262,7 @@ impl Rimu {
     /// Render a draft's quoted original as a safe HTML document, to show it
     /// while the draft is written.
     ///
-    /// Inputs: the quoted HTML ([`QuotedOriginal::html`]) and, as
+    /// Inputs: the quoted HTML (`QuotedOriginal::html`) and, as
     /// `forward_of`, the message the draft forwards or answers, if known.
     /// Inline images get the `rimu-cid:` scheme; the app serves them from
     /// the draft's inline attachments. Remote content is blocked unless
@@ -1367,15 +1418,15 @@ impl Rimu {
         Ok(actions.into_iter().map(|a| a.0).collect())
     }
 
-    /// Undo several actions, newest first.
+    /// Undo several actions as one, newest first.
     ///
-    /// Returns true only if every one of them could still be undone.
+    /// Input: the action ids as returned. Those that can no longer be undone
+    /// are passed over. Returns true only if every one of them could still
+    /// be undone, or an error with nothing undone: calling it again then
+    /// undoes them all.
     pub fn undo_all(&self, action_ids: Vec<i64>) -> Result<bool> {
-        let mut all = true;
-        for id in action_ids.into_iter().rev() {
-            all &= self.core.undo(ActionId(id))?;
-        }
-        Ok(all)
+        let actions: Vec<ActionId> = action_ids.into_iter().map(ActionId).collect();
+        Ok(self.core.undo_all(&actions)?)
     }
 
     /// Undo an action that has not been sent to the server yet.
@@ -1392,30 +1443,7 @@ impl Rimu {
     /// opened from a file keeps that link in memory only, while the app
     /// runs (see [`Rimu::open_message_file`]). Returns the draft id.
     pub fn save_draft(&self, draft_id: Option<i64>, draft: DraftInfo) -> Result<i64> {
-        let content = DraftContent {
-            account: AccountId(draft.account_id),
-            from: draft.from_address,
-            to: draft.to,
-            cc: draft.cc,
-            bcc: draft.bcc,
-            subject: draft.subject,
-            markdown: draft.markdown,
-            in_reply_to: draft.in_reply_to,
-            quoted: draft.quoted.map(Into::into),
-            attachments: draft
-                .attachments
-                .into_iter()
-                .map(|f| DraftAttachment {
-                    filename: f.filename,
-                    mime: f.mime,
-                    inline_cid: f.inline_cid,
-                    reduce_file_size: f.reduce_file_size,
-                    data: f.data,
-                })
-                .collect(),
-            adds_signature: draft.adds_signature,
-        };
-        Ok(self.core.save_draft(draft_id.map(DraftId), &content, unix_now())?.0)
+        Ok(self.core.save_draft(draft_id.map(DraftId), &draft_content(draft), unix_now())?.0)
     }
 
     /// Saved drafts, most recently edited first. A draft that answers or
@@ -1453,37 +1481,14 @@ impl Rimu {
 
     /// Load a saved draft to continue editing it. Its `in_reply_to` and
     /// `forward_of` name a message file while that file is open.
+    /// While an account is being removed, opening one of its drafts keeps it ([`Rimu::left_drafts`]).
     pub fn load_draft(&self, draft_id: i64) -> Result<DraftInfo> {
+        self.opened.note(DraftId(draft_id));
         let d = self.core.draft(DraftId(draft_id))?;
         let forward_of = self.saved_forward_of(draft_id)?;
         let answers_encrypted =
             self.core.draft_answers_encrypted(forward_of.or(d.in_reply_to), d.quoted.is_some(), &d.markdown);
-        Ok(DraftInfo {
-            account_id: d.account.0,
-            from_address: d.from,
-            to: d.to,
-            cc: d.cc,
-            bcc: d.bcc,
-            subject: d.subject,
-            markdown: d.markdown,
-            in_reply_to: d.in_reply_to,
-            forward_of,
-            attachments: d
-                .attachments
-                .into_iter()
-                .map(|a| DraftFile {
-                    filename: a.filename,
-                    mime: a.mime,
-                    data: a.data,
-                    inline_cid: a.inline_cid,
-                    reduce_file_size: a.reduce_file_size,
-                })
-                .collect(),
-            quoted: d.quoted.map(Into::into),
-            adds_signature: d.adds_signature,
-            expected_sender: None,
-            answers_encrypted,
-        })
+        Ok(DraftInfo { forward_of, answers_encrypted, ..stored_draft_info(d) })
     }
 
     /// Link a saved forward draft to the message it was started from, so it
@@ -1509,23 +1514,28 @@ impl Rimu {
         Ok(self.core.store().delete_draft(DraftId(draft_id))?)
     }
 
-    /// Queue a message for sending. Returns the outbox id for [`Rimu::cancel_send`].
+    /// Queue a message for sending. Returns the outbox id for [`Rimu::outgoing_to_draft`].
     ///
     /// Inputs: the draft, its draft id if it was saved, and how many seconds
     /// the message waits in the outbox before it may be sent (the undo-send
     /// delay; 0 sends at the next delivery). The message is queued and the
-    /// saved draft deleted in one step: on an error neither happened. If the
-    /// send is undone with [`Rimu::cancel_send`], save the draft again. A
-    /// draft that names the sender its editor showed
+    /// saved draft deleted in one step: on an error neither happened. Undo the
+    /// send with [`Rimu::outgoing_to_draft`], which makes it a saved draft
+    /// again in one step too. A draft that names the sender its editor showed
     /// ([`DraftInfo::expected_sender`]) is queued from that one or not at all.
     pub fn send(&self, draft: DraftInfo, saved_draft_id: Option<i64>, undo_seconds: u32) -> Result<i64> {
         let expected = draft.expected_sender.clone().map(Into::into);
+        let attached = attached_files(&draft.attachments);
         let draft = self.core_draft(draft, saved_draft_id)?;
         let undo = Duration::from_secs(u64::from(undo_seconds));
-        Ok(self.core.send_as_shown(&draft, undo, saved_draft_id.map(DraftId), expected.as_ref())?.0)
+        let saved = saved_draft_id.map(DraftId);
+        Ok(self.core.send_as_shown(&draft, undo, saved, expected.as_ref(), &attached)?.0)
     }
 
-    /// Take a message back out of the outbox. Returns false if it was already sent.
+    /// Take a message back out of the outbox and keep nothing of it: for one
+    /// the user did not write (an unsubscribe message). Text of the user's is
+    /// taken back with [`Rimu::outgoing_to_draft`]. Returns false if it was
+    /// already sent.
     pub fn cancel_send(&self, outbox_id: i64) -> Result<bool> {
         Ok(self.core.cancel_send(OutboxId(outbox_id))?)
     }
@@ -1603,12 +1613,19 @@ impl Rimu {
     }
 
     /// Take a waiting message out of the outbox and turn it back into a saved
-    /// draft (the Outbox "Edit", and "Cancel", which moves it to Drafts).
-    /// Returns the draft id for [`Rimu::load_draft`], or `None` when the
+    /// draft (Undo Send, the Outbox "Edit", and "Cancel", which moves it to
+    /// Drafts), in one step: at no moment is it stored nowhere.
+    /// Returns the draft as it was saved, or `None` when the
     /// message has already been sent or cancelled. Fails, leaving no draft,
     /// while the message is being sent.
-    pub fn outgoing_to_draft(&self, outbox_id: i64) -> Result<Option<i64>> {
-        Ok(self.core.outgoing_to_draft(OutboxId(outbox_id))?.map(|id| id.0))
+    pub fn outgoing_to_draft(&self, outbox_id: i64) -> Result<Option<TakenBack>> {
+        let taken = self.core.take_back_outgoing(OutboxId(outbox_id))?;
+        Ok(taken.map(|(id, content)| TakenBack {
+            draft_id: id.0,
+            // With the links of the saved draft, unless it is gone again
+            // already: its account was removed.
+            draft: self.load_draft(id.0).unwrap_or_else(|_| stored_draft_info(content)),
+        }))
     }
 
     /// The outbox of an account, oldest first.
@@ -1624,7 +1641,8 @@ impl Rimu {
     /// for a Google account the refresh token (the core never stores either). Blocks until the round is done.
     /// A failure to send the due mail does not fail the round: it comes back
     /// in [`SyncSummary::send_error`]. A round of an account that is being
-    /// removed ([`Rimu::remove_account`]) stops at its next network wait, or
+    /// removed ([`Rimu::remove_account`]) stops at its next network wait,
+    /// once a message being handed to the server is through, or
     /// does not start, with a `NotFound` error.
     pub fn sync(&self, account_id: i64, secret: String) -> Result<SyncSummary> {
         let _running = self.work.begin(account_id)?;
@@ -1652,7 +1670,7 @@ impl Rimu {
         let round = rimu_sync::run_account_with(&self.core, &account, credentials.as_ref(), &on_progress);
         let report = self
             .runtime
-            .block_on(self.work.unless_removed(account_id, round))
+            .block_on(self.unless_removed(account_id, round))
             .ok_or_else(account_work::being_removed)??;
         let indexed = indexed_during.load(std::sync::atomic::Ordering::Relaxed)
             + self.refill.index_waiting(&self.core, INDEX_BATCH, &|| false)?;
@@ -1666,6 +1684,8 @@ impl Rimu {
             actions_rejected: report.sync.actions_rejected as u32,
             indexed: indexed as u32,
             send_error: report.send_error,
+            sent_copies_unreadable: report.sync.sent_copies_unreadable.iter().map(|id| id.0).collect(),
+            copies_left: report.sync.copies_left.iter().map(|mailbox| mailbox.0).collect(),
         })
     }
 
@@ -1689,7 +1709,7 @@ impl Rimu {
         let pass = rimu_sync::deliver_account(&self.core, &account, credentials.as_ref());
         let report = self
             .runtime
-            .block_on(self.work.unless_removed(account_id, pass))
+            .block_on(self.unless_removed(account_id, pass))
             .ok_or_else(account_work::being_removed)??;
         Ok(DeliverySummary {
             sent: report.sent.sent as u32,
@@ -1720,8 +1740,10 @@ impl Rimu {
     ///
     /// Input: the most messages to embed in this call. Call it repeatedly
     /// from a low-priority background thread, never the main thread: the
-    /// first call that has work loads the embedding model (downloading it
-    /// the first time), and each message takes about 50 ms of one core. The
+    /// first call that has work loads the embedding model from disk (it is
+    /// never downloaded here: [`Rimu::download_search_model`] does that
+    /// before search by meaning can be on), and each message takes about
+    /// 50 ms of one core. The
     /// model runs on the calling thread, so the thread's priority is the
     /// work's priority. Vectors are saved before the call returns, so the
     /// work continues where it stopped after a restart, and a search that
@@ -1734,6 +1756,29 @@ impl Rimu {
 }
 
 impl Rimu {
+    /// Run an account's work that may send mail until it ends or the
+    /// account's removal starts, which lets a message that is being handed to
+    /// the server end first, for [`account_work::SENDING_LIMIT`] at most.
+    ///
+    /// Inputs: the account and the work. Returns the work's output, or
+    /// `None` when it was stopped.
+    async fn unless_removed<T>(&self, account_id: i64, work: impl std::future::Future<Output = T>) -> Option<T> {
+        let is_sending = || tokio::task::block_in_place(|| self.is_sending(account_id));
+        self.work.unless_removed_or_sending(account_id, work, is_sending, account_work::SENDING_LIMIT).await
+    }
+
+    /// Whether a message of an account is being handed to the server.
+    ///
+    /// Input: the account. An outbox that cannot be read counts as yes: the
+    /// wait for it has a limit.
+    fn is_sending(&self, account_id: i64) -> bool {
+        let Ok(items) = self.core.store().outbox(AccountId(account_id)) else { return true };
+        items.iter().any(|item| match item.state {
+            OutboxState::Sending => true,
+            OutboxState::Queued | OutboxState::Sent | OutboxState::Failed => false,
+        })
+    }
+
     /// A reply or forward the core prepared, for the app.
     ///
     /// Input: the core's draft. Returns its record, which says whether it
@@ -1746,10 +1791,14 @@ impl Rimu {
 
     /// The message a saved draft forwards, if it is a forward started from one.
     ///
-    /// Input: the draft id. Returns the message id, or `None` (also for an unknown draft).
+    /// Input: the draft id, also of one without an account. Returns the
+    /// message id, or `None` (also for an unknown draft).
     fn saved_forward_of(&self, draft_id: i64) -> Result<Option<u64>> {
         let drafts = self.core.drafts()?;
-        Ok(drafts.into_iter().find(|d| d.id == DraftId(draft_id)).and_then(|d| d.forward_of))
+        match drafts.into_iter().find(|d| d.id == DraftId(draft_id)) {
+            Some(draft) => Ok(draft.forward_of),
+            None => Ok(self.core.store().left_draft_forward_of(DraftId(draft_id))?),
+        }
     }
 
     /// Turn a draft from the app into the core's, for sending.
@@ -1938,6 +1987,69 @@ fn compress_in_background(core: Arc<Core>) {
     });
     if let Err(error) = spawned {
         tracing::warn!("could not start compressing stored messages: {error}");
+    }
+}
+
+/// A draft of the app's as the store keeps it.
+///
+/// Input: the draft. What it forwards is not part of the result.
+fn draft_content(draft: DraftInfo) -> DraftContent {
+    DraftContent {
+        account: AccountId(draft.account_id),
+        from: draft.from_address,
+        to: draft.to,
+        cc: draft.cc,
+        bcc: draft.bcc,
+        subject: draft.subject,
+        markdown: draft.markdown,
+        in_reply_to: draft.in_reply_to,
+        quoted: draft.quoted.map(Into::into),
+        attachments: draft
+            .attachments
+            .into_iter()
+            .map(|f| DraftAttachment {
+                filename: f.filename,
+                mime: f.mime,
+                inline_cid: f.inline_cid,
+                reduce_file_size: f.reduce_file_size,
+                data: f.data,
+            })
+            .collect(),
+        adds_signature: draft.adds_signature,
+    }
+}
+
+/// Convert a stored draft for the bridge.
+///
+/// Input: the draft's content, which does not say what it forwards or whether
+/// it answers encrypted mail: neither does the result.
+fn stored_draft_info(content: rimu_store::DraftContent) -> DraftInfo {
+    DraftInfo {
+        account_id: content.account.0,
+        from_address: content.from,
+        to: content.to,
+        cc: content.cc,
+        bcc: content.bcc,
+        subject: content.subject,
+        markdown: content.markdown,
+        in_reply_to: content.in_reply_to,
+        forward_of: None,
+        attachments: content
+            .attachments
+            .into_iter()
+            .map(|a| DraftFile {
+                filename: a.filename,
+                mime: a.mime,
+                data: a.data,
+                inline_cid: a.inline_cid,
+                reduce_file_size: a.reduce_file_size,
+                original: None,
+            })
+            .collect(),
+        quoted: content.quoted.map(Into::into),
+        adds_signature: content.adds_signature,
+        expected_sender: None,
+        answers_encrypted: false,
     }
 }
 
@@ -2472,6 +2584,7 @@ mod tests {
                 data: b"hi".to_vec(),
                 inline_cid: None,
                 reduce_file_size: false,
+                original: None,
             }],
             quoted: None,
             adds_signature: None,
@@ -2510,6 +2623,7 @@ mod tests {
             data: name.as_bytes().to_vec(),
             inline_cid: None,
             reduce_file_size,
+            original: None,
         };
         let mut draft = DraftInfo {
             account_id: account.0,

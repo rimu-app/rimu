@@ -173,7 +173,7 @@ impl PgpKey {
     /// takes a permission away for exactly the time until the next: left
     /// out, the older, wider one would speak for that time. So the merged
     /// key is whole whatever its size. A key is read back up to a
-    /// megabyte and [`REVOCATION_ROOM_BYTES`]; a merged key over that is
+    /// megabyte and `REVOCATION_ROOM_BYTES`; a merged key over that is
     /// stored all the same and cannot be read back, so it signs for
     /// nobody from then on: a key whose history does not fit is not
     /// believed in part.
@@ -297,7 +297,7 @@ impl PgpKey {
     }
 
     /// Whether the key names an address at a moment: what a reader of a
-    /// signature made then will hold it to (see [`PgpKey::emails_at`]).
+    /// signature made then will hold it to (see `PgpKey::emails_at`).
     ///
     /// Inputs: the address, lower-cased, and the moment as Unix seconds.
     /// Returns false for an address the key never named, and for one

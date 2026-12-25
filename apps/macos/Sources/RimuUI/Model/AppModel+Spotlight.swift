@@ -23,11 +23,30 @@ extension AppModel {
     ///
     /// - Parameter identifier: The picked item's identifier.
     public func openSpotlightItem(_ identifier: String) async {
+        await startOpeningSpotlightItem(identifier).value
+    }
+
+    /// Carry out `openSpotlightItem` when the result is picked: commands
+    /// given from now on are about its conversation, and wait for it.
+    ///
+    /// - Parameter identifier: The picked item's identifier.
+    /// - Returns: The task.
+    @discardableResult
+    func startOpeningSpotlightItem(_ identifier: String) -> Task<Void, Never> {
         guard let messageID = SystemSearchIdentifier.messageID(from: identifier) else {
-            return
+            return Task {}
         }
         environment.activateApp()
-        let mark: OpeningMark = markOpening()
+        let mark: SpotlightMark = markPick()
+        return startChanging(.place) { await self.openPicked(messageID, since: mark) }
+    }
+
+    /// Look a picked message up and open its conversation.
+    ///
+    /// - Parameters:
+    ///   - messageID: The message.
+    ///   - mark: What was chosen when it was picked.
+    private func openPicked(_ messageID: UInt64, since mark: SpotlightMark) async {
         let service: MailService = self.service
         let found: MessageRow? = try? await Background.run { try service.messageRow(messageId: messageID) }
         guard isLatestChoice(mark) else {
@@ -45,6 +64,7 @@ extension AppModel {
         if let existing = tabs.tab(forThread: row.threadId) {
             tabs.activate(existing)
             await openAgain(existing, from: row, expanding: messageID)
+            runningTurn?.arrive()
             return
         }
         let tab: MailTab = MailTab(
@@ -53,6 +73,9 @@ extension AppModel {
             alwaysTranslated: { [translation] in translation.settings.alwaysLanguages },
             simplifies: { [simplified] in simplified.isSimplified($0) })
         tabs.append(tab)
-        await markExpandedRead(await tab.load(row, expanding: messageID), in: tab.reader)
+        let load: ReaderLoad = tab.reader.beginShow(row, conversation: true, expanding: messageID)
+        // The tab is about the conversation from here on.
+        runningTurn?.arrive()
+        await markExpandedRead(await tab.reader.finishShow(load), in: tab.reader)
     }
 }

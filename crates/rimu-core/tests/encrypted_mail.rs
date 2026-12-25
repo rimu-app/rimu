@@ -368,7 +368,9 @@ fn a_relisting_that_was_cut_short_reaches_the_systems_search_after_a_restart() {
 
     let core = Core::open(dir.path()).unwrap();
     assert!(!core.search_encrypted_mail());
-    assert_eq!(core.relist_encrypted_mail().unwrap(), 2);
+    for row in core.store().summaries(&docs).unwrap() {
+        assert_eq!(row.preview, ENCRYPTED_PREVIEW, "listed anew when the core is opened");
+    }
     drop(core);
 
     let core = Core::open(dir.path()).unwrap();

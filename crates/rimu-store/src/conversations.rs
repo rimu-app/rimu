@@ -1,6 +1,7 @@
 //! Conversation lists: one row per thread instead of one per message.
 
-use rusqlite::{params, OptionalExtension};
+use rimu_model::DocId;
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::db::Store;
 use crate::draft_copies::shown_as_local_draft;
@@ -10,6 +11,7 @@ use crate::query::{hidden_from_threads, in_mailboxes_with, leftover_own_draft, s
 use crate::sent_marks::with_marks;
 use crate::snooze::{snoozed_inbox_copy, NOT_SNOOZED_INBOX_COPY};
 use crate::types::{Flags, MailboxId, MailboxRole, MessageSummary, ThreadId};
+use crate::withheld::{shown_has_attachments, shown_preview};
 
 /// Which messages a conversation list is built from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +36,7 @@ pub struct Conversation {
     /// The newest message of the thread inside the scope; its `flags` are
     /// combined for the thread: seen only if every message in scope is seen,
     /// flagged if any is, and answered or forwarded if the newest message
-    /// received is (see [`marks_sql`]).
+    /// received is (see `marks_sql`).
     pub newest: MessageSummary,
     /// Mailbox of that newest message's copy, to act on.
     pub mailbox: MailboxId,
@@ -203,7 +205,7 @@ pub(crate) fn window_sql(listing: &Listing, filter: ConversationFilter, keep: &[
     format!(
         "WITH scope AS (
              SELECT mm.message_id, mm.mailbox_id, mm.flags, m.thread_id, coalesce(m.date, 0) AS date,
-                    b.role IS 'inbox' AS in_inbox, m.has_attachments
+                    b.role IS 'inbox' AS in_inbox, {has_attachments} AS has_attachments
              FROM mailbox_message mm
              JOIN mailbox b ON b.id = mm.mailbox_id
              JOIN message m ON m.id = mm.message_id
@@ -249,6 +251,7 @@ pub(crate) fn window_sql(listing: &Listing, filter: ConversationFilter, keep: &[
          GROUP BY agg.thread_id
          ORDER BY {order}
          LIMIT ?1 OFFSET ?2",
+        has_attachments = shown_has_attachments!("m"),
         seen = Flags::SEEN.0,
         flagged = Flags::FLAGGED.0,
         local_draft = shown_as_local_draft("m", "b"),
@@ -306,6 +309,23 @@ pub(crate) fn marks_sql(listing: &Listing) -> String {
     )
 }
 
+/// The messages of a thread that have a server-confirmed copy in a mailbox,
+/// for [`Store::thread_members_in`] and the actions on whole conversations.
+///
+/// Inputs: the connection (or transaction), the mailbox and the thread.
+/// Returns the message ids, oldest first.
+pub(crate) fn members_in(conn: &Connection, mailbox: MailboxId, thread: ThreadId) -> Result<Vec<DocId>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT DISTINCT m.id FROM mailbox_message mm JOIN message m ON m.id = mm.message_id
+         WHERE mm.mailbox_id = ?1 AND m.thread_id = ?2 AND mm.uid > 0
+         ORDER BY m.date, m.id",
+    )?;
+    let rows = stmt
+        .query_map(params![mailbox.0, thread.0], |row| row.get::<_, i64>(0).map(|id| id as DocId))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 impl Store {
     /// The messages of a thread that have a server-confirmed copy in a mailbox.
     ///
@@ -317,17 +337,7 @@ impl Store {
         mailbox: MailboxId,
         thread: crate::types::ThreadId,
     ) -> Result<Vec<rimu_model::DocId>> {
-        self.read(|conn| {
-            let mut stmt = conn.prepare_cached(
-                "SELECT DISTINCT m.id FROM mailbox_message mm JOIN message m ON m.id = mm.message_id
-                 WHERE mm.mailbox_id = ?1 AND m.thread_id = ?2 AND mm.uid > 0
-                 ORDER BY m.date, m.id",
-            )?;
-            let rows = stmt
-                .query_map(params![mailbox.0, thread.0], |row| row.get::<_, i64>(0).map(|id| id as rimu_model::DocId))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
-        })
+        self.read(|conn| members_in(conn, mailbox, thread))
     }
 
     /// The mailboxes without a special role that hold a copy of any message
@@ -367,7 +377,7 @@ impl Store {
     /// Returns the rows.
     ///
     /// Snoozed conversations are left out of lists of Inbox mail (see
-    /// [`Scope::listing`]), and in those lists a conversation back from a
+    /// `Scope::listing`), and in those lists a conversation back from a
     /// snooze comes first, latest back first. [`Scope::Snoozed`] lists the
     /// snoozed conversations soonest back first.
     pub fn list_conversations(&self, scope: Scope<'_>, offset: usize, limit: usize) -> Result<Vec<Conversation>> {
@@ -428,13 +438,15 @@ impl Store {
             let mut stmt = conn.prepare_cached(&window_sql(listing, filter, keep))?;
             // The text of the newest delivered mail of a thread; looked up only
             // for the rows returned, and only when that mail is the newest.
-            let mut sent_text = conn.prepare_cached(
-                "SELECT t.preview FROM message t
+            let mut sent_text = conn.prepare_cached(concat!(
+                "SELECT ",
+                shown_preview!("t"),
+                " FROM message t
                  JOIN mailbox_message tm ON tm.message_id = t.id
                  JOIN mailbox tb ON tb.id = tm.mailbox_id AND tb.role = 'sent'
                  WHERE t.thread_id = ?1
-                 ORDER BY coalesce(t.date, 0) DESC, t.id DESC LIMIT 1",
-            )?;
+                 ORDER BY coalesce(t.date, 0) DESC, t.id DESC LIMIT 1"
+            ))?;
             let found = stmt
                 .query_map(params![limit as i64, offset as i64], |row| {
                     let newest = summary_from_row(row)?;

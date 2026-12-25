@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The unread mark: a small zigzag like a folded paper strip (a rimu).
+/// The unread mark: a small zigzag of three strokes.
 ///
 /// Figma "Unread mark": an 8x14 frame holding a 4x12 vector at (2, 1) with
 /// the path `M 3.5 0 L 0 4 L 4 7.5 L 0.5 12`, stroked 1.8 in accent/default

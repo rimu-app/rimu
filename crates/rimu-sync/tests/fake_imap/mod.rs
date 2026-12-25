@@ -66,6 +66,9 @@ pub struct FakeMailbox {
     pub body_fetch_pause: Option<Arc<tokio::sync::Barrier>>,
     /// When set, `UID SEARCH` in this mailbox is answered NO.
     pub refuse_search: bool,
+    /// When set, the next `UID SEARCH` in this mailbox leaves this UID out, as
+    /// on a connection that has not been told of the message yet.
+    pub not_yet_found: Option<u32>,
     /// When set, a body download (`UID FETCH` of `BODY.PEEK[]`) in this
     /// mailbox is answered NO without any message; the connection stays.
     pub refuse_body_fetch: bool,
@@ -74,13 +77,16 @@ pub struct FakeMailbox {
     pub drop_during_body_fetch: bool,
     /// When set, SELECT of this mailbox is answered NO.
     pub refuse_select: bool,
+    /// When set, the next SELECT of this mailbox is answered NO, for good.
+    pub refuse_next_select: bool,
     /// The INTERNALDATE of every message here, in place of 3 March 2026.
     pub received: Option<&'static str>,
     /// When set, SELECT and STORE in this mailbox are answered NO because the
     /// server is busy.
     pub busy: bool,
     /// When set on any mailbox, the server has no UIDPLUS: it does not name
-    /// the capability, refuses `UID EXPUNGE` and gives no `APPENDUID`.
+    /// the capability, refuses `UID EXPUNGE` and gives no `APPENDUID` and, for
+    /// `UID COPY`, no `COPYUID`.
     pub no_uidplus: bool,
     /// When set, APPEND into this mailbox stores the message with a header
     /// of the server's own in front, as Exchange does.
@@ -96,6 +102,13 @@ pub struct FakeMailbox {
     /// When set, a flag change (`UID STORE` of `FLAGS`) in this mailbox is
     /// answered NO and changes nothing; the connection stays.
     pub refuse_store: bool,
+    /// When set, a flag change whose text starts with this (such as `-FLAGS`)
+    /// is answered NO because the server is busy, and changes nothing.
+    pub busy_for: Option<&'static str>,
+    /// When set on any mailbox, the server does not have `MOVE`.
+    pub no_move: bool,
+    /// The same as `busy_for`, but refused for good.
+    pub refuse_for: Option<&'static str>,
     /// When set, a `UID FETCH` of `ENVELOPE` in this mailbox (the check of
     /// stored copies) is answered NO without any message.
     pub refuse_envelope_fetch: bool,
@@ -128,9 +141,59 @@ pub struct FakeMailbox {
     /// When set, `UID EXPUNGE` in this mailbox is carried out, then the
     /// connection drops before the answer.
     pub drop_after_expunge: bool,
+    /// When set, a command that changes messages while this mailbox is
+    /// selected (`UID STORE`, `UID MOVE`, `UID COPY`) is carried out, or
+    /// refused, then waits at this barrier twice before it is answered, as
+    /// `list_pause` does.
+    pub change_pause: Option<Arc<tokio::sync::Barrier>>,
+    /// When set, such a command is carried out, then the connection drops
+    /// before the answer.
+    pub drop_after_change: bool,
+    /// When set, what goes wrong with the next command of a kind while this
+    /// mailbox is selected; it happens once.
+    pub fault: Option<Fault>,
+    /// When set, `UID MOVE` out of this mailbox is given this tagged answer
+    /// and moves nothing.
+    pub refuse_move: Option<&'static str>,
+    /// When set, `UID MOVE` and `UID COPY` out of this mailbox do not name the
+    /// new copy.
+    pub no_copyuid: bool,
+    /// When set, these are the lines that answer `UID MOVE` and `UID COPY` out
+    /// of this mailbox: untagged ones, and the tagged one last. `{v}` stands for
+    /// the UIDVALIDITY of the new copy, `{new}` for its UID and `{uid}` for the
+    /// original's.
+    pub copy_answer: Option<&'static [&'static str]>,
+    /// When set, `UID MOVE` and `UID COPY` of a UID that is not in this mailbox
+    /// (any more) are answered OK, as the standard has it, instead of NO.
+    pub absent_is_fine: bool,
     /// When set, SELECT of this mailbox names these PERMANENTFLAGS, as IMAP
     /// text, and a flag change with any other keyword is answered NO.
     pub permanent_flags: Option<&'static str>,
+}
+
+/// What goes wrong with one command.
+#[derive(Debug, Clone)]
+pub struct Fault {
+    /// How the command starts, such as `UID COPY`.
+    pub command: &'static str,
+    /// What happens to it.
+    pub kind: FaultKind,
+    /// When set, the server waits at this barrier twice before that shows, as
+    /// `list_pause` does.
+    pub pause: Option<Arc<tokio::sync::Barrier>>,
+}
+
+/// The ways a command can go wrong.
+// Every test program has this module, and few use all of them.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaultKind {
+    /// The connection drops and the command is not carried out.
+    NotArrived,
+    /// The command is carried out, then the connection drops.
+    NoAnswer,
+    /// It is answered NO for good and not carried out.
+    Refused,
 }
 
 /// When the fake server refuses an APPEND.
@@ -140,6 +203,43 @@ pub enum AppendRefusal {
     BeforeContinuation,
     /// A tagged NO once the whole message has been sent.
     AfterBody,
+}
+
+/// Put a copied or moved message into a mailbox and name it.
+///
+/// Inputs: the mailbox it goes to, the message, the UID it had, whether the
+/// server names copies, the answer given instead ([`FakeMailbox::copy_answer`]),
+/// the command's name and the untagged lines so far, which are added to. A
+/// Gmail message has a label once: the copy that is there is named then.
+/// Returns the tagged answer.
+fn put_copy(
+    target: &mut FakeMailbox,
+    message: FakeMessage,
+    uid: u32,
+    names_copies: bool,
+    answer: Option<&[&str]>,
+    command: &str,
+    out: &mut Vec<u8>,
+) -> String {
+    let labelled = |m: &FakeMessage| m.gmail_id.is_some() && m.gmail_id == message.gmail_id;
+    let there = target.messages.iter().find(|(_, m)| labelled(m)).map(|(uid, _)| *uid);
+    let new = there.unwrap_or_else(|| target.messages.keys().next_back().map_or(1, |last| last + 1));
+    target.messages.entry(new).or_insert(message);
+    let uidvalidity = target.uidvalidity;
+    let Some((tagged, untagged)) = answer.and_then(|lines| lines.split_last()) else {
+        if names_copies {
+            out.extend(format!("* OK [COPYUID {uidvalidity} {uid} {new}] done\r\n").as_bytes());
+        }
+        return format!("OK {command} done");
+    };
+    let fill = |line: &str| {
+        let line = line.replace("{v}", &uidvalidity.to_string()).replace("{new}", &new.to_string());
+        line.replace("{uid}", &uid.to_string())
+    };
+    for line in untagged {
+        out.extend(format!("{}\r\n", fill(line)).as_bytes());
+    }
+    fill(tagged)
 }
 
 /// Wakes every idling connection, as a real server does when mail arrives.
@@ -165,7 +265,7 @@ pub async fn start(mailboxes: Mailboxes, password: &'static str) -> SocketAddr {
 
 /// Whether a message matches the criteria of a `UID SEARCH`.
 ///
-/// Inputs: the criteria (`ALL`, `UNDELETED`, `UID <set>` and
+/// Inputs: the criteria (`ALL`, `UNDELETED`, `UID <set>`, `X-GM-MSGID <id>` and
 /// `HEADER Message-ID "<id>"`, all of which must hold), the message's UID
 /// and the message. Returns true when it matches; panics on any other
 /// criterion.
@@ -176,6 +276,7 @@ fn matches_search(criteria: &str, uid: u32, message: &FakeMessage) -> bool {
             "ALL" => true,
             "UNDELETED" => !message.flags.contains("\\Deleted"),
             "UID" => in_set(words.next().unwrap(), uid),
+            "X-GM-MSGID" => message.gmail_id == Some(words.next().unwrap().parse().unwrap()),
             "HEADER" => {
                 assert!(words.next().unwrap().eq_ignore_ascii_case("Message-ID"));
                 let wanted = words.next().unwrap().trim_matches('"').to_ascii_lowercase();
@@ -208,6 +309,22 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             if upper.starts_with("UID STORE ") && mailbox.drop_after_stores == Some(0) {
                 return;
             }
+        }
+        let fault = {
+            let mut state = mailboxes.lock().unwrap();
+            let mailbox = selected.as_ref().and_then(|name| state.get_mut(name));
+            mailbox.and_then(|m| m.fault.take_if(|fault| upper.starts_with(fault.command)))
+        };
+        if let Some(Fault { kind: kind @ (FaultKind::NotArrived | FaultKind::Refused), pause, .. }) = &fault {
+            if let Some(pause) = pause {
+                pause.wait().await;
+                pause.wait().await;
+            }
+            if *kind == FaultKind::NotArrived {
+                return;
+            }
+            write.write_all(format!("{tag} NO [CANNOT] not possible\r\n").as_bytes()).await.unwrap();
+            continue;
         }
         let status = if upper.starts_with("AUTHENTICATE XOAUTH2") {
             // The client sends the base64 response on the next line; accept the token "good-token".
@@ -302,7 +419,8 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 mailboxes.lock().unwrap().values().any(|m| m.messages.values().any(|msg| msg.gmail_id.is_some()));
             let extra = if gmail { " X-GM-EXT-1" } else { "" };
             let uidplus = if mailboxes.lock().unwrap().values().any(|m| m.no_uidplus) { "" } else { " UIDPLUS" };
-            out.extend(format!("* CAPABILITY IMAP4rev1 IDLE MOVE{uidplus}{extra}\r\n").as_bytes());
+            let moves = if mailboxes.lock().unwrap().values().any(|m| m.no_move) { "" } else { " MOVE" };
+            out.extend(format!("* CAPABILITY IMAP4rev1 IDLE{moves}{uidplus}{extra}\r\n").as_bytes());
             "OK CAPABILITY done".to_string()
         } else if upper.starts_with("UID STORE ") && upper.contains(" -X-GM-LABELS ") {
             // UID STORE <uid> -X-GM-LABELS ("Label"): Gmail only; the message
@@ -393,19 +511,17 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let (uid, dest) = rest[9..].split_once(' ').unwrap();
             let (uid, dest) = (uid.parse::<u32>().unwrap(), dest.trim_matches('"').to_string());
             let mut state = mailboxes.lock().unwrap();
+            let source = &state[selected.as_ref().unwrap()];
+            let names_copies = !source.no_copyuid && !state.values().any(|mailbox| mailbox.no_uidplus);
+            let (answer, absent_is_fine) = (source.copy_answer, source.absent_is_fine);
             if !state.contains_key(&dest) {
                 "NO [TRYCREATE] no such destination".to_string()
             } else {
                 match state[selected.as_ref().unwrap()].messages.get(&uid).cloned() {
                     Some(message) => {
-                        let target = state.get_mut(&dest).unwrap();
-                        let new_uid = target.messages.keys().next_back().map_or(1, |last| last + 1);
-                        target.messages.insert(new_uid, message);
-                        out.extend(
-                            format!("* OK [COPYUID {} {uid} {new_uid}] copied\r\n", target.uidvalidity).as_bytes(),
-                        );
-                        "OK COPY done".to_string()
+                        put_copy(state.get_mut(&dest).unwrap(), message, uid, names_copies, answer, "COPY", &mut out)
                     }
+                    None if absent_is_fine => "OK COPY done".to_string(),
                     None => "NO no such message".to_string(),
                 }
             }
@@ -425,7 +541,9 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                     && names.split_whitespace().any(|n| !n.starts_with('\\') && !kept.split_whitespace().any(|k| k == n))
             });
             // Refused: nothing is touched.
-            let refused = mailbox.refuse_store || unknown_keyword;
+            let busy = mailbox.busy_for.is_some_and(|change| mode.starts_with(change));
+            let refused_for = mailbox.refuse_for.is_some_and(|change| format!("{mode} ({names})").starts_with(change));
+            let refused = mailbox.refuse_store || unknown_keyword || busy || refused_for;
             let mut touched = if refused { None } else { Some(0) };
             for (uid, message) in mailbox.messages.iter_mut().filter(|_| !refused) {
                 if !in_set(&set, *uid) {
@@ -442,6 +560,7 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 touched = touched.map(|count| count + 1);
             }
             match touched {
+                None if busy => "NO [UNAVAILABLE] try again later".to_string(),
                 None => "NO [CANNOT] flags cannot be changed".to_string(),
                 Some(0) => "NO no such message".to_string(),
                 Some(_) => "OK STORE done".to_string(),
@@ -450,19 +569,19 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let (uid, dest) = rest[9..].split_once(' ').unwrap();
             let (uid, dest) = (uid.parse::<u32>().unwrap(), dest.trim_matches('"').to_string());
             let mut state = mailboxes.lock().unwrap();
-            if !state.contains_key(&dest) {
+            let source = &state[selected.as_ref().unwrap()];
+            let (refused, names_copies) = (source.refuse_move, !source.no_copyuid);
+            let (answer, absent_is_fine) = (source.copy_answer, source.absent_is_fine);
+            if let Some(answer) = refused {
+                answer.to_string()
+            } else if !state.contains_key(&dest) {
                 "NO [TRYCREATE] no such destination".to_string()
             } else {
                 match state.get_mut(selected.as_ref().unwrap()).unwrap().messages.remove(&uid) {
                     Some(message) => {
-                        let target = state.get_mut(&dest).unwrap();
-                        let new_uid = target.messages.keys().next_back().map_or(1, |last| last + 1);
-                        target.messages.insert(new_uid, message);
-                        out.extend(
-                            format!("* OK [COPYUID {} {uid} {new_uid}] moved\r\n", target.uidvalidity).as_bytes(),
-                        );
-                        "OK MOVE done".to_string()
+                        put_copy(state.get_mut(&dest).unwrap(), message, uid, names_copies, answer, "MOVE", &mut out)
                     }
+                    None if absent_is_fine => "OK MOVE done".to_string(),
                     None => "NO no such message".to_string(),
                 }
             }
@@ -485,11 +604,15 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 let _ = write.write_all(format!("* {count} EXISTS\r\n").as_bytes()).await;
                 return;
             }
+            let refuse_next = |mailbox: &mut FakeMailbox| {
+                upper.starts_with("SELECT ") && std::mem::take(&mut mailbox.refuse_next_select)
+            };
+            let refused_once = mailboxes.lock().unwrap().get_mut(&name).is_some_and(refuse_next);
             match mailboxes.lock().unwrap().get(&name) {
                 Some(mailbox) if mailbox.busy && upper.starts_with("SELECT ") => {
                     "NO [UNAVAILABLE] try again later".to_string()
                 }
-                Some(mailbox) if mailbox.refuse_select && upper.starts_with("SELECT ") => {
+                Some(mailbox) if (mailbox.refuse_select || refused_once) && upper.starts_with("SELECT ") => {
                     "NO [NOPERM] mailbox cannot be opened for writing".to_string()
                 }
                 Some(FakeMailbox { refuse_examine: Some(answer), .. }) if upper.starts_with("EXAMINE ") => {
@@ -517,11 +640,13 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
         {
             "NO [UNAVAILABLE] search failed".to_string()
         } else if upper.starts_with("UID SEARCH ") {
-            let state = mailboxes.lock().unwrap();
-            let uids: Vec<String> = state[selected.as_ref().unwrap()]
+            let mut state = mailboxes.lock().unwrap();
+            let mailbox = state.get_mut(selected.as_ref().unwrap()).unwrap();
+            let left_out = mailbox.not_yet_found.take();
+            let uids: Vec<String> = mailbox
                 .messages
                 .iter()
-                .filter(|(uid, message)| matches_search(&rest[11..], **uid, message))
+                .filter(|(uid, message)| Some(**uid) != left_out && matches_search(&rest[11..], **uid, message))
                 .map(|(uid, _)| uid.to_string())
                 .collect();
             out.extend(format!("* SEARCH {}\r\n", uids.join(" ")).trim_end().as_bytes());
@@ -547,7 +672,13 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             match mailboxes.lock().unwrap().get(&name) {
                 Some(mailbox) if mailbox.refuse_status => "NO [NOPERM] no access".to_string(),
                 Some(mailbox) => {
-                    out.extend(format!("* STATUS \"{name}\" (MESSAGES {})\r\n", mailbox.messages.len()).as_bytes());
+                    let next = mailbox.messages.keys().next_back().map_or(1, |last| last + 1);
+                    let items = if upper.contains("UIDNEXT") {
+                        format!("UIDNEXT {next} UIDVALIDITY {}", mailbox.uidvalidity)
+                    } else {
+                        format!("MESSAGES {}", mailbox.messages.len())
+                    };
+                    out.extend(format!("* STATUS \"{name}\" ({items})\r\n").as_bytes());
                     "OK STATUS done".to_string()
                 }
                 None => "NO no such mailbox".to_string(),
@@ -638,6 +769,27 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
         } else {
             format!("BAD unsupported by the fake server: {rest}")
         };
+        if ["UID STORE ", "UID MOVE ", "UID COPY "].iter().any(|command| upper.starts_with(command)) {
+            let (pause, dropped) = {
+                let state = mailboxes.lock().unwrap();
+                let source = &state[selected.as_ref().unwrap()];
+                (source.change_pause.clone(), source.drop_after_change)
+            };
+            if let Some(pause) = pause {
+                pause.wait().await;
+                pause.wait().await;
+            }
+            if dropped {
+                return;
+            }
+        }
+        if let Some(Fault { pause, .. }) = fault {
+            if let Some(pause) = pause {
+                pause.wait().await;
+                pause.wait().await;
+            }
+            return;
+        }
         out.extend(format!("{tag} {status}\r\n").as_bytes());
         if write.write_all(&out).await.is_err() || upper == "LOGOUT" {
             break;

@@ -27,6 +27,8 @@ public enum ActivitySnapshotSample {
         case meaningPaused
         /// The search model downloading (Figma 392:46123), with its log rows.
         case searchModel
+        /// "Copy for a bug report" (Figma 680:98431) over the errors and syncs of the log.
+        case report
 
         /// The state for an environment value ("1" means `all`).
         ///
@@ -53,6 +55,8 @@ public enum ActivitySnapshotSample {
                 self = .meaningPaused
             case "search-model":
                 self = .searchModel
+            case "report":
+                self = .report
             default:
                 // Deliberate fallback: anything else asks for no sample.
                 return nil
@@ -90,6 +94,11 @@ public enum ActivitySnapshotSample {
             if let signIn = entries.first(where: { $0.text == "Sign-in failed" }) {
                 log.toggleDetails(signIn.id)
             }
+        case .report:
+            log.showForSnapshot(entries)
+            log.snapshotOperations = []
+            log.filter = .all
+            log.report = log.reportText(operations: [], accountIDs: accounts)
         case .running:
             log.showForSnapshot(entries)
             log.snapshotOperations = operations

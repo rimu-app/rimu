@@ -1,7 +1,8 @@
 //! Integration tests for the outbox.
 
 use rimu_store::{
-    AccountId, DraftAttachment, DraftContent, NewOutgoing, OutboxState, Store, StoreError, MAY_HAVE_BEEN_DELIVERED,
+    AccountId, DraftAttachment, DraftContent, NewOutgoing, OutboxState, Store, StoreError, TakenDraft,
+    MAY_HAVE_BEEN_DELIVERED,
 };
 
 /// A store with one account.
@@ -14,7 +15,7 @@ fn fixture() -> (tempfile::TempDir, Store, AccountId) {
 
 /// An outgoing message from the test account.
 fn mail<'a>(account: AccountId, raw: &'a [u8], rcpt_to: &'a [String], subject: &'a str) -> NewOutgoing<'a> {
-    NewOutgoing { account, raw, mail_from: "me@example.com", rcpt_to, subject, thread_anchor: None, preview: "", sign: None, footer: None, marks: None }
+    NewOutgoing { account, raw, mail_from: "me@example.com", rcpt_to, subject, thread_anchor: None, preview: "", sign: None, footer: None, marks: None, files: &[] }
 }
 
 /// Recipients as owned strings.
@@ -134,8 +135,13 @@ fn a_message_left_sending_is_recovered_as_possibly_delivered() {
     let id = store.enqueue_outgoing(&mail(account, b"raw", &to(&["a@x.io"]), "Hi"), 0, 0).unwrap();
     let queued = store.enqueue_outgoing(&mail(account, b"raw2", &to(&["a@x.io"]), "Later"), 0, 0).unwrap();
     let elsewhere = store.enqueue_outgoing(&mail(other_account, b"raw3", &to(&["a@x.io"]), "Else"), 0, 0).unwrap();
-    assert!(store.claim_outgoing(id).unwrap());
-    assert!(store.claim_outgoing(elsewhere).unwrap());
+    let begun = store.enqueue_outgoing(&mail(account, b"raw4", &to(&["a@x.io"]), "Begun"), 0, 5).unwrap();
+    assert!(!store.note_handed_over(id, 0).unwrap(), "only a claimed message");
+    for claimed in [id, elsewhere, begun] {
+        assert!(store.claim_outgoing(claimed).unwrap());
+    }
+    assert!(!store.note_handed_over(id, 1).unwrap(), "not by an earlier claim");
+    assert!(store.note_handed_over(id, 0).unwrap());
 
     assert_eq!(store.recover_interrupted_outgoing(account).unwrap(), 1);
     let item = store.outgoing(id).unwrap().unwrap();
@@ -144,7 +150,55 @@ fn a_message_left_sending_is_recovered_as_possibly_delivered() {
     assert_eq!(store.due_outgoing(account, 0).unwrap().iter().map(|i| i.id).collect::<Vec<_>>(), vec![queued]);
     assert_eq!(store.outgoing(elsewhere).unwrap().unwrap().state, OutboxState::Sending, "other accounts untouched");
     assert!(!store.mark_outgoing_sent(id, true).unwrap(), "a late report of the lost send changes nothing");
+    let item = store.outgoing(begun).unwrap().unwrap();
+    assert_eq!((item.state, item.attempts, item.delivery_doubt()), (OutboxState::Queued, 1, None));
+    assert!(store.claim_outgoing(begun).unwrap());
+    assert!(!store.note_handed_over(begun, 0).unwrap(), "the claim before the crash is over");
+    assert!(store.note_handed_over(begun, 1).unwrap());
+    assert!(store.fail_outgoing(begun, "552 too big", true).unwrap(), "the server's answer settles it");
+    assert_eq!(store.outgoing(begun).unwrap().unwrap().delivery_doubt(), None);
     assert_eq!(store.recover_interrupted_outgoing(account).unwrap(), 0);
+}
+
+/// Whether the server may have a message is a fact of its own: what later
+/// attempts end with does not take it back, and their reason never hides it.
+#[test]
+fn a_message_in_doubt_stays_so_until_the_server_accepts_it() {
+    let (_dir, store, account) = fixture();
+    let id = store.enqueue_outgoing(&mail(account, b"raw", &to(&["a@x.io"]), "Hi"), 0, 0).unwrap();
+    let item = || store.outgoing(id).unwrap().unwrap();
+    assert!(!store.doubt_outgoing(id, "No answer.").unwrap(), "only a claimed message");
+    assert!(store.claim_outgoing(id).unwrap());
+    store.fail_outgoing(id, "451 later", false).unwrap();
+    assert_eq!((item().last_error.as_deref(), item().delivery_doubt()), (Some("451 later"), None));
+
+    assert!(store.claim_outgoing(id).unwrap());
+    assert!(store.doubt_outgoing(id, "No answer.").unwrap());
+    let doubt = Some(format!("{MAY_HAVE_BEEN_DELIVERED} No answer."));
+    assert_eq!((item().state, item().last_error, item().delivery_doubt()), (OutboxState::Failed, doubt.clone(), doubt.clone()));
+
+    assert!(store.retry_outgoing(id).unwrap());
+    assert_eq!((item().state, item().delivery_doubt()), (OutboxState::Queued, doubt));
+    for (reason, permanent) in [("451 later", false), ("550 no such user", true)] {
+        store.retry_outgoing(id).unwrap();
+        assert!(store.claim_outgoing(id).unwrap());
+        store.fail_outgoing(id, reason, permanent).unwrap();
+        assert_eq!(item().delivery_doubt(), Some(format!("{MAY_HAVE_BEEN_DELIVERED} {reason}")));
+        assert_eq!(item().last_error, item().delivery_doubt());
+    }
+    store.retry_outgoing(id).unwrap();
+    store.defer_outgoing(id, "no connection").unwrap();
+    assert_eq!(item().delivery_doubt(), Some(format!("{MAY_HAVE_BEEN_DELIVERED} no connection")));
+
+    assert!(store.claim_outgoing(id).unwrap());
+    assert!(store.mark_outgoing_sent(id, true).unwrap());
+    assert_eq!((item().in_doubt, item().delivery_doubt()), (false, None));
+}
+
+/// The draft a message becomes. Inputs: its content and the signature the
+/// message had after its original.
+fn taken<'a>(content: &'a DraftContent, footer: Option<&'a str>) -> TakenDraft<'a> {
+    TakenDraft { content, answers: None, signed: None, footer, sent_copies: &[] }
 }
 
 /// A draft with one attachment.
@@ -198,15 +252,15 @@ fn a_waiting_message_becomes_a_draft_in_one_step_but_not_while_it_is_sent() {
     let (_dir, store, account) = fixture();
     let id = store.enqueue_outgoing(&mail(account, b"raw", &to(&["a@x.io"]), "Hi"), 0, 0).unwrap();
     assert!(store.claim_outgoing(id).unwrap());
-    assert_eq!(store.take_outgoing_as_draft(id, &draft_content(account), None, None, None, 1).unwrap(), None);
+    assert_eq!(store.take_outgoing_as_draft(id, &taken(&draft_content(account), None), 1).unwrap(), None);
     assert!(store.drafts().unwrap().is_empty(), "no draft is left behind");
     assert_eq!(store.outgoing(id).unwrap().unwrap().state, OutboxState::Sending);
 
     let waiting = store.enqueue_outgoing(&mail(account, b"raw2", &to(&["a@x.io"]), "Hi"), 0, 0).unwrap();
-    let draft = store.take_outgoing_as_draft(waiting, &draft_content(account), None, None, None, 1).unwrap().expect("taken");
+    let draft = store.take_outgoing_as_draft(waiting, &taken(&draft_content(account), None), 1).unwrap().expect("taken");
     assert_eq!(store.draft(draft).unwrap().attachments[0].data, b"attached bytes");
     assert_eq!(store.outgoing(waiting).unwrap(), None);
-    assert_eq!(store.take_outgoing_as_draft(waiting, &draft_content(account), None, None, None, 1).unwrap(), None);
+    assert_eq!(store.take_outgoing_as_draft(waiting, &taken(&draft_content(account), None), 1).unwrap(), None);
     assert_eq!(store.drafts().unwrap().len(), 1);
 }
 
@@ -357,7 +411,7 @@ fn a_scheduled_message_can_be_sent_now_edited_or_cancelled() {
     assert!(!store.send_outgoing_now(now).unwrap(), "being sent");
 
     let edited = schedule(b"two");
-    assert!(store.take_outgoing_as_draft(edited, &draft_content(account), None, None, None, 200).unwrap().is_some());
+    assert!(store.take_outgoing_as_draft(edited, &taken(&draft_content(account), None), 200).unwrap().is_some());
     assert!(store.outgoing(edited).unwrap().is_none());
 
     let cancelled = schedule(b"three");
@@ -438,7 +492,7 @@ fn the_signature_a_message_was_built_with_is_kept_with_it() {
         let message = NewOutgoing { footer, ..mail(account, b"queued", &rcpt, "Hi") };
         let id = store.enqueue_outgoing(&message, 0, 600).unwrap();
         assert_eq!(store.outgoing_footer(id).unwrap().as_deref(), footer);
-        let draft = store.take_outgoing_as_draft(id, &draft_content(account), None, None, footer, 1).unwrap().unwrap();
+        let draft = store.take_outgoing_as_draft(id, &taken(&draft_content(account), footer), 1).unwrap().unwrap();
         let version = store.draft_version(draft).unwrap().expect("the draft");
         assert_eq!(version.cancelled_footer.as_deref(), footer);
         assert_eq!(version.cancelled_sign, Some(None), "queued unsigned");

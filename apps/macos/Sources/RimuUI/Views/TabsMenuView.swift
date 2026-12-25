@@ -51,7 +51,7 @@ struct TabsMenuView: View {
                         .menuItemAccessibility(
                             title: row.title, trailing: row.key.map(MenuAccessibility.spokenKey),
                             selected: row.id == model.tabs.menuFocus, checked: row.isActive,
-                            focusOnOpen: row.id == (model.tabs.menuFocus ?? rows.first?.id))
+                            focusOnOpen: row.id == model.tabs.menuFocus)
                     }
                 }
                 .padding(TabsMenuLayout.padding)

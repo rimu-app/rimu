@@ -35,6 +35,92 @@ final class BackupTextTests: XCTestCase {
         XCTAssertEqual(text(FakeBackupStore.counts()), "From 12 Dec 2026.")
     }
 
+    /// The dialog counts unsent messages and says, a line apart, what is missing from the file.
+    func testSummaryOfAnIncompleteBackup() throws {
+        let made: Date = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 9)))
+        let counts: BackupCounts = FakeBackupStore.counts(rules: 12, templates: 8, signatures: 3, drafts: 2, outbox: 1)
+        /// The text when something is missing.
+        func text(_ without: BackupLosses) -> String {
+            BackupText.summary(of: FakeBackupStore.contents(createdAt: made, counts: counts, without: without), locale: locale)
+        }
+        let holds: String = "From 12 Dec 2026. 12 rules, 8 templates, 3 signatures, 2 drafts, 1 unsent message."
+        XCTAssertEqual(text(BackupLosses()), holds)
+        XCTAssertEqual(text(BackupLosses(draftAttachments: 2)), "\(holds)\n\nMissing: 2 attachments.")
+        XCTAssertEqual(
+            text(BackupLosses(draftAttachments: 1, outgoingMessages: 1, templateFiles: 1)),
+            "\(holds)\n\nMissing: 1 unsent message, 2 attachments.")
+    }
+
+    /// The banner after an export: the reason only when it holds for every file, else just the names.
+    func testExportBanner() {
+        /// The banner for some files left out.
+        func banner(_ files: [OmittedFile]) -> BannerContent? {
+            BackupText.exportBanner(for: FakeBackupStore.contents(omittedFiles: files), locale: locale)
+        }
+        let plan: OmittedFile = OmittedFile(name: "site-plan.mov", reason: .tooLarge)
+        XCTAssertNil(banner([]))
+        XCTAssertEqual(
+            banner([plan, OmittedFile(name: "tour.mov", reason: .tooLarge)]),
+            BannerContent(
+                kind: .info, title: "Backup saved without 2 files", detail: "Larger than 100 MB: site-plan.mov, tour.mov",
+                action: ""))
+        XCTAssertEqual(banner([plan])?.title, "Backup saved without 1 file")
+        let shared: [OmittedFile] = ["Offer", "Welcome", ""].map {
+            OmittedFile(name: "terms.pdf", reason: .unreadable, owner: $0)
+        }
+        XCTAssertEqual(
+            banner(shared + [OmittedFile(name: "a.txt", reason: .unreadable, owner: "Offer")])?.detail,
+            "Missing: terms.pdf (Offer), terms.pdf (Welcome), terms.pdf, a.txt")
+        let others: [(reason: OmissionReason, words: String)] = [
+            (.overTotal, "Over 1 GB together"), (.overCount, "Over 10,000 files"), (.unreadable, "Missing"),
+        ]
+        for (reason, words) in others {
+            XCTAssertEqual(banner([OmittedFile(name: "a.txt", reason: reason)])?.detail, "\(words): a.txt")
+            XCTAssertEqual(
+                banner([OmittedFile(name: "", reason: reason), plan])?.detail,
+                "Larger than 100 MB: site-plan.mov. \(words): (no subject)")
+        }
+    }
+
+    /// The banner after an export that left thousands of files out takes no
+    /// noticeable time, whether their names are shared or not.
+    func testExportBannerForManyFiles() {
+        let count: Int = 20_000
+        let files: [OmittedFile] = (0..<count).map { index in
+            OmittedFile(name: "\(index / 2 * 2).txt", reason: .overCount, owner: "Draft \(index)")
+        } + [OmittedFile(name: "last.txt", reason: .overCount, owner: "Draft")]
+        var detail: String = ""
+        let time: Duration = ContinuousClock().measure {
+            detail =
+                BackupText.exportBanner(for: FakeBackupStore.contents(omittedFiles: files), locale: locale)?.detail ?? ""
+        }
+        XCTAssertTrue(detail.hasPrefix("Over 10,000 files: 0.txt (Draft 0), 0.txt (Draft 1), 2.txt (Draft 2)"))
+        XCTAssertTrue(detail.hasSuffix(", last.txt"))
+        // Looking through the whole list for each name would take far longer.
+        XCTAssertLessThan(time, .seconds(3))
+    }
+
+    /// The banner after an import or a recovery, for one message, for several, and without a backup.
+    func testLossBanner() {
+        /// The banner's title and detail.
+        func text(_ losses: BackupLosses, hasBackup: Bool = true) -> [String]? {
+            BackupText.lossBanner(for: losses, hasBackup: hasBackup, locale: locale).map { [$0.title, $0.detail] }
+        }
+        XCTAssertNil(text(BackupLosses()))
+        XCTAssertEqual(
+            text(BackupLosses(outgoingMessages: 1)),
+            ["1 unsent message could not be restored", "Its file is missing from the backup."])
+        XCTAssertEqual(
+            text(BackupLosses(outgoingMessages: 2)),
+            ["2 unsent messages could not be restored", "Their files are missing from the backup."])
+        XCTAssertEqual(text(BackupLosses(outgoingMessages: 1), hasBackup: false)?.last, "Its file is missing.")
+        XCTAssertEqual(
+            text(BackupLosses(templateFiles: 1)), ["1 attachment could not be restored", "Its file is missing from the backup."])
+        XCTAssertEqual(
+            text(BackupLosses(draftAttachments: 1, outgoingMessages: 1, templateFiles: 1)),
+            ["1 unsent message and 2 attachments could not be restored", "Their files are missing from the backup."])
+    }
+
     /// An export is named after its day.
     func testExportFileName() throws {
         let utc: TimeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))

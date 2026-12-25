@@ -190,12 +190,10 @@ final class GmailAppPasswordTests: XCTestCase {
     func testErrorTexts() {
         XCTAssertEqual(
             OnboardingError.googlePassword(looksLikeAppPassword: false).text,
-            "Google refused this password. Gmail accepts only an app password here, not your normal Google password. "
-                + "Create one with Open App passwords and paste it.")
+            "Google refused this password. It is not an app password.")
         XCTAssertEqual(
             OnboardingError.googlePassword(looksLikeAppPassword: true).text,
-            "Google refused this app password. Check the address and that all 16 letters were copied, "
-                + "or create a new one: app passwords stop working when the Google password changes.")
+            "Google refused this app password. Check the address; app passwords stop working when the Google password changes.")
         XCTAssertEqual(OnboardingError.login("x").text, "The server refused the address or password. Check them.")
     }
 
@@ -428,6 +426,7 @@ final class GmailAppPasswordTests: XCTestCase {
     func testSnapshotSamplesShowTheirStates() async {
         for state: OnboardingSnapshotSample.State in OnboardingSnapshotSample.State.allCases {
             let rig: Rig = makeRig()
+            rig.service.scriptMicrosoft([])
             let app: AppModel = AppModel(service: rig.service, secrets: rig.secrets, searchDebounce: .zero)
             await app.loadInitialState()
 
@@ -498,6 +497,12 @@ final class GmailAppPasswordTests: XCTestCase {
                 XCTAssertEqual(onboarding.step, .welcome)
             }
             XCTAssertFalse(rig.service.calls.contains("signInWithMicrosoft"), state.rawValue)
+            // The pictures show nobody: an invented name, and an address that is reserved or cannot be a person's.
+            XCTAssertTrue(["", "Robin Vale"].contains(onboarding.name), state.rawValue)
+            XCTAssertTrue(
+                ["", "robin@gmail.com", "you@outlook.com"].contains(onboarding.email)
+                    || onboarding.email.hasSuffix(".example") || onboarding.email.hasSuffix("@example.org"),
+                state.rawValue)
             XCTAssertFalse(rig.service.calls.contains("checkLogin"), state.rawValue)
             XCTAssertFalse(rig.service.calls.contains("addAccount"), state.rawValue)
         }

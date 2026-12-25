@@ -9,13 +9,15 @@ use crate::db::Store;
 
 /// Tables with nothing to back up, and why. "Mail" is made again by sync,
 /// "derived" from other tables, "fetched" is on the internet.
-const LEFT_OUT: [(&str, &str); 30] = [
+const LEFT_OUT: [(&str, &str); 35] = [
     ("account_id_floor", "in the header's ids"),
     ("action", "queued changes of mail are not repeated after a restore"),
     ("action_batch", "as `action`"),
     ("address", "derived from mail"),
     ("attachment", "mail"),
+    ("copied_move", "as `action`"),
     ("draft_dropped", "for windows open right now"),
+    ("draft_sent_copy", "as `cancelled_sign` of `draft`: a backup has the picture as attached"),
     ("draft_tombstone", "a queued deletion on the server, as `action`"),
     ("garbled_text", "a repair of old rows"),
     ("invite_version", "derived from mail"),
@@ -25,6 +27,7 @@ const LEFT_OUT: [(&str, &str); 30] = [
     ("mailbox_message", "mail"),
     ("message", "mail"),
     ("message_id_floor", "in the header's ids"),
+    ("reading_clock", "as `action`"),
     ("recognized_text", "read from the attachments again"),
     ("scan", "derived from mail"),
     ("sender_logo", "fetched"),
@@ -32,9 +35,11 @@ const LEFT_OUT: [(&str, &str); 30] = [
     ("smart_member", "derived"),
     ("smart_rule", "part of the schema"),
     ("smime_certificate", "learned from mail"),
+    ("template_removed", "for undo; a recovery reads it from the damaged database"),
     ("sqlite_sequence", "SQLite's own"),
     ("sqlite_stat1", "SQLite's own"),
     ("sqlite_stat4", "SQLite's own"),
+    ("stale_index", "about the search indexes, which are built anew"),
     ("system_search", "derived"),
     ("system_search_removed", "derived"),
     ("thread", "derived from mail; a snooze names its messages instead"),
@@ -45,15 +50,19 @@ const LEFT_OUT: [(&str, &str); 30] = [
 /// Columns of the tables that are read which are left out, and why.
 const LEFT_OUT_COLUMNS: [(&str, &[&str]); 8] = [
     // Where the server is with the mailbox: starts anew.
-    ("mailbox", &["uidvalidity", "uidnext", "highestmodseq"]),
+    ("mailbox", &["uidvalidity", "uidnext", "highestmodseq", "read_at"]),
     // The revision belongs to open windows; the others say how a message
     // whose sending was cancelled had been built, and the user chooses anew.
-    ("draft", &["revision", "cancelled_sign", "cancelled_footer", "cancelled_anchor"]),
+    // Without `copies_unrecorded` nothing on the server is taken for a
+    // restored draft's own that is not known to be.
+    ("draft", &["revision", "cancelled_sign", "cancelled_footer", "cancelled_anchor", "copies_unrecorded"]),
     // Where the copy is on the server: found again by its hash.
     ("draft_copy", &["mailbox_id", "uidvalidity", "uid"]),
     // A restored message is held, whatever it waited for. The original is
-    // named by its row id, which is another one after a restore.
-    ("outbox", &["not_before", "last_attempt", "scheduled", "original_id", "original_mark"]),
+    // named by its row id, which is another one after a restore. Whatever
+    // is restored may have been delivered.
+    ("outbox", &["not_before", "last_attempt", "scheduled", "original_id", "original_mark", "delivery_doubt",
+                 "handed_over"]),
     // Follows from the name, and from the file.
     ("template", &["name_key"]),
     ("template_file", &["size"]),
@@ -119,12 +128,13 @@ fn everything_local_is_read() {
     assert_eq!(me.rules[0].actions[0].mailbox.as_ref().unwrap().name, "Work/Bills");
     assert_eq!(me.drafts[0].reply_to.as_deref(), Some("two@x.example"));
     assert_eq!(me.outbox[0].thread_anchor.as_deref(), Some("two@x.example"));
+    assert_eq!((me.outbox[0].files[0].filename.as_str(), me.outbox[0].files[0].place), ("photo.heic", 0));
     assert_eq!(me.invite_answers[0].answered_at, NOW - 6);
     assert_eq!(snapshot.data.accounts[1].username.as_deref(), Some("worker"));
     assert_eq!(snapshot.data.pgp_keys[0].emails, ["friend@example.org"]);
     // Every file the data names can be had.
     let hashes = snapshot.data.file_hashes();
-    assert_eq!(hashes.len(), 3);
+    assert_eq!(hashes.len(), 5);
     for hash in hashes {
         let bytes = snapshot.file(hash, &store.blobs, &store.template_files).unwrap();
         assert_eq!(blake3::hash(&bytes).to_hex().as_str(), hash);

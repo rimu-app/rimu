@@ -9,7 +9,7 @@ import RimuCore
 enum OnboardingSnapshotSample {
     /// The states that can be shown.
     enum State: String, CaseIterable {
-        /// The "Other IMAP account" form with the frame's sample address and name.
+        /// The "Other IMAP account" form with a sample address and name.
         case other
         /// The same form with servers found for the address, IMAP with
         /// STARTTLS, and a typed password (Figma 662:97029).
@@ -30,7 +30,7 @@ enum OnboardingSnapshotSample {
         /// notice and "Continue with Microsoft".
         case microsoft
         /// The Microsoft step opened by "Sign in with Outlook", with the
-        /// frame's sample name and address.
+        /// sample name and address.
         case microsoftSignIn = "microsoft-sign-in"
         /// The Microsoft step while the browser sign-in runs: the checks
         /// line and Cancel.
@@ -54,21 +54,29 @@ enum OnboardingSnapshotSample {
 
     /// A sample account that signs in with Google; it exists in memory only.
     private static let googleAccount: AccountInfo = AccountInfo(
-        id: -1, email: "gleb@gmail.com", username: "gleb@gmail.com", displayName: name, signature: "", canSync: true,
+        id: -1, email: gmailAddress, username: gmailAddress, displayName: name, signature: "", canSync: true,
         auth: .google, usesLabels: true, addresses: [])
 
     /// A sample account that signs in with Microsoft; it exists in memory only.
     private static let microsoftAccount: AccountInfo = AccountInfo(
-        id: -2, email: "gleb@outlook.com", username: "gleb@outlook.com", displayName: name, signature: "", canSync: true,
+        id: -2, email: outlookAddress, username: outlookAddress, displayName: name, signature: "", canSync: true,
         auth: .microsoft, usesLabels: false, addresses: [])
 
     /// A sample account that signs in with a password; it exists in memory only.
     private static let passwordAccount: AccountInfo = AccountInfo(
-        id: -3, email: "gleb@fastmail.example", username: "gleb@fastmail.example", displayName: name, label: "Personal",
+        id: -3, email: "robin@fastmail.example", username: "robin@fastmail.example", displayName: name, label: "Personal",
         signature: "", canSync: true, auth: .password, usesLabels: false, addresses: [])
 
-    /// The sample name of the frames.
-    private static let name: String = "Gleb Vodovozov"
+    /// The sample name: nobody's.
+    private static let name: String = "Robin Vale"
+
+    /// The sample Gmail address. The domain has to be Google's, so the name
+    /// before it is one Gmail does not give out (it asks for 6 characters).
+    private static let gmailAddress: String = "robin@gmail.com"
+
+    /// The sample Outlook address. The domain has to be Microsoft's, so the
+    /// name before it is the one the forms use for "your address".
+    private static let outlookAddress: String = "you@outlook.com"
 
     /// Open Add Account in a state.
     ///
@@ -94,13 +102,13 @@ enum OnboardingSnapshotSample {
         case .other:
             onboarding.choose(.other)
             onboarding.name = name
-            onboarding.setEmail("gleb@example.org")
+            onboarding.setEmail("robin@example.org")
             // The guess alone: a snapshot looks nothing up.
             onboarding.cancelServerSearch()
         case .startTls, .startTlsMenu:
             onboarding.choose(.other)
             onboarding.name = name
-            onboarding.setEmail("gleb@example.org")
+            onboarding.setEmail("robin@example.org")
             onboarding.cancelServerSearch()
             onboarding.show(
                 FoundServers(
@@ -125,7 +133,7 @@ enum OnboardingSnapshotSample {
         case .googleHosted:
             onboarding.choose(.other)
             onboarding.name = name
-            onboarding.setEmail("gleb@acme.example")
+            onboarding.setEmail("robin@acme.example")
             onboarding.cancelServerSearch()
             // What a lookup of a Google Workspace domain leads to, without the network's answer.
             onboarding.googleHosted = true
@@ -134,7 +142,7 @@ enum OnboardingSnapshotSample {
             onboarding.choose(.other)
             onboarding.name = name
             // The core knows outlook.com without a lookup.
-            onboarding.setEmail("gleb@outlook.com")
+            onboarding.setEmail(outlookAddress)
         case .microsoftSignIn:
             showMicrosoft(onboarding)
         case .microsoftWaiting:
@@ -171,7 +179,7 @@ enum OnboardingSnapshotSample {
         Task { @MainActor in
             for _ in 0..<50 {
                 try? await Task.sleep(for: .milliseconds(100))
-                let anchor: MenuAnchorView? = NSApp.windows.lazy.filter(\.isVisible).compactMap { window in
+                let anchor: MenuAnchorView? = NSApplication.shared.windows.lazy.filter(\.isVisible).compactMap { window in
                     ImageSizeSnapshotSample.first(
                         MenuAnchorView.self, in: window.contentView, where: { $0.opener == ImapSecurityMenu.opener })
                 }.first
@@ -191,7 +199,7 @@ enum OnboardingSnapshotSample {
     private static func showMicrosoft(_ onboarding: OnboardingModel) {
         onboarding.choose(.outlook)
         onboarding.name = name
-        onboarding.setEmail("gleb@outlook.com")
+        onboarding.setEmail(outlookAddress)
     }
 
     /// The Gmail form with the sample name and address.
@@ -200,6 +208,6 @@ enum OnboardingSnapshotSample {
     private static func showGmail(_ onboarding: OnboardingModel) {
         onboarding.choose(.gmail)
         onboarding.name = name
-        onboarding.setEmail("gleb@gmail.com")
+        onboarding.setEmail(gmailAddress)
     }
 }

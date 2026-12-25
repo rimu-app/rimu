@@ -63,12 +63,42 @@ extension AppModel {
     /// - Returns: The entry's task.
     @discardableResult
     func startPaletteEntry(_ entry: PaletteEntry) -> Task<Void, Never> {
+        guard acceptsClick(in: mainWindow) else {
+            return Task {}
+        }
+        if entry.disabledReason == nil {
+            switch entry.action {
+            case .command(let command):
+                palette.close()
+                return start(command)
+            case .goTo(let selection):
+                palette.close()
+                return startSelecting(selection)
+            case .markAllRead(let scope):
+                palette.close()
+                return startChanging(.flags) { await self.markAllRead(in: scope) }
+            case .emptyTrash(let scope):
+                palette.close()
+                return startEmptyingTrash(scope)
+            case .listTemplates:
+                let text: ComposeModel? = templateTarget
+                palette.close()
+                return startAsking { window in await self.listTemplatesInPalette(for: text, in: window) }
+            case .insertTemplate:
+                break
+            }
+        }
         let origin: ReplyOrigin = replyOrigin()
         let target: CommandTarget = commandTarget()
         let text: ComposeModel? = templateTarget
         var insertion: Task<Void, Never>?
         if case .insertTemplate(let template) = entry.action, entry.disabledReason == nil {
             insertion = text?.startInserting(template)
+            if let quick = activeReader.quickReply, quick.isOpen, quick.compose === text {
+                // The palette had the keyboard: the reply goes on with the text put in.
+                quick.requestBodyFocus()
+                openNow { expectKeyboard(of: quick) }
+            }
         }
         return Task { [insertion] in
             await runPaletteEntry(entry, from: origin, on: target, for: text, inserting: insertion)
@@ -103,7 +133,7 @@ extension AppModel {
         case .emptyTrash(let scope):
             await askToEmptyTrash(scope)
         case .listTemplates:
-            await listTemplatesInPalette(for: text)
+            await listTemplatesInPalette(for: text, in: target.place.window)
         case .insertTemplate:
             await insertion?.value
         }
@@ -123,10 +153,12 @@ extension AppModel {
     /// "Insert Template…": show the templates by name in the palette;
     /// choosing one inserts it. With no templates a notice says so. Nothing
     /// comes up when the user went on to another conversation or text, or
-    /// opened the palette again, while the templates were read.
+    /// opened the palette again, while the templates were read, or closed the window.
     ///
-    /// - Parameter text: The text a template is wanted for.
-    private func listTemplatesInPalette(for text: ComposeModel?) async {
+    /// - Parameters:
+    ///   - text: The text a template is wanted for.
+    ///   - window: The window it was chosen in.
+    private func listTemplatesInPalette(for text: ComposeModel?, in window: MailWindow) async {
         guard let text else {
             return
         }
@@ -134,7 +166,7 @@ extension AppModel {
         let shown: ReaderModel = activeReader
         let threadID: Int64? = shown.state.row?.threadId
         let list: [TemplateInfo] = await text.loadTemplates()
-        guard palette.openings == openings, activeReader === shown, shown.state.row?.threadId == threadID, templateTarget === text else {
+        guard isOpen(window), palette.openings == openings, activeReader === shown, shown.state.row?.threadId == threadID, templateTarget === text else {
             return
         }
         guard !list.isEmpty else {

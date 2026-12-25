@@ -122,7 +122,8 @@ struct SearchByMeaningStepView: View {
 }
 
 /// The welcome screen: the mark, "Welcome to Rimu", the provider buttons and
-/// the Keychain note (Figma "Onboarding · Add account").
+/// the Keychain note (Figma "Onboarding · Add account, app password named" and
+/// "no Microsoft sign-in", where the Outlook button is disabled).
 struct WelcomeView: View {
     /// The onboarding model.
     let model: OnboardingModel
@@ -141,9 +142,9 @@ struct WelcomeView: View {
                     .foregroundStyle(Palette.textSecondary)
             }
             VStack(spacing: 8) {
-                RimuButton(title: "Sign in with Gmail", kind: .secondary, stretches: true) { model.choose(.gmail) }
-                    .help("Uses an app password; Rimu shows how to get one")
-                RimuButton(title: "Sign in with Outlook", kind: .secondary, stretches: true) { model.choose(.outlook) }
+                RimuButton(title: GmailSetup.buttonTitle, kind: .secondary, stretches: true) { model.choose(.gmail) }
+                RimuButton(title: model.outlookButtonTitle, kind: .secondary, stretches: true) { model.choose(.outlook) }
+                    .disabled(!model.offersOutlook)
                 RimuButton(title: "Other IMAP account…", kind: .ghost, stretches: true) { model.choose(.other) }
             }
             .frame(width: Metrics.scaled(300))
@@ -191,7 +192,7 @@ struct AccountFormView: View {
             }
             .disabled(model.isBusy)
             if model.showsMicrosoftNotice {
-                MicrosoftHostNotice()
+                MicrosoftHostNotice(text: model.microsoftNotice)
             } else if model.showsGoogleNotice {
                 GoogleHostedNotice(model: model)
             } else {
@@ -404,11 +405,14 @@ struct GoogleHostedNotice: View {
 /// (Figma "Onboarding · Microsoft address, sign-in offered"; built like the Google notice:
 /// radius 8, bg/window, padding 10/12): the info icon and the text, no button.
 struct MicrosoftHostNotice: View {
+    /// The text (`OnboardingModel.microsoftNotice`).
+    let text: String
+
     /// Icon, then the text.
     var body: some View {
         HStack(spacing: 8) {
             IconView(.info, size: Metrics.scaled(14), color: Palette.textSecondary)
-            Text(MicrosoftSetup.notice)
+            Text(text)
                 .font(Typography.callout)
                 .foregroundStyle(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)

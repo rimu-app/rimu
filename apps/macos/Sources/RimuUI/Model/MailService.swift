@@ -260,17 +260,20 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     ///   - messageID: The message whose stored invitation is answered.
     ///   - answer: The answer.
     ///   - undoSeconds: The undo-send delay; 0 sends at the next delivery.
-    /// - Returns: The queued reply (for `cancelSend`), the organizer's name and the answer it replaced.
+    /// - Returns: The queued reply (for `undoInviteAnswer`), the organizer's name and the answer it replaced.
     /// - Throws: `RimuError` on failure; nothing is queued or stored then.
     func answerInvite(messageID: UInt64, answer: InviteAnswer, undoSeconds: UInt32) throws -> InviteReply
 
-    /// Put back the answer stored before an undone reply (`nil`: no answer).
+    /// Take an answer back: cancel its queued reply and put back the answer
+    /// stored before, both or neither.
     ///
     /// - Parameters:
     ///   - messageID: The message whose invitation was answered.
-    ///   - previous: The answer `answerInvite` replaced.
-    /// - Throws: `RimuError` on failure.
-    func restoreInviteAnswer(messageID: UInt64, previous: StoredInviteAnswer?) throws
+    ///   - outboxID: The queued reply.
+    ///   - previous: The answer `answerInvite` replaced (`nil`: none).
+    /// - Returns: `false`, with nothing changed, when the reply is on its way or sent.
+    /// - Throws: `RimuError` on failure; nothing is changed then.
+    func undoInviteAnswer(messageID: UInt64, outboxID: Int64, previous: StoredInviteAnswer?) throws -> Bool
 
     /// The message's invitation as an iCalendar file, for the Mac's calendar app.
     ///
@@ -360,11 +363,12 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     ///   - draft: The message.
     ///   - savedDraftId: Its saved draft, deleted once queued; `nil` if never saved.
     ///   - undoSeconds: How long it waits in the outbox before it may be sent (0: at once).
-    /// - Returns: The outbox id for `cancelSend(outboxId:)`.
+    /// - Returns: The outbox id for `outgoingToDraft(outboxId:)`.
     /// - Throws: `RimuError.Invalid` for a draft the core refuses, others on failure.
     func send(draft: DraftInfo, savedDraftId: Int64?, undoSeconds: UInt32) throws -> Int64
 
-    /// Take a message back out of the outbox.
+    /// Take a message back out of the outbox and keep nothing of it. What the
+    /// user wrote is taken back with `outgoingToDraft(outboxId:)`.
     ///
     /// - Parameter outboxId: The id `send(draft:)` returned.
     /// - Returns: `true` when cancelled, `false` when it was already sent.
@@ -436,9 +440,9 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// Take a waiting message out of the queue as a saved draft with everything it had.
     ///
     /// - Parameter outboxId: The message.
-    /// - Returns: The saved draft's id, or `nil` when it was already sent or cancelled.
+    /// - Returns: The saved draft, or `nil` when it was already sent or cancelled.
     /// - Throws: `RimuError` when the store fails.
-    func outgoingToDraft(outboxId: Int64) throws -> Int64?
+    func outgoingToDraft(outboxId: Int64) throws -> TakenBack?
 
     /// The unified smart mailboxes (All inboxes, Starred, Drafts, Sent, Archive,
     /// Spam, Trash) with counts across accounts, in sidebar order.
@@ -803,11 +807,33 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
 
     /// Remove an account from this Mac: its live connection stops and its
     /// local mail, drafts and outbox are deleted; the server is untouched.
+    /// In the same step the drafts to keep, any saved after the call, and what
+    /// was in the outbox and not sent become drafts without an account.
     ///
-    /// - Parameter accountId: The account.
-    /// - Returns: How many messages were deleted.
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - keptDrafts: The saved drafts that stay.
+    ///   - deletedDrafts: Those the user chose to delete, also ones without an account.
+    /// - Returns: How many messages were deleted, which saved drafts stay, and what was in the outbox and not sent.
     /// - Throws: `RimuError` when the account is unknown or the store fails.
-    func removeAccount(accountId: Int64) throws -> UInt64
+    func removeAccount(accountId: Int64, keptDrafts: [Int64], deletedDrafts: [Int64]) throws -> RemovedAccount
+
+    /// The drafts without an account. Each leaves in the step that saves
+    /// (`saveDraft`), queues (`send`, `sendScheduled`) or deletes
+    /// (`deleteDraft`) it under its id.
+    ///
+    /// - Returns: The drafts, in the order they were made.
+    /// - Throws: `RimuError` when the store cannot be read.
+    func leftDrafts() throws -> [LeftDraft]
+
+    /// Store what is written in a draft without an account.
+    ///
+    /// - Parameters:
+    ///   - draftId: Its id, or `nil` for one that is stored nowhere.
+    ///   - draft: The draft; its account and sender are not kept.
+    /// - Returns: Its id.
+    /// - Throws: `RimuError` on failure, `NotFound` when it has left.
+    func keepLeftDraft(draftId: Int64?, draft: DraftInfo) throws -> Int64
 
     /// Set or clear who is told about background changes (called on a background thread).
     ///

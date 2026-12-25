@@ -8,8 +8,8 @@ import RimuCore
 extension AppModel {
     /// Answer a message's invitation: the core queues the reply to the
     /// organizer through the Outbox with the undo-send delay and stores
-    /// the answer; the bar says "Accepted, reply sent to <organizer>" (and
-    /// so on) with Undo while the delay runs, and the card is read again.
+    /// the answer; the bar says "Accepted, reply to <organizer> queued"
+    /// (and so on) with Undo while the delay runs, and the card is read again.
     /// A failure changes nothing and shows "Reply failed: …".
     ///
     /// - Parameters:
@@ -53,33 +53,45 @@ extension AppModel {
         } else {
             deliverAll()
         }
+        runningTurn?.arrive()
         await invites.loadCard(for: messageID, reload: true)
         await outbox.refresh()
     }
 
-    /// Undo an answer: take the reply out of the Outbox, put back the
-    /// answer stored before it and read the card again, so its buttons
-    /// come back. Too late, and the notice says so and the answer stays.
+    /// Carry out `answerInvite` from a click: Undo given from now on is about the answer.
     ///
     /// - Parameters:
-    ///   - outboxID: The queued reply.
-    ///   - messageID: The message carrying the invitation.
-    ///   - previous: The answer stored before (`nil`: none).
-    func undoInviteAnswer(outboxID: Int64, messageID: UInt64, previous: StoredInviteAnswer?) async {
-        delivery.cancelSend(outboxID: outboxID)
-        let service: MailService = self.service
-        do {
-            let cancelled: Bool = try await Background.run { try service.cancelSend(outboxId: outboxID) }
-            await outbox.refresh()
-            guard cancelled else {
-                notice = "Too late to undo: the message is already on its way."
-                return
-            }
-            try await Background.run { try service.restoreInviteAnswer(messageID: messageID, previous: previous) }
-        } catch {
-            notice = "Undo failed: \(ErrorText.describe(error))"
+    ///   - answer: The answer.
+    ///   - row: The invitation's message.
+    ///   - reader: The reader that shows it.
+    /// - Returns: The task.
+    @discardableResult
+    func startAnswering(_ answer: InviteAnswer, for row: MessageRow, in reader: ReaderModel) -> Task<Void, Never> {
+        guard acceptsClick(in: reader) else {
+            return Task {}
         }
-        await invites.loadCard(for: messageID, reload: true)
+        return startChanging(.flags) { await self.answerInvite(answer, for: row, in: reader) }
+    }
+
+    /// Show what became of undoing an answer. The core took the reply out of
+    /// the Outbox and put back the answer stored before it, both or neither
+    /// (`askToTakeBack`); the card is read again, so its buttons come back.
+    /// Too late, and the notice says so; then, and after a failure, the
+    /// answer stays and its reply goes out.
+    ///
+    /// - Parameters:
+    ///   - messageID: The message carrying the invitation.
+    ///   - answer: What the core said.
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func showInviteAnswerUndone(messageID: UInt64, answer: TimedUndoAnswer) async -> Bool {
+        let isCancelled: Bool = tellWhetherCancelled(answer)
+        await outbox.refresh()
+        if let error = await invites.loadCard(for: messageID, reload: true), isCancelled {
+            // The card still says that it was answered.
+            notice = ErrorText.describe(error)
+            return false
+        }
+        return isCancelled
     }
 
     /// "Add to Calendar": write the message's invitation to a new

@@ -50,6 +50,7 @@ struct QuickReplyBox: View {
         // can be drawn underneath and popovers from the rows cover it.
         .padding(quick.compose.attachmentWarning.isRefused ? 2 : 1)
         .modifier(QuickReplyOutline(warning: quick.compose.attachmentWarning))
+        .background(EditorMarker(editor: quick.compose.id))
     }
 
     /// "Replying to <sender> · <date>" for the answered message.
@@ -68,7 +69,7 @@ struct QuickReplyBox: View {
         let compose: ComposeModel = quick.compose
         return MarkdownEditor(
             text: quick.userText,
-            focusAtStart: quick.mode != .forward,
+            focusAtStart: !quick.takesRecipientFirst,
             focusToken: quick.bodyFocusRequests,
             insertion: compose.nextInsertion,
             onInsertionHandled: { compose.insertionHandled($0) },

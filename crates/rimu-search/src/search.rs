@@ -83,7 +83,7 @@ pub enum MatchKind {
 }
 
 /// Paging, mode and order of a search.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchOptions {
     /// Which retrievers run.
     pub mode: SearchMode,
@@ -93,12 +93,15 @@ pub struct SearchOptions {
     pub limit: usize,
     /// Hits skipped before the first returned one.
     pub offset: usize,
+    /// Messages the index holds an old text of: they are not found, neither
+    /// by word nor by meaning.
+    pub stale: Arc<HashSet<DocId>>,
 }
 
 impl Default for SearchOptions {
     /// Hybrid, by relevance, first 50 hits.
     fn default() -> Self {
-        Self { mode: SearchMode::Hybrid, sort: SortOrder::Relevance, limit: 50, offset: 0 }
+        Self { mode: SearchMode::Hybrid, sort: SortOrder::Relevance, limit: 50, offset: 0, stale: Arc::default() }
     }
 }
 
@@ -226,22 +229,40 @@ fn prefer_recent_among_near_ties(hits: &mut [Retrieved], near: NearTie) {
     }
 }
 
-/// Run `collector` over `q`, keeping only documents whose `doc_id` is in
-/// `allow` (all documents when `allow` is `None`).
+/// The messages a search may find, whatever its query.
+#[derive(Debug, Clone)]
+struct Reach {
+    /// The allow-list; `None` for all messages.
+    allow: Option<Arc<DocSet>>,
+    /// Those left out all the same ([`SearchOptions::stale`]).
+    stale: Arc<HashSet<DocId>>,
+}
+
+impl Reach {
+    /// Whether the search may find a message.
+    fn contains(&self, id: DocId) -> bool {
+        self.allow.as_ref().is_none_or(|set| set.contains(id)) && !self.stale.contains(&id)
+    }
+
+    /// Whether it may find every message.
+    fn is_everything(&self) -> bool {
+        self.allow.is_none() && self.stale.is_empty()
+    }
+}
+
+/// Run `collector` over `q`, keeping only documents within `reach`.
 ///
 /// Returns the collector's fruit.
-fn collect<C>(searcher: &Searcher, q: &dyn Query, collector: C, allow: Option<&Arc<DocSet>>) -> Result<C::Fruit>
+fn collect<C>(searcher: &Searcher, q: &dyn Query, collector: C, reach: &Reach) -> Result<C::Fruit>
 where
     C: Collector + Send + Sync,
 {
-    match allow {
-        Some(set) => {
-            let set = Arc::clone(set);
-            let filtered = FilterCollector::new(DOC_ID_FIELD.to_string(), move |id: u64| set.contains(id), collector);
-            Ok(searcher.search(q, &filtered)?)
-        }
-        None => Ok(searcher.search(q, &collector)?),
+    if reach.is_everything() {
+        return Ok(searcher.search(q, &collector)?);
     }
+    let reach = reach.clone();
+    let filtered = FilterCollector::new(DOC_ID_FIELD.to_string(), move |id: u64| reach.contains(id), collector);
+    Ok(searcher.search(q, &filtered)?)
 }
 
 /// Distinct values of the `account` field across all segments.
@@ -345,8 +366,8 @@ impl SearchIndex {
         let started = Instant::now();
         let searcher = self.searcher();
         let pq = query;
-        let allow: Option<Arc<DocSet>> = allow.map(|a| Arc::new(a.clone()));
-        let allow = allow.as_ref();
+        let reach = Reach { allow: allow.map(|a| Arc::new(a.clone())), stale: Arc::clone(&opts.stale) };
+        let reach = &reach;
         let want = (opts.offset + opts.limit).max(1);
         let build_opts = BuildOptions { prefix_last: true };
         let accounts =
@@ -357,7 +378,7 @@ impl SearchIndex {
         let mut lexical: Vec<Retrieved> = Vec::new();
         let mut lexical_total = 0usize;
         let mut lexical_ran = false;
-        let expander = Expander::new(&searcher);
+        let expander = Expander::new(&searcher, &opts.stale);
         let groups = GroupReader {
             fields: &self.fields,
             accounts: &accounts,
@@ -391,12 +412,12 @@ impl SearchIndex {
                     SortOrder::Relevance | SortOrder::Date => Some(Order::Desc),
                     SortOrder::DateAscending => Some(Order::Asc),
                 };
-                lexical = self.top_docs(&searcher, &**q, k, order, allow)?;
+                lexical = self.top_docs(&searcher, &**q, k, order, reach)?;
                 if order.is_none() {
                     let ranked = lexical.len().min(relevance_k);
                     prefer_recent_among_near_ties(&mut lexical[..ranked], NearTie::Keyword);
                 }
-                lexical_total = collect(&searcher, &**q, Count, allow)?;
+                lexical_total = collect(&searcher, &**q, Count, reach)?;
             }
         }
 
@@ -409,7 +430,7 @@ impl SearchIndex {
             let mut filter = filter_clauses(&self.fields, &pq.filters, &accounts);
             filter.extend(restriction_clauses(&self.fields, pq, build_opts, &expander));
             filter.extend(groups.clauses(pq, Reading::Meaning, &mut HighlightTerms::new())?);
-            semantic_hits = self.semantic_candidates(&searcher, sem, pq, filter, allow)?;
+            semantic_hits = self.semantic_candidates(&searcher, sem, pq, filter, reach)?;
             if opts.sort == SortOrder::Relevance {
                 prefer_recent_among_near_ties(&mut semantic_hits, NearTie::Meaning);
             }
@@ -430,7 +451,7 @@ impl SearchIndex {
                     (Occur::Must, q.box_clone()),
                     (Occur::Must, Box::new(TermSetQuery::new(missing)) as Box<dyn Query>),
                 ]);
-                let addrs = collect(&searcher, &check, DocSetCollector, allow)?;
+                let addrs = collect(&searcher, &check, DocSetCollector, reach)?;
                 let addrs = addrs.into_iter().map(|a| (0.0, a)).collect();
                 keyword_members = self.with_ids(&searcher, addrs)?.into_iter().map(|r| r.0).collect();
             }
@@ -529,18 +550,18 @@ impl SearchIndex {
         q: &dyn Query,
         k: usize,
         by_date: Option<Order>,
-        allow: Option<&Arc<DocSet>>,
+        reach: &Reach,
     ) -> Result<Vec<Retrieved>> {
         let addrs: Vec<(f32, DocAddress)> = match by_date {
             Some(order) => {
                 let by_date = (SortByStaticFastValue::<i64>::for_field(DATE_FIELD), order);
                 let by_id = (SortByStaticFastValue::<u64>::for_field(DOC_ID_FIELD), order);
-                collect(searcher, q, TopDocs::with_limit(k).order_by((by_date, by_id)), allow)?
+                collect(searcher, q, TopDocs::with_limit(k).order_by((by_date, by_id)), reach)?
                     .into_iter()
                     .map(|(_, a)| (0.0, a))
                     .collect()
             }
-            None => collect(searcher, q, TopDocs::with_limit(k).order_by_score(), allow)?,
+            None => collect(searcher, q, TopDocs::with_limit(k).order_by_score(), reach)?,
         };
         self.with_ids(searcher, addrs)
     }
@@ -580,7 +601,7 @@ impl SearchIndex {
         (embedder, store): Semantic<'_>,
         pq: &ParsedQuery,
         mut filter: Vec<(Occur, Box<dyn Query>)>,
-        allow: Option<&Arc<DocSet>>,
+        reach: &Reach,
     ) -> Result<Vec<Retrieved>> {
         let qv = embedder.embed_query(&pq.free_text())?;
         let narrowed = !filter.is_empty();
@@ -588,15 +609,15 @@ impl SearchIndex {
         let filter_q = combine(filter);
 
         let scan_allow: Option<HashSet<DocId>> = if narrowed {
-            if collect(searcher, &*filter_q, Count, allow)? <= ALLOW_LIST_MAX {
-                let addrs = collect(searcher, &*filter_q, DocSetCollector, allow)?;
+            if collect(searcher, &*filter_q, Count, reach)? <= ALLOW_LIST_MAX {
+                let addrs = collect(searcher, &*filter_q, DocSetCollector, reach)?;
                 let addrs = addrs.into_iter().map(|a| (0.0, a)).collect();
                 Some(self.with_ids(searcher, addrs)?.into_iter().map(|t| t.0).collect())
             } else {
                 None
             }
         } else {
-            allow.filter(|set| set.len() <= ALLOW_LIST_MAX).map(|set| set.iter().collect())
+            reach.allow.as_ref().filter(|set| set.len() <= ALLOW_LIST_MAX).map(|set| set.iter().collect())
         };
         let raw = store.search(&qv, SEMANTIC_K, scan_allow.as_ref());
         let Some(best) = raw.first().map(|r| r.1) else { return Ok(Vec::new()) };
@@ -609,7 +630,7 @@ impl SearchIndex {
             (Occur::Must, Box::new(TermSetQuery::new(ids)) as Box<dyn Query>),
             (Occur::Must, filter_q),
         ]);
-        let addrs = collect(searcher, &check, DocSetCollector, allow)?;
+        let addrs = collect(searcher, &check, DocSetCollector, reach)?;
         let mut live: HashMap<DocId, (DocAddress, i64)> = HashMap::new();
         for (id, addr, _, date) in self.with_ids(searcher, addrs.into_iter().map(|a| (0.0, a)).collect())? {
             live.insert(id, (addr, date));

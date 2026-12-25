@@ -53,6 +53,9 @@ struct LazyFacts<'a> {
     facts: MessageFacts,
     /// Whether the raw message has been read into `facts`.
     parsed: bool,
+    /// Whether the row does not know the subject and the attachments, so that
+    /// only the sender can be asked about.
+    is_unknown: bool,
 }
 
 impl<'a> LazyFacts<'a> {
@@ -72,7 +75,7 @@ impl<'a> LazyFacts<'a> {
             recipients: Vec::new(),
             body: String::new(),
         };
-        Self { core, doc_id: row.doc_id, facts, parsed: false }
+        Self { core, doc_id: row.doc_id, facts, parsed: false, is_unknown: row.is_unknown }
     }
 
     /// Whether the message meets a rule's conditions.
@@ -81,11 +84,16 @@ impl<'a> LazyFacts<'a> {
     /// raw message is read and parsed (once per message) only when they do
     /// not settle it. Stored bytes that do not parse leave the recipients
     /// and the body empty. Returns the answer, or `None` when it takes the
-    /// raw message and its file is missing or damaged (or was purged).
+    /// raw message and its file is missing or damaged (or was purged), or when
+    /// it takes what the row does not know for that reason.
     fn meets(&mut self, mode: MatchMode, conditions: &[RuleCondition]) -> Result<Option<bool>> {
         if !self.parsed {
-            if let Some(verdict) = verdict_from_rows(mode, conditions, &self.facts) {
+            if let Some(verdict) = verdict_from_rows(mode, conditions, &self.facts, self.is_unknown) {
                 return Ok(Some(verdict));
+            }
+            // Its file was bad a moment ago: the row is brought up to it before the next run.
+            if self.is_unknown {
+                return Ok(None);
             }
             let raw = match self.core.store().message_file(self.doc_id)? {
                 MessageFile::Read(raw) => raw,
@@ -163,7 +171,7 @@ impl Core {
     /// count, or [`RuleError::Invalid`] when the conditions are incomplete.
     pub fn count_matching_in_inbox(&self, draft: &RuleDraft) -> std::result::Result<usize, RuleError> {
         draft.check_conditions()?;
-        let messages = self.store().inbox_messages(draft.account)?;
+        let messages = self.inbox_rows(|| self.store().inbox_messages(draft.account))?;
         let names = self.attachment_names_for(draft.account, &[&draft.conditions])?;
         let mut threads = HashSet::new();
         for message in &messages {
@@ -187,7 +195,7 @@ impl Core {
     /// unknown rule.
     pub fn apply_rule_to_inbox(&self, id: RuleId) -> Result<RulesReport> {
         let rule = self.store().rule(id)?;
-        let messages = self.store().inbox_messages(rule.account)?;
+        let messages = self.inbox_rows(|| self.store().inbox_messages(rule.account))?;
         self.run_rules(rule.account, std::slice::from_ref(&rule), &messages, Finish::Nothing)
     }
 
@@ -205,9 +213,21 @@ impl Core {
     /// mailbox which is not there is skipped and reported. Returns what was
     /// done; the empty report when nothing was waiting, or only the count
     /// of blocked mail when the account has no enabled rule.
+    ///
+    /// Mail that is no longer in the Inbox stops waiting: call this after a
+    /// sync that read the Inbox to the end, and
+    /// [`Core::run_pending_rules_so_far`] after one that did not.
     pub fn run_pending_rules(&self, account: AccountId) -> Result<RulesReport> {
         self.store().drop_rules_pending_outside_inbox(account)?;
-        let pending = self.store().rules_pending(account)?;
+        self.run_pending_rules_so_far(account)
+    }
+
+    /// [`Core::run_pending_rules`] when mail that is not in the Inbox here may
+    /// be there on the server: it goes on waiting.
+    ///
+    /// Input: the account. Returns as [`Core::run_pending_rules`].
+    pub fn run_pending_rules_so_far(&self, account: AccountId) -> Result<RulesReport> {
+        let pending = self.inbox_rows(|| self.store().rules_pending(account))?;
         if pending.is_empty() {
             return Ok(RulesReport::default());
         }

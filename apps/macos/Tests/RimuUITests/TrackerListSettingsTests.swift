@@ -28,7 +28,8 @@ final class TrackerListSettingsTests: XCTestCase {
         TrackerListInfo(
             entries: 1204, patterns: 3000, revision: 1, source: .downloaded,
             updatedAt: Int64(updatedAt.timeIntervalSince1970), checkedAt: nil,
-            lastFailure: failed ? TrackerListFailure(at: Int64(now.timeIntervalSince1970), reason: "HTTP 500") : nil)
+            lastFailure: failed ? TrackerListFailure(at: Int64(now.timeIntervalSince1970), reason: "HTTP 500") : nil,
+            hasAddress: true)
     }
 
     /// The caption for facts and the setting.
@@ -65,10 +66,45 @@ final class TrackerListSettingsTests: XCTestCase {
         XCTAssertEqual(caption(info(updatedAt: nov28), on: false).text, "Updated Nov 28")
     }
 
-    /// The model reads the facts on demand and again after each check.
-    func testModelReadsTheFacts() async {
+    /// Without an update address: "Built in" with the list's own date (midnight
+    /// UTC, the same day everywhere) for the app's list, "Updated" for a downloaded one.
+    func testFixedCaption() {
+        var newYork: Calendar = Calendar(identifier: .gregorian)
+        newYork.timeZone = TimeZone(identifier: "America/New_York") ?? .current
+        // 2026-11-30 00:00 UTC.
+        var list: TrackerListInfo = info(updatedAt: Date(timeIntervalSince1970: 1_795_996_800))
+        list.source = .bundled
+        for calendar: Calendar in [calendar, newYork] {
+            XCTAssertEqual(
+                TrackerListText.fixedCaption(list, now: now, calendar: calendar, locale: Locale(identifier: "en_US")),
+                "Built in · Nov 30")
+            XCTAssertEqual(
+                TrackerListText.fixedCaption(list, now: now, calendar: calendar, locale: Locale(identifier: "en_GB")),
+                "Built in · 30 Nov")
+        }
+        XCTAssertEqual(
+            TrackerListText.fixedCaption(
+                info(updatedAt: now.addingTimeInterval(-3 * 3600), failed: true), now: now, calendar: calendar,
+                locale: Locale(identifier: "en_US")),
+            "Updated 3 h ago")
+    }
+
+    /// Whether the list can be updated is known without a check, also while updates are off.
+    func testAMissingAddressIsKnownWithoutACheck() async {
         let service: FakeMailService = FakeMailService()
-        let model: AppModel = AppModel(
+        let model: AppModel = makeModel(service)
+        model.privacy.updatesTrackerListAutomatically = false
+        await model.loadTrackerListInfo()
+        XCTAssertEqual(model.trackerList?.hasAddress, false)
+        XCTAssertFalse(service.calls.contains("refreshTrackerList"))
+    }
+
+    /// A model over a fake service, with its own preferences.
+    ///
+    /// - Parameter service: The service.
+    /// - Returns: The model.
+    private func makeModel(_ service: FakeMailService) -> AppModel {
+        AppModel(
             service: service,
             secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "secret" }),
             searchDebounce: .zero,
@@ -77,6 +113,11 @@ final class TrackerListSettingsTests: XCTestCase {
                 preferences: MemoryPreferences(), dock: NoDockBadge(), notifications: NoNotifications(),
                 isAppActive: { false }, activateApp: {})
         )
+    }
+
+    /// The model reads the facts on demand and again after each check.
+    func testModelReadsTheFacts() async {
+        let model: AppModel = makeModel(FakeMailService())
         XCTAssertNil(model.trackerList)
         await model.loadTrackerListInfo()
         XCTAssertEqual(model.trackerList?.entries, 20)

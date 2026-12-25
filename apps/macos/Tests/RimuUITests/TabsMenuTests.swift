@@ -94,7 +94,7 @@ final class TabsMenuTests: XCTestCase {
             case .tabsMenu:
                 model.tabs.openMenu()
             case .movePicker:
-                model.movePicker = MovePickerModel(rows: [], accountID: 1, accountName: "Test", accountIndex: 0, destinations: [], place: CommandPlace(tab: nil, source: .none))
+                model.movePicker = MovePickerModel(rows: [], accountID: 1, accountName: "Test", accountIndex: 0, destinations: [], place: CommandPlace(tab: nil, source: .none, window: model.mainWindow))
             case .sortMenu:
                 model.sortMenu = SortMenuState(highlighted: .relevance)
             case .rowMenu:
@@ -121,12 +121,18 @@ final class TabsMenuTests: XCTestCase {
                     accountID: 1, mailboxID: 1, path: "Receipts", name: "Receipts", isLabel: false,
                     summary: FolderDeleteSummary(conversations: 3, subfolders: [], rules: 0), restore: restore)
             case .deletionDialog:
-                model.deletion.request = DeletionRequest(
-                    subject: .trash, plan: DeletionPlanInfo(messages: 1, bytes: 1, skipped: 0, parts: []), rows: [],
-                    place: CommandPlace(tab: nil, source: .none), windowID: nil)
+                model.deletion.ask(
+                    DeletionRequest(
+                        subject: .trash, plan: DeletionPlanInfo(messages: 1, bytes: 1, skipped: 0, parts: []), rows: [],
+                        place: CommandPlace(tab: nil, source: .none, window: model.mainWindow)))
+            case .quitDialog:
+                Task { await model.quitQuestion.ask(QuitQuestion(subject: "Plan", reason: "Not enough disk space.")) }
+                try? await QuickReplyFixtures.waitUntil { model.quitQuestion.question != nil }
             }
             XCTAssertTrue(overlay.isOpen(in: model), "\(overlay)")
             XCTAssertTrue(model.suspendsWindowShortcuts, "\(overlay): open")
+            overlay.close(in: model)
+            XCTAssertFalse(overlay.isOpen(in: model), "\(overlay): closed again")
         }
     }
 
@@ -161,7 +167,7 @@ final class TabsMenuTests: XCTestCase {
         XCTAssertEqual(UndoToastStyle(offer: offer).iconColor, Palette.success)
         XCTAssertEqual(UndoToastStyle.key, "z")
         XCTAssertEqual(UndoToastStyle(offer: UndoOffer(kind: .move(.single(1), messageID: 1), label: "Archived")).icon, nil)
-        XCTAssertEqual(UndoToastStyle(offer: UndoOffer(kind: .send(outboxID: 1, draftID: UUID()), label: "Sending…")).icon, .send)
+        XCTAssertEqual(UndoToastStyle(offer: UndoOffer(kind: .send(outboxID: 1), label: "Sending…")).icon, .send)
         XCTAssertEqual(RemoteSenderText.removed("hello@northside.example"), "Removed hello@northside.example")
         XCTAssertTrue(UndoToastStyle.showsInSettings(offer))
         XCTAssertFalse(UndoToastStyle.showsInSettings(UndoOffer(kind: .move(.single(1), messageID: 1), label: "Archived")))

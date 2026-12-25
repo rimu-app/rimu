@@ -1,6 +1,5 @@
 import Foundation
 import RimuCore
-import SQLite3
 import XCTest
 
 @testable import RimuUI
@@ -17,13 +16,13 @@ final class RealCoreKeyTests: XCTestCase {
     private var directory: URL!
 
     /// Create the temporary directory.
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("rimu-real-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
     /// Give the key folder back its access and remove the temporary directory.
-    override func tearDownWithError() throws {
+    override func tearDown() async throws {
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: secretsFolder.path)
         try FileManager.default.removeItem(at: directory)
     }
@@ -60,22 +59,7 @@ final class RealCoreKeyTests: XCTestCase {
     /// - Parameter folder: The core's data directory; `nil` for the test's.
     /// - Returns: `"pgp"`, `"smime"` or `nil` for each row.
     private func queuedSigning(in folder: URL? = nil) throws -> [String?] {
-        var db: OpaquePointer?
-        let path: String = (folder ?? directory).appendingPathComponent("store/rimu.db").path
-        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-            throw CocoaError(.fileReadUnknown)
-        }
-        defer { sqlite3_close(db) }
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT sign FROM outbox ORDER BY id", -1, &statement, nil) == SQLITE_OK else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        defer { sqlite3_finalize(statement) }
-        var rows: [String?] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
-            rows.append(sqlite3_column_text(statement, 0).map { String(cString: $0) })
-        }
-        return rows
+        try DatabaseTool.run("SELECT sign FROM outbox ORDER BY id", in: folder ?? directory).map { $0.isEmpty ? nil : $0 }
     }
 
     /// With PGP signing on and the key in the file store, mail is queued
@@ -374,7 +358,7 @@ final class RealCoreKeyTests: XCTestCase {
                 // Clear the Outbox for the next case.
                 let again: Int64 = try XCTUnwrap(try service.outbox(accountId: accountID).first?.id)
                 if let left = try service.outgoingToDraft(outboxId: again) {
-                    try service.deleteDraft(draftId: left)
+                    _ = try service.deleteDraft(draftId: left.draftId)
                 }
                 XCTAssertEqual(try queuedSigning(), [], name)
             }
@@ -461,23 +445,7 @@ final class RealCoreKeyTests: XCTestCase {
     /// - Parameter folder: The core's data directory.
     /// - Returns: `mail_from` and `sign` of each `outbox` row, as "address|sign".
     private func queuedSenders(in folder: URL) throws -> [String] {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(folder.appendingPathComponent("store/rimu.db").path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK
-        else {
-            throw CocoaError(.fileReadUnknown)
-        }
-        defer { sqlite3_close(db) }
-        var statement: OpaquePointer?
-        let query: String = "SELECT mail_from || '|' || ifnull(sign, 'none') FROM outbox ORDER BY id"
-        guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        defer { sqlite3_finalize(statement) }
-        var rows: [String] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
-            rows.append(String(cString: sqlite3_column_text(statement, 0)))
-        }
-        return rows
+        try DatabaseTool.run("SELECT mail_from || '|' || ifnull(sign, 'none') FROM outbox ORDER BY id", in: folder)
     }
 
     /// The account signs with PGP from its own address and has an alias
@@ -628,7 +596,7 @@ final class RealCoreKeyTests: XCTestCase {
             XCTAssertEqual(shown.contains(footer), ticks, "the footer in the queued message, ticked: \(ticks)")
 
             if let left = try service.outgoingToDraft(outboxId: again) {
-                _ = try service.deleteDraft(draftId: left)
+                _ = try service.deleteDraft(draftId: left.draftId)
             }
         }
     }
@@ -731,7 +699,7 @@ final class RealCoreKeyTests: XCTestCase {
                 // Clear the Outbox for the next case.
                 let left: Int64 = try XCTUnwrap(try service.outbox(accountId: accountID).first?.id)
                 if let draft = try service.outgoingToDraft(outboxId: left) {
-                    _ = try service.deleteDraft(draftId: draft)
+                    _ = try service.deleteDraft(draftId: draft.draftId)
                 }
             }
         }
@@ -827,7 +795,7 @@ final class RealCoreKeyTests: XCTestCase {
 
                 // Clear the Outbox for the next case.
                 if let draft = try service.outgoingToDraft(outboxId: id) {
-                    _ = try service.deleteDraft(draftId: draft)
+                    _ = try service.deleteDraft(draftId: draft.draftId)
                 }
             }
         }
@@ -838,16 +806,7 @@ final class RealCoreKeyTests: XCTestCase {
     /// - Parameter sql: The statements.
     /// - Throws: When the database cannot be opened or refuses them.
     private func runSQL(_ sql: String) throws {
-        var db: OpaquePointer?
-        let path: String = directory.appendingPathComponent("store").appendingPathComponent("rimu.db").path
-        guard sqlite3_open(path, &db) == SQLITE_OK else {
-            throw RimuError.Storage(message: "cannot open \(path)")
-        }
-        defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 5_000)
-        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-            throw RimuError.Storage(message: String(cString: sqlite3_errmsg(db)))
-        }
+        try DatabaseTool.run(sql, in: directory)
     }
 
     /// The window's last save is refused by the database (a trigger

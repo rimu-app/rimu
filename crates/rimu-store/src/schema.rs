@@ -69,6 +69,25 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0062_restored_data.sql"),
     include_str!("../migrations/0063_scans.sql"),
     include_str!("../migrations/0064_files_in_the_text.sql"),
+    include_str!("../migrations/0065_draft_copies_unrecorded.sql"),
+    include_str!("../migrations/0066_copied_moves.sql"),
+    include_str!("../migrations/0067_copies_of_moves.sql"),
+    include_str!("../migrations/0068_flags_compared.sql"),
+    include_str!("../migrations/0069_reading_order.sql"),
+    include_str!("../migrations/0070_undone_copies.sql"),
+    include_str!("../migrations/0071_stale_index.sql"),
+    include_str!("../migrations/0072_encryption_known.sql"),
+    include_str!("../migrations/0073_outbox_delivery_doubt.sql"),
+    include_str!("../migrations/0074_outbox_handed_over.sql"),
+    include_str!("../migrations/0075_opposites.sql"),
+    include_str!("../migrations/0076_made_copies.sql"),
+    include_str!("../migrations/0077_acted_on_copies.sql"),
+    include_str!("../migrations/0078_template_keys.sql"),
+    include_str!("../migrations/0079_outside_only.sql"),
+    include_str!("../migrations/0080_named_copies_only.sql"),
+    include_str!("../migrations/0081_left_drafts.sql"),
+    include_str!("../migrations/0082_files_as_attached.sql"),
+    include_str!("../migrations/0083_found_copies.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -173,6 +192,35 @@ mod tests {
                 assert_eq!(stored.as_deref(), expected);
             }
         }
+    }
+
+    /// Drafts and deletions from before the copies were kept say so; those
+    /// with a known copy do not.
+    #[test]
+    fn stored_drafts_without_known_copies_are_marked() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("ADD COLUMN copies_unrecorded")).unwrap();
+        migrate_to(&conn, version as u32);
+        conn.execute_batch(
+            "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
+             INSERT INTO draft (id, account_id, to_list, subject, markdown, updated_at, message_id)
+             VALUES (1, 1, '', '', '', 0, 'old@x'), (2, 1, '', '', '', 0, 'known@x');
+             INSERT INTO draft_tombstone (account_id, message_id) VALUES (1, 'old-gone@x'), (1, 'known-gone@x');
+             INSERT INTO draft_copy (account_id, message_id, content_hash) VALUES (1, 'known@x', x'01'), (1, 'known-gone@x', x'02');",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let marked: Vec<String> = conn
+            .prepare(
+                "SELECT message_id FROM draft WHERE copies_unrecorded = 1
+                 UNION ALL SELECT message_id FROM draft_tombstone WHERE copies_unrecorded = 1",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(marked, ["old@x", "old-gone@x"]);
     }
 
     /// The migration that adds the table `garbled_text` lists the messages
@@ -766,6 +814,11 @@ mod tests {
                 "waiting_snooze_message_by_snooze",
                 "waiting_draft_link_by_message",
                 "kept_file_by_size",
+                "stale_index_keywords",
+                "stale_index_message_deleted",
+                "message_encryption_unknown",
+                "message_may_show_inside",
+                "template_by_key",
             ];
             after.retain(|(name, _)| !added.contains(&name.as_str()));
             assert_eq!(after, triggers_before, "every trigger and index as it was");
@@ -951,6 +1004,28 @@ mod tests {
         assert!(dir.path().join("template-files").is_dir());
     }
 
+    /// Templates saved before the permanent keys get one each, which their
+    /// files name.
+    #[test]
+    fn templates_saved_before_the_permanent_keys_get_them() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for script in &MIGRATIONS[..38] {
+            conn.execute_batch(script).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 38).unwrap();
+        conn.execute_batch(
+            "INSERT INTO template (id, name, name_key, markdown) VALUES (1, 'A', 'a', ''), (2, 'B', 'b', '');
+             INSERT INTO template_file (template_id, position, filename, mime, size, key)
+                 VALUES (1, 0, 'a', '', 1, 'aa'), (2, 0, 'b', '', 1, 'bb'), (1, 1, 'c', '', 1, 'cc');",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let count = |sql: &str| conn.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("SELECT count(DISTINCT key) FROM template WHERE length(key) = 32"), 2);
+        let named = "SELECT count(*) FROM template_file f JOIN template t ON t.id = f.template_id AND t.key = f.template_key";
+        assert_eq!(count(named), 3);
+    }
+
     /// A version-38 store with a saved draft upgrades to the signature choice
     /// column: the draft keeps its rows and has made no choice.
     #[test]
@@ -1056,4 +1131,157 @@ mod tests {
         assert_eq!((queued.thread_anchor.as_deref(), queued.marks), (Some("a@x"), None));
         let inbox = store.mailbox(crate::MailboxId(1)).unwrap();
         assert_eq!((inbox.uidvalidity, inbox.uidnext, inbox.highestmodseq), (Some(1), Some(9), None));
-    }}
+    }
+    /// Of the messages stored before it was stored with them whether they are
+    /// encrypted, only the marked ones are known.
+    #[test]
+    fn unmarked_messages_of_an_earlier_version_are_not_known_to_be_plain() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("ADD COLUMN encryption_known")).unwrap();
+        migrate_to(&conn, version as u32);
+        conn.execute_batch(
+            "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
+             INSERT INTO thread (id, account_id) VALUES (1, 1);
+             INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size, encrypted) VALUES
+                 (1, 1, x'01', '1@x', 1, 1, 1), (2, 1, x'02', '2@x', 1, 1, 0);",
+        )
+        .unwrap();
+        assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        let sql = "SELECT group_concat(id) FROM message WHERE encryption_known = 0";
+        assert_eq!(conn.query_row(sql, [], |row| row.get::<_, String>(0)).unwrap(), "2");
+    }
+
+    /// The doubt an earlier version kept in the error text is kept.
+    #[test]
+    fn mail_in_doubt_before_the_upgrade_stays_in_doubt() {
+        let dir = tempfile::tempdir().unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("ADD COLUMN delivery_doubt")).unwrap();
+        let mut conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+        migrate_to(&conn, version as u32);
+        conn.execute_batch(
+            "INSERT INTO account (id, email, display_name) VALUES (1, 'me@example.com', 'Me');
+             INSERT INTO outbox (id, account_id, content_hash, mail_from, rcpt_to, not_before, state, last_error) VALUES
+                 (1, 1, zeroblob(32), 'me@example.com', 'a@x.io', 0, 'queued', NULL),
+                 (2, 1, zeroblob(32), 'me@example.com', 'a@x.io', 0, 'failed', '550 no'),
+                 (3, 1, zeroblob(32), 'me@example.com', 'a@x.io', 0, 'failed',
+                  'May have been delivered; check Sent before retrying. No answer'),
+                 (4, 1, zeroblob(32), 'me@example.com', 'a@x.io', 0, 'queued',
+                  'May have been delivered; check Sent before retrying.'),
+                 (5, 1, zeroblob(32), 'me@example.com', 'a@x.io', 0, 'sending', NULL);",
+        )
+        .unwrap();
+        assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        drop(conn);
+        let store = crate::Store::open(dir.path()).unwrap();
+        let doubted = (1..=5).filter(|id| {
+            store.outgoing(crate::OutboxId(*id)).unwrap().unwrap().delivery_doubt().is_some_and(|text| {
+                assert!(text.starts_with(crate::MAY_HAVE_BEEN_DELIVERED), "{text}");
+                true
+            })
+        });
+        assert_eq!(doubted.collect::<Vec<_>>(), [3, 4, 5]);
+        assert_eq!(store.recover_interrupted_outgoing(crate::AccountId(1)).unwrap(), 1, "the one being sent");
+    }
+
+    /// Earlier versions looked for the copy a move made and kept what they had
+    /// found, or not found, in several ways. None of it is a name the server
+    /// gave: an undo that waited is given up and told, one of a finished move is
+    /// too late, and a copy that may be another client's stays.
+    #[test]
+    fn an_undo_from_before_the_upgrade_needs_a_copy_the_server_named() {
+        let before = |change: &str| MIGRATIONS.iter().position(|script| script.contains(change)).unwrap();
+        // Without the action an opposite reverses, without what the first
+        // reading showed, and with it.
+        for version in ["ADD COLUMN reverses", "ADD COLUMN made ", "DROP COLUMN made"].map(before) {
+            for found in ["NULL", "4"] {
+                let case = format!("version {version}, found: {found}");
+                let dir = tempfile::tempdir().unwrap();
+                let conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+                migrate_to(&conn, version as u32);
+                // Two messages were moved from the Inbox to Archive, where a
+                // copy of each is; the first one's undo waits.
+                conn.execute_batch(&format!(
+                    "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
+                     INSERT INTO mailbox (id, account_id, name, uidvalidity, read_at) VALUES
+                         (1, 1, 'INBOX', 1, 10), (2, 1, 'Archive', 1, 10);
+                     INSERT INTO thread (id, account_id) VALUES (1, 1);
+                     INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size) VALUES
+                         (1, 1, x'01', '1@x', 1, 1), (2, 1, x'02', '2@x', 1, 1);
+                     INSERT INTO mailbox_message (mailbox_id, uid, message_id, flags) VALUES
+                         (2, 4, 1, 1), (2, 5, 2, 0), (1, -3, 1, 0);
+                     INSERT INTO action (id, account_id, kind, mailbox_id, uid, message_id, prev_flags, dest_mailbox_id,
+                                         not_before, state, done_at, answered_at, uidvalidity, new_uid, new_uidvalidity) VALUES
+                         (1, 1, 'move', 1, 1, 1, 0, 2, 0, 'done', unixepoch(), 5, 1, {found}, 1),
+                         (2, 1, 'move', 1, 2, 2, 0, 2, 0, 'done', unixepoch(), 5, 1, {found} + 1, 1);
+                     INSERT INTO action (id, account_id, kind, mailbox_id, uid, message_id, prev_flags, dest_mailbox_id,
+                                         not_before, answered_at, new_uid, new_uidvalidity, original_uid) VALUES
+                         (3, 1, 'move', 2, 0, 1, 0, 1, 0, 5, {found}, 1, 1);"
+                ))
+                .unwrap();
+                drop(conn);
+                let store = crate::Store::open(dir.path()).unwrap();
+                let account = crate::AccountId(1);
+                let settled = store.settle_undone_actions(account).unwrap();
+                assert_eq!((settled.ready, settled.given_up), (0, 1), "{case}");
+                assert!(!store.undo_action(crate::ActionId(2)).unwrap(), "{case}: too late");
+                assert_eq!(store.reverse_action(crate::ActionId(2), 0).unwrap(), None, "{case}: too late");
+                assert_eq!(store.due_actions(account, i64::MAX).unwrap(), [], "{case}");
+                let copies = |mailbox| store.mailbox_copies(crate::MailboxId(mailbox)).unwrap();
+                assert_eq!((copies(1).len(), copies(2).len()), (0, 2), "{case}");
+            }
+        }
+    }
+
+    /// Earlier versions queued an undo on a copy they had found, which may be
+    /// another client's. Whether or not it was sent before, it is given up and
+    /// told, and the copy is listed where it is. What the user queued, and an
+    /// undo that needs no found copy, is sent as it is.
+    #[test]
+    fn an_undo_given_a_copy_before_the_upgrade_is_given_up() {
+        let after = |change: &str| MIGRATIONS.iter().position(|script| script.contains(change)).unwrap() as u32 + 1;
+        for version in ["ADD COLUMN reverses", "ADD COLUMN via_uid ", "DROP COLUMN made"].map(after) {
+            for claimed in [0, 1] {
+                let case = format!("version {version}, claimed: {claimed}");
+                let dir = tempfile::tempdir().unwrap();
+                let conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+                migrate_to(&conn, version);
+                // Undos of a move (1) and of a label (2), and besides them the
+                // user's own move (3), a flag change (4) and a label (5) back.
+                conn.execute_batch(&format!(
+                    "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
+                     INSERT INTO mailbox (id, account_id, name, uidvalidity, read_at) VALUES
+                         (1, 1, 'INBOX', 1, 10), (2, 1, 'Archive', 1, 10);
+                     INSERT INTO thread (id, account_id) VALUES (1, 1);
+                     INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size, date) VALUES
+                         (1, 1, x'01', '1@x', 1, 1, 7), (2, 1, x'02', '2@x', 1, 1, 7), (3, 1, x'03', '3@x', 1, 1, 7),
+                         (4, 1, x'04', '4@x', 1, 1, 7), (5, 1, x'05', '5@x', 1, 1, 7);
+                     INSERT INTO mailbox_message (mailbox_id, uid, message_id, flags, date) VALUES
+                         (1, -11, 1, 1, 7), (1, -13, 3, 0, 7), (2, 6, 4, 0, 7), (1, 9, 5, 0, 7), (2, -15, 5, 0, 7);
+                     INSERT INTO action (id, account_id, kind, mailbox_id, uid, message_id, prev_flags, dest_mailbox_id,
+                                         not_before, uidvalidity, claimed, reverses, remove_flags) VALUES
+                         (11, 1, 'move', 2, 3, 1, 1, 1, 0, 1, {claimed}, 1, 0),
+                         (12, 1, 'remove_label', 2, 4, 2, 0, NULL, 0, 1, {claimed}, 2, 0),
+                         (13, 1, 'move', 2, 5, 3, 0, 1, 0, 1, {claimed}, NULL, 0),
+                         (14, 1, 'set_flags', 2, 6, 4, 1, NULL, 0, 1, {claimed}, 4, 1),
+                         (15, 1, 'add_label', 1, 9, 5, 0, 2, 0, 1, {claimed}, 5, 0);"
+                ))
+                .unwrap();
+                drop(conn);
+                let store = crate::Store::open(dir.path()).unwrap();
+                let account = crate::AccountId(1);
+                let settled = store.settle_undone_actions(account).unwrap();
+                assert_eq!((settled.ready, settled.given_up), (0, 2), "{case}");
+                let left: Vec<_> = store.due_actions(account, i64::MAX).unwrap().iter().map(|action| action.id.0).collect();
+                assert_eq!(left, [13, 14, 15], "{case}");
+                let copies = |mailbox| {
+                    let mut all = store.mailbox_copies(crate::MailboxId(mailbox)).unwrap();
+                    all.sort_by_key(|(uid, _)| *uid);
+                    all.into_iter().map(|(uid, flags)| (uid, flags.0)).collect::<Vec<_>>()
+                };
+                assert_eq!((copies(1), copies(2)), (vec![(9, 0)], vec![(3, 1), (4, 0), (6, 0)]), "{case}");
+                let listed = "SELECT count(*) FROM mailbox_message WHERE uid < 0 AND message_id = 1";
+                assert_eq!(store.read(|conn| Ok(conn.query_row(listed, [], |row| row.get::<_, i64>(0))?)).unwrap(), 0, "{case}");
+            }
+        }
+    }
+}

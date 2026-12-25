@@ -39,7 +39,7 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
     ///   - hold: What it waits for; `nil` for nothing any more.
     ///   - service: The fake.
     private func hold(_ command: Command, with hold: HeldCall?, in service: FakeMailService) {
-        let hook: (@Sendable () -> Void)? = hold.map { hold in { hold.wait() } }
+        let hook: (@Sendable () -> Void)? = hold.map { hold in { @Sendable in hold.wait() } }
         switch command {
         case .archive:
             service.archiveThreadHook = hook
@@ -65,7 +65,7 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
             await model.snoozeTargets(until: Date(timeIntervalSinceNow: 86_400), on: model.commandTarget())
         case .move:
             await model.perform(.move)
-            await model.move(to: MoveDestination(mailboxID: 30, title: "Archive", icon: .folder))
+            await model.choose(.destination(MoveDestination(mailboxID: 30, title: "Archive", icon: .folder)))
         case .moveToNewFolder:
             await model.perform(.move)
             await model.choose(.create(name: "New"))
@@ -130,7 +130,7 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
             if snoozes {
                 await model.chooseSnooze(until: Date(timeIntervalSinceNow: 86_400))
             } else {
-                await model.move(to: MoveDestination(mailboxID: 30, title: "Archive", icon: .folder))
+                await model.choose(.destination(MoveDestination(mailboxID: 30, title: "Archive", icon: .folder)))
             }
 
             XCTAssertEqual(model.tabs.tabs.map(\.threadID), [100], name)
@@ -152,7 +152,7 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
             if snoozes {
                 await model.chooseSnooze(until: Date(timeIntervalSinceNow: 86_400))
             } else {
-                await model.move(to: MoveDestination(mailboxID: 30, title: "Archive", icon: .folder))
+                await model.choose(.destination(MoveDestination(mailboxID: 30, title: "Archive", icon: .folder)))
             }
 
             XCTAssertEqual(model.tabs.tabs.map(\.threadID), [100], "snoozes: \(snoozes)")
@@ -404,7 +404,7 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
             await pick(picked, in: model)
             await model.chooseRowMenu(item)
             await model.chooseSnooze(until: Date(timeIntervalSinceNow: 86_400))
-            await model.move(to: MoveDestination(mailboxID: 30, title: "Archive", icon: .folder))
+            await model.choose(.destination(MoveDestination(mailboxID: 30, title: "Archive", icon: .folder)))
 
             XCTAssertEqual(Set(model.list.rows.map(\.id)), [2, 9], name)
             XCTAssertEqual(model.tabs.active?.threadID, picked == 2 ? 100 : 500, name)
@@ -542,7 +542,7 @@ final class LateActionTests: XCTestCase, SpotlightPicking {
                 XCTAssertTrue(model.handleTabKey(.select(2)), name)
                 await started.value
                 await model.chooseSnooze(until: Date(timeIntervalSinceNow: 86_400))
-                await model.move(to: MoveDestination(mailboxID: 30, title: "Archive", icon: .folder))
+                await model.choose(.destination(MoveDestination(mailboxID: 30, title: "Archive", icon: .folder)))
 
                 switch command {
                 case .toggleStar:

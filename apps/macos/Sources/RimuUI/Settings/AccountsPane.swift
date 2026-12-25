@@ -256,7 +256,7 @@ struct AccountDetails: View {
     /// "Remove account…": open the Remove dialog for this account (Settings
     /// draws it over the whole window; removing happens only on "Remove").
     private func removeAccountHook() {
-        model.settings.askToRemove(editor.accountID)
+        model.askToRemove(editor.accountID)
     }
 }
 

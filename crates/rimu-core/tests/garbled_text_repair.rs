@@ -180,3 +180,25 @@ fn an_encrypted_message_keeps_its_placeholder() {
         assert!(!after.has_attachments);
     }
 }
+
+/// Corrected by a core that cannot open the vectors, the message waits for a
+/// new one, and the old one is not used until then.
+#[test]
+fn a_correction_without_the_embedder_leaves_no_old_vector_in_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, inbox) = new_core(dir.path());
+    core.store().ingest(&at(inbox, 1), CHINESE, &chinese_as_utf8()).unwrap();
+    settle(&core);
+    drop(upgrade(core, dir.path()));
+
+    let core = Core::open(dir.path()).unwrap();
+    assert_eq!(core.repair_garbled_text_step(10).unwrap().corrected, 1);
+    while core.index_pending(10).unwrap() > 0 {}
+    drop(core);
+
+    let core = open(dir.path());
+    assert!(core.search("quarterly", 10, 0).unwrap().rows.is_empty(), "not even by meaning");
+    assert_eq!(core.embed_step(0).unwrap().remaining, 1);
+    core.embed_pending(None).unwrap();
+    assert_eq!(core.embed_step(0).unwrap().remaining, 0);
+}

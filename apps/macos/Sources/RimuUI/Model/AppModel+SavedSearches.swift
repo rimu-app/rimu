@@ -41,7 +41,7 @@ extension AppModel {
     /// sidebar and open a new row at the end of its Saved searches, the name
     /// field holding the query. Nothing is stored until the name is confirmed.
     public func beginSavingSearch() {
-        guard showsSaveSearch, case .search(let query, let sort) = list.source else {
+        guard showsSaveSearch, acceptsClick(in: mainWindow), case .search(let query, let sort) = list.source else {
             return
         }
         rowMenu = nil
@@ -83,6 +83,7 @@ extension AppModel {
         guard let saved = savedSearches.items.first(where: { $0.id == id }) else {
             return
         }
+        noteChoice(.list)
         savedSearches.cancelEdit()
         cancelTypedQuery()
         columns.closeSidebarOverList()
@@ -106,7 +107,7 @@ extension AppModel {
     ///   - point: The click, in the window's coordinates (top-left origin).
     public func openSavedSearchMenu(_ id: Int64, at point: CGPoint) {
         guard !palette.isOpen, !tabs.isMenuOpen, movePicker == nil, sortMenu == nil,
-            savedSearches.items.contains(where: { $0.id == id })
+            acceptsClick(in: mainWindow), savedSearches.items.contains(where: { $0.id == id })
         else {
             rowMenu = nil
             return
@@ -132,6 +133,7 @@ extension AppModel {
                 return
             }
             undo.present(UndoOffer(kind: .savedSearchRemoved(removed), label: SavedSearchText.removed(removed.name)))
+            runningTurn?.arrive()
         } catch {
             notice = "Could not remove the saved search: \(ErrorText.describe(error))"
         }
@@ -141,11 +143,15 @@ extension AppModel {
     /// shows as a notice.
     ///
     /// - Parameter removed: The removed saved search.
-    func restoreSavedSearch(_ removed: SavedSearchInfo) async {
+    /// - Returns: Whether it is in the sidebar, also when the same search
+    ///   was saved again meanwhile; a notice says why not.
+    func restoreSavedSearch(_ removed: SavedSearchInfo) async -> Bool {
         do {
             try await savedSearches.restore(removed)
+            return true
         } catch {
             notice = "Could not bring the saved search back: \(ErrorText.describe(error))"
+            return false
         }
     }
 }

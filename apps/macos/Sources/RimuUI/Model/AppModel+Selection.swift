@@ -9,7 +9,7 @@ extension AppModel {
     /// Whether the shown list takes multiple selection: the mailbox tab, and
     /// not the Outbox or a Drafts list (no design there).
     public var selectionAllowed: Bool {
-        guard tabs.active == nil else {
+        guard frontTab == nil else {
             return false
         }
         switch list.source {
@@ -34,60 +34,130 @@ extension AppModel {
     ///
     /// - Parameter rowID: The conversation's list row.
     public func toggleSelection(_ rowID: UInt64) async {
+        await finish(beginToggling(rowID))
+    }
+
+    /// The part of `toggleSelection` that waits for nothing.
+    ///
+    /// - Parameter rowID: The conversation's list row.
+    /// - Returns: What is left to do.
+    func beginToggling(_ rowID: UInt64) -> CursorMove {
         guard selectionAllowed else {
-            return
+            return .nothing
         }
+        noteChoice(.list)
         list.multi.toggle(rowID, cursor: list.selectedID)
-        await selectionChanged()
+        return selectionChanged()
     }
 
     /// ⇧-click: select the conversations from the cursor to a row.
     ///
     /// - Parameter rowID: The clicked conversation.
     public func selectRange(to rowID: UInt64) async {
+        await finish(beginSelectingRange(to: rowID))
+    }
+
+    /// The part of `selectRange` that waits for nothing.
+    ///
+    /// - Parameter rowID: The clicked conversation.
+    /// - Returns: What is left to do.
+    func beginSelectingRange(to rowID: UInt64) -> CursorMove {
         guard selectionAllowed else {
-            return
+            return .nothing
         }
+        noteChoice(.list)
         list.multi.selectRange(from: list.selectedID, to: rowID, rows: rowIDs)
-        await selectionChanged()
+        return selectionChanged()
     }
 
     /// ⇧j / ⇧k / ⇧↓ / ⇧↑: move the cursor and extend (or shrink) the selection.
     ///
     /// - Parameter delta: +1 down, -1 up.
-    public func extendSelection(by delta: Int) async {
+    /// - Returns: What is left to do.
+    func beginExtending(by delta: Int) -> CursorMove {
         guard selectionAllowed else {
-            return
+            return .nothing
         }
+        noteChoice(.list)
         let cursor: UInt64? = list.multi.extend(cursor: list.selectedID, by: delta, rows: rowIDs)
         list.select(cursor)
-        await selectionChanged()
+        return selectionChanged()
     }
 
-    /// ⌘A: select every conversation of the list, loading the rest of it first.
+    /// ⌘A: select every row of the list, loading the rest of it first. Nothing
+    /// new is selected when that fails, or when another list is chosen or a
+    /// row clicked meanwhile.
     public func selectAllConversations() async {
         guard selectionAllowed else {
             return
         }
-        await list.loadAll()
-        list.multi.selectAll(rowIDs)
-        await selectionChanged()
+        let turn: CommandTurn? = CommandTurn.Scope.current
+        if await list.selectAll(while: { turn?.goesOn ?? true }) {
+            let move: CursorMove = selectionChanged()
+            turn?.arrive()
+            await finish(move)
+        }
     }
 
-    /// Esc, a plain click, `j` / `k`: clear the selection (the cursor stays).
+    /// A plain click, `j` / `k`: clear the selection; the cursor stays, and
+    /// the row chosen next opens.
     public func clearSelection() {
         list.multi.clear()
     }
 
+    /// Esc: clear the selection, with the cursor on the conversation the
+    /// reading pane shows again. ⇧j / ⇧k moved it away without opening
+    /// anything, and the next command has to act on what is seen. When that
+    /// row left the list the cursor's row opens.
+    func leaveSelection() async {
+        await finish(endSelection())
+    }
+
+    /// The part of `leaveSelection` that waits for nothing: the selection is
+    /// cleared and the cursor is where the next command finds it.
+    ///
+    /// - Returns: What is left to do: load the cursor's row when what the
+    ///   reading pane showed left the list.
+    func endSelection() -> CursorMove {
+        noteChoice(.list)
+        clearSelection()
+        let shown: MessageRow? = reader.state.row
+        guard list.selectedID != shown?.id else {
+            return .nothing
+        }
+        guard let shown, let row = listRow(showing: shown) else {
+            return beginShow(list.selectedID, markRead: true)
+        }
+        list.select(row.id)
+        return .nothing
+    }
+
+    /// Whether Esc given now clears the selection: there is one, and nothing
+    /// `perform` lets Esc act on first (a message file's or another message window, the find bar).
+    var escapeEndsSelection: Bool {
+        !list.multi.isEmpty && findToLeave == nil && messageFileUnavailableReason(.clearSearch) == nil
+            && (messageWindows.focused == nil || Self.runsInMessageWindow(.clearSearch))
+    }
+
+    /// The list row of what the reading pane shows.
+    ///
+    /// - Parameter shown: The reader's row.
+    /// - Returns: The same row, or its conversation's when that stands for
+    ///   another message by now; `nil` when neither is listed.
+    func listRow(showing shown: MessageRow) -> MessageRow? {
+        list.rows.first { $0.id == shown.id }
+            ?? (list.showsConversations ? list.rows.first { $0.threadId == shown.threadId } : nil)
+    }
+
     /// After the selection changed: with two or more the reading pane shows
     /// the bulk view; with fewer it shows the cursor row's conversation.
-    private func selectionChanged() async {
-        if list.multi.count >= 2 {
-            return
+    ///
+    /// - Returns: What is left to do.
+    private func selectionChanged() -> CursorMove {
+        guard list.multi.count < 2, let cursor = list.selectedID, reader.state.row?.id != cursor else {
+            return .nothing
         }
-        if let cursor = list.selectedID, reader.state.row?.id != cursor {
-            await show(cursor, markRead: true)
-        }
+        return beginShow(cursor, markRead: true)
     }
 
     /// Whether the reading pane shows the bulk view (two or more selected).
@@ -130,9 +200,10 @@ extension AppModel {
 
     // MARK: Bulk actions
 
-    /// Run an action over several conversations, each through its own
-    /// mailbox, collecting every action id into one undo; what succeeded
-    /// stays done and undoable when another fails (the failure shows the
+    /// Run an action over several rows, each through its own mailbox and as
+    /// what it stands for where the command was given (`CommandPlace.scope`:
+    /// a conversation, or the one message of a search result), collecting
+    /// every action id into one undo; what succeeded stays done and undoable when another fails (the failure shows the
     /// usual "<Command> failed: …" notice; a row without a mailbox, or whose
     /// folder is no longer listed, fails with `noMailboxForActions`). Archive, Delete and Move clear
     /// the selection and put the cursor on the row above the removed ones
@@ -140,57 +211,56 @@ extension AppModel {
     ///
     /// - Parameters:
     ///   - action: The action.
-    ///   - rows: The conversations.
+    ///   - rows: The rows.
     ///   - destination: The mailbox to move to (Move only).
     ///   - given: Where the command was given; `nil` for here and now.
     func runBulk(
         _ action: BulkAction, on rows: [MessageRow], destination: Int64? = nil, in given: CommandPlace? = nil
     ) async {
+        let ids: Set<UInt64> = Set(rows.map(\.id))
+        guard action.removesRows, movesCursor(removing: ids) else {
+            await carryOutBulk(action, on: rows, destination: destination, in: given)
+            return
+        }
+        await changing(.rows(ids)) { await carryOutBulk(action, on: rows, destination: destination, in: given) }
+    }
+
+    /// Whether the cursor or the selection goes when rows leave the list.
+    /// Not for rows acted on from the right-click menu that are neither.
+    ///
+    /// - Parameter ids: The rows.
+    /// - Returns: `false` when the open conversation and the selection stay as they are.
+    func movesCursor(removing ids: Set<UInt64>) -> Bool {
+        ids == list.multi.ids || (list.selectedID.map(ids.contains) ?? false)
+    }
+
+    /// Carry out `runBulk`.
+    ///
+    /// - Parameters:
+    ///   - action: The action.
+    ///   - rows: The rows.
+    ///   - destination: The mailbox to move to (Move only).
+    ///   - given: Where the command was given; `nil` for here and now.
+    private func carryOutBulk(
+        _ action: BulkAction, on rows: [MessageRow], destination: Int64?, in given: CommandPlace?
+    ) async {
         let service: MailService = self.service
         let started: ContinuousClock.Instant = ContinuousClock.now
         let place: CommandPlace = given ?? commandPlace(for: rows)
+        let scope: RowScope = action.scope(for: place.scope)
         var ids: [Int64] = []
         var done: [MessageRow] = []
         var failure: String?
+        // A mark comes after the one a message got by being expanded.
+        _ = await markingExpanded?.result
         for row in rows {
             guard let mailbox = row.mailboxId, actionMailboxIsListed(row) else {
                 failure = failure ?? Self.noMailboxForActions
                 continue
             }
-            let threadID: Int64 = row.threadId
-            let messageID: UInt64 = row.id
             do {
-                let got: [Int64] = try await Background.run { () throws -> [Int64] in
-                    switch action {
-                    case .archive:
-                        return try service.archiveThread(mailboxId: mailbox, threadId: threadID)
-                    case .trash:
-                        return try service.trashThread(mailboxId: mailbox, threadId: threadID)
-                    case .spam:
-                        return try service.spamThread(mailboxId: mailbox, threadId: threadID)
-                    case .notSpam:
-                        return try service.notSpamThread(mailboxId: mailbox, threadId: threadID)
-                    case .move:
-                        guard let destination else {
-                            return []
-                        }
-                        return try service.moveThreadTo(mailboxId: mailbox, threadId: threadID, destinationId: destination)
-                    case .addLabel:
-                        guard let destination else {
-                            return []
-                        }
-                        return try service.addThreadLabel(mailboxId: mailbox, threadId: threadID, labelId: destination)
-                    case .removeLabel:
-                        guard let destination else {
-                            return []
-                        }
-                        return try service.removeThreadLabel(threadId: threadID, labelId: destination)
-                    case .markRead, .markUnread:
-                        return try service.setThreadRead(mailboxId: mailbox, threadId: threadID, read: action == .markRead)
-                    case .star, .unstar:
-                        return try service.setStarred(mailboxId: mailbox, messageId: messageID, starred: action == .star)
-                            .map { [$0] } ?? []
-                    }
+                let got: [Int64] = try await Background.run {
+                    try action.queue(on: row, in: mailbox, scope: scope, destination: destination, service: service)
                 }
                 ids += got
                 done.append(row)
@@ -205,15 +275,12 @@ extension AppModel {
             return
         }
         let accountIDs: Set<Int64> = accounts(of: done)
-        let label: String = action.label(count: done.count)
-        logBulk(action, rows: done, accounts: accountIDs, duration: ContinuousClock.now - started)
+        let label: String = action.label(count: done.count, of: scope)
+        logBulk(action, rows: done, scope: scope, accounts: accountIDs, duration: ContinuousClock.now - started)
         if action.removesRows, !isInList(place) {
             // A mail tab's conversation left its mailbox: close the tab and
             // refresh the mailbox tab, whose list may show it. So may the
             // list of another mailbox chosen meanwhile.
-            if let tab = place.tabToClose {
-                closeDetached(tab)
-            }
             if !ids.isEmpty {
                 undo.present(
                     UndoOffer(
@@ -223,7 +290,7 @@ extension AppModel {
             for accountID in accountIDs {
                 delivery.schedule(.actions(accountID: accountID), after: DeliveryCoordinator.actionDelay)
             }
-            await refreshAfterChange()
+            await leaveTab(of: place)
             return
         }
         if action.removesRows {
@@ -246,9 +313,11 @@ extension AppModel {
                         kind: .move(.group(ids), messageID: done[0].id), label: label,
                         accountID: accountIDs.count == 1 ? accountIDs.first : nil))
             }
-            if !staysPut {
-                await show(next, markRead: true, isChoice: false)
+            let opening: CursorMove = staysPut ? .nothing : beginShow(next, markRead: true, isChoice: false)
+            if failure == nil {
+                runningTurn?.arrive()
             }
+            await finish(opening)
         } else {
             for row in done {
                 list.update(row.id) { changed in
@@ -266,6 +335,14 @@ extension AppModel {
                     }
                 }
             }
+            switch action {
+            case .markRead:
+                showRead(done, read: true, scope: scope)
+            case .markUnread:
+                showRead(done, read: false, scope: scope)
+            case .star, .unstar, .archive, .trash, .spam, .notSpam, .move, .addLabel, .removeLabel:
+                break
+            }
             labelRevision += 1
             if let updated = list.selectedRow {
                 reader.refresh(updated)
@@ -276,6 +353,9 @@ extension AppModel {
                         kind: .flag(.group(ids), messageID: done[0].id), label: label,
                         accountID: accountIDs.count == 1 ? accountIDs.first : nil))
             }
+            if failure == nil {
+                runningTurn?.arrive()
+            }
         }
         for accountID in accountIDs {
             delivery.schedule(.actions(accountID: accountID), after: DeliveryCoordinator.actionDelay)
@@ -283,15 +363,40 @@ extension AppModel {
         await sidebar.load()
     }
 
+    /// Show in the open conversations (the reading pane, the mail tabs and
+    /// the message windows) that rows were marked read or unread.
+    ///
+    /// - Parameters:
+    ///   - rows: The rows.
+    ///   - read: The new state.
+    ///   - scope: What each stood for: only that message changes, wherever
+    ///     its conversation is open, or every message of its conversation.
+    func showRead(_ rows: [MessageRow], read: Bool, scope: RowScope) {
+        let threads: Set<Int64> = Set(rows.map(\.threadId))
+        for shown in [reader] + conversationTabs.map(\.reader) {
+            switch scope {
+            case .message:
+                shown.setRead(rows.map(\.id), read: read)
+            case .conversation:
+                if let row = shown.state.row, threads.contains(row.threadId) {
+                    shown.setRead(shown.state.messages.map(\.id), read: read)
+                }
+            }
+        }
+    }
+
     /// One Activity row for a bulk action ("Archived 12 conversations"), with
-    /// the account when it is one; a single conversation uses the usual wording.
+    /// the account when it is one; a single row uses the usual wording.
     ///
     /// - Parameters:
     ///   - action: The action.
-    ///   - rows: The conversations it acted on.
+    ///   - rows: The rows it acted on.
+    ///   - scope: What each stood for.
     ///   - accounts: Their accounts.
     ///   - duration: How long it took.
-    private func logBulk(_ action: BulkAction, rows: [MessageRow], accounts: Set<Int64>, duration: Duration) {
+    private func logBulk(
+        _ action: BulkAction, rows: [MessageRow], scope: RowScope, accounts: Set<Int64>, duration: Duration
+    ) {
         let accountID: Int64? = accounts.count == 1 ? accounts.first : nil
         let name: String? = accountID.flatMap { accountName($0) }
         switch action {
@@ -299,16 +404,16 @@ extension AppModel {
             if rows.count == 1 {
                 activity.record(
                     ActivityEvents.moved(
-                        action == .archive ? .archive : .trash, conversation: true, accountID: accountID, accountName: name,
-                        duration: duration, now: Date()))
+                        action == .archive ? .archive : .trash, conversation: scope == .conversation, accountID: accountID,
+                        accountName: name, duration: duration, now: Date()))
                 return
             }
         case .spam, .notSpam:
             if rows.count == 1 {
                 activity.record(
                     ActivityEvents.moved(
-                        action == .spam ? .spam : .notSpam, conversation: true, accountID: accountID, accountName: name,
-                        duration: duration, now: Date()))
+                        action == .spam ? .spam : .notSpam, conversation: scope == .conversation, accountID: accountID,
+                        accountName: name, duration: duration, now: Date()))
                 return
             }
         case .move, .markRead, .markUnread, .star, .unstar, .addLabel, .removeLabel:
@@ -316,8 +421,8 @@ extension AppModel {
         }
         activity.record(
             ActivityEntry(
-                time: Date(), accountID: accountID, accountName: name, status: .done, text: action.label(count: rows.count),
-                result: ActivityFormat.actionDuration(duration), detail: nil))
+                time: Date(), accountID: accountID, accountName: name, status: .done,
+                text: action.label(count: rows.count, of: scope), result: ActivityFormat.actionDuration(duration), detail: nil))
     }
 
     /// The bulk counterpart of a command over the selection, if it has one.
@@ -374,7 +479,8 @@ extension AppModel {
     ///   - given: Where the command was given; `nil` for here and now.
     func openMovePicker(for rows: [MessageRow], in given: CommandPlace? = nil) {
         let accountIDs: Set<Int64> = accounts(of: rows)
-        guard !rows.isEmpty, accountIDs.count == 1, let accountID = accountIDs.first,
+        let place: CommandPlace = given ?? commandPlace(for: rows)
+        guard isOpen(place.window), question(in: mainWindow) == nil, !rows.isEmpty, accountIDs.count == 1, let accountID = accountIDs.first,
             let index = sidebar.sections.firstIndex(where: { $0.id == accountID })
         else {
             return
@@ -383,7 +489,7 @@ extension AppModel {
         let current: Set<Int64> = Set(rows.compactMap(\.mailboxId))
         movePicker = MovePickerModel(
             rows: rows, accountID: accountID, accountName: section.name, accountIndex: index,
-            destinations: MovePicker.destinations(in: section, excluding: current), place: given ?? commandPlace(for: rows))
+            destinations: MovePicker.destinations(in: section, excluding: current), place: place)
     }
 
     /// Close the Move picker without moving (Esc, a click outside).
@@ -393,12 +499,10 @@ extension AppModel {
 
     /// Move the picker's conversations to a destination (Enter, a click).
     ///
-    /// - Parameter destination: The mailbox.
-    public func move(to destination: MoveDestination) async {
-        guard let picker = movePicker else {
-            return
-        }
-        movePicker = nil
+    /// - Parameters:
+    ///   - picker: The picker, closed by now.
+    ///   - destination: The mailbox.
+    private func move(_ picker: MovePickerModel, to destination: MoveDestination) async {
         let place: CommandPlace = picker.place.now
         await runBulk(.move(folder: destination.title), on: picker.rows, destination: destination.mailboxID, in: place)
     }
@@ -432,7 +536,12 @@ extension AppModel {
         let service: MailService = self.service
         let threadIDs: [Int64] = rows.map(\.threadId)
         let place: CommandPlace = given ?? commandPlace(for: rows)
+        guard isOpen(place.window) else {
+            return
+        }
         let checked: Set<Int64>
+        let isWanted: Bool
+        let question: UUID = questions.begin(in: place.window)
         do {
             checked = try await Background.run { () throws -> Set<Int64> in
                 var common: Set<Int64>?
@@ -442,8 +551,14 @@ extension AppModel {
                 }
                 return common ?? []
             }
+            isWanted = questions.end(question)
         } catch {
+            questions.end(question)
             notice = "\(MailCommand.label.title) failed: \(ErrorText.describe(error))"
+            return
+        }
+        guard isWanted, !isCovered else {
+            // Something else was opened meanwhile, or the window closed.
             return
         }
         movePicker = MovePickerModel(
@@ -456,23 +571,41 @@ extension AppModel {
     /// create the folder or label first and then do the same with it.
     ///
     /// - Parameter choice: The row picked.
-    public func choose(_ choice: MovePickerModel.Choice) async {
-        guard let picker = movePicker else {
-            return
+    /// - Returns: The task.
+    @discardableResult
+    func startChoice(_ choice: MovePickerModel.Choice) -> Task<Void, Never> {
+        guard let picker = movePicker, acceptsClick(in: mainWindow) else {
+            return Task {}
         }
+        movePicker = nil
+        let ids: Set<UInt64> = Set(picker.rows.map(\.id))
+        return startChanging(movesCursor(removing: ids) ? .rows(ids) : .flags) { await self.carryOut(choice, in: picker) }
+    }
+
+    /// Carry out `startChoice`.
+    ///
+    /// - Parameter choice: The row picked.
+    public func choose(_ choice: MovePickerModel.Choice) async {
+        await startChoice(choice).value
+    }
+
+    /// Do what was picked.
+    ///
+    /// - Parameters:
+    ///   - choice: The row picked.
+    ///   - picker: The picker, closed by now.
+    private func carryOut(_ choice: MovePickerModel.Choice, in picker: MovePickerModel) async {
         let place: CommandPlace = picker.place.now
         switch choice {
         case .destination(let destination):
             switch picker.purpose {
             case .move:
-                await move(to: destination)
+                await move(picker, to: destination)
             case .label:
-                movePicker = nil
                 await setLabel(
                     destination, on: picker.rows, remove: picker.checked.contains(destination.mailboxID), in: place)
             }
         case .create(let name):
-            movePicker = nil
             guard let mailboxID = await createMailbox(named: name, accountID: picker.accountID) else {
                 return
             }

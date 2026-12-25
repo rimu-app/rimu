@@ -19,7 +19,12 @@ cd "$here"
 
 identity="${RIMU_SIGN_IDENTITY:--}"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)"
-build_number="$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)"
+# A build for other Macs needs a real build number; an ad-hoc one may lack the history for it.
+if [ "$identity" = "-" ]; then
+    build_number="$(scripts/build_number.sh)"
+else
+    build_number="$(scripts/build_number.sh --signed)"
+fi
 
 # Sign in with Google needs an OAuth client. For a build that should carry
 # one, put the JSON from Google's console at
@@ -70,6 +75,11 @@ swift build -c release --product Rimu
 swift build -c release --product rimu-legacy-spotlight
 bin_dir="$(swift build -c release --show-bin-path)"
 
+# Files needed only while packaging. A folder of its own for each run: no path
+# below may count on ./build being there, and two runs never share a file.
+work="$(mktemp -d "${TMPDIR:-/tmp}/rimu-package.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
 app="${RIMU_PACKAGE_DIR:-$here/build}/Rimu.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources" "$app/Contents/Helpers"
@@ -114,11 +124,9 @@ install_name_tool -add_rpath "@executable_path/../Frameworks" "$app/Contents/Mac
 # it into Assets.car, plus Rimu.icns for older systems; Info.plist names both
 # (CFBundleIconName, CFBundleIconFile). actool comes with Xcode, not with the
 # command line tools alone.
-icon_info="$here/build/icon-info.plist"
 xcrun actool Packaging/Rimu.icon --compile "$app/Contents/Resources" --app-icon Rimu \
     --platform macosx --target-device mac --minimum-deployment-target 14.0 \
-    --output-partial-info-plist "$icon_info" --errors --warnings > /dev/null
-rm -f "$icon_info"
+    --output-partial-info-plist "$work/icon-info.plist" --errors --warnings > /dev/null
 for icon_file in Assets.car Rimu.icns; do
     if [ ! -s "$app/Contents/Resources/$icon_file" ]; then
         echo "actool did not produce $icon_file from Packaging/Rimu.icon." >&2
@@ -159,12 +167,10 @@ if [ -n "${RIMU_NOTARY_PROFILE:-}" ]; then
         echo "Notarization needs RIMU_SIGN_IDENTITY set to a Developer ID Application certificate." >&2
         exit 1
     fi
-    zip="$here/build/Rimu.zip"
-    rm -f "$zip"
+    zip="$work/Rimu.zip"
     ditto -c -k --keepParent "$app" "$zip"
     xcrun notarytool submit "$zip" --keychain-profile "$RIMU_NOTARY_PROFILE" --wait
     xcrun stapler staple "$app"
-    rm -f "$zip"
 fi
 
 if [ -z "$sparkle_key" ]; then

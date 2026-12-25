@@ -32,7 +32,8 @@ public struct ActivityWindow: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 ActivityFooter(
                     storage: model.activity.storage, messageCount: model.activity.messageCount,
-                    onExport: { exportLog(model) }
+                    canReport: model.activity.showsAnything(operations: model.activityOperations),
+                    onReport: { model.activity.report = reportText(model) }, onExport: { exportLog(model) }
                 )
                     .task { await model.trackActivityWindow() }
             } else {
@@ -43,6 +44,11 @@ public struct ActivityWindow: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.window)
         .ignoresSafeArea(.container, edges: .top)
+        .overlay {
+            if let log = launcher.model?.activity, let report = log.report {
+                ActivityReportDialog(report: report, copy: Self.copy, close: { log.report = nil })
+            }
+        }
         .frame(minWidth: 640, minHeight: 400)
         .background(WindowReader { window in trafficLights.attach(to: window) })
         .tint(Palette.accent)
@@ -61,10 +67,15 @@ public struct ActivityWindow: View {
     ///
     /// - Parameter model: The window model.
     private func copyLog(_ model: AppModel) {
-        let log: ActivityLog = model.activity
-        let text: String = ActivityFormat.plainText(
-            operations: log.showsRunning ? model.activityOperations : nil, sections: log.showsLog ? log.sections() : [])
-        Self.copy(text)
+        Self.copy(model.activity.visibleText(operations: model.activityOperations))
+    }
+
+    /// What the window shows, for a bug report.
+    ///
+    /// - Parameter model: The window model.
+    /// - Returns: The text, without names, addresses and servers.
+    private func reportText(_ model: AppModel) -> String {
+        model.activity.reportText(operations: model.activityOperations, accountIDs: model.sidebar.accounts.map(\.id))
     }
 
     /// Copy an error's details (account and host, then the raw message).
@@ -82,11 +93,12 @@ public struct ActivityWindow: View {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    /// Save the whole log as a text file through the standard save panel.
+    /// Save what the window shows, the text Copy log copies, as a text file
+    /// through the standard save panel.
     ///
     /// - Parameter model: The window model.
     private func exportLog(_ model: AppModel) {
-        let text: String = model.activity.exportText()
+        let text: String = model.activity.visibleText(operations: model.activityOperations)
         let panel: NSSavePanel = NSSavePanel()
         panel.nameFieldStringValue = "Rimu Activity.txt"
         panel.allowedContentTypes = [.plainText]
@@ -95,7 +107,9 @@ public struct ActivityWindow: View {
             guard response == .OK, let url = panel.url else {
                 return
             }
-            try? text.write(to: url, atomically: true, encoding: .utf8)
+            Task { @MainActor in
+                await model.saveActivityText(text, to: url)
+            }
         }
     }
 }

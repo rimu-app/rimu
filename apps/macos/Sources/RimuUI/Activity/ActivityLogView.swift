@@ -46,7 +46,7 @@ struct ActivityLogView: View {
     /// The running operations, or "Nothing running".
     @ViewBuilder
     private var running: some View {
-        let operations: [ActivityOperation] = model.activityOperations
+        let operations: [ActivityOperation] = model.activity.visibleOperations(model.activityOperations)
         if operations.isEmpty {
             quietLine("Nothing running")
         }

@@ -67,7 +67,8 @@ final class OutgoingFlowTests: XCTestCase {
 
         await model.outgoingLink(.undo, for: id)
 
-        XCTAssertEqual(service.cancelledSends, [id])
+        XCTAssertFalse(try service.waitingOutbox().contains { $0.id == id })
+        XCTAssertEqual(try service.drafts().count, 1)
         XCTAssertTrue(model.reader.outgoing.isEmpty, "the row is gone")
         XCTAssertNil(model.undo.offer, "the undo bar goes too")
         XCTAssertNil(model.undo.newest, "and its history entry")
@@ -91,7 +92,8 @@ final class OutgoingFlowTests: XCTestCase {
 
         await model.outgoingLink(.undo, for: id)
 
-        XCTAssertEqual(service.cancelledSends, [id])
+        XCTAssertFalse(try service.waitingOutbox().contains { $0.id == id })
+        XCTAssertEqual(try service.drafts().count, 1)
         XCTAssertTrue(model.reader.outgoing.isEmpty)
         XCTAssertEqual(compose.phase, .editing)
         XCTAssertEqual(model.compose.pendingOpen, [compose.id], "its window opens again")
@@ -200,13 +202,14 @@ final class OutgoingFlowTests: XCTestCase {
     /// row's Undo takes it; other offers stay.
     func testTakeSendRemovesOnlyThatSend() {
         let undo: UndoModel = UndoModel(window: .seconds(60))
-        let draft: UUID = UUID()
         undo.present(UndoOffer(kind: .flag(.single(1), messageID: 1), label: "Starred"))
-        undo.present(UndoOffer(kind: .send(outboxID: 5, draftID: draft), label: "Sending…"))
-        XCTAssertNil(undo.takeSend(outboxID: 6))
-        XCTAssertEqual(undo.takeSend(outboxID: 5), draft)
+        undo.present(UndoOffer(kind: .send(outboxID: 5), label: "Sending…"))
+        XCTAssertNil(undo.sendOffer(outboxID: 6))
+        let offer: UndoOffer? = undo.sendOffer(outboxID: 5)
+        XCTAssertEqual(offer?.kind, .send(outboxID: 5))
+        offer.map(undo.take)
         XCTAssertNil(undo.offer)
         XCTAssertEqual(undo.newest?.label, "Starred")
-        XCTAssertNil(undo.takeSend(outboxID: 5))
+        XCTAssertNil(undo.sendOffer(outboxID: 5))
     }
 }

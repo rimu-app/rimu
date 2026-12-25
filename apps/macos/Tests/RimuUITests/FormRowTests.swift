@@ -4,6 +4,7 @@ import XCTest
 @testable import RimuUI
 
 /// The settings form's row: its label and its spaces.
+@MainActor
 final class FormRowTests: XCTestCase {
     /// A label ends in a colon; a row that continues a group has none.
     func testLabelEndsInAColon() {

@@ -27,7 +27,7 @@ struct BackupRow: View {
             }
         }
         .task { await model.refreshLastBackup() }
-        .onDisappear { model.clearBackupFailure() }
+        .onDisappear { model.clearBackupBanners() }
     }
 
     /// When the last backup was made.

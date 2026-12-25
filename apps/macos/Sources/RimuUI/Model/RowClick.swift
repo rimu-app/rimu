@@ -42,6 +42,72 @@ public enum RowClick {
 }
 
 extension AppModel {
+    /// Carry out a click on a conversation row, moving the cursor and the
+    /// selection at once, so that a key right after it acts on the row clicked.
+    /// Commands that still wait for one before them are dropped (`CommandOrder.rowClicked`).
+    ///
+    /// - Parameters:
+    ///   - id: The list row.
+    ///   - action: What the click does.
+    /// - Returns: The click's task, with what waits.
+    @discardableResult
+    public func startClick(_ id: UInt64, _ action: RowClick.Action) -> Task<Void, Never> {
+        switch action {
+        case .activate:
+            noteChoice(.list)
+            commandOrder.rowClicked(id, keepsSelection: false)
+        case .openInTab, .openInWindow:
+            noteChoice(.front)
+            commandOrder.rowClicked(id, keepsSelection: false)
+        case .toggleSelection, .selectRange:
+            noteChoice(.list)
+            commandOrder.rowClicked(id, keepsSelection: true)
+        }
+        let move: CursorMove
+        switch action {
+        case .activate:
+            move = beginActivating(.conversation(id))
+        case .toggleSelection:
+            move = beginToggling(id)
+        case .selectRange:
+            move = beginSelectingRange(to: id)
+        case .openInTab:
+            // The next command is about the tab, which is not there yet.
+            guard let opened = rowToOpen(id) else {
+                return Task {}
+            }
+            return startChanging(.place, messages: [id]) { await self.openInNewTab(opened) }
+        case .openInWindow:
+            let opened: OpenedRow? = rowToOpen(id)
+            return Task {
+                if let opened {
+                    await openInWindow(opened)
+                }
+            }
+        }
+        return Task { await finish(move) }
+    }
+
+    /// Carry out a click on a child row, as `startClick` does for a conversation's.
+    ///
+    /// - Parameters:
+    ///   - row: The conversation's list row.
+    ///   - message: The child's message.
+    ///   - action: What the click does.
+    /// - Returns: The click's task, with what waits.
+    @discardableResult
+    public func startChildClick(row: UInt64, message: UInt64, _ action: RowClick.Action) -> Task<Void, Never> {
+        switch action {
+        case .activate, .selectRange:
+            commandOrder.rowClicked(row, keepsSelection: false)
+            let move: CursorMove = beginActivating(.child(row: row, message: message))
+            return Task { await finish(move) }
+        case .toggleSelection, .openInTab, .openInWindow:
+            // These are about the conversation.
+            return startClick(row, action)
+        }
+    }
+
     /// Carry out a click on a conversation row (or a search hit).
     ///
     /// - Parameters:

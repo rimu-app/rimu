@@ -13,10 +13,9 @@ public final class TabsModel {
     public private(set) var tabs: [MailTab] = []
     /// The shown mail tab, or `nil` for the mailbox tab.
     public private(set) var active: MailTab?
-    /// Counts the times a tab was chosen, also the one shown already, or
-    /// the one shown was closed by hand: what was asked for before does not come in
-    /// front of it (`OpeningMark`).
-    @ObservationIgnored private(set) var choices: Int = 0
+    /// Called when a tab was chosen, also the one shown already, or the one
+    /// shown was closed by hand.
+    @ObservationIgnored var onChoice: (@MainActor () -> Void)?
     /// Whether the All tabs menu is open.
     public private(set) var isMenuOpen: Bool = false
     /// The menu row with the keyboard focus (0 is the mailbox tab).
@@ -40,10 +39,14 @@ public final class TabsModel {
 
     /// Add a tab after the others and show it.
     ///
-    /// - Parameter tab: The new tab.
-    public func append(_ tab: MailTab) {
+    /// - Parameters:
+    ///   - tab: The new tab.
+    ///   - inFront: Whether to show it; `false` when another was chosen meanwhile.
+    public func append(_ tab: MailTab, inFront: Bool = true) {
         tabs.append(tab)
-        choose(tab)
+        if inFront {
+            choose(tab)
+        }
     }
 
     /// Show a mail tab.
@@ -61,15 +64,26 @@ public final class TabsModel {
         choose(nil)
     }
 
+    /// Show the tab of what a command given in another one ends with; nobody chose it.
+    ///
+    /// - Parameter tab: The mail tab; `nil` for the mailbox tab.
+    func bringForward(_ tab: MailTab?) {
+        if active !== tab {
+            choose(tab, isChoice: false)
+        }
+    }
+
     /// Show a tab, and count that when somebody chose it.
     ///
     /// - Parameters:
     ///   - tab: The mail tab; `nil` for the mailbox tab.
-    ///   - isChoice: Whether it counts in `choices`, also the tab's own.
+    ///   - isChoice: Whether it counts in the tab's `choices`.
     private func choose(_ tab: MailTab?, isChoice: Bool = true) {
-        choices += isChoice ? 1 : 0
         tab?.choices += isChoice ? 1 : 0
         active = tab
+        if isChoice {
+            onChoice?()
+        }
     }
 
     /// Show the tab with a Cmd-number: 1 is the mailbox, 2 the first mail tab,

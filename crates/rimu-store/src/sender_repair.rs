@@ -74,6 +74,7 @@ impl Store {
                  WHERE id = ?1",
                 params![id, parsed.subject, name, email],
             )?;
+            crate::stale_index::note_stale(tx, id)?;
             let lowered = |address: &Option<String>| address.as_deref().map(str::to_lowercase);
             if lowered(&old_email) != lowered(&email) {
                 if let Some(old) = lowered(&old_email) {

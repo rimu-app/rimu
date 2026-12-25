@@ -3,6 +3,7 @@
 
 use rimu_store::{DraftId, OutboxId};
 
+use crate::attached_files::attached_files;
 use crate::types::DraftInfo;
 use crate::{unix_now, Result, Rimu};
 
@@ -13,7 +14,7 @@ impl Rimu {
     ///
     /// Inputs: the draft, its draft id if it was saved, and the time to send
     /// it, Unix seconds (a time already past sends it at the next delivery).
-    /// The message is queued, marked scheduled ([`OutboxEntry::scheduled`])
+    /// The message is queued, marked scheduled ([`crate::OutboxEntry::scheduled`])
     /// and dated with that time, and the saved draft deleted, in one step:
     /// on an error neither happened. It can be sent at once with
     /// [`Rimu::send_now`], or taken back with [`Rimu::outgoing_to_draft`] or
@@ -21,9 +22,10 @@ impl Rimu {
     /// as for [`Rimu::send`].
     pub fn send_scheduled(&self, draft: DraftInfo, saved_draft_id: Option<i64>, send_at: i64) -> Result<i64> {
         let expected = draft.expected_sender.clone().map(Into::into);
+        let attached = attached_files(&draft.attachments);
         let draft = self.core_draft(draft, saved_draft_id)?;
         let saved = saved_draft_id.map(DraftId);
-        Ok(self.core.send_at_as_shown(&draft, saved, send_at, unix_now(), expected.as_ref())?.0)
+        Ok(self.core.send_at_as_shown(&draft, saved, send_at, unix_now(), expected.as_ref(), &attached)?.0)
     }
 
     /// Make a queued message due at once (a scheduled one, or one inside its
@@ -127,7 +129,7 @@ mod tests {
             expected_sender: None,
             answers_encrypted: false,
         };
-        rimu.remove_account(removed.0).unwrap();
+        rimu.remove_account(removed.0, Vec::new(), Vec::new()).unwrap();
         let newer = store.add_account("newer@example.com", "Newer").unwrap();
         store.upsert_mailbox(newer, "INBOX", Some(MailboxRole::Inbox)).unwrap();
         assert!(newer > removed, "{newer:?} after {removed:?}");

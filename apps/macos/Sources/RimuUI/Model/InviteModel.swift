@@ -41,18 +41,22 @@ public final class InviteModel {
     /// - Parameters:
     ///   - messageID: The message.
     ///   - reload: Whether to ask again for a message already asked about.
-    public func loadCard(for messageID: UInt64, reload: Bool = false) async {
+    /// - Returns: Why the card could not be read; `nil` when it was, or was not asked for.
+    @discardableResult
+    public func loadCard(for messageID: UInt64, reload: Bool = false) async -> Error? {
         guard reload || !asked.contains(messageID) else {
-            return
+            return nil
         }
         asked.insert(messageID)
         let service: MailService = self.service
         do {
             cards[messageID] = try await Background.run { try service.inviteCard(messageID: messageID) }
+            return nil
         } catch {
             if !reload {
                 cards[messageID] = nil
             }
+            return error
         }
     }
 }

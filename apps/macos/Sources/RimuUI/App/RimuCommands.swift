@@ -191,14 +191,12 @@ struct SnoozeSubmenu: View {
             let now: Date = Date()
             ForEach(LaterTimes.snoozeChoices(now: now), id: \.title) { choice in
                 Button("\(choice.title)  (\(LaterTimes.label(choice.date, now: now)))") {
-                    let target: CommandTarget = model.commandTarget()
-                    Task { await model.snoozeTargets(until: choice.date, on: target) }
+                    model.startSnoozing(until: choice.date)
                 }
             }
             Divider()
             Button("Pick Date and Time…") {
-                let target: CommandTarget = model.commandTarget()
-                Task { await model.pickSnoozeTime(on: target) }
+                model.startPickingSnoozeTime()
             }
         }
         .disabled(!model.menuEnables(.snooze))

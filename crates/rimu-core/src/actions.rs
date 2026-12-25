@@ -67,7 +67,8 @@ impl Core {
     ///
     /// Inputs: the mailbox being viewed, the thread, the role and the undo
     /// window. Returns one action id per message moved (empty if the thread
-    /// has no message there), all undoable with [`Core::undo`].
+    /// has no message there), all undoable with [`Core::undo`]. On an error
+    /// no message was moved.
     pub fn move_thread_to_role(
         &self,
         mailbox: MailboxId,
@@ -75,11 +76,13 @@ impl Core {
         role: MailboxRole,
         undo_window: Duration,
     ) -> Result<Vec<ActionId>> {
-        let mut actions = Vec::new();
-        for doc_id in self.store().thread_members_in(mailbox, thread)? {
-            actions.push(self.move_to_role(mailbox, doc_id, role, undo_window)?);
+        if self.store().thread_members_in(mailbox, thread)?.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(actions)
+        let account = self.store().mailbox(mailbox)?.account;
+        let dest = role_destination(&self.store().mailboxes(account)?, role);
+        let dest = dest.ok_or(CoreError::NoSuchRole(role.as_str()))?;
+        Ok(self.store().enqueue_move_thread(mailbox, thread, dest, unix_now(), undo_window.as_secs() as i64)?)
     }
 
     /// Move every message of a conversation that sits in a mailbox to
@@ -88,8 +91,8 @@ impl Core {
     /// Inputs: the mailbox being viewed, the thread, the destination and the
     /// undo window. Moving to the mailbox the messages are already in does
     /// nothing. Returns one action id per message moved, all undoable with
-    /// [`Core::undo`], or an error when the two mailboxes belong to
-    /// different accounts.
+    /// [`Core::undo`], or an error, with no message moved, when the two
+    /// mailboxes belong to different accounts or the store fails.
     pub fn move_thread_to(
         &self,
         mailbox: MailboxId,
@@ -103,11 +106,7 @@ impl Core {
         if self.store().mailbox(mailbox)?.account != self.store().mailbox(dest)?.account {
             return Err(CoreError::DifferentAccounts);
         }
-        let mut actions = Vec::new();
-        for doc_id in self.store().thread_members_in(mailbox, thread)? {
-            actions.push(self.move_to(mailbox, doc_id, dest, undo_window)?);
-        }
-        Ok(actions)
+        Ok(self.store().enqueue_move_thread(mailbox, thread, dest, unix_now(), undo_window.as_secs() as i64)?)
     }
 
     /// The labels of a conversation (Gmail): the mailboxes without a special
@@ -125,8 +124,8 @@ impl Core {
     /// Inputs: the mailbox being viewed, the thread, the label's mailbox and
     /// the undo window. Messages that already carry the label are skipped.
     /// Returns one action id per message labelled, all undoable with
-    /// [`Core::undo`], or an error when the two mailboxes belong to
-    /// different accounts.
+    /// [`Core::undo`], or an error, with no message labelled, when the two
+    /// mailboxes belong to different accounts or the store fails.
     pub fn add_thread_label(
         &self,
         mailbox: MailboxId,
@@ -140,12 +139,7 @@ impl Core {
         if self.store().mailbox(mailbox)?.account != self.store().mailbox(label)?.account {
             return Err(CoreError::DifferentAccounts);
         }
-        let (now, delay) = (unix_now(), undo_window.as_secs() as i64);
-        let mut actions = Vec::new();
-        for doc_id in self.store().thread_members_in(mailbox, thread)? {
-            actions.extend(self.store().enqueue_add_label(mailbox, doc_id, label, now, delay)?);
-        }
-        Ok(actions)
+        Ok(self.store().enqueue_add_thread_label(mailbox, thread, label, unix_now(), undo_window.as_secs() as i64)?)
     }
 
     /// Take a label off every message of a conversation (Gmail); the
@@ -154,26 +148,21 @@ impl Core {
     /// Inputs: the thread, the label's mailbox and the undo window. A label
     /// the server has not confirmed yet is left alone (undo the labelling
     /// instead). Returns one action id per message, all undoable with
-    /// [`Core::undo`].
+    /// [`Core::undo`]. On an error every message keeps the label.
     pub fn remove_thread_label(
         &self,
         thread: ThreadId,
         label: MailboxId,
         undo_window: Duration,
     ) -> Result<Vec<ActionId>> {
-        let (now, delay) = (unix_now(), undo_window.as_secs() as i64);
-        let mut actions = Vec::new();
-        for doc_id in self.store().thread_members_in(label, thread)? {
-            actions.push(self.store().enqueue_remove_label(label, doc_id, now, delay)?);
-        }
-        Ok(actions)
+        Ok(self.store().enqueue_remove_thread_label(label, thread, unix_now(), undo_window.as_secs() as i64)?)
     }
 
     /// Add and remove flags on every message of a conversation in a mailbox.
     ///
     /// Inputs: the mailbox being viewed, the thread, the flags to add and to
     /// remove and the undo window. Returns the ids of the actions that
-    /// changed something.
+    /// changed something. On an error no message was changed.
     pub fn set_thread_flags(
         &self,
         mailbox: MailboxId,
@@ -182,26 +171,30 @@ impl Core {
         remove: Flags,
         undo_window: Duration,
     ) -> Result<Vec<ActionId>> {
-        let mut actions = Vec::new();
-        for doc_id in self.store().thread_members_in(mailbox, thread)? {
-            actions.extend(self.set_flags(mailbox, doc_id, add, remove, undo_window)?);
-        }
-        Ok(actions)
+        let delay = undo_window.as_secs() as i64;
+        Ok(self.store().enqueue_thread_flags(mailbox, thread, add, remove, unix_now(), delay)?)
     }
 
     /// Undo an action.
     ///
     /// Input: the action id. An action still waiting in the queue is simply
-    /// taken back. One the server has already applied is undone by queueing
+    /// taken back. One being sent, or already applied, is undone by queueing
     /// its opposite (unstar, mark unread again, move back), which shows
     /// locally at once. Returns true when it was undone either way, false
     /// when that is no longer possible (undone before, older than a day, or
     /// a move whose new location has not been synced yet).
     pub fn undo(&self, action: ActionId) -> Result<bool> {
-        if self.store().undo_action(action)? {
-            return Ok(true);
-        }
-        Ok(self.store().reverse_action(action, unix_now())?.is_some())
+        self.undo_all(&[action])
+    }
+
+    /// Undo several actions as one, such as those of a whole conversation.
+    ///
+    /// Input: the action ids in the order they were made. Each is undone as
+    /// by [`Core::undo`], all in one transaction. One for which that is no
+    /// longer possible does not keep the others from it. Returns true only
+    /// if every one was undone, or an error with none of them undone.
+    pub fn undo_all(&self, actions: &[ActionId]) -> Result<bool> {
+        Ok(self.store().undo_actions(actions, unix_now())?)
     }
 }
 

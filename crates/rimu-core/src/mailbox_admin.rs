@@ -348,7 +348,7 @@ impl Core {
     /// stored folders below it, and rewrites every saved search whose `in:`
     /// or `folder:` term names the folder or one below it (by its full
     /// name as people read it, or as the server lists it; letter case
-    /// ignored), or whose `label:` term does ([`renamed_label`]), to the new
+    /// ignored), or whose `label:` term does (`renamed_label`), to the new
     /// name, in one transaction
     /// ([`rimu_store::Store::rename_mailbox_tree`]). Returns what changed.
     pub fn record_rename(&self, plan: &RenamePlan) -> Result<MailboxRenamed> {

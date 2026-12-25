@@ -1,6 +1,9 @@
 //! Mirroring local drafts into the server's Drafts mailbox, and noticing
 //! what other mail clients do to them there.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
 use async_imap::Session;
 use rimu_core::Core;
 use rimu_store::{AccountId, ContentHash, CopyPlace, DraftCopy, DraftUpload, MailboxId, MailboxRole};
@@ -20,19 +23,29 @@ pub struct DraftsReport {
     pub removed: usize,
 }
 
+/// One lock per account for changing its server drafts, so a sync round and
+/// a delivery pass that overlap never work from the same list of what is to
+/// be done: the second would not find what the first removed, and could take
+/// another client's version for it.
+fn drafts_lock(account: AccountId) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    locks.entry(account.0).or_default().clone()
+}
+
 /// Upload changed drafts and remove sent or discarded ones.
 ///
 /// Inputs: the core, the account and the session. Each changed draft is
 /// appended to the Drafts mailbox as a `\Draft` message under its stable
 /// Message-ID, and its older copies are deleted, so
 /// other mail clients see one current copy. A version another client wrote
-/// meanwhile is kept beside it (see [`upload_draft`]). A draft that moved to another
+/// meanwhile is kept beside it (see `upload_draft`). A draft that moved to another
 /// account since it was listed is skipped, and one saved again during its
 /// upload stays marked for the next sync. Drafts that were sent or
 /// discarded here are deleted there. The Drafts mailbox is the one the
 /// server's folder list (`LIST`, read here) gives that role; without one
 /// nothing happens and the drafts stay local. Returns the counts, or an
-/// error when the list cannot be read or as [`sync_drafts_to`].
+/// error when the list cannot be read or as `sync_drafts_to`.
 pub async fn sync_drafts<S: ImapStream>(
     core: &Core,
     account: AccountId,
@@ -56,7 +69,8 @@ pub async fn sync_drafts<S: ImapStream>(
 /// (SELECT, APPEND before or after the message went, the search for older
 /// copies, marking and expunging them) is logged and leaves the work for the
 /// next pass: the draft stays marked for upload, the tombstone stays, and
-/// the other drafts are still tried. Returns the counts, or an error on a
+/// the other drafts are still tried. What is to be done is read once the
+/// account's drafts lock is held. Returns the counts, or an error on a
 /// lost connection, a time limit or a store failure.
 pub(crate) async fn sync_drafts_to<S: ImapStream>(
     core: &Core,
@@ -65,6 +79,8 @@ pub(crate) async fn sync_drafts_to<S: ImapStream>(
     listed_drafts: Option<&str>,
 ) -> Result<DraftsReport> {
     let mut report = DraftsReport::default();
+    let lock = drafts_lock(account);
+    let _changing = lock.lock().await;
     let uploads = blocking(|| core.store().drafts_to_upload(account))?;
     let tombstones = blocking(|| core.store().draft_tombstones(account))?;
     if uploads.is_empty() && tombstones.is_empty() {
@@ -156,7 +172,8 @@ async fn upload_draft<S: ImapStream>(
 ) -> Result<bool> {
     let store = core.store();
     let mut message_id = upload.message_id.clone();
-    let before = find_versions(core, account, session, drafts, &message_id).await?;
+    let copies = blocking(|| store.draft_copies(account, &message_id))?;
+    let before = find_versions(session, drafts, &message_id, &copies).await?;
     if !before.foreign.is_empty() || blocking(|| store.draft_was_sent(account, &message_id))? {
         tracing::info!(draft = upload.id.0, "another client changed or sent this draft too; both are kept");
         match blocking(|| store.separate_draft(upload.id, account, &message_id))? {
@@ -206,14 +223,16 @@ async fn upload_draft<S: ImapStream>(
 /// Inputs: the core, the account and the session. With no tombstone the
 /// server is not asked anything. The Drafts mailbox is the one the server's
 /// folder list gives that role now; without one, and on every refusal, the
-/// tombstones wait for the next pass as in [`sync_drafts_to`]. Returns how
-/// many drafts were removed, or an error on a lost connection, a time limit
-/// or a store failure.
+/// tombstones wait for the next pass as in [`sync_drafts_to`], under the same
+/// lock. Returns how many drafts were removed, or an error on a lost
+/// connection, a time limit or a store failure.
 pub(crate) async fn remove_deleted_drafts<S: ImapStream>(
     core: &Core,
     account: AccountId,
     session: &mut Session<S>,
 ) -> Result<usize> {
+    let lock = drafts_lock(account);
+    let _changing = lock.lock().await;
     let tombstones = blocking(|| core.store().draft_tombstones(account))?;
     if tombstones.is_empty() {
         return Ok(0);
@@ -236,7 +255,11 @@ pub(crate) async fn remove_deleted_drafts<S: ImapStream>(
 /// Inputs: the core, the account, the session, the selected Drafts mailbox
 /// and the Message-IDs to remove. Only the drafts' own copies go; a version
 /// another client wrote stays. For a draft from before the store kept its
-/// copies, everything with its Message-ID goes. Once the server answered a
+/// copies, everything with its Message-ID goes
+/// ([`DraftRemoval::every_version_is_own`]). What is known of a draft is read
+/// right before the server is asked and again before anything is deleted:
+/// when another process removed the draft meanwhile, or learned more about its
+/// copies, it is left alone in this pass. Once the server answered a
 /// draft's search and deletion with OK, the copies stored here from that
 /// mailbox are forgotten when the server really expunged them (so the draft
 /// is gone here without waiting for that mailbox to be synced) and its
@@ -252,17 +275,23 @@ async fn remove_tombstoned<S: ImapStream>(
 ) -> Result<usize> {
     let mut removed = 0;
     for message_id in tombstones {
+        let pending = || blocking(|| core.store().pending_draft_removal(account, &message_id));
+        let Some(removal) = pending()? else { continue };
         let removing = async {
-            let versions = find_versions(core, account, session, drafts, &message_id).await?;
+            let versions = find_versions(session, drafts, &message_id, &removal.copies).await?;
             let mut copies = versions.own;
-            if !versions.known {
+            if removal.every_version_is_own {
                 copies.extend(versions.foreign);
             }
+            if pending()?.as_ref() != Some(&removal) {
+                return Ok(None);
+            }
             delete(session, &copies, drafts.can_expunge_by_uid).await?;
-            Ok(copies)
+            Ok(Some(copies))
         };
         match refusal(removing.await)? {
-            Ok(copies) => {
+            Ok(None) => tracing::info!("a draft's removal changed under another pass; leaving it to that one"),
+            Ok(Some(copies)) => {
                 if let Some(mailbox) = drafts.mailbox {
                     blocking(|| core.store().draft_copies_deleted(mailbox, &copies, drafts.can_expunge_by_uid))?;
                 }
@@ -279,29 +308,25 @@ async fn remove_tombstoned<S: ImapStream>(
 struct Versions {
     /// Those uploaded from here, and the one the draft was opened from.
     own: Vec<u32>,
-    /// Those another client wrote.
+    /// The others: those another client wrote, and every one when no copy
+    /// of the draft is known.
     foreign: Vec<u32>,
-    /// Whether the store knows any copy of the draft. When it does not,
-    /// every version found counts as foreign.
-    known: bool,
 }
 
 /// Find the versions of a draft in the selected Drafts mailbox.
 ///
-/// Inputs: the core, the account, the session, the mailbox and the draft's
-/// Message-ID without angle brackets. A copy at a place the store does not
+/// Inputs: the session, the mailbox, the draft's Message-ID without angle
+/// brackets and the draft's known copies. A copy at a place the store does not
 /// know (the answer to its upload never arrived, or the mailbox was
 /// renumbered) is downloaded and compared with the versions known. Returns
 /// the versions, only once the server answered every search with OK; those
 /// marked `\Deleted` are left out unless the store knows their place.
 async fn find_versions<S: ImapStream>(
-    core: &Core,
-    account: AccountId,
     session: &mut Session<S>,
     drafts: &OpenDrafts<'_>,
     message_id: &str,
+    copies: &[DraftCopy],
 ) -> Result<Versions> {
-    let copies = blocking(|| core.store().draft_copies(account, message_id))?;
     let placed: Vec<u32> = copies
         .iter()
         .filter_map(|copy| copy.place.filter(|at| drafts.place(at.uid) == Some(*at)))
@@ -314,14 +339,14 @@ async fn find_versions<S: ImapStream>(
         if own.contains(&uid) {
             continue;
         }
-        if !copies.is_empty() && is_one_of(session, uid, &copies).await? {
+        if !copies.is_empty() && is_one_of(session, uid, copies).await? {
             own.push(uid);
         } else {
             foreign.push(uid);
         }
     }
     own.sort_unstable();
-    Ok(Versions { own, foreign, known: !copies.is_empty() })
+    Ok(Versions { own, foreign })
 }
 
 /// Whether a message in the selected mailbox is one of a draft's copies.

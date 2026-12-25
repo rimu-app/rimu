@@ -32,13 +32,24 @@ final class FakeListHold: @unchecked Sendable {
         gate.signal()
     }
 
+    /// Let the held read return, if there is one, and hold none after it.
+    func cancel() {
+        lock.lock()
+        defer { lock.unlock() }
+        armed = false
+        if holding {
+            holding = false
+            gate.signal()
+        }
+    }
+
     /// Called by the fake on its background thread with the rows already
     /// taken: blocks until `release()` when this read is the one to hold.
     func passThrough() {
         lock.lock()
         let hold: Bool = armed
         armed = false
-        holding = hold
+        holding = holding || hold
         lock.unlock()
         guard hold else {
             return

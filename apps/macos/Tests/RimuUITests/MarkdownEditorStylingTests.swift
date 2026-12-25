@@ -297,16 +297,17 @@ final class MarkdownEditorStylingTests: XCTestCase {
     }
 
     /// A long draft (900 lines) restyles one paragraph per keystroke quickly,
-    /// in an unoptimised build too.
+    /// in an unoptimised build too. What counts is this thread's computing
+    /// time: other processes on a busy Mac do not slow it down.
     func testTypingInALongDraftIsFast() throws {
         let paragraph: String = "Some **bold** and *italic* text with `code` and ~~struck~~ words.\n## Heading\n| a | b |\n"
         let textView: MarkdownEditor.MarkdownTextView = try editor(Draft(text: String(repeating: paragraph, count: 300)))
         textView.setSelectedRange(NSRange(location: 10, length: 0))
-        let started: Date = Date()
+        let started: UInt64 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         for _ in 0..<20 {
             textView.insertText("x", replacementRange: textView.selectedRange())
         }
-        let perKey: TimeInterval = Date().timeIntervalSince(started) / 20
+        let perKey: TimeInterval = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - started) / 1e9 / 20
         XCTAssertLessThan(perKey, 0.05, "900 lines: \(perKey * 1000) ms per keystroke")
         print("900 lines: \(perKey * 1000) ms per keystroke")
     }

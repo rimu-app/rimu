@@ -85,14 +85,26 @@ extension AppModel {
     /// "Empty Trash…": count what is in a Trash now and ask. Nothing
     /// happens for mail that is no Trash or for an empty one.
     ///
-    /// - Parameter scope: The Trash.
-    func askToEmptyTrash(_ scope: MailboxScope) async {
+    /// - Parameters:
+    ///   - scope: The Trash.
+    ///   - window: The main window as it was open when this was chosen; `nil` for now.
+    func askToEmptyTrash(_ scope: MailboxScope, in window: MailWindow? = nil) async {
         guard isTrash(scope) else {
             return
         }
-        await ask(.trash, rows: [], in: CommandPlace(tab: nil, source: list.source)) { service in
+        await ask(.trash, rows: [], in: CommandPlace(tab: nil, source: list.source, window: window ?? mainWindow)) { service in
             try Self.planEmptying(scope, service: service)
         }
+    }
+
+    /// Carry out `askToEmptyTrash` from the menu, the palette or the link
+    /// over the list: from the click on, the keys are the question's.
+    ///
+    /// - Parameter scope: The Trash.
+    /// - Returns: The task.
+    @discardableResult
+    func startEmptyingTrash(_ scope: MailboxScope) -> Task<Void, Never> {
+        startAsking { window in await self.askToEmptyTrash(scope, in: window) }
     }
 
     /// The delete command on one row: ask when it is in Trash.
@@ -103,7 +115,7 @@ extension AppModel {
         guard let row = target.row, isInTrash(row) else {
             return false
         }
-        await askToDelete([row], wholeThread: target.wholeThread, in: target.place)
+        await askToDelete([row], in: target.place)
         return true
     }
 
@@ -111,28 +123,29 @@ extension AppModel {
     /// there; when all are in Trash already, ask to delete them for good.
     ///
     /// - Parameters:
-    ///   - rows: The conversations.
+    ///   - rows: The rows.
     ///   - place: Where the command was given.
     func trashOrDelete(_ rows: [MessageRow], in place: CommandPlace) async {
         let outside: [MessageRow] = rows.filter { !isInTrash($0) }
         if outside.isEmpty {
-            await askToDelete(rows, wholeThread: true, in: place)
+            await askToDelete(rows, in: place)
         } else {
             await runBulk(.trash, on: outside, in: place)
         }
     }
 
-    /// Ask to delete rows of a Trash for good.
+    /// Ask to delete rows of a Trash for good, each as what it stands for
+    /// where the command was given: its conversation, or the one message.
     ///
     /// - Parameters:
     ///   - rows: The rows.
-    ///   - wholeThread: Whether each stands for its conversation, else for the one message.
     ///   - place: Where the command was given.
-    private func askToDelete(_ rows: [MessageRow], wholeThread: Bool, in place: CommandPlace) async {
+    private func askToDelete(_ rows: [MessageRow], in place: CommandPlace) async {
         guard !rows.isEmpty else {
             return
         }
-        if wholeThread {
+        switch place.scope {
+        case .conversation:
             var seen: Set<ListedConversation> = []
             let listed: [ListedConversation] = rows.compactMap { row in
                 row.mailboxId.map { ListedConversation(mailboxId: $0, threadId: row.threadId) }
@@ -141,17 +154,18 @@ extension AppModel {
             await ask(.conversations(threads), rows: rows, in: place) { service in
                 try service.planDeleteConversations(conversations: listed)
             }
-        } else {
+        case .message:
             let listed: [ListedMessage] = rows.compactMap { row in
                 row.mailboxId.map { ListedMessage(mailboxId: $0, messageId: row.id) }
             }
-            await ask(.message, rows: rows, in: place) { service in try service.planDeleteMessages(messages: listed) }
+            await ask(.messages(rows.count), rows: rows, in: place) { service in try service.planDeleteMessages(messages: listed) }
         }
     }
 
     /// Work out what a deletion takes, off the main thread, and open the
-    /// confirmation. When nothing can be deleted there is no question: a
-    /// notice says why, if anything was left out.
+    /// confirmation. The window's shortcuts act on nothing meanwhile. When nothing can be deleted there is no question: a
+    /// notice says why, if anything was left out; nor when the window was
+    /// closed since the command was given, before, while or after it was counted for.
     ///
     /// - Parameters:
     ///   - subject: What is deleted.
@@ -162,11 +176,22 @@ extension AppModel {
         _ subject: DeletionSubject, rows: [MessageRow], in place: CommandPlace,
         plan: @escaping @Sendable (MailService) throws -> DeletionPlanInfo
     ) async {
+        guard isOpen(place.window) else {
+            return
+        }
         let service: MailService = self.service
         let planned: DeletionPlanInfo
+        let question: UUID = questions.begin(in: place.window)
         do {
             planned = try await Background.run { try plan(service) }
+            guard questions.end(question) else {
+                // Its window is closed.
+                return
+            }
         } catch {
+            guard questions.end(question) else {
+                return
+            }
             notice = DeletionText.failed(subject, reason: ErrorText.describe(error))
             return
         }
@@ -179,9 +204,7 @@ extension AppModel {
             return
         }
         rowMenu = nil
-        deletion.request = DeletionRequest(
-            subject: subject, plan: planned, rows: rows, place: place,
-            windowID: place.tab.flatMap { messageWindows.contains($0) ? $0.id : nil })
+        deletion.ask(DeletionRequest(subject: subject, plan: planned, rows: rows, place: place))
     }
 
     /// What emptying a Trash deletes.
@@ -205,26 +228,31 @@ extension AppModel {
     /// The confirmation to show in a window: the question goes to the
     /// window the command was given in.
     ///
-    /// - Parameter windowID: A message window; `nil` for the main window.
+    /// - Parameter window: The window.
     /// - Returns: The request, or `nil` when that window has none.
-    func deletionRequest(inMessageWindow windowID: UUID?) -> DeletionRequest? {
-        deletion.request.flatMap { $0.windowID == windowID ? $0 : nil }
+    func deletionRequest(in window: MailWindow) -> DeletionRequest? {
+        deletion.requests[window]
     }
 
-    /// The confirmation's "Cancel", Esc, or a click on the dimmed window: nothing is deleted.
-    func cancelDeletion() {
-        deletion.request = nil
+    /// The confirmation's "Cancel", Esc, or a click on the dimmed window:
+    /// nothing is deleted. A question in another window stays.
+    ///
+    /// - Parameter window: The window it is in.
+    func cancelDeletion(in window: MailWindow) {
+        deletionRequest(in: window).map { _ = deletion.end($0) }
     }
 
     /// A key while the confirmation is open: Esc cancels; Return is taken
     /// and does nothing, so it never deletes; the arrows go on.
     ///
-    /// - Parameter key: The key.
+    /// - Parameters:
+    ///   - key: The key.
+    ///   - window: The window it is in.
     /// - Returns: Whether the key was taken.
-    func handleDeletionKey(_ key: PaletteKey) -> Bool {
+    func handleDeletionKey(_ key: PaletteKey, in window: MailWindow) -> Bool {
         switch key {
         case .close:
-            cancelDeletion()
+            cancelDeletion(in: window)
             return true
         case .run:
             return true
@@ -238,12 +266,29 @@ extension AppModel {
     /// Undo while the server has not heard of it, and counts, list and open
     /// conversations are read again.
     ///
-    /// - Parameter request: The question that was answered; ignored when it is no longer the open one.
-    func confirmDeletion(_ request: DeletionRequest) async {
-        guard deletion.request?.id == request.id else {
-            return
+    /// - Parameter request: The question that was answered; ignored when its window does not show it any more.
+    /// - Returns: The task.
+    @discardableResult
+    func startConfirmedDeletion(_ request: DeletionRequest) -> Task<Void, Never> {
+        guard deletion.end(request) else {
+            return Task {}
         }
-        deletion.request = nil
+        let ids: Set<UInt64> = Set(request.rows.map(\.id))
+        let isUnderCursor: Bool = isInList(request.place) && movesCursor(removing: ids)
+        return startChanging(isUnderCursor ? .rows(ids) : .flags) { await self.deleteForGood(request) }
+    }
+
+    /// Carry out `startConfirmedDeletion`.
+    ///
+    /// - Parameter request: The question that was answered.
+    func confirmDeletion(_ request: DeletionRequest) async {
+        await startConfirmedDeletion(request).value
+    }
+
+    /// Carry out a deletion that was confirmed.
+    ///
+    /// - Parameter request: The question that was answered.
+    private func deleteForGood(_ request: DeletionRequest) async {
         let service: MailService = self.service
         let accountIDs: Set<Int64> = Set(request.plan.parts.compactMap { sidebar.account(owning: $0.mailboxId)?.id })
         let undoSeconds: UInt32 = UInt32(Self.deletionUndoWindow.components.seconds)
@@ -288,7 +333,7 @@ extension AppModel {
         }
         let removed: Set<UInt64> = Set(request.rows.map(\.id))
         let next: UInt64? = ListSelection.cursorAfterRemoving(removed, from: list.rows.map(\.id), unread: list.unreadIDs)
-        let staysPut: Bool = removed != list.multi.ids && !(list.selectedID.map(removed.contains) ?? false)
+        let staysPut: Bool = !movesCursor(removing: removed)
         if !staysPut {
             list.multi.clear()
         }
@@ -296,7 +341,9 @@ extension AppModel {
             list.remove(id)
         }
         if !staysPut {
-            await show(next, markRead: true, isChoice: false)
+            let opening: CursorMove = beginShow(next, markRead: true, isChoice: false)
+            runningTurn?.arrive()
+            await finish(opening)
         }
     }
 }

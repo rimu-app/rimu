@@ -22,6 +22,7 @@ use rusqlite::{params, Transaction};
 use super::data::*;
 use super::error::BackupError;
 use super::format::{Backup, HighestIds};
+use super::omissions::{LostFile, LostFiles, OmittedFiles};
 use super::summary::Counts;
 use super::{hex, validate};
 use crate::blobs::ContentHash;
@@ -77,9 +78,16 @@ pub struct RestoreReport {
     /// Items the file holds that cannot be used (damaged, or of a kind this
     /// version does not know).
     pub unusable: usize,
-    /// Attached files that are not in the backup; the drafts and templates
-    /// they belong to were added without them.
+    /// How many files are not in the backup, each counted once; the drafts
+    /// and templates they belong to were added without them, and the messages
+    /// of the outbox they are were not added.
     pub missing_files: usize,
+    /// What was lost with them: more than files, where several things had
+    /// the same one.
+    pub lost: LostFiles,
+    /// How many files the backup was made without, and why (as the backup
+    /// says; see [`OmittedFiles`]).
+    pub omitted: OmittedFiles,
     /// Rules added switched off, because the account has another rule of the
     /// same name.
     pub rules_switched_off: usize,
@@ -106,6 +114,8 @@ struct Restore<'a> {
     files: &'a HashSet<String>,
     /// The tables of a damaged database whose rows are being completed.
     incomplete: &'a BTreeSet<String>,
+    /// The files found missing so far, by hash (hex).
+    missing: HashSet<String>,
     /// What was done so far.
     report: RestoreReport,
 }
@@ -190,24 +200,29 @@ impl Store {
             // Under the write lock, so no cleanup takes a file before its row.
             let mut files = HashSet::new();
             backup.for_each_file(&mut |name, bytes| {
-                put.push(self.blobs.put(&bytes)?);
+                let hash = ContentHash::of(&bytes);
+                if !self.blobs.holds(&hash) && self.blobs.replace(&hash, &bytes)? {
+                    put.push(hash);
+                }
                 files.insert(name.to_string());
                 Ok(())
             })?;
             if origin == Origin::Own {
                 // A file too large for the backup may still be on this Mac.
                 for name in data.file_hashes().into_iter().filter(|name| !backup.files.contains_key(*name)) {
-                    if message_file(name).is_some_and(|hash| self.blobs.get(&hash).is_ok()) {
+                    if message_file(name).is_some_and(|hash| self.blobs.holds(&hash)) {
                         files.insert(name.to_string());
                     }
                 }
             }
-            let report = RestoreReport { unusable, ..RestoreReport::default() };
-            let mut restore = Restore { store: self, tx, origin, now, files: &files, incomplete, report };
+            let report = RestoreReport { unusable, omitted: backup.omitted, ..RestoreReport::default() };
+            let missing = HashSet::new();
+            let mut restore = Restore { store: self, tx, origin, now, files: &files, incomplete, missing, report };
             restore.run(&data)?;
             Ok(restore.report)
         });
-        // The files of templates and of what was there already.
+        // The files of templates and of what was there already. One that was
+        // on the disk before may be a message's that waits for its sync.
         for hash in &put {
             self.discard_blob_if_unused(hash);
         }
@@ -239,7 +254,7 @@ impl Store {
 }
 
 /// The content hash a backup's file name stands for.
-fn message_file(name: &str) -> Option<ContentHash> {
+pub(super) fn message_file(name: &str) -> Option<ContentHash> {
     ContentHash::from_slice(&hex::decode(name)?).ok()
 }
 
@@ -261,6 +276,9 @@ impl Restore<'_> {
         accounts.sort_by_key(|account| account.id);
         for account in accounts {
             self.account(account)?;
+        }
+        for draft in &data.left_drafts {
+            self.left_draft(draft)?;
         }
         match self.origin {
             Origin::Own => {
@@ -386,6 +404,22 @@ impl Restore<'_> {
             count(inserted > 0, &mut self.report.added.pgp_keys, &mut self.report.already_there.pgp_keys);
         }
         Ok(())
+    }
+}
+
+impl Restore<'_> {
+    /// Note a file that is neither in the backup nor, for Rimu's own, on
+    /// this Mac. Inputs: its hash (hex) and what was lost with it.
+    fn lose(&mut self, file: &str, lost: LostFile) {
+        self.miss(file);
+        self.report.lost.add(lost);
+    }
+
+    /// Note a file as [`Restore::lose`] does, without which nothing is
+    /// lost that has to be told. Input: its hash (hex).
+    fn miss(&mut self, file: &str) {
+        self.missing.insert(file.to_string());
+        self.report.missing_files = self.missing.len();
     }
 }
 

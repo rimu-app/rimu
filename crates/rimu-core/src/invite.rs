@@ -110,11 +110,11 @@ pub struct InviteCard {
 /// What answering did, for the undo bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InviteReply {
-    /// The queued answer, for [`Core::cancel_send`].
+    /// The queued answer, for [`Core::undo_invite_answer`].
     pub outbox_id: OutboxId,
     /// The organizer's name, else address.
     pub organizer_name: String,
-    /// The answer remembered before, for [`Core::restore_invite_answer`].
+    /// The answer remembered before, for [`Core::undo_invite_answer`].
     pub previous: Option<StoredInviteAnswer>,
 }
 
@@ -232,7 +232,7 @@ impl Core {
     /// account's address and aliases, ignoring case), the organizer has no
     /// address, the message has a copy in Junk, or the provider did not
     /// vouch for the sender; cancelled or read-only again when a later
-    /// message cancelled or changed the event ([`Core::overtaken`]); else
+    /// message cancelled or changed the event (`Core::overtaken`); else
     /// unanswered, answered or updated by the
     /// answer remembered for the event. Returns a store error on failure.
     pub fn invite_card(&self, doc_id: DocId) -> Result<Option<InviteCard>> {
@@ -258,12 +258,14 @@ impl Core {
     /// address exactly as the account stores it, with that address's
     /// display name; `DTSTAMP` now), sent from that address of the holding
     /// account to the organizer only, with the subject and plain text
-    /// "Accepted: <title>" ("Tentative: …", "Declined: …") and the calendar
+    /// `Accepted: <title>` ("Tentative: …", "Declined: …") and the calendar
     /// as the last alternative of the body. It threads under the invitation
     /// and goes through the outbox with the undo-send delay, as any reply.
-    /// Then the answer is remembered for the event with the invitation's
-    /// `SEQUENCE`. Returns the outbox id, the organizer's name and the
-    /// answer remembered before (for [`Core::restore_invite_answer`]).
+    /// In the same store transaction the answer is remembered for the event
+    /// with the invitation's `SEQUENCE`, so on an error neither happened and
+    /// answering again leaves one reply. Returns the outbox id, the
+    /// organizer's name and the answer remembered before (for
+    /// [`Core::undo_invite_answer`]).
     pub fn answer_invite(
         &self,
         doc_id: DocId,
@@ -297,15 +299,37 @@ impl Core {
             adds_signature: None,
         };
         let calendar = OutgoingCalendar { method: REPLY_METHOD.to_string(), ics };
-        let outbox_id = self.send_with_calendar(&draft, undo_window, calendar, now)?;
         let stored = StoredInviteAnswer { sequence: assessed.invite.sequence, answer, answered_at: now };
-        let previous = self.store().set_invite_answer(&answer_key(assessed.account, &assessed.invite), &stored)?;
+        let event = answer_key(assessed.account, &assessed.invite);
+        let (outbox_id, previous) = self.send_invite_answer(&draft, undo_window, calendar, &event, &stored)?;
         Ok(InviteReply { outbox_id, organizer_name: shown_name(organizer), previous })
     }
 
+    /// Take back an answer to an invitation (undo): cancel the queued reply
+    /// and put back the answer remembered before it, in one store
+    /// transaction.
+    ///
+    /// Inputs: the message, [`InviteReply::outbox_id`] and
+    /// [`InviteReply::previous`] (`None` forgets the event's answer).
+    /// Returns true when it was undone, false, with nothing changed, when
+    /// the reply is being sent or was sent;
+    /// [`CoreError::InviteNotAnswerable`] when the stored message holds no
+    /// invitation, or a store error, with nothing changed.
+    pub fn undo_invite_answer(
+        &self,
+        doc_id: DocId,
+        reply: OutboxId,
+        previous: Option<StoredInviteAnswer>,
+    ) -> Result<bool> {
+        let raw = self.store().raw_message(doc_id)?;
+        let (_, invite) = card_invitation(&raw).ok_or(CoreError::InviteNotAnswerable)?;
+        let account = self.store().message_account(doc_id)?;
+        Ok(self.store().cancel_invite_answer(reply, &answer_key(account, &invite), previous.as_ref())?)
+    }
+
     /// Put back the answer remembered for an invitation's event before an
-    /// answer was given (undo, after the app cancelled the queued answer
-    /// with [`Core::cancel_send`]).
+    /// answer was given, after the queued answer was cancelled with
+    /// [`Core::cancel_send`]. [`Core::undo_invite_answer`] does both at once.
     ///
     /// Inputs: the message and [`InviteReply::previous`]: `Some` is written
     /// back, `None` forgets the event's answer. Returns

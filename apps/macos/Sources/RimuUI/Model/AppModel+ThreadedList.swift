@@ -10,11 +10,22 @@ extension AppModel {
     ///
     /// - Parameter rowID: The conversation's list row.
     public func toggleThread(_ rowID: UInt64) async {
-        if list.isExpanded(rowID) {
-            list.collapse(rowID)
-        } else {
-            await list.expand(rowID)
+        await startTogglingThread(rowID).value
+    }
+
+    /// Carry out `toggleThread` from the click: a collapsed row has the
+    /// cursor at once.
+    ///
+    /// - Parameter rowID: The conversation's list row.
+    /// - Returns: The task that reads the messages to list.
+    @discardableResult
+    func startTogglingThread(_ rowID: UInt64) -> Task<Void, Never> {
+        guard list.isExpanded(rowID) else {
+            return Task { await list.expand(rowID) }
         }
+        noteChoice(.list)
+        list.collapse(rowID)
+        return Task {}
     }
 
     /// Open a child row: select it and show its conversation in the reading
@@ -57,34 +68,45 @@ extension AppModel {
         guard tabs.active == nil else {
             return false
         }
-        switch key {
-        case .expand:
-            await expandSelectedThread()
-        case .collapse:
-            await collapseSelectedThread()
-        }
+        await startThreadKey(key).value
         return true
     }
 
-    /// Right arrow: expand the selected conversation; nothing for a child or a single message.
-    public func expandSelectedThread() async {
-        guard case .conversation(let rowID) = list.selection else {
-            return
+    /// Carry out Right or Left from the key, once what was given before it is
+    /// over: the row is the one the cursor is on then.
+    ///
+    /// - Parameter key: The key.
+    /// - Returns: The task.
+    @discardableResult
+    func startThreadKey(_ key: ThreadKey) -> Task<Void, Never> {
+        startInOrder(as: .next) { [self] _, turn in
+            let task: Task<Void, Never> = beginThreadKey(key)
+            turn?.arrive()
+            return task
         }
-        await list.expand(rowID)
     }
 
-    /// Left arrow: collapse the selected conversation; from a child, collapse
-    /// its conversation and select (open) the conversation row.
-    public func collapseSelectedThread() async {
-        switch list.selection {
-        case .none:
-            return
-        case .conversation(let rowID):
+    /// Expand or collapse the conversation the cursor is on.
+    ///
+    /// - Parameter key: The key.
+    /// - Returns: The task that loads what is shown.
+    private func beginThreadKey(_ key: ThreadKey) -> Task<Void, Never> {
+        guard tabs.active == nil, let selection = list.selection else {
+            return Task {}
+        }
+        switch (key, selection) {
+        case (.expand, .conversation(let rowID)):
+            return Task { await list.expand(rowID) }
+        case (.expand, .child):
+            return Task {}
+        case (.collapse, .conversation(let rowID)):
             list.collapse(rowID)
-        case .child(let rowID, _):
+            return Task {}
+        case (.collapse, .child(let rowID, _)):
+            // The conversation row takes the cursor over from its child.
             list.collapse(rowID)
-            await open(rowID)
+            let move: CursorMove = beginShow(rowID, markRead: true)
+            return Task { await finish(move) }
         }
     }
 }

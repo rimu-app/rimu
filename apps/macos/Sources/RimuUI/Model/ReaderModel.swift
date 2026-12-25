@@ -129,6 +129,11 @@ public final class ReaderModel {
             }
         }
     }
+    /// The message window it is in for good (`MailTab.id`), also once that is
+    /// closed; `nil` for the main window's reading pane and mail tabs.
+    @ObservationIgnored var messageWindow: UUID?
+    /// When a message was last expanded here, or a conversation opened.
+    @ObservationIgnored private(set) var expandedAt: ContinuousClock.Instant = .now
     /// Those who wait until nothing is being loaded (`finishedLoading`).
     @ObservationIgnored private var waitingForLoad: [CheckedContinuation<Void, Never>] = []
     /// The thread's focused message: where `n`/`p` move from (and, once they
@@ -159,6 +164,10 @@ public final class ReaderModel {
     /// Counts what somebody chose to read here: an opening, or a message
     /// expanded, collapsed or moved to. One that waits for a read leaves
     /// alone what was chosen after it.
+    ///
+    /// The main window's count (`UserChoices`) does not do for that: what is
+    /// chosen elsewhere in the window takes nothing from a conversation that
+    /// was opened here, and a message window's reader has nothing to do with it.
     @ObservationIgnored private(set) var choices: Int = 0
     /// The mailbox of the row the conversation was opened with last, or the
     /// first one a refresh found when that was not known.
@@ -499,6 +508,28 @@ public final class ReaderModel {
         _ row: MessageRow, conversation: Bool, expanding target: UInt64? = nil, highlight: SearchHighlight? = nil,
         opening: ReaderOpening = .ofRow, isChoice: Bool = true
     ) async -> [MessageRow] {
+        await finishShow(
+            beginShow(
+                row, conversation: conversation, expanding: target, highlight: highlight, opening: opening,
+                isChoice: isChoice))
+    }
+
+    /// The part of `show` that waits for nothing: the reader is about the
+    /// row from here on, and shows that its conversation loads.
+    ///
+    /// - Parameters:
+    ///   - row: The list row.
+    ///   - conversation: Whether to show the row's conversation.
+    ///   - target: A message of the conversation to expand; `nil` for the default choice.
+    ///   - highlight: The words to show highlighted; `nil` for none.
+    ///   - opening: Which mailbox it counts as opened from.
+    ///   - isChoice: Whether it counts in `choices`.
+    /// - Returns: The load, for `finishShow`.
+    func beginShow(
+        _ row: MessageRow, conversation: Bool, expanding target: UInt64? = nil, highlight: SearchHighlight? = nil,
+        opening: ReaderOpening = .ofRow, isChoice: Bool = true
+    ) -> ReaderLoad {
+        expandedAt = .now
         loadingMailbox = row.mailboxId
         switch opening {
         case .ofRow:
@@ -518,7 +549,6 @@ public final class ReaderModel {
             quickReplyRequests += 1
         }
         loads += 1
-        let load: Int = loads
         toExpand = []
         refreshAfterLoad = nil
         isPartial = false
@@ -542,9 +572,24 @@ public final class ReaderModel {
         if !pinnedOutgoing {
             outgoing = []
         }
+        return ReaderLoad(number: loads, row: row, conversation: conversation, target: target)
+    }
+
+    /// Read the conversation of a row that began to show, and expand its messages.
+    ///
+    /// - Parameter opening: What `beginShow` returned.
+    /// - Returns: The messages expanded (to be marked read); none, and
+    ///   nothing is read, when something else is shown by now.
+    func finishShow(_ opening: ReaderLoad) async -> [MessageRow] {
+        let load: Int = opening.number
+        guard load == loads else {
+            return []
+        }
+        let row: MessageRow = opening.row
+        let target: UInt64? = opening.target
         var messages: [MessageRow] = [row]
         var waiting: [OutboxEntry] = []
-        if conversation {
+        if opening.conversation {
             let service: MailService = self.service
             let threadID: Int64 = row.threadId
             let loadsThread: Bool = row.threadCount > 1 || target != nil
@@ -640,13 +685,26 @@ public final class ReaderModel {
     /// - Returns: The message if it was newly expanded, else nothing.
     @discardableResult
     public func expand(_ id: UInt64, isChoice: Bool = true) async -> [MessageRow] {
+        guard let arrival = beginExpand(id, isChoice: isChoice) else {
+            return []
+        }
+        return await finishFocus(arrival)
+    }
+
+    /// The part of `expand` that waits for nothing: the message has the focus.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - isChoice: Whether it counts in `choices`.
+    /// - Returns: The message, for `finishFocus`; `nil` when it is not shown.
+    func beginExpand(_ id: UInt64, isChoice: Bool = true) -> FocusMove? {
         choices += isChoice ? 1 : 0
         expandedOnArrival = nil
         if missingID != nil {
             // The user turned to a message that is shown.
             askedID = nil
         }
-        return await open(id, focusing: true)
+        return beginOpen(id, focusing: true)
     }
 
     /// Expand a message, rendering it if needed.
@@ -656,18 +714,44 @@ public final class ReaderModel {
     ///   - focusing: Whether the focus moves to it.
     /// - Returns: The message if it was newly expanded, else nothing.
     private func open(_ id: UInt64, focusing: Bool) async -> [MessageRow] {
-        guard let index = state.messages.firstIndex(where: { $0.id == id }) else {
+        guard let arrival = beginOpen(id, focusing: focusing) else {
             return []
+        }
+        return await finishFocus(arrival)
+    }
+
+    /// The part of `open` that waits for nothing: the message is expanded, its text may still be missing.
+    ///
+    /// - Parameters:
+    ///   - id: The message.
+    ///   - focusing: Whether the focus moves to it.
+    /// - Returns: The message, for `finishFocus`; `nil` when it is not shown.
+    private func beginOpen(_ id: UInt64, focusing: Bool) -> FocusMove? {
+        guard let message = state.messages.first(where: { $0.id == id }) else {
+            return nil
         }
         if focusing {
             focusedID = id
         }
-        let wasExpanded: Bool = state.messages[index].isExpanded
-        update(id) { $0.isExpanded = true }
-        if case .notLoaded = state.messages[index].body {
-            await render(id, withDetails: true)
+        if focusing {
+            expandedAt = .now
         }
-        return wasExpanded ? [] : state.messages.filter { $0.id == id }.map(\.message)
+        update(id) { $0.isExpanded = true }
+        return FocusMove(id: id, wasExpanded: message.isExpanded)
+    }
+
+    /// Render the message the focus came to, if needed.
+    ///
+    /// - Parameter arrival: The message.
+    /// - Returns: The message if it was newly expanded (to be marked read), else nothing.
+    func finishFocus(_ arrival: FocusMove) async -> [MessageRow] {
+        guard let message = state.messages.first(where: { $0.id == arrival.id }) else {
+            return []
+        }
+        if case .notLoaded = message.body {
+            await render(arrival.id, withDetails: true)
+        }
+        return arrival.wasExpanded ? [] : state.messages.filter { $0.id == arrival.id }.map(\.message)
     }
 
     /// Expand a collapsed message, or collapse an expanded one (a click on its header).
@@ -676,8 +760,19 @@ public final class ReaderModel {
     /// - Returns: The message if it was newly expanded.
     @discardableResult
     public func toggle(_ id: UInt64) async -> [MessageRow] {
-        guard let message = state.messages.first(where: { $0.id == id }) else {
+        guard let arrival = beginToggle(id) else {
             return []
+        }
+        return await finishFocus(arrival)
+    }
+
+    /// The part of `toggle` that waits for nothing.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The message when it expands, for `finishFocus`; else `nil`.
+    func beginToggle(_ id: UInt64) -> FocusMove? {
+        guard let message = state.messages.first(where: { $0.id == id }) else {
+            return nil
         }
         if message.isExpanded {
             choices += 1
@@ -688,9 +783,9 @@ public final class ReaderModel {
             if focusedID == id {
                 focusedID = state.messages.last { $0.isExpanded }?.id
             }
-            return []
+            return nil
         }
-        return await expand(id)
+        return beginExpand(id)
     }
 
     /// Move the focus to the next or previous message of the thread (`n`/`p`);
@@ -704,12 +799,23 @@ public final class ReaderModel {
     /// - Returns: The message if it was newly expanded (to be marked read).
     @discardableResult
     public func focus(by delta: Int) async -> [MessageRow] {
-        let messages: [ThreadMessage] = state.messages
-        guard !messages.isEmpty else {
+        guard let arrival = moveFocus(by: delta) else {
             return []
         }
+        return await finishFocus(arrival)
+    }
+
+    /// The part of `focus(by:)` that waits for nothing.
+    ///
+    /// - Parameter delta: Steps; positive moves to newer messages.
+    /// - Returns: Where the focus came to, for `finishFocus`; `nil` when it stayed.
+    func moveFocus(by delta: Int) -> FocusMove? {
+        let messages: [ThreadMessage] = state.messages
+        guard !messages.isEmpty else {
+            return nil
+        }
         let current: Int = messages.firstIndex { $0.id == focusedID } ?? (messages.count - 1)
-        return await focus(index: min(max(current + delta, 0), messages.count - 1))
+        return moveFocus(index: min(max(current + delta, 0), messages.count - 1))
     }
 
     /// Jump the focus to the first or last message of the thread
@@ -720,13 +826,24 @@ public final class ReaderModel {
     /// - Returns: The message if it was newly expanded (to be marked read).
     @discardableResult
     public func focus(end: ThreadEnd) async -> [MessageRow] {
-        let count: Int = state.messages.count
-        guard count > 0 else {
+        guard let arrival = moveFocus(end: end) else {
             return []
         }
+        return await finishFocus(arrival)
+    }
+
+    /// The part of `focus(end:)` that waits for nothing.
+    ///
+    /// - Parameter end: The end to jump to.
+    /// - Returns: Where the focus came to, for `finishFocus`; `nil` when it stayed.
+    func moveFocus(end: ThreadEnd) -> FocusMove? {
+        let count: Int = state.messages.count
+        guard count > 0 else {
+            return nil
+        }
         switch end {
-        case .first: return await focus(index: 0)
-        case .last: return await focus(index: count - 1)
+        case .first: return moveFocus(index: 0)
+        case .last: return moveFocus(index: count - 1)
         }
     }
 
@@ -735,12 +852,12 @@ public final class ReaderModel {
     /// arrived on expands (opening the "Older messages" row when it is folded).
     ///
     /// - Parameter target: The index in `state.messages` (oldest first); must be valid.
-    /// - Returns: The message if it was newly expanded (to be marked read).
-    private func focus(index target: Int) async -> [MessageRow] {
+    /// - Returns: Where the focus came to, for `finishFocus`; `nil` when it stayed.
+    private func moveFocus(index target: Int) -> FocusMove? {
         let messages: [ThreadMessage] = state.messages
         let current: Int = messages.firstIndex { $0.id == focusedID } ?? (messages.count - 1)
         guard target != current || focusedID == nil else {
-            return []
+            return nil
         }
         choices += 1
         if let left = focusedID, left == expandedOnArrival {
@@ -754,7 +871,7 @@ public final class ReaderModel {
         expandedOnArrival = wasExpanded ? nil : arriving.id
         showsFocus = true
         focusMoves += 1
-        return await open(arriving.id, focusing: true)
+        return beginOpen(arriving.id, focusing: true)
     }
 
     /// Carry out a link of a message's remote content note, then render the
@@ -1052,6 +1169,12 @@ public final class ReaderModel {
         }
         quickReply = nil
         old.compose.beginClose()
+    }
+
+    /// Count that the conversation was opened here again, before it is known
+    /// what of it is to be loaded.
+    func noteChoice() {
+        choices += 1
     }
 
     /// Show nothing.

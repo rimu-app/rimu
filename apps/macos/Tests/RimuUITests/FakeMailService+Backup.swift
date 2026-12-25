@@ -32,6 +32,13 @@ final class FakeBackupStore: @unchecked Sendable {
         lock.withLock { failure = error }
     }
 
+    /// Say what a file holds.
+    ///
+    /// - Parameter contents: The contents.
+    func setContents(_ contents: BackupContents) {
+        lock.withLock { self.contents = contents }
+    }
+
     /// Say when the newest automatic backup was made.
     ///
     /// - Parameter date: The time; `nil` for no backup.
@@ -106,13 +113,16 @@ final class FakeBackupStore: @unchecked Sendable {
     /// - Parameters:
     ///   - createdAt: When it was made.
     ///   - counts: The numbers.
+    ///   - omittedFiles: The files that are not in it.
+    ///   - without: What is lost with them.
     /// - Returns: The contents.
     static func contents(
-        createdAt: Date = Date(timeIntervalSince1970: 1_797_000_000), counts: BackupCounts = counts()
+        createdAt: Date = Date(timeIntervalSince1970: 1_797_000_000), counts: BackupCounts = counts(),
+        omittedFiles: [OmittedFile] = [], without: BackupLosses = BackupLosses()
     ) -> BackupContents {
         BackupContents(
             createdAt: Int64(createdAt.timeIntervalSince1970), appVersion: "1.0", accounts: [], counts: counts, fileBytes: 0,
-            missingFiles: 0)
+            missingFiles: UInt32(omittedFiles.count), omittedFiles: omittedFiles, without: without)
     }
 
     /// What an import did.
@@ -120,11 +130,14 @@ final class FakeBackupStore: @unchecked Sendable {
     /// - Parameters:
     ///   - added: What was added.
     ///   - accounts: The accounts to sign in to.
+    ///   - lost: What could not be put back.
     /// - Returns: The report.
-    static func result(added: BackupCounts = counts(), accounts: [AccountToSignIn] = []) -> ImportResult {
+    static func result(
+        added: BackupCounts = counts(), accounts: [AccountToSignIn] = [], lost: BackupLosses = BackupLosses()
+    ) -> ImportResult {
         ImportResult(
             createdAt: 0, added: added, alreadyThere: counts(), unusable: 0, missingFiles: 0, rulesSwitchedOff: 0,
-            rulesWithoutFolder: 0, snoozesWaiting: 0, accountsToSignIn: accounts)
+            rulesWithoutFolder: 0, snoozesWaiting: 0, accountsToSignIn: accounts, lost: lost)
     }
 }
 

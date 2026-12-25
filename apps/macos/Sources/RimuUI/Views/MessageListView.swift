@@ -21,8 +21,12 @@ struct MessageListView: View {
             if let error = model.list.loadError {
                 errorBanner(error)
             }
+            if let banner = model.backup.recoveryLoss {
+                StatusBanner(content: banner, icon: .draft)
+                    .padding(8)
+            }
             if let banner = model.heldMessagesBanner {
-                StatusBanner(content: banner, icon: .draft) { Task { await model.showHeldMessages() } }
+                StatusBanner(content: banner, icon: .draft) { model.startShowingHeldMessages() }
                     .padding(8)
             }
             content
@@ -54,15 +58,8 @@ struct MessageListView: View {
     @ViewBuilder
     private var content: some View {
         let list: MessageListModel = model.list
-        if model.sidebar.hasLoaded && model.sidebar.sections.isEmpty && model.sidebar.loadError == nil {
-            VStack(spacing: 12) {
-                EmptyStateView(icon: .user, title: "No accounts yet", message: "Add your first account to start.")
-                    .frame(maxHeight: 140)
-                RimuButton(title: "Add Account…", kind: .primary) {
-                    Task { await model.perform(.addAccount) }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        if model.hasNoAccount {
+            NoAccountView { model.beginOnboarding() }
         } else if list.source == .outbox {
             OutboxListView(model: model, focus: focus, rightClicks: rightClicks)
         } else if list.rows.isEmpty && !list.isLoading && list.loadError == nil && localDrafts.isEmpty
@@ -104,8 +101,7 @@ struct MessageListView: View {
                         groupHeader("Drafts on this Mac")
                         ForEach(localDrafts, id: \.id) { draft in
                             DraftRowView(draft: draft) {
-                                let id: Int64 = draft.id
-                                Task { await model.openSavedDraft(id) }
+                                model.startOpeningSavedDraft(draft.id)
                             }
                         }
                     }
@@ -133,7 +129,7 @@ struct MessageListView: View {
                                 isExpanded: model.list.hasChildren(row) ? expanded : nil,
                                 onToggle: {
                                     let id: UInt64 = row.id
-                                    Task { await model.toggleThread(id) }
+                                    model.startTogglingThread(id)
                                 },
                                 avatar: avatar(of: row),
                                 logos: model.logos
@@ -147,7 +143,7 @@ struct MessageListView: View {
                                 // ⌘-click toggles the row in the selection, ⇧-click selects a range,
                                 // ⌥-click opens a tab and the second click of a double-click a window.
                                 let click: RowClick.Action = Self.currentClick()
-                                Task { await model.rowClicked(id, click) }
+                                model.startClick(id, click)
                             }
                             .rowAccessibilityActions(
                                 model: model, subject: .conversation(row.id),
@@ -155,7 +151,7 @@ struct MessageListView: View {
                             ) {
                                 focus.wrappedValue = .list
                                 let id: UInt64 = row.id
-                                Task { await model.activateRow(.conversation(id)) }
+                                model.startActivating(.conversation(id))
                             }
                             .accessibilityFocused($spokenRow, equals: ListItem.conversation(row.id))
                             .onAppear {
@@ -228,13 +224,13 @@ struct MessageListView: View {
                 let messageID: UInt64 = message.id
                 // A child row cannot be multi-selected: ⌘-click selects its conversation.
                 let click: RowClick.Action = Self.currentClick()
-                Task { await model.childClicked(row: rowID, message: messageID, click) }
+                model.startChildClick(row: rowID, message: messageID, click)
             }
             .rowAccessibilityActions(model: model, subject: .child(row: row.id, message: message.id)) {
                 focus.wrappedValue = .list
                 let rowID: UInt64 = row.id
                 let messageID: UInt64 = message.id
-                Task { await model.activateRow(.child(row: rowID, message: messageID)) }
+                model.startActivating(.child(row: rowID, message: messageID))
             }
             .accessibilityFocused($spokenRow, equals: ListItem.child(row: row.id, message: message.id))
         }

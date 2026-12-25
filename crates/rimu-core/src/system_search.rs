@@ -7,7 +7,7 @@
 
 use rimu_mime::{no_extract, parse_message};
 use rimu_model::{Address, DocId};
-use rimu_store::ThreadId;
+use rimu_store::{MessageFile, ThreadId};
 
 use crate::{Core, Result};
 
@@ -52,8 +52,10 @@ impl Core {
     /// The next messages to hand to the system's index, newest first.
     ///
     /// Input: the maximum number of messages. Mail only in Trash or Junk and
-    /// drafts are left out. Each message is read from its raw file; one that
-    /// cannot be read or parsed is returned with what the store knows
+    /// drafts are left out, and so is mail whose text is withheld until it is
+    /// known what may be shown of it. Each message is read from its raw file;
+    /// one that cannot be read, holds another message or cannot be parsed is
+    /// returned with what the store knows
     /// (subject, sender, preview), so the queue always drains. Returns the
     /// documents; empty when nothing waits. Call
     /// [`Core::mark_system_search_listed`] once the system accepted them.
@@ -62,7 +64,10 @@ impl Core {
         let mut docs = Vec::with_capacity(ids.len());
         for summary in self.store.summaries(&ids)? {
             let account = self.store.account(self.store.message_account(summary.doc_id)?)?.email;
-            let parsed = self.store.raw_message(summary.doc_id).ok().and_then(|raw| parse_message(&raw, &no_extract));
+            let parsed = match self.store.message_file(summary.doc_id) {
+                Ok(MessageFile::Read(raw)) => parse_message(&raw, &no_extract),
+                Ok(MessageFile::Purged | MessageFile::Unreadable) | Err(_) => None,
+            };
             let doc = match parsed {
                 Some(parsed) => SystemSearchDoc {
                     doc_id: summary.doc_id,

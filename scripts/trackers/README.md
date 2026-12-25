@@ -15,10 +15,19 @@ This asks GitHub for Trocker's newest commit, downloads its `LICENSE` and
 `chrome/tracker-data.js` into a temporary folder (read as text only), stops
 if the licence is no longer Apache 2.0 or a vendor code has no display name,
 and otherwise rewrites the list with a larger revision and today's date and
-updates the pinned commit in `THIRD_PARTY_NOTICES.md` and below. When the
-entries are unchanged it writes nothing. `--check` only reports what would
+updates the pinned commit in `THIRD_PARTY_NOTICES.md` and the whole recipe
+below (commit, checksum, revision, date, counts; it finds them by the words
+around them, so reword the recipe together with `pinned_guide.py`). When the
+entries are unchanged it writes nothing. The list is written last, so after a
+run that was cut short run it again. `--check` only reports what would
 change (exit status 1 when something would); `--commit <id>` uses a given
 commit. Afterwards run `cargo test -p rimu-render` and review `git diff`.
+
+The script's tests need no network:
+
+```bash
+python3 -m unittest discover -s scripts/trackers/tests
+```
 
 ## By hand
 

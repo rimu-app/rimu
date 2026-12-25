@@ -21,8 +21,9 @@ extension AppModel {
 
     /// Whether the toolbar shows the filter buttons: the list takes filters
     /// and the toolbar's title is the mailbox's, not a mail tab's subject.
+    /// Not without an account.
     public var showsQuickFilterButtons: Bool {
-        tabs.active == nil && showsQuickFilters
+        tabs.active == nil && showsQuickFilters && !hasNoAccount
     }
 
     /// Whether a unified mailbox takes quick filters.
@@ -53,9 +54,26 @@ extension AppModel {
         } else {
             filters.insert(filter)
         }
-        tabs.selectMailbox()
-        reader.clear()
-        await list.setFilters(filters)
+        noteChoice(.list)
+        await changing(.list) {
+            revealMailboxTab()
+            reader.clear()
+            await list.setFilters(filters)
+            if list.filters == filters, list.loadError == nil {
+                runningTurn?.arrive()
+            }
+        }
+    }
+
+    /// Carry out `toggleQuickFilter` from a click: commands given from now on
+    /// wait for the list.
+    ///
+    /// - Parameter filter: The filter.
+    /// - Returns: The task.
+    @discardableResult
+    func startTogglingFilter(_ filter: QuickFilter) -> Task<Void, Never> {
+        noteChoice(.list)
+        return startChanging(.list) { await self.toggleQuickFilter(filter) }
     }
 
     /// Why a filter command cannot run now.

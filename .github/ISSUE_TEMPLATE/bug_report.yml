@@ -1,0 +1,60 @@
+name: Bug report
+description: Something in Rimu does not work as it should
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. **Use made-up examples**: names like Anna, addresses at `example.com`.
+        Never attach a real message, a backup (`.rimubackup`), a data directory, or a password, token or key.
+
+        Is it a security problem? Report it privately instead: [how](https://github.com/rimu-app/rimu/blob/main/SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: If a certain message causes it, describe its shape (HTML or text, attachments, language) or write a small made-up one that does the same.
+      placeholder: |
+        1. Open …
+        2. Press …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Rimu
+      description: The version and build in Settings › General, or the commit you built.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: macOS version and Mac
+      placeholder: macOS 26.2, Apple silicon
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Mail provider
+      description: Only the provider (Gmail, Fastmail, own server with Dovecot), never your address.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines
+      description: >-
+        Only the few lines that matter, and read them first. The Activity window's log and `RIMU_LOG` output can
+        name your accounts, servers and folders, and repeat what a server said. Replace those.
+      render: text
+  - type: checkboxes
+    id: clean
+    attributes:
+      label: Before you send
+      options:
+        - label: I replaced every real name, address, server and message text with a made-up one.
+          required: true

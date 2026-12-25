@@ -190,7 +190,7 @@ final class ComposeTests: XCTestCase {
     // MARK: Send and undo
 
     /// Send queues the message, closes the window (phase `.sent`), offers
-    /// undo; undo calls `cancelSend` and reopens the intact draft.
+    /// undo; undo makes it a saved draft and reopens the intact draft.
     func testSendOffersUndoAndUndoRestoresTheDraft() async throws {
         let service: FakeMailService = makeService()
         let model: AppModel = await makeModel(service)
@@ -207,18 +207,19 @@ final class ComposeTests: XCTestCase {
         XCTAssertEqual(draft.phase, .sent(outboxID: 100))
         XCTAssertEqual(service.sentDrafts.first?.to, ["anna@example.com", "bob@example.com"])
         XCTAssertEqual(service.sentDrafts.first?.subject, "Hello")
-        XCTAssertEqual(model.undo.offer?.kind, .send(outboxID: 100, draftID: draft.id))
+        XCTAssertEqual(model.undo.offer?.kind, .send(outboxID: 100))
         XCTAssertEqual(model.undo.offer?.label, "Sending…")
 
         await model.perform(.undo)
 
-        XCTAssertEqual(service.cancelledSends, [100])
         XCTAssertEqual(draft.phase, .editing)
         XCTAssertEqual(draft.draft.subject, "Hello")
         XCTAssertEqual(draft.draft.markdown, "Hi there\n\n-- \nGleb")
         XCTAssertEqual(model.compose.takePendingOpen(), [draft.id], "the window opens again")
         XCTAssertNil(model.undo.offer)
         XCTAssertEqual(service.mainThreadCalls, 0)
+        XCTAssertEqual(try service.outbox(accountId: 1).count, 0)
+        XCTAssertEqual(try service.drafts().map(\.subject), ["Hello"])
     }
 
     /// The Outbox counts a queued message after a send.

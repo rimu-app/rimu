@@ -5,15 +5,23 @@
 //! word is expanded against the term dictionaries into real terms (exact,
 //! same-stem variants, prefix completions, typo corrections), each with a
 //! weight. The query builder then scores them with BM25 like normal terms.
+//!
+//! The terms are shown to the user (corrections, marked words), and a
+//! dictionary also has words of messages that a search may not use: those
+//! passed over, and deleted ones until their segment is merged. So a term
+//! counts only when a message that may be used has it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use rimu_model::DocId;
+use tantivy::columnar::Column;
+use tantivy::postings::TermInfo;
 use tantivy::query::FuzzyTermQuery;
-use tantivy::schema::Field;
-use tantivy::termdict::TermDictionary;
-use tantivy::{Searcher, Term};
+use tantivy::schema::{Field, IndexRecordOption};
+use tantivy::{DocSet, InvertedIndexReader, Searcher, SegmentReader, Term, TERMINATED};
 
 use crate::build::stem;
+use crate::schema::DOC_ID_FIELD;
 use crate::typos::typo_distance;
 
 /// Weight of the word itself.
@@ -53,7 +61,8 @@ pub struct Expanded {
     pub more_completions: bool,
 }
 
-/// Terms found in the dictionaries, with their summed document frequency.
+/// Terms found in the dictionaries, with their summed document frequency. That
+/// no usable message has a term is not looked at yet ([`Expander::occurs`]).
 struct Scan {
     /// Term → number of documents with it.
     terms: HashMap<String, u64>,
@@ -66,38 +75,69 @@ struct Scan {
 pub struct Expander<'a> {
     /// Searcher whose segments' term dictionaries are scanned.
     searcher: &'a Searcher,
+    /// The messages passed over, whose words do not count.
+    stale: &'a HashSet<DocId>,
+    /// The message of each document, by segment; empty when none is passed
+    /// over, `None` for a segment that does not tell.
+    messages: Vec<Option<Column<u64>>>,
 }
 
 impl<'a> Expander<'a> {
     /// Create an expander over `searcher`'s segments.
     ///
-    /// Returns the expander borrowing `searcher`.
-    pub fn new(searcher: &'a Searcher) -> Self {
-        Self { searcher }
+    /// Inputs: the searcher and the messages it passes over
+    /// ([`crate::SearchOptions::stale`]). Returns the expander borrowing both.
+    pub fn new(searcher: &'a Searcher, stale: &'a HashSet<DocId>) -> Self {
+        let segments = if stale.is_empty() { &[] } else { searcher.segment_readers() };
+        let messages = segments.iter().map(|segment| segment.fast_fields().u64(DOC_ID_FIELD).ok()).collect();
+        Self { searcher, stale, messages }
     }
 
-    /// Call `f` with every term dictionary of `fields` in every segment.
-    fn each_dict(&self, fields: &[Field], mut f: impl FnMut(&TermDictionary)) {
-        for seg in self.searcher.segment_readers() {
-            for &field in fields {
-                if let Ok(inv) = seg.inverted_index(field) {
-                    f(inv.terms());
-                }
-            }
-        }
-    }
-
-    /// Total document frequency of `term` across `fields` and segments.
+    /// Call `f` with the index of each of `fields` in every segment, until it
+    /// returns true.
     ///
-    /// Returns 0 when the term does not occur.
-    pub fn doc_freq(&self, fields: &[Field], term: &str) -> u64 {
-        let mut df = 0u64;
-        self.each_dict(fields, |d| {
-            if let Ok(Some(info)) = d.get(term.as_bytes()) {
-                df += u64::from(info.doc_freq);
+    /// Returns whether it did.
+    fn any_index(&self, fields: &[Field], mut f: impl FnMut(usize, &SegmentReader, &InvertedIndexReader) -> bool) -> bool {
+        self.searcher.segment_readers().iter().enumerate().any(|(ord, segment)| {
+            fields.iter().any(|&field| segment.inverted_index(field).is_ok_and(|index| f(ord, segment, &index)))
+        })
+    }
+
+    /// Whether a message that may be used has a term.
+    ///
+    /// Inputs: the segment with its number, the index of a field in it, and
+    /// where that has the term. Reads the term's messages up to the first
+    /// usable one, or none when the segment has only such. Returns false also
+    /// when they cannot be read.
+    fn in_use(&self, ord: usize, segment: &SegmentReader, index: &InvertedIndexReader, term: &TermInfo) -> bool {
+        if self.stale.is_empty() && !segment.has_deletes() {
+            return term.doc_freq > 0;
+        }
+        let Ok(mut postings) = index.read_postings_from_terminfo(term, IndexRecordOption::Basic) else { return false };
+        let is_passed_over = |doc| {
+            !self.stale.is_empty()
+                && self.messages[ord]
+                    .as_ref()
+                    .and_then(|messages| messages.first(doc))
+                    .is_none_or(|message| self.stale.contains(&message))
+        };
+        let mut doc = postings.doc();
+        while doc != TERMINATED {
+            if !segment.is_deleted(doc) && !is_passed_over(doc) {
+                return true;
             }
-        });
-        df
+            doc = postings.advance();
+        }
+        false
+    }
+
+    /// Whether a message that may be used has `term` in one of `fields`.
+    fn occurs(&self, fields: &[Field], term: &str) -> bool {
+        self.any_index(fields, |ord, segment, index| {
+            index.terms().get(term.as_bytes()).is_ok_and(|info| {
+                info.is_some_and(|info| self.in_use(ord, segment, index, &info))
+            })
+        })
     }
 
     /// Terms of `fields` starting with `prefix`, scanning at most
@@ -108,8 +148,8 @@ impl<'a> Expander<'a> {
     fn prefix_terms(&self, fields: &[Field], prefix: &str) -> Scan {
         let mut out: HashMap<String, u64> = HashMap::new();
         let mut complete = true;
-        self.each_dict(fields, |d| {
-            let Ok(mut stream) = d.range().ge(prefix.as_bytes()).into_stream() else { return };
+        self.any_index(fields, |_, _, index| {
+            let Ok(mut stream) = index.terms().range().ge(prefix.as_bytes()).into_stream() else { return false };
             let mut scanned = 0;
             while stream.advance() {
                 let key = stream.key();
@@ -125,23 +165,25 @@ impl<'a> Expander<'a> {
                     *out.entry(s.to_string()).or_default() += u64::from(stream.value().doc_freq);
                 }
             }
+            false
         });
         Scan { terms: out, complete }
     }
 
-    /// Whether any term of `fields` starts with `prefix`.
+    /// Whether any term of `fields` that occurs in a usable message starts
+    /// with `prefix`.
     ///
     /// Returns true at the first one found.
     fn has_completion(&self, fields: &[Field], prefix: &str) -> bool {
-        let mut found = false;
-        self.each_dict(fields, |d| {
-            if found {
-                return;
+        self.any_index(fields, |ord, segment, index| {
+            let Ok(mut stream) = index.terms().range().ge(prefix.as_bytes()).into_stream() else { return false };
+            while stream.advance() && stream.key().starts_with(prefix.as_bytes()) {
+                if self.in_use(ord, segment, index, stream.value()) {
+                    return true;
+                }
             }
-            let Ok(mut stream) = d.range().ge(prefix.as_bytes()).into_stream() else { return };
-            found = stream.advance() && stream.key().starts_with(prefix.as_bytes());
-        });
-        found
+            false
+        })
     }
 
     /// Terms of `fields` within `distance` edits of `token` (transpositions
@@ -170,10 +212,11 @@ impl<'a> Expander<'a> {
 
     /// The indexed word the search uses in place of a mistyped `token`, if any.
     ///
-    /// Rule (deterministic): a word is corrected only when (1) the exact
-    /// token has document frequency 0 in `fields`, (2) it has no same-stem
-    /// variant in use: not (stem != token && stem has >= 3 chars && stem has
-    /// df > 0), (3) when it is the word being typed (`is_prefix`) with >= 2
+    /// Rule (deterministic; words that no usable message has count as not
+    /// indexed): a word is corrected only when (1) the exact
+    /// token does not occur in `fields`, (2) it has no same-stem
+    /// variant in use: not (stem != token && stem has >= 3 chars && stem
+    /// occurs), (3) when it is the word being typed (`is_prefix`) with >= 2
     /// chars, no indexed term starts with it (a completion is not a
     /// correction), and (4) the token has typo tolerance
     /// (`typo_distance(token) > 0`, i.e. 4+ chars and no digit). Then among the indexed
@@ -190,11 +233,11 @@ impl<'a> Expander<'a> {
     /// not corrected.
     pub fn correction(&self, fields: &[Field], token: &str, is_prefix: bool) -> Option<String> {
         let chars = token.chars().count();
-        if self.doc_freq(fields, token) > 0 {
+        if self.occurs(fields, token) {
             return None;
         }
         let stemmed = stem(token);
-        if stemmed != token && stemmed.chars().count() >= 3 && self.doc_freq(fields, &stemmed) > 0 {
+        if stemmed != token && stemmed.chars().count() >= 3 && self.occurs(fields, &stemmed) {
             return None;
         }
         if is_prefix && chars >= 2 && self.has_completion(fields, token) {
@@ -204,20 +247,23 @@ impl<'a> Expander<'a> {
         if distance == 0 {
             return None;
         }
-        self.fuzzy_terms(fields, token, distance)
+        let mut near: Vec<_> = self
+            .fuzzy_terms(fields, token, distance)
             .into_iter()
             .map(|(term, df)| {
                 let edits = strsim::damerau_levenshtein(&term, token);
                 let other_length = term.chars().count() != chars;
                 (edits, other_length, std::cmp::Reverse(df), term)
             })
-            .min()
-            .map(|(_, _, _, term)| term)
+            .collect();
+        near.sort();
+        near.into_iter().map(|(_, _, _, term)| term).find(|term| self.occurs(fields, term))
     }
 
     /// Expand one analyzed token searched in `fields`.
     ///
-    /// The exact token is always included. Same-stem variants are added only
+    /// The exact token is always included, every other term only when a
+    /// message that may be used has it in one of the fields. Same-stem variants are added only
     /// when the token or its stem occurs in the index (so a typo's odd stem
     /// does not drag in unrelated words). With `is_prefix`, completions are
     /// added, most frequent first. With `typos`, typo corrections are added for
@@ -240,10 +286,9 @@ impl<'a> Expander<'a> {
         };
 
         let chars = token.chars().count();
-        let token_df = self.doc_freq(fields, token);
         let stemmed = stem(token);
         if stemmed.chars().count() >= 3 && stemmed != token {
-            let stem_known = token_df > 0 || self.doc_freq(fields, &stemmed) > 0;
+            let stem_known = self.occurs(fields, token) || self.occurs(fields, &stemmed);
             if stem_known {
                 for (term, df) in self.prefix_terms(fields, &stemmed).terms {
                     if stem(&term) == stemmed {
@@ -277,7 +322,8 @@ impl<'a> Expander<'a> {
             // Morphological variants of the most common corrections
             // (`invoce` → `invoice` → `invoices`).
             corrections.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.cmp(&a.2)));
-            for (corr, w, _) in corrections.into_iter().filter(|c| c.1 < W_EXACT).take(MAX_CORRECTION_STEMS) {
+            let common = corrections.into_iter().filter(|c| c.1 < W_EXACT && self.occurs(fields, &c.0));
+            for (corr, w, _) in common.take(MAX_CORRECTION_STEMS) {
                 let s = stem(&corr);
                 if s.chars().count() < 3 {
                     continue;
@@ -293,7 +339,11 @@ impl<'a> Expander<'a> {
 
         let mut extra: Vec<(String, f32, u64)> = best.into_iter().map(|(t, (w, df))| (t, w, df)).collect();
         extra.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.cmp(&a.2)).then(a.0.cmp(&b.0)));
-        more_completions |= completing && extra.iter().skip(MAX_EXPANSIONS).any(|e| e.0.starts_with(token));
+        // Best first, only as many as are kept and the first one left out.
+        let mut rest = extra.into_iter().filter(|e| self.occurs(fields, &e.0));
+        let mut extra: Vec<(String, f32, u64)> = rest.by_ref().take(MAX_EXPANSIONS + 1).collect();
+        more_completions |=
+            completing && extra.iter().skip(MAX_EXPANSIONS).cloned().chain(rest).any(|e| e.0.starts_with(token));
         if let Some(first_out) = extra.get(MAX_EXPANSIONS).filter(|e| e.1 == W_PREFIX).map(|e| e.2) {
             let keep = extra.partition_point(|e| e.1 > W_PREFIX || (e.1 == W_PREFIX && e.2 > first_out));
             extra.truncate(keep);

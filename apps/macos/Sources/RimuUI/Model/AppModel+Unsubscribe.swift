@@ -57,7 +57,10 @@ extension AppModel {
         unsubscribe.sending.insert(messageID)
         defer { unsubscribe.sending.remove(messageID) }
         do {
-            try await Background.run { try service.unsubscribeOneClick(messageId: messageID) }
+            // A snapshot run shows the result without asking the sender's server.
+            if environment.startsServices {
+                try await Background.run { try service.unsubscribeOneClick(messageId: messageID) }
+            }
         } catch {
             if reader.unsubscribePopover == messageID, case .oneClick(let host)? = unsubscribe.offers[messageID]?.method {
                 reader.unsubscribeFailed = true
@@ -113,29 +116,50 @@ extension AppModel {
         } else {
             deliverAll()
         }
+        runningTurn?.arrive()
         await outbox.refresh()
     }
 
-    /// Undo the unsubscribe email: take it out of the outbox and show the
-    /// link again. Too late, and the notice says so and the mark stays.
+    /// Carry out `unsubscribe` from a click. Undo given from now on is about
+    /// the email it sends; a web page or a request to the list's server
+    /// holds nothing back.
     ///
     /// - Parameters:
-    ///   - outboxID: The queued email.
+    ///   - row: The message.
+    ///   - reader: The reader that shows it.
+    /// - Returns: The task.
+    @discardableResult
+    func startUnsubscribing(from row: MessageRow, in reader: ReaderModel) -> Task<Void, Never> {
+        guard acceptsClick(in: reader) else {
+            return Task {}
+        }
+        var change: TargetChange?
+        if case .link(let offer)? = unsubscribe.state(for: row.id), case .email = offer.method {
+            change = .flags
+        }
+        return startChanging(change) { await self.unsubscribe(from: row, in: reader) }
+    }
+
+    /// Show that an unsubscribe email was taken out of the outbox: its link
+    /// is there again. Too late, and the notice says so and the mark stays.
+    ///
+    /// - Parameters:
     ///   - sender: The list's sender address.
-    func undoUnsubscribeEmail(outboxID: Int64, sender: String) async {
-        delivery.cancelSend(outboxID: outboxID)
+    ///   - answer: What the core said (`askToTakeBack`).
+    /// - Returns: Whether it was taken back; a notice says why not.
+    func showUnsubscribeUndone(sender: String, answer: TimedUndoAnswer) async -> Bool {
+        await outbox.refresh()
+        guard tellWhetherCancelled(answer) else {
+            return false
+        }
         let service: MailService = self.service
         do {
-            let cancelled: Bool = try await Background.run { try service.cancelSend(outboxId: outboxID) }
-            await outbox.refresh()
-            guard cancelled else {
-                notice = "Too late to undo: the message is already on its way."
-                return
-            }
             try await Background.run { try service.setUnsubscribeRequested(address: sender, requested: false) }
             unsubscribe.mark(sender, requested: false)
+            return true
         } catch {
             notice = "Undo failed: \(ErrorText.describe(error))"
+            return false
         }
     }
 }

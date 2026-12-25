@@ -11,7 +11,7 @@ use std::collections::HashSet;
 
 use async_imap::Session;
 use rimu_core::Core;
-use rimu_store::{may_delete_for_good, Action, ActionId, ActionKind, Flags, PassFence};
+use rimu_store::{may_delete_for_good, Action, ActionId, ActionKind, Flags, PassFence, Refused};
 
 use crate::actions::{
     blocking, flag_names, open_to_change, refusal, store, under_fence, FlushReport, Opened, Sent, Server, NUMBERING_UNKNOWN,
@@ -123,16 +123,18 @@ impl Flush<'_> {
                 let done = under_fence(core, fence, || core.store().complete_batch(ids).map(Some))?;
                 self.report.applied += done.unwrap_or(0);
             }
-            Sent::Rejected(reason) => {
+            // A batch changes flags one way only, so there is no half to change back.
+            Sent::Rejected { reason, refused: _ } => {
                 tracing::warn!(?batch, reason, "server refused actions; rolling them back");
                 let dropped = under_fence(core, fence, || core.store().reject_batch(ids, &reason).map(Some))?;
                 self.report.rejected += dropped.unwrap_or(0);
             }
-            Sent::Postponed(reason) => {
+            Sent::Postponed { reason, refused } => {
                 let now = self.now;
-                let waits = under_fence(core, fence, || core.store().postpone_batch(ids, &reason, now).map(Some))?;
+                let waits =
+                    under_fence(core, fence, || core.store().postpone_batch(ids, &reason, refused == Refused::First, now).map(Some))?;
                 if waits == Some(false) {
-                    return self.record(group, ids, Sent::Rejected(reason));
+                    return self.record(group, ids, Sent::Rejected { reason, refused });
                 }
                 tracing::info!(?batch, reason, "server refused actions for now");
                 self.waiting.extend(group.iter().filter(|a| ids.contains(&a.id)).map(|a| a.doc_id));
@@ -174,7 +176,7 @@ async fn send<S: ImapStream>(
     let Some(target) = blocking(|| core.store().batch_to_send(&ids))? else { return Ok(vec![(ids, Sent::Gone)]) };
     if kind == ActionKind::Delete {
         if !may_delete_for_good(target.role) {
-            return Ok(vec![(ids, Sent::Rejected(rimu_store::StoreError::NotDeletable.to_string()))]);
+            return Ok(vec![(ids, Sent::refused_unsent(rimu_store::StoreError::NotDeletable.to_string()))]);
         }
         if server.is_gmail {
             ids = deletions::sort_out_elsewhere(core, ids, session, selected, &mut outcomes).await?;
@@ -194,7 +196,7 @@ async fn send<S: ImapStream>(
         return Err(account_removed());
     }
     let numbering = match target.uidvalidity {
-        Some(downloaded_under) if downloaded_under != server_validity => Some(Sent::Rejected(RENUMBERED.into())),
+        Some(downloaded_under) if downloaded_under != server_validity => Some(Sent::refused_unsent(RENUMBERED)),
         Some(_) => None,
         None => Some(Sent::Held(NUMBERING_UNKNOWN)),
     };
@@ -235,6 +237,7 @@ async fn set_flags<S: ImapStream>(
     remove: Flags,
 ) -> Result<Sent> {
     let set = uid_ranges(uids);
+    let mut changed = false;
     for (sign, flags) in [('+', add), ('-', remove)] {
         if flags == Flags::default() {
             continue;
@@ -242,8 +245,9 @@ async fn set_flags<S: ImapStream>(
         let query = format!("{sign}FLAGS.SILENT ({})", flag_names(flags));
         if let Some(reason) = refusal(store(session, &set, &query).await)? {
             // A STORE that was done already is harmless to repeat.
-            return Ok(Sent::refused(reason));
+            return Ok(if changed { Sent::refused_after_change(reason) } else { Sent::refused(reason) });
         }
+        changed = true;
     }
     Ok(Sent::Applied(None))
 }
@@ -292,6 +296,7 @@ mod tests {
             attempts: 0,
             uidvalidity: Some(1),
             batch: batch.map(BatchId),
+            takes_back: false,
         }
     }
 

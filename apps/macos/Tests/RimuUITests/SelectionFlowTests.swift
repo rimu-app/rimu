@@ -126,7 +126,7 @@ final class SelectionFlowTests: XCTestCase {
         XCTAssertEqual(picker.results.map(\.title), ["Archive", "Clients", "Clients / Acme", "Invoices", "Trash"], "not the current Inbox")
         picker.query = "inv"
         let destination: MoveDestination = try XCTUnwrap(picker.selected)
-        await model.move(to: destination)
+        await model.choose(.destination(destination))
         XCTAssertNil(model.movePicker)
         XCTAssertEqual(service.ids(in: 14).sorted(), [1, 2])
         XCTAssertEqual(model.undo.offer?.label, "Moved 2 conversations to Invoices")
@@ -140,7 +140,7 @@ final class SelectionFlowTests: XCTestCase {
         await model.perform(.move)
         let picker: MovePickerModel = try XCTUnwrap(model.movePicker)
         XCTAssertEqual(picker.prompt, "Move 1 conversation to…")
-        await model.move(to: try XCTUnwrap(picker.destinations.first { $0.title == "Clients / Acme" }))
+        await model.choose(.destination(try XCTUnwrap(picker.destinations.first { $0.title == "Clients / Acme" })))
         XCTAssertEqual(service.ids(in: 13), [1])
         XCTAssertEqual(model.undo.offer?.label, "Moved to Clients / Acme")
     }

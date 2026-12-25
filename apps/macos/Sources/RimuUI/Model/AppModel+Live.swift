@@ -260,7 +260,11 @@ extension AppModel {
         if onboarding == nil {
             let model: OnboardingModel = OnboardingModel(
                 service: service, secrets: secrets, opener: environment.urlOpener,
-                suggestedName: SuggestedName.forNewAccount(accounts: sidebar.accounts, userFullName: environment.userFullName()))
+                suggestedName: SuggestedName.forNewAccount(accounts: sidebar.accounts, userFullName: environment.userFullName()),
+                looksUp: environment.startsServices)
+            model.willStoreSecret = { [leftSecrets] in await leftSecrets.keep($0) }
+            model.onSecretSettled = { [leftSecrets] in leftSecrets.settled($0) }
+            model.onSecretsLeft = { [leftSecrets, service] in await leftSecrets.giveBack($0, service: service) }
             model.onAdded = { [weak self] id in await self?.accountAdded(id, fixed: false) }
             model.offersSearchByMeaning = { [weak self] in await self?.shouldOfferSearchByMeaning() ?? false }
             model.onSearchByMeaningChoice = { [weak self] enabled in self?.setSearchByMeaning(enabled) }
@@ -300,9 +304,12 @@ extension AppModel {
     func beginSignInFix(account: AccountInfo, editsServers: Bool = false) {
         let model: OnboardingModel = OnboardingModel(
             fixing: account, editsServers: editsServers, proposed: account.canSync ? nil : backup.proposedServers[account.id],
-            service: service, secrets: secrets, opener: environment.urlOpener)
+            service: service, secrets: secrets, opener: environment.urlOpener, looksUp: environment.startsServices)
         // One an import added was never signed in to here: it starts like a new one.
         let isKnown: Bool = account.canSync
+        model.willStoreSecret = { [leftSecrets] in await leftSecrets.keep($0) }
+        model.onSecretSettled = { [leftSecrets] in leftSecrets.settled($0) }
+        model.onSecretsLeft = { [leftSecrets, service] in await leftSecrets.giveBack($0, service: service) }
         model.onAdded = { [weak self] id in
             self?.backup.proposedServers[id] = nil
             await self?.accountAdded(id, fixed: isKnown)

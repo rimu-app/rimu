@@ -161,6 +161,21 @@ fn crash_partial_append_is_discarded() {
     assert!(s.contains(11));
 }
 
+/// A flush after one that wrote only a part (a full disk) takes that part away first.
+#[test]
+fn a_flush_writes_over_a_failed_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = VectorStore::open(dir.path(), "m", DIM).unwrap();
+    s.upsert(1, &[vec_for(1)]).unwrap();
+    s.flush().unwrap();
+    let mut f = OpenOptions::new().append(true).open(dir.path().join("vectors.seg")).unwrap();
+    f.write_all(&[1, 2, 3]).unwrap();
+    s.upsert(2, &[vec_for(2)]).unwrap();
+    s.flush().unwrap();
+    let s = VectorStore::open(dir.path(), "m", DIM).unwrap();
+    assert!(s.contains(1) && s.contains(2));
+}
+
 /// A leftover partial temp file (crash during compaction) is ignored and removed.
 #[test]
 fn crash_partial_temp_is_ignored() {

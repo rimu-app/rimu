@@ -29,6 +29,9 @@ struct GeneralPane: View {
             if let failure = model.backup.failure {
                 StatusBanner(content: failure)
             }
+            if let omission = model.backup.omission {
+                StatusBanner(content: omission, icon: .draft)
+            }
             SettingsRows {
                 DefaultMailAppRow(mailApp: mailApp)
                 if model.showsNewMailAccountRow, let account = model.newMailAccount {
@@ -172,12 +175,14 @@ struct PopUpButton: View {
 /// (Figma 367:44483, 370:44928) have their own widths, and its list of
 /// labels or folders scrolls after `maxVisibleRows` rows.
 struct PopUpMenu: View {
+    // The measures belong to no actor: placements work them out as plain values.
+
     /// The usual width of a menu (180 at Default, scaled with the text size).
-    static var width: CGFloat { Metrics.scaled(180) }
+    nonisolated static var width: CGFloat { Metrics.scaled(180) }
     /// The height of a row (28 at Default, scaled with the text size).
-    static var rowHeight: CGFloat { Metrics.scaled(28) }
+    nonisolated static var rowHeight: CGFloat { Metrics.scaled(28) }
     /// The padding around the rows, the 1 pt border included.
-    static let inset: CGFloat = 5
+    nonisolated static let inset: CGFloat = 5
 
     /// The rows.
     let rows: [GeneralMenuRow]
@@ -204,7 +209,7 @@ struct PopUpMenu: View {
     ///   - maxVisibleRows: The most rows shown at once, if limited.
     ///   - peek: How much of the next row shows while the menu scrolls.
     /// - Returns: The card's height, border and padding included.
-    static func height(rowCount: Int, maxVisibleRows: Int?, peek: CGFloat = 0) -> CGFloat {
+    nonisolated static func height(rowCount: Int, maxVisibleRows: Int?, peek: CGFloat = 0) -> CGFloat {
         let shown: Int = min(rowCount, maxVisibleRows ?? rowCount)
         return CGFloat(shown) * rowHeight + (shown < rowCount ? peek : 0) + 2 * inset
     }

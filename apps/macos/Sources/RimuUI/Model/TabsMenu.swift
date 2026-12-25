@@ -80,9 +80,15 @@ extension AppModel {
     /// Whether the main window's single-key shortcuts are off: while any
     /// menu or popover of the main window is open (`WindowOverlay`: they
     /// take the keys, and a key meant for one must never act on the
-    /// conversation behind it), and while a saved search or a folder is
-    /// being named in the sidebar (Return and Esc are the field's).
+    /// conversation behind it), while a saved search or a folder is
+    /// being named in the sidebar (Return and Esc are the field's), and
+    /// while a question or a window is about to come in front.
     public var suspendsWindowShortcuts: Bool {
+        isCovered || isAboutToBeCovered(mainWindow)
+    }
+
+    /// Whether something that takes the keys is open over the main window.
+    var isCovered: Bool {
         WindowOverlay.allCases.contains { $0.isOpen(in: self) } || savedSearches.edit != nil || folderEdit.edit != nil
     }
 }
@@ -119,6 +125,8 @@ public enum WindowOverlay: CaseIterable, Sendable {
     case folderDeleteDialog
     /// The confirmation before mail is deleted for good, asked in the main window.
     case deletionDialog
+    /// The question about a draft that is not saved at a quit.
+    case quitDialog
 
     /// Whether the overlay is open.
     ///
@@ -154,7 +162,62 @@ public enum WindowOverlay: CaseIterable, Sendable {
         case .folderDeleteDialog:
             return model.folderDelete != nil
         case .deletionDialog:
-            return model.deletionRequest(inMessageWindow: nil) != nil
+            return model.deletionRequest(in: model.mainWindow) != nil
+        case .quitDialog:
+            return model.quitQuestion.question != nil
+        }
+    }
+
+    /// Whether it is a question, which only its own answer or its window's closing ends.
+    var isQuestion: Bool {
+        switch self {
+        case .folderDeleteDialog, .deletionDialog, .quitDialog:
+            return true
+        case .palette, .tabsMenu, .movePicker, .sortMenu, .rowMenu, .snoozePicker, .trackersPopover, .whyPopover,
+            .remoteContentPopover, .unsubscribePopover, .translationMenu, .inviteMenu:
+            return false
+        }
+    }
+
+    /// Close the overlay without choosing anything in it.
+    ///
+    /// - Parameter model: The app model.
+    @MainActor
+    func close(in model: AppModel) {
+        guard isOpen(in: model) else {
+            return
+        }
+        switch self {
+        case .palette:
+            model.palette.close()
+        case .tabsMenu:
+            model.tabs.closeMenu()
+        case .movePicker:
+            model.closeMovePicker()
+        case .sortMenu:
+            model.closeSortMenu()
+        case .rowMenu:
+            model.closeRowMenu()
+        case .snoozePicker:
+            model.closeSnoozePicker()
+        case .trackersPopover:
+            model.reader.closeTrackers()
+        case .whyPopover:
+            model.reader.closeWhy()
+        case .remoteContentPopover:
+            model.reader.closeRemoteContent()
+        case .unsubscribePopover:
+            model.reader.closeUnsubscribe()
+        case .translationMenu:
+            model.reader.closeTranslationMenu()
+        case .inviteMenu:
+            model.reader.closeInviteMenu()
+        case .folderDeleteDialog:
+            model.cancelFolderDelete()
+        case .deletionDialog:
+            model.cancelDeletion(in: model.mainWindow)
+        case .quitDialog:
+            model.quitQuestion.answer(.cancel)
         }
     }
 }
