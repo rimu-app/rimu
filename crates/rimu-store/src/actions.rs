@@ -479,9 +479,29 @@ impl Store {
     /// leaves the queue. Returns
     /// [`StoreError::NotFound`] for an unknown action.
     pub fn reject_action(&self, id: ActionId) -> Result<()> {
+        self.reject_sent_action(id, true).map(drop)
+    }
+
+    /// Record that the server refused an action for good, when it may have
+    /// carried out a part of it.
+    ///
+    /// Inputs: the action id, and whether this attempt changed nothing,
+    /// because the first of the action's own commands was the one refused.
+    /// As [`Store::reject_action`]. Flags to add and flags to remove go in
+    /// two commands: when the first may have been carried out, now or in an
+    /// earlier attempt, the flags it added are taken off again on the server
+    /// too. Returns the change queued for that, to be sent next, if any.
+    pub fn reject_sent_action(&self, id: ActionId, tried: bool) -> Result<Option<Action>> {
         self.write(|tx| {
             let queued = load_action(tx, id)?.ok_or(StoreError::NotFound("action"))?;
-            revert(tx, &queued.action, queued.prev_flags)
+            let claims: i64 = tx.query_row("SELECT claimed FROM action WHERE id = ?1", [id.0], |row| row.get(0))?;
+            revert(tx, &queued.action, queued.prev_flags)?;
+            // This attempt's own claim says nothing when its first command was refused.
+            if claims > i64::from(tried) {
+                change_back_half(tx, &queued.action, queued.prev_flags)
+            } else {
+                Ok(None)
+            }
         })
     }
 
@@ -732,6 +752,51 @@ fn undo_queued(tx: &Transaction<'_>, id: ActionId) -> Result<bool> {
     Ok(true)
 }
 
+/// Queue taking the flags off again that the first half of a refused flag
+/// change may have added on the server.
+///
+/// Inputs: the transaction, the action, whose change is undone here
+/// already, and its copy's flags before it. A change with one half was
+/// refused whole; every other kind of action has its own way back. Flags
+/// that a later queued change sets anyhow are left to that one. Returns the
+/// new action, or `None` when there is nothing to take off.
+fn change_back_half(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<Option<Action>> {
+    let added = match action.kind {
+        ActionKind::SetFlags { add, remove } if remove != Flags::default() => add.without(Flags(prev_flags)),
+        ActionKind::SetFlags { .. }
+        | ActionKind::Move { .. }
+        | ActionKind::AddLabel { .. }
+        | ActionKind::RemoveLabel
+        | ActionKind::Delete => return Ok(None),
+    };
+    let later: Vec<u32> = tx
+        .prepare_cached(
+            "SELECT add_flags | remove_flags FROM action
+             WHERE mailbox_id = ?1 AND uid = ?2 AND kind = 'set_flags' AND state = 'pending' AND id > ?3",
+        )?
+        .query_map(params![action.mailbox.0, action.uid, action.id.0], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let added = later.into_iter().fold(added, |added, set_later| added.without(Flags(set_later)));
+    if added == Flags::default() || copy_at(tx, action.mailbox, action.uid)?.is_none() {
+        return Ok(None);
+    }
+    tx.execute(
+        "INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, remove_flags, not_before, uidvalidity)
+         VALUES (?1, 'set_flags', ?2, ?3, ?4, ?5, ?6, 0, ?7)",
+        params![
+            action.account.0,
+            action.mailbox.0,
+            action.uid,
+            action.doc_id as i64,
+            // What the copy goes back to if this is refused as well.
+            Flags(prev_flags).with(added).0,
+            added.0,
+            action.uidvalidity
+        ],
+    )?;
+    Ok(load_action(tx, ActionId(tx.last_insert_rowid()))?.map(|queued| queued.action))
+}
+
 /// Drop a flag change that waits after a passing refusal, once its opposite
 /// is queued.
 ///
@@ -871,10 +936,11 @@ fn waiting_opposite(tx: &Transaction<'_>, action: &Action) -> Result<Option<Acti
 /// synced. It waits as long as the action it reverses is queued. Then, with
 /// a server copy where that action put one, it becomes an ordinary action on
 /// that copy, which leaves the list there. It is given up when the user did
-/// the same again since, when no copy turned up within a day, and when the
-/// server refused the action: that one may still have been carried out by an
-/// attempt without an answer, so this is decided by where the next complete
-/// sync, if there is one within that day, finds the message. Returns whether the opposite can be sent now.
+/// the same again since, and when a complete sync found no copy, a day after
+/// the undo or as soon as the server refused the action: that one may still
+/// have been carried out by an attempt without an answer. Until such a sync
+/// it waits, however long the device is offline. Returns whether the
+/// opposite can be sent now.
 fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<bool> {
     let Some(Queued { action, prev_flags, not_before, .. }) = load_action(tx, id)? else { return Ok(false) };
     let back_to = match action.kind {
@@ -898,13 +964,11 @@ fn settle(tx: &Transaction<'_>, id: ActionId, now: i64, synced: bool) -> Result<
             .prepare_cached("SELECT 1 FROM action WHERE id = ?1 AND refused_since IS NOT NULL")?
             .exists([id.0])?,
     };
-    let expired = not_before < now - DONE_RETENTION_SECS;
     if refused && !synced {
-        if expired {
-            revert(tx, &action, prev_flags)?;
-        }
         return Ok(false);
     }
+    // Without a sync of every mailbox, no copy only means that nobody looked.
+    let expired = synced && not_before < now - DONE_RETENTION_SECS;
     let done_again = tx.prepare_cached(&format!("{made_by} AND id > ?3"))?.exists(params![doc, mailbox, id.0])?;
     let back_already = match back_to {
         Some(home) => newest_server_copy(tx, home, action.doc_id)?.is_some(),
@@ -967,7 +1031,7 @@ fn copy_at(tx: &Transaction<'_>, mailbox: MailboxId, uid: impl Into<i64>) -> Res
 ///
 /// Inputs: the transaction, the mailbox and the UID. Returns whether there
 /// was one.
-fn delete_copy(tx: &Transaction<'_>, mailbox: MailboxId, uid: i64) -> Result<bool> {
+pub(crate) fn delete_copy(tx: &Transaction<'_>, mailbox: MailboxId, uid: i64) -> Result<bool> {
     let sql = "DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2";
     Ok(tx.execute(sql, params![mailbox.0, uid])? > 0)
 }

@@ -201,10 +201,9 @@ impl Store {
             let mut files = HashSet::new();
             backup.for_each_file(&mut |name, bytes| {
                 let hash = ContentHash::of(&bytes);
-                if !self.blobs.holds(&hash) {
-                    self.blobs.replace(&hash, &bytes)?;
+                if !self.blobs.holds(&hash) && self.blobs.replace(&hash, &bytes)? {
+                    put.push(hash);
                 }
-                put.push(hash);
                 files.insert(name.to_string());
                 Ok(())
             })?;
@@ -222,7 +221,8 @@ impl Store {
             restore.run(&data)?;
             Ok(restore.report)
         });
-        // The files of templates and of what was there already.
+        // The files of templates and of what was there already. One that was
+        // on the disk before may be a message's that waits for its sync.
         for hash in &put {
             self.discard_blob_if_unused(hash);
         }

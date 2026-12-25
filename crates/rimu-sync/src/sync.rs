@@ -18,6 +18,7 @@ use rimu_store::{
 use crate::actions::flush_fenced;
 use crate::commands::{self, refusal, Fetched};
 use crate::connect::ImapStream;
+use crate::copied_moves;
 use crate::drafts::{settle_drafts, sync_drafts_to};
 use crate::error::{Result, SyncError};
 use crate::forwarded::is_forwarded_keyword;
@@ -318,6 +319,7 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
     // New mail stored up to here that this pass does not find in the Inbox
     // (synced first) never was there: rules will not run on it later.
     let stored_before = blocking(|| core.store().latest_message_id())?;
+    let copied_before = blocking(|| core.store().latest_copied_move())?;
     let mut inbox_refused: Option<SyncError> = None;
     let mut last_refused: Option<SyncError> = None;
     for (_, mailbox, name) in selectable {
@@ -361,6 +363,10 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
         let flushed = flush_fenced(core, fence, session, unix_now()).await?;
         report.actions_applied += flushed.applied;
         report.actions_rejected += flushed.rejected;
+    }
+    if all_read {
+        // Nor does a copy stay that a move made and did not finish.
+        copied_moves::remove_extra(core, fence, session, account, copied_before).await?;
     }
     report.deleted_messages = account_write(core, fence, || core.purge_deleted(account))?.len();
     // An account whose Inbox (or nothing at all) could be read is not up to

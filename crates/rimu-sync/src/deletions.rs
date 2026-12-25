@@ -69,7 +69,7 @@ pub(crate) async fn sort_out_elsewhere<S: ImapStream>(
     let (elsewhere, rest): (Vec<ActionId>, Vec<ActionId>) = ids.into_iter().partition(|id| present.contains(id));
     let (unsure, clear): (Vec<ActionId>, Vec<ActionId>) = rest.into_iter().partition(|id| unknown.contains(id));
     if !elsewhere.is_empty() {
-        outcomes.push((elsewhere, Sent::Rejected(STILL_ELSEWHERE.into())));
+        outcomes.push((elsewhere, Sent::refused_unsent(STILL_ELSEWHERE)));
     }
     if !unsure.is_empty() {
         outcomes.push((unsure, Sent::Postponed { reason: ELSEWHERE_UNKNOWN.into(), tried: false }));

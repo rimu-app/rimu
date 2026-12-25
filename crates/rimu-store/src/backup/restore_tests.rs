@@ -351,6 +351,47 @@ fn what_is_lost_with_a_missing_file_is_told() {
     assert!(report.lost.is_empty() && report.missing_files == 0, "{report:?}");
 }
 
+/// The key of a template's file is taken over from a backup of Rimu's own
+/// only, and only when it is free: not one another template has, not one
+/// that names other bytes, and not one that is no key at all.
+#[test]
+fn a_template_files_key_is_kept_only_when_it_is_free() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Store::open(&dir.path().join("source")).unwrap();
+    let file = source.store_template_file("a.txt", "text/plain", b"a").unwrap();
+    source.save_template(None, "Terms", "", "Our terms", std::slice::from_ref(&file)).unwrap();
+    let backup = Backup::read(&export(&source, dir.path())).unwrap();
+    let keys = |store: &Store| -> Vec<String> {
+        store.templates().unwrap().iter().map(|template| template.files[0].key.clone()).collect()
+    };
+    let bytes = |store: &Store, key: &str| store.template_file_data(key).unwrap();
+
+    for (origin, kept) in [(Origin::Own, true), (Origin::ChosenFile, false)] {
+        let store = Store::open(&dir.path().join(format!("{origin:?}"))).unwrap();
+        store.restore_backup(&backup, origin, NOW).unwrap();
+        assert_eq!(keys(&store)[0] == file.key, kept, "{origin:?}");
+        assert_eq!(bytes(&store, &keys(&store)[0]), Some(b"a".to_vec()), "{origin:?}");
+    }
+    let taken = Store::open(&dir.path().join("taken")).unwrap();
+    let mine = taken.store_template_file_as(&file.key, "a.txt", "text/plain", b"a").unwrap().unwrap();
+    taken.save_template(None, "Mine", "", "Mine", &[mine]).unwrap();
+    taken.restore_backup(&backup, Origin::Own, NOW).unwrap();
+    assert!(keys(&taken)[0] == file.key && keys(&taken)[1] != file.key, "{:?}", keys(&taken));
+
+    let other = Store::open(&dir.path().join("other")).unwrap();
+    other.store_template_file_as(&file.key, "b.txt", "text/plain", b"b").unwrap().unwrap();
+    other.restore_backup(&backup, Origin::Own, NOW).unwrap();
+    assert_eq!(bytes(&other, &file.key), Some(b"b".to_vec()), "left as it was");
+    assert_eq!(bytes(&other, &keys(&other)[0]), Some(b"a".to_vec()));
+
+    let unreadable = Store::open(&dir.path().join("unreadable")).unwrap();
+    let path = crate::templates::file_path(&unreadable.template_files, &file.key).unwrap();
+    std::fs::create_dir_all(path).unwrap();
+    unreadable.restore_backup(&backup, Origin::Own, NOW).unwrap();
+    assert_eq!(bytes(&unreadable, &keys(&unreadable)[0]), Some(b"a".to_vec()));
+    assert_eq!(other.store_template_file_as("../a", "a.txt", "text/plain", b"a").unwrap(), None);
+}
+
 /// Files of a template that are gone or cannot be read: the export names
 /// them, and it, its summary and an import count each, also two of one
 /// name. The template comes back with the files that are left.
@@ -390,9 +431,19 @@ fn a_templates_missing_files_are_told() {
         assert_eq!(left, ["kept.txt"]);
     }
 
-    // The template is there, as it is in the backup.
+    // The template is there, as it is in the backup, and as little whole.
+    let terms = |store: &Store| store.templates().unwrap().into_iter().filter(|t| t.name.starts_with("Terms")).count();
+    for _ in 0..2 {
+        let report = source.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+        assert_eq!((report.already_there.templates, report.added.templates), (2, 0));
+        assert_eq!((report.missing_files, LostParts::of(&report.lost)), (3, lost));
+    }
+    // One of its files is back: only the others are missing.
+    std::fs::write(path(0), b"gone.txt").unwrap();
     let report = source.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
-    assert_eq!((report.already_there.templates, report.missing_files), (2, 0));
+    assert_eq!((report.already_there.templates, report.missing_files, terms(&source)), (2, 2, 1));
+    let missing = |name: &str| LostFile::TemplateFile { template: "Terms".into(), filename: name.into() };
+    assert_eq!(report.lost, LostFiles::from_iter([missing("broken.txt"), missing("gone.txt")]));
 }
 
 /// Of what one restore lost, a later one that has the files makes good the

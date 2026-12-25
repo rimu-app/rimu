@@ -9,6 +9,7 @@ use rimu_store::{AccountId, Action, ActionKind, Fenced, Flags, MailboxId, PassFe
 use crate::batches::{works, Flush, Work};
 use crate::commands;
 use crate::connect::ImapStream;
+use crate::copied_moves::{self, CopyMove};
 use crate::error::{Result, SyncError};
 use crate::forwarded::{keeps_forwarded, FORWARDED_KEYWORD};
 use crate::refusals::is_temporary;
@@ -31,7 +32,12 @@ pub(crate) enum Sent {
     Applied(Option<CopiedUid>),
     /// Refused by the server with this explanation, or refused here
     /// because the copy's UID no longer names it on the server.
-    Rejected(String),
+    Rejected {
+        /// The explanation.
+        reason: String,
+        /// As in [`Sent::Postponed`].
+        tried: bool,
+    },
     /// Refused by the server for a reason that may pass ([`is_temporary`]):
     /// it is sent again after a pause.
     Postponed {
@@ -58,11 +64,7 @@ impl Sent {
     /// Input: the server's reason. Nothing may have been changed by the
     /// action's earlier commands ([`Sent::refused_after_change`]).
     pub(crate) fn refused(reason: String) -> Sent {
-        if is_temporary(&reason) {
-            Sent::Postponed { reason, tried: true }
-        } else {
-            Sent::Rejected(reason)
-        }
+        Sent::refused_when(reason, true)
     }
 
     /// The outcome of a command the server refused after it carried out
@@ -71,11 +73,7 @@ impl Sent {
     /// Input: the server's reason. The action stays claimed, so that an undo
     /// sends the opposite.
     pub(crate) fn refused_after_change(reason: String) -> Sent {
-        if is_temporary(&reason) {
-            Sent::Postponed { reason, tried: false }
-        } else {
-            Sent::Rejected(reason)
-        }
+        Sent::refused_when(reason, false)
     }
 
     /// The outcome when the server refused what comes before an action's own
@@ -83,10 +81,24 @@ impl Sent {
     ///
     /// Input: the server's reason.
     pub(crate) fn refused_before(reason: String) -> Sent {
+        Sent::refused_when(reason, false)
+    }
+
+    /// The outcome of an action that is refused here, without a command.
+    ///
+    /// Input: the reason.
+    pub(crate) fn refused_unsent(reason: impl Into<String>) -> Sent {
+        Sent::Rejected { reason: reason.into(), tried: false }
+    }
+
+    /// A refusal, by whether its reason may pass.
+    ///
+    /// Inputs: the server's reason, and `tried` as in [`Sent::Postponed`].
+    fn refused_when(reason: String, tried: bool) -> Sent {
         if is_temporary(&reason) {
-            Sent::Postponed { reason, tried: false }
+            Sent::Postponed { reason, tried }
         } else {
-            Sent::Rejected(reason)
+            Sent::Rejected { reason, tried }
         }
     }
 }
@@ -95,9 +107,9 @@ impl Sent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CopiedUid {
     /// The destination mailbox's UIDVALIDITY the UID belongs to.
-    uidvalidity: u32,
+    pub(crate) uidvalidity: u32,
     /// The copy's UID there.
-    uid: u32,
+    pub(crate) uid: u32,
 }
 
 /// Why an action on a renumbered mailbox is refused without being sent.
@@ -109,7 +121,7 @@ pub(crate) const NUMBERING_UNKNOWN: &str = "the mailbox's numbering is not known
 
 /// One lock per account for applying actions, so two passes that overlap
 /// never apply the same queued action twice.
-fn flush_lock(account: AccountId) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+pub(crate) fn flush_lock(account: AccountId) -> std::sync::Arc<tokio::sync::Mutex<()>> {
     static LOCKS: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<i64, std::sync::Arc<tokio::sync::Mutex<()>>>>,
     > = std::sync::OnceLock::new();
@@ -124,6 +136,8 @@ fn flush_lock(account: AccountId) -> std::sync::Arc<tokio::sync::Mutex<()>> {
 /// action the server refuses (`NO` or `BAD`) is rolled back locally, unless
 /// the refusal is one that may pass: then it stays queued and is sent again
 /// after a pause, for up to a day ([`rimu_store::Store::postpone_action`]).
+/// A flag change of which the server took only the first half is changed back
+/// there in the same flush ([`rimu_store::Store::reject_sent_action`]).
 /// Rolled back is also one whose mailbox the server renumbered (a new UIDVALIDITY) since its
 /// copy was downloaded, without any command being sent for it. One whose
 /// mailbox has no UIDVALIDITY stored stays queued, unsent (see `send`).
@@ -169,6 +183,7 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
     let lock = flush_lock(account);
     let _flushing = lock.lock().await;
     let mut report = FlushReport::default();
+    copied_moves::check_unanswered(core, fence, session).await?;
     let actions = blocking(|| {
         core.store().queue_waiting_marks(account, now)?;
         core.store().settle_undone_actions(account, now, false)?;
@@ -192,7 +207,8 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
     // Messages with a change that waits: later changes to them wait too.
     let mut waiting = std::collections::HashSet::new();
 
-    for work in works(actions) {
+    let mut works = std::collections::VecDeque::from(works(actions));
+    while let Some(work) = works.pop_front() {
         let action = match work {
             Work::One(action) => action,
             Work::Together(mut actions) => {
@@ -222,9 +238,10 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
                 tracing::debug!(action = action.id.0, ?copied, ?recorded, "action applied");
                 report.applied += 1;
             }
-            Ok(Sent::Rejected(reason)) => {
+            Ok(Sent::Rejected { reason, tried }) => {
                 tracing::warn!(action = action.id.0, reason, "server refused an action; rolling it back");
-                under_fence(core, fence, || core.store().reject_action(action.id).map(Some))?;
+                let half = under_fence(core, fence, || core.store().reject_sent_action(action.id, tried))?;
+                works.extend(half.map(Work::One));
                 report.rejected += 1;
             }
             Ok(Sent::Postponed { reason, tried }) => {
@@ -233,7 +250,8 @@ pub(crate) async fn flush_fenced<S: ImapStream>(
                 })?;
                 if waits == Some(false) {
                     tracing::warn!(action = action.id.0, reason, "server kept refusing an action; rolling it back");
-                    under_fence(core, fence, || core.store().reject_action(action.id).map(Some))?;
+                    let half = under_fence(core, fence, || core.store().reject_sent_action(action.id, tried))?;
+                    works.extend(half.map(Work::One));
                     report.rejected += 1;
                 } else {
                     waiting.insert(action.doc_id);
@@ -341,7 +359,7 @@ async fn send<S: ImapStream>(
     server: Server,
 ) -> Result<Sent> {
     if action.kind == ActionKind::RemoveLabel && !server.is_gmail {
-        return Ok(Sent::Rejected("only Gmail has labels to remove".into()));
+        return Ok(Sent::refused_unsent("only Gmail has labels to remove"));
     }
     // The copy the command is sent for: the one acted on, except that Gmail
     // takes a label off only through a copy in another mailbox (a mailbox's
@@ -351,7 +369,7 @@ async fn send<S: ImapStream>(
         ToSend::Ready(target) => target,
         ToSend::NotQueued => return Ok(Sent::Gone),
         ToSend::NoOtherCopy => {
-            return Ok(Sent::Rejected("the message is in no other mailbox to reach its labels from".into()))
+            return Ok(Sent::refused_unsent("the message is in no other mailbox to reach its labels from"))
         }
     };
     let (mailbox, uid) = (target.mailbox, target.uid);
@@ -365,11 +383,19 @@ async fn send<S: ImapStream>(
     }
     match target.uidvalidity {
         Some(downloaded_under) if downloaded_under != opened.uidvalidity => {
-            return Ok(Sent::Rejected(RENUMBERED.into()));
+            return Ok(Sent::refused_unsent(RENUMBERED));
         }
         Some(_) => {}
         None => return Ok(Sent::Held(NUMBERING_UNKNOWN)),
     }
+    let next = match action.kind {
+        ActionKind::Move { .. } if !server.can_move => copied_moves::next_place(session, &other_name(&target)?).await?,
+        ActionKind::Move { .. }
+        | ActionKind::SetFlags { .. }
+        | ActionKind::AddLabel { .. }
+        | ActionKind::RemoveLabel
+        | ActionKind::Delete => None,
+    };
     if under_fence(core, fence, || core.store().claim_action(action.id).map(Some))? != Some(true) {
         return Ok(Sent::Gone);
     }
@@ -392,26 +418,13 @@ async fn send<S: ImapStream>(
             }
             Ok(Sent::Applied(None))
         }
-        ActionKind::Move { .. } => {
+        ActionKind::Move { dest } => {
             let dest_name = quote(&other_name(&target)?);
             if server.can_move {
                 return copy_command(session, format!("UID MOVE {uid} {dest_name}")).await;
             }
-            // Without MOVE: copy, mark the original deleted, and expunge just
-            // that message where UIDPLUS allows it.
-            let copied = copy_command(session, format!("UID COPY {uid} {dest_name}")).await?;
-            if let Sent::Applied(_) = copied {
-                if let Some(reason) = refusal(store(session, uid, "+FLAGS.SILENT (\\Deleted)").await)? {
-                    return Ok(Sent::Rejected(reason));
-                }
-                if server.has_uidplus {
-                    let expunged = session.run_command_and_check_ok(format!("UID EXPUNGE {uid}")).await;
-                    if let Some(reason) = refusal(expunged)? {
-                        return Ok(Sent::Rejected(reason));
-                    }
-                }
-            }
-            Ok(copied)
+            let moved = CopyMove { action, uid, dest, dest_name: &dest_name, next, has_uidplus: server.has_uidplus };
+            copied_moves::copy_and_delete(core, fence, session, moved).await
         }
         ActionKind::AddLabel { .. } => {
             // On Gmail a copy into a label's mailbox gives the message that label.
@@ -538,7 +551,7 @@ pub(crate) fn refusal(result: async_imap::error::Result<()>) -> Result<Option<St
 /// `uid_mv` discards the `COPYUID` response code, so the responses are read
 /// here. Returns the outcome with the destination UID and the UIDVALIDITY it
 /// belongs to when the server has UIDPLUS.
-async fn copy_command<S: ImapStream>(session: &mut Session<S>, command: String) -> Result<Sent> {
+pub(crate) async fn copy_command<S: ImapStream>(session: &mut Session<S>, command: String) -> Result<Sent> {
     let tag = session.run_command(&command).await?;
     let mut new_uid = None;
     loop {
