@@ -41,13 +41,21 @@ extension AppModel {
     ///
     /// - Parameter rowID: The list row.
     public func openInWindow(_ rowID: UInt64) async {
-        guard let row = list.rows.first(where: { $0.id == rowID }) else {
-            return
+        if let opened = rowToOpen(rowID) {
+            await openInWindow(opened)
         }
+    }
+
+    /// Carry out `openInWindow` for a row taken with the click, which can
+    /// have left the list by now.
+    ///
+    /// - Parameter opened: The row.
+    func openInWindow(_ opened: OpenedRow) async {
+        let row: MessageRow = opened.row
         noteChoice(.front)
         if let existing = messageWindows.window(forThread: row.threadId) {
             messageWindows.requestWindow(existing.id)
-            await openAgain(existing, from: row, expanding: list.showsConversations ? nil : row.id, highlight: searchHighlight(for: row))
+            await openAgain(existing, from: row, expanding: opened.hit, highlight: highlight(of: opened))
             runningTurn?.arrive()
             return
         }
@@ -58,8 +66,8 @@ extension AppModel {
             alwaysTranslated: { [translation] in translation.settings.alwaysLanguages },
             simplifies: { [simplified] in simplified.isSimplified($0) })
         messageWindows.open(window)
-        let hit: UInt64? = list.showsConversations ? nil : row.id
-        await markExpandedRead(await window.load(row, expanding: hit, highlight: searchHighlight(for: row)), in: window.reader)
+        await markExpandedRead(
+            await window.load(row, expanding: opened.hit, highlight: highlight(of: opened)), in: window.reader)
         // A mark given right after comes after the one it got by being opened.
         runningTurn?.arrive()
     }

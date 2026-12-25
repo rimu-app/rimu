@@ -1,6 +1,16 @@
 import Foundation
 import RimuCore
 
+/// A list row that is to open in a tab or a window, as it was at the click.
+struct OpenedRow {
+    /// The row.
+    let row: MessageRow
+    /// The message to expand, for a search result; `nil` for a conversation.
+    let hit: UInt64?
+    /// The words of the search it is opened from.
+    let highlight: SearchHighlight?
+}
+
 /// Mail tabs: opening conversations in their own tabs, and what the active
 /// tab means for actions, replies, reading and titles.
 extension AppModel {
@@ -105,15 +115,23 @@ extension AppModel {
     ///
     /// - Parameter rowID: The list row.
     public func openInNewTab(_ rowID: UInt64) async {
-        guard let row = list.rows.first(where: { $0.id == rowID }) else {
-            return
+        if let opened = rowToOpen(rowID) {
+            await openInNewTab(opened)
         }
+    }
+
+    /// Carry out `openInNewTab` for a row taken with the click, which can
+    /// have left the list by now.
+    ///
+    /// - Parameter opened: The row.
+    func openInNewTab(_ opened: OpenedRow) async {
+        let row: MessageRow = opened.row
         noteChoice(.front)
         if let existing = tabs.tab(forThread: row.threadId) {
             if mayComeInFront {
                 tabs.activate(existing)
             }
-            await openAgain(existing, from: row, expanding: list.showsConversations ? nil : row.id, highlight: searchHighlight(for: row))
+            await openAgain(existing, from: row, expanding: opened.hit, highlight: highlight(of: opened))
             runningTurn?.arrive()
             return
         }
@@ -124,9 +142,8 @@ extension AppModel {
             alwaysTranslated: { [translation] in translation.settings.alwaysLanguages },
             simplifies: { [simplified] in simplified.isSimplified($0) })
         tabs.append(tab, inFront: mayComeInFront)
-        let hit: UInt64? = list.showsConversations ? nil : row.id
         let load: ReaderLoad = tab.reader.beginShow(
-            row, conversation: true, expanding: hit, highlight: searchHighlight(for: row))
+            row, conversation: true, expanding: opened.hit, highlight: highlight(of: opened))
         // The tab is about the conversation from here on.
         runningTurn?.arrive()
         await markExpandedRead(await tab.reader.finishShow(load), in: tab.reader)
@@ -234,6 +251,24 @@ extension AppModel {
     /// - Returns: The words, or `nil` for no highlight.
     func searchHighlight(for row: MessageRow) -> SearchHighlight? {
         list.isSearch && !row.meaningOnly ? list.searchHighlight : nil
+    }
+
+    /// A list row as it is now, to be opened in a tab or a window.
+    ///
+    /// - Parameter id: The row.
+    /// - Returns: What opens; `nil` when it is not listed.
+    func rowToOpen(_ id: UInt64) -> OpenedRow? {
+        list.rows.first { $0.id == id }.map { row in
+            OpenedRow(row: row, hit: list.showsConversations ? nil : row.id, highlight: searchHighlight(for: row))
+        }
+    }
+
+    /// The words to highlight in a row's conversation, unless the search ended since.
+    ///
+    /// - Parameter opened: The row.
+    /// - Returns: The words, or `nil` for no highlight.
+    func highlight(of opened: OpenedRow) -> SearchHighlight? {
+        list.isSearch ? opened.highlight : nil
     }
 
     /// The search has ended or changed: mail tabs and message windows opened
