@@ -3144,9 +3144,10 @@ Drafts are saved on this Mac one second after the last edit and when the
 window closes, and the next sync mirrors them to the server's Drafts folder;
 an untouched new message is never saved. The title bar shows "Saved 09:51" at its right end (Caption,
 text/tertiary, 18 from the edge; Figma "Title bar" 570:72161), also in Zen; a note about attachments takes its
-place there (`ComposeTitleBar.statusText`). A send or save error shows in the bottom bar, right aligned 8 before
+place there (`ComposeStatus`). A send or save error shows in the bottom bar, right aligned 8 before
 Preview, Zen and Send (Caption, status/danger, one line; Figma 583:76340; `ComposeBottomBar.errorText`), so it
-and "Saved 09:51" can both show; Zen has no bottom bar, so there the error shows in the title bar. Closing never asks; a new message
+and "Saved 09:51" can both show. With both errors the send error is there and the save error in the title bar, before
+the note about attachments, each on one line; Zen has no bottom bar, so there both errors share that line. The tooltip has the whole text. Closing never asks; a new message
 that cannot be saved opens its window again with the error. The trash
 icon in the bottom bar discards the draft and closes the window, and the main
 window offers "Draft discarded" with Undo (`z`), which reopens it. Saved
