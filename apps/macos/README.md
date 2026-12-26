@@ -578,6 +578,10 @@ sent message to Sent", once for each message and not every round,
 `AppModel.sentCopiesUnreadable`; the copy is made when the file is back), a
 folder in which a move left a second copy of a message ("Left a copy in
 Archive", `SyncSummary.copiesLeft`),
+an Undo that was accepted and had to be given up later ("Couldn't move 1
+message back to Inbox", "Couldn't remove label Travel from 1 message",
+"Couldn't add label Invoices back to 2 messages"; `lostUndos` of `SyncSummary`
+and `DeliverySummary`, one row for the messages with the same source and target),
 failures ("Couldn't
 reach imap.example.com" for an unreachable server, named by the account's
 configured host from `accountServers`, looked up once per account; else the
@@ -592,7 +596,11 @@ Remote content). The
 core checks at most once a day and does nothing until a list URL is
 configured, so an unchanged list or an unconfigured build logs nothing. An error row's
 "Details" shows the account and host, then the raw server message, with "Fix" for a
-refused sign-in and "Copy details". "Copy log" copies what is shown as plain
+refused sign-in and "Copy details". For a lost Undo they show the account and,
+after a move, the folder the messages are still in, then the first five subjects
+and "+N more". Such an Undo also shows the error toast in the main window, once
+no undo bar is in its place (`AppModel.tellLostUndos`); its "Details" opens this
+window under Errors with the row's details open. "Copy log" copies what is shown as plain
 text and "Export log…" saves the same text as a file: both follow the account
 and segment filters, and both hold every shown error's details, open or not. A
 file that cannot be written is reported in the main window. The footer shows the
@@ -606,8 +614,9 @@ the samples read only `messageCounts`, because measuring the size walks
 every file of the store. With nothing remembered yet (the first launch) the
 footer shows the count alone, "237,276 messages", until the size is measured. The log is kept as JSON Lines in
 `<data dir>/activity.log` for seven days; the app writes no
-message bodies, subjects, correspondents' addresses, passwords or tokens into
-it, but an error keeps the server's message word for word, which can name an
+message bodies, correspondents' addresses, passwords or tokens into
+it, but a lost Undo keeps the subjects of its messages, and an error the server's
+message word for word, which can name an
 address or a host: read the text before sharing it. "Copy for a bug report…"
 in the footer makes a text without them: it shows at most 100 lines of what
 the window shows, running work first and then the newest entries, with accounts as "Account 1" and only phrases the app knows
@@ -616,7 +625,8 @@ log entry must be added to its list of phrases, else it reads "Other event". `RI
 in a snapshot run; `RIMU_SNAPSHOT_ACTIVITY_SAMPLE=all` (or `errors`,
 `running`, `idle`, `empty`, `report`) first fills the log, in memory only, with the
 Figma frame's example rows; `trackers` (or `tracker-details`, with the
-failure's details open) shows the two tracker list rows of Figma 201:24178.
+failure's details open) shows the two tracker list rows of Figma 201:24178;
+`undo-failed` shows three lost Undos and the toast in the main window.
 Rows that belong to no account (the tracker list, indexing meaning, the
 search model) have no dot slot: the text follows the status icon. RUNNING also shows
 "Preparing search by meaning" while mail waits to be indexed for search by meaning

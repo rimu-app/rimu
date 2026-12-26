@@ -12,9 +12,10 @@ public enum ActivityStatus: String, Codable, CaseIterable, Sendable {
 
 /// What the details block under an error row shows.
 public struct ActivityErrorDetail: Codable, Equatable, Sendable {
-    /// The server the error came from, when the app knows it.
+    /// The server the error came from, when the app knows it; for a lost
+    /// Undo, where the messages are now ("still in Archive").
     public var host: String?
-    /// The raw server or system message.
+    /// The raw server or system message; for a lost Undo, the messages' subjects.
     public var message: String
     /// Whether the user can fix it (a refused sign-in): the block offers "Fix".
     public var fixable: Bool
@@ -22,8 +23,8 @@ public struct ActivityErrorDetail: Codable, Equatable, Sendable {
     /// Create a detail.
     ///
     /// - Parameters:
-    ///   - host: The server, if known.
-    ///   - message: The raw message.
+    ///   - host: The server, if known, or where a lost Undo left the messages.
+    ///   - message: The raw message, or the subjects of a lost Undo.
     ///   - fixable: Whether "Fix" is offered.
     public init(host: String? = nil, message: String, fixable: Bool) {
         self.host = host
@@ -34,9 +35,9 @@ public struct ActivityErrorDetail: Codable, Equatable, Sendable {
 
 /// One finished event in the Activity log.
 ///
-/// Holds only what the wording needs: never message bodies, subjects,
+/// Holds only what the wording needs: never message bodies,
 /// correspondents' addresses, passwords or tokens. An error keeps the raw
-/// server message as its detail.
+/// server message as its detail, a lost Undo the subjects of its messages.
 public struct ActivityEntry: Codable, Equatable, Identifiable, Sendable {
     /// Identifies the entry (error details open by id).
     public let id: UUID

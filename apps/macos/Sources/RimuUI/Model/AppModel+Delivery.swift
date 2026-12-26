@@ -34,7 +34,8 @@ extension AppModel {
     /// After a pass: read the outbox again (the status line's "1 sending"
     /// and "1 failed"), and when mail went out or failed, the list and the
     /// open conversations too (a delivered message replaces its outgoing
-    /// row; a failed one reads "Not sent"); then log what happened in Activity.
+    /// row; a failed one reads "Not sent"); then log what happened in Activity
+    /// and tell which Undos had to be given up.
     ///
     /// - Parameters:
     ///   - accountID: The account.
@@ -55,6 +56,9 @@ extension AppModel {
             servers: servers, sendErrors: sendErrors, now: Date())
         {
             activity.record(entry)
+        }
+        if case .delivered(let summary) = outcome {
+            await tellLostUndos(summary.lostUndos, accountID: accountID, accountName: accountName(accountID) ?? "")
         }
     }
 }
