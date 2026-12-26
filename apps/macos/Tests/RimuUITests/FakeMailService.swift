@@ -901,7 +901,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// Hold the next call of a method at a point until `letGo`: `saveDraft`,
     /// `send`, `sendScheduled`, `outgoingToDraft`, `cancelSend`, `loadDraft`,
-    /// `waitingOutbox`, `drafts` or `removeAccount`.
+    /// `waitingOutbox`, `drafts`, `removeAccount` or `addSenderAddress` (before only).
     ///
     /// - Parameters:
     ///   - call: The method.
@@ -1057,7 +1057,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: `false` for the account's own address.
     func addSenderAddress(accountId: Int64, email: String, displayName: String) throws -> Bool {
-        try recordThrowing("addSenderAddress") {
+        pass("addSenderAddress", .before)
+        return try recordThrowing("addSenderAddress") {
             if let addSenderAddressError {
                 throw addSenderAddressError
             }

@@ -74,14 +74,14 @@ struct TemplateEditorDialog: View {
                 .lineLimit(1)
                 .frame(height: Metrics.scaled(18))
             SettingsField(label: "Name") {
-                TextField("", text: $editor.name)
+                LockableTextField(text: $editor.name, isLocked: editor.isSaving)
                     .textFieldStyle(.plain)
                     .focused($nameFocused)
                     .onSubmit(save)
                     .accessibilityLabel("Name")
             }
             SettingsField(label: "Subject") {
-                TextField("", text: $editor.subject)
+                LockableTextField(text: $editor.subject, isLocked: editor.isSaving)
                     .textFieldStyle(.plain)
                     .onSubmit(save)
                     .accessibilityLabel("Subject")
@@ -125,6 +125,7 @@ struct TemplateEditorDialog: View {
                 insertion: editor.nextInsertion,
                 onInsertionHandled: { editor.insertionHandled($0) },
                 stylesMarkdown: true,
+                acceptsEdits: { !editor.isSaving },
                 accessibilityName: "Text"
             ) {
                 editor.markdown = $0

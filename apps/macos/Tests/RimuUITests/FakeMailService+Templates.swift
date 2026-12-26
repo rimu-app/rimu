@@ -27,6 +27,15 @@ final class FakeTemplateStore: @unchecked Sendable {
     private var collected: [[String]] = []
     /// Called before the templates are listed, outside the lock (a list read that is slow).
     private var listHook: (@Sendable () -> Void)?
+    /// Called before a template is saved, outside the lock (a store that is slow).
+    private var saveHook: (@Sendable () -> Void)?
+
+    /// Have something called before every template that is saved.
+    ///
+    /// - Parameter hook: What is called.
+    func beforeSave(_ hook: @escaping @Sendable () -> Void) {
+        lock.withLock { saveHook = hook }
+    }
 
     /// Have something called before the templates are listed.
     ///
@@ -83,7 +92,8 @@ final class FakeTemplateStore: @unchecked Sendable {
     func save(
         id: Int64?, name: String, subject: String, markdown: String, files: [TemplateFileInfo]
     ) throws -> SaveTemplateResult {
-        try lock.withLock {
+        lock.withLock { saveHook }?()
+        return try lock.withLock {
             if let failure { throw failure }
             let trimmed: String = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {

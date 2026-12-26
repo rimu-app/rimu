@@ -19,6 +19,10 @@ final class FakeRuleStore: @unchecked Sendable {
     private var reorderError: Error?
     /// Runs before an order is stored, with its account.
     private var reorderHook: (@Sendable (Int64) -> Void)?
+    /// Runs before a rule is stored with `createRule` or `updateRule`.
+    private var saveHook: (@Sendable () -> Void)?
+    /// Runs before a rule is applied to the Inbox, with its id.
+    private var applyHook: (@Sendable (Int64) -> Void)?
     /// How often an order was stored.
     private var reordered: Int = 0
     /// What `countMatchingInInbox` returns.
@@ -29,8 +33,8 @@ final class FakeRuleStore: @unchecked Sendable {
     private var applyError: Error?
     /// The drafts passed to `countMatchingInInbox`, in order.
     private var counted: [RuleDraftInfo] = []
-    /// The rules passed to `applyRuleToInbox`, in order.
-    private var applied: [Int64] = []
+    /// The rules `applyRuleToInbox` ran, as they were stored then, in order.
+    private var applied: [RuleInfo] = []
     /// How many calls ran on the main thread.
     private var mainThread: Int = 0
 
@@ -58,8 +62,13 @@ final class FakeRuleStore: @unchecked Sendable {
         lock.withLock { counted }
     }
 
-    /// The rules applied to the Inbox so far.
+    /// The rules applied to the Inbox so far; one that was not stored has no entry.
     var appliedRules: [Int64] {
+        applications.map(\.id)
+    }
+
+    /// The rules applied to the Inbox so far, as they were stored then.
+    var applications: [RuleInfo] {
         lock.withLock { applied }
     }
 
@@ -99,6 +108,20 @@ final class FakeRuleStore: @unchecked Sendable {
     /// - Parameter hook: Called with the account.
     func beforeReorder(_ hook: @escaping @Sendable (Int64) -> Void) {
         lock.withLock { reorderHook = hook }
+    }
+
+    /// Do something before every rule that is created or updated, on the calling thread.
+    ///
+    /// - Parameter hook: The work.
+    func beforeSave(_ hook: @escaping @Sendable () -> Void) {
+        lock.withLock { saveHook = hook }
+    }
+
+    /// Do something before every rule that is applied to the Inbox, on the calling thread.
+    ///
+    /// - Parameter hook: Called with the rule's id.
+    func beforeApply(_ hook: @escaping @Sendable (Int64) -> Void) {
+        lock.withLock { applyHook = hook }
     }
 
     /// Forget an account's rules, as the core does with the account.
@@ -150,7 +173,8 @@ final class FakeRuleStore: @unchecked Sendable {
     ///
     /// - Returns: The new id.
     func create(_ draft: RuleDraftInfo) throws -> Int64 {
-        try call {
+        lock.withLock { saveHook }?()
+        return try call {
             if let saveError {
                 throw saveError
             }
@@ -192,6 +216,7 @@ final class FakeRuleStore: @unchecked Sendable {
 
     /// See `RulesService.updateRule(ruleId:draft:)`.
     func update(_ ruleID: Int64, _ draft: RuleDraftInfo) throws {
+        lock.withLock { saveHook }?()
         try call {
             if let saveError {
                 throw saveError
@@ -272,12 +297,17 @@ final class FakeRuleStore: @unchecked Sendable {
     /// See `RulesService.applyRuleToInbox(ruleId:)`.
     ///
     /// - Returns: The scripted report.
+    /// - Throws: The scripted error; `RimuError.NotFound` for a rule that is not stored.
     func apply(_ ruleID: Int64) throws -> [RuleRun] {
-        try call {
+        lock.withLock { applyHook }?(ruleID)
+        return try call {
             if let applyError {
                 throw applyError
             }
-            applied.append(ruleID)
+            guard let rule = stored.first(where: { $0.id == ruleID }) else {
+                throw RimuError.NotFound(message: "rule")
+            }
+            applied.append(rule)
             return runs[ruleID] ?? []
         }
     }

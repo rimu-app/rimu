@@ -37,7 +37,8 @@ public struct TemplateFieldMenuRow: Equatable, Identifiable, Sendable {
 
 /// The template editor (Settings › Templates › "Add template", "Edit", and
 /// "Save as Template…"): the name, the optional subject, the text and the
-/// files, with what stops it from being saved.
+/// files, with what stops it from being saved. While it is saved it is
+/// locked: no control changes it or opens the menu.
 @MainActor
 @Observable
 public final class TemplateEditorModel {
@@ -45,22 +46,44 @@ public final class TemplateEditorModel {
     public let templateID: Int64?
     /// The name.
     public var name: String {
-        didSet {
-            if name != oldValue {
+        get { typedName }
+        set {
+            if !isSaving, newValue != typedName {
+                typedName = newValue
                 problem = nil
             }
         }
     }
+    /// `name` as stored.
+    private var typedName: String
     /// The subject; may be empty.
-    public var subject: String
+    public var subject: String {
+        get { typedSubject }
+        set {
+            if !isSaving {
+                typedSubject = newValue
+            }
+        }
+    }
+    /// `subject` as stored.
+    private var typedSubject: String
     /// The text, in Markdown.
-    public var markdown: String
+    public var markdown: String {
+        get { typedMarkdown }
+        set {
+            if !isSaving {
+                typedMarkdown = newValue
+            }
+        }
+    }
+    /// `markdown` as stored.
+    private var typedMarkdown: String
     /// The files, in order.
     public internal(set) var files: [TemplateFileInfo]
     /// What stopped the last Save or Attach File, in plain words.
     public internal(set) var problem: String?
-    /// Whether a save is running.
-    public internal(set) var isSaving: Bool = false
+    /// Whether a save is running: the editor is locked.
+    public private(set) var isSaving: Bool = false
     /// Whether the "Insert Field" menu is open.
     public internal(set) var showsFieldMenu: Bool = false
     /// The highlighted row of that menu.
@@ -86,9 +109,9 @@ public final class TemplateEditorModel {
     ///   - fieldRows: The lines of the "Insert Field" menu.
     public init(template: TemplateInfo? = nil, prefill: TemplatePrefill = TemplatePrefill(), fieldRows: [TemplateFieldMenuRow]) {
         self.templateID = template?.id
-        self.name = template?.name ?? ""
-        self.subject = template?.subject ?? prefill.subject
-        self.markdown = template?.markdown ?? prefill.markdown
+        self.typedName = template?.name ?? ""
+        self.typedSubject = template?.subject ?? prefill.subject
+        self.typedMarkdown = template?.markdown ?? prefill.markdown
         self.files = template?.files ?? []
         self.heldKeys = Set((template?.files ?? []).map(\.key))
         self.fieldRows = fieldRows
@@ -110,7 +133,18 @@ public final class TemplateEditorModel {
         files.reduce(0) { $0 + $1.size }
     }
 
-    /// Add a file's kept copy to the list.
+    /// Lock the editor for its save; an open menu closes.
+    func beginSaving() {
+        isSaving = true
+        closeFieldMenu()
+    }
+
+    /// Take changes again: the save ended.
+    func endSaving() {
+        isSaving = false
+    }
+
+    /// Add a file's kept copy to the list, also when it comes during a save.
     ///
     /// - Parameter file: The file.
     func add(_ file: TemplateFileInfo) {
@@ -123,12 +157,18 @@ public final class TemplateEditorModel {
     ///
     /// - Parameter key: The file's key.
     public func removeFile(_ key: String) {
+        guard !isSaving else {
+            return
+        }
         files.removeAll { $0.key == key }
         problem = nil
     }
 
     /// Open or close the "Insert Field" menu; it opens on its first line.
     public func toggleFieldMenu() {
+        guard !isSaving else {
+            return
+        }
         showsFieldMenu.toggle()
         highlightedField = showsFieldMenu ? fieldRows.first?.field : nil
     }
@@ -161,7 +201,7 @@ public final class TemplateEditorModel {
     ///
     /// - Parameter field: The field; `nil` takes the highlighted one.
     public func insertField(_ field: TemplateField? = nil) {
-        guard let chosen = field ?? highlightedField else {
+        guard !isSaving, let chosen = field ?? highlightedField else {
             return
         }
         closeFieldMenu()

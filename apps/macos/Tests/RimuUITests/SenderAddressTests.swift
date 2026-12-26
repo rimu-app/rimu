@@ -1,5 +1,6 @@
 import Foundation
 import RimuCore
+import SwiftUI
 import XCTest
 
 @testable import RimuUI
@@ -281,6 +282,54 @@ final class SenderAddressTests: XCTestCase {
         XCTAssertEqual(model.sidebar.accounts.first { $0.id == 1 }?.addresses.map(\.email), ["gleb@work.example"])
     }
 
+    /// While an address is added the dialog does not change, on screen
+    /// either, and Add given again adds nothing; after a failure it takes changes again.
+    func testTheAddDialogIsLockedWhileItAdds() async throws {
+        let (service, model) = try await makeApp()
+        model.beginAddAddress(for: 1)
+        model.settings.addressForm?.setEmail("billing@work.example")
+        let window: TextFieldsWindow = try await TextFieldsWindow(AddressDialogHost(model: model))
+        defer { window.close() }
+        let shown: [String] = ["billing@work.example", "Gleb Vodovozov"]
+        XCTAssertEqual(window.texts, shown)
+        service.addSenderAddressError = RimuError.Storage(message: "disk full")
+        service.hold("addSenderAddress", .before)
+        let before: Int = service.calls.filter { $0 == "addSenderAddress" }.count
+        let adding: Task<Void, Never> = Task { await model.submitAddAddress() }
+        try await QuickReplyFixtures.waitUntil { service.isHolding }
+        await model.submitAddAddress()
+        for place in [0, 1] {
+            try await window.type("W", into: place)
+        }
+        XCTAssertEqual(window.texts, shown)
+        XCTAssertEqual(model.settings.addressForm?.email, shown[0])
+        XCTAssertEqual(model.settings.addressForm?.name, shown[1])
+        service.letGo()
+        await adding.value
+        XCTAssertEqual(service.calls.filter { $0 == "addSenderAddress" }.count, before + 1)
+        try await window.type("Billing", into: 1)
+        XCTAssertEqual(model.settings.addressForm?.name, "Billing")
+    }
+
+    /// The dialog is cancelled while the address is added and opened again:
+    /// the address is there, and the new dialog stays open.
+    func testAddingLeavesALaterDialogOpen() async throws {
+        let (service, model) = try await makeApp()
+        model.beginAddAddress(for: 1)
+        model.settings.addressForm?.setEmail("billing@work.example")
+        service.hold("addSenderAddress", .before)
+        let adding: Task<Void, Never> = Task { await model.submitAddAddress() }
+        try await QuickReplyFixtures.waitUntil { service.isHolding }
+        model.cancelAddAddress()
+        model.beginAddAddress(for: 1)
+        model.settings.addressForm?.setEmail("sales@work.example")
+        service.letGo()
+        await adding.value
+        XCTAssertEqual(model.settings.addressForm?.email, "sales@work.example")
+        XCTAssertEqual(
+            model.sidebar.accounts.first { $0.id == 1 }?.addresses.map(\.email), ["gleb@work.example", "billing@work.example"])
+    }
+
     /// A duplicate or invalid address is not added.
     func testAddRefusesDuplicates() async throws {
         let (service, model) = try await makeApp()
@@ -445,6 +494,19 @@ final class SenderAddressTests: XCTestCase {
             let menu: FromMenu = FromMenu(accounts: [work], currentAccount: 1, currentEmail: chosen)
             XCTAssertEqual(menu.items.filter(\.isCurrent).map(\.email), [chosen])
             XCTAssertEqual(SenderAddresses.address(chosen, of: work).displayName, chosen == unicode ? "Rémi U" : "Rémi P")
+        }
+    }
+}
+
+/// The Add address dialog as the Settings window shows it.
+private struct AddressDialogHost: View {
+    /// The window model.
+    let model: AppModel
+
+    /// The dialog, while its form is open.
+    var body: some View {
+        if let form = model.settings.addressForm {
+            AddAddressDialog(model: model, form: form)
         }
     }
 }

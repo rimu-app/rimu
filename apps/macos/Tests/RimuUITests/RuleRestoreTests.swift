@@ -1,4 +1,6 @@
+import AppKit
 import RimuCore
+import SwiftUI
 import XCTest
 
 @testable import RimuUI
@@ -226,6 +228,49 @@ final class RuleRestoreTests: XCTestCase {
         XCTAssertEqual(RuleOrderFixtures.stored(service), "ABCD")
         XCTAssertNil(model.errorToast)
         XCTAssertNil(model.undo.newest)
+    }
+
+    /// `⌘Z` or Edit › Undo fails: Settings says so when it had the keyboard
+    /// as the Undo was given, whatever has it by then, else the main window.
+    func testAFailedUndoIsShownWhereItWasGiven() async throws {
+        for (isInSettings, waits) in [(true, false), (true, true), (false, false), (false, true)] {
+            let (service, model) = try await RuleOrderFixtures.makeApp()
+            await model.removeRule(1)
+            service.ruleStore.failSave(with: RuleOrderFixtures.Refused())
+            let earlier: CommandTurn? = waits ? model.commandOrder.begin(.rows([])) : nil
+            model.settings.isInFront = isInSettings
+            let undo: Task<Void, Never> = try XCTUnwrap(model.startFromMenu(.undo))
+            XCTAssertEqual(model.commandOrder.hasWaiting, waits)
+            model.settings.isInFront = !isInSettings
+            if let earlier {
+                model.commandOrder.end(earlier, arrived: true)
+            }
+            await undo.value
+            XCTAssertEqual(model.errorToast, isInSettings ? .mailRuleNotSaved : nil)
+            XCTAssertEqual(model.notice == nil, isInSettings)
+            service.ruleStore.failSave(with: nil)
+            await model.startUndo().value
+            XCTAssertEqual(RuleOrderFixtures.stored(service), "ABCD")
+            XCTAssertNil(model.errorToast)
+            XCTAssertNil(model.notice)
+        }
+    }
+
+    /// The Settings window tells the model when it has the keyboard.
+    func testSettingsIsInFrontWhileItHasTheKeyboard() async throws {
+        let (_, model) = try await RuleOrderFixtures.makeApp()
+        let window: NSWindow = NSWindow(
+            contentRect: NSRect(x: -20000, y: -20000, width: 100, height: 100), styleMask: [.borderless], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: Color.clear.modifier(SettingsFrontTracker(settings: model.settings)))
+        window.orderFrontRegardless()
+        try await Task.sleep(for: .milliseconds(100))
+        for (name, isInFront) in [(NSWindow.didBecomeKeyNotification, true), (NSWindow.didResignKeyNotification, false)] {
+            NotificationCenter.default.post(name: name, object: window)
+            XCTAssertEqual(model.settings.isInFront, isInFront)
+        }
     }
 
     /// The account of the rule goes, or the folder it files into: so does Retry.

@@ -30,12 +30,14 @@ extension AppModel {
     }
 
     /// Add the dialog's address (Add, Return when enabled) off the main
-    /// thread, then reload the accounts and close the dialog. A failure keeps
-    /// the dialog open and shows the notice.
+    /// thread, then reload the accounts and close the dialog, which does not
+    /// change meanwhile. A failure keeps the dialog open and shows the notice.
+    /// One opened after a Cancel is left alone.
     public func submitAddAddress() async {
-        guard canAddAddress, let form = settings.addressForm else {
+        guard canAddAddress, let form = settings.addressForm, !form.isAdding else {
             return
         }
+        settings.addressForm?.isAdding = true
         let service: MailService = self.service
         let email: String = FormText.used(form.email)
         let name: String = FormText.used(form.name)
@@ -43,10 +45,15 @@ extension AppModel {
             _ = try await Background.run {
                 try service.addSenderAddress(accountId: form.accountID, email: email, displayName: name)
             }
-            settings.addressForm = nil
+            if settings.addressForm?.id == form.id {
+                settings.addressForm = nil
+            }
             await sidebar.load()
             refreshSendersOfOpenDrafts()
         } catch {
+            if settings.addressForm?.id == form.id {
+                settings.addressForm?.isAdding = false
+            }
             notice = "Could not add the address: \(ErrorText.describe(error))"
         }
     }

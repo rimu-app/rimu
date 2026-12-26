@@ -142,6 +142,8 @@ public enum RemoveAccountText {
 @MainActor
 @Observable
 public final class SettingsModel {
+    /// Whether the Settings window has the keyboard (`SettingsFrontTracker`).
+    @ObservationIgnored var isInFront: Bool = false
     /// The selected pane.
     public private(set) var pane: SettingsPane = .accounts
     /// The account selected in the Accounts pane.
