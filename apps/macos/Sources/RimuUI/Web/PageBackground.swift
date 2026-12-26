@@ -61,6 +61,25 @@ public enum PageBackground {
     /// The isolated content world the script runs in.
     public static let world: WKContentWorld = WKContentWorld.world(name: "app.rimu.pageBackground")
 
+    /// A JavaScript function `(...colors) => [r, g, b, a]`: what one pixel is
+    /// (0...255) once the CSS colours are painted on it, the first one first.
+    /// WebKit reads and paints them, so every form of a colour works.
+    nonisolated static let pixelFunction: String = """
+        (() => {
+          let context = null;
+          return (...colors) => {
+            context ||= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+            context.clearRect(0, 0, 1, 1);
+            for (const color of colors) {
+              context.fillStyle = "transparent";
+              context.fillStyle = color;
+              context.fillRect(0, 0, 1, 1);
+            }
+            return Array.from(context.getImageData(0, 0, 1, 1).data);
+          };
+        })()
+        """
+
     /// A JavaScript function `(page, root, body) => void` that puts the CSS
     /// colour `page` under the background of the element whose background
     /// fills the view: the root if it has one, else the body. An opaque

@@ -184,4 +184,39 @@ final class PageBackgroundTests: XCTestCase {
             XCTAssertEqual(shown, expected, style)
         }
     }
+
+    /// Compare pixels, which may differ by the rounding of a gradient.
+    ///
+    /// - Parameters:
+    ///   - shown: The pixels of the mail.
+    ///   - expected: The pixels it should have.
+    ///   - message: What was compared.
+    private func assertClose(_ shown: [String], _ expected: [String], _ message: String) {
+        let values: ([String]) -> [Int] = { pixels in pixels.flatMap { $0.split(separator: ",").compactMap { Int($0) } } }
+        let isClose: Bool = zip(values(shown), values(expected)).allSatisfy { abs($0 - $1) <= 2 }
+        XCTAssertTrue(isClose, "\(shown) is not \(expected): \(message)")
+    }
+
+    /// A darkened mail keeps the colour of its root, on which its text was mapped.
+    func testDarkenedMailKeepsTheColourOfItsRoot() async throws {
+        let pane: ThemeColor = BodyPaper.paneColor(in: BuiltInThemes.arctic.dark)
+        let expected: [String] = try await plain("#ffd400")
+        for style: String in ["html{background:#ffd400}", "html{background:#ffd400}body{width:50px;height:20px;margin:40px;background:#fff}"] {
+            let shown: [String] = try await pixels(
+                of: try document("<style>\(style)</style><p>Hello</p>"), Setting(theme: BuiltInThemes.arctic, darkenedPane: pane))
+            XCTAssertEqual(shown, expected, style)
+        }
+    }
+
+    /// A darkened mail whose light page is given in another form of a colour is dark as well.
+    func testDarkenedMailInEveryFormOfWhite() async throws {
+        let pane: ThemeColor = BodyPaper.paneColor(in: BuiltInThemes.arctic.dark)
+        let expected: [String] = try await plain(pane.css)
+        for color: String in ["color(srgb 1 1 1)", "color(display-p3 1 1 1)", "lab(100 0 0)", "lch(100 0 0)", "oklab(1 0 0)", "oklch(1 0 0)"] {
+            let shown: [String] = try await pixels(
+                of: try document("<style>body{background:\(color)}</style><p>Hello</p>"),
+                Setting(theme: BuiltInThemes.arctic, darkenedPane: pane))
+            assertClose(shown, expected, color)
+        }
+    }
 }
