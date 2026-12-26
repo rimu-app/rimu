@@ -8,7 +8,7 @@
 //! ([`LostFile`]): a draft and a template come back without the file, a
 //! message of the outbox does not come back at all. A message that is there
 //! but not the original of a picture it has smaller is whole: it is sent as
-//! it was to be.
+//! it was to be. If a recovery makes a draft of it, that lacks a file.
 
 use std::collections::{BTreeMap, HashMap};
 

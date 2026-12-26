@@ -236,6 +236,9 @@ pub(super) struct UnreadRows {
     /// The files of drafts whose own row does not say which draft has them, or
     /// names one that is not there although all were read.
     pub stray_attachments: Vec<AttachmentData>,
+    /// The same of the files of unsent messages as they were attached, where
+    /// the message does not have the same.
+    pub stray_originals: Vec<OutboxFileData>,
 }
 
 /// What stands for the account of a row that does not say which one it belongs
@@ -284,6 +287,8 @@ struct Reader<'a> {
     disputed_templates: Vec<TemplateData>,
     /// As in [`UnreadRows`].
     stray_attachments: Vec<AttachmentData>,
+    /// As in [`UnreadRows`].
+    stray_originals: Vec<OutboxFileData>,
 }
 
 /// The rows of a table of files.
@@ -466,6 +471,7 @@ impl Snapshot {
             disputed_attachments: Vec::new(),
             disputed_templates: Vec::new(),
             stray_attachments: Vec::new(),
+            stray_originals: Vec::new(),
         };
         let mut sources = HashMap::new();
         let (templates, unread_templates) = templates(&mut reader, template_files, &mut sources);
@@ -490,6 +496,7 @@ impl Snapshot {
         unread.disputed_attachments = reader.disputed_attachments;
         unread.disputed_templates = reader.disputed_templates;
         unread.stray_attachments = reader.stray_attachments;
+        unread.stray_originals = reader.stray_originals;
         let (ids, incomplete, senseless) = (highest_ids(conn), reader.incomplete, reader.senseless);
         Self { data, ids, incomplete, senseless, unread_templates, unread, removed_templates, sources }
     }
@@ -921,38 +928,28 @@ fn outbox(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) ->
         let account = message.int("account_id").unwrap_or(NOBODY);
         by_account.entry(account).or_default().push(outbox_message(&message, files, reader, sources));
     }
-    if !files.is_empty() && !reader.incomplete.contains(tables::OUTBOX.name) {
+    // Those of a message that could not be read are missing with it.
+    let has_all = !reader.incomplete.contains(tables::OUTBOX.name);
+    for (_, files) in files.into_iter().filter(|(message, _)| has_all || *message == NOBODY) {
         reader.senseless.insert(tables::OUTBOX_FILE.name);
+        let strays: Vec<_> = files.iter().map(|file| original(file, reader, sources)).collect();
+        reader.stray_originals.extend(strays.into_iter().filter(|file| file.file.is_some()));
     }
     by_account
 }
 
 /// An outbox message.
 ///
-/// Inputs: its row, those of its files as they were attached, the reader, where
-/// a file without a usable hash is noted, and the files so far. Without a usable
-/// hash of its own the message has an empty one.
+/// Inputs: its row, those of its files as they were attached, the reader, for
+/// [`original`], and the files so far. Without a usable hash of its own the message
+/// has an empty one.
 fn outbox_message(
     row: &RawRow,
     files: Vec<RawRow>,
     reader: &mut Reader<'_>,
     sources: &mut HashMap<String, FileSource>,
 ) -> OutboxData {
-    let mut attached = Vec::with_capacity(files.len());
-    for file in &files {
-        let hash = file.bytes("content_hash").and_then(|hash| message_file(hash, sources));
-        if hash.is_none() && !file.is_null("content_hash") {
-            reader.senseless.insert(tables::OUTBOX_FILE.name);
-        }
-        attached.push(OutboxFileData {
-            inline_cid: file.text("inline_cid"),
-            place: file.int("place").unwrap_or(-1),
-            filename: file.text_or_empty("filename"),
-            mime: file.text_or_empty("mime"),
-            reduce_file_size: file.flag("reduce_file_size", false),
-            file: hash,
-        });
-    }
+    let files = files.iter().map(|file| original(file, reader, sources)).collect();
     let state = row.text_or_empty("state");
     // Only while it is being sent does it matter whether its end went out; a
     // schema without that column cannot tell.
@@ -974,7 +971,29 @@ fn outbox_message(
         sign: row.text("sign"),
         signed_as: row.text("signed_as"),
         footer: row.text("footer"),
-        files: attached,
+        files,
+    }
+}
+
+/// A file of an outbox message as it was attached.
+///
+/// Inputs: its row, the reader, where one that makes no sense is noted, and the
+/// files so far. Without a usable hash the file has an empty one, and if nobody can
+/// tell which file of the message it is, the place -1.
+fn original(row: &RawRow, reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) -> OutboxFileData {
+    let hash = row.bytes("content_hash").and_then(|hash| message_file(hash, sources));
+    let file = if row.is_null("content_hash") { None } else { Some(hash.unwrap_or_default()) };
+    let is_placed = !row.is_garbled("inline_cid") && row.int("place").is_some();
+    if !is_placed || file.as_ref().is_some_and(String::is_empty) {
+        reader.senseless.insert(tables::OUTBOX_FILE.name);
+    }
+    OutboxFileData {
+        inline_cid: row.text("inline_cid").filter(|_| is_placed),
+        place: row.int("place").filter(|_| is_placed).unwrap_or(-1),
+        filename: row.text_or_empty("filename"),
+        mime: row.text_or_empty("mime"),
+        reduce_file_size: row.flag("reduce_file_size", false),
+        file,
     }
 }
 

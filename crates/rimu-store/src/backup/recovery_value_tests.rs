@@ -57,7 +57,7 @@ fn all() -> Seen {
 
 /// Write a value into the database as damage does: no trigger runs and no
 /// constraint is checked. Inputs: the places and a statement that changes one row.
-fn garble(places: &RecoveryPlaces, sql: &str) {
+pub(super) fn garble(places: &RecoveryPlaces, sql: &str) {
     let mut conn = rusqlite::Connection::open(places.store.join("rimu.db")).unwrap();
     conn.pragma_update(None, "foreign_keys", false).unwrap();
     let tx = conn.transaction().unwrap();

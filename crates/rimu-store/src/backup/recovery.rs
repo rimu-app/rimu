@@ -415,7 +415,9 @@ fn rebuild(
     }
     // One made after the damage has these rows as they are now.
     let mut older = Vec::new();
-    let is_unclear = !unread.snoozes.is_empty() || unread.accounts.iter().any(lacks_file);
+    let outbox = [&tables::OUTBOX, &tables::OUTBOX_FILE];
+    let lacks_originals = outbox.iter().any(|table| plan.incomplete.contains(table.name));
+    let is_unclear = lacks_originals || !unread.snoozes.is_empty() || unread.accounts.iter().any(lacks_file);
     if is_unclear || has_gaps(&salvaged.data) || backup.as_ref().is_some_and(|backup| has_gaps(&backup.data)) {
         older = automatic_backups(&places.backups).into_iter().filter_map(read).collect();
     }
@@ -479,6 +481,11 @@ fn rebuild(
             lost_files.add(recovery_drafts::nobodys(file));
         }
     }
+    unread.stray_originals.retain(|file| {
+        let accounts = salvaged.data.accounts.iter().chain(backup.iter().flat_map(|backup| &backup.data.accounts));
+        let mut originals = accounts.flat_map(|account| &account.outbox).flat_map(|message| &message.files);
+        !originals.any(|one| (&one.file, &one.filename) == (&file.file, &file.filename))
+    });
     let mut unplaced = recovery_unplaced::take(salvaged.data_mut(), &doubtful);
     unplaced.counts.snoozes += unread.snoozes.len();
     if let Some(backup) = &mut backup {
@@ -513,8 +520,13 @@ fn rebuild(
         lost.join(&report.lost);
         lost = store.still_lost(lost)?;
     }
-    let (unsent, undelivered) = recovery_unplaced::keep_unsent(&store, messages, &unplaced, as_draft)?;
+    let (unsent, mut undelivered) = recovery_unplaced::keep_unsent(&store, messages, &unplaced, as_draft)?;
     salvaged_report.added.drafts += unsent;
+    if unsent > 0 {
+        // Any of these drafts may have had them. A message in the outbox is whole
+        // without them.
+        unread.stray_originals.iter().for_each(|file| undelivered.add(recovery_unplaced::lost_original(None, file)));
+    }
     lost.join(&undelivered);
     if unplaced.counts != Counts::default() {
         tracing::warn!(counts = ?unplaced.counts, "what belongs to accounts that nobody can name is not put back");

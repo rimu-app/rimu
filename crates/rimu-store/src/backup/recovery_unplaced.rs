@@ -18,6 +18,7 @@ use rimu_model::DocId;
 use super::data::{AccountData, LocalData, OutboxData, OutboxFileData};
 use super::error::BackupError;
 use super::omissions::{LostFile, LostFiles};
+use super::recovery_outbox;
 use super::restore::message_file;
 use super::snapshot::NOBODY;
 use super::summary::Counts;
@@ -26,7 +27,7 @@ use crate::blobs::BlobStore;
 use crate::db::Store;
 use crate::outbox::{OutboxItem, OutboxState, RemovedOutgoing, MAY_HAVE_BEEN_DELIVERED};
 use crate::types::AccountId;
-use crate::{AttachedFile, DraftContent, OutboxId};
+use crate::{AttachedFile, DraftContent, DraftId, OutboxId};
 
 /// Turns an unsent message into the draft it was made from. Returns `None`
 /// when the server may have it or it cannot be read.
@@ -119,7 +120,8 @@ pub(super) fn take(data: &mut LocalData, doubtful: &BTreeSet<i64>) -> Unplaced {
 ///
 /// Inputs: the new store, the message files, what [`take`] returned and what
 /// makes a draft of a message. One the server accepted is left out. Returns
-/// how many are kept, and the others as lost.
+/// how many are kept, and what is lost: the others, and the originals that a draft
+/// has only as they were to be sent.
 pub(super) fn keep_unsent(
     store: &Store,
     messages: &BlobStore,
@@ -137,14 +139,28 @@ pub(super) fn keep_unsent(
             continue;
         }
         if let Some(content) = as_draft(&removed) {
-            store.keep_left_draft(None, &content, None::<DocId>, message.queued_at)?;
+            let draft = store.keep_left_draft(None, &content, None::<DocId>, message.queued_at)?;
             kept += 1;
+            let has = |name: &str| message_file(name).is_some_and(|hash| messages.get(&hash).is_ok());
+            let is_lost = |file: &&OutboxFileData| match &file.file {
+                Some(name) => !recovery_outbox::is_usable(file) || !has(name),
+                None => false,
+            };
+            message.files.iter().filter(is_lost).for_each(|file| lost.add(lost_original(Some(draft), file)));
         } else {
             let (queued_at, file) = (message.queued_at, message.file.clone());
             lost.add(LostFile::OutgoingMessage { account: *account, queued_at, file });
         }
     }
     Ok((kept, lost))
+}
+
+/// The loss of a file of an unsent message as it was attached.
+///
+/// Inputs: the draft the message became, `None` when nobody can tell which, and
+/// the file.
+pub(super) fn lost_original(draft: Option<DraftId>, file: &OutboxFileData) -> LostFile {
+    LostFile::DraftAttachment { draft, filename: file.filename.clone(), file: file.file.clone().unwrap_or_default() }
 }
 
 /// A message with its bytes, as when its account is removed.
