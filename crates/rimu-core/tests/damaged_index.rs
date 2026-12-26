@@ -56,8 +56,7 @@ fn an_index_of_another_analyzer_is_built_again() {
     let current = format!("\"{}\"", rimu_search::schema::ANALYZER);
     let written = std::fs::read_to_string(&meta).unwrap();
     assert!(written.contains(&current));
-    // The name every index had before.
-    std::fs::write(&meta, written.replace(&current, "\"shide\"")).unwrap();
+    std::fs::write(&meta, written.replace(&current, "\"words-1\"")).unwrap();
 
     let core = Core::open(dir.path()).unwrap();
     assert_eq!(core.search("parcel", 10, 0).unwrap().total, 0, "not indexed again yet");

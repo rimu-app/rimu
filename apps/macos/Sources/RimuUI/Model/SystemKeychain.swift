@@ -68,28 +68,6 @@ public enum SystemKeychain {
         return text
     }
 
-    /// The account names of every generic password item of a service. Asks
-    /// for attributes only, so it never prompts.
-    ///
-    /// - Parameter service: The items' service attribute.
-    /// - Returns: The account names; empty when there are none or the query fails.
-    @Sendable
-    public static func genericPasswordAccounts(service: String) -> [String] {
-        refuseInTests()
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecReturnAttributes as String: true,
-            kSecMatchLimit as String: kSecMatchLimitAll,
-        ]
-        var result: CFTypeRef?
-        let status: OSStatus = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess, let items = result as? [[String: Any]] else {
-            return []
-        }
-        return items.compactMap { $0[kSecAttrAccount as String] as? String }
-    }
-
     /// A Keychain failure, carrying only the status code (never the password).
     public struct WriteError: LocalizedError, Equatable {
         /// The `OSStatus`.

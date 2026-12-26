@@ -72,7 +72,6 @@ esac
 
 ./build-core.sh
 swift build -c release --product Rimu
-swift build -c release --product rimu-legacy-spotlight
 bin_dir="$(swift build -c release --show-bin-path)"
 
 # Files needed only while packaging. A folder of its own for each run: no path
@@ -82,7 +81,7 @@ trap 'rm -rf "$work"' EXIT
 
 app="${RIMU_PACKAGE_DIR:-$here/build}/Rimu.app"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources" "$app/Contents/Helpers"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
 
 cp "$bin_dir/Rimu" "$app/Contents/MacOS/Rimu"
 cp "$root/target/release/librimu_ffi.dylib" "$app/Contents/Frameworks/librimu_ffi.dylib"
@@ -91,14 +90,6 @@ cp "$root/target/release/librimu_ffi.dylib" "$app/Contents/Frameworks/librimu_ff
 sparkle="$app/Contents/Frameworks/Sparkle.framework"
 cp -R "$bin_dir/Sparkle.framework" "$sparkle"
 rm -rf "$sparkle/Versions/B/XPCServices" "$sparkle/XPCServices"
-# Removes the Spotlight entries the app made while it was called Kitte and Shide.
-# Spotlight lets only the identity that indexed them delete them, and that
-# identity is the code-signing identifier, so one copy of the tool per former
-# name is signed with that name's identifier below (app.kitte.mail, app.shide.mail).
-legacy_names="kitte shide"
-for legacy_name in $legacy_names; do
-    cp "$bin_dir/rimu-legacy-spotlight" "$app/Contents/Helpers/rimu-legacy-spotlight-$legacy_name"
-done
 # SwiftPM resource bundles, if any target has resources.
 for bundle in "$bin_dir"/*.bundle; do
     [ -e "$bundle" ] && cp -R "$bundle" "$app/Contents/Resources/"
@@ -145,19 +136,12 @@ if [ "$identity" = "-" ]; then
     codesign --force --sign - "$sparkle/Versions/B/Updater.app"
     codesign --force --sign - "$sparkle"
     codesign --force --sign - "$app/Contents/Frameworks/librimu_ffi.dylib"
-    for legacy_name in $legacy_names; do
-        codesign --force --sign - --identifier "app.$legacy_name.mail" "$app/Contents/Helpers/rimu-legacy-spotlight-$legacy_name"
-    done
     codesign --force --sign - --entitlements Packaging/Rimu.entitlements "$app"
 else
     codesign --force --timestamp --options runtime --sign "$identity" "$sparkle/Versions/B/Autoupdate"
     codesign --force --timestamp --options runtime --sign "$identity" "$sparkle/Versions/B/Updater.app"
     codesign --force --timestamp --options runtime --sign "$identity" "$sparkle"
     codesign --force --timestamp --options runtime --sign "$identity" "$app/Contents/Frameworks/librimu_ffi.dylib"
-    for legacy_name in $legacy_names; do
-        codesign --force --timestamp --options runtime --sign "$identity" --identifier "app.$legacy_name.mail" \
-            "$app/Contents/Helpers/rimu-legacy-spotlight-$legacy_name"
-    done
     codesign --force --timestamp --options runtime --sign "$identity" --entitlements Packaging/Rimu.entitlements "$app"
 fi
 codesign --verify --deep --strict "$app"

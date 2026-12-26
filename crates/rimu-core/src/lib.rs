@@ -20,7 +20,6 @@ mod filters;
 mod garbled_text_repair;
 mod invite;
 mod invite_versions;
-pub mod legacy;
 mod mailbox_admin;
 mod outbox;
 mod outgoing_signing;
