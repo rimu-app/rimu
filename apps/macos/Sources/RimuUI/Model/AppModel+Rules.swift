@@ -56,9 +56,7 @@ extension AppModel {
         guard let rule = rules.rules.first(where: { $0.id == ruleID }) else {
             return
         }
-        let order: [Int64] = rules.rules.filter { $0.accountId == rule.accountId }
-            .sorted { $0.position < $1.position }
-            .map(\.id)
+        let order: [Int64] = rules.order(ofAccount: rule.accountId)
         let service: MailService = self.service
         do {
             _ = try await Background.run { try service.deleteRule(ruleId: ruleID) }
@@ -73,35 +71,35 @@ extension AppModel {
                 accountID: rule.accountId))
     }
 
-    /// Undo a removal: save the rule again with the same content and put it
-    /// back after the rule it followed; the others keep the order they have
-    /// now. A failure shows as a notice.
+    /// Undo a removal: the rule is back with the same content, after the rule
+    /// it followed; the others keep the order they have now. A failure shows
+    /// as a notice and changes nothing.
     ///
     /// - Parameter removed: The removed rule.
-    /// - Returns: Whether it was taken back; a notice says why not.
-    func restoreRule(_ removed: RemovedRule) async -> Bool {
+    /// - Returns: What became of it: `.refused` when the rule cannot be saved
+    ///   any more (its folder is gone, say), `.failed` for any other error.
+    func restoreRule(_ removed: RemovedRule) async -> UndoOutcome {
         let rule: RuleInfo = removed.rule
         let draft: RuleDraftInfo = RuleDraftInfo(
             accountId: rule.accountId, name: rule.name, enabled: rule.enabled, mode: rule.mode,
             conditions: rule.conditions, actions: rule.actions)
+        let before: [Int64] = Array(removed.order.prefix { $0 != rule.id })
         let service: MailService = self.service
-        var isBack: Bool = true
         do {
-            try await Background.run {
-                let id: Int64 = try service.createRule(draft: draft)
-                let current: [Int64] = try service.rules(accountId: rule.accountId).map(\.id)
-                let order: [Int64] = RuleOrder.restoring(id, removed: rule.id, before: removed.order, current: current)
-                try service.reorderRules(accountId: rule.accountId, order: order)
+            let order: [Int64] = try await Background.run {
+                try service.restoreRule(ruleId: rule.id, draft: draft, before: before)
             }
+            rules.putBack(rule, order: order)
         } catch {
             notice = "Could not bring the rule back: \(ErrorText.describe(error))"
-            isBack = false
+            if case RuleError.Invalid = error {
+                return .refused
+            }
+            return .failed
         }
-        if let error = await rules.load(), isBack {
-            notice = "Could not bring the rule back: \(ErrorText.describe(error))"
-            isBack = false
-        }
-        return isBack
+        // It is shown already, also when the list cannot be read.
+        await rules.load()
+        return .takenBack
     }
 
     // MARK: The editor

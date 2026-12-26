@@ -49,6 +49,17 @@ extension RulesModel {
         }
     }
 
+    /// Show a removed rule again that the store has brought back.
+    ///
+    /// - Parameters:
+    ///   - rule: The rule as it was.
+    ///   - order: The ids of its account's rules in running order.
+    func putBack(_ rule: RuleInfo, order: [Int64]) {
+        rules.removeAll { $0.id == rule.id }
+        rules.append(rule)
+        show(order: order)
+    }
+
     // MARK: Dragging
 
     /// The pointer drags a rule's row. The first call lifts it; an

@@ -10,7 +10,7 @@ import XCTest
 final class UndoNotShownTests: XCTestCase {
     /// What was taken back.
     private enum Unshown: String, CaseIterable {
-        case inviteAnswer, remoteSender, senderBlock, senderAddress, rule, template, savedSearch
+        case inviteAnswer, remoteSender, senderBlock, senderAddress, template, savedSearch
 
         /// The read that shows it.
         var read: String {
@@ -19,7 +19,6 @@ final class UndoNotShownTests: XCTestCase {
             case .remoteSender: return "remoteSenders"
             case .senderBlock: return "blockedSenders"
             case .senderAddress: return "accounts"
-            case .rule: return "rules"
             case .template: return "templates"
             case .savedSearch: return "savedSearches"
             }
@@ -46,12 +45,6 @@ final class UndoNotShownTests: XCTestCase {
             return .senderBlock(address: "list@example.com", wasBlocked: true, inSettings: false)
         case .senderAddress:
             return .senderAddress(accountID: 1, email: "alias@example.com", displayName: "", wasDefault: false)
-        case .rule:
-            return .ruleRemoved(
-                RemovedRule(
-                    rule: RuleInfo(
-                        id: 5, accountId: 1, name: "Lists", enabled: true, mode: .all, position: 1, conditions: [], actions: []),
-                    order: [5]))
         case .template:
             return .templateRemoved(TemplateInfo(id: 5, name: "Thanks", subject: "", markdown: "", files: []))
         case .savedSearch:

@@ -494,25 +494,37 @@ impl Store {
     /// [`StoreError::NotFound`] for an unknown account.
     pub fn create_rule(&self, draft: &RuleDraft) -> std::result::Result<RuleId, RuleError> {
         draft.check()?;
-        let created = self.write(|tx| {
-            let known: bool =
-                tx.query_row("SELECT EXISTS (SELECT 1 FROM account WHERE id = ?1)", [draft.account.0], |r| r.get(0))?;
-            if !known {
-                return Err(StoreError::NotFound("account"));
+        Ok(self.write(|tx| insert_rule(tx, None, draft))??)
+    }
+
+    /// Bring a deleted rule back, with its id and at its place: after the
+    /// nearest rule that ran before it and is still there, else first. The
+    /// other rules keep the order they have now. All of it or nothing.
+    ///
+    /// Inputs: the id it had, its content and the rules that ran before it, in
+    /// running order. A rule that is there already stays as it is. Returns the
+    /// ids of the account's rules in running order, or the errors of
+    /// [`Store::create_rule`].
+    pub fn restore_rule(
+        &self,
+        id: RuleId,
+        draft: &RuleDraft,
+        before: &[RuleId],
+    ) -> std::result::Result<Vec<RuleId>, RuleError> {
+        draft.check()?;
+        let restored = self.write(|tx| {
+            let mut order = running_order(tx, draft.account)?;
+            if !order.contains(&id) {
+                if let Err(problem) = insert_rule(tx, Some(id), draft)? {
+                    return Ok(Err(problem));
+                }
+                let previous = before.iter().rev().find_map(|rule| order.iter().position(|other| other == rule));
+                order.insert(previous.map_or(0, |at| at + 1), id);
+                write_order(tx, &order)?;
             }
-            if let Err(problem) = check_mailboxes(tx, draft)? {
-                return Ok(Err(problem));
-            }
-            tx.execute(
-                "INSERT INTO rule (account_id, name, enabled, match_mode, position)
-                 VALUES (?1, ?2, ?3, ?4, (SELECT coalesce(max(position), 0) + 1 FROM rule WHERE account_id = ?1))",
-                params![draft.account.0, draft.name.trim(), draft.enabled, draft.mode.as_str()],
-            )?;
-            let id = RuleId(tx.last_insert_rowid());
-            write_parts(tx, id, draft)?;
-            Ok(Ok(id))
+            Ok(Ok(order))
         })?;
-        Ok(created?)
+        Ok(restored?)
     }
 
     /// Replace a rule's name, switch, mode, conditions and actions; its
@@ -579,26 +591,70 @@ impl Store {
     /// that account; nothing is changed then.
     pub fn reorder_rules(&self, account: AccountId, order: &[RuleId]) -> Result<()> {
         self.write(|tx| {
-            let mut stmt = tx.prepare("SELECT id FROM rule WHERE account_id = ?1 ORDER BY position, id")?;
-            let current: Vec<i64> = stmt.query_map([account.0], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
-            drop(stmt);
-            let mut wanted: Vec<i64> = Vec::with_capacity(current.len());
+            let current = running_order(tx, account)?;
+            let mut wanted: Vec<RuleId> = Vec::with_capacity(current.len());
             for id in order {
-                if !current.contains(&id.0) {
+                if !current.contains(id) {
                     return Err(StoreError::NotFound("rule"));
                 }
-                if !wanted.contains(&id.0) {
-                    wanted.push(id.0);
+                if !wanted.contains(id) {
+                    wanted.push(*id);
                 }
             }
-            let rest: Vec<i64> = current.into_iter().filter(|id| !wanted.contains(id)).collect();
+            let rest: Vec<RuleId> = current.into_iter().filter(|id| !wanted.contains(id)).collect();
             wanted.extend(rest);
-            for (at, id) in wanted.iter().enumerate() {
-                tx.execute("UPDATE rule SET position = ?2 WHERE id = ?1", params![id, at as i64 + 1])?;
-            }
-            Ok(())
+            write_order(tx, &wanted)
         })
     }
+}
+
+/// Write a new rule; it runs after the account's other rules.
+///
+/// Inputs: the transaction, the id it is to have (`None` for a new one) and
+/// the checked draft. Returns its id or the problem with a mailbox it names,
+/// or [`StoreError::NotFound`] for an unknown account.
+fn insert_rule(
+    tx: &Transaction<'_>,
+    id: Option<RuleId>,
+    draft: &RuleDraft,
+) -> Result<std::result::Result<RuleId, RuleProblem>> {
+    let known: bool =
+        tx.query_row("SELECT EXISTS (SELECT 1 FROM account WHERE id = ?1)", [draft.account.0], |r| r.get(0))?;
+    if !known {
+        return Err(StoreError::NotFound("account"));
+    }
+    if let Err(problem) = check_mailboxes(tx, draft)? {
+        return Ok(Err(problem));
+    }
+    tx.execute(
+        "INSERT INTO rule (id, account_id, name, enabled, match_mode, position)
+         VALUES (?5, ?1, ?2, ?3, ?4, (SELECT coalesce(max(position), 0) + 1 FROM rule WHERE account_id = ?1))",
+        params![draft.account.0, draft.name.trim(), draft.enabled, draft.mode.as_str(), id.map(|id| id.0)],
+    )?;
+    let id = RuleId(tx.last_insert_rowid());
+    write_parts(tx, id, draft)?;
+    Ok(Ok(id))
+}
+
+/// The ids of an account's rules in running order.
+///
+/// Inputs: the transaction and the account.
+fn running_order(tx: &Transaction<'_>, account: AccountId) -> Result<Vec<RuleId>> {
+    let mut stmt = tx.prepare_cached("SELECT id FROM rule WHERE account_id = ?1 ORDER BY position, id")?;
+    let order = stmt.query_map([account.0], |row| row.get(0).map(RuleId))?.collect::<rusqlite::Result<_>>()?;
+    Ok(order)
+}
+
+/// Number an account's rules anew.
+///
+/// Inputs: the transaction and the ids of all its rules in running order.
+/// Returns an error if a statement fails.
+fn write_order(tx: &Transaction<'_>, order: &[RuleId]) -> Result<()> {
+    let mut stmt = tx.prepare_cached("UPDATE rule SET position = ?2 WHERE id = ?1")?;
+    for (at, id) in order.iter().enumerate() {
+        stmt.execute(params![id.0, at as i64 + 1])?;
+    }
+    Ok(())
 }
 
 /// Check that every mailbox a draft's actions name can be used.
@@ -881,6 +937,73 @@ mod tests {
         assert!(matches!(store.rule(d), Err(StoreError::NotFound(_))));
         store.remove_account(account).unwrap();
         assert_eq!(names(None), ["Work"], "an account's rules go with it");
+    }
+
+    #[test]
+    fn a_deleted_rule_comes_back_at_its_place_among_the_rules_there_are() {
+        let named = |account, label, name: &str| RuleDraft { name: name.into(), enabled: false, ..draft(account, label) };
+        // The rule deleted, what then happens to the others, and the order with the rule back.
+        type Change = fn(&Store, AccountId, &[RuleId]);
+        let cases: [(usize, Change, &str); 7] = [
+            (0, |_, _, _| {}, "ABC"),
+            (1, |_, _, _| {}, "ABC"),
+            (2, |_, _, _| {}, "ABC"),
+            (0, |store, account, ids| store.reorder_rules(account, &[ids[2], ids[1]]).unwrap(), "ACB"),
+            (1, |store, account, ids| store.reorder_rules(account, &[ids[2], ids[0]]).unwrap(), "CAB"),
+            (2, |store, _, ids| assert!(store.delete_rule(ids[1]).unwrap()), "AC"),
+            (2, |store, _, ids| assert!(ids[..2].iter().all(|id| store.delete_rule(*id).unwrap())), "C"),
+        ];
+        for (deleted, change, expected) in cases {
+            let (_dir, store, account, label) = fixture();
+            let ids = ["A", "B", "C"].map(|name| store.create_rule(&named(account, label, name)).unwrap());
+            let gone = store.rule(ids[deleted]).unwrap();
+            assert!(store.delete_rule(ids[deleted]).unwrap());
+            change(&store, account, &ids);
+            let content = named(account, label, &gone.name);
+            // The second time it is there already.
+            for _ in 0..2 {
+                let order = store.restore_rule(ids[deleted], &content, &ids[..deleted]).unwrap();
+                let rules = store.rules(None).unwrap();
+                assert_eq!(rules.iter().map(|rule| rule.name.as_str()).collect::<String>(), expected);
+                assert_eq!(rules.iter().map(|rule| rule.id).collect::<Vec<_>>(), order);
+            }
+            let back = store.rule(ids[deleted]).unwrap();
+            assert_eq!(Rule { position: gone.position, ..back }, gone);
+        }
+    }
+
+    #[test]
+    fn a_rule_that_cannot_be_brought_back_leaves_nothing_behind() {
+        let (_dir, store, account, label) = fixture();
+        let content = draft(account, label);
+        let [first, second] = [(); 2].map(|()| store.create_rule(&content).unwrap());
+        assert!(store.delete_rule(first).unwrap());
+        // The rule can be written, but the others cannot be numbered.
+        store
+            .write(|tx| {
+                Ok(tx.execute_batch(
+                    "CREATE TRIGGER refuse BEFORE UPDATE OF position ON rule BEGIN SELECT raise(ABORT, 'no'); END;",
+                )?)
+            })
+            .unwrap();
+        assert!(matches!(store.restore_rule(first, &content, &[]), Err(RuleError::Store(_))));
+        let there = || store.rules(None).unwrap().iter().map(|rule| rule.id).collect::<Vec<_>>();
+        assert_eq!(there(), [second]);
+        store.write(|tx| Ok(tx.execute_batch("DROP TRIGGER refuse;")?)).unwrap();
+        assert_eq!(store.restore_rule(first, &content, &[]).unwrap(), [first, second]);
+
+        assert!(store.delete_rule(first).unwrap());
+        let homeless = RuleDraft { actions: vec![RuleAction::MoveTo(Some(MailboxId(999)))], ..content.clone() };
+        assert!(matches!(
+            store.restore_rule(first, &homeless, &[]),
+            Err(RuleError::Invalid(RuleProblem::NoMailbox(0)))
+        ));
+        assert_eq!(there(), [second]);
+        store.remove_account(account).unwrap();
+        assert!(matches!(
+            store.restore_rule(first, &content, &[]),
+            Err(RuleError::Store(StoreError::NotFound("account")))
+        ));
     }
 
     #[test]

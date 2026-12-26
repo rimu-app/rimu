@@ -1184,6 +1184,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             mailboxList[accountId] = nil
             accountList.removeAll { $0.id == accountId }
             pushing.remove(accountId)
+            ruleStore.removeAccount(accountId)
             removedAccounts.append(accountId)
             for id in deletedDrafts {
                 leftDraftsByID[id] = nil

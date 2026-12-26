@@ -11,10 +11,12 @@ final class FakeRuleStore: @unchecked Sendable {
     private var stored: [RuleInfo] = []
     /// The next rule id.
     private var nextID: Int64 = 1
-    /// The error `createRule` and `updateRule` throw, if set.
+    /// The error `createRule`, `restoreRule` and `updateRule` throw, if set.
     private var saveError: Error?
     /// The error `reorderRules` throws, if set.
     private var reorderError: Error?
+    /// Runs before an order is stored, with its account.
+    private var reorderHook: (@Sendable (Int64) -> Void)?
     /// How often an order was stored.
     private var reordered: Int = 0
     /// What `countMatchingInInbox` returns.
@@ -83,6 +85,20 @@ final class FakeRuleStore: @unchecked Sendable {
         lock.withLock { reorderError = error }
     }
 
+    /// Do something before every order that is stored, on the calling thread.
+    ///
+    /// - Parameter hook: Called with the account.
+    func beforeReorder(_ hook: @escaping @Sendable (Int64) -> Void) {
+        lock.withLock { reorderHook = hook }
+    }
+
+    /// Forget an account's rules, as the core does with the account.
+    ///
+    /// - Parameter accountID: The account.
+    func removeAccount(_ accountID: Int64) {
+        lock.withLock { stored.removeAll { $0.accountId == accountID } }
+    }
+
     /// Make "apply to Inbox" fail (or work again).
     ///
     /// - Parameter error: The error, or `nil`.
@@ -140,6 +156,31 @@ final class FakeRuleStore: @unchecked Sendable {
         }
     }
 
+    /// See `RulesService.restoreRule(ruleId:draft:before:)`.
+    ///
+    /// - Returns: The account's rules in running order.
+    func restore(_ ruleID: Int64, _ draft: RuleDraftInfo, before: [Int64]) throws -> [Int64] {
+        try call {
+            if let saveError {
+                throw saveError
+            }
+            var order: [RuleInfo] = sorted(stored.filter { $0.accountId == draft.accountId })
+            if !order.contains(where: { $0.id == ruleID }) {
+                let previous: Int? = before.reversed().lazy.compactMap { id in order.firstIndex { $0.id == id } }.first
+                order.insert(
+                    RuleInfo(
+                        id: ruleID, accountId: draft.accountId, name: draft.name, enabled: draft.enabled, mode: draft.mode,
+                        position: 0, conditions: draft.conditions, actions: draft.actions),
+                    at: previous.map { $0 + 1 } ?? 0)
+                for place in order.indices {
+                    order[place].position = Int64(place + 1)
+                }
+                stored = stored.filter { $0.accountId != draft.accountId } + order
+            }
+            return order.map(\.id)
+        }
+    }
+
     /// See `RulesService.updateRule(ruleId:draft:)`.
     func update(_ ruleID: Int64, _ draft: RuleDraftInfo) throws {
         try call {
@@ -183,6 +224,7 @@ final class FakeRuleStore: @unchecked Sendable {
 
     /// See `RulesService.reorderRules(accountId:order:)`.
     func reorder(_ accountID: Int64, _ order: [Int64]) throws {
+        lock.withLock { reorderHook }?(accountID)
         try call {
             if let reorderError {
                 throw reorderError
@@ -242,6 +284,13 @@ extension FakeMailService {
     /// - Returns: The new id.
     func createRule(draft: RuleDraftInfo) throws -> Int64 {
         try ruleStore.create(draft)
+    }
+
+    /// See `RulesService.restoreRule(ruleId:draft:before:)`.
+    ///
+    /// - Returns: The account's rules in running order.
+    func restoreRule(ruleId: Int64, draft: RuleDraftInfo, before: [Int64]) throws -> [Int64] {
+        try ruleStore.restore(ruleId, draft, before: before)
     }
 
     /// See `RulesService.updateRule(ruleId:draft:)`.
