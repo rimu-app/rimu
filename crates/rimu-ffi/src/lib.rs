@@ -59,6 +59,7 @@ use tokio::sync::Notify;
 pub use backup::{
     automatic_backups, backup_summary, recover_data_directory, AccountToSignIn, AutomaticBackupInfo, BackupContents,
     BackupCounts, BackupFailure, ImportResult, OmissionReason, OmittedFile, OpenError, RecoveryResult,
+    UnknownAccounts,
 };
 pub use batches::{BatchAction, BatchInfo, BatchProgress, BatchUndoResult};
 pub use deletions::{DeletionPlanInfo, DeletionPartInfo, ListedConversation, ListedMessage};
