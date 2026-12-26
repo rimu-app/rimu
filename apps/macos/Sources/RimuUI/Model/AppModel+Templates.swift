@@ -45,7 +45,7 @@ extension AppModel {
     }
 
     /// Save the editor's template (Save, Return) and close the editor, which
-    /// is locked meanwhile. Files still being attached are waited for: when
+    /// is locked meanwhile. Files still being chosen or attached are waited for: when
     /// one cannot be, nothing is saved, and Cancel meanwhile saves nothing
     /// either. A name another template has, or files over the limit, keep the
     /// editor open and say so in it; a failure of the store does too.
@@ -97,16 +97,24 @@ extension AppModel {
         }
     }
 
-    /// Keep copies of files with the template being edited ("Attach File").
-    /// A file that would take the template over 25 MB is not added and the
-    /// editor says so.
+    /// Let the user choose files and keep copies of them with the template
+    /// being edited ("Attach File"). A file that would take the template over
+    /// 25 MB is not added and the editor says so. During a save nothing opens;
+    /// a save asked for while the choice is open waits for it.
     ///
-    /// - Parameter urls: The chosen files.
-    public func attachTemplateFiles(urls: [URL]) async {
+    /// - Parameter choose: Asks for the files; none when the user cancels.
+    public func attachTemplateFiles(choosing choose: @escaping @MainActor () async -> [URL]) async {
         guard let editor = templates.editor, !editor.isSaving else {
             return
         }
-        let attaching: Task<Void, Never> = Task { await attach(urls, to: editor) }
+        let attaching: Task<Void, Never> = Task {
+            let urls: [URL] = await choose()
+            guard templates.editor === editor, !urls.isEmpty else {
+                return
+            }
+            editor.filesChosen()
+            await attach(urls, to: editor)
+        }
         editor.beginAttaching(attaching)
         await attaching.value
     }

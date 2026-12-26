@@ -427,6 +427,113 @@ final class TemplatesFlowTests: XCTestCase {
         }
     }
 
+    /// Open the file panel for a template with a name and a text, and press Save while it is open.
+    ///
+    /// - Parameter model: The app.
+    /// - Returns: The editor, what answers the panel (no files: Cancel), and the attaching and the save.
+    private func saveWithOpenPanel(
+        _ model: AppModel
+    ) async throws -> (TemplateEditorModel, AsyncStream<[URL]>.Continuation, [Task<Void, Never>]) {
+        model.beginAddTemplate(prefill: TemplatePrefill(markdown: "Attached."))
+        let editor: TemplateEditorModel = try XCTUnwrap(model.templates.editor)
+        editor.name = "Prices"
+        let (answers, answer) = AsyncStream<[URL]>.makeStream()
+        var isOpen: Bool = false
+        let attaching: Task<Void, Never> = Task {
+            await model.attachTemplateFiles(choosing: {
+                isOpen = true
+                for await urls in answers {
+                    return urls
+                }
+                return []
+            })
+        }
+        try await QuickReplyFixtures.waitUntil { isOpen }
+        let saving: Task<Void, Never> = Task { await model.saveTemplateEditor() }
+        try await Task.sleep(for: .milliseconds(100))
+        return (editor, answer, [attaching, saving])
+    }
+
+    /// Save waits for a file panel that is open: the template has what is
+    /// chosen in it, and after its Cancel is saved as it is.
+    func testSaveWaitsForAnOpenFilePanel() async throws {
+        for files in [[("A.pdf", 1), ("B.pdf", 2)], []] {
+            let (service, model) = await makeApp()
+            let (_, answer, tasks) = try await saveWithOpenPanel(model)
+            XCTAssertEqual(try service.templates().count, 0)
+            answer.yield(try write(files))
+            for task in tasks {
+                await task.value
+            }
+            XCTAssertEqual(model.templates.templates.first?.files.map(\.filename), files.map(\.0))
+            XCTAssertNil(model.templates.editor)
+        }
+    }
+
+    /// A file chosen in a panel that was open at Save does not fit: nothing is saved and the dialog says why.
+    func testAFailedChoiceInAnOpenPanelStopsTheSave() async throws {
+        let (service, model) = await makeApp()
+        let (editor, answer, tasks) = try await saveWithOpenPanel(model)
+        answer.yield(try write([("Big.pdf", 25 * 1024 * 1024 + 1), ("A.pdf", 1)]))
+        for task in tasks {
+            await task.value
+        }
+        XCTAssertTrue(model.templates.editor === editor)
+        XCTAssertEqual(editor.problem, TemplateText.tooLarge)
+        XCTAssertTrue(editor.canSave)
+        XCTAssertEqual(try service.templates().count, 0)
+    }
+
+    /// The dialog is cancelled while its file panel is open: what is chosen
+    /// then goes nowhere, not into the next template either.
+    func testCancelWithAnOpenFilePanel() async throws {
+        let (service, model) = await makeApp()
+        let (_, answer, tasks) = try await saveWithOpenPanel(model)
+        model.cancelTemplateEditor()
+        model.beginAddTemplate()
+        let next: TemplateEditorModel = try XCTUnwrap(model.templates.editor)
+        answer.yield(try write([("A.pdf", 1)]))
+        for task in tasks {
+            await task.value
+        }
+        XCTAssertTrue(model.templates.editor === next)
+        XCTAssertEqual(next.files.count, 0)
+        XCTAssertEqual(service.templateStore.keptKeys, [])
+        XCTAssertEqual(try service.templates().count, 0)
+    }
+
+    /// "Attach File" opens no panel while the template is being saved.
+    func testNoFilePanelDuringASave() async throws {
+        let (service, model) = await makeApp()
+        let (editor, hold, tasks) = try await saveWhileAttaching([[("A.pdf", 1)]], service, model)
+        var isOpened: Bool = false
+        await model.attachTemplateFiles(choosing: {
+            isOpened = true
+            return []
+        })
+        XCTAssertFalse(isOpened)
+        XCTAssertTrue(editor.isSaving)
+        hold.release()
+        for task in tasks {
+            await task.value
+        }
+        XCTAssertEqual(model.templates.templates.first?.files.map(\.filename), ["A.pdf"])
+    }
+
+    /// One of several files does not fit: a later one that does leaves the message, the next choice clears it.
+    func testALaterFileKeepsTheMessageOfAFailedOne() async throws {
+        let (_, model) = await makeApp()
+        model.beginAddTemplate()
+        let editor: TemplateEditorModel = try XCTUnwrap(model.templates.editor)
+        await model.attachTemplateFiles(urls: try write([("Big.pdf", 25 * 1024 * 1024 + 1), ("A.pdf", 1)]))
+        XCTAssertEqual(editor.files.map(\.filename), ["A.pdf"])
+        XCTAssertEqual(editor.problem, TemplateText.tooLarge)
+        await model.attachTemplateFiles(urls: [])
+        XCTAssertEqual(editor.problem, TemplateText.tooLarge, "the panel's Cancel changes nothing")
+        await model.attachTemplateFiles(urls: try write([("B.pdf", 1)]))
+        XCTAssertNil(editor.problem)
+    }
+
     /// A file added in a dialog that is then cancelled leaves no copy behind.
     func testCancelledEditorLeavesNoCopies() async throws {
         let (service, model) = await makeApp()
@@ -436,5 +543,14 @@ final class TemplatesFlowTests: XCTestCase {
         model.cancelTemplateEditor()
         try await QuickReplyFixtures.waitUntil { service.templateStore.keptKeys.isEmpty }
         XCTAssertEqual(service.templateStore.keptKeys, [])
+    }
+}
+
+private extension AppModel {
+    /// "Attach File" with these files chosen at once.
+    ///
+    /// - Parameter urls: The files; none for the panel's Cancel.
+    func attachTemplateFiles(urls: [URL]) async {
+        await attachTemplateFiles(choosing: { urls })
     }
 }
