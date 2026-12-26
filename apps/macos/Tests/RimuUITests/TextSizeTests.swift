@@ -10,7 +10,7 @@ final class TextSizeTests: XCTestCase {
     /// Put the app back at Default and following the system.
     override func tearDown() async throws {
         TextScale.shared.apply(.default)
-        ActiveTheme.shared.apply(BuiltInThemes.arctic)
+        ActiveTheme.shared.apply(BuiltInThemes.standard)
         NSApp?.appearance = nil
     }
 

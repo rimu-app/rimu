@@ -29,10 +29,10 @@ public final class ActiveTheme: @unchecked Sendable {
     /// The same colours for AppKit.
     @ObservationIgnored private(set) var nsColors: [ThemeToken: NSColor]
 
-    /// Start with Arctic.
+    /// Start with the default theme.
     ///
     /// - Parameter theme: The first theme.
-    init(theme: Theme = BuiltInThemes.arctic) {
+    init(theme: Theme = BuiltInThemes.standard) {
         self.theme = theme
         let table: [ThemeToken: NSColor] = Self.table(for: theme)
         self.nsColors = table
