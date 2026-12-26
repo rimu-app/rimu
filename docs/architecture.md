@@ -1155,8 +1155,8 @@ The preview is the first 200 characters of the body text
   a line break, a comment, or a pair around text. So `<anna@example.com>`,
   `<https://…>`, `List<string>`, "put <html> first" and anything in backquotes
   stay. The body text keeps every tag: the reader, the search text and
-  quotes show what was sent. Text from an HTML part is not touched, as its
-  brackets were written out (`&lt;`) to be read.
+  quotes show what was sent. Text converted from HTML, whichever type it was
+  sent as, is not touched: its brackets were written out (`&lt;`) to be read.
 - Previews stored with such tags are corrected in the background: migration
   0086 puts each message with a possible tag in its preview on the list of
   messages to read again (see "Charsets").

@@ -63,10 +63,37 @@ impl BodyUse {
     /// Input: the part's text. Returns it as written, except that for
     /// reading an HTML document some senders put there
     /// ([`is_html_document`]) is converted like an HTML part.
-    fn plain_text(self, text: Cow<'_, str>) -> String {
+    fn plain_text(self, text: Cow<'_, str>) -> BodyText {
         match self {
-            BodyUse::Reading if is_html_document(&text) => rimu_extract::html_to_text(&text),
-            BodyUse::Reading | BodyUse::Editing => text.into_owned(),
+            BodyUse::Reading if is_html_document(&text) => BodyText::Converted(rimu_extract::html_to_text(&text)),
+            BodyUse::Reading | BodyUse::Editing => BodyText::AsWritten(text.into_owned()),
+        }
+    }
+}
+
+/// The text of one body part.
+#[derive(Debug)]
+enum BodyText {
+    /// Plain text as it was sent, in which tags may be left.
+    AsWritten(String),
+    /// Text made from HTML, which has no tags left: what looks like one was
+    /// written out (`&lt;p&gt;`) to be read.
+    Converted(String),
+}
+
+impl BodyText {
+    /// The text as the list preview shows it, white space aside.
+    fn for_preview(&self) -> Cow<'_, str> {
+        match self {
+            BodyText::AsWritten(text) => without_stray_tags(text),
+            BodyText::Converted(text) => Cow::Borrowed(text),
+        }
+    }
+
+    /// The text as the body has it.
+    fn as_str(&self) -> &str {
+        match self {
+            BodyText::AsWritten(text) | BodyText::Converted(text) => text,
         }
     }
 }
@@ -125,22 +152,15 @@ fn parsed_form(msg: &Message<'_>, raw: &[u8], extract: Extractor<'_>, body_use: 
         // keeps conditional comments (`<!--[if mso]>`), which newsletters are full of.
         let text = match part.kind() {
             PartKind::Text => part_text(&part).map(|text| body_use.plain_text(text)),
-            PartKind::Html => part_text(&part).map(|html| rimu_extract::html_to_text(&html)),
+            PartKind::Html => part_text(&part).map(|html| BodyText::Converted(rimu_extract::html_to_text(&html))),
             PartKind::Binary | PartKind::InlineBinary | PartKind::Message(_) | PartKind::Multipart => None,
         };
         let Some(text) = text else { continue };
-        // Text of an HTML part has no tags left: what looks like one was
-        // written out (`&lt;p&gt;`) to be read.
-        match part.kind() {
-            PartKind::Text => add_to_preview(&mut preview, &without_stray_tags(&text)),
-            PartKind::Html | PartKind::Binary | PartKind::InlineBinary | PartKind::Message(_) | PartKind::Multipart => {
-                add_to_preview(&mut preview, &text)
-            }
-        }
+        add_to_preview(&mut preview, &text.for_preview());
         if !body_text.is_empty() {
             body_text.push('\n');
         }
-        body_text.push_str(&text);
+        body_text.push_str(text.as_str());
         if body_cap.is_some_and(|cap| body_text.len() > cap * 4) {
             break;
         }
@@ -532,6 +552,22 @@ https://click.example.com/?qs=1\r\n\r\nWrite to <editor@example.com>";
 <p>Write &lt;p class=&quot;x&quot;&gt;Hi&lt;/p&gt;</p>\r\n";
         let msg = parse_message(raw.as_bytes(), &no_extract).unwrap();
         assert_eq!(msg.preview, "Write <p class=\"x\">Hi</p>");
+    }
+
+    /// A whole document says the same whichever type it was sent as: what
+    /// looks like a tag in its text was written out to be read.
+    #[test]
+    fn a_document_sent_as_plain_text_keeps_the_tags_it_shows() {
+        let document = "<html><body><p>Use &lt;title&gt;Quarterly figures&lt;/title&gt; and &lt;br&gt; \
+                        today.</p></body></html>";
+        for mime in ["text/html", "text/plain"] {
+            let raw = format!("Subject: x\r\nContent-Type: {mime}; charset=utf-8\r\n\r\n{document}\r\n");
+            let msg = parse_message(raw.as_bytes(), &no_extract).unwrap();
+            assert_eq!(msg.preview, "Use <title>Quarterly figures</title> and <br> today.", "{mime}");
+            assert_eq!(msg.body_text.trim(), msg.preview, "{mime}");
+            let source = parse_message_uncapped(raw.as_bytes(), &no_extract).unwrap().body_text;
+            assert_eq!(source.trim_end() == document, mime == "text/plain", "{mime}: {source:?}");
+        }
     }
 
     #[test]
