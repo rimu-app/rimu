@@ -282,6 +282,14 @@ pub struct AttachmentData {
     pub file: String,
 }
 
+impl AttachmentData {
+    /// Whether two records are of one file at one place in the text. A draft
+    /// may have several that are the same.
+    pub(super) fn is_same_file(&self, other: &Self) -> bool {
+        (&self.file, &self.filename, &self.inline_cid) == (&other.file, &other.filename, &other.inline_cid)
+    }
+}
+
 /// A message in the outbox. Put back, it is held: it may have been sent.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

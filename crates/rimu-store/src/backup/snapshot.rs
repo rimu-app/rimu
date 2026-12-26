@@ -228,6 +228,11 @@ pub(super) struct UnreadRows {
     /// The OpenPGP keys of which only a part could be read: the fingerprint
     /// and the addresses the user added it for, as far as there are any.
     pub pgp_keys: Vec<PgpKeyData>,
+    /// The files of drafts of which nobody knows whether the draft still has
+    /// them ([`FileLists::of`]). No draft has them here.
+    pub disputed_attachments: Vec<AttachmentData>,
+    /// The same of templates: the name of each with these files.
+    pub disputed_templates: Vec<TemplateData>,
 }
 
 /// The local-only data of a database.
@@ -257,9 +262,88 @@ struct Reader<'a> {
     conn: &'a Connection,
     /// The tables that could not be read whole.
     incomplete: BTreeSet<&'static str>,
+    /// As in [`UnreadRows`].
+    disputed_attachments: Vec<AttachmentData>,
+    /// As in [`UnreadRows`].
+    disputed_templates: Vec<TemplateData>,
+}
+
+/// Which rows of a table could not be read, by the first column of its key.
+#[derive(Debug, Clone, Copy)]
+struct Missing {
+    /// Whether there are any.
+    any: bool,
+    /// None has a lower value than this.
+    from: Option<i64>,
+    /// None has a higher value than this.
+    to: Option<i64>,
+}
+
+impl Missing {
+    /// Whether a row with this value may be among them.
+    fn may_have(&self, value: i64) -> bool {
+        self.any && self.from.is_none_or(|from| from <= value) && self.to.is_none_or(|to| value <= to)
+    }
+}
+
+/// The files of one draft or template as the two places say that have them.
+struct FileLists<T> {
+    /// Those of the list in its own row; `None` where there is no list.
+    listed: Option<Vec<T>>,
+    /// Those of the rows of the table of files that could be read.
+    read: Vec<T>,
+    /// Whether every row of that table was read.
+    is_whole: bool,
+}
+
+impl<T> FileLists<T> {
+    /// Say which files there are.
+    ///
+    /// The table decides if it is whole. Otherwise the list fills in the rows
+    /// that could not be read. If a row that was read is not in the list, or the
+    /// row of a listed file is not where it could be read, the list is not of
+    /// the same time as the table: then only what both have is certain. Inputs:
+    /// whether two records are of one file and whether the row of a listed one
+    /// may be among those not read. Returns the files, in order, and those of
+    /// which nobody can tell.
+    fn of(self, is_same: impl Fn(&T, &T) -> bool, may_be_unread: impl Fn(&T) -> bool) -> (Vec<T>, Vec<T>) {
+        let (Some(listed), false) = (self.listed, self.is_whole) else { return (self.read, Vec::new()) };
+        let mut read = self.read;
+        let pairs: Vec<(T, bool)> = listed
+            .into_iter()
+            .map(|file| {
+                let place = read.iter().position(|row| is_same(row, &file));
+                let is_read = place.map(|place| read.remove(place)).is_some();
+                (file, is_read)
+            })
+            .collect();
+        if read.is_empty() && !pairs.iter().any(|(file, is_read)| !is_read && !may_be_unread(file)) {
+            return (pairs.into_iter().map(|(file, _)| file).collect(), Vec::new());
+        }
+        let (both, one): (Vec<_>, Vec<_>) = pairs.into_iter().partition(|(_, is_read)| *is_read);
+        let files = |pairs: Vec<(T, bool)>| pairs.into_iter().map(|(file, _)| file);
+        (files(both).collect(), files(one).chain(read).collect())
+    }
 }
 
 impl Reader<'_> {
+    /// Read a table of files.
+    ///
+    /// Inputs: the table and the column that says whose they are. Returns the
+    /// rows as [`Reader::rows_by`] does, and which are missing: all of them when
+    /// the table is not there.
+    fn files_by(&mut self, table: &Table, column: &str) -> (HashMap<i64, Vec<RawRow>>, Missing) {
+        let read = raw_table::read(self.conn, table);
+        if !read.complete {
+            self.incomplete.insert(table.name);
+        }
+        let end = |row: Option<&RawRow>| row.and_then(|row| row.int(table.key[0]));
+        let (first, last) = read.rows.split_at(read.from_start);
+        let any = !read.complete || !raw_table::exists(self.conn, table.name);
+        let missing = Missing { any, from: end(first.last()), to: end(last.first()) };
+        (grouped(read.rows, column), missing)
+    }
+
     /// Read a table, noting when rows are missing. Returns its rows.
     fn rows(&mut self, table: &Table) -> Vec<RawRow> {
         let read = raw_table::read(self.conn, table);
@@ -274,13 +358,7 @@ impl Reader<'_> {
     /// Inputs: the table and the column. Returns the rows by its value, each
     /// group in the order of the table's key.
     fn rows_by(&mut self, table: &Table, column: &str) -> HashMap<i64, Vec<RawRow>> {
-        let mut groups: HashMap<i64, Vec<RawRow>> = HashMap::new();
-        for row in self.rows(table) {
-            if let Some(id) = row.int(column) {
-                groups.entry(id).or_default().push(row);
-            }
-        }
-        groups
+        grouped(self.rows(table), column)
     }
 
     /// Ask for one value by a key; an error notes the table as incomplete.
@@ -300,6 +378,18 @@ impl Reader<'_> {
     }
 }
 
+/// Rows by the value of an integer column, each group in their order. Inputs: the
+/// rows and the column. One without a value is left out.
+fn grouped(rows: Vec<RawRow>, column: &str) -> HashMap<i64, Vec<RawRow>> {
+    let mut groups: HashMap<i64, Vec<RawRow>> = HashMap::new();
+    for row in rows {
+        if let Some(id) = row.int(column) {
+            groups.entry(id).or_default().push(row);
+        }
+    }
+    groups
+}
+
 impl Snapshot {
     /// What is known of a database that cannot be read at all: nothing,
     /// with every table missing. Input: the templates of which the files were
@@ -315,7 +405,12 @@ impl Snapshot {
     /// and the directory of template files. Nothing is written. Returns what
     /// could be read; it does not fail.
     pub fn read(conn: &Connection, template_files: &Path) -> Self {
-        let mut reader = Reader { conn, incomplete: BTreeSet::new() };
+        let mut reader = Reader {
+            conn,
+            incomplete: BTreeSet::new(),
+            disputed_attachments: Vec::new(),
+            disputed_templates: Vec::new(),
+        };
         let mut sources = HashMap::new();
         let (templates, unread_templates) = templates(&mut reader, template_files, &mut sources);
         let removed = raw_table::read(conn, &tables::TEMPLATE_REMOVED).rows;
@@ -335,6 +430,8 @@ impl Snapshot {
             settings: settings(&mut reader),
             pgp_keys,
         };
+        unread.disputed_attachments = reader.disputed_attachments;
+        unread.disputed_templates = reader.disputed_templates;
         let (ids, incomplete) = (highest_ids(conn), reader.incomplete);
         Self { data, ids, incomplete, unread_templates, unread, removed_templates, sources }
     }
@@ -575,7 +672,7 @@ fn conversation(reader: &mut Reader<'_>, thread: i64) -> Vec<String> {
 /// The drafts by account, oldest first.
 fn drafts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) -> HashMap<i64, Vec<DraftData>> {
     let rows = reader.rows(&tables::DRAFT);
-    let mut attachments = reader.rows_by(&tables::DRAFT_ATTACHMENT, "draft_id");
+    let (mut attachments, missing) = reader.files_by(&tables::DRAFT_ATTACHMENT, "draft_id");
     let copies = reader.rows_by(&tables::DRAFT_COPY, "account_id");
     let mut links = reader.rows_by(&tables::WAITING_DRAFT_LINK, "draft_id");
     let mut by_account: HashMap<i64, Vec<DraftData>> = HashMap::new();
@@ -590,7 +687,8 @@ fn drafts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) ->
         let own_copies = copies.get(&account).into_iter().flatten().filter(|copy| {
             message_id.is_some() && copy.text("message_id") == message_id
         });
-        let written = written_draft(reader, &row, attachments.remove(&id).unwrap_or_default(), sources);
+        let files = attachments.remove(&id).unwrap_or_default();
+        let written = written_draft(reader, &row, (files, missing), sources);
         by_account.entry(account).or_default().push(DraftData {
             from: row.text("from_address"),
             reply_to: written.reply_to.or_else(|| waiting(crate::waiting::REPLY)),
@@ -612,11 +710,11 @@ fn drafts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) ->
 /// The drafts without an account, by id.
 fn left_drafts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) -> Vec<DraftData> {
     let rows = reader.rows(&tables::LEFT_DRAFT);
-    let mut attachments = reader.rows_by(&tables::LEFT_DRAFT_ATTACHMENT, "draft_id");
+    let (mut attachments, missing) = reader.files_by(&tables::LEFT_DRAFT_ATTACHMENT, "draft_id");
     let mut drafts = Vec::with_capacity(rows.len());
     for row in rows {
         let files = row.int("id").and_then(|id| attachments.remove(&id)).unwrap_or_default();
-        drafts.push(written_draft(reader, &row, files, sources));
+        drafts.push(written_draft(reader, &row, (files, missing), sources));
     }
     drafts
 }
@@ -624,13 +722,14 @@ fn left_drafts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource
 /// What the user wrote in a draft: the columns that `draft` and `left_draft`
 /// have in common.
 ///
-/// Inputs: the reader, the draft's row, those of its files, and the files so
-/// far. The list in the draft's own row says which files it has; the rows of
-/// the files do where there is none. Returns it as one that was never uploaded.
+/// Inputs: the reader, the draft's row, those of its files with which are missing
+/// in their table, and the files so far. Which files it has, the table and
+/// the list in the draft's own row say together ([`FileLists::of`]); those in
+/// dispute are noted in the reader. Returns it as one that was never uploaded.
 fn written_draft(
     reader: &mut Reader<'_>,
     row: &RawRow,
-    files: Vec<RawRow>,
+    (files, missing): (Vec<RawRow>, Missing),
     sources: &mut HashMap<String, FileSource>,
 ) -> DraftData {
     let listed = row.text("files").and_then(|list| listed_files(&list, sources));
@@ -644,6 +743,13 @@ fn written_draft(
             file: message_file(file.bytes("content_hash")?, sources)?,
         })
     });
+    let read: Vec<AttachmentData> = read.collect();
+    // A row that makes no sense is as good as one that was not read.
+    let is_whole = !missing.any && read.len() == files.len();
+    let may_be_unread = read.len() < files.len() || row.int("id").is_none_or(|id| missing.may_have(id));
+    let lists = FileLists { listed, read, is_whole };
+    let (attachments, disputed) = lists.of(AttachmentData::is_same_file, |_| may_be_unread);
+    reader.disputed_attachments.extend(disputed);
     DraftData {
         key: row.text_or_empty("key"),
         to: lines(row, "to_list"),
@@ -654,7 +760,7 @@ fn written_draft(
         quoted_html: row.text("quoted_html"),
         quoted_text: row.text("quoted_text"),
         adds_signature: row.int("adds_signature").map(|choice| choice != 0),
-        attachments: listed.unwrap_or_else(|| read.collect()),
+        attachments,
         has_file_list,
         reply_to: reader.message_id(row.int("in_reply_to")),
         forward_of: reader.message_id(row.int("forward_of")),
@@ -766,8 +872,9 @@ impl TemplateFileRow {
     }
 }
 
-/// The templates, by id. The list in a template's own row says which files it
-/// has; the rows of the files do where there is none. The files are hashed here:
+/// The templates, by id. Which files one has, their table and the list in the
+/// template's own row say together ([`FileLists::of`]); those in dispute are
+/// noted in the reader. The files are hashed here:
 /// the store names them by random keys. A file that is gone or cannot be read is still named, by
 /// a mark in place of its hash ([`TemplateFileData::missing`]). Returns them
 /// and those of which only the files are listed, with nothing but these and
@@ -778,7 +885,7 @@ fn templates(
     sources: &mut HashMap<String, FileSource>,
 ) -> (Vec<TemplateData>, Vec<TemplateData>) {
     let rows = reader.rows(&tables::TEMPLATE);
-    let mut files = reader.rows_by(&tables::TEMPLATE_FILE, "template_id");
+    let (mut files, missing) = reader.files_by(&tables::TEMPLATE_FILE, "template_id");
     let mut described = |files: Vec<TemplateFileRow>| -> Vec<TemplateFileData> {
         let described = files.into_iter().map(|TemplateFileRow { id, filename, mime, key }| {
             let missing = TemplateFileData::missing(id);
@@ -798,12 +905,21 @@ fn templates(
         let (Some(id), Some(name)) = (row.int("id"), row.text("name")) else { continue };
         let read = files.remove(&id).unwrap_or_default();
         let listed: Option<Vec<TemplateFileRow>> = row.text("files").and_then(|list| serde_json::from_str(&list).ok());
+        let has_file_list = listed.is_some();
+        let read = TemplateFileRow::in_order(read);
+        let is_same = |a: &TemplateFileRow, b: &TemplateFileRow| (a.id, &a.key) == (b.id, &b.key);
+        let lists = FileLists { listed, read, is_whole: !missing.any };
+        let (files, disputed) = lists.of(is_same, |file| missing.may_have(file.id));
+        if !disputed.is_empty() {
+            let files = described(disputed);
+            reader.disputed_templates.push(TemplateData { name: name.clone(), files, ..TemplateData::default() });
+        }
         templates.push(TemplateData {
             name,
             subject: row.text_or_empty("subject"),
             markdown: row.text_or_empty("markdown"),
-            has_file_list: listed.is_some(),
-            files: described(listed.unwrap_or_else(|| TemplateFileRow::in_order(read))),
+            has_file_list,
+            files: described(files),
             key: row.text_or_empty("key"),
         });
     }

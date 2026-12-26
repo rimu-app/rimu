@@ -52,6 +52,28 @@ pub(in super::super) fn spoil_tables(store: Store, dir: &Path, tables: &[&str]) 
     }
 }
 
+/// Overwrite a page in the middle of a table, so that the rows at both ends of
+/// it can be read.
+///
+/// Inputs: the store, which is closed first, its directory and the table, which
+/// needs more than two pages of rows.
+pub(in super::super) fn spoil_middle(store: Store, dir: &Path, table: &str) {
+    let (page, size): (u64, u64) = store
+        .read(|conn| {
+            let sql = "SELECT pageno, pgsize FROM dbstat WHERE name = ?1 AND pagetype = 'leaf' ORDER BY path";
+            let mut stmt = conn.prepare(sql)?;
+            let pages = stmt.query_map([table], |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)))?;
+            let pages = pages.collect::<rusqlite::Result<Vec<_>>>()?;
+            assert!(pages.len() > 2, "{table}: {pages:?}");
+            Ok(pages[pages.len() / 2])
+        })
+        .unwrap();
+    store.close().unwrap();
+    let mut file = std::fs::OpenOptions::new().write(true).open(dir.join(DB_NAME)).unwrap();
+    file.seek(SeekFrom::Start((page - 1) * size)).unwrap();
+    file.write_all(&vec![0xAA; size as usize]).unwrap();
+}
+
 /// Everything under a directory: paths with contents.
 fn contents(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut found = Vec::new();

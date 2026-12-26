@@ -3,7 +3,7 @@
 
 use super::fixture::NOW;
 use super::omissions::{LostFile, LostFiles, LostParts};
-use super::recovery::tests::{places, spoil_tables};
+use super::recovery::tests::{places, spoil_middle, spoil_tables};
 use super::recovery::{recover, RecoveryPlaces, RecoveryReport};
 use crate::{
     AccountId, AttachedFile, DraftAttachment, DraftContent, DraftId, NewOutgoing, OutboxId, Store, NO_ACCOUNT,
@@ -714,6 +714,107 @@ fn the_files_a_draft_lists_need_no_backup() {
         let draft = if kind == Kind::Left { store.left_drafts().unwrap()[0].id } else { store.drafts().unwrap()[0].id };
         let lost = LostFile::DraftAttachment { draft: Some(draft), filename: "gone.txt".into(), file: hash.to_hex() };
         assert_eq!(report.lost, LostFiles::from_iter([lost]), "{kind:?}");
+    }
+}
+
+/// Put the list in the row of a draft back to what it was before a change.
+///
+/// Inputs: the store, the kind and the draft, and the change. The table of the
+/// files stays as the change leaves it.
+fn with_old_list(store: &Store, kind: Kind, draft: DraftId, change: impl FnOnce()) {
+    let table = kind.tables()[0];
+    let sql = format!("SELECT files FROM {table} WHERE id = ?1");
+    let list: String = store.read(|conn| Ok(conn.query_row(&sql, [draft.0], |row| row.get(0))?)).unwrap();
+    change();
+    let sql = format!("UPDATE {table} SET files = ?2 WHERE id = ?1");
+    store.write(|tx| Ok(tx.execute(&sql, rusqlite::params![draft.0, list])?)).unwrap();
+}
+
+/// The list in the row of a draft names a file that went to another draft, for
+/// somebody else. The table of the files can be read whole, so it decides.
+#[test]
+fn a_list_that_is_out_of_date_gives_no_file_back() {
+    let file: File = ("plan.txt", "the plan", None);
+    for kind in DRAFTS {
+        for has_backup in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let places = places(dir.path());
+            let (store, [me, _]) = store_of(&places);
+            let Entry::Draft(first) = write(&store, (kind, me), None, "first", &[file], NOW - 50) else { panic!() };
+            if has_backup {
+                store.back_up_now(&places.backups, NOW - 40).unwrap();
+            }
+            write(&store, (kind, me), None, "second", &[file], NOW - 35);
+            with_old_list(&store, kind, first, || {
+                write(&store, (kind, me), Some(first), "first", &[], NOW - 30);
+            });
+            let mut before = seen(&store, kind, me);
+            before.sort();
+            assert_eq!(before, list(&[("first", &[]), ("second", &[file])]), "{kind:?}");
+            let (store, report) = recovered(&places, store, &["mailbox_message"]);
+            assert!(report.salvaged_all && report.lost.is_empty(), "{kind:?}: {report:?}");
+            let mut found = seen(&store, kind, me);
+            found.sort();
+            assert_eq!(found, before, "{kind:?}, backup: {has_backup}");
+        }
+    }
+}
+
+/// A page in the middle of the table of the files is bad. The list in the row
+/// of a draft fills in what cannot be read. Where the table says something else
+/// of a draft, only what both say is in it, and the rest is told as lost.
+#[test]
+fn files_in_dispute_are_in_no_draft() {
+    let old: File = ("plan.txt", "the plan", None);
+    let (new, both): (File, File) = (("new.txt", "new", None), ("both.txt", "both", None));
+    /// What the list says, what the table says, what is certain and how many are not.
+    type Dispute<'a> = (&'a [File], &'a [File], &'a [File], usize);
+    let cases: [Dispute; 5] = [
+        (&[old], &[], &[], 1),
+        (&[old], &[new], &[], 2),
+        (&[old, both], &[both], &[both], 1),
+        (&[both], &[both, new], &[both], 1),
+        (&[both, old], &[both, old], &[both, old], 0),
+    ];
+    for kind in DRAFTS {
+        for (listed, stored, certain, disputed) in cases {
+            for has_backup in [false, true] {
+                let case = format!("{kind:?}, {listed:?}, {stored:?}, backup: {has_backup}");
+                let dir = tempfile::tempdir().unwrap();
+                let places = places(dir.path());
+                let (store, [me, _]) = store_of(&places);
+                let Entry::Draft(first) = write(&store, (kind, me), None, "1", listed, NOW - 50) else { panic!() };
+                let many = vec![("many.txt", "many", None); 300];
+                write(&store, (kind, me), None, "2", &many, NOW - 50);
+                write(&store, (kind, me), None, "3", &[old], NOW - 50);
+                if has_backup {
+                    store.back_up_now(&places.backups, NOW - 40).unwrap();
+                }
+                with_old_list(&store, kind, first, || {
+                    // In place, so that the drafts and their files stay in this order.
+                    let table = kind.tables()[1];
+                    let sql = format!("DELETE FROM {table} WHERE draft_id = {}", first.0);
+                    store.write(|tx| Ok(tx.execute(&sql, [])?)).unwrap();
+                    for (ord, (name, data, _)) in stored.iter().enumerate() {
+                        let hash = store.blobs.put(data.as_bytes()).unwrap();
+                        let sql = format!(
+                            "INSERT INTO {table} (draft_id, ord, filename, mime, content_hash)
+                             VALUES (?1, ?2, ?3, 'text/plain', ?4)"
+                        );
+                        let row = rusqlite::params![first.0, ord as i64, name, &hash.0[..]];
+                        store.write(|tx| Ok(tx.execute(&sql, row)?)).unwrap();
+                    }
+                });
+                spoil_middle(store, &places.store, kind.tables()[1]);
+                let report = recover(&places, NOW).unwrap();
+                let store = Store::open(&places.store).unwrap();
+                assert!(!report.salvaged_all, "{case}");
+                assert_eq!(LostParts::of(&report.lost).draft_attachments, disputed, "{case}");
+                let mut found = seen(&store, kind, me);
+                found.sort();
+                assert!(found == list(&[("1", certain), ("2", &many), ("3", &[old])]), "{case}: {:?}", found[0]);
+            }
+        }
     }
 }
 

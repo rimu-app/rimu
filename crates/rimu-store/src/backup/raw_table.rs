@@ -34,6 +34,9 @@ pub(super) struct RawTable {
     pub rows: Vec<RawRow>,
     /// Whether these are all of them.
     pub complete: bool,
+    /// How many of them were read from the start of the table. Between these and
+    /// the others some are missing, if any are.
+    pub from_start: usize,
 }
 
 impl RawRow {
@@ -82,23 +85,30 @@ impl RawRow {
 /// Inputs: the connection and the table. A table the database does not have
 /// (an older schema) is empty and complete. Returns what could be read.
 pub(super) fn read(conn: &Connection, table: &Table) -> RawTable {
-    let unreadable = || RawTable { rows: Vec::new(), complete: false };
+    let unreadable = || RawTable { rows: Vec::new(), complete: false, from_start: 0 };
     let Ok(present) = columns_of(conn, table.name) else { return unreadable() };
     if present.is_empty() {
-        return RawTable { rows: Vec::new(), complete: true };
+        return RawTable { rows: Vec::new(), complete: true, from_start: 0 };
     }
     let columns: Vec<&'static str> = table.columns.iter().copied().filter(|c| present.contains(*c)).collect();
     let mut forward = Vec::new();
     if scan(conn, table, &columns, false, &HashSet::new(), &mut forward).is_ok() {
-        return RawTable { rows: forward, complete: true };
+        return RawTable { from_start: forward.len(), rows: forward, complete: true };
     }
     let seen: HashSet<Vec<String>> = forward.iter().map(|row| row.key(table)).collect();
     let mut backward = Vec::new();
     // Its error is the one above: the table is incomplete either way.
     let _ = scan(conn, table, &columns, true, &seen, &mut backward);
     backward.reverse();
+    let from_start = forward.len();
     forward.append(&mut backward);
-    RawTable { rows: forward, complete: false }
+    RawTable { rows: forward, complete: false, from_start }
+}
+
+/// Whether the database has a table. Inputs: the connection and its name.
+/// Returns false also when that cannot be read.
+pub(super) fn exists(conn: &Connection, table: &str) -> bool {
+    columns_of(conn, table).is_ok_and(|columns| !columns.is_empty())
 }
 
 /// The names of a table's columns. Returns none for a table that is not there.

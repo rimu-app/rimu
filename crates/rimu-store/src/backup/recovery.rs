@@ -415,6 +415,13 @@ fn rebuild(
         (&plan.unread_templates, &plan.removed_templates),
         &plan.incomplete,
     );
+    if let Some(unread) = &plan.unread {
+        unread.disputed_attachments.iter().for_each(|file| lost_files.add(recovery_drafts::nobodys(file)));
+        for template in &unread.disputed_templates {
+            let files = template.files.iter();
+            files.for_each(|file| lost_files.add(recovery_templates::lost(&template.name, file)));
+        }
+    }
     // What goes in with the salvaged data and is from the backup.
     let mut taken = Counts::default();
     let unread = plan.unread.as_ref().filter(|_| plan.incomplete.contains(tables::ACCOUNT.name));
