@@ -215,6 +215,7 @@ impl Store {
             )?;
             if uid > 0 {
                 drop_local_sent_copies(tx, message)?;
+                crate::lost_undos::note_found(tx, mailbox, uid, message)?;
             }
             note_arrival(tx, mailbox, message, is_new || first_server_copy, arrival)?;
             Ok(Ingested { doc_id: message as DocId, thread, is_new })
@@ -334,6 +335,7 @@ impl Store {
             if changed == 0 {
                 return Err(StoreError::NotFound("message"));
             }
+            crate::lost_undos::note_found(tx, location.mailbox, i64::from(location.uid), doc_id as i64)?;
             note_arrival(tx, location.mailbox, doc_id as i64, false, arrival)
         })
     }

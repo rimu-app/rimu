@@ -19,7 +19,12 @@
 //!
 //! A folder that is renamed on the server is deleted here and comes as a new
 //! one. When it is the one the message was to be moved back from, a move out of the
-//! new one counts only if that surely takes the same copy ([`source_of`]).
+//! new one counts only if that surely takes the same copy ([`note_found`]). It is
+//! written down as a negative id, as it does not count any more once another folder
+//! turns out to fit as well. Not recognized is a folder that was numbered anew before
+//! it was deleted here, nor, where the server gives a renamed folder another
+//! UIDVALIDITY, one of several with a copy: the undo is then told as lost although
+//! the message was moved on.
 //!
 //! Undone flag changes are not noted.
 
@@ -154,7 +159,8 @@ fn aim_of(opposite: &Action) -> Option<(LostUndoKind, Option<MailboxId>, Mailbox
 /// changes to the same message that came before it, given up or still queued.
 ///
 /// Inputs: the transaction and the action. One that settles what such an undo
-/// was about is added to it. An undo itself settles nothing: what it reversed is
+/// was about is added to it, with a negative id if only because of the new mailbox
+/// that was taken for the source. An undo itself settles nothing: what it reversed is
 /// taken out again, for good.
 pub(crate) fn note_done(tx: &Transaction<'_>, action: &Action) -> Result<()> {
     let message = action.doc_id as i64;
@@ -165,7 +171,7 @@ pub(crate) fn note_done(tx: &Transaction<'_>, action: &Action) -> Result<()> {
             tx.prepare_cached(&format!(
                 "UPDATE {table}
                  SET settling_actions = (SELECT json_group_array(value) FROM json_each(settling_actions)
-                                         WHERE value <> ?2)
+                                         WHERE abs(value) <> ?2)
                  WHERE message_id = ?1 AND settling_actions <> '[]'"
             ))?
             .execute([message, reversed])?;
@@ -190,19 +196,21 @@ pub(crate) fn note_done(tx: &Transaction<'_>, action: &Action) -> Result<()> {
         .collect::<rusqlite::Result<Result<Vec<_>>>>()??;
     let queued = queued.iter().filter_map(|undo| {
         let (_, source, target) = aim_of(undo)?;
-        Some((undo.id.0, source, Some(target)))
+        Some((undo.id.0, (source, false), Some(target)))
     });
     let mut undos = Vec::new();
     for (id, source, target) in given_up {
         undos.push(("lost_undo", (id, source_of(tx, (id, source), action)?, target)));
     }
     undos.extend(queued.map(|undo| ("action", undo)));
-    for (table, (id, source, target)) in undos {
+    for (table, (id, (source, is_taken), target)) in undos {
         if settles(tx, (source, target), action)? {
+            let is_certain = !is_taken || settles(tx, (None, target), action)?;
+            let entry = if is_certain { action.id.0 } else { -action.id.0 };
             tx.prepare_cached(&format!(
                 "UPDATE {table} SET settling_actions = json_insert(settling_actions, '$[#]', ?2) WHERE id = ?1"
             ))?
-            .execute([id, action.id.0])?;
+            .execute([id, entry])?;
         }
     }
     Ok(())
@@ -212,7 +220,9 @@ pub(crate) fn note_done(tx: &Transaction<'_>, action: &Action) -> Result<()> {
 /// name, for the undos that were to move a message back from it.
 ///
 /// Inputs: the transaction and the mailbox, which still has its copies. On Gmail
-/// All Mail has each message as well, so none is only in one mailbox.
+/// All Mail has each message as well, so none is only in one mailbox. One that was
+/// itself taken for a deleted one ([`note_found`]) and does not have the message any
+/// more says nothing new.
 pub(crate) fn note_retired(tx: &Transaction<'_>, mailbox: MailboxId) -> Result<()> {
     tx.prepare_cached(
         "UPDATE lost_undo SET
@@ -228,46 +238,84 @@ pub(crate) fn note_retired(tx: &Transaction<'_>, mailbox: MailboxId) -> Result<(
                  AND NOT EXISTS (SELECT 1 FROM mailbox_message mm
                                  WHERE mm.message_id = lost_undo.message_id AND mm.mailbox_id <> ?1)
                  AND EXISTS (SELECT 1 FROM message m WHERE m.id = lost_undo.message_id AND m.gm_msgid IS NULL)
-         WHERE source_mailbox_id = ?1 AND kind = ?2",
+         WHERE source_mailbox_id = ?1 AND kind = ?2
+           AND ((source_uidvalidity IS NULL AND NOT source_was_only)
+                OR EXISTS (SELECT 1 FROM mailbox_message mm
+                           WHERE mm.mailbox_id = ?1 AND mm.message_id = lost_undo.message_id))",
     )?
     .execute(params![mailbox.0, LostUndoKind::MoveBack.as_str()])?;
     Ok(())
 }
 
+/// Compare a copy that was found on the server with the sources that were deleted here.
+///
+/// Inputs: the transaction, the mailbox, the UID and the message. To be called for
+/// every copy a reading stores, as it may be gone when the user moves another one on.
+///
+/// A new mailbox becomes the source of a note if the copy has the numbers of the old
+/// one, or if that was the only one there was. When a second copy fits as well, nobody
+/// can tell which is the one, and the note has no source any more. What moves out of a
+/// mailbox that was taken for the source settled ([`note_done`]) is open again then.
+/// The numbers say more than that there was one copy only. A copy that an action of
+/// the user made is no other one.
+pub(crate) fn note_found(tx: &Transaction<'_>, mailbox: MailboxId, uid: i64, message: i64) -> Result<()> {
+    let notes = tx
+        .prepare_cached(
+            "SELECT l.id, l.source_mailbox_id IS NOT NULL, l.source_was_only, b.id > l.newest_mailbox,
+                    l.source_uidvalidity IS b.uidvalidity AND b.uidvalidity IS NOT NULL
+                        AND EXISTS (SELECT 1 FROM json_each(l.source_uids) WHERE value = ?3),
+                    EXISTS (SELECT 1 FROM action a WHERE a.message_id = l.message_id AND a.id > l.action_id
+                            AND a.dest_mailbox_id = b.id)
+             FROM lost_undo l JOIN mailbox b ON b.id = ?2
+             WHERE l.message_id = ?1 AND l.source_mailbox_id IS NOT b.id
+               AND (l.source_uidvalidity IS NOT NULL OR l.source_was_only)",
+        )?
+        .query_map(params![message, mailbox.0, uid], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
+        })?
+        .collect::<rusqlite::Result<Vec<(i64, bool, bool, bool, bool, bool)>>>()?;
+    for (note, has_source, was_only, is_new, has_numbers, is_own) in notes {
+        let has_numbers = is_new && has_numbers;
+        if !has_numbers && (!was_only || is_own) {
+            continue;
+        }
+        // Whether the source it has was taken for the same reason.
+        let is_second = has_source && was_only != has_numbers;
+        let source = (is_new && !is_second).then_some(mailbox.0);
+        tx.prepare_cached(
+            "UPDATE lost_undo SET
+                 source_mailbox_id = ?2,
+                 source_uidvalidity = iif(?3 AND ?2 IS NULL, NULL, source_uidvalidity),
+                 source_was_only = NOT ?3 AND ?2 IS NOT NULL,
+                 settling_actions = (SELECT json_group_array(value) FROM json_each(settling_actions) WHERE value > 0)
+             WHERE id = ?1",
+        )?
+        .execute(params![note, source, has_numbers])?;
+    }
+    Ok(())
+}
+
 /// Where a message was to be moved back from, as a later action on it sees it.
 ///
-/// Inputs: the transaction, the note with its source, and the action. When the
-/// source was deleted here, this is the mailbox of the action if that is new since
-/// and its copy is the one the source had: it has the UID and the UIDVALIDITY of
-/// that, which no other mailbox shared; or the source had the only copy there was
-/// and no third mailbox has one now. That a folder is new is not enough: the source
-/// may be gone with its copy, and another one have been copied into the new folder.
+/// Inputs: the transaction, the note with its source, and the action. Returns the
+/// source and whether that is a new mailbox taken for the one that was deleted here
+/// ([`note_found`]). There is none if that was told by its numbers and the action
+/// takes another copy out of it.
 fn source_of(
     tx: &Transaction<'_>,
     (note, source): (i64, Option<MailboxId>),
     action: &Action,
-) -> Result<Option<MailboxId>> {
-    if source.is_some() {
-        return Ok(source);
-    }
-    let is_same_copy = tx
+) -> Result<(Option<MailboxId>, bool)> {
+    let (is_taken, is_the_copy): (bool, bool) = tx
         .prepare_cached(
-            "SELECT 1 FROM lost_undo l
-             WHERE l.id = ?1 AND l.source_mailbox_id IS NULL AND l.newest_mailbox < ?2
-               AND ((l.source_uidvalidity = ?3 AND EXISTS (SELECT 1 FROM json_each(l.source_uids) WHERE value = ?4))
-                    OR (l.source_was_only
-                        AND NOT EXISTS (SELECT 1 FROM mailbox_message mm
-                                        WHERE mm.message_id = l.message_id AND mm.mailbox_id NOT IN (?2, ?5))))",
+            "SELECT source_uidvalidity IS NOT NULL OR source_was_only,
+                    source_uidvalidity IS NULL OR source_was_only
+                        OR (source_uidvalidity IS ?2
+                            AND EXISTS (SELECT 1 FROM json_each(source_uids) WHERE value = ?3))
+             FROM lost_undo WHERE id = ?1",
         )?
-        .exists(params![
-            note,
-            action.mailbox.0,
-            action.uidvalidity,
-            action.uid,
-            // Where the action itself puts the message.
-            action.kind.copies_to().unwrap_or(action.mailbox).0
-        ])?;
-    Ok(is_same_copy.then_some(action.mailbox))
+        .query_row(params![note, action.uidvalidity, action.uid], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok((source.filter(|_| is_the_copy), is_taken))
 }
 
 /// Whether an action is the opposite of another one.
@@ -422,7 +470,7 @@ fn settled_since(tx: &Transaction<'_>, noted: &Noted) -> Result<Settled> {
     let is_settled = tx
         .prepare_cached(
             "SELECT 1 FROM lost_undo l, json_each(l.settling_actions) s WHERE l.id = ?1
-               AND NOT EXISTS (SELECT 1 FROM action o WHERE o.message_id = l.message_id AND o.reverses = s.value)",
+               AND NOT EXISTS (SELECT 1 FROM action o WHERE o.message_id = l.message_id AND o.reverses = abs(s.value))",
         )?
         .exists([noted.id])?;
     if is_settled {
@@ -437,7 +485,7 @@ fn settled_since(tx: &Transaction<'_>, noted: &Noted) -> Result<Settled> {
         .query_map(params![noted.lost.message as i64, noted.action], action_from_row)?
         .collect::<rusqlite::Result<Result<Vec<_>>>>()??;
     for action in queued {
-        let source = source_of(tx, (noted.id, noted.source), &action)?;
+        let (source, _) = source_of(tx, (noted.id, noted.source), &action)?;
         if settles(tx, (source, noted.lost.target), &action)? {
             return Ok(Settled::Maybe);
         }
