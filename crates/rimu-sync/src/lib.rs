@@ -1,9 +1,9 @@
 //! Rimu's mail sync.
 //!
-//! Downloads mail over IMAP into the core. For now this is one full,
-//! read-only pass per call ([`sync_account`]) plus push for one mailbox over
-//! IDLE ([`watch_mailbox`]); QRESYNC,
-//! server-side actions and SMTP follow. See `docs/architecture.md`.
+//! Downloads mail over IMAP into the core, one full pass per call
+//! ([`sync_account`]), and watches one mailbox over IDLE ([`watch_mailbox`]).
+//! Also replays queued actions, sends mail over SMTP, manages folders, finds
+//! an account's servers and signs in with OAuth. See `docs/architecture.md`.
 
 mod actions;
 mod batches;

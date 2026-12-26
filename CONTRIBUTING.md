@@ -9,13 +9,10 @@ Report a security problem privately, not in an issue or a pull request: see
 ## Set up
 
 Follow [Building the app](README.md#building-the-app) for the tools and the
-order: clone with Git, get the submodules, `./build-core.sh`, then the Swift
-commands from `apps/macos`. For the Rust core alone you need only Rust; see
-[Getting started](README.md#getting-started).
+order. For the Rust core alone you need only Rust, not the submodules.
 
-Never try changes on your own mail first. `RIMU_DATA=<an empty folder>` gives
-the app, and `--data` the `rimu` command, a data directory of its own.
-Passwords go to the login Keychain whichever directory is used.
+Never try changes on your own mail first: set `RIMU_DATA` to an empty folder
+([where data lives](README.md#where-data-lives)).
 
 ## Check your change
 
@@ -23,9 +20,6 @@ Run what your change touches. From the root of the repository:
 
 ```bash
 cargo test --workspace
-```
-
-```bash
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
@@ -34,14 +28,11 @@ from `apps/macos`:
 
 ```bash
 ./build-core.sh
-```
-
-```bash
 swift test
 ```
 
-`swift test` uses the bindings and the library `build-core.sh` made last; it
-does not notice that the core has changed since.
+`swift test` uses what `build-core.sh` made last and does not notice changes to
+the core.
 
 The scripts have tests of their own (`python3`, no packages needed). The last
 one runs on macOS only:
@@ -52,10 +43,9 @@ python3 -m unittest discover -s scripts/notices/tests
 python3 -m unittest discover -s apps/macos/scripts/tests
 ```
 
-Once the repository is public, every pull request and push to `main` runs all
-of this on GitHub and packages an ad-hoc signed app
-([ci.yml](.github/workflows/ci.yml)), without access to provider accounts or
-signing keys. While it is private, the checks are skipped.
+GitHub runs all of this, and packages the app, for every pull request and push
+to `main` ([ci.yml](.github/workflows/ci.yml)). The checks are skipped while
+the repository is private.
 
 ## Generated files
 
@@ -63,7 +53,7 @@ Change the source and run the generator; never edit the result.
 
 | File | Generator |
 | --- | --- |
-| `apps/macos/Sources/RimuUI/Design/Icons/Icon.swift` | `scripts/gen_icons.py`, from `apps/macos` ([how](apps/macos/README.md#design)) |
+| `apps/macos/Sources/RimuUI/Design/Icons/Icon.swift` | `python3 scripts/gen_icons.py`, from `apps/macos` |
 | `ThemeToken.swift`, `BuiltInThemeData.swift` in `apps/macos/Sources/RimuUI/Model` | `python3 scripts/themes/gen_themes.py` |
 | `crates/rimu-render/trackers/trackers.txt` | [scripts/trackers](scripts/trackers/README.md) |
 | `LICENSES/rust-crates.md` | `python3 scripts/notices/rust_notices.py`, after every change of `Cargo.lock` |
@@ -87,9 +77,7 @@ Change the source and run the generator; never edit the result.
 - Match over every case of an enum; no catch-all that hides a new one.
 - Say what works today in the README of the part you change, in the same pull
   request.
-- Rust code follows `rustfmt.toml` as rustfmt 1.10.0 reads it (it comes with
-  Rust 1.99; `cargo fmt --version` tells). About a hundred older files do not
-  yet, so do not run `cargo fmt` over the workspace or over a file you only
-  touch: format the lines you write. CI does not check the format until the
-  whole tree has been formatted once, in a commit of its own.
+- Rust code follows `rustfmt.toml` as rustfmt 1.10.0 (Rust 1.99) reads it. Many
+  files do not match it, so do not run `cargo fmt` over the workspace or a
+  whole file: format the lines you write. CI does not check the format.
 - Commit subjects say what changes, in about 72 characters.
