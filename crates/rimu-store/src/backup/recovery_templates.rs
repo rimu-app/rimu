@@ -2,12 +2,16 @@
 //!
 //! A template has a random key that never changes. Its row has it, so has
 //! each row of its files, and so does the backup: whichever table is left
-//! says which template is meant. A file never goes into another
-//! template, from where it might be sent to somebody it is not for.
+//! says which template is meant. A template's own row lists its files too, so
+//! one that was read has its files, and a backup only gives their bytes. A
+//! file never goes into another template, or into one it was taken out of,
+//! from where it might be sent to somebody it is not for.
 //!
-//! A backup or a database from before these keys tells much less. There a
-//! file goes back only where all that is known agrees and nothing else
-//! explains it, and every other file is told as lost.
+//! A database that was damaged before there were such lists tells less. Its
+//! row does not say when a template was saved, so nobody can tell whether it
+//! still had the files of the backup: they are told as lost. The same goes
+//! without the list of templates in a backup or a database from before the
+//! keys, but for a template with exactly the files that are left.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -57,16 +61,15 @@ impl Damage {
 ///
 /// Inputs: the data read from the damaged database, that of the backup if
 /// there is one; the templates of which only the files were read, and the
-/// keys of those the user removed; the tables that could not be read whole
-/// and the directory of template files. Files are given to the templates of
-/// the first, and the templates to add are left in the second. Returns the
-/// files that are lost. Nothing changes when both tables were read whole.
+/// keys of those the user removed; and the tables that could not be read
+/// whole. The templates to add are left in the second, with their files.
+/// Returns the files that are lost. Nothing changes when both tables were
+/// read whole.
 pub(super) fn settle(
-    salvaged: &mut LocalData,
+    salvaged: &LocalData,
     backup: Option<&mut LocalData>,
     (unread, removed): (&[TemplateData], &BTreeSet<String>),
     incomplete: &BTreeSet<String>,
-    directory: &Path,
 ) -> LostFiles {
     let damaged = |table: &super::raw_table::Table| incomplete.contains(table.name);
     let damage = match (damaged(&tables::TEMPLATE), damaged(&tables::TEMPLATE_FILE)) {
@@ -77,11 +80,11 @@ pub(super) fn settle(
     };
     let mut none = Vec::new();
     let known = backup.map_or(&mut none, |backup| &mut backup.templates);
-    let read = &mut salvaged.templates;
+    let read = &salvaged.templates;
     if read.iter().chain(unread).chain(known.iter()).all(|template| !template.key.is_empty()) {
         settle_by_key(read, known, unread, removed, damage)
     } else {
-        settle_without_keys(read, known, unread, damage, directory)
+        settle_without_keys(read, known, unread, damage)
     }
 }
 
@@ -89,24 +92,22 @@ pub(super) fn settle(
 ///
 /// Inputs: the templates that were read, those of the backup, those of which
 /// only the files were read, the keys of the removed ones and what is
-/// damaged. One that was read gets the files the backup has for it, if some
-/// may not have been read. One that was not is left in the backup, unless it
-/// is known to be removed, with the files listed for it. Returns the files
-/// of templates that the backup does not have.
+/// damaged. One that was read stays as it is. One that was not is left in the
+/// backup, unless it is known to be removed, with the files listed for it.
+/// Returns the files of templates that the backup does not have, and those of
+/// the backup that a template may still have had ([`unsure`]).
 fn settle_by_key(
-    read: &mut [TemplateData],
+    read: &[TemplateData],
     known: &mut Vec<TemplateData>,
     unread: &[TemplateData],
     removed: &BTreeSet<String>,
     damage: Damage,
 ) -> LostFiles {
     let nobodys = unread.iter().filter(|listed| !known.iter().any(|old| old.key == listed.key));
-    let lost = nobodys.flat_map(|listed| listed.files.iter().map(|file| lost("", file))).collect();
+    let mut nobodys: LostFiles = nobodys.flat_map(|listed| listed.files.iter().map(|file| lost("", file))).collect();
     known.retain_mut(|old| {
-        if let Some(there) = read.iter_mut().find(|there| there.key == old.key) {
-            if damage.of_files() {
-                there.files = joined(&old.files, &there.files);
-            }
+        if let Some(there) = read.iter().find(|there| there.key == old.key) {
+            unsure(there, old, damage).for_each(|file| nobodys.add(lost(&there.name, file)));
             return false;
         }
         if !damage.of_templates() || removed.contains(&old.key) {
@@ -116,34 +117,46 @@ fn settle_by_key(
         old.files = if damage.of_files() { joined(&old.files, listed) } else { as_listed(listed, &old.files) };
         true
     });
-    lost
+    nobodys
+}
+
+/// The files of a template in the backup of which nobody knows whether it
+/// still had them.
+///
+/// Inputs: the template as it was read, the same one of the backup and what is
+/// damaged. Returns those that were not read, or none where the template lists
+/// its files or all of them were read.
+fn unsure<'a>(
+    there: &'a TemplateData,
+    old: &'a TemplateData,
+    damage: Damage,
+) -> impl Iterator<Item = &'a TemplateFileData> {
+    let is_unsure = damage.of_files() && !there.has_file_list;
+    old.files.iter().filter(move |file| is_unsure && !has(there, file))
 }
 
 /// Settle templates of which some have no key.
 ///
 /// Inputs: the templates that were read, those of the backup, those of which
-/// only the files were read, what is damaged and the directory of template
-/// files. Two are the same when name, subject and text agree. Then:
+/// only the files were read and what is damaged. Two are the same when name,
+/// subject and text agree. Then:
 ///
-/// - a template that was read gets the files of the same one of the backup if
-///   every one of them is still on this Mac, no other template of the backup
-///   has it, and none is listed that the backup does not have;
+/// - a template that was read stays as it is;
 /// - one that was not read comes back, for nobody knows whether it was
 ///   removed. With the list of files whole it has those listed for a template
 ///   with exactly its files, if they tell it from every other, and otherwise
 ///   none.
 ///
-/// Returns the files that are nobody's. The files of a template that is known
+/// Returns the files that are nobody's, and those of the backup that a
+/// template may still have had ([`unsure`]). The files of a template that is known
 /// to be removed are not among them: each one that is left is another one.
 fn settle_without_keys(
-    read: &mut [TemplateData],
+    read: &[TemplateData],
     known: &mut Vec<TemplateData>,
     unread: &[TemplateData],
     damage: Damage,
-    directory: &Path,
 ) -> LostFiles {
     let all = known.clone();
-    let owners = |file: &TemplateFileData| all.iter().filter(|old| has(old, file)).count();
     let told = |file: &TemplateFileData| {
         let mut named = all.iter().filter(|old| has(old, file));
         match (named.next(), named.next()) {
@@ -154,24 +167,17 @@ fn settle_without_keys(
     let same = |a: &TemplateData, b: &TemplateData| {
         (name_key(&a.name), &a.subject, &a.markdown) == (name_key(&b.name), &b.subject, &b.markdown)
     };
-    let all_found = read.iter().all(|there| all.iter().any(|old| same(there, old)));
+    // One that lists its files has none that it does not list.
+    let all_found = read.iter().all(|there| there.has_file_list || all.iter().any(|old| same(there, old)));
     let mut nobodys = LostFiles::default();
     known.retain_mut(|old| {
-        let Some(there) = read.iter_mut().find(|there| same(there, old)) else {
+        let Some(there) = read.iter().find(|there| same(there, old)) else {
             if !damage.of_templates() && !all_found {
                 old.files.iter().for_each(|file| nobodys.add(lost(&old.name, file)));
             }
             return damage.of_templates();
         };
-        if damage.of_files() {
-            let is_here = |file: &TemplateFileData| owners(file) == 1 && hash_on_disk(directory, file).is_some();
-            if old.files.iter().all(is_here) && there.files.iter().all(|file| has(old, file)) {
-                there.files = joined(&old.files, &there.files);
-            } else {
-                let absent = old.files.iter().filter(|file| !has(there, file));
-                absent.for_each(|file| nobodys.add(lost(&old.name, file)));
-            }
-        }
+        unsure(there, old, damage).for_each(|file| nobodys.add(lost(&old.name, file)));
         false
     });
     if damage.of_files() {

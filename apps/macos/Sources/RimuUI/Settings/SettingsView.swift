@@ -33,6 +33,11 @@ public struct SettingsView: View {
                 }
                 .modifier(SettingsUndoKey(model: model))
                 .overlay {
+                    if let menu = model.rules.menu {
+                        RuleMenuView(model: model, menu: menu)
+                    }
+                }
+                .overlay {
                     if let form = model.settings.addressForm {
                         AddAddressDialog(model: model, form: form)
                     }

@@ -16,7 +16,8 @@ extension AppModel {
     }
 
     /// Log one account's sync call: sends, the sync, indexing, or the failure,
-    /// then what the account's rules did with the new mail.
+    /// then what the account's rules did with the new mail and the Undos that
+    /// had to be given up.
     /// Refused sends take the outbox's error texts as their details.
     ///
     /// - Parameter report: What the call did.
@@ -54,6 +55,7 @@ extension AppModel {
             }
             sentCopiesUnreadable[report.accountID, default: []].formUnion(unreadable)
             await logCopiesLeft(in: summary.copiesLeft, report: report)
+            await tellLostUndos(summary.lostUndos, accountID: report.accountID, accountName: report.accountName)
         }
     }
 

@@ -66,6 +66,9 @@ struct MessageWebView: NSViewRepresentable {
     /// app's appearance (a body on the paper card), so `prefers-color-scheme`
     /// resolves to light and blocked-image placeholders use light tokens.
     var lightScheme: Bool = false
+    /// The surface the page is drawn on, whose colour the page takes
+    /// (`PageBackground`); the paper card when `lightScheme` is set.
+    var surface: PageSurface = .pane
     /// The colour of the surface under a light-only body that is darkened
     /// (`BodyTreatment.darkened`): `DarkenScript` runs after every load and
     /// maps the mail's white to it. `nil` leaves the document as it is.
@@ -110,7 +113,7 @@ struct MessageWebView: NSViewRepresentable {
     }
 
     /// Hand out the kit's web view (built with the locked-down
-    /// configuration and both scripts), pinned to the light appearance when
+    /// configuration and the scripts), pinned to the light appearance when
     /// `lightScheme` is set and reporting hovered links when `onLinkHover`
     /// is set.
     ///
@@ -165,9 +168,28 @@ struct MessageWebView: NSViewRepresentable {
         coordinator.linkHover?.onLinkHover = onLinkHover
         coordinator.find = find
         webView.passesScrollToParent = onContentHeight != nil
+        webView.pageColor = pageColor
         let themed: String = ThemeStyle.inject(
-            ThemeStyle.style(for: theme, onPaper: lightScheme) + reading.style, into: document)
+            ThemeStyle.style(for: theme, onPaper: lightScheme) + pageStyle + reading.style, into: document)
         coordinator.load(document: themed, messageID: messageID, darkenedPane: darkenedPane, into: webView)
+    }
+
+    /// The style that names the colour under the page; empty for a page that
+    /// is darkened, which `DarkenScript` paints.
+    private var pageStyle: String {
+        guard darkenedPane == nil else {
+            return ""
+        }
+        return PageBackground.style(for: lightScheme ? .paper : surface, theme: theme)
+    }
+
+    /// The colour the page has once it is painted, for the web view itself.
+    private var pageColor: PageColor {
+        if let darkenedPane {
+            return PageColor(light: darkenedPane, dark: darkenedPane)
+        }
+        let surface: PageSurface = lightScheme ? .paper : surface
+        return PageColor(light: surface.color(in: theme.light), dark: surface.color(in: theme.dark))
     }
 
     /// What VoiceOver calls the web view (the sender is not known here).
@@ -179,24 +201,6 @@ struct MessageWebView: NSViewRepresentable {
     /// - Returns: Aqua for a light page, else `nil` to follow the window.
     static func schemeAppearance(lightScheme: Bool) -> NSAppearance? {
         lightScheme ? NSAppearance(named: .aqua) : nil
-    }
-
-    /// Stop the web view painting its own background, so mail without its own
-    /// colours sits on the card's colour in both appearances (the core's
-    /// stylesheet makes `html` and `body` transparent and sets
-    /// `color-scheme: light dark`, so un-styled text follows the appearance;
-    /// mail that sets its own background keeps it).
-    ///
-    /// Uses WebKit's `drawsBackground` key, guarded so a WebKit without it
-    /// simply keeps its default background.
-    ///
-    /// - Parameter webView: The web view.
-    static func makeTransparent(_ webView: WKWebView) {
-        // WebKit implements the `drawsBackground` key through `_setDrawsBackground:`.
-        if webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) {
-            webView.setValue(false, forKey: "drawsBackground")
-        }
-        webView.underPageBackgroundColor = .clear
     }
 
     /// When the view goes away: tell the hover callback nothing is hovered
@@ -221,6 +225,25 @@ struct MessageWebView: NSViewRepresentable {
         /// - Parameter newTypes: The types WebKit asks for.
         override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {}
 
+        /// The colour of the page shown. WebKit fills its view with a white
+        /// or grey of its own, which shows for a moment where the page is not
+        /// painted yet (the view grew); `updateLayer` puts this in its place.
+        var pageColor: PageColor? {
+            didSet {
+                if pageColor != oldValue {
+                    needsDisplay = true
+                }
+            }
+        }
+
+        /// Fill the view behind the page with the page's colour (called by AppKit).
+        override func updateLayer() {
+            super.updateLayer()
+            if let pageColor {
+                layer?.backgroundColor = pageColor.cgColor(in: effectiveAppearance)
+            }
+        }
+
         /// Called after every size change, with whether the width changed.
         var onSizeChange: (@MainActor (_ widthChanged: Bool) -> Void)?
         /// Called after the view was put into a window or taken out of one.
@@ -242,6 +265,7 @@ struct MessageWebView: NSViewRepresentable {
         func resetForReuse() {
             onSizeChange = nil
             onWindowChange = nil
+            pageColor = nil
             passesScrollToParent = false
             scrollsSideways = false
             sidewaysLatch = SidewaysScrollLatch()
@@ -358,8 +382,16 @@ struct MessageWebView: NSViewRepresentable {
         /// Whether the current document finished loading (and, when it is
         /// darkened, the script has run).
         private(set) var finished: Bool = false {
-            didSet { announceToFind(finished: finished, before: oldValue) }
+            didSet {
+                if finished {
+                    showsDocument = true
+                    webView?.alphaValue = 1
+                }
+                announceToFind(finished: finished, before: oldValue)
+            }
         }
+        /// Whether a document was shown here already.
+        private var showsDocument: Bool = false
         /// Whether the work that follows a load's end has started for the
         /// current document (`finishLoad`).
         private var finishing: Bool = false
@@ -503,6 +535,11 @@ struct MessageWebView: NSViewRepresentable {
             reportedHeight = false
             measuredHeight = nil
             startPatience()
+            // Until the page has its colours the web view would show WebKit's
+            // own white or grey. A preview that shows a page keeps showing it.
+            if onContentHeight != nil || !showsDocument {
+                webView.alphaValue = 0
+            }
             schemeHandler.messageID = messageID
             navigationGuard.expectInitialLoad()
             // The new document starts unscaled; its own fit comes with its measurement.

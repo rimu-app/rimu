@@ -96,6 +96,14 @@ public enum ActivityReport {
         ("Sync failed: .*", "Sync failed"),
         ("Ran rule .*", "Ran a rule"),
         ("Couldn't run rule .*", "Couldn't run a rule"),
+    ] + lostUndos
+
+    /// The wordings of an Undo that was given up, as `wordings`. Their
+    /// details are subjects, not a reason.
+    private static let lostUndos: [(pattern: String, says: String)] = [
+        ("(Couldn't move \(number)messages? back to) .*", "$1 a folder"),
+        ("Couldn't remove label .* from (\(number)messages?)", "Couldn't remove a label from $1"),
+        ("Couldn't add label .* back to (\(number)messages?)", "Couldn't add a label back to $1"),
     ]
 
     /// What an entry says, in known words only.
@@ -120,6 +128,9 @@ public enum ActivityReport {
     private static func outcome(_ entry: ActivityEntry) -> String? {
         switch entry.status {
         case .error:
+            if lostUndos.contains(where: { rewrite(entry.text, matching: $0.pattern, as: $0.says) != nil }) {
+                return nil
+            }
             if let detail = entry.detail {
                 return reason(detail.message, isSending: entry.text.hasPrefix("Couldn't send"))
             }

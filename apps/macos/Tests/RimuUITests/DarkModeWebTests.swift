@@ -5,7 +5,7 @@ import XCTest
 @testable import RimuUI
 
 /// Un-styled mail in dark mode: the core's document is transparent and follows
-/// the appearance, and the web view paints no background of its own.
+/// the appearance. `PageBackgroundTests` covers what is painted under it.
 ///
 /// Uses a real core in a temporary data directory (never the user's) only to
 /// get the real stylesheet. The test reads computed styles with
@@ -34,7 +34,7 @@ final class DarkModeWebTests: XCTestCase {
         }
     }
 
-    /// Text is light and the page transparent in dark mode; the web view draws no background.
+    /// Text is light and the page transparent in dark mode.
     func testUnstyledMailIsReadableInDarkMode() async throws {
         let directory: URL = FileManager.default.temporaryDirectory.appendingPathComponent("rimu-dark-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -46,8 +46,6 @@ final class DarkModeWebTests: XCTestCase {
             configuration: MessageWebViewConfiguration.make(schemeHandler: CIDSchemeHandler { _, _ in nil })
         )
         webView.appearance = NSAppearance(named: .darkAqua)
-        MessageWebView.makeTransparent(webView)
-        XCTAssertEqual(webView.value(forKey: "drawsBackground") as? Bool, false)
 
         let finished: XCTestExpectation = expectation(description: "loaded")
         let waiter: Waiter = Waiter(finished: finished)
@@ -84,7 +82,6 @@ final class DarkModeWebTests: XCTestCase {
         )
         window.contentView = webView
         webView.appearance = MessageWebView.schemeAppearance(lightScheme: true)
-        MessageWebView.makeTransparent(webView)
 
         let finished: XCTestExpectation = expectation(description: "loaded")
         let waiter: Waiter = Waiter(finished: finished)

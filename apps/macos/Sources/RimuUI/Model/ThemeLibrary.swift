@@ -26,7 +26,7 @@ public struct RemovedTheme: Equatable, Sendable {
 }
 
 /// The themes: the built-ins, then the imported ones in import order, and
-/// the selected one (kept in the preference store; Arctic when unset or
+/// the selected one (kept in the preference store; the default when unset or
 /// gone). Imported files are copied, byte for byte, into a folder of the
 /// data directory (`<data>/themes`), named `<sequence>-<name>.json` so the
 /// folder's sorted order is the import order.
@@ -65,7 +65,7 @@ public final class ThemeLibrary {
         self.folder = folder
         self.store = store
         self.fileManager = fileManager
-        self.selectedName = store.object(forKey: Self.selectionKey) as? String ?? BuiltInThemes.arctic.name
+        self.selectedName = store.object(forKey: Self.selectionKey) as? String ?? BuiltInThemes.standard.name
         reload()
     }
 
@@ -77,9 +77,9 @@ public final class ThemeLibrary {
         dataDirectory.url.appendingPathComponent(folderName, isDirectory: true)
     }
 
-    /// The active theme: the selected one, or Arctic when it is gone.
+    /// The active theme: the selected one, or the default when it is gone.
     public var active: Theme {
-        themes.first { $0.name == selectedName } ?? BuiltInThemes.arctic
+        themes.first { $0.name == selectedName } ?? BuiltInThemes.standard
     }
 
     /// The imported themes, in import order.
@@ -151,7 +151,7 @@ public final class ThemeLibrary {
         return importTheme(data: data, fileName: url.lastPathComponent)
     }
 
-    /// Remove an imported theme (its x). Removing the selected theme selects Arctic.
+    /// Remove an imported theme (its x). Removing the selected theme selects the default.
     ///
     /// - Parameter name: The theme's name.
     /// - Returns: What Undo needs, or `nil` for a built-in or unknown name.
@@ -166,7 +166,7 @@ public final class ThemeLibrary {
         let wasSelected: Bool = active.name == name
         reload()
         if wasSelected {
-            select(BuiltInThemes.arctic.name)
+            select(BuiltInThemes.standard.name)
         }
         return RemovedTheme(theme: theme, data: data, wasSelected: wasSelected)
     }

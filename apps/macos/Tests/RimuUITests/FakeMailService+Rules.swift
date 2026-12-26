@@ -13,6 +13,10 @@ final class FakeRuleStore: @unchecked Sendable {
     private var nextID: Int64 = 1
     /// The error `createRule` and `updateRule` throw, if set.
     private var saveError: Error?
+    /// The error `reorderRules` throws, if set.
+    private var reorderError: Error?
+    /// How often an order was stored.
+    private var reordered: Int = 0
     /// What `countMatchingInInbox` returns.
     private var count: UInt32 = 0
     /// What `applyRuleToInbox` returns, by rule id.
@@ -65,6 +69,18 @@ final class FakeRuleStore: @unchecked Sendable {
     /// - Parameter error: The error, or `nil`.
     func failSave(with error: Error?) {
         lock.withLock { saveError = error }
+    }
+
+    /// How often an order was stored.
+    var reorders: Int {
+        lock.withLock { reordered }
+    }
+
+    /// Make storing an order fail (or work again).
+    ///
+    /// - Parameter error: The error, or `nil`.
+    func failReorder(with error: Error?) {
+        lock.withLock { reorderError = error }
     }
 
     /// Make "apply to Inbox" fail (or work again).
@@ -168,10 +184,14 @@ final class FakeRuleStore: @unchecked Sendable {
     /// See `RulesService.reorderRules(accountId:order:)`.
     func reorder(_ accountID: Int64, _ order: [Int64]) throws {
         try call {
+            if let reorderError {
+                throw reorderError
+            }
             let current: [Int64] = sorted(stored.filter { $0.accountId == accountID }).map(\.id)
             guard order.allSatisfy(current.contains) else {
                 throw RimuError.NotFound(message: "rule")
             }
+            reordered += 1
             let wanted: [Int64] = order + current.filter { !order.contains($0) }
             for (place, id) in wanted.enumerated() {
                 if let index = stored.firstIndex(where: { $0.id == id }) {

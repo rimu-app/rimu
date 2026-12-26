@@ -6,6 +6,7 @@
 //! asks for both, takes a message that fits from its file and downloads the
 //! rest. See "Backup and recovery" in `docs/architecture.md`.
 
+use rimu_model::message_id_as_kept;
 use rusqlite::{params, Connection};
 
 use crate::blobs::ContentHash;
@@ -60,9 +61,8 @@ pub(crate) fn list_kept_files(
 
 /// The `Message-ID` in a raw message's header.
 ///
-/// Input: the message, or its start. Returns the id without angle brackets,
-/// as the server's `ENVELOPE` gives it once trimmed; empty when there is
-/// none.
+/// Input: the message, or its start. Returns the id as Rimu keeps it
+/// ([`message_id_as_kept`]); empty when there is none.
 pub(crate) fn header_message_id(raw: &[u8]) -> String {
     let mut found: Option<Vec<u8>> = None;
     for line in raw.split(|byte| *byte == b'\n') {
@@ -83,12 +83,7 @@ pub(crate) fn header_message_id(raw: &[u8]) -> String {
         }
     }
     let value = found.unwrap_or_default();
-    bare_message_id(&String::from_utf8_lossy(&value)).to_string()
-}
-
-/// A `Message-ID` without spaces around it and without angle brackets.
-fn bare_message_id(id: &str) -> &str {
-    id.trim().trim_start_matches('<').trim_end_matches('>').trim()
+    message_id_as_kept(&String::from_utf8_lossy(&value))
 }
 
 impl Store {
@@ -114,7 +109,7 @@ impl Store {
     /// `None` when there is none, when the message has no `Message-ID`, or
     /// when several fit and nothing tells which it is.
     pub fn kept_message(&self, account: AccountId, size: u64, message_id: &str) -> Result<Option<Vec<u8>>> {
-        let message_id = bare_message_id(message_id);
+        let message_id = message_id_as_kept(message_id);
         if message_id.is_empty() {
             return Ok(None);
         }

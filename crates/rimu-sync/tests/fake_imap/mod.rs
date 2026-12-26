@@ -266,9 +266,9 @@ pub async fn start(mailboxes: Mailboxes, password: &'static str) -> SocketAddr {
 /// Whether a message matches the criteria of a `UID SEARCH`.
 ///
 /// Inputs: the criteria (`ALL`, `UNDELETED`, `UID <set>`, `X-GM-MSGID <id>` and
-/// `HEADER Message-ID "<id>"`, all of which must hold), the message's UID
-/// and the message. Returns true when it matches; panics on any other
-/// criterion.
+/// `HEADER Message-ID "<id>"`, all of which must hold; a part of the header's
+/// value is enough, as RFC 3501 has it), the message's UID and the message.
+/// Returns true when it matches; panics on any other criterion.
 fn matches_search(criteria: &str, uid: u32, message: &FakeMessage) -> bool {
     let mut words = criteria.split_whitespace();
     while let Some(word) = words.next() {
@@ -280,8 +280,7 @@ fn matches_search(criteria: &str, uid: u32, message: &FakeMessage) -> bool {
             "HEADER" => {
                 assert!(words.next().unwrap().eq_ignore_ascii_case("Message-ID"));
                 let wanted = words.next().unwrap().trim_matches('"').to_ascii_lowercase();
-                let raw = String::from_utf8_lossy(&message.raw).to_ascii_lowercase();
-                raw.contains(&format!("message-id: {wanted}"))
+                message_id_of(&message.raw).is_some_and(|id| id.to_ascii_lowercase().contains(&wanted))
             }
             other => panic!("the fake server does not search by {other}"),
         };

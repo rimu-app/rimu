@@ -259,7 +259,7 @@ extension ComposeModel {
         guard phase == .editing, !isDiscarded else {
             return false
         }
-        return isAdding || (shouldSave && !isErasedAnswer && !owesDiscard)
+        return isAdding || (shouldSave && !owesDeletion && !owesDiscard)
     }
 
     /// Whether the saved draft is one of an account in the store, whatever

@@ -27,6 +27,9 @@ public enum ActivitySnapshotSample {
         case meaningPaused
         /// The search model downloading (Figma 392:46123), with its log rows.
         case searchModel
+        /// Undos that had to be given up: their rows under the Errors
+        /// filter, the first with its details open, and the toast in the main window.
+        case undoFailed
         /// "Copy for a bug report" (Figma 680:98431) over the errors and syncs of the log.
         case report
 
@@ -55,6 +58,8 @@ public enum ActivitySnapshotSample {
                 self = .meaningPaused
             case "search-model":
                 self = .searchModel
+            case "undo-failed":
+                self = .undoFailed
             case "report":
                 self = .report
             default:
@@ -94,6 +99,13 @@ public enum ActivitySnapshotSample {
             if let signIn = entries.first(where: { $0.text == "Sign-in failed" }) {
                 log.toggleDetails(signIn.id)
             }
+        case .undoFailed:
+            let rows: [ActivityEntry] = lostUndoEntries(
+                personal: personal, oss: accounts.dropFirst(2).first ?? oss)
+            log.showForSnapshot(rows)
+            log.snapshotOperations = []
+            log.showError(rows[0])
+            model.showErrorToast(.undoLost(rows[0].text)) {}
         case .report:
             log.showForSnapshot(entries)
             log.snapshotOperations = []
@@ -139,6 +151,39 @@ public enum ActivitySnapshotSample {
             ].compactMap { $0 }
             log.filter = .running
         }
+    }
+
+    /// The three rows of the frame with failed Undos, today at the frame's
+    /// times, made by the app's own `ActivityEvents.lostUndo`.
+    ///
+    /// - Parameters:
+    ///   - personal: The Personal account's id.
+    ///   - oss: The OSS account's id.
+    /// - Returns: A move, a label not removed and a label not given back.
+    static func lostUndoEntries(personal: Int64, oss: Int64) -> [ActivityEntry] {
+        let today: Date = Calendar.current.startOfDay(for: Date())
+        /// Today at a time of the morning.
+        func at(_ minute: Int, _ second: Int) -> Date {
+            today.addingTimeInterval(TimeInterval(9 * 3600 + minute * 60 + second))
+        }
+        return [
+            ActivityEvents.lostUndo(
+                accountID: oss, accountName: "Rimu OSS",
+                group: LostUndoGroup(
+                    action: .moveBack, target: "Inbox", foundIn: "Archive",
+                    subjects: ["[rimu] PR #42: IMAP IDLE reconnect with backoff"]),
+                now: at(42, 20)),
+            ActivityEvents.lostUndo(
+                accountID: personal, accountName: "Personal",
+                group: LostUndoGroup(
+                    action: .removeLabel, target: "Travel", foundIn: nil, subjects: ["Your boarding pass"]),
+                now: at(38, 47)),
+            ActivityEvents.lostUndo(
+                accountID: personal, accountName: "Personal",
+                group: LostUndoGroup(
+                    action: .addLabel, target: "Invoices", foundIn: nil, subjects: ["Invoice 1042", "Invoice 1043"]),
+                now: at(31, 5)),
+        ]
     }
 
     /// The tracker list frame's two rows, today at 09:30, made by the app's

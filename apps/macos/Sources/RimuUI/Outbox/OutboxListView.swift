@@ -12,7 +12,7 @@ struct OutboxListView: View {
     /// The window's focus, so clicking the list gives it the keyboard.
     var focus: FocusState<PaneFocus?>.Binding
     /// Finds the row under a right-click, for the "Cancel send" menu.
-    let rightClicks: RowRightClicks
+    let rightClicks: RowRightClicks<RowMenuSubject>
     /// The row VoiceOver is on; it follows the Outbox selection.
     @AccessibilityFocusState private var spokenRow: Int64?
 

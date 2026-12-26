@@ -249,6 +249,11 @@ pub struct DraftData {
     pub copies: Vec<DraftCopyData>,
     /// Its attachments, in order.
     pub attachments: Vec<AttachmentData>,
+    /// Whether they are from the list in the draft's own row, and so certain
+    /// when the table of the files could not be read whole. Only in what a
+    /// recovery salvaged (`LocalData::forget_file_lists`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_file_list: bool,
 }
 
 /// A copy of a draft that Rimu itself put on the server.
@@ -352,6 +357,10 @@ pub struct TemplateData {
     /// files of an earlier version.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub key: String,
+    /// Whether its files are from the list in its own row, as
+    /// [`DraftData::has_file_list`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_file_list: bool,
 }
 
 /// A file of a template.
@@ -464,6 +473,30 @@ impl LocalData {
     /// Every draft, in an account or without one, to change it.
     pub fn all_drafts_mut(&mut self) -> impl Iterator<Item = &mut DraftData> {
         self.accounts.iter_mut().flat_map(|account| &mut account.drafts).chain(&mut self.left_drafts)
+    }
+
+    /// Bring every `Message-ID` into the form the store keeps
+    /// ([`rimu_model::message_id_as_kept`]).
+    ///
+    /// An earlier version may have written the backup, or the database a
+    /// recovery read. The ids are compared with those of stored and of newly
+    /// downloaded mail.
+    pub(super) fn keep_message_ids(&mut self) {
+        let keep = |id: &mut String| *id = rimu_model::message_id_as_kept(id);
+        for account in &mut self.accounts {
+            account.snoozes.iter_mut().flat_map(|snooze| &mut snooze.messages).for_each(keep);
+            account.outbox.iter_mut().flat_map(|message| &mut message.thread_anchor).for_each(keep);
+        }
+        for draft in self.all_drafts_mut() {
+            [&mut draft.message_id, &mut draft.reply_to, &mut draft.forward_of].into_iter().flatten().for_each(keep);
+        }
+    }
+
+    /// Forget which files are from a list in the row of what has them. A backup
+    /// does not say it: only a recovery asks, of what it salvaged itself.
+    pub(super) fn forget_file_lists(&mut self) {
+        self.all_drafts_mut().for_each(|draft| draft.has_file_list = false);
+        self.templates.iter_mut().for_each(|template| template.has_file_list = false);
     }
 
     /// The hashes of the files the data refers to, each once, in the order

@@ -1,10 +1,11 @@
-//! `Message-ID` normalization and synthesis.
+//! Content id normalization and `Message-ID` synthesis. How a `Message-ID`
+//! is read from a header is in [`rimu_model::message_id_as_kept`].
 
-/// Normalize a `Message-ID` value: trim whitespace and angle brackets.
+/// Normalize a content id: trim whitespace and angle brackets.
 ///
 /// Input: the raw header value, e.g. `<abc@example.com>`. Returns the bare id,
 /// e.g. `abc@example.com`; it may be empty.
-pub fn normalize_message_id(raw: &str) -> String {
+pub fn normalize_content_id(raw: &str) -> String {
     raw.trim().trim_start_matches('<').trim_end_matches('>').trim().to_string()
 }
 
@@ -12,15 +13,13 @@ pub fn normalize_message_id(raw: &str) -> String {
 ///
 /// Input: the raw message bytes. The id is derived from a hash of the header
 /// block, so two copies of the same message get the same id. Returns an id of
-/// the form `rimu-<32 hex>@synthetic`. These ids are stored in the database
-/// and used to recognise copies of a message and to thread it, so the format
-/// must not change.
+/// the form `rimu-<32 hex>@synthetic` ([`rimu_model::synthetic_message_id`]).
 pub fn synthetic_message_id(bytes: &[u8]) -> String {
     let header_end = memchr::memmem::find(bytes, b"\r\n\r\n")
         .or_else(|| memchr::memmem::find(bytes, b"\n\n"))
         .unwrap_or(bytes.len());
     let hash = blake3::hash(&bytes[..header_end]);
-    format!("rimu-{}@synthetic", &hash.to_hex()[..32])
+    rimu_model::synthetic_message_id(&hash.to_hex()[..32])
 }
 
 #[cfg(test)]
@@ -29,9 +28,9 @@ mod tests {
 
     #[test]
     fn normalizes_brackets_and_whitespace() {
-        assert_eq!(normalize_message_id(" <a@b.c> "), "a@b.c");
-        assert_eq!(normalize_message_id("a@b.c"), "a@b.c");
-        assert_eq!(normalize_message_id("<>"), "");
+        assert_eq!(normalize_content_id(" <a@b.c> "), "a@b.c");
+        assert_eq!(normalize_content_id("a@b.c"), "a@b.c");
+        assert_eq!(normalize_content_id("<>"), "");
     }
 
     #[test]

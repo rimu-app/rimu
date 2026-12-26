@@ -352,6 +352,24 @@ async fn only_an_older_draft_owns_versions_nobody_recorded() {
     }
 }
 
+/// A draft made from a message without a `Message-ID` was uploaded by an
+/// earlier version under the id it had made. Discarded now, it goes from the
+/// server too when its place there is not known.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_uploaded_under_a_former_synthetic_id_is_found() {
+    let setup = Setup::new().await;
+    setup.other_client_saves("former-0123456789abcdef0123456789abcdef@synthetic", "first text");
+    setup.other_client_saves("former-fedcba9876543210fedcba9876543210@synthetic", "second text");
+    setup.sync().await;
+    let listed = setup.core.store().list_conversations(Scope::Mailbox(setup.mailbox("Drafts")), 0, 5).unwrap();
+    let first = listed.iter().find(|draft| draft.newest.preview.contains("first")).unwrap().newest.doc_id;
+    let draft = setup.core.edit_draft_message(first).unwrap().unwrap();
+    setup.forget_copies();
+    setup.core.store().delete_draft(draft).unwrap();
+    setup.sync().await;
+    assert_eq!(setup.live_drafts(), ["second text"]);
+}
+
 /// An older draft moved to another account owns nothing there: another
 /// client's version with its Message-ID stays when it is discarded, whichever
 /// account is synced first, and its copies in the old account go.

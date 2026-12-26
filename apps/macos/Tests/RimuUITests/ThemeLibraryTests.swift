@@ -16,10 +16,10 @@ final class ThemeLibraryTests: XCTestCase {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("themes-\(UUID().uuidString)")
     }
 
-    /// Remove the folder and put Arctic back as the app-wide theme.
+    /// Remove the folder and put the default theme back as the app-wide one.
     override func tearDown() async throws {
         try? FileManager.default.removeItem(at: folder)
-        ActiveTheme.shared.apply(BuiltInThemes.arctic)
+        ActiveTheme.shared.apply(BuiltInThemes.standard)
     }
 
     /// A theme file's bytes.
@@ -55,7 +55,7 @@ final class ThemeLibraryTests: XCTestCase {
         XCTAssertEqual(library.importFailure?.banner.detail, "It is missing colours.")
         library.importTheme(data: Data("x".utf8), fileName: "b.json")
         XCTAssertEqual(library.importFailure?.banner.detail, "It isn't a Rimu theme file.")
-        XCTAssertEqual(library.active.name, "Arctic")
+        XCTAssertEqual(library.active.name, "Mono")
         XCTAssertEqual(library.themes.count, 6)
         library.clearImportFailure()
         XCTAssertNil(library.importFailure)
@@ -78,11 +78,11 @@ final class ThemeLibraryTests: XCTestCase {
     }
 
     /// The selection and the imported themes survive a relaunch; a selection
-    /// whose theme is gone falls back to Arctic.
+    /// whose theme is gone falls back to the default.
     func testPersistenceAndFallback() throws {
         let store: MemoryPreferences = MemoryPreferences()
         let first: ThemeLibrary = ThemeLibrary(folder: folder, store: store)
-        XCTAssertEqual(first.active.name, "Arctic")
+        XCTAssertEqual(first.active.name, "Mono")
         first.importTheme(data: file("B"), fileName: "b.json")
         first.importTheme(data: file("A"), fileName: "a.json")
         first.select("Catppuccin")
@@ -95,10 +95,22 @@ final class ThemeLibraryTests: XCTestCase {
         }
         let third: ThemeLibrary = ThemeLibrary(folder: folder, store: store)
         XCTAssertEqual(third.selectedName, "A")
-        XCTAssertEqual(third.active.name, "Arctic")
+        XCTAssertEqual(third.active.name, "Mono")
     }
 
-    /// Removing the selected theme switches to Arctic; restoring brings back the theme and the selection.
+    /// Mono is the default until a theme is chosen. The default is not stored,
+    /// and a stored choice wins over it, Arctic's too.
+    func testDefaultIsMonoUntilAThemeIsChosen() {
+        let store: MemoryPreferences = MemoryPreferences()
+        let fresh: ThemeLibrary = ThemeLibrary(folder: folder, store: store)
+        XCTAssertEqual(BuiltInThemes.standard, BuiltInThemes.mono)
+        XCTAssertEqual(fresh.active, BuiltInThemes.standard)
+        XCTAssertNil(store.object(forKey: ThemeLibrary.selectionKey))
+        fresh.select("Arctic")
+        XCTAssertEqual(ThemeLibrary(folder: folder, store: store).active, BuiltInThemes.arctic)
+    }
+
+    /// Removing the selected theme switches to the default; restoring brings back the theme and the selection.
     func testRemoveAndRestore() throws {
         let library: ThemeLibrary = ThemeLibrary(folder: folder, store: MemoryPreferences())
         library.importTheme(data: file("One"), fileName: "1.json")
@@ -107,7 +119,7 @@ final class ThemeLibraryTests: XCTestCase {
         XCTAssertNil(library.remove("Nope"))
         guard let removed = library.remove("Two") else { return XCTFail("not removed") }
         XCTAssertTrue(removed.wasSelected)
-        XCTAssertEqual(library.active.name, "Arctic")
+        XCTAssertEqual(library.active.name, "Mono")
         XCTAssertEqual(library.imported.map(\.name), ["One"])
         try library.restore(removed)
         XCTAssertEqual(library.imported.map(\.name), ["One", "Two"])

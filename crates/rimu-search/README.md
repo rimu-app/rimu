@@ -27,7 +27,10 @@ let allow: Option<DocSet> = store.resolve(&q.state_filters); // the caller's job
 let results = index.search(&q, allow.as_ref(), Some((&embedder, &vectors)), 50, 0)?;
 ```
 
-A query without text lists the matching messages, newest first.
+A query without text lists the matching messages, newest first. A state filter
+inside a group, as in `(budget OR is:starred)`, holds for a part of the query
+only: resolve each one of `ParsedQuery::group_states()` to a `DocSet` of its own
+and call `SearchIndex::search_grouped`, since `search` returns an error for it.
 
 ## Query syntax
 

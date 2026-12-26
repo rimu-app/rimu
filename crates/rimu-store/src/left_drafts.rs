@@ -277,9 +277,9 @@ pub(crate) fn leave_drafts(tx: &Transaction<'_>, account: AccountId, going: &Goi
         }
         tx.execute(
             "INSERT INTO left_draft (id, to_list, cc_list, bcc_list, subject, markdown, quoted_html, quoted_text,
-                                     adds_signature, in_reply_to, forward_of, updated_at, key)
+                                     adds_signature, in_reply_to, forward_of, updated_at, key, files)
              SELECT id, to_list, cc_list, bcc_list, subject, markdown, quoted_html, quoted_text, adds_signature,
-                    in_reply_to, forward_of, updated_at, key
+                    in_reply_to, forward_of, updated_at, key, files
              FROM draft WHERE id = ?1",
             [id.0],
         )?;

@@ -52,6 +52,8 @@ import WebKit
 /// With `RIMU_SNAPSHOT_SETTINGS=rules`, `RIMU_SNAPSHOT_RULE_HOVER=<n>`,
 /// `RIMU_SNAPSHOT_RULE_EDITOR=new` (or `sample`, `folder`, `edit`,
 /// `edit:<n>`), `RIMU_SNAPSHOT_RULE_COUNT=<n>`,
+/// `RIMU_SNAPSHOT_RULE_DRAG=<n>:<points>`,
+/// `RIMU_SNAPSHOT_RULE_ROW_MENU=<n>:<x>:<y>[:up|down]`,
 /// `RIMU_SNAPSHOT_RULE_MENU=<menu>[:<row>[:<highlighted>]]` and
 /// `RIMU_SNAPSHOT_RULE_TOAST=removed` (or `failed`) show the Rules pane's
 /// states, in memory only (see `RulesSnapshotSample`).
@@ -103,7 +105,8 @@ import WebKit
 /// `empty`) first fills the log, in memory only, with the Figma frame's
 /// example rows for that state.
 /// `RIMU_SNAPSHOT_ACTIVITY_SAMPLE=search-model` shows the search model's
-/// download card and its two log rows.
+/// download card and its two log rows; `undo-failed` shows Undos that had to
+/// be given up, with their toast in the main window.
 /// `RIMU_SNAPSHOT_ONBOARDING=other` opens Add Account on the "Other IMAP"
 /// form with the frame's sample address and name (nothing is connected);
 /// `gmail` on the Gmail form with its app-password guide, `gmail-refused`

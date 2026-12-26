@@ -11,6 +11,8 @@ public struct GeneralMenuRow: Equatable, Sendable {
     public let isCurrent: Bool
     /// A 14 pt icon before the label (a rule's label or folder); `nil` for a row without one.
     public var icon: Icon? = nil
+    /// Whether it can be chosen; else it is drawn at 45%.
+    public var isEnabled: Bool = true
 }
 
 /// Settings › General: the account for new mail, the undo-send delay, the

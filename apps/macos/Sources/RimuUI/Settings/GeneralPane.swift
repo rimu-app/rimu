@@ -186,8 +186,8 @@ struct PopUpMenu: View {
 
     /// The rows.
     let rows: [GeneralMenuRow]
-    /// The highlighted row.
-    let highlighted: Int
+    /// The highlighted row; `nil` highlights none.
+    let highlighted: Int?
     /// The menu's width.
     var width: CGFloat = PopUpMenu.width
     /// The most rows shown at once; more scroll. `nil` shows every row.
@@ -224,7 +224,9 @@ struct PopUpMenu: View {
                     }
                     .frame(height: CGFloat(maxVisibleRows) * Self.rowHeight + peek)
                     .onChange(of: highlighted, initial: true) { _, index in
-                        proxy.scrollTo(index)
+                        if let index {
+                            proxy.scrollTo(index)
+                        }
                     }
                 }
             } else {
@@ -238,6 +240,12 @@ struct PopUpMenu: View {
         .compositingGroup()
         .popoverShadow()
         .menuAccessibility(label: accessibilityName)
+    }
+
+    /// The row VoiceOver focus moves to when the menu opens: the
+    /// highlighted one, else the first that can be chosen.
+    private var openingFocus: Int {
+        highlighted ?? rows.firstIndex(where: \.isEnabled) ?? 0
     }
 
     /// The rows in a column.
@@ -273,6 +281,8 @@ struct PopUpMenu: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(!row.isEnabled)
+                .opacity(row.isEnabled ? 1 : 0.45)
                 .onHover { inside in
                     if inside {
                         onHover(index)
@@ -280,7 +290,7 @@ struct PopUpMenu: View {
                 }
                 .menuItemAccessibility(
                     title: row.title, selected: index == highlighted, checked: row.isCurrent,
-                    focusOnOpen: index == highlighted)
+                    focusOnOpen: index == openingFocus)
                 .id(index)
             }
         }

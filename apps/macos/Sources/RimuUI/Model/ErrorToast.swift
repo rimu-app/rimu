@@ -2,8 +2,9 @@ import Foundation
 
 /// An action that failed, shown in the Figma "Error toast" (component
 /// 133:200): the alert icon in status/danger, the message and "Retry" (none
-/// for a refused folder change, Figma "35 · Folder management"). It stays
-/// until Retry works or another toast replaces it. It shows in the window
+/// for a refused folder change, Figma "35 · Folder management"; "Details"
+/// for a lost Undo). It stays until its action is used or another toast
+/// replaces it. It shows in the window
 /// its action was taken in (`showsInSettings`).
 public enum ErrorToast: Equatable, Sendable {
     /// "Always for this sender" or "Stop" could not be stored.
@@ -20,6 +21,10 @@ public enum ErrorToast: Equatable, Sendable {
     /// The server refused to create, rename or delete a folder: the message
     /// says which and why ("Rename failed: <reason>"); there is no Retry.
     case folderFailed(String)
+    /// An Undo that was accepted had to be given up: the message says of
+    /// what ("Couldn't move 1 message back to Inbox"); "Details" opens its
+    /// row in the Activity window.
+    case undoLost(String)
 
     /// The message.
     public var message: String {
@@ -32,7 +37,7 @@ public enum ErrorToast: Equatable, Sendable {
             return "Couldn't save the draft"
         case .draftNotDiscarded:
             return "Couldn't discard the draft"
-        case .folderFailed(let message):
+        case .folderFailed(let message), .undoLost(let message):
             return message
         }
     }
@@ -42,6 +47,8 @@ public enum ErrorToast: Equatable, Sendable {
         switch self {
         case .ruleNotSaved, .forwardNotStarted, .draftNotSaved, .draftNotDiscarded, .mailRuleNotSaved:
             return "Retry"
+        case .undoLost:
+            return "Details"
         case .folderFailed:
             return nil
         }
@@ -53,7 +60,7 @@ public enum ErrorToast: Equatable, Sendable {
         switch self {
         case .mailRuleNotSaved:
             return true
-        case .ruleNotSaved, .forwardNotStarted, .draftNotSaved, .draftNotDiscarded, .folderFailed:
+        case .ruleNotSaved, .forwardNotStarted, .draftNotSaved, .draftNotDiscarded, .folderFailed, .undoLost:
             return false
         }
     }
@@ -63,19 +70,19 @@ public enum ErrorToast: Equatable, Sendable {
         switch self {
         case .forwardNotStarted:
             return true
-        case .ruleNotSaved, .draftNotSaved, .draftNotDiscarded, .mailRuleNotSaved, .folderFailed:
+        case .ruleNotSaved, .draftNotSaved, .draftNotDiscarded, .mailRuleNotSaved, .folderFailed, .undoLost:
             return false
         }
     }
 }
 
 extension AppModel {
-    /// Show an error toast with what its Retry repeats; it replaces an undo offer.
+    /// Show an error toast with what its action does; it replaces an undo offer.
     ///
     /// - Parameters:
     ///   - toast: The failure.
     ///   - draft: The saved draft the toast is about, if it is about one.
-    ///   - retry: Repeats the same change.
+    ///   - retry: Repeats the same change, or shows the details of a lost Undo.
     func showErrorToast(_ toast: ErrorToast, draft: Int64? = nil, retry: @escaping @MainActor () async -> Void) {
         undo.dismiss()
         errorRetry = retry
@@ -110,8 +117,8 @@ extension AppModel {
         return startOpeningEditor { Task { await retryErrorToast() } }
     }
 
-    /// Retry the failed change (the toast's action). The toast goes; a new
-    /// failure shows it again.
+    /// Carry out the toast's action: retry the failed change, or show the
+    /// details of a lost Undo. The toast goes; a new failure shows it again.
     public func retryErrorToast() async {
         guard let retry = errorRetry else {
             return

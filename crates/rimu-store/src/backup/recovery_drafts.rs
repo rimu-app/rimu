@@ -5,16 +5,16 @@
 //! one, in the database and in the backup: it says whether a draft of the
 //! backup is still there, whatever was written in it since. Where the drafts
 //! could be read, one that is not there was thrown away or sent, and stays away
-//! with its files.
+//! with its files. Which files a draft has is also in its own row, so a draft
+//! that was read has its files, and a backup only gives their bytes.
 //!
-//! A backup or a database from before these keys tells less. A saved draft
-//! is known by its `Message-ID` then. One without an account has nothing but
-//! what is written in it and when, and two drafts may be equal in that: its
-//! files go back only where something besides the text says that they are its
-//! own, and are told as lost otherwise. A file must not end up in a draft
-//! it did not belong to, from where it might be sent.
+//! A database that was damaged before there were such lists tells less. A
+//! file of the backup goes back only into the same draft, by its key or
+//! `Message-ID`, and if nothing was saved in it since. Any other is told as
+//! lost: a file must not end up in a draft that did not have it, from where it
+//! might be sent.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 
 use super::data::{AttachmentData, DraftData, LocalData};
 use super::omissions::{LostFile, LostFiles};
@@ -31,30 +31,14 @@ enum Home {
     Nowhere,
 }
 
-/// What says that a draft of the backup is one that was read.
+/// Which of the drafts that were read one of the backup is, by its place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Proof {
-    /// Its key or `Message-ID`, and nothing was written since the backup.
-    Unchanged,
-    /// Its key or `Message-ID`; it was saved again since.
-    SavedAgain,
-    /// The same text, saved at the same time. There is no key.
-    SameTime,
-    /// The same text, which no other draft has. There is no key.
-    SameText,
-    /// The same text, which others have too: it is one of them.
-    Unclear,
-}
-
-/// What becomes of a file that the backup has and that was not read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Fate {
-    /// It goes back into its draft.
-    Back,
-    /// The user took it out of the draft.
-    TakenOut,
-    /// Nobody can tell whether it was still in the draft.
-    Lost,
+enum Found {
+    /// This one, by its key or `Message-ID`.
+    Itself(usize),
+    /// One of those with the same text in the same place, where nothing else
+    /// tells them apart.
+    Alike(usize),
 }
 
 /// A draft with where it is.
@@ -62,20 +46,24 @@ type Placed<D> = (Home, D);
 
 /// Settle which drafts and files there are, before anything is put back.
 ///
-/// Inputs: the data read from the damaged database and that of the backup,
-/// the tables that could not be read whole and the message files. Files are
-/// given to the drafts of the first, and only the drafts to add are left in
-/// the second. Returns the files of which nobody can tell whose they are now.
+/// Inputs: the data read from the damaged database, that of the backup with
+/// the time it was made (Unix seconds), the tables that could not be read
+/// whole and the message files. Files are given to the drafts of the first,
+/// and only the drafts to add are left in the second. Returns the files of
+/// which nobody can tell whose they are now.
 pub(super) fn settle(
     salvaged: &mut LocalData,
-    backup: &mut LocalData,
+    (backup, made_at): (&mut LocalData, i64),
     incomplete: &BTreeSet<String>,
     messages: &BlobStore,
 ) -> LostFiles {
     let missing = |table: &super::raw_table::Table| incomplete.contains(table.name);
-    let files_missing = |home: &Home| match home {
-        Home::Account(_) => missing(&tables::DRAFT_ATTACHMENT),
-        Home::Nowhere => missing(&tables::LEFT_DRAFT_ATTACHMENT),
+    let is_unsure = |(home, draft): &Placed<&mut DraftData>| {
+        !draft.has_file_list
+            && match home {
+                Home::Account(_) => missing(&tables::DRAFT_ATTACHMENT),
+                Home::Nowhere => missing(&tables::LEFT_DRAFT_ATTACHMENT),
+            }
     };
     let accounts: HashSet<String> = salvaged.accounts.iter().map(|one| rimu_model::mailbox_key(&one.email)).collect();
     let may_be_unread = |home: &Home| match home {
@@ -83,124 +71,85 @@ pub(super) fn settle(
         Home::Account(_) => missing(&tables::ACCOUNT),
         Home::Nowhere => missing(&tables::LEFT_DRAFT),
     };
-    let (used_now, used_then) = (uses(salvaged), uses(backup));
     let old = take_drafts(backup);
     let mut read = placed_drafts(salvaged);
     let pairs = pair(&old, &read);
-    let paired: HashSet<usize> = pairs.iter().flatten().map(|(at, _)| *at).collect();
+    let known: HashSet<usize> = pairs
+        .iter()
+        .filter_map(|found| match found {
+            Some(Found::Itself(at)) => Some(*at),
+            Some(Found::Alike(_)) | None => None,
+        })
+        .collect();
     let mut lost = LostFiles::default();
-    for ((home, draft), found) in old.into_iter().zip(pairs) {
-        let Some((at, proof)) = found else {
-            if may_be_unread(&home) {
-                put_draft(backup, &home, draft);
-            } else if files_missing(&home) {
-                // It was thrown away, unless it is one that was rewritten.
-                let old = (home, draft);
+    for (old, found) in old.into_iter().zip(pairs) {
+        let (at, is_itself) = match found {
+            Some(Found::Itself(at)) => (at, true),
+            Some(Found::Alike(at)) => (at, false),
+            None if may_be_unread(&old.0) => {
+                put_draft(backup, &old.0, old.1);
+                continue;
+            }
+            None => {
+                // It was thrown away, unless it is one that was rewritten or moved.
                 let may_be = |(at, there): (usize, &Placed<&mut DraftData>)| {
-                    !paired.contains(&at) && there.0 == old.0 && !is_told(&old, there)
+                    !known.contains(&at) && is_unsure(there) && !is_told(&old, there)
                 };
                 if read.iter().enumerate().any(may_be) {
                     old.1.attachments.iter().for_each(|file| lost.add(nobodys(file)));
                 }
-            }
-            continue;
-        };
-        let (home, there) = &mut read[at];
-        if !files_missing(home) {
-            continue;
-        }
-        let mut left = there.attachments.clone();
-        let mut files = Vec::with_capacity(draft.attachments.len());
-        for file in &draft.attachments {
-            if let Some(at) = left.iter().position(|one| is_same_file(one, file)) {
-                files.push(left.remove(at));
                 continue;
             }
-            let is_here = message_file(&file.file).is_some_and(|hash| messages.holds(&hash));
-            let has_now = usize::from(there.attachments.iter().any(|one| one.file == file.file));
-            let is_shared = used_then.get(&file.file).is_some_and(|times| *times > 1)
-                || used_now.get(&file.file).is_some_and(|times| *times > has_now);
-            match fate(proof, file, (&draft, there), is_here, is_shared) {
-                Fate::Back => files.push(file.clone()),
-                Fate::TakenOut => {}
-                Fate::Lost => lost.add(nobodys(file)),
+        };
+        if !is_unsure(&read[at]) {
+            continue;
+        }
+        let (draft, there) = (&old.1, &mut *read[at].1);
+        // Times are in whole seconds: one that is not before the backup's may
+        // be of a later save as well.
+        let is_untouched = is_itself
+            && draft.updated_at == there.updated_at
+            && draft.updated_at < made_at
+            && is_same_text(draft, there);
+        let mut left = std::mem::take(&mut there.attachments);
+        for file in &draft.attachments {
+            if let Some(at) = left.iter().position(|one| is_same_file(one, file)) {
+                there.attachments.push(left.remove(at));
+            } else if is_untouched && message_file(&file.file).is_some_and(|hash| messages.holds(&hash)) {
+                there.attachments.push(file.clone());
+            } else {
+                lost.add(nobodys(file));
             }
         }
-        files.append(&mut left);
-        there.attachments = files;
+        there.attachments.append(&mut left);
     }
     lost
-}
-
-/// Decide about a file that the backup has and that was not read.
-///
-/// Inputs: how the draft is known, the file, the draft as it was in the
-/// backup and as it is now, whether the file's bytes are still on this Mac
-/// (they go with the last draft that has the file) and whether something else
-/// has the same bytes, so that they say nothing.
-fn fate(
-    proof: Proof,
-    file: &AttachmentData,
-    (old, now): (&DraftData, &DraftData),
-    is_here: bool,
-    is_shared: bool,
-) -> Fate {
-    let is_shown = |draft: &DraftData| file.inline_cid.as_ref().is_some_and(|cid| draft.markdown.contains(&**cid));
-    let is_back = match proof {
-        Proof::Unchanged => true,
-        Proof::SavedAgain if is_shown(old) && !is_shown(now) => return Fate::TakenOut,
-        Proof::SavedAgain | Proof::SameText => is_here && !is_shared,
-        Proof::SameTime => is_here,
-        Proof::Unclear => false,
-    };
-    if is_back {
-        Fate::Back
-    } else {
-        Fate::Lost
-    }
 }
 
 /// Find the drafts of a backup among those that were read.
 ///
 /// Inputs: both lists, each in the order of the database. Returns for each of
-/// the first where it is in the second and what says so; no two are the same.
-fn pair(old: &[Placed<DraftData>], read: &[Placed<&mut DraftData>]) -> Vec<Option<(usize, Proof)>> {
-    let mut pairs: Vec<Option<(usize, Proof)>> = vec![None; old.len()];
+/// the first which of the second it is, if any; no two are the same.
+fn pair(old: &[Placed<DraftData>], read: &[Placed<&mut DraftData>]) -> Vec<Option<Found>> {
+    type IsIt = fn(&Placed<DraftData>, &Placed<&mut DraftData>) -> bool;
+    let is_itself: IsIt = |a, b| is_told(a, b) && has_same_id(&a.1, b.1);
+    let is_alike: IsIt = |a, b| !is_told(a, b) && a.0 == b.0 && is_same_text(&a.1, b.1);
+    let is_equal: IsIt = |a, b| {
+        let (files, others) = (&a.1.attachments, &b.1.attachments);
+        files.len() == others.len() && files.iter().zip(others).all(|(one, other)| is_same_file(one, other))
+    };
+    let mut pairs: Vec<Option<Found>> = vec![None; old.len()];
     let mut free: Vec<usize> = (0..read.len()).collect();
-    let is_same_time = |a: &DraftData, b: &DraftData| a.updated_at == b.updated_at;
-    for (draft, found) in old.iter().zip(&mut pairs) {
-        let is_it = |at: &usize| is_told(draft, &read[*at]) && has_same_id(&draft.1, read[*at].1);
-        let Some(place) = free.iter().position(is_it) else { continue };
-        let at = free.remove(place);
-        let is_unchanged = is_same_text(&draft.1, read[at].1) && is_same_time(&draft.1, read[at].1);
-        *found = Some((at, if is_unchanged { Proof::Unchanged } else { Proof::SavedAgain }));
-    }
-    for first in 0..old.len() {
-        if pairs[first].is_some() {
-            continue;
-        }
-        let text = &old[first].1;
-        let mut alike: Vec<usize> =
-            (first..old.len()).filter(|at| pairs[*at].is_none() && is_same_text(text, &old[*at].1)).collect();
-        let is_open = |at: &usize| is_same_text(text, read[*at].1) && !alike.iter().any(|one| is_told(&old[*one], &read[*at]));
-        let mut there: Vec<usize> = free.iter().copied().filter(is_open).collect();
-        let times: BTreeSet<i64> = alike.iter().map(|at| old[*at].1.updated_at).collect();
-        for time in times {
-            // As many as there were: none of them was touched, and each list
-            // is in the order they were made.
-            let then: Vec<usize> = alike.iter().copied().filter(|at| old[*at].1.updated_at == time).collect();
-            let now: Vec<usize> = there.iter().copied().filter(|at| read[*at].1.updated_at == time).collect();
-            if then.len() == now.len() {
-                alike.retain(|at| !then.contains(at));
-                there.retain(|at| !now.contains(at));
-                then.into_iter().zip(now).for_each(|(at, one)| pairs[at] = Some((one, Proof::SameTime)));
+    let mut find = |is_it: &dyn Fn(&Placed<DraftData>, &Placed<&mut DraftData>) -> bool, how: fn(usize) -> Found| {
+        for (draft, found) in old.iter().zip(&mut pairs).filter(|(_, found)| found.is_none()) {
+            if let Some(place) = free.iter().position(|at| is_it(draft, &read[*at])) {
+                *found = Some(how(free.remove(place)));
             }
         }
-        let proof = if alike.len() == 1 && there.len() == 1 { Proof::SameText } else { Proof::Unclear };
-        alike.into_iter().zip(there).for_each(|(at, one)| pairs[at] = Some((one, proof)));
-        let taken: HashSet<usize> = pairs.iter().flatten().map(|(at, _)| *at).collect();
-        free.retain(|at| !taken.contains(at));
-    }
+    };
+    find(&is_itself, Found::Itself);
+    find(&|a, b| is_alike(a, b) && is_equal(a, b), Found::Alike);
+    find(&is_alike, Found::Alike);
     pairs
 }
 
@@ -236,17 +185,6 @@ fn is_same_file(a: &AttachmentData, b: &AttachmentData) -> bool {
 /// The loss of a file of a draft, which one nobody can tell.
 fn nobodys(file: &AttachmentData) -> LostFile {
     LostFile::DraftAttachment { draft: None, filename: file.filename.clone(), file: file.file.clone() }
-}
-
-/// How many drafts and unsent messages have each message file, by its hash.
-fn uses(data: &LocalData) -> HashMap<String, usize> {
-    let mut uses = HashMap::new();
-    let mut add = |files: HashSet<&String>| files.into_iter().for_each(|file| *uses.entry(file.clone()).or_default() += 1);
-    data.all_drafts().for_each(|draft| add(draft.attachments.iter().map(|file| &file.file).collect()));
-    for message in data.accounts.iter().flat_map(|account| &account.outbox) {
-        add(message.files.iter().filter_map(|file| file.file.as_ref()).chain([&message.file]).collect());
-    }
-    uses
 }
 
 /// The drafts of the data with where they are, to change them.

@@ -18,6 +18,7 @@ mod index_refill;
 mod invite;
 mod left_drafts;
 mod logos;
+mod lost_undos;
 mod message_source;
 mod oauth_sources;
 mod outgoing_signing;
@@ -65,6 +66,7 @@ pub use error::{MailboxNameProblem, RimuError};
 pub use folders::{MailboxDeleteSummary, RenamedMailbox};
 pub use invite::{InviteAnswer, InviteCard, InviteReply, InviteState, InviteTime, StoredInviteAnswer};
 pub use logos::{sender_logo_domain, SenderLogo, SenderLogoSource, SenderLogoState};
+pub use lost_undos::{LostUndoAction, LostUndoInfo};
 pub use message_source::HeaderLine;
 pub use recipient_name::RecipientNameInfo;
 pub use rules::{
@@ -1640,6 +1642,8 @@ impl Rimu {
             send_error: report.send_error,
             sent_copies_unreadable: report.sync.sent_copies_unreadable.iter().map(|id| id.0).collect(),
             copies_left: report.sync.copies_left.iter().map(|mailbox| mailbox.0).collect(),
+            // Last: each is told once, and nothing after this fails.
+            lost_undos: lost_undos::take(self.core.store(), account.id)?,
         })
     }
 
@@ -1671,6 +1675,8 @@ impl Rimu {
             actions_applied: report.actions.applied as u32,
             actions_rejected: report.actions.rejected as u32,
             send_error: report.send_error,
+            // Last: each is told once, and nothing after this fails.
+            lost_undos: lost_undos::take(self.core.store(), account.id)?,
         })
     }
 

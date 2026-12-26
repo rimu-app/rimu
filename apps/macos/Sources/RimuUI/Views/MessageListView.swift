@@ -11,7 +11,7 @@ struct MessageListView: View {
     /// The window's focus, so clicking the list gives it the keyboard.
     var focus: FocusState<PaneFocus?>.Binding
     /// Finds the row under a right-click, for the list's menu.
-    @State private var rightClicks: RowRightClicks = RowRightClicks()
+    @State private var rightClicks: RowRightClicks<RowMenuSubject> = RowRightClicks()
     /// The row VoiceOver is on; it follows the list cursor.
     @AccessibilityFocusState private var spokenRow: ListItem?
 

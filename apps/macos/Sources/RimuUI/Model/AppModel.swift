@@ -244,6 +244,9 @@ public final class AppModel {
     /// The saved draft the error toast is about, for a toast about one
     /// ("Couldn't discard the draft"): it goes when that draft changes.
     @ObservationIgnored var errorToastDraft: Int64?
+    /// Shows the toast about an Undo that was given up, once no undo bar is
+    /// in its place (`tellLostUndos`); tests await it.
+    @ObservationIgnored var lostUndoToast: Task<Void, Never>?
     /// Locally saved drafts, most recently edited first (listed under Drafts).
     public internal(set) var drafts: [DraftEntry] = []
     /// How many times the drafts list was asked for (`refreshDrafts`).

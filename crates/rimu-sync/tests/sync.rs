@@ -633,6 +633,28 @@ async fn an_action_from_an_older_unfinished_first_download_waits_until_its_mailb
     assert_eq!(state.lock().unwrap()["INBOX"].messages[&120].flags, "\\Seen");
 }
 
+/// Copies stored without a UIDVALIDITY are kept when the server has the same
+/// messages: also one without a `Message-ID`, and a draft that an earlier
+/// version uploaded with the id it had made for such a message.
+#[tokio::test(flavor = "multi_thread")]
+async fn stored_mail_without_a_message_id_is_not_downloaded_again() {
+    let state = server_state();
+    {
+        let mut boxes = state.lock().unwrap();
+        let inbox = boxes.get_mut("INBOX").unwrap();
+        inbox.messages.insert(3, message("", b"Subject: Report\r\n\r\nAll jobs ran.\r\n".to_vec()));
+        let former = "former-0123456789abcdef0123456789abcdef@synthetic";
+        inbox.messages.insert(4, message("", raw(former, "Plan", "A draft")));
+    }
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let (inbox, _, _) = boxes(&core, account);
+    core.store().set_sync_cursor(inbox, SyncCursor::default()).unwrap();
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.downloaded, report.removed_copies), (0, 0), "{report:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_older_unfinished_first_download_with_uids_past_the_servers_is_downloaded_again() {
     let state = big_inbox(120);
