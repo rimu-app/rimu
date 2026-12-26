@@ -375,3 +375,56 @@ fn rules_an_earlier_version_read_are_in_doubt() {
         assert_eq!(found, expected, "{table}");
     }
 }
+
+/// One page of the conditions is bad, so some rules lack one in the middle or
+/// at their end, and every second one got one more since the backup. Whatever
+/// runs is what the user left; without a backup nothing says so of any.
+#[test]
+fn a_rule_that_lacks_one_condition_does_not_run() {
+    const RULES: usize = 40;
+    let word = |rule: usize, at: usize| format!("rule-{rule}-word-{at}-{}", "x".repeat(400));
+    for has_backup in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let (store, [me, _]) = store_of(&places);
+        let words = |rule: usize, count: usize| (0..count).map(|at| word(rule, at)).collect::<Vec<_>>();
+        let made = |rule: usize, count: usize| {
+            let words = words(rule, count);
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            draft(&store, me, &format!("rule {rule:02}"), &words, "Bills")
+        };
+        let ids: Vec<RuleId> = (0..RULES).map(|rule| store.create_rule(&made(rule, 3)).unwrap()).collect();
+        if has_backup {
+            store.back_up_now(&places.backups, NOW - 40).unwrap();
+        }
+        for rule in (0..RULES).step_by(2) {
+            store.update_rule(ids[rule], &made(rule, 4)).unwrap();
+        }
+        let now = seen(&store, me);
+        store.close().unwrap();
+        let path = places.store.join("rimu.db");
+        let mut bytes = std::fs::read(&path).unwrap();
+        let size = usize::from(u16::from_be_bytes([bytes[16], bytes[17]]));
+        let marker = word(20, 1);
+        // Old versions of the row may be left on other pages.
+        let pages: Vec<usize> = bytes
+            .windows(marker.len())
+            .enumerate()
+            .filter_map(|(at, found)| (found == marker.as_bytes()).then_some(at / size))
+            .collect();
+        assert!(!pages.is_empty());
+        pages.iter().for_each(|page| bytes[page * size..(page + 1) * size].fill(0xAA));
+        std::fs::write(&path, bytes).unwrap();
+        super::recovery::recover(&places, NOW).unwrap();
+        let store = Store::open(&places.store).unwrap();
+        let found = seen(&store, me);
+        let running: Vec<&Seen> = found.iter().filter(|rule| rule.1).collect();
+        assert!(running.iter().all(|rule| now.contains(rule)), "backup: {has_backup}");
+        if has_backup {
+            assert_eq!(found.len(), RULES);
+            assert_eq!(running.len(), RULES / 2, "those that were not edited");
+        } else {
+            assert!(running.is_empty() && found.len() > RULES / 2, "{}", found.len());
+        }
+    }
+}
