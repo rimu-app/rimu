@@ -8,13 +8,14 @@ import SwiftUI
 /// marker view behind it, and a click inside the list's area is matched
 /// against the markers' frames. A click on a row is taken (nothing else
 /// sees it); any other right-click only reports a miss and goes on.
+/// `Subject` says which row was clicked.
 @MainActor
-final class RowRightClicks {
+final class RowRightClicks<Subject> {
     /// The list's area: clicks outside it are misses.
     weak var area: NSView?
     /// Called for a right-click on a row, with the click in the window's
     /// coordinates (top-left origin) and the window's size.
-    var onRow: (@MainActor (RowMenuSubject, CGPoint, CGSize) -> Void)?
+    var onRow: (@MainActor (Subject, CGPoint, CGSize) -> Void)?
     /// Called for a right-click anywhere else in the window.
     var onMiss: (@MainActor () -> Void)?
     /// The rows' marker views (held weakly: a row that scrolls away drops out).
@@ -86,7 +87,7 @@ final class RowRightClicks {
     /// The invisible view behind a row; it takes no clicks itself.
     final class MarkerView: NSView {
         /// The row it marks.
-        var subject: RowMenuSubject?
+        var subject: Subject?
 
         /// Never the target of a click: the row's own gestures keep working.
         ///
@@ -125,16 +126,16 @@ final class RowRightClicks {
 }
 
 /// Lays the list's area view behind the list.
-struct RowRightClickArea: NSViewRepresentable {
+struct RowRightClickArea<Subject>: NSViewRepresentable {
     /// The list's right-click finder.
-    let clicks: RowRightClicks
+    let clicks: RowRightClicks<Subject>
 
     /// Create the area view.
     ///
     /// - Parameter context: Unused.
     /// - Returns: The view.
-    func makeNSView(context: Context) -> RowRightClicks.AreaView {
-        let view: RowRightClicks.AreaView = RowRightClicks.AreaView()
+    func makeNSView(context: Context) -> RowRightClicks<Subject>.AreaView {
+        let view: RowRightClicks<Subject>.AreaView = RowRightClicks<Subject>.AreaView()
         view.clicks = clicks
         clicks.area = view
         return view
@@ -145,22 +146,22 @@ struct RowRightClickArea: NSViewRepresentable {
     /// - Parameters:
     ///   - view: The area view.
     ///   - context: Unused.
-    func updateNSView(_ view: RowRightClicks.AreaView, context: Context) {}
+    func updateNSView(_ view: RowRightClicks<Subject>.AreaView, context: Context) {}
 }
 
 /// Lays a row's marker view behind the row.
-struct RowRightClickMarker: NSViewRepresentable {
+struct RowRightClickMarker<Subject>: NSViewRepresentable {
     /// The list's right-click finder.
-    let clicks: RowRightClicks
+    let clicks: RowRightClicks<Subject>
     /// The row.
-    let subject: RowMenuSubject
+    let subject: Subject
 
     /// Create and register the marker.
     ///
     /// - Parameter context: Unused.
     /// - Returns: The view.
-    func makeNSView(context: Context) -> RowRightClicks.MarkerView {
-        let view: RowRightClicks.MarkerView = RowRightClicks.MarkerView()
+    func makeNSView(context: Context) -> RowRightClicks<Subject>.MarkerView {
+        let view: RowRightClicks<Subject>.MarkerView = RowRightClicks<Subject>.MarkerView()
         view.subject = subject
         clicks.add(view)
         return view
@@ -171,7 +172,7 @@ struct RowRightClickMarker: NSViewRepresentable {
     /// - Parameters:
     ///   - view: The marker.
     ///   - context: Unused.
-    func updateNSView(_ view: RowRightClicks.MarkerView, context: Context) {
+    func updateNSView(_ view: RowRightClicks<Subject>.MarkerView, context: Context) {
         view.subject = subject
     }
 }
@@ -186,8 +187,8 @@ extension View {
     ///   - ringed: Whether the open menu is for this row.
     ///   - cornerRadius: The row's corner radius (8 in the list, 6 in the sidebar).
     /// - Returns: The row.
-    func rowMenu(
-        _ subject: RowMenuSubject, clicks: RowRightClicks, ringed: Bool, cornerRadius: CGFloat = 8
+    func rowMenu<Subject>(
+        _ subject: Subject, clicks: RowRightClicks<Subject>, ringed: Bool, cornerRadius: CGFloat = 8
     ) -> some View {
         background(RowRightClickMarker(clicks: clicks, subject: subject))
             .modifier(RowMenuRing(isShown: ringed, cornerRadius: cornerRadius))

@@ -7,6 +7,10 @@ import RimuCore
 ///
 /// - `RIMU_SNAPSHOT_RULE_HOVER=<n>` shows row n (0 is the first) as under
 ///   the pointer, with its "Edit" and "Remove" links.
+/// - `RIMU_SNAPSHOT_RULE_DRAG=<n>:<points>` shows row n lifted and dragged
+///   that far (down is positive).
+/// - `RIMU_SNAPSHOT_RULE_ROW_MENU=<n>:<x>:<y>[:up|down]` opens row n's
+///   right-click menu at that point of the window, with an item highlighted.
 /// - `RIMU_SNAPSHOT_RULE_EDITOR=new` opens the editor on a new rule;
 ///   `sample` fills it like the Figma "Rule editor" frame (367:44177),
 ///   `folder` like "Rule editor, folder account" (370:44963, for the second
@@ -34,6 +38,12 @@ enum RulesSnapshotSample {
         if let hover = environment["RIMU_SNAPSHOT_RULE_HOVER"].flatMap({ Int($0) }), rows.indices.contains(hover) {
             model.rules.snapshotHoveredRuleID = rows[hover].id
         }
+        if let drag = environment["RIMU_SNAPSHOT_RULE_DRAG"] {
+            showDrag(drag, rows: rows, in: model.rules)
+        }
+        if let menu = environment["RIMU_SNAPSHOT_RULE_ROW_MENU"] {
+            openRowMenu(menu, rows: rows, in: model.rules)
+        }
         if let editor = environment["RIMU_SNAPSHOT_RULE_EDITOR"] {
             openEditor(editor, rows: rows, in: model)
         }
@@ -56,6 +66,41 @@ enum RulesSnapshotSample {
         default:
             // Any other value, or none: no toast.
             break
+        }
+    }
+
+    /// Lift a row and drag it.
+    ///
+    /// - Parameters:
+    ///   - text: `<row>:<points>`.
+    ///   - rows: The list's rows.
+    ///   - rules: The rules.
+    private static func showDrag(_ text: String, rows: [RuleListRow], in rules: RulesModel) {
+        let parts: [Double] = text.split(separator: ":").compactMap { Double($0) }
+        guard parts.count == 2, let index = Int(exactly: parts[0]), rows.indices.contains(index) else {
+            return
+        }
+        rules.dragRule(rows[index].id, by: parts[1], rowHeight: Metrics.scaled(54))
+    }
+
+    /// Open a row's right-click menu.
+    ///
+    /// - Parameters:
+    ///   - text: `<row>:<x>:<y>[:up|down]`.
+    ///   - rows: The list's rows.
+    ///   - rules: The rules.
+    private static func openRowMenu(_ text: String, rows: [RuleListRow], in rules: RulesModel) {
+        let parts: [String] = text.split(separator: ":").map(String.init)
+        guard parts.count >= 3, let index = Int(parts[0]), rows.indices.contains(index), let x = Double(parts[1]),
+            let y = Double(parts[2])
+        else {
+            return
+        }
+        rules.openMenu(for: rows[index].id, at: CGPoint(x: x, y: y))
+        switch parts.dropFirst(3).first {
+        case "up": rules.highlightMenu(.up)
+        case "down": rules.highlightMenu(.down)
+        default: break  // An open-ended environment value: anything else highlights nothing.
         }
     }
 

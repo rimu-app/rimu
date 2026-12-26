@@ -74,7 +74,8 @@ extension AppModel {
     }
 
     /// Undo a removal: save the rule again with the same content and put it
-    /// back at its place among its account's rules. A failure shows as a notice.
+    /// back after the rule it followed; the others keep the order they have
+    /// now. A failure shows as a notice.
     ///
     /// - Parameter removed: The removed rule.
     /// - Returns: Whether it was taken back; a notice says why not.
@@ -88,9 +89,8 @@ extension AppModel {
         do {
             try await Background.run {
                 let id: Int64 = try service.createRule(draft: draft)
-                // Rules added since keep their places after the ones named here.
-                let known: Set<Int64> = Set(try service.rules(accountId: rule.accountId).map(\.id))
-                let order: [Int64] = removed.order.map { $0 == rule.id ? id : $0 }.filter(known.contains)
+                let current: [Int64] = try service.rules(accountId: rule.accountId).map(\.id)
+                let order: [Int64] = RuleOrder.restoring(id, removed: rule.id, before: removed.order, current: current)
                 try service.reorderRules(accountId: rule.accountId, order: order)
             }
         } catch {

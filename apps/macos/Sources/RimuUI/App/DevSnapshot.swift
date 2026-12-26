@@ -52,6 +52,8 @@ import WebKit
 /// With `RIMU_SNAPSHOT_SETTINGS=rules`, `RIMU_SNAPSHOT_RULE_HOVER=<n>`,
 /// `RIMU_SNAPSHOT_RULE_EDITOR=new` (or `sample`, `folder`, `edit`,
 /// `edit:<n>`), `RIMU_SNAPSHOT_RULE_COUNT=<n>`,
+/// `RIMU_SNAPSHOT_RULE_DRAG=<n>:<points>`,
+/// `RIMU_SNAPSHOT_RULE_ROW_MENU=<n>:<x>:<y>[:up|down]`,
 /// `RIMU_SNAPSHOT_RULE_MENU=<menu>[:<row>[:<highlighted>]]` and
 /// `RIMU_SNAPSHOT_RULE_TOAST=removed` (or `failed`) show the Rules pane's
 /// states, in memory only (see `RulesSnapshotSample`).
