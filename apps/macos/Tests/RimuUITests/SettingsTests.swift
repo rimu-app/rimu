@@ -202,7 +202,7 @@ final class SettingsTests: XCTestCase {
         try await QuickReplyFixtures.waitUntil { rig.service.isHolding }
         editor.displayName = "Two"
         let second: Task<Void, Never> = Task { await editor.commitName() }
-        let switched: Task<Void, Never> = Task { await rig.model.changeSignatureChoices(of: 1) { $0.onReplies.toggle() } }
+        let switched: Task<Void, Never> = Task { await rig.model.changeSignatureChoices(of: 1) { $0.onReplies = false } }
         try await rig.model.removeAccount(1)
         rig.service.letGo()
         await first.value
@@ -211,7 +211,7 @@ final class SettingsTests: XCTestCase {
 
         XCTAssertEqual(rig.model.sidebar.accounts.map(\.id), [2])
         XCTAssertNil(rig.model.accountEditor(for: 1))
-        XCTAssertNil(rig.model.settings.signatureChoicesFailure)
+        XCTAssertTrue(rig.model.settings.failedSignatureEdits.isEmpty)
         XCTAssertEqual(rig.service.accountUpdates.count, updates)
     }
 

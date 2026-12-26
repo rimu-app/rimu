@@ -29,10 +29,10 @@ final class SignatureOptionsTests: XCTestCase {
     ///
     /// - Parameter change: Edits the standard choices.
     /// - Returns: The choices.
-    private func choices(_ change: (inout SignatureChoices) -> Void) -> SignatureChoices {
-        var choices: SignatureChoices = Self.standard
-        change(&choices)
-        return choices
+    private func choices(_ change: (inout SignatureEdit) -> Void) -> SignatureChoices {
+        var edit: SignatureEdit = SignatureEdit()
+        change(&edit)
+        return edit.applied(to: Self.standard)
     }
 
     // MARK: What the editor writes
@@ -278,7 +278,7 @@ final class SignatureOptionsTests: XCTestCase {
         XCTAssertEqual(service.signatureOptionUpdates.map(\.id), [1])
         XCTAssertEqual(service.signatureOptionUpdates.last?.options, choices { $0.onReplies = false })
         XCTAssertEqual(model.sidebar.accounts.first?.signatureChoices, choices { $0.onReplies = false })
-        XCTAssertNil(model.settings.signatureChoicesFailure)
+        XCTAssertTrue(model.settings.failedSignatureEdits.isEmpty)
 
         await model.changeSignatureChoices(of: 99) { $0.onNew = false }
         XCTAssertEqual(service.signatureOptionUpdates.count, 1, "an unknown account changes nothing")
@@ -312,7 +312,7 @@ final class SignatureOptionsTests: XCTestCase {
         try await model.removeAccount(1)
         service.letGo()
         await change.value
-        XCTAssertNil(model.settings.signatureChoicesFailure)
+        XCTAssertTrue(model.settings.failedSignatureEdits.isEmpty)
         XCTAssertTrue(model.sidebar.accounts.isEmpty)
     }
 
@@ -344,15 +344,156 @@ final class SignatureOptionsTests: XCTestCase {
         let (model, service) = await openConversation(Self.standard)
         service.failUpdate(with: RimuError.Storage(message: "disk full"))
         await model.changeSignatureChoices(of: 1) { $0.position = .atEnd }
-        XCTAssertEqual(
-            model.settings.signatureChoicesFailure,
-            SignatureChoicesFailure(accountID: 1, choices: choices { $0.position = .atEnd }))
+        XCTAssertEqual(model.settings.failedSignatureEdits, [1: SignatureEdit(position: .atEnd)])
         XCTAssertEqual(model.sidebar.accounts.first?.signatureChoices, Self.standard, "nothing was changed")
         XCTAssertEqual(SaveFailure.signature.banner.title, "Couldn't save the signature")
 
         service.failUpdate(with: nil)
-        await model.retrySignatureChoices()
-        XCTAssertNil(model.settings.signatureChoicesFailure)
+        try await pressRetry(model, 1).value
+        XCTAssertFalse(hasBanner(model, 1))
         XCTAssertEqual(model.sidebar.accounts.first?.signatureChoices.position, .atEnd)
+    }
+
+    /// Two accounts, Work (1) and Home (2), signing everything after the text.
+    ///
+    /// - Returns: The app and its service.
+    private func twoAccounts() async -> (AppModel, FakeMailService) {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "work@example.com", signature: "Gleb", signatureOptions: Self.standard)
+        service.addAccount(id: 2, email: "home@example.com", signature: "Gleb", signatureOptions: Self.standard)
+        return (await QuickReplyFixtures.makeModel(service), service)
+    }
+
+    /// Whether an account's details show the banner.
+    ///
+    /// - Parameters:
+    ///   - model: The app.
+    ///   - accountID: The account.
+    /// - Returns: Whether they do.
+    private func hasBanner(_ model: AppModel, _ accountID: Int64) -> Bool {
+        model.settings.failedSignatureEdits[accountID] != nil
+    }
+
+    /// Press Retry on the banner an account's details show.
+    ///
+    /// - Parameters:
+    ///   - model: The app.
+    ///   - accountID: The account.
+    /// - Returns: The retry.
+    private func pressRetry(_ model: AppModel, _ accountID: Int64) throws -> Task<Void, Never> {
+        let failed: SignatureEdit = try XCTUnwrap(model.settings.failedSignatureEdits[accountID])
+        return Task { await model.retrySignatureChoices(failed, of: accountID) }
+    }
+
+    /// An account's stored choices, which the app shows too.
+    ///
+    /// - Parameters:
+    ///   - model: The app.
+    ///   - service: Its service.
+    ///   - accountID: The account.
+    /// - Returns: The choices.
+    private func stored(_ model: AppModel, _ service: FakeMailService, _ accountID: Int64) throws -> SignatureChoices {
+        let account: AccountInfo = try XCTUnwrap(service.accounts().first { $0.id == accountID })
+        XCTAssertEqual(model.sidebar.accounts.first { $0.id == accountID }?.signatureChoices, account.signatureChoices)
+        return account.signatureChoices
+    }
+
+    /// One account's failed change stays, with its Retry, while another
+    /// account's is stored, and Retry pressed meanwhile stores it.
+    func testAnotherAccountsChangeKeepsAFailure() async throws {
+        for isPressedMeanwhile in [true, false] {
+            let (model, service) = await twoAccounts()
+            service.failUpdate(with: RimuError.Storage(message: "disk full"))
+            await model.changeSignatureChoices(of: 1) { $0.set(false, for: .reply) }
+            service.failUpdate(with: nil)
+            service.hold("setSignatureOptions", .before)
+            let other: Task<Void, Never> = Task { await model.changeSignatureChoices(of: 2) { $0.set(false, for: .forward) } }
+            try await QuickReplyFixtures.waitUntil { service.isHolding }
+            let early: Task<Void, Never>? = isPressedMeanwhile ? try pressRetry(model, 1) : nil
+            try await Task.sleep(for: .milliseconds(50))
+            service.letGo()
+            await other.value
+            await early?.value
+            if !isPressedMeanwhile {
+                try await pressRetry(model, 1).value
+            }
+            XCTAssertEqual(try stored(model, service, 1), choices { $0.onReplies = false })
+            XCTAssertEqual(try stored(model, service, 2), choices { $0.onForwards = false })
+            XCTAssertFalse(hasBanner(model, 1))
+        }
+    }
+
+    /// Changes of two accounts fail: each has its banner, and a Retry is about its own.
+    func testTwoAccountsHaveTheirOwnFailures() async throws {
+        let (model, service) = await twoAccounts()
+        service.failUpdate(with: RimuError.Storage(message: "disk full"))
+        await model.changeSignatureChoices(of: 1) { $0.set(false, for: .reply) }
+        await model.changeSignatureChoices(of: 2) { $0.position = .atEnd }
+        XCTAssertTrue(hasBanner(model, 1))
+        XCTAssertTrue(hasBanner(model, 2))
+        service.failUpdate(with: nil)
+        try await pressRetry(model, 1).value
+        XCTAssertEqual(try stored(model, service, 1), choices { $0.onReplies = false })
+        XCTAssertEqual(try stored(model, service, 2), Self.standard)
+        XCTAssertFalse(hasBanner(model, 1))
+        XCTAssertTrue(hasBanner(model, 2))
+    }
+
+    /// Another switch of the account is stored after one failed, before Retry
+    /// or while it waits: both stay.
+    func testRetryKeepsANewerChangeOfAnotherSwitch() async throws {
+        for isPressedMeanwhile in [true, false] {
+            let (model, service) = await twoAccounts()
+            service.failUpdate(with: RimuError.Storage(message: "disk full"))
+            await model.changeSignatureChoices(of: 1) { $0.set(false, for: .reply) }
+            service.failUpdate(with: nil)
+            service.hold("setSignatureOptions", .before)
+            let newer: Task<Void, Never> = Task { await model.changeSignatureChoices(of: 1) { $0.set(false, for: .forward) } }
+            try await QuickReplyFixtures.waitUntil { service.isHolding }
+            let early: Task<Void, Never>? = isPressedMeanwhile ? try pressRetry(model, 1) : nil
+            try await Task.sleep(for: .milliseconds(50))
+            service.letGo()
+            await newer.value
+            await early?.value
+            if !isPressedMeanwhile {
+                try await pressRetry(model, 1).value
+            }
+            XCTAssertEqual(try stored(model, service, 1), choices { $0.onReplies = false; $0.onForwards = false })
+            XCTAssertFalse(hasBanner(model, 1))
+        }
+    }
+
+    /// The switch that failed is set again, to what is stored already, while
+    /// Retry is pressed: the newer value stays, also when it fails as well.
+    func testRetryGivesWayToANewerChangeOfTheSameSwitch() async throws {
+        for fails in [false, true] {
+            let (model, service) = await twoAccounts()
+            service.failUpdate(with: RimuError.Storage(message: "disk full"))
+            await model.changeSignatureChoices(of: 1) { $0.position = .atEnd }
+            service.hold("setSignatureOptions", .before)
+            let newer: Task<Void, Never> = Task { await model.changeSignatureChoices(of: 1) { $0.position = .afterText } }
+            try await QuickReplyFixtures.waitUntil { service.isHolding }
+            service.failUpdate(with: fails ? RimuError.Storage(message: "disk full") : nil)
+            let retry: Task<Void, Never> = try pressRetry(model, 1)
+            try await Task.sleep(for: .milliseconds(50))
+            service.letGo()
+            await newer.value
+            service.failUpdate(with: nil)
+            await retry.value
+            XCTAssertEqual(try stored(model, service, 1), Self.standard)
+            XCTAssertEqual(hasBanner(model, 1), fails)
+        }
+    }
+
+    /// Two switches fail one after the other: one Retry stores both.
+    func testRetryStoresEverySwitchThatFailed() async throws {
+        let (model, service) = await twoAccounts()
+        service.failUpdate(with: RimuError.Storage(message: "disk full"))
+        await model.changeSignatureChoices(of: 1) { $0.set(false, for: .reply) }
+        await model.changeSignatureChoices(of: 1) { $0.set(false, for: .new) }
+        service.failUpdate(with: nil)
+        try await pressRetry(model, 1).value
+        XCTAssertEqual(try stored(model, service, 1), choices { $0.onReplies = false; $0.onNew = false })
+        XCTAssertFalse(hasBanner(model, 1))
     }
 }
