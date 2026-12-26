@@ -130,6 +130,17 @@ pub struct MailboxData {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RuleData {
+    /// Its permanent key, as that of a draft.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    /// The random value that changes with its conditions and actions: two of
+    /// one key and one revision have the same. Empty where it is not known.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub revision: String,
+    /// Whether some of its parts may be missing here, as a damaged database
+    /// did not give them all up. Then it is put back switched off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_partial: bool,
     /// Its name.
     pub name: String,
     /// Whether it runs.
@@ -169,6 +180,9 @@ pub struct RuleActionData {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SnoozeData {
+    /// Its permanent key, as that of a draft.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
     /// When it comes back, Unix seconds.
     pub until: i64,
     /// When it came back, Unix seconds.

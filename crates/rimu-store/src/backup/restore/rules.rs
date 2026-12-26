@@ -3,8 +3,7 @@
 use rusqlite::params;
 
 use super::super::data::{RuleConditionData, RuleData};
-use super::super::snapshot::tables;
-use super::Restore;
+use super::{Origin, Restore};
 use crate::error::Result;
 use crate::rules::RuleActionKind;
 use crate::types::AccountId;
@@ -21,13 +20,16 @@ struct RuleContent {
 }
 
 impl Restore<'_> {
-    /// Add rules after the account's own. An equal rule is left alone,
-    /// switched on or not; one that shares only its name with another is
+    /// Add rules after the account's own.
+    ///
+    /// In a recovery a rule is there only under its permanent key, and one
+    /// whose folder is not there is switched off. From a chosen file an
+    /// equal rule is left alone, switched on or not, and stands for one of the
+    /// file only; one that shares its name with a rule that was there before is
     /// added switched off, so mail is never sorted twice unasked.
     pub(super) fn rules(&mut self, account: AccountId, rules: &[RuleData]) -> Result<()> {
-        let mut known = self.known_rules(account)?;
-        let parts_were_missing =
-            [tables::RULE_CONDITION, tables::RULE_ACTION].iter().any(|table| self.incomplete.contains(table.name));
+        let before = self.known_rules(account)?;
+        let mut free: Vec<&(String, RuleContent)> = before.iter().collect();
         for rule in rules {
             let mut actions = Vec::with_capacity(rule.actions.len());
             for action in &rule.actions {
@@ -37,24 +39,32 @@ impl Restore<'_> {
                 };
                 actions.push((action.kind.clone(), mailbox));
             }
+            let mut folders = rule.actions.iter().map(|action| &action.mailbox).zip(&actions);
+            let is_placed = folders.all(|(wanted, (_, found))| wanted.is_none() || found.is_some());
             let content = RuleContent { mode: rule.match_mode.clone(), conditions: rule.conditions.clone(), actions };
-            if known.iter().any(|(name, other)| *name == rule.name && *other == content) {
-                self.report.already_there.rules += 1;
-                if rule.enabled && parts_were_missing {
-                    // It was salvaged switched off, for a part might have been
-                    // missing; the backup shows that it is whole.
-                    self.tx.execute(
-                        "UPDATE rule SET enabled = 1 WHERE account_id = ?1 AND name = ?2",
-                        params![account.0, rule.name],
-                    )?;
+            let is_there = match self.origin {
+                Origin::Own => !rule.key.is_empty() && self.keys_before.contains(&rule.key),
+                Origin::ChosenFile => {
+                    let equal = free.iter().position(|(name, other)| *name == rule.name && *other == content);
+                    equal.map(|at| free.remove(at)).is_some()
                 }
+            };
+            if is_there {
+                self.report.already_there.rules += 1;
                 continue;
             }
-            let clash = known.iter().any(|(name, _)| name.to_lowercase() == rule.name.to_lowercase());
+            let (clash, enabled) = match self.origin {
+                Origin::Own => (false, rule.enabled && is_placed),
+                Origin::ChosenFile => {
+                    let clash = before.iter().any(|(name, _)| name.to_lowercase() == rule.name.to_lowercase());
+                    (clash, rule.enabled && !clash)
+                }
+            };
+            let key = self.permanent_key(&rule.key);
             self.tx.execute(
-                "INSERT INTO rule (account_id, name, enabled, match_mode, position)
-                 VALUES (?1, ?2, ?3, ?4, (SELECT coalesce(max(position), 0) + 1 FROM rule WHERE account_id = ?1))",
-                params![account.0, rule.name, rule.enabled && !clash, rule.match_mode],
+                "INSERT INTO rule (account_id, name, enabled, match_mode, position, key)
+                 VALUES (?1, ?2, ?3, ?4, (SELECT coalesce(max(position), 0) + 1 FROM rule WHERE account_id = ?1), ?5)",
+                params![account.0, rule.name, enabled, rule.match_mode, key],
             )?;
             let id = self.tx.last_insert_rowid();
             for (ord, condition) in rule.conditions.iter().enumerate() {
@@ -71,12 +81,26 @@ impl Restore<'_> {
                     params![id, ord as i64, kind, mailbox],
                 )?;
             }
-            known.push((rule.name.clone(), content));
+            if !key.is_empty() && !rule.revision.is_empty() && !rule.is_partial && self.has_folders(account, rule)? {
+                // The parts are the same, so the same backup can give them again.
+                self.tx.execute("UPDATE rule SET revision = ?2 WHERE id = ?1", params![id, rule.revision])?;
+            }
             self.report.added.rules += 1;
             self.report.rules_switched_off += usize::from(clash && rule.enabled);
             self.report.rules_without_folder += usize::from(without_folder);
         }
         Ok(())
+    }
+
+    /// Whether an account has every folder a rule names, by that very name.
+    fn has_folders(&self, account: AccountId, rule: &RuleData) -> Result<bool> {
+        for folder in rule.actions.iter().filter_map(|action| action.mailbox.as_ref()) {
+            let sql = "SELECT id FROM mailbox WHERE account_id = ?1 AND name = ?2";
+            if self.ids(sql, params![account.0, folder.name])?.is_empty() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// The names and contents of an account's rules.

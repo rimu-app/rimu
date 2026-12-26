@@ -71,8 +71,10 @@ fn everything_comes_back_in_an_empty_store() {
     // Again: nothing is new.
     let again = store.restore_backup(&backup, Origin::Own, NOW).unwrap();
     assert_eq!(again.added, Counts::default());
-    assert_eq!(again.already_there, Counts { settings: 0, ..all_ones }, "settings go into a new store only");
+    assert_eq!(again.already_there, all_ones);
     assert_eq!(comparable(&store), comparable(&source));
+    let import = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+    assert_eq!((import.added.settings, import.already_there.settings), (0, 0), "a file brings none into a store in use");
 }
 
 /// The mail comes back under other row ids; snoozes, drafts and rules find
@@ -277,6 +279,7 @@ fn a_hostile_file_does_no_harm() {
         match_mode: "all".into(),
         conditions: vec![RuleConditionData { field: "subject".into(), test: "contains".into(), text: "x".into() }],
         actions: vec![RuleActionData { kind: kind.into(), mailbox: None }],
+        ..RuleData::default()
     };
     let data = LocalData {
         accounts: vec![AccountData {
@@ -917,5 +920,23 @@ fn no_two_drafts_get_one_message_id() {
         assert_eq!(store.restore_backup(&backup, origin, NOW).unwrap().added.drafts, 3, "{origin:?}");
         assert_eq!(number(&store, "SELECT count(DISTINCT message_id) FROM draft"), 2, "{origin:?}");
         assert_eq!(number(&store, "SELECT count(DISTINCT key) FROM draft WHERE length(key) = 32"), 2, "{origin:?}");
+    }
+}
+
+/// Two rules of a chosen file that are equal are two and run as they did; and
+/// imported again they are the same two.
+#[test]
+fn equal_rules_of_one_file_are_not_merged() {
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut backup = Backup::read(&export(&full_store(old.path()), old.path())).unwrap();
+    let mut second = backup.data.accounts[0].rules[0].clone();
+    second.enabled = false;
+    backup.data_mut().accounts[0].rules.push(second);
+    let store = Store::open(new.path()).unwrap();
+    for added in [2, 0] {
+        let report = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+        assert_eq!((report.added.rules, report.already_there.rules), (added, 2 - added));
+        let rules = store.rules(None).unwrap();
+        assert_eq!(rules.iter().map(|rule| rule.enabled).collect::<Vec<_>>(), [true, false]);
     }
 }

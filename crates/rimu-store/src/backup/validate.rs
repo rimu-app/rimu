@@ -146,6 +146,7 @@ fn clean_account(account: &mut AccountData) {
     }
     account.rules.retain_mut(clean_rule);
     account.snoozes.retain_mut(|snooze| {
+        clean_key(&mut snooze.key);
         snooze.messages.retain(|id| is_stored_id(id));
         snooze.messages.truncate(super::snapshot::SNOOZE_MESSAGES);
         !snooze.messages.is_empty()
@@ -183,6 +184,9 @@ fn clean_account(account: &mut AccountData) {
 /// Clean a rule. Returns whether it can be used: every condition and action
 /// is one this build knows, and together they make a rule.
 fn clean_rule(rule: &mut RuleData) -> bool {
+    clean_key(&mut rule.key);
+    clean_key(&mut rule.revision);
+    rule.enabled &= !rule.is_partial;
     clean_line(&mut rule.name);
     let conditions = rule.conditions.iter().all(|condition| {
         match (RuleField::parse(&condition.field), RuleTest::parse(&condition.test)) {
@@ -412,6 +416,7 @@ mod tests {
             conditions: vec![RuleConditionData { field: field.into(), test: "contains".into(), text: "bill".into() }],
             actions: vec![RuleActionData { kind: kind.into(), mailbox: None }],
             enabled: true,
+            ..RuleData::default()
         };
         assert!(clean_rule(&mut rule("subject", "star")));
         assert!(clean_rule(&mut rule("subject", "move_to")), "a folder that is gone is a state rules have");

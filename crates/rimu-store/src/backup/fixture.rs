@@ -148,13 +148,19 @@ pub(super) fn full_store(dir: &Path) -> Store {
 
 /// The local-only data of a store without what differs by design between a
 /// store and one it was restored into: account ids, the outbox's state and
-/// the random keys of drafts, unsent messages, templates and their files.
+/// the random keys of drafts, unsent messages, rules, snoozes, templates and
+/// their files.
 pub(super) fn comparable(store: &Store) -> super::data::LocalData {
     let snapshot = store.read(|conn| Ok(super::snapshot::Snapshot::read(conn, &store.template_files))).unwrap();
     assert!(snapshot.incomplete.is_empty(), "{:?}", snapshot.incomplete);
     let mut data = snapshot.data;
     for account in &mut data.accounts {
         account.id = 0;
+        for rule in &mut account.rules {
+            rule.key.clear();
+            rule.revision.clear();
+        }
+        account.snoozes.iter_mut().for_each(|snooze| snooze.key.clear());
         for message in &mut account.outbox {
             message.state.clear();
             message.last_error = None;
