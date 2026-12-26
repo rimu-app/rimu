@@ -52,9 +52,10 @@ python3 -m unittest discover -s scripts/notices/tests
 python3 -m unittest discover -s apps/macos/scripts/tests
 ```
 
-Every pull request runs all of this on GitHub, and packages an ad-hoc signed
-app ([ci.yml](.github/workflows/ci.yml)). It has no access to provider
-accounts or signing keys.
+Once the repository is public, every pull request and push to `main` runs all
+of this on GitHub and packages an ad-hoc signed app
+([ci.yml](.github/workflows/ci.yml)), without access to provider accounts or
+signing keys. While it is private, the checks are skipped.
 
 ## Generated files
 

@@ -1,5 +1,6 @@
 # The checks of CONTRIBUTING.md, on every pull request and every push to main.
 # No secrets: packaging is ad-hoc signed, and nothing is notarized or published.
+# Only once the repository is public: on a private one the macOS minutes cost money.
 name: CI
 
 on:
@@ -26,6 +27,7 @@ jobs:
   # On macOS too: it is the supported system, and the S/MIME code is compiled only there.
   rust:
     name: Rust workspace and generated files
+    if: ${{ !github.event.repository.private }}
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -63,6 +65,7 @@ jobs:
 
   macos:
     name: macOS app
+    if: ${{ !github.event.repository.private }}
     runs-on: macos-26
     timeout-minutes: 120
     defaults:
