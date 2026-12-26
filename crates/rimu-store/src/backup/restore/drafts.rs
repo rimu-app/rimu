@@ -46,10 +46,11 @@ impl Restore<'_> {
             }
             return Ok(());
         }
+        let key = self.permanent_key(&source.key);
         self.tx.execute(
             "INSERT INTO draft (account_id, to_list, cc_list, bcc_list, subject, markdown, updated_at, from_address,
-                                quoted_html, quoted_text, adds_signature)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                                quoted_html, quoted_text, adds_signature, key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 account.0,
                 list(&source.to),
@@ -61,7 +62,8 @@ impl Restore<'_> {
                 source.from,
                 source.quoted_html,
                 source.quoted_text,
-                source.adds_signature
+                source.adds_signature,
+                key
             ],
         )?;
         let draft = crate::drafts::DraftId(self.tx.last_insert_rowid());
@@ -126,10 +128,11 @@ impl Restore<'_> {
             Ok(self.tx.query_row(sql, [id], |row| row.get(0)).optional()?)
         };
         let draft = crate::left_drafts::new_draft_id(self.tx)?;
+        let key = self.permanent_key(&source.key);
         self.tx.execute(
             "INSERT INTO left_draft (id, to_list, cc_list, bcc_list, subject, markdown, quoted_html, quoted_text,
-                                     adds_signature, in_reply_to, forward_of, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                     adds_signature, in_reply_to, forward_of, updated_at, key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 draft.0,
                 list(&source.to),
@@ -142,7 +145,8 @@ impl Restore<'_> {
                 source.adds_signature,
                 stored(&source.reply_to)?,
                 stored(&source.forward_of)?,
-                source.updated_at
+                source.updated_at,
+                key
             ],
         )?;
         self.files_of("left_draft_attachment", draft.0, source)?;

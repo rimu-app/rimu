@@ -89,7 +89,7 @@ pub(super) mod tables {
         name: "draft",
         columns: &[
             "id", "account_id", "to_list", "cc_list", "bcc_list", "subject", "markdown", "in_reply_to", "updated_at",
-            "message_id", "dirty", "from_address", "forward_of", "quoted_html", "quoted_text", "adds_signature",
+            "message_id", "dirty", "from_address", "forward_of", "quoted_html", "quoted_text", "adds_signature", "key",
         ],
         key: &["id"],
     };
@@ -102,7 +102,7 @@ pub(super) mod tables {
         name: "left_draft",
         columns: &[
             "id", "to_list", "cc_list", "bcc_list", "subject", "markdown", "quoted_html", "quoted_text",
-            "adds_signature", "in_reply_to", "forward_of", "updated_at",
+            "adds_signature", "in_reply_to", "forward_of", "updated_at", "key",
         ],
         key: &["id"],
     };
@@ -126,6 +126,7 @@ pub(super) mod tables {
         columns: &[
             "id", "account_id", "content_hash", "mail_from", "rcpt_to", "subject", "state", "attempts", "last_error",
             "queued_at", "thread_anchor", "preview", "date_on_send", "sign", "signed_as", "footer",
+            "key",
         ],
         key: &["id"],
     };
@@ -595,6 +596,7 @@ fn written_draft(
         })
     });
     DraftData {
+        key: row.text_or_empty("key"),
         to: lines(row, "to_list"),
         cc: lines(row, "cc_list"),
         bcc: lines(row, "bcc_list"),
@@ -634,6 +636,7 @@ fn outbox_message(
         });
     }
     Some(OutboxData {
+        key: row.text_or_empty("key"),
         file: message_file(row.bytes("content_hash")?, sources)?,
         mail_from: row.text_or_empty("mail_from"),
         rcpt_to: lines(row, "rcpt_to"),

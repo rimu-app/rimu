@@ -88,6 +88,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0081_left_drafts.sql"),
     include_str!("../migrations/0082_files_as_attached.sql"),
     include_str!("../migrations/0083_found_copies.sql"),
+    include_str!("../migrations/0084_draft_keys.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -221,6 +222,32 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(marked, ["old@x", "old-gone@x"]);
+    }
+
+    /// Drafts and unsent messages from before there were permanent keys get
+    /// one each, and so does every new one that is written without.
+    #[test]
+    fn stored_drafts_and_messages_get_a_key_each() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("draft_gets_key")).unwrap();
+        migrate_to(&conn, version as u32);
+        let insert = |conn: &Connection, id: i64| {
+            conn.execute_batch(&format!(
+                "INSERT INTO draft (id, account_id, updated_at) VALUES ({id}, 1, 0);
+                 INSERT INTO left_draft (id, updated_at) VALUES ({id}, 0);
+                 INSERT INTO outbox (id, account_id, content_hash, mail_from, rcpt_to, not_before) VALUES ({id}, 1, x'01', '', '', 0);"
+            ))
+            .unwrap();
+        };
+        conn.execute_batch("INSERT INTO account (id, email) VALUES (1, 'me@example.com')").unwrap();
+        insert(&conn, 1);
+        insert(&conn, 2);
+        migrate(&mut conn).unwrap();
+        insert(&conn, 3);
+        assert_eq!(conn.last_insert_rowid(), 3);
+        let sql = "SELECT count(DISTINCT key) FROM (SELECT key FROM draft UNION ALL SELECT key FROM left_draft
+                                                    UNION ALL SELECT key FROM outbox) WHERE length(key) = 32";
+        assert_eq!(conn.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap(), 9);
     }
 
     /// The migration that adds the table `garbled_text` lists the messages
@@ -806,6 +833,12 @@ mod tests {
                 "message_sent_marks",
                 "action_by_batch",
                 "action_by_message",
+                "draft_by_key",
+                "left_draft_by_key",
+                "outbox_by_key",
+                "draft_gets_key",
+                "left_draft_gets_key",
+                "outbox_gets_key",
                 "scan_waiting",
                 "scan_by_text",
                 "recognized_text_unused",

@@ -817,3 +817,30 @@ fn a_draft_without_an_account_comes_back_once() {
         assert_eq!((again.added.drafts, store.left_drafts().unwrap().len()), (0, 0), "{origin:?}");
     }
 }
+
+/// Rimu's own backup brings drafts and unsent messages back under their
+/// permanent keys, so that a later recovery knows them again. A chosen file
+/// has no say in them.
+#[test]
+fn permanent_keys_come_back_from_a_backup_of_rimus_own() {
+    let keys = |store: &Store| -> Vec<String> {
+        let sql = "SELECT key FROM draft UNION ALL SELECT key FROM left_draft UNION ALL SELECT key FROM outbox";
+        store
+            .read(|conn| Ok(conn.prepare(sql)?.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?))
+            .unwrap()
+    };
+    let old = tempfile::tempdir().unwrap();
+    let source = full_store(old.path());
+    let backup = Backup::read(&export(&source, old.path())).unwrap();
+    for origin in [Origin::Own, Origin::ChosenFile] {
+        let new = tempfile::tempdir().unwrap();
+        let store = Store::open(new.path()).unwrap();
+        store.restore_backup(&backup, origin, NOW).unwrap();
+        let (there, known) = (keys(&store), keys(&source));
+        assert!(there.len() == 3 && there.iter().all(|key| key.len() == 32), "{origin:?}: {there:?}");
+        match origin {
+            Origin::Own => assert_eq!(there, known),
+            Origin::ChosenFile => assert!(!there.iter().any(|key| known.contains(key)), "{there:?}"),
+        }
+    }
+}

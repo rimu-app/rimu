@@ -372,7 +372,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   is then dropped, so it is shown once. Mail that starts a conversation has
   no anchor and shows only in the Outbox until delivered.
 - `draft` and `draft_attachment`: drafts being written, saved locally as the
-  user types, with attachment bytes in the same content-addressed files. A
+  user types, with attachment bytes in the same content-addressed files. Each
+  has a random permanent key (`draft.key`, migration 0084, given by a trigger),
+  as an unsent message has in `outbox`: it stays when the draft is edited,
+  loses its account or gets another one, backups note it, and it is how a
+  recovery knows a draft again. A
   forward also keeps its original apart from the Markdown (`quoted_html`,
   `quoted_text`, migration 0022; see "Forwarding").
   An image's "Reduce file size" choice is stored per attachment
@@ -449,7 +453,7 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   Drafts are dropped only when unchanged since their upload, right after the
   Drafts mailbox was synced (`settle_drafts`, `SyncReport::drafts_settled`),
   and for a missing copy only once the server confirms that it is gone. A
-  dropped draft may be open in a window: its id stays in `draft_dropped`,
+  dropped draft may be open in a window: its id and key stay in `draft_dropped`,
   and saving under it creates the draft again with a Message-ID of its own.
   Sending or discarding it ends that. A draft from before migration 0052 has
   no copies known (`copies_unrecorded`, migration 0065, on the draft and its
@@ -553,7 +557,7 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   with the account, as drafts without an account (`left_draft`,
   `left_draft_attachment`, migration 0081; `left_drafts.rs`). They have their
   own tables, which no list, sync, upload or search reads, and keep the id
-  they had in `draft`. One leaves in the transaction that saves it in an
+  and the key they had in `draft`. One leaves in the transaction that saves it in an
   account, queues it or throws it away (`Store::save_draft`, the outbox's
   `enqueue`, `Store::delete_draft`, each called with that id), so after a
   crash it is in one place. Its files count as used (`BLOB_IN_USE`).

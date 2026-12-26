@@ -116,6 +116,9 @@ struct Restore<'a> {
     incomplete: &'a BTreeSet<String>,
     /// The files found missing so far, by hash (hex).
     missing: HashSet<String>,
+    /// The permanent keys of the drafts and unsent messages that are in the
+    /// store by now.
+    keys: HashSet<String>,
     /// What was done so far.
     report: RestoreReport,
 }
@@ -216,8 +219,9 @@ impl Store {
                 }
             }
             let report = RestoreReport { unusable, omitted: backup.omitted, ..RestoreReport::default() };
-            let missing = HashSet::new();
-            let mut restore = Restore { store: self, tx, origin, now, files: &files, incomplete, missing, report };
+            let (missing, keys) = (HashSet::new(), permanent_keys(tx)?);
+            let mut restore =
+                Restore { store: self, tx, origin, now, files: &files, incomplete, missing, keys, report };
             restore.run(&data)?;
             Ok(restore.report)
         });
@@ -251,6 +255,14 @@ impl Store {
         });
         result.map_err(|error| failure.unwrap_or(BackupError::Store(error)))
     }
+}
+
+/// The permanent keys of the drafts and unsent messages of a store.
+fn permanent_keys(tx: &Transaction<'_>) -> Result<HashSet<String>> {
+    let sql = "SELECT key FROM draft UNION ALL SELECT key FROM left_draft UNION ALL SELECT key FROM outbox";
+    let mut stmt = tx.prepare(sql)?;
+    let keys = stmt.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(keys)
 }
 
 /// The content hash a backup's file name stands for.
@@ -413,6 +425,17 @@ impl Restore<'_> {
     fn lose(&mut self, file: &str, lost: LostFile) {
         self.miss(file);
         self.report.lost.add(lost);
+    }
+
+    /// The permanent key a draft or an unsent message is put back with.
+    ///
+    /// Input: the key in the backup. A row from Rimu's own backup keeps it,
+    /// unless another has it. Returns nothing for any other: it gets a new one.
+    fn permanent_key<'k>(&mut self, key: &'k str) -> &'k str {
+        match self.origin {
+            Origin::Own if self.keys.insert(key.to_string()) => key,
+            Origin::Own | Origin::ChosenFile => "",
+        }
     }
 
     /// Note a file as [`Restore::lose`] does, without which nothing is

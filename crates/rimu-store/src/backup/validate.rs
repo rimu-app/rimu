@@ -50,9 +50,7 @@ pub(super) fn clean(data: &mut LocalData) -> Result<usize, BackupError> {
             clean_file(&mut file.filename, &mut file.mime);
         }
         template.files.retain(|file| is_hash(&file.file) || file.is_missing());
-        if !crate::templates::valid_key(&template.key) {
-            template.key.clear();
-        }
+        clean_key(&mut template.key);
         !template.name.is_empty()
     });
     data.saved_searches.retain_mut(|search| {
@@ -163,6 +161,7 @@ fn clean_account(account: &mut AccountData) {
         clean_draft(draft);
     }
     account.outbox.retain_mut(|message| {
+        clean_key(&mut message.key);
         clean_line(&mut message.subject);
         clean_line(&mut message.preview);
         message.rcpt_to.retain(|address| is_address(address));
@@ -214,6 +213,7 @@ fn clean_rule(rule: &mut RuleData) -> bool {
 
 /// Clean a draft; every draft can be used.
 fn clean_draft(draft: &mut DraftData) {
+    clean_key(&mut draft.key);
     for list in [&mut draft.to, &mut draft.cc, &mut draft.bcc] {
         // What the user typed, finished or not; one entry is one line.
         for address in list.iter_mut() {
@@ -239,6 +239,13 @@ fn clean_draft(draft: &mut DraftData) {
         file.inline_cid = file.inline_cid.take().filter(|id| is_message_id(id));
     }
     draft.attachments.retain(|file| is_hash(&file.file));
+}
+
+/// Empty a permanent key that is none.
+fn clean_key(key: &mut String) {
+    if !crate::templates::valid_key(key) {
+        key.clear();
+    }
 }
 
 /// Whether a mailbox has a name that can be one.

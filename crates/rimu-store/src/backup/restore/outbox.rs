@@ -54,11 +54,12 @@ impl Restore<'_> {
             }
             return Ok(());
         }
+        let key = self.permanent_key(&source.key);
         self.tx.execute(
             "INSERT INTO outbox (account_id, content_hash, mail_from, rcpt_to, subject, state, not_before, attempts,
                                  last_error, queued_at, thread_anchor, preview, scheduled, date_on_send, sign,
-                                 signed_as, footer, delivery_doubt)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, ?13, ?14, ?15, ?16, 1)",
+                                 signed_as, footer, delivery_doubt, key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, ?13, ?14, ?15, ?16, 1, ?17)",
             params![
                 account.0,
                 &hash.0[..],
@@ -75,7 +76,8 @@ impl Restore<'_> {
                 source.date_on_send,
                 source.sign,
                 source.signed_as,
-                source.footer
+                source.footer,
+                key
             ],
         )?;
         self.report.added.outbox += 1;
