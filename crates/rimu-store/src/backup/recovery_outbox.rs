@@ -25,7 +25,9 @@ pub(super) fn lacks_file(message: &OutboxData) -> bool {
 ///
 /// Inputs: the accounts with what was read and the data of the backup. A
 /// message is known by its permanent key, whichever account either says it is of.
-pub(super) fn mend_files(accounts: &mut [AccountData], backup: &LocalData) {
+/// Returns the originals that messages did not have.
+pub(super) fn mend_files(accounts: &mut [AccountData], backup: &LocalData) -> Vec<OutboxFileData> {
+    let mut given = Vec::new();
     let messages = accounts.iter_mut().flat_map(|account| &mut account.outbox);
     for message in messages.filter(|message| !message.key.is_empty()) {
         let mut known = backup.accounts.iter().flat_map(|account| &account.outbox);
@@ -33,8 +35,9 @@ pub(super) fn mend_files(accounts: &mut [AccountData], backup: &LocalData) {
         if lacks_file(message) {
             message.file.clone_from(&old.file);
         }
-        give_originals(message, old);
+        given.extend(give_originals(message, old));
     }
+    given
 }
 
 /// Whether an original can be used: it is known which file of the message it is,
@@ -48,18 +51,67 @@ pub(super) fn is_usable(file: &OutboxFileData) -> bool {
 ///
 /// Inputs: the message that was read and the same one in the backup. What it was
 /// built from never changes while it waits, so what the backup has is right, and
-/// of the others only those it does not have stay.
-fn give_originals(there: &mut OutboxData, old: &OutboxData) {
+/// of the others only those it does not have stay. Returns those it did not have;
+/// none if one goes of which nobody can tell which of them it was.
+fn give_originals(there: &mut OutboxData, old: &OutboxData) -> Vec<OutboxFileData> {
+    let is_same = |one: &OutboxFileData, file: &OutboxFileData| {
+        let is_there = (&one.inline_cid, one.place) == (&file.inline_cid, file.place);
+        is_there || (one.file.is_some() && one.file == file.file)
+    };
     let known: Vec<OutboxFileData> = old.files.iter().filter(|file| is_usable(file)).cloned().collect();
     let has_all = known.len() >= there.files.len();
+    let mut given = known.clone();
+    given.retain(|one| !there.files.iter().any(|file| is_same(one, file)));
     there.files.retain(|file| {
-        let is_it = |one: &OutboxFileData| {
-            let is_there = (&one.inline_cid, one.place) == (&file.inline_cid, file.place);
-            is_there || (one.file.is_some() && one.file == file.file)
-        };
-        !known.iter().any(is_it) && (is_usable(file) || !has_all)
+        if known.iter().any(|one| is_same(one, file)) {
+            return false;
+        }
+        let stays = is_usable(file) || !has_all;
+        if !stays {
+            given.clear();
+        }
+        stays
     });
     there.files.splice(0..0, known);
+    given
+}
+
+/// Leave only the originals of which nobody can tell which message had them.
+///
+/// Inputs: the originals whose own row does not say it; those that messages got
+/// from backups and did not have; and those among the latter that have a row of
+/// their own, as it names a message that could not be read. Each that a message got
+/// accounts for one that is the same in all that could be read, one that is the same
+/// in everything before others. That some message has the same file says nothing.
+pub(super) fn leave_unexplained(
+    strays: &mut Vec<OutboxFileData>,
+    mut given: Vec<OutboxFileData>,
+    named: &[OutboxFileData],
+) {
+    let mut take = |file: &OutboxFileData, is_it: fn(&OutboxFileData, &OutboxFileData) -> bool| {
+        let at = given.iter().position(|one| is_it(one, file));
+        at.map(|at| given.swap_remove(at)).is_some()
+    };
+    let mut named: Vec<&OutboxFileData> = named.iter().collect();
+    for is_it in [PartialEq::eq, may_be] {
+        named.retain(|file| !take(file, is_it));
+        strays.retain(|file| !take(file, is_it));
+    }
+}
+
+/// Whether an original from a backup is the one of a damaged row.
+///
+/// Inputs: the original and what could be read of the row. Its bytes or its place
+/// must be known, and nothing that is known may differ.
+fn may_be(one: &OutboxFileData, row: &OutboxFileData) -> bool {
+    let has_bytes = row.file.as_ref().is_some_and(|file| !file.is_empty());
+    let is_placed = row.inline_cid.is_some() || row.place >= 0;
+    // Bytes that are no text are read with this in their place.
+    let is_named = !row.filename.is_empty() && !row.filename.contains(char::REPLACEMENT_CHARACTER);
+    (has_bytes || is_placed)
+        && (!has_bytes || one.file == row.file)
+        && (!is_placed || (&one.inline_cid, one.place) == (&row.inline_cid, row.place))
+        && (!is_named || one.filename == row.filename)
 }
 
 /// Settle which unsent messages there are, before anything is put back.
@@ -69,9 +121,15 @@ fn give_originals(there: &mut OutboxData, old: &OutboxData) {
 /// of the first, and only the messages to add are left in the second: one
 /// that is not among those read was sent or discarded since, if they could
 /// all be read. One that was read may be in another account than the backup has it
-/// in, or in one that nobody can name.
-pub(super) fn settle(salvaged: &mut LocalData, backup: &mut LocalData, incomplete: &BTreeSet<String>) {
+/// in, or in one that nobody can name. Returns the originals that messages did not
+/// have, and all of those that are to be added.
+pub(super) fn settle(
+    salvaged: &mut LocalData,
+    backup: &mut LocalData,
+    incomplete: &BTreeSet<String>,
+) -> Vec<OutboxFileData> {
     let missing = |table: &super::raw_table::Table| incomplete.contains(table.name);
+    let mut given = Vec::new();
     let mut known: HashSet<String> = HashSet::new();
     let mut free: Vec<(Home, &mut OutboxData)> = Vec::new();
     for account in &mut salvaged.accounts {
@@ -87,11 +145,13 @@ pub(super) fn settle(salvaged: &mut LocalData, backup: &mut LocalData, incomplet
             let Some(place) = find(old, &address, &free) else { return may_be_unread };
             let (_, there) = free.remove(place);
             if missing(&tables::OUTBOX_FILE) {
-                give_originals(there, old);
+                given.extend(give_originals(there, old));
             }
             false
         });
+        given.extend(account.outbox.iter().flat_map(|message| message.files.iter().cloned()));
     }
+    given
 }
 
 /// The address of the account a message is in ([`rimu_model::mailbox_key`]);
