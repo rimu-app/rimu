@@ -819,6 +819,61 @@ async fn a_repeated_undo_of_a_label_leaves_a_newer_one() {
     assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// The label's copy is there when the undo looks, and while the undo waits for
+/// the mailbox it is sent through, another client gives the label anew and a
+/// sync records that. The newer label stays, and the undo is given up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_label_given_again_while_its_undo_waits_stays() {
+    for replaced in [false, true] {
+        let case = format!("replaced: {replaced}");
+        let f = gmail().await;
+        let (inbox, work) = (f.id("INBOX"), f.id("Work"));
+        let added = f.core.store().enqueue_add_label(inbox, doc(&f, inbox, "Note 1"), work, 0, 0).unwrap().unwrap();
+        f.flush().await.unwrap();
+        f.sync().await;
+        let (examined, selected) = (Arc::new(Barrier::new(2)), Arc::new(Barrier::new(2)));
+        f.on_server("Work", |m| m.examine_pause = Some(examined.clone()));
+        let acting = async {
+            examined.wait().await;
+            f.on_server("Work", |m| m.examine_pause = None);
+            assert!(f.core.undo(added).unwrap(), "{case}");
+            for name in ["INBOX", "All Mail"] {
+                f.on_server(name, |m| m.select_pause = Some(selected.clone()));
+            }
+            let replacing = async {
+                selected.wait().await;
+                for name in ["INBOX", "All Mail"] {
+                    f.on_server(name, |m| m.select_pause = None);
+                }
+                if replaced {
+                    f.on_server("Work", |m| {
+                        let copy = m.messages.remove(&1).unwrap();
+                        m.messages.insert(8, copy);
+                    });
+                }
+                examined.wait().await;
+                let has_newer = || f.core.store().mailbox_copies(work).unwrap().iter().any(|(uid, _)| *uid == 8);
+                for _ in 0..200 {
+                    if !replaced || has_newer() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                assert_eq!(has_newer(), replaced, "{case}: recorded by the sync");
+                selected.wait().await;
+            };
+            tokio::join!(f.flush(), replacing).0.unwrap()
+        };
+        let (_, sent) = tokio::join!(f.sync(), acting);
+        assert_eq!((sent.applied, sent.rejected), if replaced { (0, 1) } else { (1, 0) }, "{case}: {sent:?}");
+        f.sync().await;
+        let left = if replaced { vec![8] } else { vec![] };
+        let here: Vec<u32> = f.core.store().mailbox_copies(work).unwrap().iter().map(|(uid, _)| *uid).collect();
+        assert_eq!((uids(&f, "Work"), here), (left.clone(), left), "{case}");
+        assert_nothing_queued(&f, &case);
+    }
+}
+
 /// A flag change that was sent is undone on the copy it was made on. Another
 /// client's copy beside it, which is newer, keeps its flags, also when the
 /// other one is gone: then it is too late.

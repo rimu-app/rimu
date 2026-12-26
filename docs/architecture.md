@@ -268,7 +268,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   before the undo of an added label is sent, also again after a refusal, the
   label's mailbox is asked for the copy that label made
   (`ActionTarget::label_copy`, `label_still_there`). With another copy in its
-  place the undo is given up; without any the label is off already.
+  place the undo is given up; without any the label is off already. The undo
+  then waits for the mailbox it is sent through, so what a sync recorded in the
+  label's mailbox meanwhile is looked at once more at the claim
+  (`Claim::LabelReplaced`).
 - `action_batch` (migration 0060): actions on many messages at once ("mark
   all as read"). The batch is what the app shows and undoes; its actions are
   ordinary `action` rows with `batch_id`, one per copy, written with the
