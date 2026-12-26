@@ -26,7 +26,8 @@ public enum SaveFailure: Equatable, Sendable, CaseIterable {
 
 /// The editable details of one account in Settings: the label and the
 /// display name each save when committed (Return or leaving the field), the
-/// signature a moment after the last edit or when committed. Saving goes
+/// signature a moment after the last edit or when committed. One save is
+/// made after the other, so what was typed last is stored last. Saving goes
 /// through `saveLabel` and `save`, which update the core and reload the
 /// account lists.
 @MainActor
@@ -50,6 +51,8 @@ public final class AccountEditor {
     /// The pending debounced signature save; exposed so tests can await it.
     @ObservationIgnored public private(set) var pendingSave: Task<Void, Never>?
 
+    /// The last save asked for; the next one waits for it.
+    @ObservationIgnored private var lastSave: Task<Void, Never>?
     /// The last saved display name and signature.
     @ObservationIgnored private var saved: (displayName: String, signature: String)
     /// The last saved label.
@@ -104,6 +107,24 @@ public final class AccountEditor {
     /// Save the label (Return, or the field lost focus) when it changed. On
     /// failure the text stays as typed and `saveFailure` is `.label`.
     public func commitLabel() async {
+        await inTurn { await $0.saveLabelIfChanged() }
+    }
+
+    /// Make a save once the ones asked for before it are over.
+    ///
+    /// - Parameter save: Saves what the editor holds then, if that is not saved.
+    private func inTurn(_ save: @escaping @MainActor (AccountEditor) async -> Void) async {
+        let earlier: Task<Void, Never>? = lastSave
+        let turn: Task<Void, Never> = Task {
+            await earlier?.value
+            await save(self)
+        }
+        lastSave = turn
+        await turn.value
+    }
+
+    /// Save the label when it differs from what was last saved (`commitLabel`).
+    private func saveLabelIfChanged() async {
         let current: String = label
         guard current != savedLabel else {
             return
@@ -156,10 +177,15 @@ public final class AccountEditor {
         await saveIfChanged()
     }
 
-    /// Save both fields when either differs from what was last saved. On
-    /// failure the text stays as typed and `saveFailure` names the field: the
-    /// display name when it changed, else the signature.
+    /// Save both fields, in turn, when either differs from what was last
+    /// saved. On failure the text stays as typed and `saveFailure` names the
+    /// field: the display name when it changed, else the signature.
     private func saveIfChanged() async {
+        await inTurn { await $0.saveDetailsIfChanged() }
+    }
+
+    /// Save both fields now (`saveIfChanged`).
+    private func saveDetailsIfChanged() async {
         let current: (displayName: String, signature: String) = (displayName, signature)
         guard current != saved else {
             return
