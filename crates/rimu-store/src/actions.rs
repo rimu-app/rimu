@@ -629,6 +629,10 @@ impl Store {
                 lost_undos::note(tx, &queued.action, outcome)?;
             }
             revert(tx, &queued.action, queued.prev_flags)?;
+            if !unknown && refused != Refused::Later {
+                // It made no copy.
+                lost_undos::note_answer(tx, &queued.action)?;
+            }
             match (unknown, refused) {
                 (true, Refused::First | Refused::Later | Refused::Before) => {
                     change_back(tx, &queued.action, queued.prev_flags, true)
@@ -675,6 +679,8 @@ impl Store {
                     drop_queued(tx, opposite)?;
                     revert(tx, &queued.action, queued.prev_flags)?;
                 }
+                // It made no copy.
+                lost_undos::note_answer(tx, &queued.action)?;
             }
             Ok(true)
         })
@@ -781,6 +787,7 @@ fn complete(
             named.and_then(|(_, uidvalidity)| uidvalidity)
         ],
     )?;
+    lost_undos::note_answer(tx, action)?;
     lost_undos::note_done(tx, action)?;
     if let (Some(opposite), Some(_)) = (undone, named) {
         settle(tx, opposite)?;

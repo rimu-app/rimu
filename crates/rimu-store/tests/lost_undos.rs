@@ -480,6 +480,22 @@ impl Renamed {
         mailbox
     }
 
+    /// The folder with this name.
+    fn mailbox(&self, name: &str) -> MailboxId {
+        self.f.store.upsert_listed_mailbox(self.f.account, name, None, None).unwrap()
+    }
+
+    /// Send a move of the message from the new folder "Second", which may be the renamed
+    /// one, to another new one that was not read yet. Returns the move and that folder.
+    fn send_to(&self, name: &str) -> (ActionId, MailboxId) {
+        let second = self.folder("Second", 7);
+        let new = self.mailbox(name);
+        self.number(new, 7);
+        let action = self.f.store.enqueue_move(second, 1, new, 0, 0).unwrap();
+        assert!(self.f.store.claim_action(action).unwrap());
+        (action, new)
+    }
+
     /// The server does not have a folder any more.
     fn retire(&self, mailbox: MailboxId) {
         assert_eq!(self.f.store.retire_mailboxes(&[mailbox]).unwrap(), [mailbox]);
@@ -501,7 +517,7 @@ type Then = fn(&Renamed);
 fn a_move_does_not_count_if_another_folder_may_be_the_renamed_source() {
     // What happens, and whether it is told where the old copy is the only one, and
     // where only its numbers tell it.
-    let cases: [(&str, Then, [bool; 2]); 17] = [
+    let cases: [(&str, Then, [bool; 2]); 22] = [
         ("two alike", |r| {
             r.folder("Renamed", 7);
             r.move_on(r.folder("Second", 7), r.other);
@@ -587,6 +603,34 @@ fn a_move_does_not_count_if_another_folder_may_be_the_renamed_source() {
             let action = r.f.store.enqueue_move(r.folder("Second", 7), 1, new, 0, 0).unwrap();
             r.f.store.link_copy(&at(new, 8), 1).unwrap();
             r.f.store.complete_copied_action(action, 7, 20).unwrap();
+        }, [true, true]),
+        ("it is moved to the other, which is read while that is sent", |r| {
+            let (action, new) = r.send_to("Renamed");
+            r.f.store.link_copy(&at(new, 8), 1).unwrap();
+            r.f.store.complete_copied_action(action, 7, 20).unwrap();
+        }, [true, true]),
+        ("the same, and the server names no copy", |r| {
+            let (action, new) = r.send_to("New");
+            r.f.store.link_copy(&at(new, 8), 1).unwrap();
+            r.f.store.complete_action(action, None).unwrap();
+        }, [false, false]),
+        ("the same, and the server names that copy", |r| {
+            let (action, new) = r.send_to("New");
+            r.f.store.link_copy(&at(new, 8), 1).unwrap();
+            r.f.store.complete_copied_action(action, 7, 8).unwrap();
+        }, [false, false]),
+        ("the same, and the server refuses it", |r| {
+            let (action, new) = r.send_to("Renamed");
+            r.f.store.link_copy(&at(new, 8), 1).unwrap();
+            r.f.store.reject_action(action).unwrap();
+            r.move_on(r.mailbox("Second"), r.other);
+        }, [true, true]),
+        ("the same, and the server refuses it for now", |r| {
+            let (action, new) = r.send_to("Renamed");
+            r.f.store.link_copy(&at(new, 8), 1).unwrap();
+            assert!(r.f.store.postpone_action(action, "busy", true, 0).unwrap());
+            assert!(r.f.store.claim_action(action).unwrap());
+            r.f.store.complete_action(action, None).unwrap();
         }, [true, true]),
         ("copied by another client later", |r| {
             r.move_on(r.folder("Renamed", 7), r.other);

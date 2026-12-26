@@ -250,7 +250,8 @@ pub(crate) fn note_retired(tx: &Transaction<'_>, mailbox: MailboxId) -> Result<(
 /// Compare a copy that was found on the server with the sources that were deleted here.
 ///
 /// Inputs: the transaction, the mailbox, the UID and the message. To be called for
-/// every copy a reading stores, as it may be gone when the user moves another one on.
+/// every copy a reading stores, as it may be gone when the user moves another one on,
+/// and again when the server answered ([`note_answer`]).
 ///
 /// A new mailbox becomes the source of a note if the copy has the numbers of the old
 /// one, or if that was the only one there was. When a second copy fits as well, nobody
@@ -293,6 +294,24 @@ pub(crate) fn note_found(tx: &Transaction<'_>, mailbox: MailboxId, uid: i64, mes
              WHERE id = ?1",
         )?
         .execute(params![note, source, has_numbers])?;
+    }
+    Ok(())
+}
+
+/// Compare the copies in the mailbox an action was to put a message in once more
+/// ([`note_found`]), now that the server's answer tells which of them it made.
+///
+/// Inputs: the transaction and the action, whose row has the answer or is gone. To be
+/// called before [`note_done`].
+pub(crate) fn note_answer(tx: &Transaction<'_>, action: &Action) -> Result<()> {
+    let Some(dest) = action.kind.copies_to() else { return Ok(()) };
+    let message = action.doc_id as i64;
+    let copies = tx
+        .prepare_cached("SELECT uid FROM mailbox_message WHERE mailbox_id = ?1 AND message_id = ?2 AND uid > 0")?
+        .query_map([dest.0, message], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    for uid in copies {
+        note_found(tx, dest, uid, message)?;
     }
     Ok(())
 }
