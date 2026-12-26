@@ -148,6 +148,7 @@ public enum DarkenScript {
           }
           function luminance(rgb) { return 0.2126 * toLinear(rgb[0]) + 0.7152 * toLinear(rgb[1]) + 0.0722 * toLinear(rgb[2]); }
           function contrast(a, b) { var x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+          var pixel = \#(PageBackground.pixelFunction);
           // Computed colour string -> [r, g, b, alpha] or null.
           function parse(value) {
             if (!value) return null;
@@ -156,12 +157,9 @@ public enum DarkenScript {
               var p = m[1].split(/[\s,\/]+/).filter(Boolean).map(parseFloat);
               return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
             }
-            m = /^color\(srgb ([^)]+)\)$/.exec(value);
-            if (m) {
-              var q = m[1].split(/[\s\/]+/).filter(Boolean).map(parseFloat);
-              return [q[0] * 255, q[1] * 255, q[2] * 255, q.length > 3 ? q[3] : 1];
-            }
-            return null;
+            // Any other form (`oklch(…)`, `color(…)`): as WebKit paints it.
+            var q = pixel(value);
+            return [q[0], q[1], q[2], q[3] / 255];
           }
           function css(rgb, alpha) {
             return alpha < 1 ? 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + alpha + ')' : 'rgb(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ')';
@@ -340,7 +338,6 @@ public enum DarkenScript {
             // the light colours (and never finish in a view that is not drawn yet).
             writes.forEach(function (w) { w[0].style.setProperty('transition', 'none', 'important'); });
             writes.forEach(function (w) { w[0].style.setProperty(w[1], w[2], 'important'); });
-            root.style.setProperty('background-color', 'transparent', 'important');
             (\#(PageBackground.paintFunction))(css(pane, 1), root, document.body);
             root.style.setProperty('color-scheme', 'dark', 'important');
             global.rimuLiftTargets = targets;
