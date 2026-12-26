@@ -94,6 +94,10 @@ jobs:
         run: ./build-core.sh
       - name: Test the app
         run: swift test
+      - name: Test the build for the App Store
+        env:
+          RIMU_APP_STORE: 1
+        run: swift test --scratch-path .build/app-store
       - name: Test the packaging scripts
         run: python3 -m unittest discover -s scripts/tests
       - name: Package an unsigned app
@@ -108,3 +112,14 @@ jobs:
               Resources/LICENSE Resources/THIRD_PARTY_NOTICES.md Resources/LICENSES/rust-crates.md; do
               test -s "$contents/$file" || { echo "$file is missing from the app" >&2; exit 1; }
           done
+      - name: Package an unsigned app for the App Store
+        env:
+          RIMU_APP_STORE: 1
+        run: |
+          ./package.sh
+          app=build/app-store/Rimu.app
+          codesign --verify --deep --strict "$app"
+          codesign --display --entitlements - "$app" 2>/dev/null | grep -q com.apple.security.app-sandbox
+          if otool -L "$app/Contents/MacOS/Rimu" | grep -q Sparkle; then
+              echo "The App Store build links Sparkle" >&2; exit 1
+          fi

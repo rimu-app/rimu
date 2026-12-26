@@ -138,9 +138,7 @@ extension AppModel {
         do {
             _ = try await Background.run {
                 let data: Data = try service.rawMessage(messageId: id)
-                return try session.saveMarked(data, in: destination.deletingLastPathComponent()) { file in
-                    try AttachmentSession.install(file, replacing: destination)
-                }
+                return try session.saveMarked(data, to: destination)
             }
             return true
         } catch {

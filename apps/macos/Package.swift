@@ -5,8 +5,17 @@ import PackageDescription
 // For development the app links that dynamic library in place.
 let coreLibraryDirectory = "../../target/release"
 
+/// Whether this is the App Store build (RIMU_APP_STORE=1, see package.sh). The
+/// App Store updates its apps itself, so Sparkle is not linked and the code
+/// that uses it is left out.
+let appStore: Bool = Context.environment["RIMU_APP_STORE"] == "1"
+
 /// Compiler settings shared by the hand-written Swift targets.
-let strictSettings: [SwiftSetting] = [.enableUpcomingFeature("StrictConcurrency")]
+let strictSettings: [SwiftSetting] =
+    [.enableUpcomingFeature("StrictConcurrency")] + (appStore ? [.define("APP_STORE")] : [])
+
+/// Sparkle, for the builds that update themselves.
+let updaterDependencies: [Target.Dependency] = appStore ? [] : [.product(name: "Sparkle", package: "Sparkle")]
 
 let package = Package(
     name: "Rimu",
@@ -18,6 +27,7 @@ let package = Package(
     ],
     dependencies: [
         // Updates of the packaged app (the appcast, the download, the install); see docs/architecture.md.
+        // Listed in the App Store build too, so that Package.resolved stays the same.
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
     ],
     targets: [
@@ -36,7 +46,7 @@ let package = Package(
         // Models, views and the web view wrapper of the app; importable by tests.
         .target(
             name: "RimuUI",
-            dependencies: ["RimuCore", .product(name: "Sparkle", package: "Sparkle")],
+            dependencies: ["RimuCore"] + updaterDependencies,
             path: "Sources/RimuUI",
             swiftSettings: strictSettings
         ),
