@@ -258,3 +258,35 @@ fn a_draft_without_an_account_can_go_with_the_next_one() {
     assert_eq!(fixture.subjects(), (vec![], vec!["other".to_string()]));
     fixture.assert_files(&["other"]);
 }
+
+/// A draft has one permanent key from its first save on, whatever it goes
+/// through: edits, a sync that drops it while its window is open, the removal of its
+/// account, and another account. No two have the same.
+#[test]
+fn a_draft_keeps_its_key_wherever_it_goes() {
+    let f = Fixture::new();
+    let key = |table: &str, id: DraftId| -> String {
+        let sql = format!("SELECT key FROM {table} WHERE id = ?1");
+        f.store.read(|conn| Ok(conn.query_row(&sql, [id.0], |row| row.get(0))?)).unwrap()
+    };
+    let draft = f.save(f.gone, "one");
+    let first = key("draft", draft);
+    assert_eq!(first.len(), 32);
+    assert_ne!(key("draft", f.save(f.gone, "one")), first);
+    f.store.save_draft(Some(draft), &content(f.gone, "edited"), 2).unwrap();
+    assert_eq!(key("draft", draft), first);
+
+    let upload = f.store.drafts_to_upload(f.gone).unwrap().into_iter().find(|upload| upload.id == draft).unwrap();
+    assert!(f.store.mark_draft_uploaded(draft, upload.revision).unwrap());
+    let unchanged = crate::UnchangedDraft { id: draft, revision: upload.revision, message_id: upload.message_id };
+    assert!(f.store.drop_unchanged_draft(&unchanged).unwrap());
+    f.store.save_draft(Some(draft), &content(f.gone, "dropped"), 3).unwrap();
+    assert_eq!(key("draft", draft), first);
+
+    f.remove(&[]);
+    assert_eq!(key("left_draft", draft), first);
+    f.store.keep_left_draft(Some(draft), &content(NO_ACCOUNT, "left"), None, 4).unwrap();
+    assert_eq!(key("left_draft", draft), first);
+    let saved = f.store.save_draft(Some(draft), &content(f.other, "saved"), 5).unwrap();
+    assert_eq!(key("draft", saved), first);
+}

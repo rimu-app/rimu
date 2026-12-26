@@ -3,6 +3,7 @@
 //! What the store has wins over what the backup has; the backup only adds.
 //! Putting the same backup in twice adds nothing the second time. All rows
 //! are written in one transaction, so a failure leaves the store as it was.
+//! Two entries of one backup are two, however equal they are.
 //!
 //! Two kinds of backup come here ([`Origin`]). One of Rimu's own, put into
 //! the new database of a recovery, is taken as it is: account ids stay (the
@@ -116,6 +117,16 @@ struct Restore<'a> {
     incomplete: &'a BTreeSet<String>,
     /// The files found missing so far, by hash (hex).
     missing: HashSet<String>,
+    /// The permanent keys of the drafts and unsent messages that are in the
+    /// store by now.
+    keys: HashSet<String>,
+    /// Those that were in the store before.
+    keys_before: HashSet<String>,
+    /// The rows that stand for a draft of the backup by now, found or made. A
+    /// row stands for one only: two in one backup are never one.
+    taken_drafts: HashSet<i64>,
+    /// As [`Restore::taken_drafts`], for the messages in the outbox.
+    taken_messages: HashSet<i64>,
     /// What was done so far.
     report: RestoreReport,
 }
@@ -139,8 +150,9 @@ impl Store {
     /// Fill what a damaged database did not give up from Rimu's own backup.
     ///
     /// Inputs: the backup, the tables that could not be read whole and the
-    /// current time, Unix seconds. As [`Store::restore_backup`], and drafts
-    /// and rules put in without all of their parts get them back.
+    /// current time, Unix seconds. As [`Store::restore_backup`], and rules
+    /// that were salvaged switched off for a part that might be missing are on
+    /// again where the backup shows that they are whole.
     pub(super) fn complete_from_backup(
         &self,
         backup: &Backup,
@@ -216,8 +228,21 @@ impl Store {
                 }
             }
             let report = RestoreReport { unusable, omitted: backup.omitted, ..RestoreReport::default() };
-            let missing = HashSet::new();
-            let mut restore = Restore { store: self, tx, origin, now, files: &files, incomplete, missing, report };
+            let keys = permanent_keys(tx)?;
+            let mut restore = Restore {
+                store: self,
+                tx,
+                origin,
+                now,
+                files: &files,
+                incomplete,
+                missing: HashSet::new(),
+                keys_before: keys.clone(),
+                keys,
+                taken_drafts: HashSet::new(),
+                taken_messages: HashSet::new(),
+                report,
+            };
             restore.run(&data)?;
             Ok(restore.report)
         });
@@ -251,6 +276,14 @@ impl Store {
         });
         result.map_err(|error| failure.unwrap_or(BackupError::Store(error)))
     }
+}
+
+/// The permanent keys of the drafts and unsent messages of a store.
+fn permanent_keys(tx: &Transaction<'_>) -> Result<HashSet<String>> {
+    let sql = "SELECT key FROM draft UNION ALL SELECT key FROM left_draft UNION ALL SELECT key FROM outbox";
+    let mut stmt = tx.prepare(sql)?;
+    let keys = stmt.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(keys)
 }
 
 /// The content hash a backup's file name stands for.
@@ -413,6 +446,17 @@ impl Restore<'_> {
     fn lose(&mut self, file: &str, lost: LostFile) {
         self.miss(file);
         self.report.lost.add(lost);
+    }
+
+    /// The permanent key a draft or an unsent message is put back with.
+    ///
+    /// Input: the key in the backup. A row from Rimu's own backup keeps it,
+    /// unless another has it. Returns nothing for any other: it gets a new one.
+    fn permanent_key<'k>(&mut self, key: &'k str) -> &'k str {
+        match self.origin {
+            Origin::Own if self.keys.insert(key.to_string()) => key,
+            Origin::Own | Origin::ChosenFile => "",
+        }
     }
 
     /// Note a file as [`Restore::lose`] does, without which nothing is

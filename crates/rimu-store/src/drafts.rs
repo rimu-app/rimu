@@ -122,7 +122,7 @@ impl Store {
     /// Message-ID of its own, so what a window held is never lost and the
     /// other client's version stays too. A draft without an account
     /// ([`Store::left_drafts`]) becomes a new draft of the account, under
-    /// another id, and is gone from there in the same step. Returns
+    /// another id but with its permanent key, and is gone from there in the same step. Returns
     /// the draft's id, or [`StoreError::NotFound`] when the given id does
     /// not exist (for example because it was sent).
     pub fn save_draft(&self, id: Option<DraftId>, content: &DraftContent, now: i64) -> Result<DraftId> {
@@ -140,7 +140,10 @@ impl Store {
             };
             // One that had no account is a new draft of this one.
             let (draft, mut replaced) = write_draft(tx, id.filter(|_| left.is_none()), content, &hashes, now)?;
-            replaced.extend(left.into_iter().flatten());
+            if let Some(left) = left {
+                tx.execute("UPDATE draft SET key = ?2 WHERE id = ?1", params![draft.0, left.key])?;
+                replaced.extend(left.files);
+            }
             Ok((draft, replaced))
         });
         let (draft, replaced) = match written {
@@ -689,13 +692,15 @@ pub(crate) fn write_draft(
     hashes: &[ContentHash],
     now: i64,
 ) -> Result<(DraftId, Vec<ContentHash>)> {
-    let dropped_at: Option<i64> = match id {
+    let dropped: Option<(i64, String)> = match id {
         Some(id) => tx
-            .query_row("DELETE FROM draft_dropped WHERE draft_id = ?1 RETURNING revision", [id.0], |row| row.get(0))
+            .query_row("DELETE FROM draft_dropped WHERE draft_id = ?1 RETURNING revision, key", [id.0], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
             .optional()?,
         None => None,
     };
-    let (draft, replaced) = match id.filter(|_| dropped_at.is_none()) {
+    let (draft, replaced) = match id.filter(|_| dropped.is_none()) {
         Some(id) => {
             let mut replaced = attachment_hashes(tx, id)?;
             // Moved to another account: the old account's copy goes, as for a discarded draft.
@@ -760,8 +765,8 @@ pub(crate) fn write_draft(
         None => {
             tx.execute(
                 "INSERT INTO draft (account_id, to_list, cc_list, bcc_list, subject, markdown, in_reply_to, updated_at,
-                                    id, revision)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                    id, revision, key)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     content.account.0,
                     content.to.join("\n"),
@@ -773,7 +778,8 @@ pub(crate) fn write_draft(
                     now,
                     // Only a dropped draft has an id here.
                     id.map(|id| id.0),
-                    dropped_at.map_or(0, |revision| revision + 1)
+                    dropped.as_ref().map_or(0, |(revision, _)| revision + 1),
+                    dropped.as_ref().map_or("", |(_, key)| key.as_str())
                 ],
             )?;
             let draft = DraftId(tx.last_insert_rowid());
@@ -956,8 +962,8 @@ pub(crate) fn set_forward_target(tx: &Transaction<'_>, draft: DraftId, account: 
 /// ([`Store::left_drafts`]), which no server has. Returns whether it existed and
 /// the blob hashes of its attachments (to remove after the commit when unused).
 pub(crate) fn delete_draft_rows(tx: &Transaction<'_>, id: DraftId) -> Result<(bool, Vec<ContentHash>)> {
-    if let Some(hashes) = take_left_draft(tx, id)? {
-        return Ok((true, hashes));
+    if let Some(left) = take_left_draft(tx, id)? {
+        return Ok((true, left.files));
     }
     let mut hashes = attachment_hashes(tx, id)?;
     hashes.extend(drop_sent_copies(tx, id)?);

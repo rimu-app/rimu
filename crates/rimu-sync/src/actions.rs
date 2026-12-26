@@ -115,6 +115,9 @@ pub(crate) struct CopiedUid {
 /// Why an action on a renumbered mailbox is refused without being sent.
 pub(crate) const RENUMBERED: &str = "the mailbox was renumbered on the server";
 
+/// Why the undo of an added label is refused without being sent.
+const LABEL_GIVEN_AGAIN: &str = "the label was given again meanwhile";
+
 /// Why an action is held: its copy was stored by an earlier version of the
 /// app during a first download that did not finish, without the UIDVALIDITY.
 pub(crate) const NUMBERING_UNKNOWN: &str = "the mailbox's numbering is not known yet; it is checked by the next sync";
@@ -349,7 +352,9 @@ pub(crate) struct Server {
 /// ([`rimu_store::Store::claim_action_for`]): one undone up to then is not
 /// sent, nor is a label the message has by then. The undo of an added label
 /// is sent only while the copy that made is in the label's mailbox: Gmail takes
-/// a label off the message, whichever copy stands for it.
+/// a label off the message, whichever copy stands for it. The server is asked
+/// before the other mailbox is opened, and what a sync recorded since counts
+/// at the claim.
 /// Each command's tagged answer is read: a STORE or EXPUNGE refused with NO
 /// or BAD rejects the action, a closed connection is an error. Returns
 /// whether the server applied or refused it, or that it is held or gone;
@@ -383,7 +388,7 @@ async fn send<S: ImapStream>(
         match copied_moves::label_still_there(session, copy).await? {
             LabelFound::Own => {}
             LabelFound::None => return Ok(Sent::Applied(None)),
-            LabelFound::Another => return Ok(Sent::refused_unsent("the label was given again meanwhile")),
+            LabelFound::Another => return Ok(Sent::refused_unsent(LABEL_GIVEN_AGAIN)),
             LabelFound::Refused(reason) => return Ok(Sent::refused_before(reason)),
         }
     }
@@ -414,6 +419,7 @@ async fn send<S: ImapStream>(
     let known = match under_fence(core, fence, || core.store().claim_action_for(action.id, &target).map(Some))? {
         Some(Claim::Send(known)) => known,
         Some(Claim::HasLabel) => return Ok(Sent::Applied(None)),
+        Some(Claim::LabelReplaced) => return Ok(Sent::refused_unsent(LABEL_GIVEN_AGAIN)),
         Some(Claim::NotQueued) | None => return Ok(Sent::Gone),
     };
     match action.kind {

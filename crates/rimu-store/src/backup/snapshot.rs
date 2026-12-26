@@ -89,7 +89,7 @@ pub(super) mod tables {
         name: "draft",
         columns: &[
             "id", "account_id", "to_list", "cc_list", "bcc_list", "subject", "markdown", "in_reply_to", "updated_at",
-            "message_id", "dirty", "from_address", "forward_of", "quoted_html", "quoted_text", "adds_signature",
+            "message_id", "dirty", "from_address", "forward_of", "quoted_html", "quoted_text", "adds_signature", "key",
         ],
         key: &["id"],
     };
@@ -102,7 +102,7 @@ pub(super) mod tables {
         name: "left_draft",
         columns: &[
             "id", "to_list", "cc_list", "bcc_list", "subject", "markdown", "quoted_html", "quoted_text",
-            "adds_signature", "in_reply_to", "forward_of", "updated_at",
+            "adds_signature", "in_reply_to", "forward_of", "updated_at", "key",
         ],
         key: &["id"],
     };
@@ -126,6 +126,7 @@ pub(super) mod tables {
         columns: &[
             "id", "account_id", "content_hash", "mail_from", "rcpt_to", "subject", "state", "attempts", "last_error",
             "queued_at", "thread_anchor", "preview", "date_on_send", "sign", "signed_as", "footer",
+            "key",
         ],
         key: &["id"],
     };
@@ -224,6 +225,9 @@ pub(super) struct Snapshot {
     /// for them and their keys. No backup is made of such a database;
     /// recovery needs them.
     pub unread_templates: Vec<TemplateData>,
+    /// The accounts whose own row could not be read and of which there are
+    /// drafts or unsent messages: only these and the row id.
+    pub unread_accounts: Vec<AccountData>,
     /// The keys of the templates the user removed, as far as they are known.
     pub removed_templates: BTreeSet<String>,
     /// Where the files are, by hash (hex).
@@ -299,8 +303,9 @@ impl Snapshot {
         let (templates, unread_templates) = templates(&mut reader, template_files, &mut sources);
         let removed = raw_table::read(conn, &tables::TEMPLATE_REMOVED).rows;
         let removed_templates = removed.iter().filter_map(|row| row.text("key")).filter(|key| !key.is_empty()).collect();
+        let (accounts, unread_accounts) = accounts(&mut reader, &mut sources);
         let data = LocalData {
-            accounts: accounts(&mut reader, &mut sources),
+            accounts,
             left_drafts: left_drafts(&mut reader, &mut sources),
             templates,
             saved_searches: saved_searches(&mut reader),
@@ -311,7 +316,7 @@ impl Snapshot {
             pgp_keys: pgp_keys(&mut reader),
         };
         let (ids, incomplete) = (highest_ids(conn), reader.incomplete);
-        Self { data, ids, incomplete, unread_templates, removed_templates, sources }
+        Self { data, ids, incomplete, unread_templates, unread_accounts, removed_templates, sources }
     }
 
     /// Whether the templates read before, from the same database, are here too.
@@ -358,8 +363,13 @@ pub(super) fn highest_ids(conn: &Connection) -> HighestIds {
     }
 }
 
-/// The accounts with everything that belongs to them, by id.
-fn accounts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) -> Vec<AccountData> {
+/// The accounts with everything that belongs to them, by id. Returns them
+/// and, with nothing but these, those of which only drafts or unsent messages
+/// are there.
+fn accounts(
+    reader: &mut Reader<'_>,
+    sources: &mut HashMap<String, FileSource>,
+) -> (Vec<AccountData>, Vec<AccountData>) {
     let rows = reader.rows(&tables::ACCOUNT);
     let mut aliases = reader.rows_by(&tables::ACCOUNT_ADDRESS, "account_id");
     let mailbox_rows = reader.rows(&tables::MAILBOX);
@@ -379,6 +389,13 @@ fn accounts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) 
     let mut drafts = drafts(reader, sources);
     let mut outbox = reader.rows_by(&tables::OUTBOX, "account_id");
     let mut outbox_files = reader.rows_by(&tables::OUTBOX_FILE, "outbox_id");
+    let mut unsent = |messages: Option<Vec<RawRow>>| -> Vec<OutboxData> {
+        let messages = messages.unwrap_or_default().into_iter().filter_map(|message| {
+            let files = message.int("id").and_then(|id| outbox_files.remove(&id)).unwrap_or_default();
+            outbox_message(&message, files, sources)
+        });
+        messages.collect()
+    };
     let mut accounts = Vec::new();
     for row in rows {
         let (Some(id), Some(email)) = (row.int("id"), row.text("email")) else { continue };
@@ -396,10 +413,6 @@ fn accounts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) 
             sequence: answer.int("sequence").unwrap_or(0),
             answer: answer.int("answer").unwrap_or(-1),
             answered_at: answer.int("answered_at").unwrap_or(0),
-        });
-        let outbox = outbox.remove(&id).unwrap_or_default().into_iter().filter_map(|message| {
-            let files = message.int("id").and_then(|id| outbox_files.remove(&id)).unwrap_or_default();
-            outbox_message(&message, files, sources)
         });
         accounts.push(AccountData {
             id,
@@ -424,10 +437,18 @@ fn accounts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) 
             snoozes: snoozes.remove(&id).unwrap_or_default(),
             invite_answers: answers.collect(),
             drafts: drafts.remove(&id).unwrap_or_default(),
-            outbox: outbox.collect(),
+            outbox: unsent(outbox.remove(&id)),
         });
     }
-    accounts
+    let unread: BTreeSet<i64> = drafts.keys().chain(outbox.keys()).copied().collect();
+    let unread = unread.into_iter().map(|id| AccountData {
+        id,
+        drafts: drafts.remove(&id).unwrap_or_default(),
+        outbox: unsent(outbox.remove(&id)),
+        ..AccountData::default()
+    });
+    let unread = unread.collect();
+    (accounts, unread)
 }
 
 /// The rules by account, in the order they run. A rule whose conditions or
@@ -595,6 +616,7 @@ fn written_draft(
         })
     });
     DraftData {
+        key: row.text_or_empty("key"),
         to: lines(row, "to_list"),
         cc: lines(row, "cc_list"),
         bcc: lines(row, "bcc_list"),
@@ -634,6 +656,7 @@ fn outbox_message(
         });
     }
     Some(OutboxData {
+        key: row.text_or_empty("key"),
         file: message_file(row.bytes("content_hash")?, sources)?,
         mail_from: row.text_or_empty("mail_from"),
         rcpt_to: lines(row, "rcpt_to"),

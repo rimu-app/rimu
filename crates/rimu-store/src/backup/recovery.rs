@@ -34,11 +34,11 @@ use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 
 use super::automatic::{self, automatic_backups, timestamp, Files};
-use super::data::{LocalData, TemplateData, TemplateFileData};
+use super::data::{AccountData, LocalData, TemplateData, TemplateFileData};
 use super::error::BackupError;
 use super::format::Backup;
 use super::omissions::LostFiles;
-use super::recovery_templates;
+use super::{recovery_drafts, recovery_outbox, recovery_templates};
 use super::restore::{message_file, Origin, RestoreReport};
 use super::snapshot::{tables, Snapshot};
 use crate::blobs::{BlobStore, ContentHash};
@@ -112,6 +112,10 @@ struct Plan {
     unread_templates: Vec<TemplateData>,
     /// The keys of the templates the user removed.
     removed_templates: BTreeSet<String>,
+    /// The accounts whose own row could not be read, each with its id and the
+    /// drafts and unsent messages that could. Not every version wrote them.
+    #[serde(default)]
+    unread_accounts: Vec<AccountData>,
 }
 
 /// What the plan of an earlier version says.
@@ -234,9 +238,12 @@ fn complete_plan(places: &RecoveryPlaces, work: &Path, earlier: EarlierPlan) -> 
     let copy = open_copy(work).map(|(conn, version)| read_copy(&conn, &templates, version));
     let listed = earlier.unread_templates();
     let copy = copy.filter(|copy| copy.has_templates_of(&salvaged, &listed));
-    let (unread_templates, removed_templates) =
-        copy.map_or((listed, BTreeSet::new()), |copy| (copy.unread_templates, copy.removed_templates));
-    Ok(Plan { folder: earlier.folder, incomplete: earlier.incomplete, unread_templates, removed_templates })
+    let (unread_templates, removed_templates, unread_accounts) = match copy {
+        Some(copy) => (copy.unread_templates, copy.removed_templates, copy.unread_accounts),
+        None => (listed, BTreeSet::new(), Vec::new()),
+    };
+    let EarlierPlan { folder, incomplete, stray_template_files: _ } = earlier;
+    Ok(Plan { folder, incomplete, unread_templates, removed_templates, unread_accounts })
 }
 
 /// Steps 1 and 2: read what can be read from a copy of the damaged files.
@@ -286,6 +293,7 @@ fn read_damaged(
         incomplete: snapshot.incomplete.iter().map(|table| table.to_string()).chain(earlier.incomplete).collect(),
         unread_templates: snapshot.unread_templates,
         removed_templates: snapshot.removed_templates,
+        unread_accounts: snapshot.unread_accounts,
     };
     let path = work.join(PLAN);
     let json = serde_json::to_vec(&plan).map_err(|e| BackupError::Damaged(e.to_string()))?;
@@ -391,12 +399,20 @@ fn rebuild(
         &plan.incomplete,
         &directory,
     );
+    let mut lost_files = lost_files;
+    let read = addresses(&salvaged.data);
+    if let Some(backup) = &mut backup {
+        name_unread_accounts(salvaged.data_mut(), &backup.data, &plan.unread_accounts);
+        let unclear = recovery_drafts::settle(salvaged.data_mut(), backup.data_mut(), &plan.incomplete, messages);
+        lost_files.join(&unclear);
+        recovery_outbox::settle(salvaged.data_mut(), backup.data_mut(), &plan.incomplete);
+    }
     let mut fetched = files_on_disk(&mut salvaged, messages, &directory)?;
     fetched.extend(fetch_files(&mut salvaged, messages, &places.backups)?);
     let salvaged_report = store.restore_backup(&salvaged, Origin::Own, now)?;
     let mut from_backup = None;
     if let Some(mut backup) = backup {
-        keep_incomplete(backup.data_mut(), &salvaged.data, &plan.incomplete);
+        keep_incomplete(backup.data_mut(), &read, &plan.incomplete);
         fetched.extend(files_on_disk(&mut backup, messages, &directory)?);
         fetched.extend(fetch_files(&mut backup, messages, &places.backups)?);
         let report = store.complete_from_backup(&backup, &plan.incomplete, now)?;
@@ -523,21 +539,56 @@ fn fetch_files(backup: &mut Backup, messages: &BlobStore, backups: &Path) -> Res
     Ok(fetched)
 }
 
+/// The addresses of the accounts of the data, in one spelling
+/// ([`rimu_model::mailbox_key`]).
+fn addresses(data: &LocalData) -> BTreeSet<String> {
+    data.accounts.iter().map(|account| rimu_model::mailbox_key(&account.email)).collect()
+}
+
+/// Add the accounts whose own row could not be read to the salvaged data,
+/// with what the backup knows of them: then it is known which of their drafts
+/// and unsent messages there are.
+///
+/// Inputs: the salvaged data, that of the backup and the accounts, each with
+/// its id, which is never given to another. One the backup does not have is
+/// passed over. The rest that belongs to it comes from the backup later.
+fn name_unread_accounts(salvaged: &mut LocalData, backup: &LocalData, unread: &[AccountData]) {
+    let read = addresses(salvaged);
+    for account in unread {
+        let known = backup.accounts.iter().find(|known| {
+            known.id == account.id && !read.contains(&rimu_model::mailbox_key(&known.email))
+        });
+        let Some(known) = known else { continue };
+        salvaged.accounts.push(AccountData {
+            drafts: account.drafts.clone(),
+            outbox: account.outbox.clone(),
+            aliases: Vec::new(),
+            rules: Vec::new(),
+            snoozes: Vec::new(),
+            invite_answers: Vec::new(),
+            ..known.clone()
+        });
+    }
+}
+
 /// Leave in a backup only what the damaged database may have held and did
 /// not give up. The rest was read whole, and what the backup has beyond it
-/// was deleted by the user since.
+/// was deleted by the user since. Drafts, unsent messages and templates are
+/// settled before (`recovery_drafts.rs`, `recovery_outbox.rs`,
+/// `recovery_templates.rs`).
 ///
-/// Inputs: the backup's data, the data read from the damaged database and
-/// the tables that could not be read whole.
-fn keep_incomplete(data: &mut LocalData, salvaged: &LocalData, incomplete: &BTreeSet<String>) {
+/// Inputs: the backup's data, the addresses of the accounts whose own row was
+/// read ([`addresses`]) and the tables that could not be read whole.
+fn keep_incomplete(data: &mut LocalData, read: &BTreeSet<String>, incomplete: &BTreeSet<String>) {
     let missing = |list: &[super::raw_table::Table]| list.iter().any(|table| incomplete.contains(table.name));
-    // Rows of an account whose own row is gone were not taken over either.
-    let accounts = missing(&[tables::ACCOUNT]);
+    if !missing(&[tables::ACCOUNT]) {
+        // An account the damaged database does not have was removed.
+        data.accounts.retain(|account| read.contains(&rimu_model::mailbox_key(&account.email)));
+    }
     let messages = incomplete.contains("message") || incomplete.contains("thread");
-    let waiting: BTreeSet<&str> =
-        salvaged.accounts.iter().flat_map(|account| &account.outbox).map(|message| message.file.as_str()).collect();
     for account in &mut data.accounts {
-        if !accounts {
+        // Rows of an account whose own row is gone were not taken over either.
+        if read.contains(&rimu_model::mailbox_key(&account.email)) {
             if !missing(&[tables::ACCOUNT_ADDRESS]) {
                 account.aliases.clear();
             }
@@ -550,31 +601,11 @@ fn keep_incomplete(data: &mut LocalData, salvaged: &LocalData, incomplete: &BTre
             if !missing(&[tables::INVITE_ANSWER]) {
                 account.invite_answers.clear();
             }
-            if !missing(&[tables::DRAFT, tables::DRAFT_ATTACHMENT]) {
-                account.drafts.clear();
-            }
-            if !missing(&[tables::OUTBOX, tables::OUTBOX_FILE]) {
-                account.outbox.clear();
-            } else if !missing(&[tables::OUTBOX]) {
-                // For their files only; any other was sent or discarded since.
-                account.outbox.retain(|message| waiting.contains(message.file.as_str()));
-            }
-        }
-    }
-    if !accounts {
-        // An account the damaged database does not have was removed, and an
-        // empty name or signature is as the user left it.
-        let known: BTreeSet<String> =
-            salvaged.accounts.iter().map(|account| rimu_model::mailbox_key(&account.email)).collect();
-        data.accounts.retain(|account| known.contains(&rimu_model::mailbox_key(&account.email)));
-        for account in &mut data.accounts {
+            // Empty ones are as the user left them.
             account.signature.clear();
             account.display_name.clear();
             account.label.clear();
         }
-    }
-    if !missing(&[tables::LEFT_DRAFT, tables::LEFT_DRAFT_ATTACHMENT]) {
-        data.left_drafts.clear();
     }
     if !missing(&[tables::TEMPLATE, tables::TEMPLATE_FILE]) {
         data.templates.clear();

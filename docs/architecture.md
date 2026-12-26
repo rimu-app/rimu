@@ -268,7 +268,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   before the undo of an added label is sent, also again after a refusal, the
   label's mailbox is asked for the copy that label made
   (`ActionTarget::label_copy`, `label_still_there`). With another copy in its
-  place the undo is given up; without any the label is off already.
+  place the undo is given up; without any the label is off already. The undo
+  then waits for the mailbox it is sent through, so what a sync recorded in the
+  label's mailbox meanwhile is looked at once more at the claim
+  (`Claim::LabelReplaced`).
 - `action_batch` (migration 0060): actions on many messages at once ("mark
   all as read"). The batch is what the app shows and undoes; its actions are
   ordinary `action` rows with `batch_id`, one per copy, written with the
@@ -369,7 +372,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   is then dropped, so it is shown once. Mail that starts a conversation has
   no anchor and shows only in the Outbox until delivered.
 - `draft` and `draft_attachment`: drafts being written, saved locally as the
-  user types, with attachment bytes in the same content-addressed files. A
+  user types, with attachment bytes in the same content-addressed files. Each
+  has a random permanent key (`draft.key`, migration 0087, given by a trigger),
+  as an unsent message has in `outbox`: it stays when the draft is edited,
+  loses its account or gets another one, backups note it, and it is how a
+  recovery knows a draft again. A
   forward also keeps its original apart from the Markdown (`quoted_html`,
   `quoted_text`, migration 0022; see "Forwarding").
   An image's "Reduce file size" choice is stored per attachment
@@ -446,7 +453,7 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   Drafts are dropped only when unchanged since their upload, right after the
   Drafts mailbox was synced (`settle_drafts`, `SyncReport::drafts_settled`),
   and for a missing copy only once the server confirms that it is gone. A
-  dropped draft may be open in a window: its id stays in `draft_dropped`,
+  dropped draft may be open in a window: its id and key stay in `draft_dropped`,
   and saving under it creates the draft again with a Message-ID of its own.
   Sending or discarding it ends that. A draft from before migration 0052 has
   no copies known (`copies_unrecorded`, migration 0065, on the draft and its
@@ -551,7 +558,7 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   with the account, as drafts without an account (`left_draft`,
   `left_draft_attachment`, migration 0081; `left_drafts.rs`). They have their
   own tables, which no list, sync, upload or search reads, and keep the id
-  they had in `draft`. One leaves in the transaction that saves it in an
+  and the key they had in `draft`. One leaves in the transaction that saves it in an
   account, queues it or throws it away (`Store::save_draft`, the outbox's
   `enqueue`, `Store::delete_draft`, each called with that id), so after a
   crash it is in one place. Its files count as used (`BLOB_IN_USE`).
@@ -701,8 +708,7 @@ either; a recovery reads them from the damaged database and puts them into the
 new one, since the next recovery may read the same backup.
 
 A draft without an account (its account was removed) is put back without one,
-once: not when an account has a draft with the same recipients, subject and
-text by then. It counts as a draft in the summary and the reports. The message
+once: an import adds none that is equal to a draft an account has by then. It counts as a draft in the summary and the reports. The message
 it answers is linked again only when that is stored already.
 
 `snapshot_tests.rs` compares both lists with the schema: a new table or column
@@ -766,9 +772,13 @@ empty store makes none either.
 
 An export is the same file. An import merges, in one transaction, after an
 automatic backup of the present state. What is there always wins: only empty
-names and signatures are filled, equal entries are skipped, a template whose
+names and signatures are filled, entries the store has are skipped, a template whose
 name is taken becomes "Name (2)", a rule whose name is taken by a different one
-is added switched off. Importing a file twice adds nothing; files of templates
+is added switched off. A draft is equal by its `Message-ID`, or by recipients,
+subject, text and files; an unsent message by its raw message, sender and
+recipients. Two entries of one file are two, however equal they are: each entry
+of the store stands for one of them only. A file that a draft has twice comes
+back twice, in its place and with its content id each time. Importing a file twice adds nothing; files of templates
 that neither the store nor the file has are reported each time. Templates are
 equal only when their files are, by name and by hash; a backup may know the hash
 of bytes it lacks, and a file that is gone on either side still has its name.
@@ -827,6 +837,26 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    tables only, the newest automatic backup that is whole. What the user
    deleted since that backup stays deleted wherever the table could be read;
    from a table that could not be read whole, deleted entries may come back.
+   Drafts are known by their permanent key, in an account and without one
+   (`recovery_drafts.rs`): one that is not among those read stays away with its
+   files, unless its own table could not be read whole, and one that is there gets the
+   files the backup has for it, where that table could not be read. If it was
+   saved again since the backup, a file the user may have taken out goes back
+   only while its bytes are still on this Mac and nothing else has them; a
+   picture the text no longer shows does not. In a database or a backup
+   from before the keys a saved draft is known by its `Message-ID`, and one
+   without an account by its text together with the time it was saved, or by
+   the text alone if no other has it and the bytes are still here. Any
+   other file is told as lost, of no particular draft
+   (`LostFile::DraftAttachment`).
+   Everything read from one database goes in, equal or not; only a permanent
+   key says that a row of the backup is there already.
+   Where the row of an account could not be read, its drafts and unsent
+   messages are read all the same (`Plan::unread_accounts`) and the backup
+   says whose they are, by the id of the account.
+   Unsent messages go the same way, account by account
+   (`recovery_outbox.rs`); from before the keys one is known by its raw
+   message, sender and recipients in its account.
    Templates are two tables, put together by the permanent key that both have
    and the backup too (`recovery_templates.rs`). One that was read gets back
    the files the backup has for it. One that was not comes back from the
