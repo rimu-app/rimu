@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The menus, built from `MailCommand` so they match the palette and keys:
-/// Rimu › Check for Updates… (under About), File (New Message, Add Account…, and Print… with Print Conversation…, Save Message…, Show Headers and Show Raw Message), Edit › Undo and Redo (which go to the
+/// Rimu › Check for Updates… (under About, not in a build from the App Store), File (New Message, Add Account…, and Print… with Print Conversation…, Save Message…, Show Headers and Show Raw Message), Edit › Undo and Redo (which go to the
 /// text being edited while one has the keyboard), Find in Message, Find Next and Find Previous, a Message menu and a
 /// Mailbox menu. Only shortcuts with Command are menu key equivalents;
 /// single-key shortcuts are handled by the main window (so they never take
@@ -27,7 +27,9 @@ public struct RimuCommands: Commands {
     /// The menus.
     public var body: some Commands {
         CommandGroup(after: .appInfo) {
-            CheckForUpdatesMenuItem()
+            if Distribution.current.updatesItself {
+                CheckForUpdatesMenuItem()
+            }
         }
         CommandGroup(replacing: .appSettings) {
             SettingsMenuItem()
