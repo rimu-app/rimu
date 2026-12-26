@@ -3,11 +3,11 @@
 use std::borrow::Cow;
 
 use mail_parser::{AddressList, Message, PartKind, TextList};
-use rimu_model::{Address, ParsedAttachment, ParsedMessage};
+use rimu_model::{message_id_as_kept, Address, ParsedAttachment, ParsedMessage};
 
 use crate::charset::{extractor_bytes, part_text};
 use crate::files::{message_files, MessageFile};
-use crate::ids::{normalize_message_id, synthetic_message_id};
+use crate::ids::{normalize_content_id, synthetic_message_id};
 use crate::stray_tags::without_stray_tags;
 use crate::text::{honest_name, is_html_document, preview_of, truncate_chars};
 use crate::unwrapped::with_message;
@@ -140,7 +140,7 @@ fn parse_for(raw: &[u8], extract: Extractor<'_>, body_use: BodyUse) -> Option<Pa
 /// and what the body text is for. Returns the message.
 fn parsed_form(msg: &Message<'_>, raw: &[u8], extract: Extractor<'_>, body_use: BodyUse) -> ParsedMessage {
     let body_cap = body_use.cap();
-    let message_id = match msg.message_id().map(normalize_message_id) {
+    let message_id = match msg.message_id().map(message_id_as_kept) {
         Some(id) if !id.is_empty() => id,
         Some(_) | None => synthetic_message_id(raw),
     };
@@ -222,12 +222,13 @@ fn has_html_part(msg: &Message<'_>) -> bool {
 /// Read a header holding one or more message ids.
 ///
 /// Input: the parsed `In-Reply-To` or `References` value, if present. Returns
-/// the normalized, non-empty ids in header order.
+/// the non-empty ids in header order, as Rimu keeps them
+/// ([`rimu_model::message_id_as_kept`]).
 fn id_list(value: Option<TextList<'_>>) -> Vec<String> {
     let Some(list) = value else { return Vec::new() };
     list.iter()
         .flat_map(|chunk| chunk.split_whitespace())
-        .map(normalize_message_id)
+        .map(message_id_as_kept)
         .filter(|id| !id.is_empty())
         .collect()
 }
@@ -276,7 +277,7 @@ fn attachment_of(
         .unwrap_or_else(|| "application/octet-stream".to_string())
         .to_lowercase();
     let filename = part.attachment_name().and_then(honest_name);
-    let content_id = part.content_id().map(normalize_message_id).filter(|s| !s.is_empty());
+    let content_id = part.content_id().map(normalize_content_id).filter(|s| !s.is_empty());
 
     match part.kind() {
         PartKind::Message(nested) => {

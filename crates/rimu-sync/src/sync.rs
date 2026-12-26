@@ -879,17 +879,14 @@ async fn stored_copies_match<S: ImapStream>(
 /// Whether a stored `Message-ID` is the one the server reports.
 ///
 /// Inputs: the stored id (bare, or synthetic for a message without one)
-/// and the server's raw `ENVELOPE` value, if any. The server's is compared
-/// without whitespace and angle brackets, as ids are stored. Returns true
-/// when they are the same id, or both say the message has none.
+/// and the server's raw `ENVELOPE` value, if any, which is compared as ids
+/// are stored ([`rimu_model::message_id_as_kept`]). Returns true when they
+/// are the same id, or both say the message has none.
 fn same_message_id(stored: &str, server: Option<&[u8]>) -> bool {
     let server = server.map(|raw| String::from_utf8_lossy(raw).into_owned()).unwrap_or_default();
-    let server = server.trim().trim_start_matches('<').trim_end_matches('>').trim();
-    if stored.ends_with("@synthetic") && stored.starts_with("rimu-") {
-        server.is_empty()
-    } else {
-        server == stored
-    }
+    let server = rimu_model::message_id_as_kept(&server);
+    // A draft made from such a message was uploaded with the synthetic id.
+    server == stored || (server.is_empty() && rimu_model::synthetic_id_tail(stored).is_some())
 }
 
 /// Whether a mailbox the server refused to open was renamed or deleted by

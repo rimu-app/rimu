@@ -4,7 +4,7 @@ use mail_parser::PartKind;
 
 use crate::charset::part_text;
 use crate::files::message_files;
-use crate::ids::normalize_message_id;
+use crate::ids::normalize_content_id;
 use crate::text::honest_name;
 use crate::unwrapped::with_message;
 
@@ -162,9 +162,9 @@ fn text_as_html(text: &str) -> String {
 /// one, except that a part declared as something other than an image whose
 /// bytes are an image is reported as that image (see `sniff_image`).
 pub fn inline_part(raw: &[u8], content_id: &str) -> Option<InlinePart> {
-    let wanted = normalize_message_id(content_id);
+    let wanted = normalize_content_id(content_id);
     with_message(raw, |msg| {
-        let id_of = |part: &mail_parser::MessagePart<'_>| part.content_id().map(normalize_message_id);
+        let id_of = |part: &mail_parser::MessagePart<'_>| part.content_id().map(normalize_content_id);
         let part = msg
             .parts()
             .find(|part| id_of(part).as_deref() == Some(wanted.as_str()))

@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 rimu-core.workspace = true
+rimu-model.workspace = true
 rimu-store.workspace = true
 # Its small DNS client: MX and SRV questions during account setup.
 rimu-logo.workspace = true
@@ -36,7 +37,6 @@ serde_json.workspace = true
 # Reads the Date of messages the fake SMTP server received.
 rimu-mime.workspace = true
 tempfile.workspace = true
-rimu-model.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 # Leaves outbox rows as an older schema had them in the signing tests.
 rusqlite = { version = "0.43", features = ["bundled"] }

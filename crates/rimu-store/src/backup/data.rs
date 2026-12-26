@@ -475,6 +475,23 @@ impl LocalData {
         self.accounts.iter_mut().flat_map(|account| &mut account.drafts).chain(&mut self.left_drafts)
     }
 
+    /// Bring every `Message-ID` into the form the store keeps
+    /// ([`rimu_model::message_id_as_kept`]).
+    ///
+    /// An earlier version may have written the backup, or the database a
+    /// recovery read. The ids are compared with those of stored and of newly
+    /// downloaded mail.
+    pub(super) fn keep_message_ids(&mut self) {
+        let keep = |id: &mut String| *id = rimu_model::message_id_as_kept(id);
+        for account in &mut self.accounts {
+            account.snoozes.iter_mut().flat_map(|snooze| &mut snooze.messages).for_each(keep);
+            account.outbox.iter_mut().flat_map(|message| &mut message.thread_anchor).for_each(keep);
+        }
+        for draft in self.all_drafts_mut() {
+            [&mut draft.message_id, &mut draft.reply_to, &mut draft.forward_of].into_iter().flatten().for_each(keep);
+        }
+    }
+
     /// Forget which files are from a list in the row of what has them. A backup
     /// does not say it: only a recovery asks, of what it salvaged itself.
     pub(super) fn forget_file_lists(&mut self) {
