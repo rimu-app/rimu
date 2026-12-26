@@ -3473,6 +3473,8 @@ Sending encrypted mail is a later slice; signing what is sent is under
   the two it is (`withhold_unreadable`). What is left is a stand-in
   (`TextSource::StandIn`, stored as encrypted with `encryption_known` 0): it
   is read again when the message was downloaded anew and at the next launch.
+  Earlier versions stored a stand-in as read; a row with that text (no
+  subject, "Encrypted message") counts as one again (migration 0085).
   What a rule may go by is a question of its own, also with the setting on:
   of a row that is withheld or has a stand-in only the sender is known
   (`InboxMessage::is_unknown`). The rules look at such a message first, and
