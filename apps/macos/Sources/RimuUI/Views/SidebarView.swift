@@ -15,7 +15,7 @@ struct SidebarView: View {
     /// Collapses the sidebar.
     let onCollapse: () -> Void
     /// Finds the saved search under a right-click, for its menu.
-    @State private var rightClicks: RowRightClicks = RowRightClicks()
+    @State private var rightClicks: RowRightClicks<RowMenuSubject> = RowRightClicks()
 
     /// The sidebar column.
     var body: some View {

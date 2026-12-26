@@ -65,7 +65,7 @@ extension AppModel {
     }
 
     /// Remove an imported theme and offer undo ("Removed <name>"); removing
-    /// the selected theme switches to Arctic.
+    /// the selected theme switches to the default.
     ///
     /// - Parameter name: The theme's name.
     public func removeTheme(_ name: String) {

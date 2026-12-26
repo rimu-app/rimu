@@ -70,7 +70,6 @@ final class DarkenWebTests: XCTestCase {
         let container: NSView = NSView(frame: CGRect(x: 0, y: 0, width: 600, height: 300))
         container.addSubview(webView)
         window.contentView = container
-        MessageWebView.makeTransparent(webView)
         let coordinator: MessageWebView.Coordinator = MessageWebView.Coordinator(
             schemeHandler: schemeHandler, navigationGuard: NavigationGuard(openExternally: { _ in }), imageMenu: ImageMenuController())
         webView.navigationDelegate = coordinator.navigationGuard
@@ -422,7 +421,7 @@ final class DarkenWebTests: XCTestCase {
         XCTAssertEqual(first.borders, 4)
         XCTAssertEqual(first.images, 0)
         XCTAssertEqual(first.candidates, [])
-        XCTAssertEqual(DarkenScript.call(pane: ThemeColor(rgba: 0x0F17_20FF)), "rimuDarken({pane:[15,23,32],transparentRoot:true})")
+        XCTAssertEqual(DarkenScript.call(pane: ThemeColor(rgba: 0x0F17_20FF)), "rimuDarken({pane:[15,23,32]})")
         XCTAssertNil(DarkenScript.Summary(value: "no"))
     }
 

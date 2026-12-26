@@ -37,8 +37,8 @@ import WebKit
 ///   (`ImageLifter`, `ImageLift`) and puts the result in with `setLifted`.
 /// - The app's own elements (blocked-image placeholders, search matches)
 ///   are left alone: they follow the theme already.
-/// - Last, the root is made transparent (or the pane's colour) and switched
-///   to `color-scheme: dark`.
+/// - Last, the page gets the pane's colour under its own background
+///   (`PageBackground`) and the root is switched to `color-scheme: dark`.
 @MainActor
 public enum DarkenScript {
     /// The isolated content world the script runs in.
@@ -106,8 +106,7 @@ public enum DarkenScript {
 
     /// The script's source: defines `rimuDarken(options)` in the world's
     /// global scope. `options.pane` is the pane's colour as `[r, g, b]`
-    /// (0...255); `options.transparentRoot` leaves the root transparent
-    /// instead of painting it with that colour. It returns the summary and
+    /// (0...255). It returns the summary and
     /// keeps the candidate pictures in the world's `rimuLiftTargets`;
     /// `rimuSetLifted(index, url)` then replaces one, if it still shows the
     /// address it had, keeping the density a `srcset` gave it.
@@ -341,7 +340,8 @@ public enum DarkenScript {
             // the light colours (and never finish in a view that is not drawn yet).
             writes.forEach(function (w) { w[0].style.setProperty('transition', 'none', 'important'); });
             writes.forEach(function (w) { w[0].style.setProperty(w[1], w[2], 'important'); });
-            root.style.setProperty('background-color', options && options.transparentRoot ? 'transparent' : css(pane, 1), 'important');
+            root.style.setProperty('background-color', 'transparent', 'important');
+            (\#(PageBackground.paintFunction))(css(pane, 1), root, document.body);
             root.style.setProperty('color-scheme', 'dark', 'important');
             global.rimuLiftTargets = targets;
             summary.candidates = targets.map(function (t, index) { return { index: index, src: t.src }; });
@@ -370,14 +370,13 @@ public enum DarkenScript {
         })(globalThis);
         """#
 
-    /// The call that darkens the loaded document onto a pane colour, leaving
-    /// the root transparent so the pane itself shows.
+    /// The call that darkens the loaded document onto a pane colour.
     ///
     /// - Parameter pane: The colour of the surface the body is drawn on.
     /// - Returns: The JavaScript expression, for example
-    ///   `rimuDarken({pane:[15,23,32],transparentRoot:true})`.
+    ///   `rimuDarken({pane:[15,23,32]})`.
     static func call(pane: ThemeColor) -> String {
-        "rimuDarken({pane:[\(pane.red),\(pane.green),\(pane.blue)],transparentRoot:true})"
+        "rimuDarken({pane:[\(pane.red),\(pane.green),\(pane.blue)]})"
     }
 
     /// Put a natively lifted picture in place of a candidate of the last run.

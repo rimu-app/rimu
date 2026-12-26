@@ -188,7 +188,8 @@ one account ([how they run](docs/architecture.md#rules)).
   the next sync if it is still in the Inbox. Mail already there when a rule is
   made is left alone unless you ask for it when saving.
 - Every matching rule runs, in the order of the list; if several would move
-  the message, the first one wins.
+  the message, the first one wins. Drag a rule to change the order within its
+  account, or right-click it for Move Up and Move Down.
 - Window › Show Activity lists what rules did, and rules that could not run
   because their label or folder is gone.
 
@@ -247,7 +248,7 @@ and edit the file: UTF-8 JSON, at most 64 KB.
 | others | `highlight/match`, `icon/facet`, `toggle/knob-on` |
 
 "Else" names the colour a missing one takes from the same mode. Any other
-missing colour comes from Arctic, the default theme.
+missing colour comes from the Arctic theme.
 
 ## Code layout
 
