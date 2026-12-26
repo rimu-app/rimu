@@ -16,10 +16,10 @@ final class ThemeFlowTests: XCTestCase {
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
     }
 
-    /// Remove it, put Arctic back and let the app follow the system again.
+    /// Remove it, put the default theme back and let the app follow the system again.
     override func tearDown() async throws {
         try? FileManager.default.removeItem(at: scratch)
-        ActiveTheme.shared.apply(BuiltInThemes.arctic)
+        ActiveTheme.shared.apply(BuiltInThemes.standard)
         NSApp?.appearance = nil
     }
 
@@ -83,7 +83,7 @@ final class ThemeFlowTests: XCTestCase {
         XCTAssertFalse(cancelled)
     }
 
-    /// Removing the selected theme switches to Arctic and offers "Removed <name>";
+    /// Removing the selected theme switches to the default and offers "Removed <name>";
     /// Undo restores the theme and the selection.
     func testRemoveWithUndo() async throws {
         let model: AppModel = await makeModel()
@@ -94,7 +94,7 @@ final class ThemeFlowTests: XCTestCase {
         model.removeTheme("Night")
         XCTAssertEqual(model.undo.offer?.label, "Removed Night")
         XCTAssertTrue(model.undo.offer.map(UndoToastStyle.showsInSettings) ?? false)
-        XCTAssertEqual(ActiveTheme.shared.theme.name, "Arctic")
+        XCTAssertEqual(ActiveTheme.shared.theme.name, "Mono")
         XCTAssertFalse(model.themes.themes.contains { $0.name == "Night" })
         await model.undoFromBar()
         XCTAssertEqual(model.themes.active.name, "Night")

@@ -241,7 +241,7 @@ and edit the file: UTF-8 JSON, at most 64 KB.
 | others | `highlight/match`, `icon/facet`, `toggle/knob-on` |
 
 "Else" names the colour a missing one takes from the same mode. Any other
-missing colour comes from Arctic, the default theme.
+missing colour comes from the Arctic theme.
 
 ## Code layout
 
