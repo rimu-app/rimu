@@ -40,11 +40,40 @@ pub(super) struct RawTable {
 }
 
 impl RawRow {
-    /// A text column; `None` when it is NULL, absent or no text.
+    /// A text column; `None` when it is NULL or absent.
+    ///
+    /// Bytes or a number are there only through damage. They read as in SQLite's
+    /// own conversion to text, with bytes that are no UTF-8 replaced: what the
+    /// user wrote may be in them, and what makes no sense is for the caller to
+    /// find out ([`RawRow::is_garbled`]).
     pub fn text(&self, column: &str) -> Option<String> {
+        match self.0.get(column)? {
+            Value::Text(text) => Some(text.clone()),
+            Value::Blob(bytes) => Some(String::from_utf8_lossy(bytes).into_owned()),
+            Value::Integer(number) => Some(number.to_string()),
+            Value::Real(number) => Some(number.to_string()),
+            Value::Null => None,
+        }
+    }
+
+    /// Whether a text column has something else than text that is UTF-8.
+    pub fn is_garbled(&self, column: &str) -> bool {
         match self.0.get(column) {
-            Some(Value::Text(text)) => Some(text.clone()),
-            Some(Value::Null | Value::Integer(_) | Value::Real(_) | Value::Blob(_)) | None => None,
+            Some(Value::Blob(_) | Value::Integer(_) | Value::Real(_)) => true,
+            Some(Value::Text(_) | Value::Null) | None => false,
+        }
+    }
+
+    /// Whether a column is NULL or absent.
+    pub fn is_null(&self, column: &str) -> bool {
+        matches!(self.0.get(column), Some(Value::Null) | None)
+    }
+
+    /// Whether an integer column has something else than a number or NULL.
+    pub fn is_no_int(&self, column: &str) -> bool {
+        match self.0.get(column) {
+            Some(Value::Blob(_) | Value::Text(_) | Value::Real(_)) => true,
+            Some(Value::Integer(_) | Value::Null) | None => false,
         }
     }
 
@@ -66,11 +95,13 @@ impl RawRow {
         self.int(column).map_or(absent, |number| number != 0)
     }
 
-    /// A column of bytes; `None` when it is NULL, absent or no bytes.
+    /// A column of bytes, which damage may have marked as text; `None` when it is
+    /// NULL, absent or a number.
     pub fn bytes(&self, column: &str) -> Option<&[u8]> {
-        match self.0.get(column) {
-            Some(Value::Blob(bytes)) => Some(bytes),
-            Some(Value::Null | Value::Integer(_) | Value::Real(_) | Value::Text(_)) | None => None,
+        match self.0.get(column)? {
+            Value::Blob(bytes) => Some(bytes),
+            Value::Text(text) => Some(text.as_bytes()),
+            Value::Null | Value::Integer(_) | Value::Real(_) => None,
         }
     }
 
@@ -155,14 +186,17 @@ fn scan(
     Ok(())
 }
 
-/// Copy a value out of a row. Text that is not UTF-8 (a damaged page) has
-/// its bad bytes replaced.
+/// Copy a value out of a row. Text that is not UTF-8 (a damaged page) stays as
+/// its bytes.
 fn owned(value: ValueRef<'_>) -> Value {
     match value {
         ValueRef::Null => Value::Null,
         ValueRef::Integer(number) => Value::Integer(number),
         ValueRef::Real(number) => Value::Real(number),
-        ValueRef::Text(text) => Value::Text(String::from_utf8_lossy(text).into_owned()),
+        ValueRef::Text(text) => match std::str::from_utf8(text) {
+            Ok(text) => Value::Text(text.to_string()),
+            Err(_) => Value::Blob(text.to_vec()),
+        },
         ValueRef::Blob(bytes) => Value::Blob(bytes.to_vec()),
     }
 }

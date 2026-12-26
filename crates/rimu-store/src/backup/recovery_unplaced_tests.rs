@@ -34,7 +34,7 @@ fn move_reply(store: &Store) -> (AccountId, DraftId) {
 }
 
 /// The drafts without an account: the text of each with the bytes of its files.
-fn left(store: &Store) -> Vec<(String, Vec<String>)> {
+pub(super) fn left(store: &Store) -> Vec<(String, Vec<String>)> {
     let bytes = |file: DraftAttachment| String::from_utf8(file.data).unwrap();
     let drafts = store.left_drafts().unwrap().into_iter();
     drafts.map(|draft| (draft.content.markdown, draft.content.attachments.into_iter().map(bytes).collect())).collect()
@@ -42,7 +42,7 @@ fn left(store: &Store) -> Vec<(String, Vec<String>)> {
 
 /// A store with one of everything in a new directory. Returns the
 /// directory, which must be kept, the places and the store.
-fn start() -> (tempfile::TempDir, RecoveryPlaces, Store) {
+pub(super) fn start() -> (tempfile::TempDir, RecoveryPlaces, Store) {
     let dir = tempfile::tempdir().unwrap();
     let places = places(dir.path());
     let store = full_store(&places.store);
@@ -116,7 +116,7 @@ fn queue(store: &Store, account: AccountId, to: &str) -> OutboxId {
 }
 
 /// A draft made of an unsent message, as the core makes one.
-fn unsent(message: &RemovedOutgoing) -> DraftContent {
+pub(super) fn unsent(message: &RemovedOutgoing) -> DraftContent {
     DraftContent {
         account: message.item.account,
         from: Some(message.item.mail_from.clone()),
@@ -203,7 +203,7 @@ fn damage(store: &Store, sql: &str) {
 }
 
 /// The subjects of the messages in all outboxes.
-fn waiting(store: &Store) -> Vec<String> {
+pub(super) fn waiting(store: &Store) -> Vec<String> {
     let accounts = store.accounts().unwrap().into_iter();
     accounts.flat_map(|account| store.outbox(account.id).unwrap()).map(|message| message.subject).collect()
 }
@@ -212,9 +212,9 @@ fn waiting(store: &Store) -> Vec<String> {
 /// put back: what was written in it stays, without an account.
 #[test]
 fn drafts_of_an_account_whose_address_is_none_stay_without_one() {
-    for address in ["broken", "", "me@example.com\nRCPT", "@example.com"] {
+    for address in ["'broken'", "''", "'me@example.com\nRCPT'", "'@example.com'", "X'FF'", "7"] {
         let (_dir, places, store) = start();
-        damage(&store, &format!("UPDATE account SET email = '{address}' WHERE email = 'me@example.com'"));
+        damage(&store, &format!("UPDATE account SET email = {address} WHERE email = 'me@example.com'"));
         spoil_tables(store, &places.store, &["mailbox_message"]);
         let report = recover_keeping_unsent(&places, NOW, &mut |message| Some(unsent(message))).unwrap();
         assert!(report.lost.is_empty(), "{address:?}: {report:?}");
@@ -256,6 +256,22 @@ fn a_backup_gives_an_account_its_address_back() {
         assert_eq!((drafts, left(&store).len()), (vec!["Re: two".to_string()], 1), "{table}");
         assert_eq!(waiting(&store), ["On its way"], "{table}");
         assert_eq!(store.rules(None).unwrap().len(), 1, "{table}");
+    }
+}
+
+/// The newest backup was made after the damage and has no address either: an
+/// older one knows it.
+#[test]
+fn an_older_backup_gives_an_account_its_address_back() {
+    for tables in [&["mailbox_message"][..], &["draft", "outbox"]] {
+        let (_dir, places, store) = start();
+        store.back_up_now(&places.backups, NOW - 50).unwrap();
+        damage(&store, "UPDATE account SET email = X'FF' WHERE email = 'me@example.com'");
+        store.back_up_now(&places.backups, NOW - 40).unwrap();
+        let (store, report) = recovered(&places, store, tables);
+        assert!(report.lost.is_empty() && report.without_account == Counts::default(), "{tables:?}: {report:?}");
+        let drafts: Vec<String> = store.drafts().unwrap().into_iter().map(|draft| draft.subject).collect();
+        assert_eq!((drafts, waiting(&store)), (vec!["Re: two".to_string()], vec!["On its way".to_string()]));
     }
 }
 
@@ -322,5 +338,49 @@ fn an_unsent_message_with_a_damaged_envelope_becomes_a_draft() {
         assert_eq!(waiting(&store), Vec::<String>::new());
         assert!(left(&store).contains(&("Unsent".to_string(), vec![])), "{damaged}");
         assert_eq!(store.drafts().unwrap().len(), 1);
+    }
+}
+
+/// The files of a message that becomes a draft are looked for in the backups like
+/// those of any other: the raw message and the original of its picture, whether
+/// the message was read or is one that only the backup has.
+#[test]
+fn an_unsent_message_that_becomes_a_draft_has_its_files_from_a_backup() {
+    let (raw, photo) = (raw("outgoing"), b"the whole photo".to_vec());
+    let (sender, account) = ("UPDATE outbox SET mail_from = 'broken'", "UPDATE outbox SET account_id = 3");
+    // The database has it, or only the newest backup, which lacks the files.
+    for (damaged, table) in [(sender, "mailbox_message"), (account, "mailbox_message"), (sender, "outbox")] {
+        for gone in [&[&raw, &photo][..], &[&photo], &[&raw]] {
+            let case = format!("{damaged}, {table}, {} gone", gone.len());
+            let (_dir, places, store) = start();
+            store.back_up_now(&places.backups, NOW - 50).unwrap();
+            let files: Vec<_> = gone.iter().map(|bytes| crate::ContentHash::of(bytes)).collect();
+            files.iter().for_each(|hash| std::fs::remove_file(store.blobs.path_of(hash)).unwrap());
+            if damaged == account {
+                // No backup says which one this is.
+                assert_eq!(store.add_account("new@example.com", "New").unwrap(), AccountId(3));
+                damage(&store, "UPDATE account SET email = 'broken' WHERE id = 3");
+            }
+            damage(&store, damaged);
+            if table == "outbox" {
+                store.back_up_now(&places.backups, NOW - 40).unwrap();
+            }
+            spoil_tables(store, &places.store, &[table]);
+            let mut asked = Vec::new();
+            let report = recover_keeping_unsent(&places, NOW, &mut |message| {
+                let files: Vec<_> = message.files.iter().map(|file| file.data.clone()).collect();
+                asked.push((message.raw.clone(), files));
+                Some(unsent(message))
+            })
+            .unwrap();
+            assert_eq!(asked, [(Some(raw.clone()), vec![Some(photo.clone())])], "{case}");
+            assert!(report.lost.is_empty(), "{case}: {report:?}");
+            let store = Store::open(&places.store).unwrap();
+            assert_eq!(waiting(&store), Vec::<String>::new(), "{case}: never sent by itself");
+            assert!(left(&store).contains(&("Unsent".to_string(), vec![])), "{case}");
+            for hash in &files {
+                assert!(!store.blobs.path_of(hash).exists(), "{case}: nothing needs it now");
+            }
+        }
     }
 }

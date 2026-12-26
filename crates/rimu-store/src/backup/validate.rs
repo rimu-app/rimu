@@ -25,6 +25,8 @@ const MAX_ITEMS: usize = 100_000;
 const MAX_RECIPIENTS: usize = 10_000;
 /// The most characters of a name, an address, a subject or an id.
 const MAX_LINE: usize = 2_000;
+/// The most characters of a template's name that is made from its content.
+const MAX_MADE_NAME: usize = 60;
 /// The media type of a file whose own is no media type.
 const PLAIN_BYTES: &str = "application/octet-stream";
 
@@ -50,6 +52,9 @@ pub(super) fn clean(data: &mut LocalData) -> Result<usize, BackupError> {
     data.templates.retain_mut(|template| {
         clean_line(&mut template.name);
         clean_line(&mut template.subject);
+        if template.name.is_empty() {
+            template.name = name_from_content(template);
+        }
         for file in &mut template.files {
             clean_file(&mut file.filename, &mut file.mime);
         }
@@ -74,6 +79,21 @@ pub(super) fn clean(data: &mut LocalData) -> Result<usize, BackupError> {
         !key.emails.is_empty() && super::hex::decode(&key.key).is_some_and(|bytes| !bytes.is_empty())
     });
     Ok(before - items(data))
+}
+
+/// A name for a template that has none, which only damage leaves behind.
+///
+/// Input: the template. Returns its subject, the start of its text or the name
+/// of a file, whichever it has; or nothing for an empty one.
+fn name_from_content(template: &TemplateData) -> String {
+    let files = template.files.iter().map(|file| file.filename.as_str());
+    let texts = std::iter::once(template.subject.as_str()).chain(template.markdown.lines()).chain(files);
+    let mut names = texts.map(|text| {
+        let mut name: String = text.trim().chars().take(MAX_MADE_NAME).collect();
+        clean_line(&mut name);
+        name
+    });
+    names.find(|name| !name.is_empty()).unwrap_or_default()
 }
 
 /// How many items the data has: what [`clean`] counts.

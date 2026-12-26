@@ -10,6 +10,13 @@
 //! action turns out not to have been carried out, or when a later action of the
 //! user settles where the message belongs.
 //!
+//! Such an action is written down with the undo when the server has carried it
+//! out (`settled_by`, migration 0094), also while the undo is still queued. Its
+//! own row does not last until the undo is judged: it goes with the folder it
+//! moved the message to, with the message, after a day, or when it is undone,
+//! which the server may refuse. It counts as long as no undo of it is queued or
+//! was carried out.
+//!
 //! Undone flag changes are not noted.
 
 use rimu_model::DocId;
@@ -96,12 +103,7 @@ pub(crate) enum Outcome {
 /// about the outcome. Nothing is noted for a flag change, which has no text to
 /// tell it with, nor for a deletion, which is never an opposite.
 pub(crate) fn note(tx: &Transaction<'_>, opposite: &Action, outcome: Outcome) -> Result<()> {
-    let (kind, source, target) = match opposite.kind {
-        ActionKind::Move { dest } => (LostUndoKind::MoveBack, Some(opposite.mailbox), dest),
-        ActionKind::RemoveLabel => (LostUndoKind::RemoveLabel, None, opposite.mailbox),
-        ActionKind::AddLabel { label } => (LostUndoKind::AddLabel, None, label),
-        ActionKind::SetFlags { .. } | ActionKind::Delete => return Ok(()),
-    };
+    let Some((kind, source, target)) = aim_of(opposite) else { return Ok(()) };
     let (read_after, unsure) = match outcome {
         Outcome::Known => (0, false),
         Outcome::Unread => (next_tick(tx)?, false),
@@ -110,8 +112,9 @@ pub(crate) fn note(tx: &Transaction<'_>, opposite: &Action, outcome: Outcome) ->
     };
     tx.execute(
         "INSERT INTO lost_undo (account_id, action_id, message_id, subject, kind, source_mailbox_id,
-                                target_mailbox_id, target_name, read_after, unsure)
-         SELECT ?1, ?2, m.id, m.subject, ?4, ?5, b.id, b.name, ?7, ?8
+                                target_mailbox_id, target_name, read_after, unsure, settled_by)
+         SELECT ?1, ?2, m.id, m.subject, ?4, ?5, b.id, b.name, ?7, ?8,
+                coalesce((SELECT settled_by FROM action WHERE id = ?2), '[]')
          FROM message m, mailbox b WHERE m.id = ?3 AND b.id = ?6",
         params![
             opposite.account.0,
@@ -124,6 +127,73 @@ pub(crate) fn note(tx: &Transaction<'_>, opposite: &Action, outcome: Outcome) ->
             unsure,
         ],
     )?;
+    Ok(())
+}
+
+/// What an opposite is to do.
+///
+/// Input: the opposite. Returns the kind, where the message is to be moved back
+/// from and where to, or the label's mailbox; `None` for a flag change and for a
+/// deletion.
+fn aim_of(opposite: &Action) -> Option<(LostUndoKind, Option<MailboxId>, MailboxId)> {
+    match opposite.kind {
+        ActionKind::Move { dest } => Some((LostUndoKind::MoveBack, Some(opposite.mailbox), dest)),
+        ActionKind::RemoveLabel => Some((LostUndoKind::RemoveLabel, None, opposite.mailbox)),
+        ActionKind::AddLabel { label } => Some((LostUndoKind::AddLabel, None, label)),
+        ActionKind::SetFlags { .. } | ActionKind::Delete => None,
+    }
+}
+
+/// Write down what an action that the server carried out means for the undos of
+/// changes to the same message that came before it, given up or still queued.
+///
+/// Inputs: the transaction and the action. One that settles what such an undo
+/// was about is added to it. An undo itself settles nothing: what it reversed is
+/// taken out again, for good.
+pub(crate) fn note_done(tx: &Transaction<'_>, action: &Action) -> Result<()> {
+    let message = action.doc_id as i64;
+    let reversed: Option<i64> =
+        tx.prepare_cached("SELECT reverses FROM action WHERE id = ?1")?.query_row([action.id.0], |row| row.get(0))?;
+    if let Some(reversed) = reversed {
+        for table in ["lost_undo", "action"] {
+            tx.prepare_cached(&format!(
+                "UPDATE {table} SET settled_by = (SELECT json_group_array(value) FROM json_each(settled_by)
+                                                  WHERE value <> ?2)
+                 WHERE message_id = ?1 AND settled_by <> '[]'"
+            ))?
+            .execute([message, reversed])?;
+        }
+        return Ok(());
+    }
+    let given_up = tx
+        .prepare_cached(
+            "SELECT id, source_mailbox_id, target_mailbox_id FROM lost_undo WHERE message_id = ?1 AND action_id < ?2",
+        )?
+        .query_map([message, action.id.0], |row| {
+            let mailbox = |id: Option<i64>| id.map(MailboxId);
+            Ok((row.get(0)?, mailbox(row.get(1)?), mailbox(row.get(2)?)))
+        })?
+        .collect::<rusqlite::Result<Vec<(i64, _, _)>>>()?;
+    let queued = tx
+        .prepare_cached(&format!(
+            "SELECT {ACTION_COLUMNS} FROM action
+             WHERE message_id = ?1 AND id < ?2 AND state = 'pending' AND reverses IS NOT NULL"
+        ))?
+        .query_map([message, action.id.0], action_from_row)?
+        .collect::<rusqlite::Result<Result<Vec<_>>>>()??;
+    let queued = queued.iter().filter_map(|undo| {
+        let (_, source, target) = aim_of(undo)?;
+        Some((undo.id.0, source, Some(target)))
+    });
+    let undos = given_up.into_iter().map(|undo| ("lost_undo", undo)).chain(queued.map(|undo| ("action", undo)));
+    for (table, (id, source, target)) in undos {
+        if settles(tx, (source, target), action)? {
+            tx.prepare_cached(&format!(
+                "UPDATE {table} SET settled_by = json_insert(settled_by, '$[#]', ?2) WHERE id = ?1"
+            ))?
+            .execute([id, action.id.0])?;
+        }
+    }
     Ok(())
 }
 
@@ -274,35 +344,38 @@ enum Settled {
 ///
 /// Inputs: the transaction and the note. An action that was refused or undone
 /// does not count, nor does another undo: one gesture may undo the moves of
-/// two copies.
+/// two copies. Those that were carried out are in the note ([`note_done`]).
 fn settled_since(tx: &Transaction<'_>, noted: &Noted) -> Result<Settled> {
-    let later = tx
+    let is_settled = tx
+        .prepare_cached(
+            "SELECT 1 FROM lost_undo l, json_each(l.settled_by) s WHERE l.id = ?1
+               AND NOT EXISTS (SELECT 1 FROM action o WHERE o.message_id = l.message_id AND o.reverses = s.value)",
+        )?
+        .exists([noted.id])?;
+    if is_settled {
+        return Ok(Settled::Yes);
+    }
+    let queued = tx
         .prepare_cached(&format!(
-            "SELECT {ACTION_COLUMNS}, state = 'pending' FROM action a
-             WHERE message_id = ?1 AND id > ?2 AND reverses IS NULL
+            "SELECT {ACTION_COLUMNS} FROM action a
+             WHERE message_id = ?1 AND id > ?2 AND state = 'pending' AND reverses IS NULL
                AND NOT EXISTS (SELECT 1 FROM action o WHERE o.message_id = ?1 AND o.reverses = a.id)"
         ))?
-        .query_map(params![noted.lost.message as i64, noted.action], |row| {
-            Ok((action_from_row(row)?, row.get::<_, bool>(13)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut settled = Settled::No;
-    for (action, pending) in later {
-        if !settles(tx, noted, &action?)? {
-            continue;
+        .query_map(params![noted.lost.message as i64, noted.action], action_from_row)?
+        .collect::<rusqlite::Result<Result<Vec<_>>>>()??;
+    for action in queued {
+        if settles(tx, (noted.source, noted.lost.target), &action)? {
+            return Ok(Settled::Maybe);
         }
-        if !pending {
-            return Ok(Settled::Yes);
-        }
-        settled = Settled::Maybe;
     }
-    Ok(settled)
+    Ok(Settled::No)
 }
 
-/// Whether an action, once carried out, settles what a given-up undo was about.
+/// Whether an action, once carried out, settles what an undo was about.
 ///
-/// Inputs: the transaction, the note and the action, a later one on the same
-/// message. It does when it
+/// Inputs: the transaction, the source and the target of the undo (of a label
+/// only the target) and the action, a later one on the same message. It does
+/// when it
 ///
 /// - puts the message into the undo's target, or takes it out of there;
 /// - moves it away from where it was to be moved back from, or deletes it there;
@@ -310,20 +383,24 @@ fn settled_since(tx: &Transaction<'_>, noted: &Noted) -> Result<Settled> {
 ///
 /// Anything else leaves the undo as undone as it was. A label is added through
 /// a copy that stays, so the mailbox of that copy says nothing.
-fn settles(tx: &Transaction<'_>, noted: &Noted, action: &Action) -> Result<bool> {
+fn settles(
+    tx: &Transaction<'_>,
+    (source, target): (Option<MailboxId>, Option<MailboxId>),
+    action: &Action,
+) -> Result<bool> {
     let at = Some(action.mailbox);
-    let from_target = at == noted.lost.target;
+    let from_target = at == target;
     // Only a move back has a source.
-    let from_source = at == noted.source;
+    let from_source = at == source;
     Ok(match action.kind {
         ActionKind::SetFlags { .. } => false,
         ActionKind::Move { dest } => {
             from_target
                 || from_source
-                || Some(dest) == noted.lost.target
+                || Some(dest) == target
                 || (is_trash_or_junk(tx, dest)? && is_on_gmail(tx, action.doc_id)?)
         }
-        ActionKind::AddLabel { label } => Some(label) == noted.lost.target,
+        ActionKind::AddLabel { label } => Some(label) == target,
         ActionKind::RemoveLabel => from_target,
         ActionKind::Delete => from_target || from_source || is_on_gmail(tx, action.doc_id)?,
     })

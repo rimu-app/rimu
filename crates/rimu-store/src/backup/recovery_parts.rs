@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use super::data::{AccountData, LocalData, PgpKeyData, SnoozeData};
-use super::snapshot::{tables, SNOOZE_MESSAGES};
+use super::snapshot::{tables, NOBODY, SNOOZE_MESSAGES, UNKNOWN_TIME};
 use super::summary::Counts;
 use super::validate;
 
@@ -53,7 +53,8 @@ pub(super) fn name_unread_accounts(salvaged: &mut LocalData, backup: &LocalData,
     let read: HashSet<String> = salvaged.accounts.iter().map(|one| rimu_model::mailbox_key(&one.email)).collect();
     let is_unread = |known: &&AccountData| !read.contains(&rimu_model::mailbox_key(&known.email));
     let is_known = |one: &AccountData| backup.accounts.iter().filter(is_unread).any(|known| known.id == one.id);
-    let are_all_known = unread.iter().all(is_known);
+    // Rows that do not say whose they are are of any account.
+    let are_all_known = unread.iter().filter(|one| one.id != NOBODY).all(is_known);
     for known in backup.accounts.iter().filter(is_unread) {
         let there = unread.iter().find(|one| one.id == known.id).cloned();
         let Some(there) = there.or_else(|| are_all_known.then(AccountData::default)) else { continue };
@@ -74,11 +75,31 @@ pub(super) fn name_unread_accounts(salvaged: &mut LocalData, backup: &LocalData,
     taken
 }
 
+/// Give the snoozes of which the conversation or the time could not be read what
+/// a backup has of them.
+///
+/// Inputs: the salvaged data, that of a backup and these snoozes. One that the
+/// backup has too, by its permanent key, goes from the third into the first; the
+/// others stay there.
+pub(super) fn mend_snoozes(salvaged: &mut LocalData, backup: &LocalData, unread: &mut Vec<SnoozeData>) {
+    unread.retain(|row| {
+        let of_backup = backup.accounts.iter().find_map(|account| {
+            let snooze = account.snoozes.iter().find(|old| !row.key.is_empty() && old.key == row.key)?;
+            Some((rimu_model::mailbox_key(&account.email), snooze))
+        });
+        let Some((address, old)) = of_backup else { return true };
+        let there = salvaged.accounts.iter_mut().find(|one| rimu_model::mailbox_key(&one.email) == address);
+        let Some(there) = there else { return true };
+        let until = if row.until == UNKNOWN_TIME { old.until } else { row.until };
+        there.snoozes.push(SnoozeData { until, messages: old.messages.clone(), ..row.clone() });
+        false
+    });
+}
+
 /// Settle which conversations are snoozed, before anything is put back.
 ///
-/// Inputs: the data read from the damaged database, that of the backup, the
-/// snoozes read of which nobody knows the conversation, and the tables that
-/// could not be read whole. A snooze is known by its permanent key, or where one
+/// Inputs: the data read from the damaged database, that of the backup and the
+/// tables that could not be read whole. A snooze is known by its permanent key, or where one
 /// has none, by a message that both have. One that was read keeps its time and
 /// gets the messages the backup has for it, where some may be missing. One that was not read was
 /// ended since, if they could all be read; without keys that is also said
@@ -86,7 +107,6 @@ pub(super) fn name_unread_accounts(salvaged: &mut LocalData, backup: &LocalData,
 pub(super) fn settle_snoozes(
     salvaged: &mut LocalData,
     backup: &mut LocalData,
-    unread: &[SnoozeData],
     incomplete: &BTreeSet<String>,
 ) {
     let missing = [tables::SNOOZE, tables::WAITING_SNOOZE].iter().any(|table| incomplete.contains(table.name));
@@ -110,10 +130,6 @@ pub(super) fn settle_snoozes(
                         there.messages.push(message.clone());
                     }
                 }
-                return false;
-            }
-            if let Some(row) = unread.iter().find(|row| !row.key.is_empty() && row.key == old.key) {
-                read.snoozes.push(SnoozeData { messages: old.messages.clone(), ..row.clone() });
                 return false;
             }
             missing

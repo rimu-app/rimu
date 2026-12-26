@@ -8,10 +8,32 @@
 //! goes back to a message are only the files it was built from, which never
 //! change while it waits, so among equal ones it does not matter which is which.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
-use super::data::{LocalData, OutboxData};
+use super::data::{AccountData, LocalData, OutboxData};
 use super::snapshot::tables;
+use super::validate;
+
+/// Whether a message was read without the hash of its raw bytes.
+pub(super) fn lacks_file(message: &OutboxData) -> bool {
+    message.file.is_empty()
+}
+
+/// Give messages of which the hash of the raw bytes could not be read the one a
+/// backup has.
+///
+/// Inputs: the accounts with what was read and the data of the backup. A
+/// message is known by its permanent key.
+pub(super) fn mend_files(accounts: &mut [AccountData], backup: &LocalData) {
+    let messages = accounts.iter_mut().flat_map(|account| &mut account.outbox);
+    for message in messages.filter(|message| lacks_file(message) && !message.key.is_empty()) {
+        let known = backup.accounts.iter().flat_map(|account| &account.outbox);
+        let mut known = known.filter(|old| !lacks_file(old) && old.key == message.key);
+        if let Some(old) = known.next() {
+            message.file.clone_from(&old.file);
+        }
+    }
+}
 
 /// Settle which unsent messages there are, before anything is put back.
 ///
@@ -19,10 +41,14 @@ use super::snapshot::tables;
 /// the tables that could not be read whole. Files are given to the messages
 /// of the first, and only the messages to add are left in the second: one
 /// that is not among those read was sent or discarded since, if they could
-/// all be read.
+/// all be read. One that was read without knowing whose it is was read.
 pub(super) fn settle(salvaged: &mut LocalData, backup: &mut LocalData, incomplete: &BTreeSet<String>) {
     let missing = |table: &super::raw_table::Table| incomplete.contains(table.name);
+    let unnamed = salvaged.accounts.iter().filter(|account| !validate::has_usable_address(account));
+    let unnamed = unnamed.flat_map(|account| &account.outbox).map(|message| message.key.clone());
+    let unnamed: HashSet<String> = unnamed.filter(|key| !key.is_empty()).collect();
     for account in &mut backup.accounts {
+        account.outbox.retain(|old| !unnamed.contains(&old.key));
         let address = rimu_model::mailbox_key(&account.email);
         let read = salvaged.accounts.iter_mut().find(|one| rimu_model::mailbox_key(&one.email) == address);
         let Some(read) = read else {

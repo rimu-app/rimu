@@ -20,11 +20,13 @@
 use rusqlite::{params, OptionalExtension, Transaction};
 
 use crate::actions::{
-    forget_old_done, ActionId, CLAIM, DONE_RETENTION_SECS, REFUSED_PATIENCE_SECS, REFUSED_PAUSE_SECS, UNCLAIM,
+    action_from_row, forget_old_done, ActionId, ACTION_COLUMNS, CLAIM, DONE_RETENTION_SECS, REFUSED_PATIENCE_SECS,
+    REFUSED_PAUSE_SECS, UNCLAIM,
 };
 use crate::conversations::Scope;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
+use crate::lost_undos;
 use crate::types::{Flags, MailboxId, MailboxRole};
 
 /// Row id of a batch of queued actions.
@@ -292,11 +294,25 @@ impl Store {
     /// how many were still queued.
     pub fn complete_batch(&self, ids: &[ActionId]) -> Result<usize> {
         self.write(|tx| {
+            // Hardly ever any: those of a message with an undo from before.
+            let after_undo = tx
+                .prepare_cached(&format!(
+                    "SELECT {ACTION_COLUMNS} FROM action
+                     WHERE id IN (SELECT value FROM json_each(?1)) AND state = 'pending'
+                       AND (message_id IN (SELECT message_id FROM lost_undo)
+                            OR EXISTS (SELECT 1 FROM action o WHERE o.message_id = action.message_id
+                                       AND o.state = 'pending' AND o.reverses IS NOT NULL))"
+                ))?
+                .query_map([list(ids)], action_from_row)?
+                .collect::<rusqlite::Result<Result<Vec<_>>>>()??;
             let done = tx.execute(
                 "UPDATE action SET state = 'done', claimed = 0, done_at = unixepoch(), last_error = NULL
                  WHERE id IN (SELECT value FROM json_each(?1)) AND state = 'pending'",
                 [list(ids)],
             )?;
+            for action in &after_undo {
+                lost_undos::note_done(tx, action)?;
+            }
             forget_old_done(tx)?;
             Ok(done)
         })
