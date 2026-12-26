@@ -440,6 +440,152 @@ fn a_move_out_of_the_renamed_source_counts_if_it_is_the_same_copy() {
     assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// The folders after Archive, where the message had UID 8 under UIDVALIDITY 7, was
+/// retired with a given-up undo to move the message back from it.
+struct Renamed {
+    /// The store with the message.
+    f: Fixture,
+    /// A folder that was there all the time.
+    other: MailboxId,
+}
+
+impl Renamed {
+    /// Retire Archive. Input: whether another old folder has the message too, so that
+    /// only its numbers tell the copy.
+    fn new(has_other_copy: bool) -> Self {
+        let f = Fixture::new();
+        let r = Self { other: f.store.upsert_listed_mailbox(f.account, "Other", None, None).unwrap(), f };
+        r.number(r.other, 1);
+        r.number(r.f.archive, 7);
+        if has_other_copy {
+            r.folder("Copy", 1);
+        }
+        r.f.store.reject_action(r.f.undone()).unwrap();
+        r.f.store.link_copy(&at(r.f.archive, 8), 1).unwrap();
+        r.retire(r.f.archive);
+        r
+    }
+
+    /// Give a folder a UIDVALIDITY.
+    fn number(&self, mailbox: MailboxId, uidvalidity: u32) {
+        let cursor = SyncCursor { uidvalidity: Some(uidvalidity), uidnext: Some(100), highestmodseq: None };
+        self.f.store.set_sync_cursor(mailbox, cursor).unwrap();
+    }
+
+    /// Find a new folder with this UIDVALIDITY that has the message under UID 8.
+    fn folder(&self, name: &str, uidvalidity: u32) -> MailboxId {
+        let mailbox = self.f.store.upsert_listed_mailbox(self.f.account, name, None, None).unwrap();
+        self.number(mailbox, uidvalidity);
+        self.f.store.link_copy(&at(mailbox, 8), 1).unwrap();
+        mailbox
+    }
+
+    /// The server does not have a folder any more.
+    fn retire(&self, mailbox: MailboxId) {
+        assert_eq!(self.f.store.retire_mailboxes(&[mailbox]).unwrap(), [mailbox]);
+    }
+
+    /// The user moves the message on, and the server does it.
+    fn move_on(&self, from: MailboxId, to: MailboxId) {
+        let action = self.f.store.enqueue_move(from, 1, to, 0, 0).unwrap();
+        self.f.store.complete_copied_action(action, 1, 20).unwrap();
+    }
+}
+
+/// What happens after Archive was retired.
+type Then = fn(&Renamed);
+
+/// A second folder may as well be the renamed one, or have been: moving the message
+/// out of one of them leaves open whether that was the copy of the undo.
+#[test]
+fn a_move_does_not_count_if_another_folder_may_be_the_renamed_source() {
+    // What happens, and whether it is told where the old copy is the only one, and
+    // where only its numbers tell it.
+    let cases: [(&str, Then, [bool; 2]); 14] = [
+        ("two alike", |r| {
+            r.folder("Renamed", 7);
+            r.move_on(r.folder("Second", 7), r.other);
+        }, [true, true]),
+        ("the other is found after the move", |r| {
+            r.move_on(r.folder("Second", 7), r.other);
+            r.folder("Renamed", 7);
+        }, [true, true]),
+        ("and the folder it went to is gone", |r| {
+            r.move_on(r.folder("Second", 7), r.other);
+            r.retire(r.other);
+            r.folder("Renamed", 7);
+        }, [true, true]),
+        ("and the folder it came from is gone", |r| {
+            let second = r.folder("Second", 7);
+            r.move_on(second, r.other);
+            r.retire(second);
+            r.folder("Renamed", 7);
+        }, [true, true]),
+        ("the other is gone, both were read", |r| {
+            let (renamed, second) = (r.folder("Renamed", 7), r.folder("Second", 7));
+            r.f.read();
+            r.retire(renamed);
+            r.move_on(second, r.other);
+        }, [true, true]),
+        ("the other is gone before the end of a reading", |r| {
+            let (renamed, second) = (r.folder("Renamed", 7), r.folder("Second", 7));
+            r.retire(renamed);
+            r.move_on(second, r.other);
+        }, [true, true]),
+        ("the other is numbered anew", |r| {
+            let (renamed, second) = (r.folder("Renamed", 7), r.folder("Second", 7));
+            r.f.store.reset_mailbox(renamed).unwrap();
+            assert!(r.f.store.begin_mailbox_generation(renamed, 9, true).unwrap());
+            r.move_on(second, r.other);
+        }, [true, true]),
+        ("the other lost its copy", |r| {
+            let (renamed, second) = (r.folder("Renamed", 7), r.folder("Second", 7));
+            r.f.read();
+            r.f.store.remove_copy(renamed, 8).unwrap();
+            r.move_on(second, r.other);
+        }, [true, true]),
+        ("the other has other numbers", |r| {
+            r.folder("Second", 9);
+            r.move_on(r.folder("Renamed", 7), r.other);
+        }, [false, false]),
+        ("the one with other numbers is moved", |r| {
+            r.folder("Renamed", 7);
+            r.move_on(r.folder("Second", 9), r.other);
+        }, [true, true]),
+        ("it is moved to the other", |r| {
+            let renamed = r.folder("Renamed", 6);
+            r.move_on(r.folder("Second", 9), renamed);
+        }, [true, true]),
+        ("both are moved, numbered anew", |r| {
+            let (renamed, second) = (r.folder("Renamed", 6), r.folder("Second", 9));
+            r.move_on(renamed, r.f.trash);
+            r.move_on(second, r.other);
+        }, [true, true]),
+        ("renamed twice", |r| {
+            r.retire(r.folder("Renamed", 7));
+            r.f.read();
+            r.move_on(r.folder("Again", 7), r.other);
+        }, [false, false]),
+        ("copied by another client later", |r| {
+            r.move_on(r.folder("Renamed", 7), r.other);
+            r.f.read();
+            r.folder("New", 9);
+        }, [false, false]),
+    ];
+    let mut wrong = Vec::new();
+    for (name, then, told) in &cases {
+        for has_other_copy in [false, true] {
+            let r = Renamed::new(has_other_copy);
+            then(&r);
+            let is_told = !r.f.take().is_empty();
+            if is_told != told[usize::from(has_other_copy)] {
+                wrong.push(format!("{name}, another copy: {has_other_copy}: told is {is_told}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// A later action also counts when it was carried out, and its row went, before
 /// the undo was given up.
 #[test]

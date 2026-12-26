@@ -284,6 +284,38 @@ final class SignatureOptionsTests: XCTestCase {
         XCTAssertEqual(service.signatureOptionUpdates.count, 1, "an unknown account changes nothing")
     }
 
+    /// Two switches in quick succession both stay, and so does the last of two changes of one.
+    func testQuickChangesAreStoredInTurn() async throws {
+        let (model, service) = await openConversation(Self.standard)
+        service.hold("setSignatureOptions", .before)
+        let first: Task<Void, Never> = Task { await model.changeSignatureChoices(of: 1) { $0.set(false, for: .reply) } }
+        try await QuickReplyFixtures.waitUntil { service.isHolding }
+        let second: Task<Void, Never> = Task { await model.changeSignatureChoices(of: 1) { $0.set(false, for: .forward) } }
+        try await Task.sleep(for: .milliseconds(50))
+        let third: Task<Void, Never> = Task { await model.changeSignatureChoices(of: 1) { $0.set(true, for: .reply) } }
+        try await Task.sleep(for: .milliseconds(50))
+        service.letGo()
+        for task in [first, second, third] {
+            await task.value
+        }
+        XCTAssertEqual(service.signatureOptionUpdates.last?.options, choices { $0.onForwards = false })
+        XCTAssertEqual(model.sidebar.accounts.first?.signatureChoices, choices { $0.onForwards = false })
+        XCTAssertEqual(service.signatureOptionUpdates.count, 3)
+    }
+
+    /// The account is removed while its choices are being stored: no failure is left for it.
+    func testRemovingTheAccountDuringAChangeLeavesNoFailure() async throws {
+        let (model, service) = await openConversation(Self.standard)
+        service.hold("setSignatureOptions", .before)
+        let change: Task<Void, Never> = Task { await model.changeSignatureChoices(of: 1) { $0.onNew = false } }
+        try await QuickReplyFixtures.waitUntil { service.isHolding }
+        try await model.removeAccount(1)
+        service.letGo()
+        await change.value
+        XCTAssertNil(model.settings.signatureChoicesFailure)
+        XCTAssertTrue(model.sidebar.accounts.isEmpty)
+    }
+
     /// The place menu lists both places with the current one checked; a
     /// choice is stored and closes the menu.
     func testThePlaceMenuStoresTheChoice() async throws {

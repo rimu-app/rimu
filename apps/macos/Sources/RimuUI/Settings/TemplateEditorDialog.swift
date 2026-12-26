@@ -156,9 +156,7 @@ struct TemplateEditorDialog: View {
                 .accessibilityLabel(TemplateText.insertField)
                 .menuOpenerAccessibility(isOpen: editor.showsFieldMenu)
                 Button {
-                    ComposePanels.chooseFiles(imagesOnly: false) { urls in
-                        Task { await model.attachTemplateFiles(urls: urls) }
-                    }
+                    Task { await model.attachTemplateFiles { await TemplateFilePanel.choose() } }
                 } label: {
                     linkText(TemplateText.attachFile).contentShape(Rectangle())
                 }

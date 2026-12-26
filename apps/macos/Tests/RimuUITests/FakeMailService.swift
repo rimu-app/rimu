@@ -902,7 +902,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// Hold the next call of a method at a point until `letGo`: `saveDraft`,
     /// `send`, `sendScheduled`, `outgoingToDraft`, `cancelSend`, `loadDraft`,
     /// `waitingOutbox`, `drafts`, `removeAccount`, or, before only, `addSenderAddress`,
-    /// `updateAccount` or `setAccountLabel`.
+    /// `updateAccount`, `setAccountLabel` or `setSignatureOptions`.
     ///
     /// - Parameters:
     ///   - call: The method.
@@ -1152,6 +1152,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.setSignatureOptions(accountId:options:)`.
     func setSignatureOptions(accountId: Int64, options: SignatureChoices) throws {
+        pass("setSignatureOptions", .before)
         try recordThrowing("setSignatureOptions") {
             if let updateError {
                 throw updateError

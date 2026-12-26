@@ -421,13 +421,17 @@ fn rebuild(
     if is_unclear || has_gaps(&salvaged.data) || backup.as_ref().is_some_and(|backup| has_gaps(&backup.data)) {
         older = automatic_backups(&places.backups).into_iter().filter_map(read).collect();
     }
+    let mut given = Vec::new();
     for older in &older {
         // Before anything is settled: accounts are found by their addresses.
-        for data in [Some(&mut salvaged), backup.as_mut()].into_iter().flatten().map(Backup::data_mut) {
+        recovery_parts::mend_addresses(salvaged.data_mut(), &older.data);
+        given.extend(recovery_outbox::mend_files(&mut salvaged.data_mut().accounts, &older.data));
+        given.extend(recovery_outbox::mend_files(&mut unread.accounts, &older.data));
+        if let Some(data) = backup.as_mut().map(Backup::data_mut) {
             recovery_parts::mend_addresses(data, &older.data);
+            // What it gives on is counted when it does.
             recovery_outbox::mend_files(&mut data.accounts, &older.data);
         }
-        recovery_outbox::mend_files(&mut unread.accounts, &older.data);
     }
     let ids = backup.as_ref().map_or(salvaged.header.ids, |backup| salvaged.header.ids.max(backup.header.ids));
     store.raise_mail_ids(ids)?;
@@ -471,7 +475,7 @@ fn rebuild(
         let unclear =
             recovery_drafts::settle(salvaged.data_mut(), (backup.data_mut(), made_at), &plan.incomplete, messages);
         lost_files.join(&unclear);
-        recovery_outbox::settle(salvaged.data_mut(), backup.data_mut(), &plan.incomplete);
+        given.extend(recovery_outbox::settle(salvaged.data_mut(), backup.data_mut(), &plan.incomplete));
         taken.rules = recovery_rules::settle(salvaged.data_mut(), backup.data_mut(), &incomplete);
         recovery_parts::keep_default_senders(&salvaged.data, backup.data_mut());
     }
@@ -481,11 +485,7 @@ fn rebuild(
             lost_files.add(recovery_drafts::nobodys(file));
         }
     }
-    unread.stray_originals.retain(|file| {
-        let accounts = salvaged.data.accounts.iter().chain(backup.iter().flat_map(|backup| &backup.data.accounts));
-        let mut originals = accounts.flat_map(|account| &account.outbox).flat_map(|message| &message.files);
-        !originals.any(|one| (&one.file, &one.filename) == (&file.file, &file.filename))
-    });
+    recovery_outbox::leave_unexplained(&mut unread.stray_originals, given, &unread.named_originals);
     let mut unplaced = recovery_unplaced::take(salvaged.data_mut(), &doubtful);
     unplaced.counts.snoozes += unread.snoozes.len();
     if let Some(backup) = &mut backup {

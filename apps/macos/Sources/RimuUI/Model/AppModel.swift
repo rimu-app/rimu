@@ -327,6 +327,10 @@ public final class AppModel {
     /// Each account's configured servers for Activity's error wording,
     /// looked up once (a `nil` value: none configured); see `activityServers(for:)`.
     @ObservationIgnored var activityServerCache: [Int64: ServerInfo?] = [:]
+    /// The editor made last for each account (`accountEditor(for:)`), which goes on while it holds text that is not stored.
+    @ObservationIgnored var accountEditors: [Int64: AccountEditor] = [:]
+    /// Changes of the accounts' signature choices, one after the other (`changeSignatureChoices`).
+    @ObservationIgnored let signatureChoiceSaves: SaveQueue = SaveQueue()
     /// Account removals under way, by account (`removeAccount`): a second
     /// request waits for the first, and quitting waits for them.
     @ObservationIgnored var accountRemovals: [Int64: Task<Void, Error>] = [:]

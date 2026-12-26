@@ -99,16 +99,22 @@ extension AppModel {
     }
 
     /// An editor for an account's details, or `nil` for an unknown account.
+    /// While the account's last editor has a save under way, or text that is
+    /// not stored, that one is returned: the fields go on from what was typed
+    /// last, and one editor orders all saves of the account.
     ///
     /// - Parameters:
     ///   - accountID: The account.
-    ///   - signatureDebounce: Wait after the last signature edit before saving.
+    ///   - signatureDebounce: Wait after the last signature edit before a new editor saves.
     /// - Returns: The editor.
     public func accountEditor(for accountID: Int64, signatureDebounce: Duration = .milliseconds(800)) -> AccountEditor? {
         guard let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
             return nil
         }
-        return AccountEditor(
+        if let last = accountEditors[accountID], !last.isStored {
+            return last
+        }
+        let editor: AccountEditor = AccountEditor(
             accountID: account.id, email: account.email, label: account.label, displayName: account.displayName,
             signature: account.signature, signatureDebounce: signatureDebounce,
             saveLabel: { [weak self] id, label in
@@ -117,6 +123,8 @@ extension AppModel {
             save: { [weak self] id, name, signature in
                 await self?.updateAccount(id, displayName: name, signature: signature) ?? false
             })
+        accountEditors[accountID] = editor
+        return editor
     }
 
     /// Save an account's label, then reload the lists so it shows everywhere
@@ -163,7 +171,7 @@ extension AppModel {
     /// Store an account's signature choices, then reload the accounts so
     /// new drafts follow them. A failure keeps the old choices and shows the
     /// "Couldn't save the signature" banner in the account's details, whose
-    /// Retry stores the same choices again.
+    /// Retry stores the same choices again; an account removed meanwhile has no banner.
     ///
     /// - Parameters:
     ///   - choices: A switch each for new mail, replies and forwards, and the
@@ -176,7 +184,9 @@ extension AppModel {
         do {
             try await Background.run { try service.setSignatureOptions(accountId: accountID, options: choices) }
         } catch {
-            settings.signatureChoicesFailure = SignatureChoicesFailure(accountID: accountID, choices: choices)
+            if sidebar.accounts.contains(where: { $0.id == accountID }) {
+                settings.signatureChoicesFailure = SignatureChoicesFailure(accountID: accountID, choices: choices)
+            }
             return false
         }
         settings.signatureChoicesFailure = nil
@@ -184,25 +194,32 @@ extension AppModel {
         return true
     }
 
-    /// Change one of an account's signature choices (a switch, or the place).
+    /// Change one of an account's signature choices (a switch, or the place),
+    /// once the changes asked for before it are stored.
     ///
     /// - Parameters:
     ///   - accountID: The account; nothing happens when it is unknown.
-    ///   - change: Edits the account's current choices.
-    public func changeSignatureChoices(of accountID: Int64, _ change: (inout SignatureChoices) -> Void) async {
-        guard var choices = sidebar.accounts.first(where: { $0.id == accountID })?.signatureChoices else {
-            return
+    ///   - change: Edits the account's choices as they are then.
+    public func changeSignatureChoices(
+        of accountID: Int64, _ change: @escaping @MainActor (inout SignatureChoices) -> Void
+    ) async {
+        await signatureChoiceSaves.inTurn {
+            guard var choices = self.sidebar.accounts.first(where: { $0.id == accountID })?.signatureChoices else {
+                return
+            }
+            change(&choices)
+            await self.setSignatureChoices(choices, for: accountID)
         }
-        change(&choices)
-        await setSignatureChoices(choices, for: accountID)
     }
 
     /// Store the signature choices that failed again (the banner's Retry).
     public func retrySignatureChoices() async {
-        guard let failure = settings.signatureChoicesFailure else {
-            return
+        await signatureChoiceSaves.inTurn {
+            guard let failure = self.settings.signatureChoicesFailure else {
+                return
+            }
+            await self.setSignatureChoices(failure.choices, for: failure.accountID)
         }
-        await setSignatureChoices(failure.choices, for: failure.accountID)
     }
 
     /// The status shown for an account in Settings, from the sync coordinator
@@ -297,7 +314,7 @@ extension AppModel {
     /// drafts as the user chose (`settleDrafts`), waits for its own side of the work, and lets
     /// go of what it keeps for the account (its secret, "New mail from",
     /// the Activity filter, sync state, undo offers, notification settings,
-    /// sidebar expansion, tabs, the rule editor). Account ids are never
+    /// sidebar expansion, tabs, the rule editor, its details' editor). Account ids are never
     /// issued twice, so whatever still holds the id afterwards names no
     /// account. A failed removal lets the account work again.
     ///
@@ -365,6 +382,10 @@ extension AppModel {
             closeDetached(tab)
         }
         await sidebar.load()
+        accountEditors[accountID] = nil
+        if settings.signatureChoicesFailure?.accountID == accountID {
+            settings.signatureChoicesFailure = nil
+        }
         // From here on nothing is opened for the account; what was since the drafts were settled is settled now.
         await settleDrafts(ofRemoved: accountID, mailboxes: mailboxes, chosen: drafts)
         await outbox.refresh()
