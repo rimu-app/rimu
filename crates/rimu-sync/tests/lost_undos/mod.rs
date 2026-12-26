@@ -263,3 +263,17 @@ async fn nothing_is_told_when_the_user_moved_the_message_since() {
     assert_eq!((lost(&f), syncs(&f).await), (vec![], vec![vec![]; 3]));
     assert_eq!(on_server(&f, "Trash"), ["Note 1"]);
 }
+
+/// The user gives the message another label before the lost undo of the first
+/// one can be told: that leaves the first label on, so it is told all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_undo_is_told_when_the_message_got_another_label_since() {
+    let (f, through) = undone(Undone::Label).await;
+    f.on_server(through, |m| m.refuse_next_select = true);
+    assert_eq!(f.flush().await.unwrap().rejected, 1);
+    let later = f.core.store().upsert_mailbox(f.account, "Later", None).unwrap();
+    f.state.lock().unwrap().insert("Later".into(), mailbox("", []));
+    f.core.store().enqueue_add_label(f.id("Work"), 1, later, 0, 0).unwrap().unwrap();
+    assert_eq!((lost(&f), syncs(&f).await), (told_of(&f, Undone::Label), vec![vec![]; 3]));
+    assert_eq!((on_server(&f, "Work"), on_server(&f, "Later")), (vec!["Note 1".into()], vec!["Note 1".into()]));
+}

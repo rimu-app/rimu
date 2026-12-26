@@ -1,9 +1,12 @@
 //! What is kept about an accepted undo that had to be given up, for how long,
 //! and what of it is told.
 
+use std::path::Path;
+
 use rimu_model::ParsedMessage;
 use rimu_store::{
-    AccountId, ActionId, Flags, Location, LostUndo, LostUndoKind, MailboxId, MailboxRole, Refused, Store, SyncCursor,
+    AccountId, ActionId, BatchId, DeletionScope, Flags, Location, LostUndo, LostUndoKind, MailboxId, MailboxRole, Refused,
+    Store, SyncCursor,
 };
 
 /// An account with message 1 in the Inbox (UID 5), read to its end like the
@@ -171,22 +174,397 @@ fn a_deleted_target_is_told_by_its_name() {
     assert_eq!(f.take(), [expected]);
 }
 
-/// What the user does with the message after the undo decides where it belongs,
-/// but reading or starring it does not.
-#[test]
-fn a_later_action_of_the_user_makes_a_lost_undo_pointless() {
-    for (name, tells) in [("moved on", false), ("marked read", true)] {
+/// A mailbox, by its part in a lost undo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// The Trash, from which the message was to be moved back.
+    Source,
+    /// The Inbox it was to go back to, or the label.
+    Target,
+    /// Holds the message as well and has no part in the undo.
+    Work,
+    /// Does not hold it and has no part either.
+    Later,
+    /// As `Work`, but the Spam folder.
+    Spam,
+}
+
+/// What the user does with the message after an undo that is lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Next {
+    /// Mark the copy in a mailbox as read.
+    Read(Place),
+    /// Move it from one mailbox to another.
+    Move(Place, Place),
+    /// Add a label through the copy in a mailbox.
+    Label(Place, Place),
+    /// Take a label off.
+    Unlabel(Place),
+    /// Delete the copy in a mailbox for good.
+    Delete(Place),
+}
+
+/// Whether the user's next action settles what the undo was about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Settles {
+    /// It does.
+    Always,
+    /// Only on Gmail, where it takes the message out of every other mailbox.
+    OnGmail,
+    /// It leaves that as it was, so the lost undo is still told.
+    Never,
+}
+
+/// What may follow a lost undo of each kind. What cannot be done is not
+/// listed, such as moving the message out of a mailbox that does not hold it.
+const NEXT: [(LostUndoKind, &[(Next, Settles)]); 3] = {
+    use Next::{Delete, Label, Move, Read, Unlabel};
+    use Place::{Later, Source, Spam, Target, Work};
+    use Settles::{Always, Never, OnGmail};
+    [
+        (
+            LostUndoKind::MoveBack,
+            &[
+                (Read(Source), Never),
+                (Read(Work), Never),
+                (Move(Source, Target), Always),
+                (Move(Source, Work), Always),
+                (Move(Source, Later), Always),
+                (Move(Source, Spam), Always),
+                (Move(Work, Source), OnGmail),
+                (Move(Work, Target), Always),
+                (Move(Work, Later), Never),
+                (Move(Work, Spam), OnGmail),
+                (Label(Source, Target), Always),
+                (Label(Source, Later), Never),
+                (Label(Work, Target), Always),
+                (Label(Work, Later), Never),
+                (Unlabel(Source), Never),
+                (Unlabel(Work), Never),
+                (Delete(Source), Always),
+                (Delete(Spam), OnGmail),
+            ],
+        ),
+        (
+            LostUndoKind::RemoveLabel,
+            &[
+                (Read(Target), Never),
+                (Read(Work), Never),
+                (Move(Target, Work), Always),
+                (Move(Target, Later), Always),
+                (Move(Target, Spam), Always),
+                (Move(Work, Target), Always),
+                (Move(Work, Later), Never),
+                (Move(Work, Spam), OnGmail),
+                (Label(Target, Later), Never),
+                (Label(Work, Later), Never),
+                (Unlabel(Target), Always),
+                (Unlabel(Work), Never),
+                (Delete(Spam), OnGmail),
+            ],
+        ),
+        (
+            LostUndoKind::AddLabel,
+            &[
+                (Read(Work), Never),
+                (Move(Work, Target), Always),
+                (Move(Work, Later), Never),
+                (Move(Work, Spam), OnGmail),
+                (Label(Work, Target), Always),
+                (Label(Work, Later), Never),
+                (Unlabel(Work), Never),
+                (Delete(Spam), OnGmail),
+            ],
+        ),
+    ]
+};
+
+/// What was queued for the user's next action.
+#[derive(Debug, Clone, Copy)]
+enum Queued {
+    /// One action.
+    One(ActionId),
+    /// A deletion.
+    Batch(BatchId),
+}
+
+/// What becomes of the user's next action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    /// The server carries it out.
+    Done,
+    /// The server refuses it.
+    Refused,
+    /// The user undoes it before it is sent.
+    UndoneInTime,
+    /// The user undoes it while it is sent.
+    UndoneWhileSent,
+    /// The user undoes it once it was carried out.
+    UndoneLater,
+}
+
+impl Fate {
+    /// Every fate.
+    const ALL: [Fate; 5] =
+        [Fate::Done, Fate::Refused, Fate::UndoneInTime, Fate::UndoneWhileSent, Fate::UndoneLater];
+}
+
+/// An undo of one kind that is lost and not told yet.
+struct Lost {
+    /// The account, whose Work and Spam hold the message.
+    f: Fixture,
+    /// What the undo was to do.
+    kind: LostUndoKind,
+    /// The mailboxes that `Fixture` does not have.
+    travel: MailboxId,
+    work: MailboxId,
+    later: MailboxId,
+    spam: MailboxId,
+}
+
+impl Lost {
+    /// Do something, have the server do it, undo it, and have that refused.
+    ///
+    /// Inputs: what the undo was to do and whether the account is on Gmail.
+    fn new(kind: LostUndoKind, gmail: bool) -> Self {
         let f = Fixture::new();
-        f.store.reject_action(f.undone()).unwrap();
-        match name {
-            "moved on" => drop(f.store.enqueue_move(f.archive, 1, f.trash, 0, 0).unwrap()),
-            "marked read" => {
-                assert!(f.store.enqueue_set_flags(f.archive, 1, Flags::SEEN, Flags::default(), 0, 0).unwrap().is_some());
+        let mailbox = |name: &str, role, holds: bool| {
+            let mailbox = f.store.upsert_mailbox(f.account, name, role).unwrap();
+            let cursor = SyncCursor { uidvalidity: Some(1), uidnext: Some(100), highestmodseq: None };
+            f.store.set_sync_cursor(mailbox, cursor).unwrap();
+            if holds {
+                f.store.link_copy(&at(mailbox, 3), 1).unwrap();
             }
-            other => unreachable!("{other}"),
+            mailbox
+        };
+        let travel = mailbox("Travel", None, kind == LostUndoKind::AddLabel);
+        let work = mailbox("Work", None, true);
+        let later = mailbox("Later", None, false);
+        let spam = mailbox("Spam", Some(MailboxRole::Junk), true);
+        if gmail {
+            f.store.set_gmail_id(1, 77).unwrap();
         }
-        assert_eq!(f.take(), if tells { vec![f.lost()] } else { vec![] }, "{name}");
+        f.read();
+        let undone = match kind {
+            LostUndoKind::MoveBack => f.store.enqueue_move(f.inbox, 1, f.trash, 0, 0).unwrap(),
+            LostUndoKind::RemoveLabel => f.store.enqueue_add_label(work, 1, travel, 0, 0).unwrap().unwrap(),
+            LostUndoKind::AddLabel => f.store.enqueue_remove_label(travel, 1, 0, 0).unwrap(),
+        };
+        match kind {
+            LostUndoKind::MoveBack | LostUndoKind::RemoveLabel => {
+                f.store.complete_copied_action(undone, 1, 8).unwrap();
+            }
+            LostUndoKind::AddLabel => f.store.complete_action(undone, None).unwrap(),
+        }
+        f.store.reject_action(f.store.reverse_action(undone, 0).unwrap().unwrap()).unwrap();
+        Self { f, kind, travel, work, later, spam }
     }
+
+    /// The same once more, in a store of its own. Copying the files is much
+    /// faster than making them; nothing writes to the store meanwhile.
+    fn copy(&self) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        copy_files(self.f.dir.path(), dir.path());
+        let store = Store::open(dir.path()).unwrap();
+        Self { f: Fixture { dir, store, ..self.f }, ..*self }
+    }
+
+    /// The mailbox with a part in the undo.
+    fn id(&self, place: Place) -> MailboxId {
+        match (place, self.kind) {
+            (Place::Source, _) => self.f.trash,
+            (Place::Target, LostUndoKind::MoveBack) => self.f.inbox,
+            (Place::Target, LostUndoKind::RemoveLabel | LostUndoKind::AddLabel) => self.travel,
+            (Place::Work, _) => self.work,
+            (Place::Later, _) => self.later,
+            (Place::Spam, _) => self.spam,
+        }
+    }
+
+    /// Do what the user does next.
+    fn queue(&self, next: Next) -> Queued {
+        let store = &self.f.store;
+        Queued::One(match next {
+            Next::Read(place) => {
+                store.enqueue_set_flags(self.id(place), 1, Flags::SEEN, Flags::default(), 0, 0).unwrap().unwrap()
+            }
+            Next::Move(from, to) => store.enqueue_move(self.id(from), 1, self.id(to), 0, 0).unwrap(),
+            Next::Label(through, label) => {
+                store.enqueue_add_label(self.id(through), 1, self.id(label), 0, 0).unwrap().unwrap()
+            }
+            Next::Unlabel(label) => store.enqueue_remove_label(self.id(label), 1, 0, 0).unwrap(),
+            Next::Delete(place) => {
+                let plan = store.deletion_plan(DeletionScope::Messages(&[(self.id(place), 1)])).unwrap();
+                let queued = store.enqueue_deletion(&plan.parts, 0, 0).unwrap();
+                assert_eq!(queued.messages, 1);
+                return Queued::Batch(queued.batch.unwrap());
+            }
+        })
+    }
+
+    /// The server's answer to that action, claimed or not: done, and the copy
+    /// it made is named.
+    fn complete(&self, next: Next, queued: Queued) {
+        match (queued, next) {
+            (Queued::One(action), Next::Move(..) | Next::Label(..)) => {
+                self.f.store.complete_copied_action(action, 1, 20).unwrap();
+            }
+            (Queued::One(action), Next::Read(_) | Next::Unlabel(_) | Next::Delete(_)) => {
+                self.f.store.complete_action(action, None).unwrap();
+            }
+            (Queued::Batch(_), _) => assert_eq!(self.f.store.complete_batch(&self.due()).unwrap(), 1),
+        }
+    }
+
+    /// The actions that wait to be sent.
+    fn due(&self) -> Vec<ActionId> {
+        self.f.store.due_actions(self.f.account, 0).unwrap().iter().map(|action| action.id).collect()
+    }
+
+    /// Bring the user's next action to its end. Returns whether it stands.
+    fn end(&self, next: Next, queued: Queued, fate: Fate) -> bool {
+        let store = &self.f.store;
+        let undo = || match queued {
+            Queued::One(action) => store.undo_actions(&[action], 0).unwrap(),
+            Queued::Batch(batch) => store.undo_batch(batch, 0).unwrap().undone == 1,
+        };
+        match fate {
+            Fate::Done => {
+                self.complete(next, queued);
+                true
+            }
+            Fate::Refused => {
+                match queued {
+                    Queued::One(action) => store.reject_action(action).unwrap(),
+                    Queued::Batch(_) => assert_eq!(store.reject_batch(&self.due(), "no").unwrap(), 1),
+                }
+                false
+            }
+            Fate::UndoneInTime => {
+                assert!(undo());
+                false
+            }
+            Fate::UndoneWhileSent => {
+                match queued {
+                    Queued::One(action) => assert!(store.claim_action(action).unwrap()),
+                    Queued::Batch(_) => assert_eq!(store.claim_batch(&self.due()).unwrap().len(), 1),
+                }
+                let undone = undo();
+                // A deletion that is being sent cannot be undone.
+                assert_eq!(undone, !matches!(next, Next::Delete(_)));
+                if !undone {
+                    self.complete(next, queued);
+                }
+                !undone
+            }
+            Fate::UndoneLater => {
+                self.complete(next, queued);
+                let undone = undo();
+                assert_eq!(undone, !matches!(next, Next::Delete(_)));
+                !undone
+            }
+        }
+    }
+
+    /// What is told of the undo.
+    ///
+    /// Input: what the user did since that stands.
+    fn told(&self, next: Option<Next>) -> Vec<LostUndo> {
+        let (found_in, target_name) = match (self.kind, next) {
+            // Work is the next best to say where the message is.
+            (LostUndoKind::MoveBack, Some(Next::Unlabel(Place::Source))) => (Some(self.work), "INBOX"),
+            (LostUndoKind::MoveBack, _) => (Some(self.f.trash), "INBOX"),
+            (LostUndoKind::RemoveLabel | LostUndoKind::AddLabel, _) => (None, "Travel"),
+        };
+        let (subject, target) = ("Hello".into(), Some(self.id(Place::Target)));
+        vec![LostUndo { message: 1, subject, kind: self.kind, found_in, target, target_name: target_name.into() }]
+    }
+}
+
+/// Copy the files of a directory and of those in it into another one.
+fn copy_files(from: &Path, to: &Path) {
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            std::fs::create_dir_all(&to).unwrap();
+            copy_files(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
+/// Try one of the user's next actions with every fate.
+///
+/// Inputs: the lost undo, which is copied for each, the action and whether it
+/// settles what the undo was about. Returns the cases in which something else
+/// is told than expected.
+fn wrongly_told(lost: &Lost, next: Next, settled: bool) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for fate in Fate::ALL {
+        let lost = lost.copy();
+        let queued = lost.queue(next);
+        let while_queued = lost.f.take();
+        let stands = lost.end(next, queued, fate);
+        let told = [while_queued, lost.f.take(), lost.f.take()];
+        let expected = match (settled, stands) {
+            (false, _) => [lost.told(Some(next)), vec![], vec![]],
+            (true, true) => [vec![], vec![], vec![]],
+            (true, false) => [vec![], lost.told(None), vec![]],
+        };
+        if told != expected {
+            wrong.push(format!("{next:?}, {fate:?}: {told:?}"));
+        }
+    }
+    wrong
+}
+
+/// A lost undo is not told when the user has settled since where the message
+/// belongs: moved it away from where the undo left it or deleted it there, put
+/// it into the target or took it out, or took it out of every mailbox. Anything
+/// else they do with the message leaves the undo undone, so it is told, once.
+/// An action that may still be refused or undone is waited for, and counts
+/// only if it stands.
+#[test]
+fn only_a_later_action_that_settles_the_place_makes_a_lost_undo_pointless() {
+    assert_eq!(NEXT.map(|(kind, _)| kind), LostUndoKind::ALL);
+    for (kind, following) in NEXT {
+        for gmail in [false, true] {
+            let lost = Lost::new(kind, gmail);
+            let mut wrong = Vec::new();
+            for (next, settles) in following.iter().copied() {
+                let settled = match settles {
+                    Settles::Always => true,
+                    Settles::OnGmail => gmail,
+                    Settles::Never => false,
+                };
+                wrong.extend(wrongly_told(&lost, next, settled));
+            }
+            assert!(wrong.is_empty(), "{kind:?}, Gmail: {gmail}: {} are wrong\n{}", wrong.len(), wrong.join("\n"));
+        }
+    }
+}
+
+/// When the undo of the later action is lost as well, that action stands after
+/// all: only the second undo is told.
+#[test]
+fn a_later_action_whose_own_undo_is_lost_makes_the_first_one_pointless() {
+    let lost = Lost::new(LostUndoKind::MoveBack, false);
+    let Queued::One(moved) = lost.queue(Next::Move(Place::Source, Place::Later)) else { unreachable!() };
+    assert!(lost.f.store.claim_action(moved).unwrap());
+    assert!(lost.f.store.undo_action(moved).unwrap());
+    lost.f.store.complete_action(moved, None).unwrap();
+    assert_eq!(lost.f.store.settle_undone_actions(lost.f.account).unwrap().given_up, 1);
+    lost.f.store.link_copy(&at(lost.later, 20), 1).unwrap();
+    lost.f.read();
+    let second = LostUndo {
+        found_in: Some(lost.later),
+        target: Some(lost.f.trash),
+        target_name: "Trash".into(),
+        ..lost.f.lost()
+    };
+    assert_eq!([lost.f.take(), lost.f.take()], [vec![second], vec![]]);
 }
 
 /// A refusal after an attempt without an answer leaves open whether the undo
