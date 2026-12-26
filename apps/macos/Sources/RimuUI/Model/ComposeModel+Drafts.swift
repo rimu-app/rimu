@@ -77,7 +77,8 @@ extension ComposeModel {
         await chain.value
     }
 
-    /// Write the draft with `saveDraft`, keeping its id. A draft the
+    /// Write the draft with `saveDraft`, keeping its id. One that has no
+    /// account is kept without one, and `saveError` is about that. A draft the
     /// saved draft already holds (`savedContent`) is not written again;
     /// its save error, if any, is cleared and its forward link stored,
     /// and `onDraftsChanged` is called when that link changed.
@@ -129,9 +130,15 @@ extension ComposeModel {
             await storeForwardLink(draftID: saved)
             onDraftsChanged?()
         } catch {
-            if keptID != nil || account == nil {
+            let isWithoutAccount: Bool = hasNoAccount(writing)
+            if keptID != nil || isWithoutAccount {
                 // No account has it: what is new in it is kept without one.
-                await storeWithoutAccount()
+                let failure: Error? = await storeWithoutAccount()
+                if isWithoutAccount {
+                    // Nobody chose an account, so that is all there is to save.
+                    noteKept(failure)
+                    return
+                }
             }
             saveError = Self.saveFailed + ErrorText.describe(error)
             onSaveFailed?(self)
