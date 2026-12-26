@@ -216,3 +216,20 @@ fn a_damaged_table_makes_no_backup_and_is_noted() {
     assert_eq!(error.problem(), Some(StoreProblem::Damaged));
     assert!(!backups.exists());
 }
+
+/// Whether a row lists its files matters to a recovery only: a backup does not
+/// say it.
+#[test]
+fn a_backup_does_not_say_whether_files_were_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = full_store(&dir.path().join("store"));
+    store.back_up_now(dir.path(), NOW).unwrap();
+    let exported = dir.path().join("exported.rimubackup");
+    store.export_backup(&exported, NOW).unwrap();
+    for path in [automatic_backups(dir.path())[0].path.clone(), exported] {
+        let data = Backup::read(&path).unwrap().data;
+        assert!(!data.templates.is_empty() && data.all_drafts().count() == 2);
+        let json = serde_json::to_string(&data).unwrap();
+        assert!(!json.contains("file_list"));
+    }
+}

@@ -225,9 +225,10 @@ pub(super) fn to_json(snapshot: &Snapshot) -> Result<Vec<u8>, BackupError> {
 /// read: a backup with holes would push a whole one out.
 fn whole_snapshot(conn: &Connection, templates: &Path) -> Result<Snapshot, StoreError> {
     let tx = conn.unchecked_transaction()?;
-    let snapshot = Snapshot::read(&tx, templates);
+    let mut snapshot = Snapshot::read(&tx, templates);
     drop(tx);
     if snapshot.incomplete.is_empty() {
+        snapshot.data.forget_file_lists();
         return Ok(snapshot);
     }
     let tables: Vec<&str> = snapshot.incomplete.into_iter().collect();
