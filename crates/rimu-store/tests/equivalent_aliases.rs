@@ -62,7 +62,7 @@ fn opening_a_store_with_one_mailbox_twice_keeps_the_default_and_its_name() {
         assert_eq!(default_now, if default.is_some() { kept } else { ME });
         assert!(store.add_sender_address(account, PUNYCODE, "Renamed").unwrap());
         assert_eq!(aliases(&store, account), [(kept.to_string(), "Renamed".to_string(), default.is_some())]);
-        assert!(store.remove_sender_address(account, UNICODE).unwrap());
+        assert!(store.remove_sender_address(account, UNICODE).unwrap().is_some());
         assert!(aliases(&store, account).is_empty());
         assert_eq!(store.sender_for(account, None).unwrap().email, ME);
 
@@ -94,7 +94,7 @@ fn while_both_rows_are_there_an_edit_reaches_the_row_it_names() {
         assert_eq!(now.iter().find(|(email, _, _)| email == other).unwrap().1, "Renamed");
         assert_ne!(now.iter().find(|(email, _, _)| email == default).unwrap().1, "Renamed");
         // Removing the one that is not the default leaves the default row and the default.
-        assert!(store.remove_sender_address(account, other).unwrap());
+        assert!(store.remove_sender_address(account, other).unwrap().is_some());
         let now = aliases(&store, account);
         assert_eq!(now.len(), 1);
         assert_eq!((now[0].0.as_str(), now[0].2), (default, true), "the default row and the default stay");

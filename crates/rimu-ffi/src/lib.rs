@@ -743,9 +743,20 @@ impl Rimu {
     /// Remove an alias. The account's own address cannot be removed; if the
     /// alias was the default, the account's own address becomes the default.
     ///
-    /// Inputs: the account and the address. Returns whether an alias was removed.
-    pub fn remove_sender_address(&self, account_id: i64, email: String) -> Result<bool> {
-        Ok(self.core.store().remove_sender_address(AccountId(account_id), &email)?)
+    /// Inputs: the account and the address. Returns the alias as it was
+    /// stored, for [`Rimu::restore_sender_address`], or `None` when there was none.
+    pub fn remove_sender_address(&self, account_id: i64, email: String) -> Result<Option<SenderAddressInfo>> {
+        Ok(self.core.store().remove_sender_address(AccountId(account_id), &email)?.map(SenderAddressInfo::from))
+    }
+
+    /// Bring a removed alias back as it was, all of it or nothing. If it was
+    /// the default it is that again, unless another alias was made the default since.
+    ///
+    /// Inputs: the account and what [`Rimu::remove_sender_address`]
+    /// returned. An address the account has again already stays as it is.
+    /// Returns a not-found error for an unknown account.
+    pub fn restore_sender_address(&self, account_id: i64, removed: SenderAddressInfo) -> Result<()> {
+        Ok(self.core.store().restore_sender_address(AccountId(account_id), &removed.into())?)
     }
 
     /// Choose the address new mail of an account is sent from.

@@ -75,6 +75,18 @@ impl From<rimu_store::SenderAddress> for SenderAddressInfo {
     }
 }
 
+impl From<SenderAddressInfo> for rimu_store::SenderAddress {
+    /// Convert the app's sender address.
+    fn from(address: SenderAddressInfo) -> Self {
+        Self {
+            email: address.email,
+            display_name: address.display_name,
+            is_main: address.is_main,
+            is_default: address.is_default,
+        }
+    }
+}
+
 /// How an account signs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum AuthMethod {

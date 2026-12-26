@@ -84,7 +84,9 @@ final class UndoRefusedTests: XCTestCase {
             return .senderBlock(address: "list@example.com", wasBlocked: true, inSettings: false)
         case .senderAddress:
             service.addSenderAddressError = failure
-            return .senderAddress(accountID: 1, email: "alias@example.com", displayName: "", wasDefault: false)
+            return .senderAddress(
+                accountID: 1,
+                removed: SenderAddressInfo(email: "alias@example.com", displayName: "", isMain: false, isDefault: false))
         case .outgoingCancelled:
             return .outgoingCancelled(draftID: 999, accountID: 1)
         case .draftDiscarded:

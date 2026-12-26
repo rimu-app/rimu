@@ -1086,9 +1086,19 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Parameters:
     ///   - accountId: The account.
     ///   - email: The alias.
-    /// - Returns: Whether it was removed.
+    /// - Returns: The alias as it was stored; `nil` when there was none.
     /// - Throws: `RimuError` when the store fails.
-    func removeSenderAddress(accountId: Int64, email: String) throws -> Bool
+    func removeSenderAddress(accountId: Int64, email: String) throws -> SenderAddressInfo?
+
+    /// Bring a removed alias back as it was, all of it or nothing. If it was
+    /// the default it is that again, unless another alias was made the default since.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - removed: What `removeSenderAddress(accountId:email:)` returned. An
+    ///     address the account has again already stays as it is.
+    /// - Throws: `RimuError` when the store fails.
+    func restoreSenderAddress(accountId: Int64, removed: SenderAddressInfo) throws
 
     /// Make one of an account's addresses its default.
     ///

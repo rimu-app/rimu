@@ -187,7 +187,7 @@ fn one_mailbox_is_one_alias_in_either_spelling() {
     // Default and removal find the alias by either spelling.
     core.store().set_default_sender(account, LOWER).unwrap();
     assert_eq!(core.store().sender_for(account, None).unwrap().email, LOWER_UNICODE);
-    assert!(core.store().remove_sender_address(account, LOWER).unwrap());
+    assert!(core.store().remove_sender_address(account, LOWER).unwrap().is_some());
     assert_eq!(aliases(&core), [UPPER]);
     assert_eq!(core.store().sender_for(account, None).unwrap().email, ME, "the default fell back");
 }

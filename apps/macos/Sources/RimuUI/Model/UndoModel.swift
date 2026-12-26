@@ -57,9 +57,8 @@ public struct UndoOffer: Equatable, Sendable {
         /// like `done` it never enters the history.
         case savedFiles([URL])
         /// A sender address was removed from an account (Settings › Accounts);
-        /// undone by adding it again with its name, and making it the default
-        /// again when it was.
-        case senderAddress(accountID: Int64, email: String, displayName: String, wasDefault: Bool)
+        /// undone by bringing it back as it was stored.
+        case senderAddress(accountID: Int64, removed: SenderAddressInfo)
         /// A waiting message was taken back to Drafts (Outbox › Cancel);
         /// undone by sending that draft again.
         case outgoingCancelled(draftID: Int64, accountID: Int64)

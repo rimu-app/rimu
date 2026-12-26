@@ -239,6 +239,48 @@ final class SenderAddressTests: XCTestCase {
         XCTAssertEqual(service.calls.filter { $0 == "removeSenderAddress" }.count, calls, "the main address is not removable")
     }
 
+    /// The list shows an older version: Undo brings back the name and the
+    /// default that were stored when the address was removed.
+    func testUndoBringsBackTheStoredAddress() async throws {
+        let (service, model) = try await makeApp()
+        _ = try service.addSenderAddress(accountId: 1, email: "sales@work.example", displayName: "Old")
+        await model.sidebar.load()
+        _ = try service.addSenderAddress(accountId: 1, email: "sales@work.example", displayName: "New")
+        try service.setDefaultSender(accountId: 1, email: "sales@work.example")
+        await model.removeSenderAddress("sales@work.example", account: 1)
+        await model.undoFromBar()
+        let sales: SenderAddressInfo? = try service.accounts().first { $0.id == 1 }?.addresses.last
+        XCTAssertEqual(sales?.displayName, "New")
+        XCTAssertEqual(sales?.isDefault, true)
+    }
+
+    /// Another default was chosen since the removal: it stays.
+    func testUndoKeepsADefaultChosenSince() async throws {
+        let (service, model) = try await makeApp()
+        for name in ["billing", "sales"] {
+            _ = try service.addSenderAddress(accountId: 1, email: "\(name)@work.example", displayName: name)
+        }
+        try service.setDefaultSender(accountId: 1, email: "sales@work.example")
+        await model.sidebar.load()
+        await model.removeSenderAddress("sales@work.example", account: 1)
+        await model.makeDefaultSender("billing@work.example", account: 1)
+        await model.startUndo().value
+        let work: AccountInfo = try XCTUnwrap(model.sidebar.accounts.first { $0.id == 1 })
+        XCTAssertEqual(work.addresses.map(\.email), ["gleb@work.example", "billing@work.example", "sales@work.example"])
+        XCTAssertEqual(work.addresses.first { $0.isDefault }?.email, "billing@work.example")
+    }
+
+    /// An address that was gone already leaves the list, and nothing is offered.
+    func testRemovingAnAddressThatIsGone() async throws {
+        let (service, model) = try await makeApp()
+        _ = try service.addSenderAddress(accountId: 1, email: "sales@work.example", displayName: "Sales")
+        await model.sidebar.load()
+        _ = try service.removeSenderAddress(accountId: 1, email: "sales@work.example")
+        await model.removeSenderAddress("sales@work.example", account: 1)
+        XCTAssertNil(model.undo.offer)
+        XCTAssertEqual(model.sidebar.accounts.first { $0.id == 1 }?.addresses.map(\.email), ["gleb@work.example"])
+    }
+
     /// A duplicate or invalid address is not added.
     func testAddRefusesDuplicates() async throws {
         let (service, model) = try await makeApp()

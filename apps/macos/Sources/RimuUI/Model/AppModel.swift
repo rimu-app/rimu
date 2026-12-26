@@ -1585,9 +1585,8 @@ public final class AppModel {
             return .of(await restoreRemoteSender(address))
         case .senderBlock(let address, let wasBlocked, _):
             return .of(await restoreSenderBlock(address, blocked: wasBlocked))
-        case .senderAddress(let accountID, let email, let displayName, let wasDefault):
-            return .of(
-                await restoreSenderAddress(email, displayName: displayName, wasDefault: wasDefault, account: accountID))
+        case .senderAddress(let accountID, let removed):
+            return .of(await restoreSenderAddress(removed, account: accountID))
         case .outgoingCancelled(let draftID, let accountID):
             return .of(await sendCancelledAgain(draftID: draftID, accountID: accountID))
         case .draftDiscarded(let draftID):

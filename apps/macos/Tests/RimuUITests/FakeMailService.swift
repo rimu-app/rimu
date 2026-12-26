@@ -1080,15 +1080,35 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.removeSenderAddress(accountId:email:)`.
     ///
-    /// - Returns: Whether an alias was removed.
-    func removeSenderAddress(accountId: Int64, email: String) throws -> Bool {
+    /// - Returns: The alias as it was; `nil` when there was none.
+    func removeSenderAddress(accountId: Int64, email: String) throws -> SenderAddressInfo? {
         record("removeSenderAddress") {
-            let before: Int = aliases[accountId]?.count ?? 0
-            aliases[accountId]?.removeAll { SenderAddresses.same($0.email, email) }
+            guard let index = aliases[accountId]?.firstIndex(where: { SenderAddresses.same($0.email, email) }),
+                var removed = aliases[accountId]?.remove(at: index)
+            else {
+                return nil
+            }
             if let chosen = defaultSenders[accountId], SenderAddresses.same(chosen, email) {
                 defaultSenders[accountId] = nil
+                removed.isDefault = true
             }
-            return (aliases[accountId]?.count ?? 0) < before
+            return removed
+        }
+    }
+
+    /// See `MailService.restoreSenderAddress(accountId:removed:)`. Fails with `addSenderAddressError`.
+    func restoreSenderAddress(accountId: Int64, removed: SenderAddressInfo) throws {
+        try recordThrowing("restoreSenderAddress") {
+            if let addSenderAddressError {
+                throw addSenderAddressError
+            }
+            guard aliases[accountId]?.contains(where: { SenderAddresses.same($0.email, removed.email) }) != true else {
+                return
+            }
+            aliases[accountId, default: []].append(removed)
+            if removed.isDefault, defaultSenders[accountId] == nil {
+                defaultSenders[accountId] = removed.email
+            }
         }
     }
 
