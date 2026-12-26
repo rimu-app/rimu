@@ -134,7 +134,7 @@ extension AppModel {
         guard let accountID = newMailAccount?.id ?? accounts.first?.id else {
             return
         }
-        rules.editor?.stopCounting()
+        closeRuleEditor()
         rules.editor = RuleEditorModel(accounts: accounts, accountID: accountID, counter: ruleCounter)
     }
 
@@ -145,13 +145,23 @@ extension AppModel {
         guard let rule = rules.rules.first(where: { $0.id == ruleID }) else {
             return
         }
-        rules.editor?.stopCounting()
+        closeRuleEditor()
         rules.editor = RuleEditorModel(editing: rule, accounts: ruleEditorAccounts, counter: ruleCounter)
     }
 
     /// Close the editor without saving (Cancel, Esc).
     public func cancelRuleEditor() {
-        rules.editor?.stopCounting()
+        closeRuleEditor()
+    }
+
+    /// End the editing under way, if any, and with it the toast about its
+    /// save: Retry belongs to the editor whose save failed.
+    private func closeRuleEditor() {
+        guard let editor = rules.editor else {
+            return
+        }
+        editor.stopCounting()
+        withdrawErrorToast(about: editor.id)
         rules.editor = nil
     }
 
@@ -160,7 +170,7 @@ extension AppModel {
     /// when it cannot be read. With "Apply to mail already in the Inbox" on,
     /// the saved rule then runs on the Inbox in the background. A failure keeps
     /// the editor open and shows the error toast "Couldn't save the rule",
-    /// whose Retry saves again.
+    /// whose Retry saves again; after Cancel it says nothing.
     public func saveRuleEditor() async {
         guard let editor = rules.editor, editor.canSave else {
             return
@@ -187,17 +197,22 @@ extension AppModel {
         }.value
         editor.isSaving = false
         guard let saved else {
+            guard rules.editor === editor else {
+                return
+            }
             // From here on the toast is about this rule.
             rules.refusedOrders = [:]
-            showErrorToast(.mailRuleNotSaved) { [weak self] in
-                await self?.saveRuleEditor()
+            showErrorToast(.mailRuleNotSaved, about: editor.id) { [weak self, weak editor] in
+                guard let self, let editor, self.rules.editor === editor else {
+                    return
+                }
+                await saveRuleEditor()
             }
             return
         }
         let applies: Bool = editor.appliesToInbox
-        editor.stopCounting()
         if rules.editor === editor {
-            rules.editor = nil
+            closeRuleEditor()
         }
         if applies {
             Task { await self.applyRuleToInbox(saved, name: draft.name, accountID: draft.accountId) }
