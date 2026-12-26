@@ -404,10 +404,17 @@ fn rebuild(
     if let Some(backup) = &mut backup {
         let mut incomplete = plan.incomplete.clone();
         match &plan.unread {
-            Some(unread) if incomplete.contains(tables::ACCOUNT.name) => {
-                taken = recovery_parts::name_unread_accounts(salvaged.data_mut(), &backup.data, &unread.accounts);
+            Some(unread) => {
+                if incomplete.contains(tables::ACCOUNT.name) {
+                    taken = recovery_parts::name_unread_accounts(salvaged.data_mut(), &backup.data, &unread.accounts);
+                }
+                recovery_parts::settle_snoozes(
+                    salvaged.data_mut(),
+                    backup.data_mut(),
+                    &unread.snoozes,
+                    &plan.incomplete,
+                );
             }
-            Some(_) => {}
             None => recovery_rules::doubt_all(salvaged.data_mut(), backup.data_mut(), &mut incomplete),
         }
         let unclear = recovery_drafts::settle(salvaged.data_mut(), backup.data_mut(), &plan.incomplete, messages);

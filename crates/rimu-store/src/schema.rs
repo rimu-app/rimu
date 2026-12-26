@@ -92,6 +92,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0087_draft_keys.sql"),
     include_str!("../migrations/0088_stored_stand_ins.sql"),
     include_str!("../migrations/0089_rule_keys.sql"),
+    include_str!("../migrations/0090_snooze_keys.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -940,6 +941,10 @@ mod tests {
                 "rule_action_changed",
                 "rule_action_removed",
                 "rule_folder_renamed",
+                "snooze_by_key",
+                "snooze_gets_key",
+                "waiting_snooze_by_key",
+                "waiting_snooze_gets_key",
                 "scan_waiting",
                 "scan_by_text",
                 "recognized_text_unused",

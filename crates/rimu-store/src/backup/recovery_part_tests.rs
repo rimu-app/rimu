@@ -3,8 +3,8 @@
 //! since the backup stays so wherever its own table could be read.
 
 use super::fixture::{comparable, full_store, NOW};
-use super::recovery::tests::places;
-use super::recovery::RecoveryPlaces;
+use super::recovery::tests::{places, spoil_tables};
+use super::recovery::{recover, RecoveryPlaces};
 use super::recovery_row_tests::recovered;
 use crate::{AccountId, InviteAnswer, InviteKey, Store, StoredInviteAnswer, ThreadId};
 
@@ -79,5 +79,56 @@ fn a_setting_that_cannot_be_read_comes_back() {
         store.write(|tx| Ok(tx.execute("DELETE FROM setting WHERE name = 'search-encrypted-mail'", [])?)).unwrap();
         let (store, _) = recovered(&places, store, &[table]);
         assert_eq!(comparable(&store).settings.len(), expected, "{table}");
+    }
+}
+
+/// A conversation is snoozed by its row, and known in a backup by its
+/// messages. With the mail unreadable the rows still say which are snoozed
+/// and until when, so one the user ended does not go from the Inbox again.
+#[test]
+fn a_snooze_that_was_ended_stays_ended() {
+    /// What happened since the backup.
+    #[derive(Debug, Clone, Copy)]
+    enum Since {
+        Nothing,
+        Ended,
+        Moved,
+        Again,
+    }
+    for since in [Since::Nothing, Since::Ended, Since::Moved, Since::Again] {
+        for tables in [&["message"][..], &["thread"], &["message", "thread"], &["waiting_snooze_message"]] {
+            let dir = tempfile::tempdir().unwrap();
+            let places = places(dir.path());
+            let store = full_store(&places.store);
+            back_up(&store, &places);
+            let sql = "SELECT thread_id FROM snooze";
+            let thread = ThreadId(store.read(|conn| Ok(conn.query_row(sql, [], |row| row.get(0))?)).unwrap());
+            match since {
+                Since::Nothing => {}
+                Since::Ended => assert!(store.unsnooze_thread(thread).unwrap().is_some()),
+                Since::Moved => assert!(store.snooze_thread(thread, NOW + 9_000).unwrap()),
+                Since::Again => {
+                    store.unsnooze_thread(thread).unwrap();
+                    assert!(store.snooze_thread(thread, NOW + 9_000).unwrap());
+                }
+            }
+            let mut expected = comparable(&store).accounts[0].snoozes.clone();
+            if matches!(since, Since::Again) && tables != ["waiting_snooze_message"] {
+                // It is another one, and nothing says of which conversation.
+                expected.clear();
+            }
+            let (store, _) = recovered(&places, store, tables);
+            assert_eq!(comparable(&store).accounts[0].snoozes, expected, "{since:?}, {tables:?}");
+            // The same once more, with the snooze waiting for its mail.
+            back_up(&store, &places);
+            if matches!(since, Since::Nothing) {
+                store.write(|tx| Ok(tx.execute("DELETE FROM waiting_snooze", [])?)).unwrap();
+                expected.clear();
+            }
+            spoil_tables(store, &places.store, &["waiting_snooze_message"]);
+            recover(&places, NOW).unwrap();
+            let store = Store::open(&places.store).unwrap();
+            assert_eq!(comparable(&store).accounts[0].snoozes, expected, "{since:?}, {tables:?}, waiting");
+        }
     }
 }

@@ -334,6 +334,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   say that it does; the tests here run against a fake server only.
 - `snooze` (migration 0031): the conversations snoozed on this device and
   those back from a snooze; see "Snooze".
+  Each row has a random permanent key (`snooze.key`, migration 0090), which it
+  keeps while the conversation is snoozed.
 - `outbox`: mail waiting to be sent, with its undo-send delay or a time the
   user chose (`scheduled`, migration 0032; see "Scheduled send"). The raw
   message sits in the same content-addressed files. States: queued, sending
@@ -872,6 +874,10 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    of it. One of which no condition or no action is known cannot be stored
    and is counted as unusable. A rule whose own row could not be read comes back as
    the backup has it, in its place in the running order.
+   A snooze is known by its permanent key too (`recovery_parts.rs`): with the
+   mail unreadable the row still says until when, and the backup which
+   conversation. One without a row was ended and stays so. The default sender is
+   the one in the account's row.
    Templates are two tables, put together by the permanent key that both have
    and the backup too (`recovery_templates.rs`). One that was read gets back
    the files the backup has for it. One that was not comes back from the

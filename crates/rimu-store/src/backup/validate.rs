@@ -146,6 +146,7 @@ fn clean_account(account: &mut AccountData) {
     }
     account.rules.retain_mut(clean_rule);
     account.snoozes.retain_mut(|snooze| {
+        clean_key(&mut snooze.key);
         snooze.messages.retain(|id| is_stored_id(id));
         snooze.messages.truncate(super::snapshot::SNOOZE_MESSAGES);
         !snooze.messages.is_empty()

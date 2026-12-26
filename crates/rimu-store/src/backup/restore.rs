@@ -115,8 +115,8 @@ struct Restore<'a> {
     files: &'a HashSet<String>,
     /// The files found missing so far, by hash (hex).
     missing: HashSet<String>,
-    /// The permanent keys of the drafts, unsent messages and rules that are
-    /// in the store by now.
+    /// The permanent keys of the drafts, unsent messages, rules and snoozes
+    /// that are in the store by now.
     keys: HashSet<String>,
     /// Those that were in the store before.
     keys_before: HashSet<String>,
@@ -249,10 +249,12 @@ impl Store {
     }
 }
 
-/// The permanent keys of the drafts, unsent messages and rules of a store.
+/// The permanent keys of the drafts, unsent messages, rules and snoozes of a
+/// store.
 fn permanent_keys(tx: &Transaction<'_>) -> Result<HashSet<String>> {
     let sql = "SELECT key FROM draft UNION ALL SELECT key FROM left_draft
-               UNION ALL SELECT key FROM outbox UNION ALL SELECT key FROM rule";
+               UNION ALL SELECT key FROM outbox UNION ALL SELECT key FROM rule
+               UNION ALL SELECT key FROM snooze UNION ALL SELECT key FROM waiting_snooze";
     let mut stmt = tx.prepare(sql)?;
     let keys = stmt.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
     Ok(keys)
@@ -352,7 +354,8 @@ impl Restore<'_> {
                 self.report.already_there.snoozes += 1;
                 continue;
             }
-            match waiting::snooze_messages(self.tx, account, &snooze.messages, snooze.until, snooze.returned_at)? {
+            let (time, key) = ((snooze.until, snooze.returned_at), self.permanent_key(&snooze.key));
+            match waiting::snooze_messages(self.tx, account, &snooze.messages, time, key)? {
                 SnoozeTied::Snoozed => self.report.added.snoozes += 1,
                 SnoozeTied::Waits => {
                     self.report.added.snoozes += 1;
@@ -424,7 +427,8 @@ impl Restore<'_> {
         self.report.lost.add(lost);
     }
 
-    /// The permanent key a draft, an unsent message or a rule is put back with.
+    /// The permanent key a draft, an unsent message, a rule or a snooze is put
+    /// back with.
     ///
     /// Input: the key in the backup. A row from Rimu's own backup keeps it,
     /// unless another has it. Returns nothing for any other: it gets a new one.

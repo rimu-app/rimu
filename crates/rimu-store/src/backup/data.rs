@@ -180,6 +180,9 @@ pub struct RuleActionData {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SnoozeData {
+    /// Its permanent key, as that of a draft.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
     /// When it comes back, Unix seconds.
     pub until: i64,
     /// When it came back, Unix seconds.

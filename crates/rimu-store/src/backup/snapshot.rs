@@ -68,12 +68,12 @@ pub(super) mod tables {
     };
     pub const SNOOZE: Table = Table {
         name: "snooze",
-        columns: &["thread_id", "until", "returned_at"],
+        columns: &["thread_id", "until", "returned_at", "key"],
         key: &["thread_id"],
     };
     pub const WAITING_SNOOZE: Table = Table {
         name: "waiting_snooze",
-        columns: &["id", "account_id", "until", "returned_at"],
+        columns: &["id", "account_id", "until", "returned_at", "key"],
         key: &["id"],
     };
     pub const WAITING_SNOOZE_MESSAGE: Table = Table {
@@ -213,12 +213,16 @@ enum FileSource {
     Template(String),
 }
 
-/// What is there of things whose own row could not be read.
+/// What is there of things of which the row that says what they are could not
+/// be read.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct UnreadRows {
     /// The accounts, each with its row id and all that belongs to it.
     pub accounts: Vec<AccountData>,
+    /// The snoozes of which nobody knows the conversation: the mail could not
+    /// be read.
+    pub snoozes: Vec<SnoozeData>,
 }
 
 /// The local-only data of a database.
@@ -311,7 +315,7 @@ impl Snapshot {
         let (templates, unread_templates) = templates(&mut reader, template_files, &mut sources);
         let removed = raw_table::read(conn, &tables::TEMPLATE_REMOVED).rows;
         let removed_templates = removed.iter().filter_map(|row| row.text("key")).filter(|key| !key.is_empty()).collect();
-        let (accounts, unread_accounts) = accounts(&mut reader, &mut sources);
+        let (accounts, unread) = accounts(&mut reader, &mut sources);
         let data = LocalData {
             accounts,
             left_drafts: left_drafts(&mut reader, &mut sources),
@@ -324,7 +328,6 @@ impl Snapshot {
             pgp_keys: pgp_keys(&mut reader),
         };
         let (ids, incomplete) = (highest_ids(conn), reader.incomplete);
-        let unread = UnreadRows { accounts: unread_accounts };
         Self { data, ids, incomplete, unread_templates, unread, removed_templates, sources }
     }
 
@@ -373,12 +376,11 @@ pub(super) fn highest_ids(conn: &Connection) -> HighestIds {
 }
 
 /// The accounts with everything that belongs to them, by id. Returns them
-/// and, with nothing else but their ids, those whose own row could not be read
-/// and of which something is there.
+/// and what could be read of others.
 fn accounts(
     reader: &mut Reader<'_>,
     sources: &mut HashMap<String, FileSource>,
-) -> (Vec<AccountData>, Vec<AccountData>) {
+) -> (Vec<AccountData>, UnreadRows) {
     let rows = reader.rows(&tables::ACCOUNT);
     let mut aliases = reader.rows_by(&tables::ACCOUNT_ADDRESS, "account_id");
     let mailbox_rows = reader.rows(&tables::MAILBOX);
@@ -393,7 +395,7 @@ fn accounts(
         mailboxes.entry(account).or_default().push(mailbox);
     }
     let mut rules = rules(reader, &mailbox_by_id);
-    let mut snoozes = snoozes(reader);
+    let (mut snoozes, unread_snoozes) = snoozes(reader);
     let mut answers = reader.rows_by(&tables::INVITE_ANSWER, "account_id");
     let mut drafts = drafts(reader, sources);
     let mut outbox = reader.rows_by(&tables::OUTBOX, "account_id");
@@ -458,7 +460,7 @@ fn accounts(
             ..belongings(id)
         });
     }
-    (accounts, ids.into_iter().map(belongings).collect())
+    (accounts, UnreadRows { accounts: ids.into_iter().map(belongings).collect(), snoozes: unread_snoozes })
 }
 
 /// The rules by account, in the order they run. One of which a condition, an
@@ -507,17 +509,25 @@ fn rules(reader: &mut Reader<'_>, mailboxes: &HashMap<i64, MailboxData>) -> Hash
 }
 
 /// The snoozed conversations by account: those tied to stored mail and
-/// those of an earlier restore that still wait for theirs.
-fn snoozes(reader: &mut Reader<'_>) -> HashMap<i64, Vec<SnoozeData>> {
+/// those of an earlier restore that still wait for theirs. Returns them and
+/// those of which the account or every message could not be read.
+fn snoozes(reader: &mut Reader<'_>) -> (HashMap<i64, Vec<SnoozeData>>, Vec<SnoozeData>) {
     let mut by_account: HashMap<i64, Vec<SnoozeData>> = HashMap::new();
+    let mut unread = Vec::new();
+    let mut add = |account: Option<i64>, row: &RawRow, messages: Vec<String>| {
+        let Some(until) = row.int("until") else { return };
+        let (key, returned_at) = (row.text_or_empty("key"), row.int("returned_at"));
+        let snooze = SnoozeData { key, until, returned_at, messages };
+        match account {
+            Some(account) if !snooze.messages.is_empty() => by_account.entry(account).or_default().push(snooze),
+            Some(_) | None => unread.push(snooze),
+        }
+    };
     for row in reader.rows(&tables::SNOOZE) {
-        let (Some(thread), Some(until)) = (row.int("thread_id"), row.int("until")) else { continue };
+        let Some(thread) = row.int("thread_id") else { continue };
         let account = reader.one("thread", "SELECT account_id FROM thread WHERE id = ?1", thread);
         let messages = conversation(reader, thread);
-        if let (Some(account), false) = (account, messages.is_empty()) {
-            let snooze = SnoozeData { until, returned_at: row.int("returned_at"), messages };
-            by_account.entry(account).or_default().push(snooze);
-        }
+        add(account, &row, messages);
     }
     let mut waiting_messages: HashMap<i64, Vec<String>> = HashMap::new();
     for row in reader.rows(&tables::WAITING_SNOOZE_MESSAGE) {
@@ -526,14 +536,10 @@ fn snoozes(reader: &mut Reader<'_>) -> HashMap<i64, Vec<SnoozeData>> {
         }
     }
     for row in reader.rows(&tables::WAITING_SNOOZE) {
-        let (Some(id), Some(account), Some(until)) = (row.int("id"), row.int("account_id"), row.int("until")) else {
-            continue;
-        };
-        let messages = waiting_messages.remove(&id).unwrap_or_default();
-        let snooze = SnoozeData { until, returned_at: row.int("returned_at"), messages };
-        by_account.entry(account).or_default().push(snooze);
+        let Some(id) = row.int("id") else { continue };
+        add(row.int("account_id"), &row, waiting_messages.remove(&id).unwrap_or_default());
     }
-    by_account
+    (by_account, unread)
 }
 
 /// The `Message-ID`s of a conversation's newest messages.

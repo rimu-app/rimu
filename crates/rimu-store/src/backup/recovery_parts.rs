@@ -1,9 +1,10 @@
 //! What a recovery takes from a backup of the smaller things that belong to an
 //! account or have parts in more than one table.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
-use super::data::{AccountData, LocalData};
+use super::data::{AccountData, LocalData, SnoozeData};
+use super::snapshot::{tables, SNOOZE_MESSAGES};
 use super::summary::Counts;
 
 /// Make the default sender addresses of a backup those that were read.
@@ -53,4 +54,51 @@ pub(super) fn name_unread_accounts(salvaged: &mut LocalData, backup: &LocalData,
         });
     }
     taken
+}
+
+/// Settle which conversations are snoozed, before anything is put back.
+///
+/// Inputs: the data read from the damaged database, that of the backup, the
+/// snoozes read of which nobody knows the conversation, and the tables that
+/// could not be read whole. A snooze is known by its permanent key, or where one
+/// has none, by a message that both have. One that was read keeps its time and
+/// gets the messages the backup has for it, where some may be missing. One that was not read was
+/// ended since, if they could all be read; without keys that is also said
+/// of one that only may have been: its mail is in the Inbox then, not hidden.
+pub(super) fn settle_snoozes(
+    salvaged: &mut LocalData,
+    backup: &mut LocalData,
+    unread: &[SnoozeData],
+    incomplete: &BTreeSet<String>,
+) {
+    let missing = [tables::SNOOZE, tables::WAITING_SNOOZE].iter().any(|table| incomplete.contains(table.name));
+    let mail = ["message", "thread", tables::WAITING_SNOOZE_MESSAGE.name];
+    let mail_missing = mail.iter().any(|table| incomplete.contains(*table));
+    for account in &mut backup.accounts {
+        let address = rimu_model::mailbox_key(&account.email);
+        let read = salvaged.accounts.iter_mut().find(|one| rimu_model::mailbox_key(&one.email) == address);
+        let Some(read) = read else { continue };
+        account.snoozes.retain(|old| {
+            let same = |new: &&mut SnoozeData| {
+                if old.key.is_empty() || new.key.is_empty() {
+                    old.messages.iter().any(|message| new.messages.contains(message))
+                } else {
+                    old.key == new.key
+                }
+            };
+            if let Some(there) = read.snoozes.iter_mut().find(same) {
+                for message in &old.messages {
+                    if mail_missing && there.messages.len() < SNOOZE_MESSAGES && !there.messages.contains(message) {
+                        there.messages.push(message.clone());
+                    }
+                }
+                return false;
+            }
+            if let Some(row) = unread.iter().find(|row| !row.key.is_empty() && row.key == old.key) {
+                read.snoozes.push(SnoozeData { messages: old.messages.clone(), ..row.clone() });
+                return false;
+            }
+            missing
+        });
+    }
 }
