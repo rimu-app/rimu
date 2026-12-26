@@ -197,21 +197,27 @@ extension AppModel {
         }
     }
 
-    /// Store a change of an account's signature choices as they are now
-    /// (`changeSignatureChoices`). What fails is noted for the account until
-    /// it, or a newer change of the same choice, is stored.
+    /// Store a change of an account's signature choices as they are stored
+    /// now, which the sidebar may not have read yet (`changeSignatureChoices`).
+    /// What fails is noted for the account until it, or a newer change of the
+    /// same choice, is stored.
     ///
     /// - Parameters:
     ///   - edit: The change.
     ///   - accountID: The account; nothing happens when it is unknown.
     private func store(_ edit: SignatureEdit, for accountID: Int64) async {
-        guard !edit.isEmpty, let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
+        guard !edit.isEmpty else {
             return
         }
-        let choices: SignatureChoices = edit.applied(to: account.signatureChoices)
         let service: MailService = self.service
         do {
-            try await Background.run { try service.setSignatureOptions(accountId: accountID, options: choices) }
+            try await Background.run {
+                guard let account = try service.accounts().first(where: { $0.id == accountID }) else {
+                    return
+                }
+                let choices: SignatureChoices = edit.applied(to: account.signatureChoices)
+                try service.setSignatureOptions(accountId: accountID, options: choices)
+            }
         } catch {
             if sidebar.accounts.contains(where: { $0.id == accountID }) {
                 let failed: SignatureEdit = settings.failedSignatureEdits[accountID] ?? SignatureEdit()

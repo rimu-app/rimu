@@ -463,6 +463,28 @@ final class SignatureOptionsTests: XCTestCase {
         }
     }
 
+    /// Another switch of the account is stored after one failed, but the app
+    /// cannot read the accounts again: Retry keeps it, and fails while the
+    /// stored choices cannot be read.
+    func testRetryKeepsAChangeTheAppCouldNotRead() async throws {
+        let (model, service) = await twoAccounts()
+        service.failUpdate(with: RimuError.Storage(message: "disk full"))
+        await model.changeSignatureChoices(of: 1) { $0.set(false, for: .reply) }
+        service.failUpdate(with: nil)
+        service.hold("setSignatureOptions", .before)
+        let newer: Task<Void, Never> = Task { await model.changeSignatureChoices(of: 1) { $0.set(false, for: .forward) } }
+        try await QuickReplyFixtures.waitUntil { service.isHolding }
+        service.failReads(of: ["accounts"], with: RimuError.Storage(message: "cannot read"))
+        service.letGo()
+        await newer.value
+        try await pressRetry(model, 1).value
+        XCTAssertTrue(hasBanner(model, 1))
+        service.failReads(of: [], with: nil)
+        try await pressRetry(model, 1).value
+        XCTAssertEqual(try stored(model, service, 1), choices { $0.onReplies = false; $0.onForwards = false })
+        XCTAssertFalse(hasBanner(model, 1))
+    }
+
     /// The switch that failed is set again, to what is stored already, while
     /// Retry is pressed: the newer value stays, also when it fails as well.
     func testRetryGivesWayToANewerChangeOfTheSameSwitch() async throws {
