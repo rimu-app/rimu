@@ -494,7 +494,9 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   it. A `scan` row refers to its `attachment` row and goes with it, and a
   trigger deletes a file's text with the last `scan` row that refers to it:
   when the message is purged or its account removed, and when an encrypted
-  message is listed anew without its content. See "Text in scans".
+  message is listed anew without its content. A message listed anew with the
+  same files keeps its `attachment` rows (`write_files` in
+  `rimu-store/src/encrypted_mail.rs`). See "Text in scans".
 - `message.indexed` and `message.embedded` mark what the search indexes have
   already taken in, so indexing resumes after a crash. A message whose PDF
   found the parser busy is added to the index but keeps `indexed = 0`; the
