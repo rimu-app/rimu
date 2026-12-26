@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashSet};
 use super::data::{AccountData, LocalData, PgpKeyData, SnoozeData};
 use super::snapshot::{tables, SNOOZE_MESSAGES};
 use super::summary::Counts;
+use super::validate;
 
 /// Make the default sender addresses of a backup those that were read.
 ///
@@ -18,6 +19,22 @@ pub(super) fn keep_default_senders(salvaged: &LocalData, backup: &mut LocalData)
         let read = salvaged.accounts.iter().find(|one| rimu_model::mailbox_key(&one.email) == address);
         if let Some(read) = read {
             account.default_from.clone_from(&read.default_from);
+        }
+    }
+}
+
+/// Give the accounts whose address is damaged the one the backup has.
+///
+/// Inputs: the salvaged data and that of the backup. An account is known by
+/// its id, which is never given to another. One whose address another account
+/// has by now is left as it is.
+pub(super) fn mend_addresses(salvaged: &mut LocalData, backup: &LocalData) {
+    let mut taken: HashSet<String> =
+        salvaged.accounts.iter().map(|one| rimu_model::mailbox_key(&one.email)).collect();
+    for account in salvaged.accounts.iter_mut().filter(|one| !validate::has_usable_address(one)) {
+        let known = backup.accounts.iter().find(|one| one.id == account.id && validate::has_usable_address(one));
+        if let Some(known) = known.filter(|known| taken.insert(rimu_model::mailbox_key(&known.email))) {
+            account.email.clone_from(&known.email);
         }
     }
 }

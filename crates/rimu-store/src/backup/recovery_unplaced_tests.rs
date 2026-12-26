@@ -9,7 +9,7 @@ use super::recovery_row_tests::recovered;
 use super::summary::Counts;
 use crate::{
     AccountId, DraftAttachment, DraftContent, DraftId, InviteAnswer, InviteKey, MailboxRole, MatchMode, NewOutgoing,
-    OutboxId, RuleActionKind, RuleCondition, RuleDraft, RuleField, RuleTest, Store, StoredInviteAnswer,
+    OutboxId, RemovedOutgoing, RuleActionKind, RuleCondition, RuleDraft, RuleField, RuleTest, Store, StoredInviteAnswer,
 };
 
 /// The saved reply of [`full_store`], moved to an account made just now, with
@@ -115,6 +115,23 @@ fn queue(store: &Store, account: AccountId, to: &str) -> OutboxId {
     store.enqueue_outgoing(&message, NOW - 10, 0).unwrap()
 }
 
+/// A draft made of an unsent message, as the core makes one.
+fn unsent(message: &RemovedOutgoing) -> DraftContent {
+    DraftContent {
+        account: message.item.account,
+        from: Some(message.item.mail_from.clone()),
+        to: message.item.rcpt_to.clone(),
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: message.item.subject.clone(),
+        markdown: "Unsent".into(),
+        in_reply_to: None,
+        quoted: None,
+        attachments: Vec::new(),
+        adds_signature: None,
+    }
+}
+
 /// Everything else of such an account: an unsent message becomes a draft if
 /// the server cannot have it, and nothing waits to be sent. What makes no sense
 /// without the account is counted in the report.
@@ -155,20 +172,7 @@ fn the_report_says_what_an_unknown_account_had() {
         let report = recover_keeping_unsent(&places, NOW, &mut |message| {
             asked.push((message.item.subject.clone(), message.item.delivery_doubt().is_some()));
             assert_eq!(message.raw.as_deref(), Some(&raw(&message.item.subject)[..]));
-            let content = DraftContent {
-                account: message.item.account,
-                from: Some(message.item.mail_from.clone()),
-                to: message.item.rcpt_to.clone(),
-                cc: Vec::new(),
-                bcc: Vec::new(),
-                subject: message.item.subject.clone(),
-                markdown: "Unsent".into(),
-                in_reply_to: None,
-                quoted: None,
-                attachments: Vec::new(),
-                adds_signature: None,
-            };
-            message.item.delivery_doubt().is_none().then_some(content)
+            message.item.delivery_doubt().is_none().then(|| unsent(message))
         })
         .unwrap();
         assert_eq!(asked, [("waiting".to_string(), false), ("doubtful".to_string(), true)]);
@@ -189,5 +193,134 @@ fn the_report_says_what_an_unknown_account_had() {
             .map(|message| message.subject)
             .collect();
         assert_eq!(subjects, vec!["On its way"; of_backup], "held, of an account of the backup");
+    }
+}
+
+/// Write a value into the store as damage may leave it. Inputs: the store and
+/// a statement that changes one row.
+fn damage(store: &Store, sql: &str) {
+    assert_eq!(store.write(|tx| Ok(tx.execute(sql, [])?)).unwrap(), 1, "{sql}");
+}
+
+/// The subjects of the messages in all outboxes.
+fn waiting(store: &Store) -> Vec<String> {
+    let accounts = store.accounts().unwrap().into_iter();
+    accounts.flat_map(|account| store.outbox(account.id).unwrap()).map(|message| message.subject).collect()
+}
+
+/// An account can be read, but what it has for an address is none, so it is not
+/// put back: what was written in it stays, without an account.
+#[test]
+fn drafts_of_an_account_whose_address_is_none_stay_without_one() {
+    for address in ["broken", "", "me@example.com\nRCPT", "@example.com"] {
+        let (_dir, places, store) = start();
+        damage(&store, &format!("UPDATE account SET email = '{address}' WHERE email = 'me@example.com'"));
+        spoil_tables(store, &places.store, &["mailbox_message"]);
+        let report = recover_keeping_unsent(&places, NOW, &mut |message| Some(unsent(message))).unwrap();
+        assert!(report.lost.is_empty(), "{address:?}: {report:?}");
+        let without = Counts {
+            accounts: 1,
+            signatures: 1,
+            aliases: 1,
+            rules: 1,
+            snoozes: 1,
+            invite_answers: 1,
+            ..Counts::default()
+        };
+        assert_eq!(report.without_account, without, "{address:?}");
+        let store = Store::open(&places.store).unwrap();
+        assert_eq!(store.accounts().unwrap().len(), 1, "{address:?}");
+        let expected = [
+            ("Written before it went".to_string(), vec!["left behind".to_string()]),
+            ("An unsent answer".to_string(), vec!["the plan".to_string()]),
+            ("Unsent".to_string(), vec![]),
+        ];
+        assert_eq!(left(&store), expected, "{address:?}");
+    }
+}
+
+/// A backup knows the address of such an account, so nothing is without one,
+/// whether or not the list of accounts has gaps besides.
+#[test]
+fn a_backup_gives_an_account_its_address_back() {
+    for table in ["mailbox_message", "account_address"] {
+        let (_dir, places, store) = start();
+        store.back_up_now(&places.backups, NOW - 40).unwrap();
+        damage(&store, "UPDATE account SET email = 'broken', label = 'Mine' WHERE email = 'me@example.com'");
+        let (store, report) = recovered(&places, store, &[table]);
+        assert!(report.lost.is_empty() && report.without_account == Counts::default(), "{table}: {report:?}");
+        let accounts: Vec<_> = store.accounts().unwrap().into_iter().map(|one| (one.email, one.label)).collect();
+        let expected = [("me@example.com", "Mine"), ("me@work.example", "")];
+        assert_eq!(accounts, expected.map(|(email, label)| (email.to_string(), label.to_string())), "{table}");
+        let drafts: Vec<String> = store.drafts().unwrap().into_iter().map(|draft| draft.subject).collect();
+        assert_eq!((drafts, left(&store).len()), (vec!["Re: two".to_string()], 1), "{table}");
+        assert_eq!(waiting(&store), ["On its way"], "{table}");
+        assert_eq!(store.rules(None).unwrap().len(), 1, "{table}");
+    }
+}
+
+/// The address of an account in a backup may be none as well, as it was made
+/// after the damage: what the backup alone has of it stays all the same.
+#[test]
+fn a_backup_gives_drafts_of_an_account_whose_address_is_none() {
+    let (_dir, places, store) = start();
+    damage(&store, "UPDATE account SET email = 'broken' WHERE email = 'me@example.com'");
+    store.back_up_now(&places.backups, NOW - 40).unwrap();
+    spoil_tables(store, &places.store, &["draft", "outbox"]);
+    let report = recover_keeping_unsent(&places, NOW, &mut |message| Some(unsent(message))).unwrap();
+    assert_eq!(report.without_account.accounts, 1);
+    let store = Store::open(&places.store).unwrap();
+    let texts: Vec<String> = left(&store).into_iter().map(|(text, _)| text).collect();
+    assert_eq!(texts, ["Written before it went", "An unsent answer", "Unsent"]);
+}
+
+/// Two accounts with one address in two spellings become one, which has what
+/// was written in both.
+#[test]
+fn accounts_with_one_address_keep_what_was_written_in_both() {
+    for has_backup in [false, true] {
+        let (_dir, places, store) = start();
+        let me = store.accounts().unwrap()[0].id;
+        let (other, _) = move_reply(&store);
+        damage(&store, "UPDATE account SET email = 'me@b\u{fc}cher.example' WHERE email = 'me@example.com'");
+        damage(&store, "UPDATE account SET email = 'me@xn--bcher-kva.example' WHERE email = 'new@example.com'");
+        let content = DraftContent {
+            account: me,
+            markdown: "Of the first".into(),
+            attachments: Vec::new(),
+            ..store.draft(store.drafts().unwrap()[0].id).unwrap()
+        };
+        store.save_draft(None, &content, NOW - 10).unwrap();
+        queue(&store, other, "second");
+        if has_backup {
+            store.back_up_now(&places.backups, NOW - 5).unwrap();
+        }
+        let (store, report) = recovered(&places, store, &["mailbox_message", "outbox_file"]);
+        assert_eq!(report.without_account, Counts::default());
+        assert_eq!(store.accounts().unwrap().len(), 2, "with the one at work");
+        let texts = |draft: crate::DraftSummary| store.draft(draft.id).unwrap().markdown;
+        let mut texts: Vec<String> = store.drafts().unwrap().into_iter().map(texts).collect();
+        texts.sort();
+        assert_eq!(texts, ["Of the first", "The answer as it is now"], "backup: {has_backup}");
+        let mut subjects = waiting(&store);
+        subjects.sort();
+        assert_eq!(subjects, ["On its way", "second"], "backup: {has_backup}");
+    }
+}
+
+/// A message in the outbox of a good account that cannot be sent, as its own
+/// addresses are none: it becomes a draft instead of going.
+#[test]
+fn an_unsent_message_with_a_damaged_envelope_becomes_a_draft() {
+    for damaged in ["mail_from = 'broken'", "rcpt_to = '[]'"] {
+        let (_dir, places, store) = start();
+        damage(&store, &format!("UPDATE outbox SET {damaged}"));
+        spoil_tables(store, &places.store, &["mailbox_message"]);
+        let report = recover_keeping_unsent(&places, NOW, &mut |message| Some(unsent(message))).unwrap();
+        assert_eq!((report.without_account, report.salvaged.unusable), (Counts::default(), 0), "{damaged}");
+        let store = Store::open(&places.store).unwrap();
+        assert_eq!(waiting(&store), Vec::<String>::new());
+        assert!(left(&store).contains(&("Unsent".to_string(), vec![])), "{damaged}");
+        assert_eq!(store.drafts().unwrap().len(), 1);
     }
 }

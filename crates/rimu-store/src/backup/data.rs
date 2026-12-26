@@ -487,6 +487,19 @@ impl LocalData {
         self.accounts.iter_mut().flat_map(|account| &mut account.drafts).chain(&mut self.left_drafts)
     }
 
+    /// Keep drafts of an account that is not put back, without one.
+    ///
+    /// Input: the drafts. What belongs to a copy on a server and to the
+    /// sender's address is left out.
+    pub(super) fn leave_drafts(&mut self, drafts: Vec<DraftData>) {
+        self.left_drafts.extend(drafts.into_iter().map(|draft| DraftData {
+            message_id: None,
+            from: None,
+            copies: Vec::new(),
+            ..draft
+        }));
+    }
+
     /// Bring every `Message-ID` into the form the store keeps
     /// ([`rimu_model::message_id_as_kept`]).
     ///

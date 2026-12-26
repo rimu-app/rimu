@@ -39,7 +39,7 @@ use super::error::BackupError;
 use super::format::Backup;
 use super::omissions::LostFiles;
 use super::{recovery_drafts, recovery_outbox, recovery_parts, recovery_rules, recovery_templates, recovery_unplaced};
-use super::recovery_unplaced::UnsentAsDraft;
+use super::{recovery_unplaced::UnsentAsDraft, validate};
 use super::restore::{message_file, Origin, RestoreReport};
 use super::snapshot::{tables, Snapshot, UnreadRows};
 use super::summary::Counts;
@@ -99,7 +99,7 @@ pub struct RecoveryReport {
     pub lost: LostFiles,
     /// The accounts of which nobody can tell which they were, for neither the
     /// damaged database nor a backup says it, with what is not put back for
-    /// that: sender addresses, rules, snoozes and answers to invitations.
+    /// that: signatures, sender addresses, rules, snoozes and answers to invitations.
     /// Their drafts are there without an account.
     pub without_account: Counts,
     /// Where the damaged files are now.
@@ -403,9 +403,15 @@ fn rebuild(
     let store = Store::open_files(&new, &places.store)?;
     let mut salvaged = Backup::read(&work.join(SALVAGED))?;
     let mut backup = None;
-    if !plan.incomplete.is_empty() {
+    if !plan.incomplete.is_empty() || !salvaged.data.accounts.iter().all(validate::has_usable_address) {
         backup = automatic_backups(&places.backups).into_iter().find_map(|file| Backup::read(&file.path).ok());
     }
+    // Before anything is settled: accounts are found by their addresses.
+    if let Some(backup) = &backup {
+        recovery_parts::mend_addresses(salvaged.data_mut(), &backup.data);
+    }
+    // Where everything was read, the backup has nothing else to give.
+    let mut backup = backup.filter(|_| !plan.incomplete.is_empty());
     let ids = backup.as_ref().map_or(salvaged.header.ids, |backup| salvaged.header.ids.max(backup.header.ids));
     store.raise_mail_ids(ids)?;
     let directory = places.store.join(TEMPLATE_FILES_DIR);
@@ -455,7 +461,11 @@ fn rebuild(
         taken.rules = recovery_rules::settle(salvaged.data_mut(), backup.data_mut(), &incomplete);
         recovery_parts::keep_default_senders(&salvaged.data, backup.data_mut());
     }
-    let unplaced = recovery_unplaced::take(salvaged.data_mut());
+    let mut unplaced = recovery_unplaced::take(salvaged.data_mut());
+    if let Some(backup) = &mut backup {
+        // Only what is to be added is left in it. The accounts are counted above.
+        unplaced.outbox.append(&mut recovery_unplaced::take(backup.data_mut()).outbox);
+    }
     let mut fetched = files_on_disk(&mut salvaged, messages, &directory)?;
     fetched.extend(fetch_files(&mut salvaged, messages, &places.backups)?);
     let mut salvaged_report = store.restore_backup(&salvaged, Origin::Own, now)?;
