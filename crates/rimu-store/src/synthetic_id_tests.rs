@@ -191,6 +191,35 @@ fn what_waited_to_snooze_a_conversation_moved_since_goes() {
     }
 }
 
+/// A restored draft was made a forward before the upgrade, or a reply: it does
+/// not get back the link it had. One that waits for both gets both.
+#[test]
+fn a_draft_that_was_made_another_kind_keeps_it() {
+    for (change, form) in [("TEMP TABLE same_id", former as fn(&str) -> String), ("TEMP TABLE arrived_snooze", current)]
+    {
+        let id = form(&hash_of('1'));
+        let dir = tempfile::tempdir().unwrap();
+        let store = upgraded_from(
+            dir.path(),
+            version_before(change),
+            &format!(
+                "INSERT INTO thread (id, account_id) VALUES (1, 1);
+                 INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size) VALUES
+                     (1, 1, x'01', '{id}', 1, 1), (2, 1, x'02', 'two@x', 1, 1);
+                 INSERT INTO draft (id, account_id, updated_at, in_reply_to, forward_of) VALUES
+                     (1, 1, 0, NULL, 2), (2, 1, 0, 2, NULL), (3, 1, 0, NULL, 2);
+                 INSERT INTO waiting_draft_link (draft_id, kind, message_id) VALUES
+                     (1, 'reply', '{id}'), (2, 'forward', '{id}'), (3, 'reply', '{id}'), (3, 'forward', 'two@x');"
+            ),
+        );
+        let links =
+            "SELECT id || ' ' || coalesce(in_reply_to, '-') || ' ' || coalesce(forward_of, '-') FROM draft ORDER BY id";
+        assert_eq!(texts(&store, links), ["1 - 2", "2 2 -", "3 1 2"], "{change}");
+        let waiting = "SELECT draft_id || ' ' || kind FROM waiting_draft_link ORDER BY draft_id, kind";
+        assert_eq!(texts(&store, waiting), ["3 forward", "3 reply"], "{change}");
+    }
+}
+
 /// Every place that names a message by its id gets the present form, and no
 /// other id is touched.
 #[test]

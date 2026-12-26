@@ -97,6 +97,34 @@ pub(crate) fn link_draft(tx: &Transaction<'_>, draft: i64, kind: &str, message_i
     tie_draft(tx, draft)
 }
 
+/// Forget the link a restored draft had when the user made it a draft of the
+/// other kind: a forward of a reply, or a reply of a forward.
+///
+/// Inputs: the transaction, the draft and whether its window says that it
+/// is a forward. A draft that was restored with both links keeps them. The reply
+/// it was tied to goes as well: a save without one does not say that it is
+/// no reply any more ([`tie_draft`]), a forward does.
+pub(crate) fn drop_replaced_link(tx: &Transaction<'_>, draft: i64, is_forward: bool) -> Result<()> {
+    let (old, new) = if is_forward { (REPLY, FORWARD) } else { (FORWARD, REPLY) };
+    let replaced: Option<String> = tx
+        .prepare_cached(
+            "DELETE FROM waiting_draft_link WHERE draft_id = ?1 AND kind = ?2
+               AND NOT EXISTS (SELECT 1 FROM waiting_draft_link o WHERE o.draft_id = ?1 AND o.kind = ?3)
+               AND (?3 = 'forward' OR (SELECT in_reply_to FROM draft WHERE id = ?1) IS NOT NULL)
+             RETURNING message_id",
+        )?
+        .query_row(params![draft, old, new], |row| row.get(0))
+        .optional()?;
+    if let Some(message_id) = replaced.filter(|_| is_forward) {
+        tx.execute(
+            "UPDATE draft SET in_reply_to = NULL WHERE id = ?1 AND in_reply_to IN
+                 (SELECT m.id FROM message m WHERE m.account_id = draft.account_id AND m.message_id = ?2)",
+            params![draft, message_id],
+        )?;
+    }
+    Ok(())
+}
+
 /// Tie a draft to the stored messages its waiting links name, where it is
 /// not tied to one.
 ///
@@ -238,6 +266,23 @@ mod tests {
         (store, account, inbox)
     }
 
+    /// A new draft of an account that answers nothing.
+    fn content(account: AccountId) -> DraftContent {
+        DraftContent {
+            account,
+            from: None,
+            to: Vec::new(),
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "s".into(),
+            markdown: "m".into(),
+            in_reply_to: None,
+            quoted: None,
+            attachments: Vec::new(),
+            adds_signature: None,
+        }
+    }
+
     #[test]
     fn a_snooze_waits_for_its_mail_and_is_tied_once() {
         let dir = tempfile::tempdir().unwrap();
@@ -279,19 +324,7 @@ mod tests {
     fn a_draft_is_tied_to_the_message_it_answers() {
         let dir = tempfile::tempdir().unwrap();
         let (store, account, inbox) = store(dir.path());
-        let content = DraftContent {
-            account,
-            from: None,
-            to: Vec::new(),
-            cc: Vec::new(),
-            bcc: Vec::new(),
-            subject: "s".into(),
-            markdown: "m".into(),
-            in_reply_to: None,
-            quoted: None,
-            attachments: Vec::new(),
-            adds_signature: None,
-        };
+        let content = content(account);
         let draft = store.save_draft(None, &content, 1).unwrap();
         assert_eq!(store.restored_reply_target(draft).unwrap(), None);
         store.write(|tx| link_draft(tx, draft.0, REPLY, "a@x")).unwrap();
@@ -362,6 +395,50 @@ mod tests {
             assert_eq!((left(account), left(other)), (0, 1), "{name}: that of the other account stays");
             let (_, thread) = receive(&store, inbox, 3, "d@x");
             assert_eq!(store.snooze_state(thread).unwrap(), (Some(600), None), "{name}: another conversation");
+        }
+    }
+
+    /// The user made a forward of a restored reply, or the other way round: the
+    /// draft keeps what it is now, also when it is saved again and when the
+    /// message it was tied to is stored only then.
+    #[test]
+    fn a_draft_that_became_a_forward_or_a_reply_does_not_get_its_old_link_back() {
+        for (kind, other) in [(REPLY, FORWARD), (FORWARD, REPLY)] {
+            for is_stored in [true, false] {
+                let case = format!("{kind} to {other}, stored: {is_stored}");
+                let dir = tempfile::tempdir().unwrap();
+                let (store, account, inbox) = store(dir.path());
+                let (chosen, _) = receive(&store, inbox, 1, "chosen@x");
+                let was = is_stored.then(|| receive(&store, inbox, 2, "a@x").0);
+                // Saves the draft as a window does.
+                let save = |draft, reply, forward| {
+                    let content = DraftContent { in_reply_to: reply, ..content(account) };
+                    let draft = store.save_draft(draft, &content, 1).unwrap();
+                    store.set_draft_forward_of(draft, forward).unwrap();
+                    draft
+                };
+                let links = |draft| {
+                    let content = store.draft(draft).unwrap();
+                    let sql = "SELECT forward_of FROM draft WHERE id = ?1";
+                    let forward: Option<i64> =
+                        store.read(|conn| Ok(conn.query_row(sql, [draft.0], |row| row.get(0))?)).unwrap();
+                    (content.in_reply_to, forward.map(|id| id as u64))
+                };
+                let of = |kind: &str, message| if kind == REPLY { (message, None) } else { (None, message) };
+                let draft = save(None, None, None);
+                store.write(|tx| link_draft(tx, draft.0, kind, "a@x")).unwrap();
+                assert_eq!(links(draft), of(kind, was), "{case}");
+                let (reply, forward) = of(other, Some(chosen));
+                for _ in 0..2 {
+                    save(Some(draft), reply, forward);
+                    assert_eq!(links(draft), (reply, forward), "{case}");
+                }
+                if !is_stored {
+                    receive(&store, inbox, 2, "a@x");
+                }
+                assert_eq!(links(draft), (reply, forward), "{case}");
+                assert_eq!(store.restored_reply_target(draft).unwrap(), None, "{case}");
+            }
         }
     }
 
