@@ -220,12 +220,19 @@ pub(crate) fn named_copy(tx: &Transaction<'_>, action: ActionId) -> Result<Optio
         .optional()?)
 }
 
+/// Whether a move is noted to have made copies, one or more, on a server without `MOVE`.
+///
+/// Inputs: the transaction and the move, whose own row may be gone.
+pub(crate) fn has_notes(tx: &Transaction<'_>, action: ActionId) -> Result<bool> {
+    Ok(tx.prepare_cached("SELECT 1 FROM copied_move WHERE action_id = ?1")?.exists([action.0])?)
+}
+
 /// SQL that holds for a UID in the destination of a note `c` that may be the
 /// copy the note is about: it was not known there before the COPY.
 ///
 /// Inputs: the SQL of the UID and of the UIDVALIDITY it belongs to. Under
 /// other numbers than then nothing tells, so any may be it.
-fn may_be_noted(uid: &str, uidvalidity: &str) -> String {
+pub(crate) fn may_be_noted(uid: &str, uidvalidity: &str) -> String {
     format!("({uid} > coalesce(c.known_uid, 0) OR c.known_uidvalidity IS NOT {uidvalidity})")
 }
 

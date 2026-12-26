@@ -32,6 +32,7 @@ use rimu_model::DocId;
 use rusqlite::{params, OptionalExtension, Transaction};
 
 use crate::actions::{action_from_row, Action, ActionId, ActionKind, ACTION_COLUMNS};
+use crate::copied_moves::may_be_noted;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::reading_order::{next_tick, read_since};
@@ -259,20 +260,24 @@ pub(crate) fn note_retired(tx: &Transaction<'_>, mailbox: MailboxId) -> Result<(
 /// mailbox that was taken for the source settled ([`note_done`]) is open again then.
 /// The numbers say more than that there was one copy only. A copy that an action of
 /// the user made is no other one: any where the server may have carried one out,
-/// unless it named another UID.
+/// unless it named another UID, and any that is noted as the copy of a move whose
+/// original it did not delete.
 pub(crate) fn note_found(tx: &Transaction<'_>, mailbox: MailboxId, uid: i64, message: i64) -> Result<()> {
     let notes = tx
-        .prepare_cached(
+        .prepare_cached(&format!(
             "SELECT l.id, l.source_mailbox_id IS NOT NULL, l.source_was_only, b.id > l.newest_mailbox,
                     l.source_uidvalidity IS b.uidvalidity AND b.uidvalidity IS NOT NULL
                         AND EXISTS (SELECT 1 FROM json_each(l.source_uids) WHERE value = ?3),
                     EXISTS (SELECT 1 FROM action a WHERE a.message_id = l.message_id AND a.id > l.action_id
                             AND a.dest_mailbox_id = b.id AND (a.state = 'done' OR a.claimed > 0)
                             AND (a.new_uid IS NULL OR a.new_uid = ?3 OR a.new_uidvalidity IS NOT b.uidvalidity))
+                    OR EXISTS (SELECT 1 FROM copied_move c WHERE c.message_id = l.message_id AND c.mailbox_id = b.id
+                               AND iif(c.uid IS NULL, {}, c.uid = ?3 AND c.uidvalidity IS b.uidvalidity))
              FROM lost_undo l JOIN mailbox b ON b.id = ?2
              WHERE l.message_id = ?1 AND l.source_mailbox_id IS NOT b.id
                AND (l.source_uidvalidity IS NOT NULL OR l.source_was_only)",
-        )?
+            may_be_noted("?3", "b.uidvalidity")
+        ))?
         .query_map(params![message, mailbox.0, uid], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
         })?
@@ -299,7 +304,8 @@ pub(crate) fn note_found(tx: &Transaction<'_>, mailbox: MailboxId, uid: i64, mes
 }
 
 /// Compare the copies in the mailbox an action was to put a message in once more
-/// ([`note_found`]), now that the server's answer tells which of them it made.
+/// ([`note_found`]), now that the server's answer tells which of them it made. One that
+/// was there only until then is not compared.
 ///
 /// Inputs: the transaction and the action, whose row has the answer or is gone. To be
 /// called before [`note_done`].

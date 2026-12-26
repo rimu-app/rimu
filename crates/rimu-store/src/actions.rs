@@ -629,8 +629,8 @@ impl Store {
                 lost_undos::note(tx, &queued.action, outcome)?;
             }
             revert(tx, &queued.action, queued.prev_flags)?;
-            if !unknown && refused != Refused::Later {
-                // It made no copy.
+            // It made no copy, or it is noted which.
+            if (!unknown && refused != Refused::Later) || copied_moves::has_notes(tx, id)? {
                 lost_undos::note_answer(tx, &queued.action)?;
             }
             match (unknown, refused) {
