@@ -123,7 +123,7 @@ final class BackupTextTests: XCTestCase {
 
     /// The banner after a recovery that could not name an account, alone and with lost files.
     func testLostAccountBanner() {
-        let one: UnknownAccounts = UnknownAccounts(accounts: 1, signatures: 1, rules: 3, snoozes: 2)
+        let one: UnknownAccounts = UnknownAccounts(accounts: 1, rules: 3, snoozes: 2, inviteAnswers: 1)
         let cases: [(BackupLosses, UnknownAccounts, [String])] = [
             (BackupLosses(), one, ["1 account could not be restored", "Add it again. 3 rules and 2 snoozes are lost."]),
             (
@@ -140,6 +140,14 @@ final class BackupTextTests: XCTestCase {
             (
                 BackupLosses(), UnknownAccounts(accounts: 2, rules: 1),
                 ["2 accounts could not be restored", "Add them again. 1 rule is lost."]
+            ),
+            (
+                BackupLosses(), UnknownAccounts(accounts: 1, signatures: 1),
+                ["1 account could not be restored", "Add it again. 1 signature is lost."]
+            ),
+            (
+                BackupLosses(), UnknownAccounts(accounts: 1, signatures: 1, aliases: 2, rules: 3),
+                ["1 account could not be restored", "Add it again. 3 rules, 1 signature and 2 sender addresses are lost."]
             ),
             (BackupLosses(), UnknownAccounts(accounts: 1), ["1 account could not be restored", "Add it again."]),
         ]

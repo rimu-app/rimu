@@ -173,11 +173,16 @@ enum BackupText {
         let isOne: Bool = accounts.accounts == 1
         let which: String = isOnlyLoss ? (isOne ? "it" : "them") : (isOne ? "the account" : "the accounts")
         let gone: [String] = counted(
-            [(accounts.rules, "rule", "rules"), (accounts.snoozes, "snooze", "snoozes")], locale: locale)
+            [
+                (accounts.rules, "rule", "rules"), (accounts.snoozes, "snooze", "snoozes"),
+                (accounts.signatures, "signature", "signatures"),
+                (accounts.aliases, "sender address", "sender addresses"),
+            ], locale: locale)
         guard !gone.isEmpty else {
             return "Add \(which) again."
         }
-        let verb: String = accounts.rules + accounts.snoozes == 1 ? "is" : "are"
+        let total: UInt32 = accounts.rules + accounts.snoozes + accounts.signatures + accounts.aliases
+        let verb: String = total == 1 ? "is" : "are"
         return "Add \(which) again. \(list(gone)) \(verb) lost."
     }
 
