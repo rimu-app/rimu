@@ -2,7 +2,7 @@ import Foundation
 import RimuCore
 
 /// Snapshot hook for backups: `RIMU_SNAPSHOT_BACKUP=<state>` shows a state in
-/// memory; no file is written or read. Use all but `banner` and `recovered`
+/// memory; no file is written or read. Use all but `banner` and `recovered…`
 /// with `RIMU_SNAPSHOT_SETTINGS=general`.
 enum BackupSnapshotSample {
     /// The states a run can show.
@@ -23,6 +23,8 @@ enum BackupSnapshotSample {
         case banner
         /// The banner over the list after a recovery that lost a message.
         case recovered
+        /// The same after one that lost an account.
+        case recoveredWithoutAccount = "recovered-without-account"
     }
 
     /// Today at 09:12.
@@ -63,6 +65,9 @@ enum BackupSnapshotSample {
             model.backup.omission = BackupText.lossBanner(for: BackupLosses(outgoingMessages: 1))
         case .recovered:
             model.backup.recoveryLoss = BackupText.lossBanner(for: BackupLosses(outgoingMessages: 1))
+        case .recoveredWithoutAccount:
+            model.backup.recoveryLoss = BackupText.lossBanner(
+                for: BackupLosses(), accounts: UnknownAccounts(accounts: 1, rules: 3, snoozes: 2))
         case .failed:
             model.backup.failure = BannerContent(
                 kind: .danger, title: "Couldn't read Rimu backup.rimubackup",
