@@ -832,6 +832,18 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    tables only, the newest automatic backup that is whole. What the user
    deleted since that backup stays deleted wherever the table could be read;
    from a table that could not be read whole, deleted entries may come back.
+   Drafts are known by their permanent key, in an account and without one
+   (`recovery_drafts.rs`): one that is not among those read stays away with its
+   files, unless its own table could not be read whole, and one that is there gets the
+   files the backup has for it, where that table could not be read. If it was
+   saved again since the backup, a file the user may have taken out goes back
+   only while its bytes are still on this Mac and nothing else has them; a
+   picture the text no longer shows does not. In a database or a backup
+   from before the keys a saved draft is known by its `Message-ID`, and one
+   without an account by its text together with the time it was saved, or by
+   the text alone if no other has it and the bytes are still here. Any
+   other file is told as lost, of no particular draft
+   (`LostFile::DraftAttachment`).
    Templates are two tables, put together by the permanent key that both have
    and the backup too (`recovery_templates.rs`). One that was read gets back
    the files the backup has for it. One that was not comes back from the

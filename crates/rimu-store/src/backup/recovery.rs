@@ -38,7 +38,7 @@ use super::data::{LocalData, TemplateData, TemplateFileData};
 use super::error::BackupError;
 use super::format::Backup;
 use super::omissions::LostFiles;
-use super::recovery_templates;
+use super::{recovery_drafts, recovery_templates};
 use super::restore::{message_file, Origin, RestoreReport};
 use super::snapshot::{tables, Snapshot};
 use crate::blobs::{BlobStore, ContentHash};
@@ -391,6 +391,11 @@ fn rebuild(
         &plan.incomplete,
         &directory,
     );
+    let mut lost_files = lost_files;
+    if let Some(backup) = &mut backup {
+        let unclear = recovery_drafts::settle(salvaged.data_mut(), backup.data_mut(), &plan.incomplete, messages);
+        lost_files.join(&unclear);
+    }
     let mut fetched = files_on_disk(&mut salvaged, messages, &directory)?;
     fetched.extend(fetch_files(&mut salvaged, messages, &places.backups)?);
     let salvaged_report = store.restore_backup(&salvaged, Origin::Own, now)?;
@@ -525,7 +530,8 @@ fn fetch_files(backup: &mut Backup, messages: &BlobStore, backups: &Path) -> Res
 
 /// Leave in a backup only what the damaged database may have held and did
 /// not give up. The rest was read whole, and what the backup has beyond it
-/// was deleted by the user since.
+/// was deleted by the user since. Drafts and templates are settled before
+/// (`recovery_drafts.rs`, `recovery_templates.rs`).
 ///
 /// Inputs: the backup's data, the data read from the damaged database and
 /// the tables that could not be read whole.
@@ -550,9 +556,6 @@ fn keep_incomplete(data: &mut LocalData, salvaged: &LocalData, incomplete: &BTre
             if !missing(&[tables::INVITE_ANSWER]) {
                 account.invite_answers.clear();
             }
-            if !missing(&[tables::DRAFT, tables::DRAFT_ATTACHMENT]) {
-                account.drafts.clear();
-            }
             if !missing(&[tables::OUTBOX, tables::OUTBOX_FILE]) {
                 account.outbox.clear();
             } else if !missing(&[tables::OUTBOX]) {
@@ -572,9 +575,6 @@ fn keep_incomplete(data: &mut LocalData, salvaged: &LocalData, incomplete: &BTre
             account.display_name.clear();
             account.label.clear();
         }
-    }
-    if !missing(&[tables::LEFT_DRAFT, tables::LEFT_DRAFT_ATTACHMENT]) {
-        data.left_drafts.clear();
     }
     if !missing(&[tables::TEMPLATE, tables::TEMPLATE_FILE]) {
         data.templates.clear();

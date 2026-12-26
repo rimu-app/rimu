@@ -109,8 +109,9 @@ impl OmittedFiles {
 pub enum LostFile {
     /// A draft without one of its files.
     DraftAttachment {
-        /// The draft, as it was put back, in an account or without one.
-        draft: DraftId,
+        /// The draft, as it was put back, in an account or without one;
+        /// `None` when nobody can tell which draft had the file.
+        draft: Option<DraftId>,
         /// The file's name.
         filename: String,
         /// The hash of its content, hex.
@@ -232,7 +233,7 @@ impl Store {
                                         WHERE draft_id = ?1 AND content_hash = ?2 AND filename = ?3)
                              OR EXISTS (SELECT 1 FROM left_draft_attachment
                                         WHERE draft_id = ?1 AND content_hash = ?2 AND filename = ?3)",
-                        params![draft.0, hex::decode(file), filename],
+                        params![draft.map(|draft| draft.0), hex::decode(file), filename],
                         |row| row.get(0),
                     )?,
                     LostFile::OutgoingMessage { account, queued_at: _, file } => conn.query_row(

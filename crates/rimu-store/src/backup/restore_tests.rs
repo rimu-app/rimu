@@ -636,7 +636,7 @@ fn what_a_later_restore_brought_is_not_lost() {
     let store = full_store(dir.path());
     let file = |bytes: &[u8]| ContentHash::of(bytes).to_hex();
     let draft = store.drafts().unwrap()[0].id;
-    let attachment = |draft, file| LostFile::DraftAttachment { draft, filename: "plan.txt".into(), file };
+    let attachment = |draft, file| LostFile::DraftAttachment { draft: Some(draft), filename: "plan.txt".into(), file };
     let [me, work] = [0, 1].map(|at| store.accounts().unwrap()[at].id);
     let message = |account, file| LostFile::OutgoingMessage { account, queued_at: NOW - 5, file };
     let there = [attachment(draft, file(b"the plan")), message(me, file(&raw("outgoing")))];

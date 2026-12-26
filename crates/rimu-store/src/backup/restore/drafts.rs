@@ -168,7 +168,7 @@ impl Restore<'_> {
         for file in &source.attachments {
             let Some(hash) = message_file(&file.file).filter(|_| self.files.contains(&file.file)) else {
                 let (filename, hash) = (file.filename.clone(), file.file.clone());
-                self.lose(&file.file, LostFile::DraftAttachment { draft: DraftId(draft), filename, file: hash });
+                self.lose(&file.file, LostFile::DraftAttachment { draft: Some(DraftId(draft)), filename, file: hash });
                 continue;
             };
             self.tx.execute(
