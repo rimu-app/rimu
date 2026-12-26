@@ -117,19 +117,33 @@ fn element(word: &str) -> Option<&'static str> {
     INLINE.iter().chain(&APART).copied().find(|name| name.eq_ignore_ascii_case(word))
 }
 
+/// Read the name of an HTML element behind a `<`.
+///
+/// Inputs: the text and the offset of the `<`. Returns the name, the offset
+/// behind it and whether a `/` is before it, or `None` when no element's name
+/// stands there.
+fn name_at(text: &str, start: usize) -> Option<(&'static str, usize, bool)> {
+    let is_closing = text[start + 1..].starts_with('/');
+    let from = start + 1 + usize::from(is_closing);
+    let length = text[from..].bytes().take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b':').count();
+    element(&text[from..from + length]).map(|name| (name, from + length, is_closing))
+}
+
 /// Find where a tag ends.
 ///
-/// Inputs: the text and the offset behind the element's name. A `>` inside
-/// a quoted attribute value does not end the tag, unless the quote is never
-/// closed. A tag holds no `<`, so no byte is looked at for two tags.
-/// Returns the offset of the closing `>`, or `None` when there is none.
+/// Inputs: the text and the offset behind the element's name. A `>` or `<`
+/// inside a quoted attribute value does not end the tag, unless the quote is
+/// never closed. A tag never holds the start of another one, quoted or not,
+/// so no byte is looked at for two tags. Returns the offset of the closing
+/// `>`, or `None` when there is none.
 fn tag_end(text: &str, from: usize) -> Option<usize> {
     let mut quote: Option<u8> = None;
     let mut first = None;
     let mut before = b' ';
     for (at, &byte) in text.as_bytes().iter().enumerate().skip(from) {
         match (quote, byte) {
-            (_, b'<') => break,
+            (None, b'<') => break,
+            (Some(_), b'<') if text[at + 1..].starts_with('!') || name_at(text, at).is_some() => break,
             (None, b'>') => return Some(at),
             (Some(_), b'>') => first = first.or(Some(at)),
             (Some(open), _) if open == byte => quote = None,
@@ -160,12 +174,9 @@ fn tag_at(text: &str, start: usize) -> Option<Tag> {
         let end = tag_end(text, start + 9)? + 1;
         return Some(Tag { range: start..end, name: "", kind: Kind::Declaration });
     }
-    let closing = rest.starts_with('/');
-    let from = start + 1 + usize::from(closing);
-    let length = text[from..].bytes().take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b':').count();
-    let name = element(&text[from..from + length])?;
-    let end = tag_end(text, from + length)?;
-    let inside = &text[from + length..end];
+    let (name, name_end, is_closing) = name_at(text, start)?;
+    let end = tag_end(text, name_end)?;
+    let inside = &text[name_end..end];
     if !inside.is_empty() && !inside.starts_with(|ch: char| ch == '/' || ch.is_ascii_whitespace()) {
         return None;
     }
@@ -174,7 +185,7 @@ fn tag_at(text: &str, start: usize) -> Option<Tag> {
     if !inside.is_empty() && !attributes {
         return None;
     }
-    let kind = if closing { Kind::Closing } else { Kind::Opening { attributes } };
+    let kind = if is_closing { Kind::Closing } else { Kind::Opening { attributes } };
     Some(Tag { range: start..end + 1, name, kind })
 }
 
@@ -339,6 +350,8 @@ mod tests {
             ("<!-- id: 5 -->\nDone <!--[if mso]><p>x</p><![endif]-->now", "Done now"),
             ("<!DOCTYPE html PUBLIC \"-//W3C\">Hi", "Hi"),
             ("<img src='x.png' alt='A logo'>Hi", "Hi"),
+            ("<img src='comparison.png' alt='x < y'>Today's maths roundup", "Today's maths roundup"),
+            ("<img alt=\"I <3 a<c and c>a\" src=x>Hi", "Hi"),
             ("Hi <a href=\"https://example.com>there", "Hi there"),
             ("Dear Anna,</br>hello", "Dear Anna, hello"),
             ("Files <details open>\n<summary>More</summary>\n\nText", "Files More Text"),
@@ -388,7 +401,7 @@ mod tests {
     #[test]
     fn hostile_text_takes_linear_time() {
         let started = std::time::Instant::now();
-        for piece in ["<", "<a ", "<a b=\"", "<!--", "<style>", "<style a=b>", "`", "``` ` ", "<p>`", "</p>", "\n>"] {
+        for piece in ["<", "<a ", "<a b=\"", "<a \" =\"", "<a b=\"<x", "<!--", "<style>", "<style a=b>", "`", "``` ` ", "<p>`", "</p>", "\n>"] {
             let text = piece.repeat(256 * 1024 / piece.len());
             let _ = without_stray_tags(&text);
             let _ = without_stray_tags(&format!("{text}--></style><br>"));
