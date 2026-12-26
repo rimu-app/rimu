@@ -203,7 +203,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   renumbered, is noted in the same transaction (`lost_undo`, migration 0092,
   `lost_undos.rs`), with the message's subject and the name of the mailbox it
   was to go back to. `take_lost_undos` hands each out once, at the end of a
-  round or a delivery: at once when it is clear that the undone
+  round or a delivery that succeeded (`lost_undos` in `SyncSummary` and
+  `DeliverySummary`): at once when it is clear that the undone
   action stands, else when the mailboxes concerned were read. It is dropped
   untold when the message is as the undo wanted it, when only an attempt
   without an answer speaks for the undone action and the message is not where

@@ -1,5 +1,6 @@
 //! Plain records that cross the bridge to Swift.
 
+use crate::lost_undos::LostUndoInfo;
 use crate::rules::RuleRun;
 use rimu_core::{MessageDetails, SearchRow};
 use rimu_model::Address;
@@ -1245,6 +1246,10 @@ pub struct DeliverySummary {
     /// this error on it, and the actions were applied anyway.
     #[uniffi(default = None)]
     pub send_error: Option<String>,
+    /// Undos the user saw done that did not happen after all, one for each
+    /// message, told once by a round or a delivery pass that succeeded.
+    #[uniffi(default = [])]
+    pub lost_undos: Vec<LostUndoInfo>,
 }
 
 /// The order of search results.
@@ -1325,6 +1330,10 @@ pub struct SyncSummary {
     /// say which ones the moves made.
     #[uniffi(default = [])]
     pub copies_left: Vec<i64>,
+    /// Undos the user saw done that did not happen after all, one for each
+    /// message, told once by a round or a delivery pass that succeeded.
+    #[uniffi(default = [])]
+    pub lost_undos: Vec<LostUndoInfo>,
 }
 
 /// A sender whose new Inbox mail goes to Junk without a notification.
