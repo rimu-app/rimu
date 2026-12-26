@@ -37,13 +37,15 @@ struct AddAddressDialog: View {
                 .lineLimit(1)
                 .frame(height: Metrics.scaled(18))
             SettingsField(label: "Email") {
-                TextField("", text: Binding(get: { form.email }, set: { model.settings.addressForm?.setEmail($0) }))
+                LockableTextField(
+                    text: Binding(get: { form.email }, set: { model.settings.addressForm?.setEmail($0) }), isLocked: form.isAdding)
                     .textFieldStyle(.plain)
                     .focused($emailFocused)
                     .onSubmit(submit)
             }
             SettingsField(label: "Name") {
-                TextField("", text: Binding(get: { form.name }, set: { model.settings.addressForm?.setName($0) }))
+                LockableTextField(
+                    text: Binding(get: { form.name }, set: { model.settings.addressForm?.setName($0) }), isLocked: form.isAdding)
                     .textFieldStyle(.plain)
                     .onSubmit(submit)
             }
