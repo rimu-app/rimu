@@ -84,7 +84,7 @@ public enum BodyPaper {
         }
     }
 
-    /// The per-message button's tooltip and accessibility label.
+    /// The per-message button's tooltip: what a click does. Its name stays, as it shows whether it is on.
     ///
     /// - Parameter showsOriginal: Whether the message's original is shown.
     /// - Returns: "Show Darkened" for a shown original, else "Show Original".

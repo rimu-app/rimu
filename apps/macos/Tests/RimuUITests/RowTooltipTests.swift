@@ -52,8 +52,28 @@ final class RowTooltipTests: XCTestCase {
         return model
     }
 
-    /// Host a sender row with the row's click and tooltip, as an expanded
-    /// message has it, in a window far outside every display.
+    /// A sender row with the row's click and tooltip, as an expanded message has it.
+    ///
+    /// - Parameters:
+    ///   - model: The model.
+    ///   - showsOriginal: Whether the message is shown undarkened.
+    ///   - isSimplified: Whether it is shown simplified.
+    ///   - tooltip: The row's own tooltip.
+    /// - Returns: The row.
+    private func makeRow(_ model: AppModel, showsOriginal: Bool = false, isSimplified: Bool, tooltip: String) -> some View {
+        let details: MessageDetailsInfo = MessageDetailsInfo(
+            from: [Person(name: "Sender 1", email: "sender1@example.com")],
+            to: [Person(name: "Anna", email: "anna@example.com")], cc: [], subject: "Subject 1", attachments: [],
+            mailboxId: 10)
+        return MessageFromRow(
+            model: model, reader: model.reader, row: FakeMailService.row(id: 1, read: true), details: details,
+            showsOriginal: showsOriginal, isSimplified: isSimplified, rowTooltip: tooltip
+        )
+        .onRowTap(tooltip: tooltip) {}
+        .frame(width: width, height: height)
+    }
+
+    /// Host a sender row in a window far outside every display.
     ///
     /// - Parameters:
     ///   - model: The model.
@@ -61,21 +81,11 @@ final class RowTooltipTests: XCTestCase {
     ///   - tooltip: The row's own tooltip.
     /// - Returns: The window.
     private func makeWindow(_ model: AppModel, isSimplified: Bool, tooltip: String) -> NSWindow {
-        let details: MessageDetailsInfo = MessageDetailsInfo(
-            from: [Person(name: "Sender 1", email: "sender1@example.com")],
-            to: [Person(name: "Anna", email: "anna@example.com")], cc: [], subject: "Subject 1", attachments: [],
-            mailboxId: 10)
-        let view: some View = MessageFromRow(
-            model: model, reader: model.reader, row: FakeMailService.row(id: 1, read: true), details: details,
-            showsOriginal: false, isSimplified: isSimplified, rowTooltip: tooltip
-        )
-        .onRowTap(tooltip: tooltip) {}
-        .frame(width: width, height: height)
         let window: NSWindow = NSWindow(
             contentRect: NSRect(x: -20000, y: -20000, width: width, height: height), styleMask: [.borderless],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: view)
+        window.contentView = NSHostingView(rootView: makeRow(model, isSimplified: isSimplified, tooltip: tooltip))
         window.layoutIfNeeded()
         window.displayIfNeeded()
         window.orderFrontRegardless()
@@ -149,6 +159,21 @@ final class RowTooltipTests: XCTestCase {
         XCTAssertEqual(
             found.filter { $0 != rowTooltip },
             [BodyPaper.toggleTitle(showsOriginal: false), SimplifiedChoices.showOriginalTitle, "Reply to this message"])
+    }
+
+    /// The two buttons that stay on keep their names, as the titles under
+    /// them do; VoiceOver hears from the button whether it is on.
+    func testTheButtonsThatStayOnKeepTheirNames() async throws {
+        let model: AppModel = await makeModel()
+        for isOn in [false, true] {
+            let row: some View = makeRow(model, showsOriginal: isOn, isSimplified: isOn, tooltip: rowTooltip)
+            let elements: [NSObject] = try await HostedAccessibility.open(
+                NSHostingView(rootView: row.environment(\.showsIconTitles, true)),
+                size: CGSize(width: width, height: height), in: self)
+            let buttons: [NSObject] = elements.filter { ["Show Original", "Simplify"].contains($0.spokenLabel) }
+            XCTAssertEqual(buttons.compactMap(\.spokenLabel), ["Show Original", "Simplify"], "on: \(isOn)")
+            XCTAssertEqual(buttons.map(\.isSpokenSelected), [isOn, isOn])
+        }
     }
 
     /// Along the recipients' line a recipient's name has the address as its tooltip.

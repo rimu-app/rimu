@@ -77,6 +77,11 @@ extension NSObject {
         (self as AnyObject).accessibilityValue?() ?? nil
     }
 
+    /// Whether it is read as selected.
+    var isSpokenSelected: Bool {
+        (self as AnyObject).isAccessibilitySelected?() ?? false
+    }
+
     /// The names of its actions, in order.
     var spokenActions: [String] {
         ((self as AnyObject).accessibilityCustomActions?() ?? []).map(\.name)

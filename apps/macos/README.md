@@ -353,9 +353,10 @@ above.
   Mac's calendar app.
 
 The icons over the list and the message have titles under them, which Settings ›
-Appearance turns off. A window without room for all of them, below about 1,280
-points, shows icons only; tooltips come after 0.2 seconds instead of the Mac's
-usual 1.5.
+Appearance turns off. A window shows icons only when the message is too narrow
+for all of them. That depends on the text size and, in the main window, on the
+columns beside it: with the default ones, titles need about 1,280 points.
+Tooltips come after 0.2 seconds instead of the Mac's usual 1.5.
 
 ## Reading
 
