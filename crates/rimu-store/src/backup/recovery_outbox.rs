@@ -51,21 +51,23 @@ pub(super) fn is_usable(file: &OutboxFileData) -> bool {
 ///
 /// Inputs: the message that was read and the same one in the backup. What it was
 /// built from never changes while it waits, so what the backup has is right, and
-/// of the others only those it does not have stay. Returns those it did not have;
-/// none if one goes of which nobody can tell which of them it was.
+/// of the others only those it does not have stay. Each is one of the backup's, the
+/// one in its place before one with its bytes. Returns those it did not have; none if
+/// one goes of which nobody can tell which of them it was.
 fn give_originals(there: &mut OutboxData, old: &OutboxData) -> Vec<OutboxFileData> {
-    let is_same = |one: &OutboxFileData, file: &OutboxFileData| {
-        let is_there = (&one.inline_cid, one.place) == (&file.inline_cid, file.place);
-        is_there || (one.file.is_some() && one.file == file.file)
-    };
+    let is_there: fn(&OutboxFileData, &OutboxFileData) -> bool =
+        |one, file| (&one.inline_cid, one.place) == (&file.inline_cid, file.place);
+    let has_bytes = |one: &OutboxFileData, file: &OutboxFileData| one.file.is_some() && one.file == file.file;
     let known: Vec<OutboxFileData> = old.files.iter().filter(|file| is_usable(file)).cloned().collect();
     let has_all = known.len() >= there.files.len();
     let mut given = known.clone();
-    given.retain(|one| !there.files.iter().any(|file| is_same(one, file)));
+    for is_same in [is_there, has_bytes] {
+        there.files.retain(|file| {
+            let at = given.iter().position(|one| is_same(one, file));
+            at.map(|at| given.remove(at)).is_none()
+        });
+    }
     there.files.retain(|file| {
-        if known.iter().any(|one| is_same(one, file)) {
-            return false;
-        }
         let stays = is_usable(file) || !has_all;
         if !stays {
             given.clear();

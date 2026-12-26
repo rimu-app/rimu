@@ -279,3 +279,29 @@ fn a_photo_of_a_message_that_could_not_be_read_is_not_another_ones() {
         assert_eq!(waiting(&Store::open(&places.store).unwrap()).len(), 61, "known: {is_known}");
     }
 }
+
+/// A message has the same photo twice, and the row of one does not say any more whose
+/// it is. A backup gives that one back, so none is lost.
+#[test]
+fn a_photo_that_is_there_twice_is_given_back_once() {
+    for stray in [0, 1] {
+        let (_dir, places, store) = start();
+        let again = "INSERT INTO outbox_file (outbox_id, ord, inline_cid, place, filename, mime, reduce_file_size,
+                                              content_hash)
+                     SELECT outbox_id, 1, inline_cid, 1, filename, mime, reduce_file_size, content_hash
+                     FROM outbox_file";
+        assert_eq!(store.write(|tx| Ok(tx.execute(again, [])?)).unwrap(), 1);
+        store.back_up_now(&places.backups, NOW - 3).unwrap();
+        spoil_tables(store, &places.store, &["mailbox_message"]);
+        garble(&places, "UPDATE outbox SET mail_from = 'broken'");
+        garble(&places, &format!("UPDATE outbox_file SET outbox_id = 99 WHERE place = {stray}"));
+        let mut asked = Vec::new();
+        let report = recover_keeping_unsent(&places, NOW, &mut |message| {
+            asked.push(message.files.iter().map(|file| file.place).collect::<Vec<_>>());
+            Some(unsent(message))
+        })
+        .unwrap();
+        assert_eq!(asked, [[0, 1]], "{stray}");
+        assert_eq!(LostParts::of(&report.lost), LostParts::default(), "{stray}");
+    }
+}
