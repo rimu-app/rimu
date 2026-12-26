@@ -37,12 +37,20 @@ enum BackupText {
             (counts.drafts, "draft", "drafts"),
             (counts.outbox, "unsent message", "unsent messages"),
         ]
-        let parts: [String] = kinds.filter { $0.count > 0 }.map { kind in
-            counted(kind.count, kind.one, kind.many, locale: locale)
-        }
+        let parts: [String] = counted(kinds, locale: locale)
         let holds: String = parts.isEmpty ? "From \(date)." : "From \(date). \(parts.joined(separator: ", "))."
         let missing: [String] = lost(contents.without, locale: locale)
         return missing.isEmpty ? holds : "\(holds)\n\nMissing: \(missing.joined(separator: ", "))."
+    }
+
+    /// The numbers and what they count, without the kinds there are none of.
+    ///
+    /// - Parameters:
+    ///   - kinds: Each number with the word for one and for any other number.
+    ///   - locale: The locale to format the numbers in.
+    /// - Returns: "2 drafts", "1 rule".
+    private static func counted(_ kinds: [(count: UInt32, one: String, many: String)], locale: Locale) -> [String] {
+        kinds.filter { $0.count > 0 }.map { counted($0.count, $0.one, $0.many, locale: locale) }
     }
 
     /// A number and what it counts.
@@ -65,11 +73,11 @@ enum BackupText {
     ///   - locale: The locale to format them in.
     /// - Returns: "1 unsent message", "2 attachments"; without what nothing is lost of.
     private static func lost(_ losses: BackupLosses, locale: Locale) -> [String] {
-        let kinds: [(count: UInt32, one: String, many: String)] = [
-            (losses.outgoingMessages, "unsent message", "unsent messages"),
-            (losses.draftAttachments + losses.templateFiles, "attachment", "attachments"),
-        ]
-        return kinds.filter { $0.count > 0 }.map { counted($0.count, $0.one, $0.many, locale: locale) }
+        counted(
+            [
+                (losses.outgoingMessages, "unsent message", "unsent messages"),
+                (losses.draftAttachments + losses.templateFiles, "attachment", "attachments"),
+            ], locale: locale)
     }
 
     /// The banner after an export that left files out: "Backup saved without
@@ -122,23 +130,66 @@ enum BackupText {
     /// The banner after an import or a recovery that could not put every
     /// unsent message or attachment back: "1 unsent message could not be
     /// restored" / "Its file is missing from the backup." (Figma 680:98412).
+    /// Accounts that a recovery could not name come first, and the detail is
+    /// what to do about them: "1 account could not be restored" / "Add it
+    /// again. 3 rules and 2 snoozes are lost." (Figma 703:99806).
     ///
     /// - Parameters:
     ///   - losses: What was not put back.
+    ///   - accounts: The accounts that were not put back, and what was theirs.
     ///   - hasBackup: Whether there was a backup to look in; without one the
     ///     detail does not speak of it.
     ///   - locale: The locale to format the numbers in.
     /// - Returns: The banner; `nil` when nothing is lost.
-    static func lossBanner(for losses: BackupLosses, hasBackup: Bool = true, locale: Locale = .current) -> BannerContent? {
-        let what: [String] = lost(losses, locale: locale)
+    static func lossBanner(
+        for losses: BackupLosses, accounts: UnknownAccounts = UnknownAccounts(), hasBackup: Bool = true,
+        locale: Locale = .current
+    ) -> BannerContent? {
+        let files: [String] = lost(losses, locale: locale)
+        let what: [String] = counted([(accounts.accounts, "account", "accounts")], locale: locale) + files
         guard !what.isEmpty else {
             return nil
         }
-        let title: String = "\(what.joined(separator: " and ")) could not be restored"
-        let count: UInt32 = losses.outgoingMessages + losses.draftAttachments + losses.templateFiles
-        let missing: String = count == 1 ? "Its file is missing" : "Their files are missing"
-        return BannerContent(
-            kind: .info, title: title, detail: hasBackup ? "\(missing) from the backup." : "\(missing).", action: "")
+        let detail: String
+        if accounts.accounts > 0 {
+            detail = addAgain(accounts, isOnlyLoss: files.isEmpty, locale: locale)
+        } else {
+            let count: UInt32 = losses.outgoingMessages + losses.draftAttachments + losses.templateFiles
+            let missing: String = count == 1 ? "Its file is missing" : "Their files are missing"
+            detail = hasBackup ? "\(missing) from the backup." : "\(missing)."
+        }
+        return BannerContent(kind: .info, title: "\(list(what)) could not be restored", detail: detail, action: "")
+    }
+
+    /// What to do about accounts that could not be put back, and what has to
+    /// be made again: "Add it again. 3 rules and 2 snoozes are lost."
+    ///
+    /// - Parameters:
+    ///   - accounts: The accounts and what was theirs.
+    ///   - isOnlyLoss: Whether the title names nothing else, so that "it" is clear.
+    ///   - locale: The locale to format the numbers in.
+    /// - Returns: The text.
+    private static func addAgain(_ accounts: UnknownAccounts, isOnlyLoss: Bool, locale: Locale) -> String {
+        let isOne: Bool = accounts.accounts == 1
+        let which: String = isOnlyLoss ? (isOne ? "it" : "them") : (isOne ? "the account" : "the accounts")
+        let gone: [String] = counted(
+            [(accounts.rules, "rule", "rules"), (accounts.snoozes, "snooze", "snoozes")], locale: locale)
+        guard !gone.isEmpty else {
+            return "Add \(which) again."
+        }
+        let verb: String = accounts.rules + accounts.snoozes == 1 ? "is" : "are"
+        return "Add \(which) again. \(list(gone)) \(verb) lost."
+    }
+
+    /// Join parts of a sentence: "a", "a and b", "a, b and c".
+    ///
+    /// - Parameter parts: The parts, at least one.
+    /// - Returns: The text.
+    private static func list(_ parts: [String]) -> String {
+        guard let last = parts.last, parts.count > 1 else {
+            return parts.first ?? ""
+        }
+        return "\(parts.dropLast().joined(separator: ", ")) and \(last)"
     }
 
     /// What the save panel of an export says about the file.

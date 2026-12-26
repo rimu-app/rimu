@@ -457,7 +457,8 @@ import adds has to be signed in; one that is there already stays as it is. The
 file's servers are only proposed for you to check, because a file must not
 decide where your password goes. Unsent messages from an import or a restore
 stay in the Outbox until you send them. When the database is damaged, a window
-offers to restore it at launch.
+offers to restore it at launch. A banner over the list then says what could not
+be restored, and whether an account has to be added again.
 
 ## Themes
 

@@ -257,7 +257,7 @@ import WebKit
 /// `failed`, `newer`, `disk`) starts on that recovery window without opening
 /// the database (see `RecoverySnapshotSample`); `RIMU_SNAPSHOT_BACKUP=row`
 /// (or `import`, `import-missing`, `exported`, `lost`, `failed`, with
-/// `RIMU_SNAPSHOT_SETTINGS=general`; or `banner`, `recovered`) shows a state of backups in memory (see `BackupSnapshotSample`).
+/// `RIMU_SNAPSHOT_SETTINGS=general`; or `banner`, `recovered`, `recovered-without-account`) shows a state of backups in memory (see `BackupSnapshotSample`).
 @MainActor
 public enum DevSnapshot {
     /// Seconds to wait for launch, sync and rendering before each picture.

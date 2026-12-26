@@ -114,7 +114,8 @@ public final class AppLauncher {
             let result: RecoveryResult = try await Background.run { try recover(directory.url) }
             await open(
                 directory, heldMessages: Int(result.salvaged.outbox + (result.fromBackup?.outbox ?? 0)),
-                loss: BackupText.lossBanner(for: result.lost, hasBackup: result.fromBackup != nil))
+                loss: BackupText.lossBanner(
+                    for: result.lost, accounts: result.withoutAccount, hasBackup: result.fromBackup != nil))
         } catch {
             await restoreFailed(error, in: directory)
         }
