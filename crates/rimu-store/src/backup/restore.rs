@@ -271,8 +271,12 @@ impl Restore<'_> {
         let had_accounts: bool =
             self.tx.query_row("SELECT EXISTS (SELECT 1 FROM account)", [], |row| row.get(0)).map_err(StoreError::from)?;
         self.lists(data)?;
-        if !had_accounts {
+        let wants_settings = match self.origin {
+            Origin::Own => true,
             // In a store in use, a setting that is not there is a choice too.
+            Origin::ChosenFile => !had_accounts,
+        };
+        if wants_settings {
             self.settings(&data.settings)?;
         }
         self.templates(&data.templates)?;
@@ -326,7 +330,7 @@ impl Restore<'_> {
         Ok(())
     }
 
-    /// Add the user's settings, in a store that has no account yet.
+    /// Add the user's settings that the store does not have.
     fn settings(&mut self, settings: &[SettingData]) -> Result<()> {
         for setting in settings {
             let inserted = self.tx.execute(

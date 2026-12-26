@@ -312,10 +312,10 @@ fn rules_come_back_as_they_were_left_or_switched_off() {
 }
 
 /// A rule deleted since the backup stays away, whichever of its parts cannot
-/// be read.
+/// be read, and so does one of an account whose own row cannot be read.
 #[test]
 fn a_deleted_rule_stays_away() {
-    for table in ["rule_condition", "rule_action", "mailbox"] {
+    for table in ["rule_condition", "rule_action", "mailbox", "account"] {
         let dir = tempfile::tempdir().unwrap();
         let places = places(dir.path());
         let (store, [me, work]) = store_of(&places);
@@ -352,5 +352,26 @@ fn rules_from_a_backup_keep_their_place() {
         let names: String = read.accounts[0].rules.iter().map(|rule| rule.name.as_str()).collect();
         assert_eq!(names, merged);
         assert!(old.accounts[0].rules.is_empty());
+    }
+}
+
+/// An earlier version was stopped after it had read the damaged database. It
+/// had passed over a rule of which a condition was missing: that one comes from
+/// the backup, and none of them runs.
+#[test]
+fn rules_an_earlier_version_read_are_in_doubt() {
+    use super::data::{AccountData, LocalData, RuleData};
+    let rule = |name: &str| RuleData { name: name.into(), enabled: true, ..RuleData::default() };
+    let data = |names: &[&str]| LocalData {
+        accounts: vec![AccountData { rules: names.iter().map(|name| rule(name)).collect(), ..AccountData::default() }],
+        ..LocalData::default()
+    };
+    for (table, expected) in [("rule_condition", vec![("a", true), ("b", true)]), ("draft", vec![("b", false)])] {
+        let (mut read, mut old) = (data(&["b"]), data(&["a", "b"]));
+        let mut incomplete = [table.to_string()].into();
+        super::recovery_rules::doubt_all(&mut read, &mut old, &mut incomplete);
+        super::recovery_rules::settle(&mut read, &mut old, &incomplete);
+        let found: Vec<_> = read.accounts[0].rules.iter().map(|rule| (rule.name.as_str(), rule.is_partial)).collect();
+        assert_eq!(found, expected, "{table}");
     }
 }

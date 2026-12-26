@@ -855,9 +855,9 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    (`LostFile::DraftAttachment`).
    Everything read from one database goes in, equal or not; only a permanent
    key says that a row of the backup is there already.
-   Where the row of an account could not be read, its drafts and unsent
-   messages are read all the same (`Plan::unread_accounts`) and the backup
-   says whose they are, by the id of the account.
+   Where the row of an account could not be read, all that belongs to it is
+   read all the same (`UnreadRows`) and the backup says whose it is, by the id
+   of the account.
    Unsent messages go the same way, account by account
    (`recovery_outbox.rs`); from before the keys one is known by its raw
    message, sender and recipients in its account.

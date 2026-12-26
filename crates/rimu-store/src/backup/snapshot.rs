@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
 
 use super::data::*;
 use super::format::HighestIds;
@@ -212,6 +213,14 @@ enum FileSource {
     Template(String),
 }
 
+/// What is there of things whose own row could not be read.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct UnreadRows {
+    /// The accounts, each with its row id and all that belongs to it.
+    pub accounts: Vec<AccountData>,
+}
+
 /// The local-only data of a database.
 #[derive(Debug, Default)]
 pub(super) struct Snapshot {
@@ -225,9 +234,8 @@ pub(super) struct Snapshot {
     /// for them and their keys. No backup is made of such a database;
     /// recovery needs them.
     pub unread_templates: Vec<TemplateData>,
-    /// The accounts whose own row could not be read and of which there are
-    /// drafts or unsent messages: only these and the row id.
-    pub unread_accounts: Vec<AccountData>,
+    /// What belongs to rows that could not be read. Recovery needs it too.
+    pub unread: UnreadRows,
     /// The keys of the templates the user removed, as far as they are known.
     pub removed_templates: BTreeSet<String>,
     /// Where the files are, by hash (hex).
@@ -316,7 +324,8 @@ impl Snapshot {
             pgp_keys: pgp_keys(&mut reader),
         };
         let (ids, incomplete) = (highest_ids(conn), reader.incomplete);
-        Self { data, ids, incomplete, unread_templates, unread_accounts, removed_templates, sources }
+        let unread = UnreadRows { accounts: unread_accounts };
+        Self { data, ids, incomplete, unread_templates, unread, removed_templates, sources }
     }
 
     /// Whether the templates read before, from the same database, are here too.
@@ -364,8 +373,8 @@ pub(super) fn highest_ids(conn: &Connection) -> HighestIds {
 }
 
 /// The accounts with everything that belongs to them, by id. Returns them
-/// and, with nothing but these, those of which only drafts or unsent messages
-/// are there.
+/// and, with nothing else but their ids, those whose own row could not be read
+/// and of which something is there.
 fn accounts(
     reader: &mut Reader<'_>,
     sources: &mut HashMap<String, FileSource>,
@@ -396,13 +405,9 @@ fn accounts(
         });
         messages.collect()
     };
-    let mut accounts = Vec::new();
-    for row in rows {
-        let (Some(id), Some(email)) = (row.int("id"), row.text("email")) else { continue };
-        let server = |host: &str, port: &str| {
-            let port = row.int(port).and_then(|port| u16::try_from(port).ok())?;
-            Some(ServerData { host: row.text(host)?, port })
-        };
+    let mut ids: BTreeSet<i64> = aliases.keys().chain(mailboxes.keys()).chain(rules.keys()).copied().collect();
+    ids.extend(snoozes.keys().chain(answers.keys()).chain(drafts.keys()).chain(outbox.keys()));
+    let mut belongings = |id: i64| {
         let aliases = aliases.remove(&id).unwrap_or_default().into_iter().map(|alias| AliasData {
             email: alias.text_or_empty("email"),
             display_name: alias.text_or_empty("display_name"),
@@ -414,8 +419,27 @@ fn accounts(
             answer: answer.int("answer").unwrap_or(-1),
             answered_at: answer.int("answered_at").unwrap_or(0),
         });
-        accounts.push(AccountData {
+        AccountData {
             id,
+            aliases: aliases.collect(),
+            mailboxes: mailboxes.remove(&id).unwrap_or_default(),
+            rules: rules.remove(&id).unwrap_or_default(),
+            snoozes: snoozes.remove(&id).unwrap_or_default(),
+            invite_answers: answers.collect(),
+            drafts: drafts.remove(&id).unwrap_or_default(),
+            outbox: unsent(outbox.remove(&id)),
+            ..AccountData::default()
+        }
+    };
+    let mut accounts = Vec::new();
+    for row in rows {
+        let (Some(id), Some(email)) = (row.int("id"), row.text("email")) else { continue };
+        let server = |host: &str, port: &str| {
+            let port = row.int(port).and_then(|port| u16::try_from(port).ok())?;
+            Some(ServerData { host: row.text(host)?, port })
+        };
+        ids.remove(&id);
+        accounts.push(AccountData {
             email,
             display_name: row.text_or_empty("display_name"),
             label: row.text_or_empty("label"),
@@ -431,24 +455,10 @@ fn accounts(
             signature_at_end: row.flag("signature_at_end", false),
             default_from: row.text("default_from"),
             sign_outgoing: row.text("sign_outgoing"),
-            aliases: aliases.collect(),
-            mailboxes: mailboxes.remove(&id).unwrap_or_default(),
-            rules: rules.remove(&id).unwrap_or_default(),
-            snoozes: snoozes.remove(&id).unwrap_or_default(),
-            invite_answers: answers.collect(),
-            drafts: drafts.remove(&id).unwrap_or_default(),
-            outbox: unsent(outbox.remove(&id)),
+            ..belongings(id)
         });
     }
-    let unread: BTreeSet<i64> = drafts.keys().chain(outbox.keys()).copied().collect();
-    let unread = unread.into_iter().map(|id| AccountData {
-        id,
-        drafts: drafts.remove(&id).unwrap_or_default(),
-        outbox: unsent(outbox.remove(&id)),
-        ..AccountData::default()
-    });
-    let unread = unread.collect();
-    (accounts, unread)
+    (accounts, ids.into_iter().map(belongings).collect())
 }
 
 /// The rules by account, in the order they run. One of which a condition, an

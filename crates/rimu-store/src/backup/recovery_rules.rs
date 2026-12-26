@@ -20,8 +20,10 @@ use super::snapshot::tables;
 /// the parts that are missing are given to the rules of the first, and the
 /// rules of the second that were not read are put among them, where they
 /// stood; none of its rules is left in the second. One that is not among those
-/// read was deleted since, if they could all be read.
-pub(super) fn settle(salvaged: &mut LocalData, backup: &mut LocalData, incomplete: &BTreeSet<String>) {
+/// read was deleted since, if they could all be read. Returns how many rules
+/// are taken from the backup so.
+pub(super) fn settle(salvaged: &mut LocalData, backup: &mut LocalData, incomplete: &BTreeSet<String>) -> usize {
+    let mut taken = 0;
     let missing = |table: &super::raw_table::Table| incomplete.contains(table.name);
     for account in &mut backup.accounts {
         let address = rimu_model::mailbox_key(&account.email);
@@ -56,6 +58,7 @@ pub(super) fn settle(salvaged: &mut LocalData, backup: &mut LocalData, incomplet
                 add_folders(read, &rule);
             }
             places[after].push(rule);
+            taken += 1;
         }
         let mut places = places.into_iter();
         let mut rules = places.next().unwrap_or_default();
@@ -64,6 +67,22 @@ pub(super) fn settle(salvaged: &mut LocalData, backup: &mut LocalData, incomplet
             rules.extend(following);
         }
         read.rules = rules;
+    }
+    taken
+}
+
+/// Put every rule in doubt, where an earlier version read the damaged database.
+///
+/// It left out rules of which a part was missing and did not mark the others.
+/// Inputs: the salvaged data, that of the backup and the tables that could not
+/// be read whole. When one with a part of a rule is among these, that of the
+/// rules is added to them, for some of its rows were passed over.
+pub(super) fn doubt_all(salvaged: &mut LocalData, backup: &mut LocalData, incomplete: &mut BTreeSet<String>) {
+    let parts = [tables::RULE_CONDITION, tables::RULE_ACTION, tables::MAILBOX];
+    if parts.iter().any(|table| incomplete.contains(table.name)) {
+        incomplete.insert(tables::RULE.name.to_string());
+        let accounts = salvaged.accounts.iter_mut().chain(&mut backup.accounts);
+        accounts.flat_map(|account| &mut account.rules).for_each(|rule| rule.is_partial = true);
     }
 }
 

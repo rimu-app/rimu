@@ -6,7 +6,7 @@ use super::fixture::{comparable, full_store, NOW};
 use super::recovery::tests::places;
 use super::recovery::RecoveryPlaces;
 use super::recovery_row_tests::recovered;
-use crate::{AccountId, Store};
+use crate::{AccountId, InviteAnswer, InviteKey, Store, StoredInviteAnswer, ThreadId};
 
 /// The account `me@example.com`.
 fn me(store: &Store) -> AccountId {
@@ -16,6 +16,36 @@ fn me(store: &Store) -> AccountId {
 /// Back a store up as it is before the changes of a test.
 fn back_up(store: &Store, places: &RecoveryPlaces) {
     store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+}
+
+/// The list of accounts cannot be read, and that of everything they have can:
+/// with the accounts from the backup there is what there was.
+#[test]
+fn an_account_that_cannot_be_read_has_what_it_had() {
+    let dir = tempfile::tempdir().unwrap();
+    let places = places(dir.path());
+    let store = full_store(&places.store);
+    let account = me(&store);
+    store.add_sender_address(account, "old@example.com", "Old").unwrap();
+    back_up(&store, &places);
+    let rule = store.rules(Some(account)).unwrap().remove(0);
+    store.delete_rule(rule.id).unwrap();
+    store.remove_sender_address(account, "old@example.com").unwrap();
+    store.add_sender_address(account, "new@example.com", "New").unwrap();
+    let thread = store.read(|conn| Ok(conn.query_row("SELECT thread_id FROM snooze", [], |row| row.get(0))?)).unwrap();
+    store.unsnooze_thread(ThreadId(thread)).unwrap();
+    let key = InviteKey { account, uid: "new@example.org", recurrence_id: "" };
+    let answer = StoredInviteAnswer { sequence: 1, answer: InviteAnswer::Declined, answered_at: NOW - 3 };
+    store.set_invite_answer(&key, &answer).unwrap();
+    let expected = comparable(&store);
+    let (store, _) = recovered(&places, store, &["account"]);
+    let found = comparable(&store);
+    let (found, expected) = (&found.accounts[0], &expected.accounts[0]);
+    assert_eq!(found.aliases, expected.aliases);
+    assert_eq!(found.rules, expected.rules);
+    assert_eq!(found.snoozes, expected.snoozes);
+    assert_eq!(found.invite_answers, expected.invite_answers);
+    assert_eq!(found, expected);
 }
 
 /// The default sender address stays the one the user chose last, whatever
@@ -34,5 +64,20 @@ fn the_default_sender_stays_as_it_was_left() {
             let (store, _) = recovered(&places, store, &[table]);
             assert_eq!(comparable(&store).accounts[0].default_from, expected, "{table}");
         }
+    }
+}
+
+/// A setting that cannot be read comes from the backup, also when the accounts
+/// could be read, and one that was unset since stays so.
+#[test]
+fn a_setting_that_cannot_be_read_comes_back() {
+    for (table, expected) in [("setting", 1), ("saved_search", 0)] {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let store = full_store(&places.store);
+        back_up(&store, &places);
+        store.write(|tx| Ok(tx.execute("DELETE FROM setting WHERE name = 'search-encrypted-mail'", [])?)).unwrap();
+        let (store, _) = recovered(&places, store, &[table]);
+        assert_eq!(comparable(&store).settings.len(), expected, "{table}");
     }
 }

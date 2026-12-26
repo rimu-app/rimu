@@ -71,8 +71,10 @@ fn everything_comes_back_in_an_empty_store() {
     // Again: nothing is new.
     let again = store.restore_backup(&backup, Origin::Own, NOW).unwrap();
     assert_eq!(again.added, Counts::default());
-    assert_eq!(again.already_there, Counts { settings: 0, ..all_ones }, "settings go into a new store only");
+    assert_eq!(again.already_there, all_ones);
     assert_eq!(comparable(&store), comparable(&source));
+    let import = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+    assert_eq!((import.added.settings, import.already_there.settings), (0, 0), "a file brings none into a store in use");
 }
 
 /// The mail comes back under other row ids; snoozes, drafts and rules find
