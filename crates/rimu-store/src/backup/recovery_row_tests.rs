@@ -178,6 +178,30 @@ fn recovered(places: &RecoveryPlaces, store: Store, tables: &[&str]) -> (Store, 
 
 /// The kinds that are drafts.
 const DRAFTS: [Kind; 2] = [Kind::Saved, Kind::Left];
+/// A message queued in two accounts, whose copy in one was cancelled since the
+/// backup: only the files cannot be read, so that one stays away and the
+/// other gets its files back.
+#[test]
+fn a_cancelled_message_stays_away_whoever_else_queued_it() {
+    for keys in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let (store, [me, work]) = store_of(&places);
+        let photo: &[File] = &[("photo.heic", "whole", None)];
+        write(&store, (Kind::Outgoing, me), None, "friend", photo, NOW - 50);
+        let cancelled = write(&store, (Kind::Outgoing, work), None, "colleague", photo, NOW - 50);
+        if !keys {
+            forget_keys(&store);
+        }
+        store.back_up_now(&places.backups, NOW - 40).unwrap();
+        delete(&store, cancelled);
+        let (store, report) = recovered(&places, store, &["outbox_file"]);
+        assert!(report.lost.is_empty(), "{report:?}");
+        assert_eq!(seen(&store, Kind::Outgoing, me), list(&[("friend", photo)]), "keys: {keys}");
+        assert_eq!(seen(&store, Kind::Outgoing, work), [], "keys: {keys}");
+    }
+}
+
 /// Set the permanent keys to nothing, as before there were any.
 fn forget_keys(store: &Store) {
     let sql = "UPDATE draft SET key = ''; UPDATE left_draft SET key = ''; UPDATE outbox SET key = '';";

@@ -844,6 +844,9 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    the text alone if no other has it and the bytes are still here. Any
    other file is told as lost, of no particular draft
    (`LostFile::DraftAttachment`).
+   Unsent messages go the same way, account by account
+   (`recovery_outbox.rs`); from before the keys one is known by its raw
+   message, sender and recipients in its account.
    Templates are two tables, put together by the permanent key that both have
    and the backup too (`recovery_templates.rs`). One that was read gets back
    the files the backup has for it. One that was not comes back from the

@@ -38,7 +38,7 @@ use super::data::{LocalData, TemplateData, TemplateFileData};
 use super::error::BackupError;
 use super::format::Backup;
 use super::omissions::LostFiles;
-use super::{recovery_drafts, recovery_templates};
+use super::{recovery_drafts, recovery_outbox, recovery_templates};
 use super::restore::{message_file, Origin, RestoreReport};
 use super::snapshot::{tables, Snapshot};
 use crate::blobs::{BlobStore, ContentHash};
@@ -395,6 +395,7 @@ fn rebuild(
     if let Some(backup) = &mut backup {
         let unclear = recovery_drafts::settle(salvaged.data_mut(), backup.data_mut(), &plan.incomplete, messages);
         lost_files.join(&unclear);
+        recovery_outbox::settle(salvaged.data_mut(), backup.data_mut(), &plan.incomplete);
     }
     let mut fetched = files_on_disk(&mut salvaged, messages, &directory)?;
     fetched.extend(fetch_files(&mut salvaged, messages, &places.backups)?);
@@ -530,8 +531,9 @@ fn fetch_files(backup: &mut Backup, messages: &BlobStore, backups: &Path) -> Res
 
 /// Leave in a backup only what the damaged database may have held and did
 /// not give up. The rest was read whole, and what the backup has beyond it
-/// was deleted by the user since. Drafts and templates are settled before
-/// (`recovery_drafts.rs`, `recovery_templates.rs`).
+/// was deleted by the user since. Drafts, unsent messages and templates are
+/// settled before (`recovery_drafts.rs`, `recovery_outbox.rs`,
+/// `recovery_templates.rs`).
 ///
 /// Inputs: the backup's data, the data read from the damaged database and
 /// the tables that could not be read whole.
@@ -540,8 +542,6 @@ fn keep_incomplete(data: &mut LocalData, salvaged: &LocalData, incomplete: &BTre
     // Rows of an account whose own row is gone were not taken over either.
     let accounts = missing(&[tables::ACCOUNT]);
     let messages = incomplete.contains("message") || incomplete.contains("thread");
-    let waiting: BTreeSet<&str> =
-        salvaged.accounts.iter().flat_map(|account| &account.outbox).map(|message| message.file.as_str()).collect();
     for account in &mut data.accounts {
         if !accounts {
             if !missing(&[tables::ACCOUNT_ADDRESS]) {
@@ -555,12 +555,6 @@ fn keep_incomplete(data: &mut LocalData, salvaged: &LocalData, incomplete: &BTre
             }
             if !missing(&[tables::INVITE_ANSWER]) {
                 account.invite_answers.clear();
-            }
-            if !missing(&[tables::OUTBOX, tables::OUTBOX_FILE]) {
-                account.outbox.clear();
-            } else if !missing(&[tables::OUTBOX]) {
-                // For their files only; any other was sent or discarded since.
-                account.outbox.retain(|message| waiting.contains(message.file.as_str()));
             }
         }
     }
