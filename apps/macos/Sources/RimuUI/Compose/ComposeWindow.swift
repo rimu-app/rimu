@@ -245,7 +245,9 @@ struct ComposeWindow: View {
             }
             if model.showsPreview {
                 ComposePane(title: "PREVIEW", background: Palette.window) {
-                    MessageWebView(document: model.previewDocument ?? "", messageID: nil, loader: previewImageLoader)
+                    MessageWebView(
+                        document: model.previewDocument ?? "", messageID: nil, loader: previewImageLoader,
+                        surface: .window)
                 }
             }
         }

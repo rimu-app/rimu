@@ -64,7 +64,6 @@ final class BodyFitWebTests: XCTestCase {
             container = ScrollCatcher(frame: frame)
             container.addSubview(webView)
             window.contentView = container
-            MessageWebView.makeTransparent(webView)
             coordinator = MessageWebView.Coordinator(
                 schemeHandler: schemeHandler, navigationGuard: NavigationGuard(openExternally: { _ in }),
                 imageMenu: ImageMenuController())

@@ -414,6 +414,10 @@ opened. Redirects are never unwrapped.
 an isolated world, which turns light surfaces dark, keeps the hue of colours and
 lightens dark logos. Printing always uses the original.
 
+**Background.** A `WKWebView` always paints one, and the switch that turns it
+off is private. So the page itself gets the colour of the pane it lies on, under
+any background the mail sets (`PageBackground`).
+
 **Quotes** of earlier messages are folded with `<details>`, which needs no
 script. An answer written between quoted lines, and a forwarded message, stay
 open.
