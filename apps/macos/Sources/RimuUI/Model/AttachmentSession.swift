@@ -219,8 +219,38 @@ public final class AttachmentSession: @unchecked Sendable {
     /// - Throws: File system errors, the quarantine's error,
     ///   `QuarantineError.notMarked`, or what `install` threw.
     public func saveMarked(_ data: Data, in folder: URL, install: (URL) throws -> URL) throws -> URL {
-        let staging: URL = folder.appendingPathComponent(".rimu-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        try saveMarked(data, staging: ChosenFile.folder(in: folder), install: install)
+    }
+
+    /// Save bytes over a file the user chose (in the save panel, or by a
+    /// drop), as `saveMarked(_:in:install:)` does. Works in the App Sandbox
+    /// too, where only that file may be written (`ChosenFile`).
+    ///
+    /// - Parameters:
+    ///   - data: The bytes.
+    ///   - destination: The file to write; what is there is replaced.
+    ///   - stagingFolder: Makes the folder the file is prepared in.
+    /// - Returns: `destination`.
+    /// - Throws: File system errors, the quarantine's error or
+    ///   `QuarantineError.notMarked`; the destination is then unchanged.
+    @discardableResult
+    func saveMarked(
+        _ data: Data, to destination: URL, stagingFolder: (URL) throws -> URL = ChosenFile.stagingFolder(for:)
+    ) throws -> URL {
+        try saveMarked(data, staging: stagingFolder(destination)) { file in
+            try Self.install(file, replacing: destination)
+        }
+    }
+
+    /// Write and mark a file in a folder made for it, install it, and remove the folder.
+    ///
+    /// - Parameters:
+    ///   - data: The bytes.
+    ///   - staging: The folder, which is removed whatever happens.
+    ///   - install: Moves the marked file to its final place and returns it.
+    /// - Returns: What `install` returned.
+    /// - Throws: As `saveMarked(_:in:install:)`.
+    private func saveMarked(_ data: Data, staging: URL, install: (URL) throws -> URL) throws -> URL {
         defer { try? FileManager.default.removeItem(at: staging) }
         let file: URL = staging.appendingPathComponent("download", isDirectory: false)
         try data.write(to: file, options: [.withoutOverwriting])

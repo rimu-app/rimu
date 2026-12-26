@@ -3,13 +3,28 @@ import RimuCore
 
 /// Backup and import over the real core.
 extension RimuMailService {
-    /// Forwards to `Rimu.exportBackup(path:)`.
+    /// Forwards to `Rimu.exportBackup(path:)`. The core prepares the file
+    /// beside its place, which the App Sandbox refuses; the backup is then
+    /// prepared where the system allows it (`ChosenFile`).
     ///
     /// - Parameter path: The file to write.
     /// - Returns: What the file holds.
     /// - Throws: `BackupFailure` when it was not written.
     public func exportBackup(to path: String) throws -> BackupContents {
-        try core.exportBackup(path: path)
+        do {
+            return try core.exportBackup(path: path)
+        } catch let refused as BackupFailure {
+            guard case .NoPermission = refused else {
+                throw refused
+            }
+            do {
+                return try ChosenFile.replace(URL(fileURLWithPath: path)) { try core.exportBackup(path: $0.path) }
+            } catch let failure as BackupFailure {
+                throw failure
+            } catch {
+                throw refused
+            }
+        }
     }
 
     /// Forwards to the core's `backupSummary(path:)`.
