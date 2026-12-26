@@ -13,6 +13,7 @@ use rimu_store::{
 
 use crate::actions::unix_now;
 use crate::quoted::clean_quoted;
+use crate::removed_account::unsent_of_unknown_account;
 use crate::signed_mail::SenderKeyImport;
 use crate::{Core, INDEX_DIR, STORE_DIR, VECTORS_DIR};
 
@@ -35,7 +36,8 @@ pub struct ImportReport {
 /// Input: the data directory, which no [`Core`] and no other process has
 /// open. The damaged files are moved to `damaged/<time>`; what exists only
 /// on this Mac is read from them, or from the newest good backup where they
-/// cannot be read. Search index and vectors are built again. An interrupted
+/// cannot be read. What was written in an account that neither names is kept as
+/// drafts without an account. Search index and vectors are built again. An interrupted
 /// recovery goes on where it stopped. Returns what was done;
 /// [`BackupError::NotDamaged`] when nothing is wrong; or the error that
 /// stopped it, after which nothing is lost and it can be called again.
@@ -50,7 +52,7 @@ pub fn recover(dir: &Path) -> Result<RecoveryReport, BackupError> {
         damaged: dir.join(DAMAGED_DIR),
         derived: vec![index, dir.join(VECTORS_DIR)],
     };
-    rimu_store::recover(&places, unix_now())
+    rimu_store::recover_keeping_unsent(&places, unix_now(), &mut unsent_of_unknown_account)
 }
 
 impl Core {

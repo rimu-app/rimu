@@ -738,6 +738,7 @@ mod tests {
             from_backup: None,
             backup_created_at: None,
             lost: [message(1), message(2)].into_iter().collect(),
+            without_account: Default::default(),
             damaged_files: PathBuf::new(),
             kept_files: 0,
         };

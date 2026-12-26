@@ -8,7 +8,8 @@
 //! or throws them away.
 
 use rimu_store::{
-    Account, AccountId, DraftContent, DraftId, GoingDrafts, OutboxId, OutboxState, RemovedOutgoing, UnsentDraft,
+    Account, AccountId, AuthKind, DraftContent, DraftId, GoingDrafts, ImapSecurity, OutboxId, OutboxState,
+    RemovedOutgoing, SignatureOptions, UnsentDraft,
 };
 
 use crate::outbox::draft_of_outgoing;
@@ -98,6 +99,32 @@ enum Returned {
     Unsent(Box<DraftContent>),
     /// It does not come back, for this reason.
     Undelivered(String),
+}
+
+/// The draft an unsent message becomes when nobody can tell which account it
+/// was queued in.
+///
+/// Input: the message. Returns `None` for one the server has or may have, and
+/// for one that cannot be read. The account's signature is not known: one that
+/// was put after a quoted original stays as [`draft_of_outgoing`] finds it.
+pub(crate) fn unsent_of_unknown_account(message: &RemovedOutgoing) -> Option<DraftContent> {
+    let owner = Account {
+        id: message.item.account,
+        email: message.item.mail_from.clone(),
+        display_name: String::new(),
+        label: String::new(),
+        imap: None,
+        imap_security: ImapSecurity::default(),
+        smtp: None,
+        signature: String::new(),
+        signature_options: SignatureOptions::default(),
+        auth: AuthKind::default(),
+        username: None,
+    };
+    match returned(message, &owner) {
+        Returned::Unsent(draft) => Some(*draft),
+        Returned::Sent | Returned::Undelivered(_) => None,
+    }
 }
 
 /// Decide what becomes of a message in the outbox of a removed account.

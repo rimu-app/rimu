@@ -248,7 +248,7 @@ fn is_same(a: &TemplateFileData, b: &TemplateFileData) -> bool {
 }
 
 /// The loss of a file of a template.
-fn lost(template: &str, file: &TemplateFileData) -> LostFile {
+pub(super) fn lost(template: &str, file: &TemplateFileData) -> LostFile {
     LostFile::TemplateFile { template: template.to_string(), filename: file.filename.clone() }
 }
 

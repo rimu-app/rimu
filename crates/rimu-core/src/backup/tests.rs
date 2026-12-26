@@ -80,6 +80,57 @@ fn a_damaged_data_directory_is_recovered() {
     assert_eq!(core.search("hello", 10, 0).unwrap().total, 0, "the index named messages that are gone");
 }
 
+/// Overwrite the page that the list of accounts starts at.
+fn damage_accounts(dir: &Path) {
+    let path = dir.join(STORE_DIR).join("rimu.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let size: u32 = db.query_row("PRAGMA page_size", [], |row| row.get(0)).unwrap();
+    let sql = "SELECT rootpage FROM sqlite_master WHERE name = 'account'";
+    let root: u32 = db.query_row(sql, [], |row| row.get(0)).unwrap();
+    db.close().unwrap();
+    let (size, root) = (size as usize, root as usize);
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes[(root - 1) * size..root * size].fill(0xAA);
+    std::fs::write(&path, bytes).unwrap();
+}
+
+/// Nothing says any more which accounts there were: what was written in them is
+/// there as drafts without a sender, a message that waited to be sent as well,
+/// and nothing is left that would be sent.
+#[test]
+fn what_was_written_in_an_unknown_account_stays_as_drafts() {
+    let dir = tempfile::tempdir().unwrap();
+    let (first, account, _) = core(dir.path());
+    let draft = Draft {
+        account,
+        from: None,
+        to: vec![Address { name: None, email: Some("b@example.com".into()) }],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: "Out".into(),
+        markdown: "On its way".into(),
+        in_reply_to: None,
+        forward_of: None,
+        quoted: None,
+        attachments: Vec::new(),
+        adds_signature: None,
+    };
+    first.send(&draft, Duration::from_secs(60)).unwrap();
+    let doubtful = first.send(&Draft { subject: "Gone out".into(), ..draft }, Duration::ZERO).unwrap();
+    assert!(first.store().claim_outgoing(doubtful).unwrap() && first.store().note_handed_over(doubtful, 0).unwrap());
+    drop(first);
+    damage_accounts(dir.path());
+    let report = recover(dir.path()).unwrap();
+    assert_eq!((report.salvaged.added.drafts, report.without_account.accounts), (2, 1));
+    assert_eq!(rimu_store::LostParts::of(&report.lost).outgoing_messages, 1, "the server may have it");
+    let core = Core::open(dir.path()).unwrap();
+    assert!(core.store().accounts().unwrap().is_empty());
+    let left = core.store().left_drafts().unwrap().into_iter().map(|draft| draft.content);
+    let left: Vec<_> = left.map(|draft| (draft.subject, draft.markdown, draft.to)).collect();
+    let expected = [("Re: Parcel", "Thanks", "a@example.com"), ("Out", "On its way", "b@example.com")];
+    assert_eq!(left, expected.map(|(subject, text, to)| (subject.into(), text.into(), vec![to.into()])));
+}
+
 /// Two processes cannot use one data directory, and that is no damage.
 #[test]
 fn a_directory_in_use_is_told_apart() {

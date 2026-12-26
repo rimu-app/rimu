@@ -38,7 +38,8 @@ use super::data::{LocalData, TemplateData, TemplateFileData};
 use super::error::BackupError;
 use super::format::Backup;
 use super::omissions::LostFiles;
-use super::{recovery_drafts, recovery_outbox, recovery_parts, recovery_rules, recovery_templates};
+use super::{recovery_drafts, recovery_outbox, recovery_parts, recovery_rules, recovery_templates, recovery_unplaced};
+use super::recovery_unplaced::UnsentAsDraft;
 use super::restore::{message_file, Origin, RestoreReport};
 use super::snapshot::{tables, Snapshot, UnreadRows};
 use super::summary::Counts;
@@ -93,7 +94,14 @@ pub struct RecoveryReport {
     pub backup_created_at: Option<i64>,
     /// Drafts' files, messages of the outbox and templates' files that were
     /// named there and are neither on this Mac nor in any automatic backup.
+    /// Also the unsent messages of the accounts in `without_account` that did
+    /// not become a draft.
     pub lost: LostFiles,
+    /// The accounts of which nobody can tell which they were, for neither the
+    /// damaged database nor a backup says it, with what is not put back for
+    /// that: sender addresses, rules, snoozes and answers to invitations.
+    /// Their drafts are there without an account.
+    pub without_account: Counts,
     /// Where the damaged files are now.
     pub damaged_files: PathBuf,
     /// How many message files on disk need not be downloaded again.
@@ -165,8 +173,22 @@ pub(crate) fn unfinished(store: &Path) -> bool {
 /// when the full check finds no damage; [`StoreError::SchemaTooNew`] for a
 /// database of a newer Rimu; or the error that stopped it, after which the
 /// damaged files are where they were or in the dated directory, and calling
-/// this again goes on.
+/// this again goes on. An unsent message of an account that nobody can name is
+/// lost; [`recover_keeping_unsent`] keeps it.
 pub fn recover(places: &RecoveryPlaces, now: i64) -> Result<RecoveryReport, BackupError> {
+    recover_keeping_unsent(places, now, &mut |_| None)
+}
+
+/// [`recover`], with the unsent messages of accounts that nobody can name kept
+/// as drafts without an account.
+///
+/// Inputs: the places, the current time, Unix seconds, and what makes a draft of
+/// a message. Returns what [`recover`] does.
+pub fn recover_keeping_unsent(
+    places: &RecoveryPlaces,
+    now: i64,
+    as_draft: UnsentAsDraft<'_>,
+) -> Result<RecoveryReport, BackupError> {
     let work = places.store.join(WORK_DIR);
     crate::private_dir::create_private_dir(&work)?;
     let _lock = lock(&work)?;
@@ -188,7 +210,7 @@ pub fn recover(places: &RecoveryPlaces, now: i64) -> Result<RecoveryReport, Back
             }
         },
     };
-    let report = rebuild(places, &work, &messages, &plan, now)?;
+    let report = rebuild(places, &work, &messages, &plan, (now, as_draft))?;
     switch(places, &work, &plan)?;
     Ok(report)
 }
@@ -359,15 +381,15 @@ fn open_copy(work: &Path) -> Option<(Connection, u32)> {
 
 /// Step 3: make the new database and put everything into it.
 ///
-/// Inputs: the places, the working directory, the message files, the plan
-/// and the time. A half-made one from before is thrown away. Returns the
+/// Inputs: the places, the working directory, the message files, the plan, and
+/// the time with what makes a draft of an unsent message. A half-made one from before is thrown away. Returns the
 /// report; the database is closed and whole in one file.
 fn rebuild(
     places: &RecoveryPlaces,
     work: &Path,
     messages: &BlobStore,
     plan: &Plan,
-    now: i64,
+    (now, as_draft): (i64, UnsentAsDraft<'_>),
 ) -> Result<RecoveryReport, BackupError> {
     let new = work.join(NEW);
     for suffix in ["-wal", "-shm", ""] {
@@ -393,15 +415,28 @@ fn rebuild(
         (&plan.unread_templates, &plan.removed_templates),
         &plan.incomplete,
     );
+    if let Some(unread) = &plan.unread {
+        unread.disputed_attachments.iter().for_each(|file| lost_files.add(recovery_drafts::nobodys(file)));
+        for template in &unread.disputed_templates {
+            let files = template.files.iter();
+            files.for_each(|file| lost_files.add(recovery_templates::lost(&template.name, file)));
+        }
+    }
     // What goes in with the salvaged data and is from the backup.
     let mut taken = Counts::default();
+    let unread = plan.unread.as_ref().filter(|_| plan.incomplete.contains(tables::ACCOUNT.name));
+    if let Some(unread) = unread {
+        if let Some(backup) = &backup {
+            taken = recovery_parts::name_unread_accounts(salvaged.data_mut(), &backup.data, &unread.accounts);
+        }
+        recovery_unplaced::add(salvaged.data_mut(), &unread.accounts);
+        // Unlike a backup file, the plan has the ids as they were read.
+        salvaged.data_mut().keep_message_ids();
+    }
     if let Some(backup) = &mut backup {
         let mut incomplete = plan.incomplete.clone();
         match &plan.unread {
             Some(unread) => {
-                if incomplete.contains(tables::ACCOUNT.name) {
-                    taken = recovery_parts::name_unread_accounts(salvaged.data_mut(), &backup.data, &unread.accounts);
-                }
                 recovery_parts::settle_pgp_keys(&salvaged.data, backup.data_mut(), &unread.pgp_keys, &plan.incomplete);
                 recovery_parts::settle_snoozes(
                     salvaged.data_mut(),
@@ -420,6 +455,7 @@ fn rebuild(
         taken.rules = recovery_rules::settle(salvaged.data_mut(), backup.data_mut(), &incomplete);
         recovery_parts::keep_default_senders(&salvaged.data, backup.data_mut());
     }
+    let unplaced = recovery_unplaced::take(salvaged.data_mut());
     let mut fetched = files_on_disk(&mut salvaged, messages, &directory)?;
     fetched.extend(fetch_files(&mut salvaged, messages, &places.backups)?);
     let mut salvaged_report = store.restore_backup(&salvaged, Origin::Own, now)?;
@@ -448,6 +484,12 @@ fn rebuild(
         lost.join(&report.lost);
         lost = store.still_lost(lost)?;
     }
+    let (unsent, undelivered) = recovery_unplaced::keep_unsent(&store, messages, &unplaced, as_draft)?;
+    salvaged_report.added.drafts += unsent;
+    lost.join(&undelivered);
+    if unplaced.counts != Counts::default() {
+        tracing::warn!(counts = ?unplaced.counts, "accounts that nobody can name are not put back");
+    }
     // Those of templates, which are stored elsewhere by now. What was there
     // before may be a message's file, which is listed below.
     for hash in &fetched {
@@ -463,6 +505,7 @@ fn rebuild(
         backup_created_at: from_backup.as_ref().map(|(_, created_at)| *created_at),
         from_backup: from_backup.map(|(report, _)| report),
         lost,
+        without_account: unplaced.counts,
         damaged_files: places.damaged.join(&plan.folder),
         kept_files,
     })

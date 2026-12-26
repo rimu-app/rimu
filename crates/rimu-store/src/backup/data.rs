@@ -282,6 +282,14 @@ pub struct AttachmentData {
     pub file: String,
 }
 
+impl AttachmentData {
+    /// Whether two records are of one file at one place in the text. A draft
+    /// may have several that are the same.
+    pub(super) fn is_same_file(&self, other: &Self) -> bool {
+        (&self.file, &self.filename, &self.inline_cid) == (&other.file, &other.filename, &other.inline_cid)
+    }
+}
+
 /// A message in the outbox. Put back, it is held: it may have been sent.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -301,6 +309,10 @@ pub struct OutboxData {
     pub state: String,
     /// Why the last attempt failed.
     pub last_error: Option<String>,
+    /// Whether the server may have it without having said so
+    /// ([`crate::OutboxItem::delivery_doubt`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub in_doubt: bool,
     /// How many times sending was tried.
     pub attempts: i64,
     /// When it was queued, Unix seconds.

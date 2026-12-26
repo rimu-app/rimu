@@ -164,6 +164,7 @@ pub(super) fn comparable(store: &Store) -> super::data::LocalData {
         for message in &mut account.outbox {
             message.state.clear();
             message.last_error = None;
+            message.in_doubt = false;
             message.key.clear();
         }
     }
