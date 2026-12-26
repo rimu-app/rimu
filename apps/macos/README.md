@@ -94,7 +94,12 @@ same identity, and on the first launch macOS moves
 `~/Library/Application Support/Rimu` and the settings into the sandbox
 (`Packaging/container-migration.plist`). The downloaded Rimu then starts empty.
 
-Code for one of the builds goes in `#if APP_STORE`. To test that build:
+macOS does not let a sandboxed app make itself the default mail app, so Settings
+› General links to Mail's settings instead. Apple does not document that link;
+if it fails, Rimu opens Mail.
+
+What the builds do differently is in `Distribution`; code that only one of them
+can compile goes in `#if APP_STORE`. To test the build for the App Store:
 
 ```bash
 RIMU_APP_STORE=1 swift test --scratch-path .build/app-store

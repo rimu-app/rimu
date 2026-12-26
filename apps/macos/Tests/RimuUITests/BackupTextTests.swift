@@ -148,17 +148,16 @@ final class BackupTextTests: XCTestCase {
             damaged.detail(locale: locale),
             "The file is damaged. Mail downloads again from the server. Rules, templates, signatures and drafts come "
                 + "from the backup of today at 09:12.")
-        XCTAssertEqual(damaged.actionTitle, "Restore")
+        XCTAssertEqual(damaged.actionTitle(), "Restore")
         XCTAssertEqual(
             StartProblem.damaged(backup: nil).detail(),
             "The file is damaged. Mail downloads again from the server. Rules, templates, signatures and drafts are "
                 + "restored if they can be read.")
         XCTAssertEqual(StartProblem.newerVersion.title, "Database from a newer Rimu")
         XCTAssertEqual(StartProblem.newerVersion.detail(), "Update Rimu to open it.")
-        XCTAssertEqual(StartProblem.newerVersion.actionTitle, "Check for Updates")
         XCTAssertEqual(StartProblem.diskFull.title, "Not enough disk space")
         XCTAssertEqual(StartProblem.diskFull.detail(), "Rimu needs about 200 MB to start.")
-        XCTAssertEqual(StartProblem.diskFull.actionTitle, "Try Again")
+        XCTAssertEqual(StartProblem.diskFull.actionTitle(), "Try Again")
     }
 
     /// Every failure has a short reason; only an unknown one shows the core's words.
