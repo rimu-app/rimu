@@ -76,7 +76,7 @@ public final class SimplifiedChoices {
         return body.simplified != wantsSimplified
     }
 
-    /// The per-message button's tooltip and accessibility label.
+    /// The per-message button's tooltip: what a click does. Its name stays, as it shows whether it is on.
     ///
     /// - Parameter isSimplified: Whether the message is shown simplified.
     /// - Returns: "Show Original" for a simplified message, else "Simplify".
