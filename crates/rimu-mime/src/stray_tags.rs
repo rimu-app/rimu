@@ -93,6 +93,41 @@ const UNREAD: [&str; 5] = ["head", "noscript", "script", "style", "title"];
 /// Elements that are never closed, so a bare tag of theirs is markup.
 const BREAKS: [&str; 2] = ["br", "hr"];
 
+/// Attributes that stand without a value.
+const VALUELESS: [&str; 31] = [
+    "allowfullscreen",
+    "async",
+    "autofocus",
+    "autoplay",
+    "checked",
+    "compact",
+    "controls",
+    "declare",
+    "default",
+    "defer",
+    "disabled",
+    "formnovalidate",
+    "hidden",
+    "inert",
+    "ismap",
+    "itemscope",
+    "loop",
+    "multiple",
+    "muted",
+    "nohref",
+    "nomodule",
+    "noresize",
+    "noshade",
+    "novalidate",
+    "nowrap",
+    "open",
+    "playsinline",
+    "readonly",
+    "required",
+    "reversed",
+    "selected",
+];
+
 /// What stands between two angle brackets in a text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -155,76 +190,87 @@ fn name_at(text: &str, start: usize) -> Option<(&'static str, usize, bool)> {
     element(&text[from..from + length]).map(|name| (name, from + length, is_closing))
 }
 
-/// Where the tag goes to its end behind the closing quote of an attribute
-/// value, by the offset of that quote; `None` when it does not.
+/// Where a tag ends when the quote at an offset closes one of its attribute
+/// values, by that offset and whether a value up to there holds the start of
+/// another tag; `None` when it does not end.
 ///
 /// Kept for a whole text, so that no stretch behind a quote is read again for
 /// another tag: a value may hold the start of one.
-type EndsBehindQuotes = HashMap<usize, Option<usize>>;
+type EndsBehindQuotes = HashMap<(usize, bool), Option<usize>>;
 
 /// Whether the text behind a quote goes on as a tag does behind a value.
 ///
-/// Input: the text right behind the quote. Returns true for the end of the
-/// tag and for white space with another `name=` behind it, and false for
-/// the words of a sentence.
+/// Input: the text right behind the quote. Up to the end of the tag or the
+/// next quoted value there may only be attributes, each with white space
+/// before it: `name=value`, or one of [`VALUELESS`]; a `/` may stand among
+/// them. Returns false for the words of a sentence.
 fn goes_on_as_a_tag(text: &str) -> bool {
-    let next = text.trim_start();
-    let word = next.split(|ch: char| ch == '>' || ch.is_whitespace()).next().unwrap_or("");
-    next.starts_with(['>', '/']) || (next.len() < text.len() && word.contains('='))
+    let mut rest = text;
+    loop {
+        let next = rest.trim_start();
+        if next.starts_with('>') {
+            return true;
+        }
+        let word = next.split(|ch: char| ch == '>' || ch.is_whitespace()).next().unwrap_or("");
+        let name = word.trim_end_matches('/');
+        let is_apart = next.len() < rest.len();
+        if word.is_empty() || !(name.is_empty() || is_apart) {
+            return false;
+        }
+        match name.split_once('=') {
+            Some((_, value)) if value.starts_with(['"', '\'']) => return true,
+            Some(_) => {}
+            None if name.is_empty() || VALUELESS.iter().any(|known| known.eq_ignore_ascii_case(name)) => {}
+            None => return false,
+        }
+        rest = &next[word.len()..];
+    }
 }
 
 /// Find where a tag ends.
 ///
 /// Inputs: the text, the offset behind the element's name and what was found
 /// for the tags before. A `>` or `<` inside a quoted attribute value does not
-/// end the tag, unless the quote is never closed. When the value holds the
-/// start of another tag, its quote must be closed as in a tag
-/// ([`goes_on_as_a_tag`]), up to a `>`; if not, the first `>` before that
-/// start ends this one. Returns the offset of the closing `>`, or `None` when
-/// there is none.
+/// end the tag, unless the quote is never closed. From the first value on
+/// that holds the start of another tag, only attributes may follow a value
+/// ([`goes_on_as_a_tag`]), up to a `>`; if something else does, the first `>`
+/// before that start ends this one. Returns the offset of the closing `>`, or
+/// `None` when there is none.
 fn tag_end(text: &str, from: usize, ends: &mut EndsBehindQuotes) -> Option<usize> {
     let mut quote: Option<u8> = None;
     let mut first = None;
-    // Whether this value, and any value so far, holds the start of a tag.
     let mut holds_tag = false;
-    let mut held_tag = false;
     let mut closed = Vec::new();
     let mut end = None;
     let mut before = b' ';
     for (at, &byte) in text.as_bytes().iter().enumerate().skip(from) {
         match (quote, byte) {
             (None, b'<') => break,
-            (Some(_), b'<') if text[at + 1..].starts_with('!') || name_at(text, at).is_some() => {
-                holds_tag = true;
-                held_tag = true;
-            }
+            (Some(_), b'<') if text[at + 1..].starts_with('!') || name_at(text, at).is_some() => holds_tag = true,
             (None, b'>') => {
                 end = Some(at);
                 break;
             }
-            (Some(_), b'>') if !held_tag => first = first.or(Some(at)),
+            (Some(_), b'>') if !holds_tag => first = first.or(Some(at)),
             (Some(open), _) if open == byte => {
-                if holds_tag && !goes_on_as_a_tag(&text[at + 1..]) {
-                    break;
-                }
-                if let Some(&known) = ends.get(&at) {
+                if let Some(&known) = ends.get(&(at, holds_tag)) {
                     end = known;
                     break;
                 }
-                closed.push(at);
+                closed.push((at, holds_tag));
+                if holds_tag && !goes_on_as_a_tag(&text[at + 1..]) {
+                    break;
+                }
                 quote = None;
             }
-            (None, b'"' | b'\'') if before == b'=' => {
-                quote = Some(byte);
-                holds_tag = false;
-            }
+            (None, b'"' | b'\'') if before == b'=' => quote = Some(byte),
             (Some(_) | None, _) => {}
         }
         if !byte.is_ascii_whitespace() {
             before = byte;
         }
     }
-    ends.extend(closed.into_iter().map(|at| (at, end)));
+    ends.extend(closed.into_iter().map(|quote| (quote, end)));
     end.or(first)
 }
 
@@ -455,7 +501,18 @@ mod tests {
             ("<img alt='Use <b> for bold' src=x>Hi", Some("Hi")),
             ("<img src=x alt=\"<b>Don't</b> <!-- -->\"/>Hi <img alt='</p>'>you", Some("Hi you")),
             ("<img alt='<b>' title=\"a <i> b\" src=x>Hi <i>you</i>", Some("Hi you")),
+            ("<img alt='Use <b> for bold' hidden>Hi", Some("Hi")),
+            ("<img alt='Use <b>' HIDDEN ismap src=x hidden />Hi", Some("Hi")),
+            ("<input value='<b>' disabled checked/>Hi <img alt='<i>' src=x title=\"a b\"\nhidden>you", Some("Hi you")),
             // A quote that is not closed as in a tag takes nothing with it.
+            ("<b class='x <i>' is hidden here> text", None),
+            ("<b class='x <i>' hidden here> text", None),
+            ("<b class='x <i>' hidden", None),
+            ("<b class='x <i>'hidden> text", None),
+            ("<b class='x <i>' src=y and words> text", None),
+            ("<b class='x <i>' title='y' and words> text", None),
+            ("<a href='x>One</a> <b>it' is hidden</b> 5 > 4", Some("One it' is hidden 5 > 4")),
+            ("<a href='x>One</a> <b>it' hidden</b> 5 > 4", Some("One it' hidden 5 > 4")),
             ("Hi <a href=\"https://example.com>there", Some("Hi there")),
             ("Hi <a href=\"https://example.com>there</a>, <b>you</b>", Some("Hi there, you")),
             ("<a href=\"x>I don't</a> say \"<b>no</b>\" now", Some("I don't say \"no\" now")),
@@ -522,7 +579,8 @@ mod tests {
         const LENGTH: usize = 200_000;
         let pieces = [
             "<", "\"", "`", "<\"`", "<a ", "<a b=\"", "<a \" =\"", "<a b='<3\" =\"'", "<a b=\"<x",
-            "<a \" b=\"", "<a ' b='", "<a \" b='<b ' c=\"", "<a b=\"<b\" ", "<a b='\" c=\"' d='", "<a b=\"<a\" c='<a' ", "\" b=\"", "<!--", "<style>",
+            "<a \" b=\"", "<a ' b='", "<a \" b='<b ' c=\"", "<a b=\"<b\" ", "<a b='\" c=\"' d='", "<a b=\"<a\" c='<a' ", "\" b=\"",
+            "<a b='<b' hidden ", "' hidden ", "<a b='<b' c=d ", "<a b='<b' c='' ", "<a b='\" c=\"<b' hidden d='", "<!--", "<style>",
             "<style a=b>", "``` ` ", "` `` ", "`\n", "``\n\n", "`\n \t", "<p>`", "</p>", "\n>", " <b>", "x <b> y </b> ",
         ];
         let mut texts: Vec<String> = pieces.iter().map(|piece| piece.repeat(LENGTH / piece.len())).collect();
