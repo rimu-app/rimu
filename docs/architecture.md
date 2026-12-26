@@ -877,7 +877,8 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    A snooze is known by its permanent key too (`recovery_parts.rs`): with the
    mail unreadable the row still says until when, and the backup which
    conversation. One without a row was ended and stays so. The default sender is
-   the one in the account's row.
+   the one in the account's row. An OpenPGP key the user added stays away if
+   the list of addresses, or without that the list of keys, does not have it.
    Templates are two tables, put together by the permanent key that both have
    and the backup too (`recovery_templates.rs`). One that was read gets back
    the files the backup has for it. One that was not comes back from the

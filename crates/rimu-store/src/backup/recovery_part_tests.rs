@@ -6,7 +6,7 @@ use super::fixture::{comparable, full_store, NOW};
 use super::recovery::tests::{places, spoil_tables};
 use super::recovery::{recover, RecoveryPlaces};
 use super::recovery_row_tests::recovered;
-use crate::{AccountId, InviteAnswer, InviteKey, Store, StoredInviteAnswer, ThreadId};
+use crate::{AccountId, InviteAnswer, InviteKey, NewPgpKey, PgpKeySource, Store, StoredInviteAnswer, ThreadId};
 
 /// The account `me@example.com`.
 fn me(store: &Store) -> AccountId {
@@ -79,6 +79,40 @@ fn a_setting_that_cannot_be_read_comes_back() {
         store.write(|tx| Ok(tx.execute("DELETE FROM setting WHERE name = 'search-encrypted-mail'", [])?)).unwrap();
         let (store, _) = recovered(&places, store, &[table]);
         assert_eq!(comparable(&store).settings.len(), expected, "{table}");
+    }
+}
+
+/// OpenPGP keys the user added are in three tables. A key or an address of one
+/// that was removed since stays away if the tables that say so were read.
+#[test]
+fn a_removed_openpgp_key_stays_away() {
+    let (kept, removed) = ("1".repeat(40), "2".repeat(40));
+    let addresses = ["first@example.org", "second@example.org"];
+    for table in ["pgp_key", "pgp_key_id", "pgp_key_address"] {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let store = Store::open(&places.store).unwrap();
+        for fingerprint in [&kept, &removed] {
+            for email in addresses {
+                let key_ids = [fingerprint[..16].to_string()];
+                let source = PgpKeySource::File;
+                let key = NewPgpKey { fingerprint, key_ids: &key_ids, email, key: b"made-up key", source };
+                store.save_pgp_key(&key, NOW - 4, &|_| None).unwrap();
+            }
+        }
+        back_up(&store, &places);
+        let forget = format!(
+            "DELETE FROM pgp_key WHERE fingerprint = '{removed}';
+             DELETE FROM pgp_key_address WHERE fingerprint = '{kept}' AND email = 'second@example.org';"
+        );
+        store.write(|tx| Ok(tx.execute_batch(&forget)?)).unwrap();
+        let mut expected = comparable(&store).pgp_keys;
+        if table == "pgp_key_address" {
+            // Nothing else says that one was removed.
+            expected[0].emails = addresses.map(String::from).to_vec();
+        }
+        let (store, _) = recovered(&places, store, &[table]);
+        assert_eq!(comparable(&store).pgp_keys, expected, "{table}");
     }
 }
 

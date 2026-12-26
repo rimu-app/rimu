@@ -408,6 +408,7 @@ fn rebuild(
                 if incomplete.contains(tables::ACCOUNT.name) {
                     taken = recovery_parts::name_unread_accounts(salvaged.data_mut(), &backup.data, &unread.accounts);
                 }
+                recovery_parts::settle_pgp_keys(&salvaged.data, backup.data_mut(), &unread.pgp_keys, &plan.incomplete);
                 recovery_parts::settle_snoozes(
                     salvaged.data_mut(),
                     backup.data_mut(),

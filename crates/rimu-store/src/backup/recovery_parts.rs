@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use super::data::{AccountData, LocalData, SnoozeData};
+use super::data::{AccountData, LocalData, PgpKeyData, SnoozeData};
 use super::snapshot::{tables, SNOOZE_MESSAGES};
 use super::summary::Counts;
 
@@ -35,7 +35,8 @@ pub(super) fn name_unread_accounts(salvaged: &mut LocalData, backup: &LocalData,
     let mut taken = Counts::default();
     let read: HashSet<String> = salvaged.accounts.iter().map(|one| rimu_model::mailbox_key(&one.email)).collect();
     let is_unread = |known: &&AccountData| !read.contains(&rimu_model::mailbox_key(&known.email));
-    let are_all_known = unread.iter().all(|one| backup.accounts.iter().filter(is_unread).any(|known| known.id == one.id));
+    let is_known = |one: &AccountData| backup.accounts.iter().filter(is_unread).any(|known| known.id == one.id);
+    let are_all_known = unread.iter().all(is_known);
     for known in backup.accounts.iter().filter(is_unread) {
         let there = unread.iter().find(|one| one.id == known.id).cloned();
         let Some(there) = there.or_else(|| are_all_known.then(AccountData::default)) else { continue };
@@ -101,4 +102,27 @@ pub(super) fn settle_snoozes(
             missing
         });
     }
+}
+
+/// Leave in a backup only the OpenPGP keys that the user has not removed.
+///
+/// Inputs: the data read from the damaged database, that of the backup, the
+/// keys of which only a part was read, and the tables that could not be read
+/// whole. The list of addresses says best which keys the user added and
+/// for whom; without it, the list of keys says which are gone.
+pub(super) fn settle_pgp_keys(
+    salvaged: &LocalData,
+    backup: &mut LocalData,
+    unread: &[PgpKeyData],
+    incomplete: &BTreeSet<String>,
+) {
+    let missing = |table: &super::raw_table::Table| incomplete.contains(table.name);
+    backup.pgp_keys.retain_mut(|key| {
+        let there = salvaged.pgp_keys.iter().chain(unread).find(|one| one.fingerprint == key.fingerprint);
+        if missing(&tables::PGP_KEY_ADDRESS) {
+            return there.is_some() || missing(&tables::PGP_KEY);
+        }
+        key.emails = there.map(|key| key.emails.clone()).unwrap_or_default();
+        !key.emails.is_empty()
+    });
 }

@@ -223,6 +223,9 @@ pub(super) struct UnreadRows {
     /// The snoozes of which nobody knows the conversation: the mail could not
     /// be read.
     pub snoozes: Vec<SnoozeData>,
+    /// The OpenPGP keys of which only a part could be read: the fingerprint
+    /// and the addresses the user added it for, as far as there are any.
+    pub pgp_keys: Vec<PgpKeyData>,
 }
 
 /// The local-only data of a database.
@@ -314,8 +317,11 @@ impl Snapshot {
         let mut sources = HashMap::new();
         let (templates, unread_templates) = templates(&mut reader, template_files, &mut sources);
         let removed = raw_table::read(conn, &tables::TEMPLATE_REMOVED).rows;
-        let removed_templates = removed.iter().filter_map(|row| row.text("key")).filter(|key| !key.is_empty()).collect();
-        let (accounts, unread) = accounts(&mut reader, &mut sources);
+        let removed_keys = removed.iter().filter_map(|row| row.text("key"));
+        let removed_templates = removed_keys.filter(|key| !key.is_empty()).collect();
+        let (accounts, mut unread) = accounts(&mut reader, &mut sources);
+        let (pgp_keys, unread_keys) = pgp_keys(&mut reader);
+        unread.pgp_keys = unread_keys;
         let data = LocalData {
             accounts,
             left_drafts: left_drafts(&mut reader, &mut sources),
@@ -325,7 +331,7 @@ impl Snapshot {
             trusted_senders: senders(&mut reader, &tables::REMOTE_SENDER),
             unsubscribe_requests: senders(&mut reader, &tables::UNSUBSCRIBE_REQUEST),
             settings: settings(&mut reader),
-            pgp_keys: pgp_keys(&mut reader),
+            pgp_keys,
         };
         let (ids, incomplete) = (highest_ids(conn), reader.incomplete);
         Self { data, ids, incomplete, unread_templates, unread, removed_templates, sources }
@@ -460,7 +466,8 @@ fn accounts(
             ..belongings(id)
         });
     }
-    (accounts, UnreadRows { accounts: ids.into_iter().map(belongings).collect(), snoozes: unread_snoozes })
+    let unread = ids.into_iter().map(belongings).collect();
+    (accounts, UnreadRows { accounts: unread, snoozes: unread_snoozes, ..UnreadRows::default() })
 }
 
 /// The rules by account, in the order they run. One of which a condition, an
@@ -792,31 +799,40 @@ fn settings(reader: &mut Reader<'_>) -> Vec<SettingData> {
 }
 
 /// The OpenPGP public keys the user added for an address. Keys learned from
-/// mail are left out: the mail brings them again.
-fn pgp_keys(reader: &mut Reader<'_>) -> Vec<PgpKeyData> {
+/// mail are left out: the mail brings them again. Returns them, and with only
+/// their fingerprint and addresses those of which the key itself or, as it
+/// may be, every address could not be read.
+fn pgp_keys(reader: &mut Reader<'_>) -> (Vec<PgpKeyData>, Vec<PgpKeyData>) {
     let rows = reader.rows(&tables::PGP_KEY);
     let ids = reader.rows(&tables::PGP_KEY_ID);
-    let addresses = reader.rows(&tables::PGP_KEY_ADDRESS);
     let file = crate::signing_keys::PgpKeySource::File.as_str();
-    rows.iter()
-        .filter_map(|row| {
-            let fingerprint = row.text("fingerprint")?;
-            let of_key = |other: &&RawRow| other.text("fingerprint").as_deref() == Some(&fingerprint);
-            let by_user = |address: &&RawRow| address.text("source").as_deref() == Some(file);
-            let added = addresses.iter().filter(of_key).filter(by_user);
-            let emails: Vec<String> = added.filter_map(|address| address.text("email")).collect();
-            if emails.is_empty() {
-                return None;
-            }
-            Some(PgpKeyData {
-                key: hex::encode(row.bytes("key")?),
+    let mut emails: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for address in reader.rows(&tables::PGP_KEY_ADDRESS) {
+        let by_user = address.text("source").as_deref() == Some(file);
+        if let (true, Some(fingerprint), Some(email)) = (by_user, address.text("fingerprint"), address.text("email")) {
+            emails.entry(fingerprint).or_default().push(email);
+        }
+    }
+    let (mut keys, mut unread) = (Vec::new(), Vec::new());
+    for row in &rows {
+        let Some(fingerprint) = row.text("fingerprint") else { continue };
+        let of_key = |other: &&RawRow| other.text("fingerprint").as_deref() == Some(&fingerprint);
+        match (emails.remove(&fingerprint), row.bytes("key")) {
+            (Some(emails), Some(key)) => keys.push(PgpKeyData {
+                key: hex::encode(key),
                 key_ids: ids.iter().filter(of_key).filter_map(|id| id.text("key_id")).collect(),
                 emails,
                 first_seen: row.int("first_seen").unwrap_or(0),
                 fingerprint,
-            })
-        })
-        .collect()
+            }),
+            (emails, _) => {
+                unread.push(PgpKeyData { fingerprint, emails: emails.unwrap_or_default(), ..PgpKeyData::default() });
+            }
+        }
+    }
+    let alone = emails.into_iter();
+    unread.extend(alone.map(|(fingerprint, emails)| PgpKeyData { fingerprint, emails, ..PgpKeyData::default() }));
+    (keys, unread)
 }
 
 #[cfg(test)]
