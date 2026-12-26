@@ -901,7 +901,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// Hold the next call of a method at a point until `letGo`: `saveDraft`,
     /// `send`, `sendScheduled`, `outgoingToDraft`, `cancelSend`, `loadDraft`,
-    /// `waitingOutbox`, `drafts`, `removeAccount` or `addSenderAddress` (before only).
+    /// `waitingOutbox`, `drafts`, `removeAccount`, or, before only, `addSenderAddress`,
+    /// `updateAccount` or `setAccountLabel`.
     ///
     /// - Parameters:
     ///   - call: The method.
@@ -1120,6 +1121,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.setAccountLabel(accountId:label:)`. Fails like `updateAccount` after `failUpdate`.
     func setAccountLabel(accountId: Int64, label: String) throws {
+        pass("setAccountLabel", .before)
         try recordThrowing("setAccountLabel") {
             if let updateError {
                 throw updateError
@@ -1134,6 +1136,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.updateAccount(accountId:displayName:signature:)`.
     func updateAccount(accountId: Int64, displayName: String, signature: String) throws {
+        pass("updateAccount", .before)
         try recordThrowing("updateAccount") {
             if let updateError {
                 throw updateError

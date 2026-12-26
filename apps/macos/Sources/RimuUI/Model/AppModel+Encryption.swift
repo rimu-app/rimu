@@ -225,12 +225,13 @@ extension AppModel {
     }
 
     /// Import of the passphrase dialog (Import, Return when enabled): a
-    /// wrong passphrase keeps the dialog open and shows the notice.
+    /// wrong passphrase keeps the dialog open and shows the notice. Cancel
+    /// while the key is read keeps nothing.
     public func submitPgpImport() async {
         guard let form = encryption.importForm, form.canImport else {
             return
         }
-        await importPgpKey(bytes: form.bytes, passphrase: form.passphrase, for: form.accountID)
+        await importPgpKey(bytes: form.bytes, passphrase: form.passphrase, for: form.accountID, from: form.id)
     }
 
     /// Close the passphrase dialog (Cancel, Esc).
@@ -244,22 +245,31 @@ extension AppModel {
     ///   - bytes: The file.
     ///   - passphrase: The passphrase, once the user typed one.
     ///   - accountID: The account.
-    func importPgpKey(bytes: Data, passphrase: String?, for accountID: Int64) async {
+    ///   - dialog: The passphrase dialog it was asked for in, which closes
+    ///     with it; closed before, it stops the import. `nil` for none.
+    func importPgpKey(bytes: Data, passphrase: String?, for accountID: Int64, from dialog: UUID? = nil) async {
         guard let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
             return
         }
         let service: MailService = self.service
         let result: PgpImport? = try? await Background.run { service.importPgpKey(bytes: bytes, passphrase: passphrase) }
+        guard dialog == nil || encryption.importForm?.id == dialog else {
+            return
+        }
         guard let result else {
             notice = "Could not read the key"
             return
         }
         switch result {
         case .imported(let key):
-            encryption.importForm = nil
+            if dialog != nil {
+                encryption.importForm = nil
+            }
             await keep(key, for: account)
         case .notAKey:
-            encryption.importForm = nil
+            if dialog != nil {
+                encryption.importForm = nil
+            }
             notice = "Not a PGP secret key"
         case .needsPassphrase:
             encryption.importForm = PgpImportForm(accountID: accountID, bytes: bytes, passphrase: "")

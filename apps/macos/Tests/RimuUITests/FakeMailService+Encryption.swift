@@ -26,6 +26,15 @@ final class FakeEncryptionStore: @unchecked Sendable {
     private var senderKeys: [String: Data] = [:]
     /// The error `setSearchEncryptedMail` throws, if set.
     private var failure: RimuError?
+    /// Called before a key file is read, outside the lock (a key that takes long).
+    private var importHook: (@Sendable () -> Void)?
+
+    /// Have something called before every key file that is read.
+    ///
+    /// - Parameter hook: What is called.
+    func beforeImport(_ hook: @escaping @Sendable () -> Void) {
+        lock.withLock { importHook = hook }
+    }
 
     /// The secret key the core holds for an account.
     ///
@@ -115,6 +124,7 @@ final class FakeEncryptionStore: @unchecked Sendable {
     ///   - passphrase: The passphrase.
     /// - Returns: The outcome.
     func importKey(bytes: Data, passphrase: String?) -> PgpImport {
+        lock.withLock { importHook }?()
         let parts: [Substring] = String(decoding: bytes, as: UTF8.self).split(separator: ":", omittingEmptySubsequences: false)
         let id: String
         if parts.count == 2, parts[0] == "key" {
