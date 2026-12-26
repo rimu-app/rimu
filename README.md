@@ -81,7 +81,9 @@ Builds are made and tested on Apple silicon only. You need:
    ```
 
 2. Build the Rust core and the Swift bindings, now and after every change to
-   the core. The first time takes several minutes and downloads libraries.
+   the core. The first time takes several minutes and downloads the libraries,
+   among them ONNX Runtime (for search by meaning) and PCRE2 (for translation).
+   The models of both are downloaded later, only if you turn these on.
 
    ```bash
    cd apps/macos
@@ -109,6 +111,10 @@ Builds are made and tested on Apple silicon only. You need:
 app. It is a development tool. Only one process, the app or `rimu`, can use a
 data directory at a time.
 
+**`rimu sync` and `rimu watch` can change the server.** They download mail, and
+they also send whatever waits in the data directory: queued mail, flags, moves,
+drafts and what rules do. In a new data directory nothing waits.
+
 ```bash
 cargo build --release -p rimu-cli
 ./target/release/rimu account servers you@example.org   # look the servers up; adds nothing
@@ -121,10 +127,6 @@ The typo is on purpose: it still finds "invoice". `account add` asks for the
 password and saves it in the system keychain. The SMTP server is guessed from
 the IMAP host unless `--smtp-host` and `--smtp-port` name it. A server without
 encryption is refused.
-
-**`rimu sync` can change the server.** It downloads mail, and it also sends
-whatever waits in the data directory: queued mail, flags, moves, drafts and
-what rules do. In a new data directory nothing waits.
 
 `search` prints a message id in the first column. Commands on a message show
 locally at once and reach the server with the next sync:
@@ -158,9 +160,11 @@ the command line, `--data` for one command.
 
 In it, `store/` has the messages as compressed files and a SQLite database
 about them; `index/` and `vectors/` serve search and can be rebuilt from it.
-Passwords and private keys are in the login Keychain, whichever directory is
-used. The one exception is `rimu account add --password-file`, for development:
-it keeps the password in a private file in the data directory.
+Passwords and private keys are in the login Keychain, with two exceptions for
+development, which keep secrets in private files in the data directory's
+`dev-secrets`: `rimu account add --password-file` for the password, and the app
+with `RIMU_DATA` set for OpenPGP private keys. A copy of such a directory holds
+them too.
 
 What exists only on this Mac (accounts without passwords, rules, templates,
 drafts, snoozes and the like) is backed up to `backups/` about once a day while
@@ -192,8 +196,10 @@ one account ([how they run](docs/architecture.md#rules)).
 
 Tracking pixels and images from [known email
 trackers](crates/rimu-render/trackers/trackers.txt) are removed from every
-message, even when its other images load. Links lose known tracking parameters
-(`utm_*`, `fbclid` and the like) when you open them.
+message, even when its other images load. A tracker Rimu does not recognize is
+blocked like any remote image, and loads with the others if you allow them.
+Links lose known tracking parameters (`utm_*`, `fbclid` and the like) when you
+open them.
 
 Other remote images are blocked until you choose "Load once" or "Always for
 this sender". A sender's address can be forged, so "Always" applies only when

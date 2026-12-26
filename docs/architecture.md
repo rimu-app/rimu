@@ -115,8 +115,10 @@ What the server refuses is rolled back.
 - Undo before the action is sent just restores the rows. After that, the
   opposite action is queued. It touches only the very copy the first action
   made, which the server names in its answer (`COPYUID`). When the server does
-  not name it, a move cannot be undone any more: a guess could hit another
-  client's copy.
+  not name it, a move or an added label cannot be undone any more: a guess could
+  hit another client's copy.
+- An undo given while the action is being sent waits for that answer, and is
+  given up if the copy is not named, is gone or was replaced.
 - An undo that was accepted but cannot be carried out is noted in `lost_undo`
   and handed to the app once, at the end of a sync or a delivery. If it is not
   clear yet whether anything was lost, the note waits until the mailboxes were
@@ -411,10 +413,10 @@ provider's own name counts, since a sender can add others
 (`rimu-core/src/sender_trust.rs` lists the providers). The same check guards
 sender logos and learning of keys.
 
-**Trackers** never load, also when images are allowed: known ones by the
-[tracker list](#tracker-list), others when they are invisible or one pixel in
-size. Links lose known tracking parameters (`utm_…`, `fbclid`) when they are
-opened. Redirects are never unwrapped.
+**Trackers** that Rimu recognizes never load, also when images are allowed:
+known ones by the [tracker list](#tracker-list), others when they are invisible
+or one pixel in size. Links lose known tracking parameters (`utm_…`, `fbclid`)
+when they are opened. Redirects are never unwrapped.
 
 **Dark mode.** The core only says whether a mail supports dark colours
 (`ColorSupport`). For mail made for a light page the app runs its own script in
@@ -625,7 +627,8 @@ app calls them off the main thread.
 - `cargo test --workspace` runs the core's tests. Sync and sending run against
   IMAP and SMTP servers inside the test process
   (`crates/rimu-sync/tests/fake_imap`, `fake_smtp`); there are no tests against a
-  real server. Tests marked `#[ignore]` measure speed or need the search model.
+  real server. Tests marked `#[ignore]` take minutes, measure speed or need the
+  search model; one of them wrote the frozen backup file and is not run again.
 - The Mac app has XCTest suites for its models and views: `./build-core.sh`, then
   `swift test`, both in `apps/macos`. No tests drive the running app.
 - Tests never read the user's Keychain: S/MIME tests use a temporary one.

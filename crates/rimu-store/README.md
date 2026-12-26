@@ -10,7 +10,8 @@ Rimu's local store: a SQLite database for metadata and one file per message.
 ```
 
 A message file is named by the BLAKE3 hash of the uncompressed message, and
-`zstd -d` gives the message back.
+`zstd -d` gives the message back. Plain `.eml` files, which older versions wrote,
+are read too and compressed in the background.
 
 - **One message, many copies.** A message is one row and one file, however many
   mailboxes or labels hold it. Each copy on the server is a `mailbox_message`

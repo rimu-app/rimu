@@ -157,7 +157,10 @@ It photographs the main window, types the keys, photographs every window and
 web view, and quits. An empty data directory shows the empty states. To show
 mail, use a copy of a data directory, since some sample states write to it.
 Such a run refuses the app's own data, keeps its preferences in memory, reads
-no passwords or keys, and starts no sync or other background work.
+no passwords or keys, and starts no sync or other background work. It can still
+use the network in two cases: images load in mail from a sender the copied data
+always allows, or after "Load once", and `RIMU_SNAPSHOT_TRANSLATION=translate`
+downloads a missing language model.
 
 | Variable | Effect |
 | --- | --- |
@@ -290,10 +293,10 @@ Label and Snooze still take the conversation. Lists are read from the bottom
 up: after archiving, the conversation above opens while there is unread mail
 above.
 
-- **Undo** takes back the last 20 actions of this run, one at a time, also
-  after the server knows about them. A move can be taken back then only if the
-  server said where the message went (`UIDPLUS`). There is no redo. When an
-  accepted Undo fails on the server, a toast says so, and its "Details" opens
+- **Undo** takes back the last 20 actions of this run, one at a time, also after
+  the server knows about them. A move or an added label can be taken back then
+  only if the server said which copy it made (`UIDPLUS`). There is no redo. When
+  an accepted Undo fails on the server, a toast says so, and its "Details" opens
   the row in Activity.
 - **Trash.** Mail is deleted for good only from Trash, after a question. The
   server is told five seconds later; Undo works until then.
@@ -350,9 +353,10 @@ cannot see.
   content is never reused, since WebKit cannot remove everything it remembers
   about a server.
 
-Attachments open in Quick Look and are saved marked as downloaded, so
-Gatekeeper checks them. Types that can run code, such as apps, scripts,
-installers and web pages, can be saved but not opened from Rimu.
+Attachments open in Quick Look and are saved marked as downloaded, so Gatekeeper
+checks them. Only a disk that cannot hold such a mark gets the file without it.
+Types that can run code, such as apps, scripts, installers and web pages, can be
+saved but not opened from Rimu.
 
 ## Search field
 
@@ -447,11 +451,12 @@ The core backs up what exists only on this Mac, such as rules, templates and
 drafts, every day ([what is in a
 backup](../../docs/architecture.md#backup-and-recovery)). Settings › General
 shows the last one and has "Export…" and "Import…". An exported file is not
-encrypted, and holds no passwords and no downloaded mail. After an import each
-account has to be signed in again. The file's servers are only proposed for you
-to check, because a file must not decide where your password goes. Unsent
-messages from an import or a restore stay in the Outbox until you send them.
-When the database is damaged, a window offers to restore it at launch.
+encrypted, and holds no passwords and no downloaded mail. An account that an
+import adds has to be signed in; one that is there already stays as it is. The
+file's servers are only proposed for you to check, because a file must not
+decide where your password goes. Unsent messages from an import or a restore
+stay in the Outbox until you send them. When the database is damaged, a window
+offers to restore it at launch.
 
 ## Themes
 
