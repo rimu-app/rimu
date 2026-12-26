@@ -1150,11 +1150,16 @@ The preview is the first 200 characters of the body text
   before the first word, a `<br>` for a line break, `<details>` in a notice
   written in Markdown. The preview leaves them out
   (`rimu-mime/src/stray_tags.rs`), with comments and the content of a style,
-  a script or a title. Only names of HTML elements count, and only when the
-  text has a tag its author cannot have meant as a word: one with attributes,
-  a line break, a comment, or a pair around text. So `<anna@example.com>`,
-  `<https://…>`, `List<string>`, "put <html> first" and anything in backquotes
-  stay. The body text keeps every tag: the reader, the search text and
+  a script or a title. Only names of HTML elements count, and tags go only from
+  a text in which one of them can be nothing but markup: it has attributes,
+  breaks the line, is a comment, or is one of a pair that touches the text it is
+  around. Even there a tag that stands in its sentence like a word, with a space
+  before it and a space or a full stop behind it, stays, unless its partner does
+  not stand like that. So `<anna@example.com>`, `<https://…>`, `List<string>`,
+  "put <html> first" and anything in backquotes stay (a code span may run over a
+  line end within its paragraph), and so does `<b> $42 </b>`, which looks the
+  same as "between <b> and </b> it is bold". A `<br>` always counts as a line
+  break. The body text keeps every tag: the reader, the search text and
   quotes show what was sent. Text converted from HTML, whichever type it was
   sent as, is not touched: its brackets were written out (`&lt;`) to be read.
 - Previews stored with such tags are corrected in the background: migration
