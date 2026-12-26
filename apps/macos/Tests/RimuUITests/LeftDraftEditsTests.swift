@@ -190,4 +190,68 @@ final class LeftDraftEditsTests: XCTestCase {
         XCTAssertEqual(model.compose.takePendingOpen(), [editor.id])
         XCTAssertEqual(try service.leftDrafts().count, 1)
     }
+
+    /// While its stored text cannot be deleted, an emptied draft is no more
+    /// saved than one that could not be written: the quit is not ready, also
+    /// after the window was closed or Trash was tried. Once the deletion works, nothing is left.
+    func testAnEmptiedDraftThatCannotBeDeletedKeepsTheAppOpen() async throws {
+        for before in ["quits", "closes", "trashes"] {
+            let service: FakeMailService = FakeMailService()
+            let (model, editor) = try await open(draft(with: [.text]), in: service)
+            service.failDelete(with: RimuError.Storage(message: "disk full"))
+            editor.setMarkdown("")
+            switch before {
+            case "closes":
+                await model.compose.closeWindow(editor)
+            case "trashes":
+                await editor.discard()
+            default:
+                break
+            }
+            for _ in 0..<2 {
+                let failed: QuitPreparation = await model.prepareForQuit(timeout: .seconds(5))
+                XCTAssertEqual(failed, .failed([editor.id]), before)
+                XCTAssertEqual(editor.saveError, "Could not delete the draft: disk full", before)
+                XCTAssertTrue(model.hasUnsavedAtQuit(without: [:]), before)
+            }
+            XCTAssertEqual(try service.leftDrafts().map(\.draft.markdown), ["before"], before)
+            service.failDelete(with: nil)
+            let saved: QuitPreparation = await model.prepareForQuit(timeout: .seconds(5))
+            XCTAssertEqual(saved, .saved, before)
+            XCTAssertNil(editor.saveError, before)
+            let opened: [ComposeDraft] = await reopened(service)
+            XCTAssertEqual(opened, [], before)
+        }
+    }
+
+    /// The quit asks about it like about any draft that is not saved: Try
+    /// Again deletes it, Quit Anyway leaves the old text for the next start,
+    /// and Cancel shows the window with the error.
+    func testTheQuitAsksAboutAnEmptiedDraftThatCannotBeDeleted() async throws {
+        for answer in QuitAnswer.allCases {
+            let service: FakeMailService = FakeMailService()
+            let (model, editor) = try await open(draft(with: [.text]), in: service)
+            service.failDelete(with: RimuError.Storage(message: "database or disk is full"))
+            editor.setMarkdown("")
+            var quits: Int = 0
+            let quit: QuitCoordinator = QuitCoordinator(allowTermination: {}, quitAgain: { quits += 1 })
+            XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: model.quitWork(timeout: .seconds(5))), .terminateCancel)
+            try await QuickReplyFixtures.waitUntil { model.quitQuestion.question != nil }
+            XCTAssertEqual(model.quitQuestion.question?.reason, "Not enough disk space.", "\(answer)")
+            service.failDelete(with: answer == .tryAgain ? nil : RimuError.Storage(message: "database or disk is full"))
+            model.quitQuestion.answer(answer)
+            switch answer {
+            case .quitAnyway, .tryAgain:
+                try await QuickReplyFixtures.waitUntil { quits == 1 }
+            case .cancel:
+                try await QuickReplyFixtures.waitUntil { !model.compose.pendingOpen.isEmpty }
+                XCTAssertEqual(model.compose.takePendingOpen(), [editor.id])
+                XCTAssertNotNil(editor.saveError)
+                XCTAssertEqual(quits, 0)
+            }
+            XCTAssertNil(model.quitQuestion.question, "\(answer)")
+            XCTAssertEqual(
+                try service.leftDrafts().map(\.draft.markdown), answer == .tryAgain ? [] : ["before"], "\(answer)")
+        }
+    }
 }

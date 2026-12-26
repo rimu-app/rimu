@@ -54,6 +54,28 @@ final class EmptiedDraftTests: XCTestCase {
         XCTAssertNil(service.savedDraft(draftID))
     }
 
+    /// A saved draft of an emptied reply that cannot be deleted keeps the app
+    /// open, with the box open or left; once the deletion works it is gone.
+    func testAnEmptiedReplyThatCannotBeDeletedKeepsTheAppOpen() async throws {
+        for isLeft in [false, true] {
+            let (service, model, quick, draftID) = try await savedQuickReply()
+            service.failDelete(with: RimuError.Storage(message: "disk full"))
+            quick.setUserText("")
+            if isLeft {
+                model.reader.dropQuickReply()
+                await quick.compose.closeFinished()
+            }
+            let failed: QuitPreparation = await model.prepareForQuit(timeout: .seconds(5))
+            XCTAssertEqual(failed, .failed([quick.compose.id]), "left: \(isLeft)")
+            XCTAssertEqual(quick.compose.saveError, "Could not delete the draft: disk full", "left: \(isLeft)")
+            XCTAssertNotNil(service.savedDraft(draftID), "left: \(isLeft)")
+            service.failDelete(with: nil)
+            let saved: QuitPreparation = await model.prepareForQuit(timeout: .seconds(5))
+            XCTAssertEqual(saved, .saved, "left: \(isLeft)")
+            XCTAssertNil(service.savedDraft(draftID), "left: \(isLeft)")
+        }
+    }
+
     /// With the text deleted but a recipient added, the subject changed or
     /// a file of the user's attached, the draft stays.
     func testAnEmptiedReplyWithAnotherChangeStays() async throws {

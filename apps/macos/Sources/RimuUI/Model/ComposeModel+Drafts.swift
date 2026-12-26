@@ -253,7 +253,7 @@ extension ComposeModel {
         let previous: Task<Void, Never>? = saveChain
         let chain: Task<Void, Never> = Task { @MainActor [weak self] in
             await previous?.value
-            guard let self, self.isErasedAnswer || self.isEmptiedKept else {
+            guard let self, self.owesDeletion else {
                 return
             }
             // A failure keeps the id, so the deletion can be tried again
@@ -306,6 +306,13 @@ extension ComposeModel {
     /// other emptied answer is deleted, as it holds nothing of the user's.
     public var isErasedAnswer: Bool {
         isEmptiedAnswer && (!isCancelledMessage || hasUnsavedEdit || savedErasure || deletionFailed)
+    }
+
+    /// Whether the user emptied a draft that is still stored, in its account
+    /// (`isErasedAnswer`) or without one (`isEmptiedKept`): a close and a
+    /// quit delete it, and neither is done before that worked.
+    var owesDeletion: Bool {
+        isErasedAnswer || isEmptiedKept
     }
 
     /// Whether Trash failed on exactly what the editor still holds, so
@@ -442,7 +449,7 @@ extension ComposeModel {
     /// without an account they emptied the one the core keeps, and
     /// anything else worth keeping is saved.
     public func writeOrDrop() async {
-        if isErasedAnswer || isEmptiedKept {
+        if owesDeletion {
             await dropEmptiedAnswer()
         } else if shouldSave {
             await saveNow()
@@ -474,7 +481,7 @@ extension ComposeModel {
     /// nowhere yet, also a file, an image or a template still being added to
     /// an empty draft, or a message not yet handed to the Outbox. Not a reply the user emptied or a draft they threw
     /// away, also when the saved draft could not be deleted: nothing of
-    /// theirs is lost with it.
+    /// theirs is lost with it (`isUnsettled` counts the emptied one).
     var holdsUnsaved: Bool {
         guard !isDiscarded else {
             return false
@@ -489,6 +496,14 @@ extension ComposeModel {
         }
     }
 
+    /// Whether the store does not have what the editor holds: something of
+    /// the user's is saved nowhere (`holdsUnsaved`), or a draft they emptied
+    /// is still there (`owesDeletion`), which would bring back the text they
+    /// deleted. Not a draft without an account that the core keeps.
+    var isUnsettled: Bool {
+        owesDeletion || (holdsUnsaved && !isKeptWithoutAccount)
+    }
+
     /// Write what the editor holds before the app quits, after a close or a
     /// send already under way. What is typed meanwhile is written too, and
     /// what is still being added, once it is there.
@@ -496,7 +511,8 @@ extension ComposeModel {
     /// - Parameters:
     ///   - end: When to give up; a save that runs is not broken off.
     ///   - begun: `failedAdditions` when the app was asked to quit.
-    /// - Returns: How it ended: failed too when something could not be
+    /// - Returns: How it ended: failed too when the stored draft of an
+    ///   emptied one could not be deleted, or something could not be
     ///   added since then, which the user has not decided about (`saveError`
     ///   or `attachmentNotice` says why).
     func saveForQuit(until end: ContinuousClock.Instant, failures begun: Int) async -> QuitPreparation.DraftOutcome {
@@ -523,7 +539,7 @@ extension ComposeModel {
                 isIncomplete = true
                 continue
             }
-            if !holdsUnsaved || isKeptWithoutAccount {
+            if !isUnsettled {
                 return isIncomplete ? .failed : .saved
             }
             if saveError != nil {

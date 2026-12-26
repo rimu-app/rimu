@@ -1677,6 +1677,8 @@ after it, until the user adds or removes something. The title bar has room for
 two lines; its tooltip names the others.
 When the save of a closing window fails too, the window opens again with the
 unsaved text and both errors, also when an older version of the draft is saved.
+A draft the user emptied whose stored copy cannot be deleted counts as one that
+could not be saved (`ComposeModel.isUnsettled`).
 When a draft could not be saved, or not in time
 (`QuitPreparation`), the main window comes to the front and asks, "“Q1
 roadmap review” isn't saved" with the reason (`UnsavedReason`; Figma
