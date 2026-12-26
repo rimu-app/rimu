@@ -16,7 +16,7 @@ public enum ErrorToast: Equatable, Sendable {
     /// A quick reply's draft could not be discarded (Trash): the saved
     /// draft could not be deleted.
     case draftNotDiscarded
-    /// A mail rule could not be saved (the rule editor in Settings › Rules).
+    /// A mail rule could not be saved (Settings › Rules: the editor, a move, Undo of a removal).
     case mailRuleNotSaved
     /// The server refused to create, rename or delete a folder: the message
     /// says which and why ("Rename failed: <reason>"); there is no Retry.
@@ -82,11 +82,15 @@ extension AppModel {
     /// - Parameters:
     ///   - toast: The failure.
     ///   - draft: The saved draft the toast is about, if it is about one.
+    ///   - source: What failed, for `withdrawErrorToast(about:)`.
     ///   - retry: Repeats the same change, or shows the details of a lost Undo.
-    func showErrorToast(_ toast: ErrorToast, draft: Int64? = nil, retry: @escaping @MainActor () async -> Void) {
+    func showErrorToast(
+        _ toast: ErrorToast, draft: Int64? = nil, about source: UUID? = nil, retry: @escaping @MainActor () async -> Void
+    ) {
         undo.dismiss()
         errorRetry = retry
         errorToastDraft = draft
+        errorToastSource = source
         errorToast = toast
     }
 
@@ -98,6 +102,16 @@ extension AppModel {
     /// - Parameter draftID: The saved draft.
     func retireDiscardRetry(ofDraft draftID: Int64) {
         if errorToast == .draftNotDiscarded, errorToastDraft == draftID {
+            clearErrorToast()
+        }
+    }
+
+    /// Take the error toast away when it is about something that is over: its
+    /// Retry would act on something else. Any other toast stays.
+    ///
+    /// - Parameter source: What failed.
+    func withdrawErrorToast(about source: UUID) {
+        if errorToastSource == source {
             clearErrorToast()
         }
     }
@@ -126,6 +140,7 @@ extension AppModel {
         errorToast = nil
         errorRetry = nil
         errorToastDraft = nil
+        errorToastSource = nil
         await retry()
     }
 
@@ -137,6 +152,7 @@ extension AppModel {
         undo.dismiss()
         errorRetry = nil
         errorToastDraft = nil
+        errorToastSource = nil
         errorToast = .folderFailed(message)
     }
 
@@ -145,5 +161,6 @@ extension AppModel {
         errorToast = nil
         errorRetry = nil
         errorToastDraft = nil
+        errorToastSource = nil
     }
 }

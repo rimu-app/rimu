@@ -101,7 +101,7 @@ final class UndoRefusedTests: XCTestCase {
                 RemovedRule(
                     rule: RuleInfo(
                         id: 5, accountId: 1, name: "Lists", enabled: true, mode: .all, position: 1, conditions: [], actions: []),
-                    order: [5]))
+                    before: []))
         case .template:
             service.templateStore.fail(with: failure)
             return .templateRemoved(TemplateInfo(id: 5, name: "Thanks", subject: "", markdown: "", files: []))

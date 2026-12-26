@@ -129,6 +129,8 @@ public final class RuleEditorModel {
     /// How long the conditions must stay unchanged before they are counted.
     public static let countDelay: Duration = .milliseconds(300)
 
+    /// Identifies this opening of the editor.
+    let id: UUID = UUID()
     /// The stored rule being edited; `nil` for a new rule.
     public let ruleID: Int64?
     /// The account the stored rule belongs to; `nil` for a new rule.

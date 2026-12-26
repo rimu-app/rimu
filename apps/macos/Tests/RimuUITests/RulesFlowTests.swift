@@ -181,7 +181,7 @@ final class RulesFlowTests: XCTestCase {
         XCTAssertNil(model.rules.editor)
         XCTAssertEqual(model.ruleRows.map(\.rule.name), ["Bills", "Newsletters", "GitHub"])
         XCTAssertEqual(model.ruleRows.last?.summary, "From github.com · Move to Newsletters, skip Inbox")
-        XCTAssertNil(service.ruleStore.all.first { $0.id == ids.github }, "the old rule is gone")
+        XCTAssertEqual(model.ruleRows.last?.rule.id, ids.github, "the same rule")
     }
 
     /// A save that fails keeps the editor open and shows the error toast in

@@ -99,7 +99,7 @@ final class RuleReorderFlowTests: XCTestCase {
         }
         await model.startMovingRule(3, by: .up).value
         XCTAssertEqual(stored(service), "CAD")
-        let outcome: UndoOutcome = await model.restoreRule(removed)
+        let outcome: UndoOutcome = await model.restoreRule(removed, of: offer)
         XCTAssertEqual(outcome, .takenBack)
         XCTAssertEqual(stored(service), "CABD")
     }

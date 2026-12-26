@@ -244,6 +244,8 @@ public final class AppModel {
     /// The saved draft the error toast is about, for a toast about one
     /// ("Couldn't discard the draft"): it goes when that draft changes.
     @ObservationIgnored var errorToastDraft: Int64?
+    /// What failed, for an error toast that goes when that is over (`withdrawErrorToast(about:)`).
+    @ObservationIgnored var errorToastSource: UUID?
     /// Shows the toast about an Undo that was given up, once no undo bar is
     /// in its place (`tellLostUndos`); tests await it.
     @ObservationIgnored var lostUndoToast: Task<Void, Never>?
@@ -1593,7 +1595,7 @@ public final class AppModel {
         case .themeRemoved(let removed):
             return .of(restoreTheme(removed))
         case .ruleRemoved(let removed):
-            return await restoreRule(removed)
+            return await restoreRule(removed, of: request.offer, isFromSettings: request.isFromSettings)
         case .templateRemoved(let removed):
             return .of(await restoreTemplate(removed))
         case .savedSearchRemoved(let removed):

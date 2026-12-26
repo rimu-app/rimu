@@ -58,7 +58,7 @@ enum RulesSnapshotSample {
             if let rule = rows.first?.rule {
                 model.undo.present(
                     UndoOffer(
-                        kind: .ruleRemoved(RemovedRule(rule: rule, order: [rule.id])), label: RuleText.removed(rule.name),
+                        kind: .ruleRemoved(RemovedRule(rule: rule, before: [])), label: RuleText.removed(rule.name),
                         accountID: rule.accountId))
             }
         case "failed":

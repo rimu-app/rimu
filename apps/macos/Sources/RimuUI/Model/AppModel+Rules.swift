@@ -48,50 +48,65 @@ extension AppModel {
         await rules.load()
     }
 
-    /// Remove a rule at once (its row's "Remove") and offer undo with the
-    /// toast "Removed <name>". A failure shows as a notice.
+    /// Remove a rule (its row's "Remove") once the changes given before it are
+    /// made, and offer undo with the toast "Removed <name>". What is offered
+    /// is the rule the store had, not the row. A failure shows as a notice.
     ///
     /// - Parameter ruleID: The rule.
     public func removeRule(_ ruleID: Int64) async {
         guard let rule = rules.rules.first(where: { $0.id == ruleID }) else {
             return
         }
-        let order: [Int64] = rules.order(ofAccount: rule.accountId)
         let service: MailService = self.service
-        do {
-            _ = try await Background.run { try service.deleteRule(ruleId: ruleID) }
-        } catch {
-            notice = "Could not remove the rule: \(ErrorText.describe(error))"
+        let rules: RulesModel = self.rules
+        let removal: Result<RemovedRule?, Error> = await rules.inTurn(ofAccounts: [rule.accountId]) {
+            do {
+                let removed: RemovedRule? = try await Background.run { try service.removeRule(ruleId: ruleID) }
+                rules.showRemoved(ruleID)
+                return .success(removed)
+            } catch {
+                return .failure(error)
+            }
+        }.value
+        switch removal {
+        case .success(let removed?):
+            undo.present(
+                UndoOffer(
+                    kind: .ruleRemoved(removed), label: RuleText.removed(removed.rule.name),
+                    accountID: removed.rule.accountId))
+        case .success(nil):
+            // It was gone already.
             return
+        case .failure(let error):
+            notice = "Could not remove the rule: \(ErrorText.describe(error))"
         }
-        await rules.load()
-        undo.present(
-            UndoOffer(
-                kind: .ruleRemoved(RemovedRule(rule: rule, order: order)), label: RuleText.removed(rule.name),
-                accountID: rule.accountId))
     }
 
     /// Undo a removal once the moves given before it are saved: the rule is
     /// back with the same content, after the rule it followed; the others keep
-    /// the order they have now. A failure shows as a notice and changes nothing.
+    /// the order they have now. A failure changes nothing and goes from the
+    /// screen once an Undo works. In Settings it shows as "Couldn't save the
+    /// rule", whose Retry is another Undo, if that can help; else as a notice.
     ///
-    /// - Parameter removed: The removed rule.
+    /// - Parameters:
+    ///   - removed: The removed rule.
+    ///   - offer: The action undone.
+    ///   - isFromSettings: Whether that was asked for in the Settings window.
     /// - Returns: What became of it: `.refused` when the rule cannot be saved
     ///   any more (its folder is gone, say), `.failed` for any other error.
-    func restoreRule(_ removed: RemovedRule) async -> UndoOutcome {
+    func restoreRule(_ removed: RemovedRule, of offer: UndoOffer, isFromSettings: Bool = false) async -> UndoOutcome {
         let rule: RuleInfo = removed.rule
         let draft: RuleDraftInfo = RuleDraftInfo(
             accountId: rule.accountId, name: rule.name, enabled: rule.enabled, mode: rule.mode,
             conditions: rule.conditions, actions: rule.actions)
-        let before: [Int64] = Array(removed.order.prefix { $0 != rule.id })
         let service: MailService = self.service
         let rules: RulesModel = self.rules
-        let restored: Result<Void, Error> = await rules.inTurn(ofAccount: rule.accountId) {
+        let restored: Result<Void, Error> = await rules.inTurn(ofAccounts: [rule.accountId]) {
             do {
                 let order: [Int64] = try await Background.run {
-                    try service.restoreRule(ruleId: rule.id, draft: draft, before: before)
+                    try service.restoreRule(ruleId: rule.id, draft: draft, before: removed.before)
                 }
-                rules.putBack(rule, order: order)
+                rules.showStored(rule, order: order)
                 return .success(())
             } catch {
                 return .failure(error)
@@ -99,14 +114,46 @@ extension AppModel {
         }.value
         switch restored {
         case .success:
+            withdrawNotice(about: offer.id)
+            withdrawErrorToast(about: offer.id)
             return .takenBack
         case .failure(let error):
-            notice = "Could not bring the rule back: \(ErrorText.describe(error))"
+            let text: String = "Could not bring the rule back: \(ErrorText.describe(error))"
             if case RuleError.Invalid = error {
+                withdrawErrorToast(about: offer.id)
+                report(text, about: offer.id)
                 return .refused
+            }
+            if isFromSettings {
+                showRuleNotSaved(about: offer.id) { [weak self] in
+                    await self?.startUndo(of: offer, isFromSettings: true).value
+                }
+            } else {
+                report(text, about: offer.id)
             }
             return .failed
         }
+    }
+
+    /// Show "Couldn't save the rule" in Settings; it takes the place of the one about moves.
+    ///
+    /// - Parameters:
+    ///   - source: What failed, for `withdrawErrorToast(about:)`.
+    ///   - retry: Tries again.
+    private func showRuleNotSaved(about source: UUID, retry: @escaping @MainActor () async -> Void) {
+        rules.refusedOrders = [:]
+        showErrorToast(.mailRuleNotSaved, about: source, retry: retry)
+    }
+
+    /// Take "Couldn't save the rule" away when it is about an Undo that was
+    /// dropped: its account or its folder is gone.
+    func withdrawToastOfDroppedUndo() {
+        guard let source = errorToastSource, rules.editor?.id != source,
+            !undo.history.entries.contains(where: { $0.offer.id == source })
+        else {
+            return
+        }
+        withdrawErrorToast(about: source)
     }
 
     // MARK: The editor
@@ -124,7 +171,7 @@ extension AppModel {
         guard let accountID = newMailAccount?.id ?? accounts.first?.id else {
             return
         }
-        rules.editor?.stopCounting()
+        closeRuleEditor()
         rules.editor = RuleEditorModel(accounts: accounts, accountID: accountID, counter: ruleCounter)
     }
 
@@ -135,60 +182,73 @@ extension AppModel {
         guard let rule = rules.rules.first(where: { $0.id == ruleID }) else {
             return
         }
-        rules.editor?.stopCounting()
+        closeRuleEditor()
         rules.editor = RuleEditorModel(editing: rule, accounts: ruleEditorAccounts, counter: ruleCounter)
     }
 
     /// Close the editor without saving (Cancel, Esc).
     public func cancelRuleEditor() {
-        rules.editor?.stopCounting()
+        closeRuleEditor()
+    }
+
+    /// End the editing under way, if any, and with it the toast about its
+    /// save: Retry belongs to the editor whose save failed.
+    private func closeRuleEditor() {
+        guard let editor = rules.editor else {
+            return
+        }
+        editor.stopCounting()
+        withdrawErrorToast(about: editor.id)
         rules.editor = nil
     }
 
-    /// Save the editor's rule (Save, Return) and close the editor; with
-    /// "Apply to mail already in the Inbox" on, the saved rule then runs on
-    /// the Inbox in the background. A failure keeps the editor open and
-    /// shows the error toast "Couldn't save the rule", whose Retry saves again.
+    /// Save the editor's rule (Save, Return) once the changes given before it
+    /// are made, and close the editor; the list shows what was saved also
+    /// when it cannot be read. With "Apply to mail already in the Inbox" on,
+    /// the saved rule then runs on the Inbox in the background. A failure keeps
+    /// the editor open and shows the error toast "Couldn't save the rule",
+    /// whose Retry saves again; after Cancel it says nothing.
     public func saveRuleEditor() async {
         guard let editor = rules.editor, editor.canSave else {
             return
         }
         let draft: RuleDraftInfo = editor.draft
-        let (ruleID, originalAccountID): (Int64?, Int64?) = (editor.ruleID, editor.originalAccountID)
+        let ruleID: Int64? = editor.ruleID
         let service: MailService = self.service
+        let rules: RulesModel = self.rules
         editor.isSaving = true
-        let saved: Int64
-        do {
-            saved = try await Background.run {
+        // A rule that changes accounts leaves the order of the one and joins that of the other.
+        let accountIDs: Set<Int64> = Set([draft.accountId, editor.originalAccountID].compactMap { $0 })
+        let saved: Int64? = await rules.inTurn(ofAccounts: accountIDs) {
+            let saved: Int64? = try? await Background.run {
                 guard let ruleID else {
                     return try service.createRule(draft: draft)
                 }
-                if originalAccountID == draft.accountId {
-                    try service.updateRule(ruleId: ruleID, draft: draft)
-                    return ruleID
-                }
-                // A rule cannot change accounts: it is saved as a new rule
-                // of the other account (after that account's rules) and the old one goes.
-                let created: Int64 = try service.createRule(draft: draft)
-                _ = try service.deleteRule(ruleId: ruleID)
-                return created
+                try service.updateRule(ruleId: ruleID, draft: draft)
+                return ruleID
             }
-        } catch {
-            editor.isSaving = false
-            // From here on the toast is about this rule.
-            rules.refusedOrders = [:]
-            showErrorToast(.mailRuleNotSaved) { [weak self] in
-                await self?.saveRuleEditor()
+            if let saved {
+                rules.showSaved(saved, as: draft)
+            }
+            return saved
+        }.value
+        editor.isSaving = false
+        guard let saved else {
+            guard rules.editor === editor else {
+                return
+            }
+            showRuleNotSaved(about: editor.id) { [weak self, weak editor] in
+                guard let self, let editor, self.rules.editor === editor else {
+                    return
+                }
+                await saveRuleEditor()
             }
             return
         }
-        editor.isSaving = false
         let applies: Bool = editor.appliesToInbox
-        editor.stopCounting()
         if rules.editor === editor {
-            rules.editor = nil
+            closeRuleEditor()
         }
-        await rules.load()
         if applies {
             Task { await self.applyRuleToInbox(saved, name: draft.name, accountID: draft.accountId) }
         }

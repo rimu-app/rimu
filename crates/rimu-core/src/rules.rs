@@ -20,7 +20,8 @@ use std::collections::{HashMap, HashSet};
 use rimu_mime::{no_extract, parse_message};
 use rimu_model::{Address, DocId};
 use rimu_store::{
-    AccountId, InboxMessage, MatchMode, MessageFile, Rule, RuleCondition, RuleDraft, RuleError, RuleField, RuleId,
+    AccountId, InboxMessage, MatchMode, MessageFile, RemovedRule, Rule, RuleCondition, RuleDraft, RuleError, RuleField,
+    RuleId,
 };
 
 pub use report::{ActionActivity, RuleActivity, RuleSkip, RulesReport};
@@ -144,18 +145,22 @@ impl Core {
         self.store().restore_rule(id, draft, before)
     }
 
-    /// Replace a rule's content; its account and position stay.
+    /// Replace a rule's content and account. It keeps its place, or runs
+    /// after the other account's rules when it changes accounts.
     ///
     /// Inputs: the rule's id and the new content. Returns
     /// [`RuleError::Invalid`] with the reason when it cannot be saved as it
-    /// is, or a not-found error for an unknown rule.
+    /// is, or a not-found error for an unknown rule or account.
     pub fn update_rule(&self, id: RuleId, draft: &RuleDraft) -> std::result::Result<(), RuleError> {
         self.store().update_rule(id, draft)
     }
 
-    /// Delete a rule. Input: its id. Returns true when it existed.
-    pub fn delete_rule(&self, id: RuleId) -> Result<bool> {
-        Ok(self.store().delete_rule(id)?)
+    /// Delete a rule and say what was deleted, for [`Core::restore_rule`].
+    ///
+    /// Input: its id. Returns the rule as it was stored and where it ran, or
+    /// `None` when there was none.
+    pub fn remove_rule(&self, id: RuleId) -> Result<Option<RemovedRule>> {
+        Ok(self.store().remove_rule(id)?)
     }
 
     /// Switch a rule on or off.
