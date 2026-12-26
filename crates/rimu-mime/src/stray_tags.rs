@@ -155,53 +155,99 @@ fn name_at(text: &str, start: usize) -> Option<(&'static str, usize, bool)> {
     element(&text[from..from + length]).map(|name| (name, from + length, is_closing))
 }
 
+/// Where the tag goes to its end behind the closing quote of an attribute
+/// value, by the offset of that quote; `None` when it does not.
+///
+/// Kept for a whole text, so that no stretch behind a quote is read again for
+/// another tag: a value may hold the start of one.
+type EndsBehindQuotes = HashMap<usize, Option<usize>>;
+
+/// Whether the text behind a quote goes on as a tag does behind a value.
+///
+/// Input: the text right behind the quote. Returns true for the end of the
+/// tag and for white space with another `name=` behind it, and false for
+/// the words of a sentence.
+fn goes_on_as_a_tag(text: &str) -> bool {
+    let next = text.trim_start();
+    let word = next.split(|ch: char| ch == '>' || ch.is_whitespace()).next().unwrap_or("");
+    next.starts_with(['>', '/']) || (next.len() < text.len() && word.contains('='))
+}
+
 /// Find where a tag ends.
 ///
-/// Inputs: the text and the offset behind the element's name. A `>` or `<`
-/// inside a quoted attribute value does not end the tag, unless the quote is
-/// never closed. A tag never holds the start of another one, quoted or not,
-/// so no byte is looked at for two tags. Returns the offset of the closing
-/// `>`, or `None` when there is none.
-fn tag_end(text: &str, from: usize) -> Option<usize> {
+/// Inputs: the text, the offset behind the element's name and what was found
+/// for the tags before. A `>` or `<` inside a quoted attribute value does not
+/// end the tag, unless the quote is never closed. When the value holds the
+/// start of another tag, its quote must be closed as in a tag
+/// ([`goes_on_as_a_tag`]), up to a `>`; if not, the first `>` before that
+/// start ends this one. Returns the offset of the closing `>`, or `None` when
+/// there is none.
+fn tag_end(text: &str, from: usize, ends: &mut EndsBehindQuotes) -> Option<usize> {
     let mut quote: Option<u8> = None;
     let mut first = None;
+    // Whether this value, and any value so far, holds the start of a tag.
+    let mut holds_tag = false;
+    let mut held_tag = false;
+    let mut closed = Vec::new();
+    let mut end = None;
     let mut before = b' ';
     for (at, &byte) in text.as_bytes().iter().enumerate().skip(from) {
         match (quote, byte) {
             (None, b'<') => break,
-            (Some(_), b'<') if text[at + 1..].starts_with('!') || name_at(text, at).is_some() => break,
-            (None, b'>') => return Some(at),
-            (Some(_), b'>') => first = first.or(Some(at)),
-            (Some(open), _) if open == byte => quote = None,
-            (None, b'"' | b'\'') if before == b'=' => quote = Some(byte),
+            (Some(_), b'<') if text[at + 1..].starts_with('!') || name_at(text, at).is_some() => {
+                holds_tag = true;
+                held_tag = true;
+            }
+            (None, b'>') => {
+                end = Some(at);
+                break;
+            }
+            (Some(_), b'>') if !held_tag => first = first.or(Some(at)),
+            (Some(open), _) if open == byte => {
+                if holds_tag && !goes_on_as_a_tag(&text[at + 1..]) {
+                    break;
+                }
+                if let Some(&known) = ends.get(&at) {
+                    end = known;
+                    break;
+                }
+                closed.push(at);
+                quote = None;
+            }
+            (None, b'"' | b'\'') if before == b'=' => {
+                quote = Some(byte);
+                holds_tag = false;
+            }
             (Some(_) | None, _) => {}
         }
         if !byte.is_ascii_whitespace() {
             before = byte;
         }
     }
-    first
+    ends.extend(closed.into_iter().map(|at| (at, end)));
+    end.or(first)
 }
 
 /// Read the tag at an offset.
 ///
-/// Inputs: the text and the offset of a `<`. Returns the tag, or `None`
-/// when what follows is not a comment, a document type or a tag of an HTML
-/// element: an address, a link, a comparison, a type parameter, or a name
-/// followed by words that are no attributes (of those without a value only
-/// the `open` of `<details open>` is known).
-fn tag_at(text: &str, start: usize) -> Option<Tag> {
+/// Inputs: the text, the offset of a `<` and what [`tag_end`] found for the
+/// tags before. Returns the tag, or `None` when what follows is not a comment,
+/// a document type or a tag of an HTML element: an address, a link, a
+/// comparison, a type parameter, or a name followed by words that are no
+/// attributes (of those without a value only the `open` of `<details open>`
+/// is known).
+fn tag_at(text: &str, start: usize, ends: &mut EndsBehindQuotes) -> Option<Tag> {
     let rest = &text[start + 1..];
     if rest.starts_with("!--") {
         let end = start + 4 + text[start + 4..].find("-->")? + 3;
         return Some(Tag::new(start..end, "", Kind::Declaration));
     }
     if rest.get(..8).is_some_and(|head| head.eq_ignore_ascii_case("!doctype")) {
-        let end = tag_end(text, start + 9)? + 1;
+        let end = tag_end(text, start + 9, ends)? + 1;
         return Some(Tag::new(start..end, "", Kind::Declaration));
     }
     let (name, name_end, is_closing) = name_at(text, start)?;
-    let end = tag_end(text, name_end)?;
+    let end = tag_end(text, name_end, ends)?;
     let inside = &text[name_end..end];
     if !inside.is_empty() && !inside.starts_with(|ch: char| ch == '/' || ch.is_ascii_whitespace()) {
         return None;
@@ -254,6 +300,7 @@ fn code_end(text: &str, start: usize) -> usize {
 /// in the second a tag is what the author writes about.
 fn tags_of(text: &str) -> Vec<Tag> {
     let mut tags = Vec::new();
+    let mut ends = EndsBehindQuotes::new();
     // Once no comment ends below, none is looked for again.
     let last_comment_end = text.rfind("-->").unwrap_or(0);
     let mut at = 0;
@@ -273,7 +320,7 @@ fn tags_of(text: &str) -> Vec<Tag> {
             }
             b'`' => at = code_end(text, at),
             _ if text[at..].starts_with("<!--") && at > last_comment_end => at += 1,
-            _ => match tag_at(text, at) {
+            _ => match tag_at(text, at, &mut ends) {
                 Some(tag) => {
                     at = tag.range.end;
                     tags.push(tag);
@@ -405,7 +452,16 @@ mod tests {
             ("<img src='x.png' alt='A logo'>Hi", Some("Hi")),
             ("<img src='comparison.png' alt='x < y'>Today's maths roundup", Some("Today's maths roundup")),
             ("<img alt=\"I <3 a<c and c>a\" src=x>Hi", Some("Hi")),
+            ("<img alt='Use <b> for bold' src=x>Hi", Some("Hi")),
+            ("<img src=x alt=\"<b>Don't</b> <!-- -->\"/>Hi <img alt='</p>'>you", Some("Hi you")),
+            ("<img alt='<b>' title=\"a <i> b\" src=x>Hi <i>you</i>", Some("Hi you")),
+            // A quote that is not closed as in a tag takes nothing with it.
             ("Hi <a href=\"https://example.com>there", Some("Hi there")),
+            ("Hi <a href=\"https://example.com>there</a>, <b>you</b>", Some("Hi there, you")),
+            ("<a href=\"x>I don't</a> say \"<b>no</b>\" now", Some("I don't say \"no\" now")),
+            ("<a href='x>I don't</a> like <b>it' or</b> 5 > 4", Some("I don't like it' or 5 > 4")),
+            ("<a href=\"x>One</a> <a href=\"y\">two</a> <img alt=\"\" src=z>three", Some("One two three")),
+            ("I don't <b>know</b>, it's <i>so</i>", Some("I don't know, it's so")),
             ("Dear Anna,</br>hello", Some("Dear Anna, hello")),
             ("Files <details open>\n<summary>More</summary>\n\nText", Some("Files More Text")),
             ("<details> <summary>More</summary>\n\nText</details>", Some("More Text")),
@@ -465,7 +521,8 @@ mod tests {
     fn hostile_text_takes_linear_time() {
         const LENGTH: usize = 200_000;
         let pieces = [
-            "<", "\"", "`", "<\"`", "<a ", "<a b=\"", "<a \" =\"", "<a b='<3\" =\"'", "<a b=\"<x", "<!--", "<style>",
+            "<", "\"", "`", "<\"`", "<a ", "<a b=\"", "<a \" =\"", "<a b='<3\" =\"'", "<a b=\"<x",
+            "<a \" b=\"", "<a ' b='", "<a \" b='<b ' c=\"", "<a b=\"<b\" ", "<a b='\" c=\"' d='", "<a b=\"<a\" c='<a' ", "\" b=\"", "<!--", "<style>",
             "<style a=b>", "``` ` ", "` `` ", "`\n", "``\n\n", "`\n \t", "<p>`", "</p>", "\n>", " <b>", "x <b> y </b> ",
         ];
         let mut texts: Vec<String> = pieces.iter().map(|piece| piece.repeat(LENGTH / piece.len())).collect();

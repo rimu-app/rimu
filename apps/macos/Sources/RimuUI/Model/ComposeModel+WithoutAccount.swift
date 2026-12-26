@@ -105,6 +105,8 @@ extension ComposeModel {
         info.forwardOf = forwardOf ?? info.forwardOf
         let record: DraftInfo = info
         let id: Int64? = keptID
+        writesUnderWay += 1
+        defer { writesUnderWay -= 1 }
         do {
             let kept: Int64 = try await Background.run { try service.keepLeftDraft(draftId: id, draft: record) }
             keptID = kept

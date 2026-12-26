@@ -140,7 +140,7 @@ extension ComposeModel {
         guard isEditing else {
             return false
         }
-        return isAdding || hasFailedAddition(since: failuresSeen) || (saveError == nil && holdsUnsaved && !isKeptWithoutAccount)
+        return isAdding || hasFailedAddition(since: failuresSeen) || (saveError == nil && isUnsettled)
     }
 
     /// Make the insertions whose text is known when no editor shows the

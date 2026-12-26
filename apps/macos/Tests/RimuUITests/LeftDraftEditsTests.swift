@@ -179,6 +179,103 @@ final class LeftDraftEditsTests: XCTestCase {
         }
     }
 
+    /// Start a save and hold it in the core, empty the text, leave the
+    /// editor and let the save end only then.
+    ///
+    /// - Parameters:
+    ///   - editor: The editor.
+    ///   - service: The store.
+    ///   - model: The app.
+    ///   - point: Whether the save is held before or after it stored the text.
+    ///   - closes: Whether the window is closed before the quit.
+    ///   - startsByLeaving: Whether the held save is that of the close or
+    ///     quit itself, and not an autosave before it.
+    /// - Returns: How the quit's saves ended.
+    private func emptyWhileSaving(
+        _ editor: ComposeModel, _ service: FakeMailService, _ model: AppModel, _ point: FakeMailService.HoldPoint,
+        closes: Bool, startsByLeaving: Bool
+    ) async throws -> QuitPreparation {
+        service.hold("saveDraft", point)
+        let leave: @MainActor () -> Task<QuitPreparation, Never> = {
+            let closing: Task<Void, Never>? = closes ? model.compose.beginClosingWindow(editor) : nil
+            return Task { @MainActor in
+                await closing?.value
+                return await model.prepareForQuit(timeout: .seconds(5))
+            }
+        }
+        let quit: Task<QuitPreparation, Never>
+        if startsByLeaving {
+            quit = leave()
+            try await QuickReplyFixtures.waitUntil { service.isHolding }
+            editor.setMarkdown("")
+        } else {
+            let saving: Task<Void, Never> = Task { await editor.saveNow() }
+            try await QuickReplyFixtures.waitUntil { service.isHolding }
+            editor.setMarkdown("")
+            quit = leave()
+            // Long enough for a leaving that does not wait to be over.
+            try await Task.sleep(for: .milliseconds(30))
+            service.letGo()
+            await saving.value
+        }
+        service.letGo()
+        return await quit.value
+    }
+
+    /// Text deleted while a save of it is still running is gone, whichever
+    /// save that is, and whether the draft had an id before or gets it from that save.
+    func testADraftEmptiedDuringASaveIsForgotten() async throws {
+        for hasID in [true, false] {
+            for choosesAccount in hasID ? [false, true] : [false] {
+                for point in [FakeMailService.HoldPoint.before, .after] {
+                    for closes in [true, false] {
+                        for startsByLeaving in [true, false] {
+                            let name: String =
+                                "id: \(hasID), account: \(choosesAccount), \(point), closes: \(closes), by leaving: \(startsByLeaving)"
+                            let service: FakeMailService = FakeMailService()
+                            let app: (model: AppModel, editor: ComposeModel) = try await open(draft(with: [.text]), in: service)
+                            let model: AppModel = app.model
+                            var editor: ComposeModel = app.editor
+                            if !hasID {
+                                await editor.discard()
+                                editor = model.makeComposeModel(ComposeDraft(accountID: 0), focus: .body)
+                                model.compose.open(editor)
+                                _ = model.compose.takePendingOpen()
+                            }
+                            if choosesAccount {
+                                editor.chooseFrom(accountID: 2, email: "personal@example.com")
+                            }
+                            editor.setMarkdown("after")
+                            let quit: QuitPreparation = try await emptyWhileSaving(
+                                editor, service, model, point, closes: closes, startsByLeaving: startsByLeaving)
+                            XCTAssertEqual(quit, .saved, name)
+                            XCTAssertEqual(try service.leftDrafts().map(\.draft.markdown), [], name)
+                            XCTAssertEqual(try service.drafts().count, 0, name)
+                            let opened: [ComposeDraft] = await reopened(service)
+                            XCTAssertEqual(opened, [], name)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// What is typed during a held save, or after an emptying, is kept.
+    func testTextTypedDuringASaveStays() async throws {
+        let service: FakeMailService = FakeMailService()
+        let (model, editor) = try await open(draft(with: [.text]), in: service)
+        editor.setMarkdown("after")
+        service.hold("saveDraft", .before)
+        let quit: Task<QuitPreparation, Never> = Task { await model.prepareForQuit(timeout: .seconds(5)) }
+        try await QuickReplyFixtures.waitUntil { service.isHolding }
+        editor.setMarkdown("")
+        editor.setMarkdown("last")
+        service.letGo()
+        let ended: QuitPreparation = await quit.value
+        XCTAssertEqual(ended, .saved)
+        XCTAssertEqual(try service.leftDrafts().map(\.draft.markdown), ["last"])
+    }
+
     /// An emptied draft that cannot be deleted says so in its window, which stays.
     func testAnEmptiedDraftThatCannotBeDeletedStaysOpen() async throws {
         let service: FakeMailService = FakeMailService()
@@ -189,5 +286,69 @@ final class LeftDraftEditsTests: XCTestCase {
         XCTAssertEqual(editor.saveError, "Could not delete the draft: disk full")
         XCTAssertEqual(model.compose.takePendingOpen(), [editor.id])
         XCTAssertEqual(try service.leftDrafts().count, 1)
+    }
+
+    /// While its stored text cannot be deleted, an emptied draft is no more
+    /// saved than one that could not be written: the quit is not ready, also
+    /// after the window was closed or Trash was tried. Once the deletion works, nothing is left.
+    func testAnEmptiedDraftThatCannotBeDeletedKeepsTheAppOpen() async throws {
+        for before in ["quits", "closes", "trashes"] {
+            let service: FakeMailService = FakeMailService()
+            let (model, editor) = try await open(draft(with: [.text]), in: service)
+            service.failDelete(with: RimuError.Storage(message: "disk full"))
+            editor.setMarkdown("")
+            switch before {
+            case "closes":
+                await model.compose.closeWindow(editor)
+            case "trashes":
+                await editor.discard()
+            default:
+                break
+            }
+            for _ in 0..<2 {
+                let failed: QuitPreparation = await model.prepareForQuit(timeout: .seconds(5))
+                XCTAssertEqual(failed, .failed([editor.id]), before)
+                XCTAssertEqual(editor.saveError, "Could not delete the draft: disk full", before)
+                XCTAssertTrue(model.hasUnsavedAtQuit(without: [:]), before)
+            }
+            XCTAssertEqual(try service.leftDrafts().map(\.draft.markdown), ["before"], before)
+            service.failDelete(with: nil)
+            let saved: QuitPreparation = await model.prepareForQuit(timeout: .seconds(5))
+            XCTAssertEqual(saved, .saved, before)
+            XCTAssertNil(editor.saveError, before)
+            let opened: [ComposeDraft] = await reopened(service)
+            XCTAssertEqual(opened, [], before)
+        }
+    }
+
+    /// The quit asks about it like about any draft that is not saved: Try
+    /// Again deletes it, Quit Anyway leaves the old text for the next start,
+    /// and Cancel shows the window with the error.
+    func testTheQuitAsksAboutAnEmptiedDraftThatCannotBeDeleted() async throws {
+        for answer in QuitAnswer.allCases {
+            let service: FakeMailService = FakeMailService()
+            let (model, editor) = try await open(draft(with: [.text]), in: service)
+            service.failDelete(with: RimuError.Storage(message: "database or disk is full"))
+            editor.setMarkdown("")
+            var quits: Int = 0
+            let quit: QuitCoordinator = QuitCoordinator(allowTermination: {}, quitAgain: { quits += 1 })
+            XCTAssertEqual(quit.answer(.ordinary, isModal: false, work: model.quitWork(timeout: .seconds(5))), .terminateCancel)
+            try await QuickReplyFixtures.waitUntil { model.quitQuestion.question != nil }
+            XCTAssertEqual(model.quitQuestion.question?.reason, "Not enough disk space.", "\(answer)")
+            service.failDelete(with: answer == .tryAgain ? nil : RimuError.Storage(message: "database or disk is full"))
+            model.quitQuestion.answer(answer)
+            switch answer {
+            case .quitAnyway, .tryAgain:
+                try await QuickReplyFixtures.waitUntil { quits == 1 }
+            case .cancel:
+                try await QuickReplyFixtures.waitUntil { !model.compose.pendingOpen.isEmpty }
+                XCTAssertEqual(model.compose.takePendingOpen(), [editor.id])
+                XCTAssertNotNil(editor.saveError)
+                XCTAssertEqual(quits, 0)
+            }
+            XCTAssertNil(model.quitQuestion.question, "\(answer)")
+            XCTAssertEqual(
+                try service.leftDrafts().map(\.draft.markdown), answer == .tryAgain ? [] : ["before"], "\(answer)")
+        }
     }
 }

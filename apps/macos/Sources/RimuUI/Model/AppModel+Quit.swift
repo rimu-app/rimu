@@ -69,7 +69,7 @@ extension AppModel {
         failures.merge(givenUp.mapValues(\.failedAdditions)) { max($0, $1) }
         failuresBeforeQuit = failures
         var editors: [ComposeModel] = quitEditors(with: left, without: givenUp).filter {
-            $0.shouldSave || $0.isEmptiedKept || isUnfinished($0, failures: failures)
+            $0.shouldSave || isUnfinished($0, failures: failures)
         }
         var outcome: QuitPreparation
         repeat {
@@ -79,7 +79,9 @@ extension AppModel {
             editors = quitEditors(with: left, without: givenUp).filter { isUnfinished($0, failures: failures) }
         } while outcome == .saved && !editors.isEmpty
         for editor in left
-        where editor.holdsUnsaved && quickReply(composeID: editor.id) == nil && compose.model(for: editor.id) == nil {
+        where (editor.holdsUnsaved || editor.owesDeletion) && quickReply(composeID: editor.id) == nil
+            && compose.model(for: editor.id) == nil
+        {
             compose.keepUnsaved(editor)
         }
         return outcome
@@ -101,12 +103,13 @@ extension AppModel {
     /// - Parameters:
     ///   - editor: The editor.
     ///   - failures: What `failuresBeforeQuit` holds; an editor not in it was opened later.
-    /// - Returns: `true` when it holds something unsaved, or something could
+    /// - Returns: `true` when it holds something unsaved, the user emptied
+    ///   its draft and that is still stored, or something could
     ///   not be added to it since the app was asked to quit. A draft without
     ///   an account that the core keeps is not lost by quitting: the next
     ///   start opens it again.
     private func isUnfinished(_ editor: ComposeModel, failures: [UUID: Int]) -> Bool {
-        (editor.holdsUnsaved && !editor.isKeptWithoutAccount) || editor.hasFailedAddition(since: failures[editor.id] ?? 0)
+        editor.isUnsettled || editor.hasFailedAddition(since: failures[editor.id] ?? 0)
     }
 
     /// The editors a quit looks at.
