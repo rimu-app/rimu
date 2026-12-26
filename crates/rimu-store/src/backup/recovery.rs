@@ -418,7 +418,9 @@ fn rebuild(
             }
             None => recovery_rules::doubt_all(salvaged.data_mut(), backup.data_mut(), &mut incomplete),
         }
-        let unclear = recovery_drafts::settle(salvaged.data_mut(), backup.data_mut(), &plan.incomplete, messages);
+        let made_at = backup.header.created_at;
+        let unclear =
+            recovery_drafts::settle(salvaged.data_mut(), (backup.data_mut(), made_at), &plan.incomplete, messages);
         lost_files.join(&unclear);
         recovery_outbox::settle(salvaged.data_mut(), backup.data_mut(), &plan.incomplete);
         taken.rules = recovery_rules::settle(salvaged.data_mut(), backup.data_mut(), &incomplete);

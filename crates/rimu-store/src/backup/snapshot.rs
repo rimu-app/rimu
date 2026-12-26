@@ -91,6 +91,7 @@ pub(super) mod tables {
         columns: &[
             "id", "account_id", "to_list", "cc_list", "bcc_list", "subject", "markdown", "in_reply_to", "updated_at",
             "message_id", "dirty", "from_address", "forward_of", "quoted_html", "quoted_text", "adds_signature", "key",
+            "files",
         ],
         key: &["id"],
     };
@@ -103,7 +104,7 @@ pub(super) mod tables {
         name: "left_draft",
         columns: &[
             "id", "to_list", "cc_list", "bcc_list", "subject", "markdown", "quoted_html", "quoted_text",
-            "adds_signature", "in_reply_to", "forward_of", "updated_at", "key",
+            "adds_signature", "in_reply_to", "forward_of", "updated_at", "key", "files",
         ],
         key: &["id"],
     };
@@ -623,14 +624,17 @@ fn left_drafts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource
 /// have in common.
 ///
 /// Inputs: the reader, the draft's row, those of its files, and the files so
-/// far. Returns it as one that was never uploaded.
+/// far. The list in the draft's own row says which files it has; the rows of
+/// the files do where there is none. Returns it as one that was never uploaded.
 fn written_draft(
     reader: &mut Reader<'_>,
     row: &RawRow,
     files: Vec<RawRow>,
     sources: &mut HashMap<String, FileSource>,
 ) -> DraftData {
-    let attachments = files.iter().filter_map(|file| {
+    let listed = row.text("files").and_then(|list| listed_files(&list, sources));
+    let has_file_list = listed.is_some();
+    let read = files.iter().filter_map(|file| {
         Some(AttachmentData {
             filename: file.text_or_empty("filename"),
             mime: file.text_or_empty("mime"),
@@ -649,13 +653,26 @@ fn written_draft(
         quoted_html: row.text("quoted_html"),
         quoted_text: row.text("quoted_text"),
         adds_signature: row.int("adds_signature").map(|choice| choice != 0),
-        attachments: attachments.collect(),
+        attachments: listed.unwrap_or_else(|| read.collect()),
+        has_file_list,
         reply_to: reader.message_id(row.int("in_reply_to")),
         forward_of: reader.message_id(row.int("forward_of")),
         updated_at: row.int("updated_at").unwrap_or(0),
         dirty: true,
         ..DraftData::default()
     }
+}
+
+/// The files a draft's own row lists (`draft_file_list`, migration 0091).
+///
+/// Inputs: the list, JSON, and the files so far. Returns the files in order,
+/// or `None` when the list or a hash in it makes no sense.
+fn listed_files(list: &str, sources: &mut HashMap<String, FileSource>) -> Option<Vec<AttachmentData>> {
+    let mut files: Vec<AttachmentData> = serde_json::from_str(list).ok()?;
+    for file in &mut files {
+        file.file = message_file(&hex::decode(&file.file)?, sources)?;
+    }
+    Some(files)
 }
 
 /// An outbox message.

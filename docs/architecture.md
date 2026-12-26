@@ -378,7 +378,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   has a random permanent key (`draft.key`, migration 0087, given by a trigger),
   as an unsent message has in `outbox`: it stays when the draft is edited,
   loses its account or gets another one, backups note it, and it is how a
-  recovery knows a draft again. A
+  recovery knows a draft again. The draft's own row lists its files too
+  (`draft.files`, JSON, migration 0091, kept by triggers), for when
+  `draft_attachment` is damaged; everything else reads the table. NULL there
+  means that the table was damaged before the list was made. A
   forward also keeps its original apart from the Markdown (`quoted_html`,
   `quoted_text`, migration 0022; see "Forwarding").
   An image's "Reduce file size" choice is stored per attachment
@@ -565,8 +568,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   The same transaction keeps those drafts, and the saved ones that do not go
   with the account, as drafts without an account (`left_draft`,
   `left_draft_attachment`, migration 0081; `left_drafts.rs`). They have their
-  own tables, which no list, sync, upload or search reads, and keep the id
-  and the key they had in `draft`. One leaves in the transaction that saves it in an
+  own tables, which no list, sync, upload or search reads, and keep the id,
+  the key and the list of files they had in `draft`. One leaves in the transaction that saves it in an
   account, queues it or throws it away (`Store::save_draft`, the outbox's
   `enqueue`, `Store::delete_draft`, each called with that id), so after a
   crash it is in one place. Its files count as used (`BLOB_IN_USE`).
@@ -847,16 +850,15 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    from a table that could not be read whole, deleted entries may come back.
    Drafts are known by their permanent key, in an account and without one
    (`recovery_drafts.rs`): one that is not among those read stays away with its
-   files, unless its own table could not be read whole, and one that is there gets the
-   files the backup has for it, where that table could not be read. If it was
-   saved again since the backup, a file the user may have taken out goes back
-   only while its bytes are still on this Mac and nothing else has them; a
-   picture the text no longer shows does not. In a database or a backup
-   from before the keys a saved draft is known by its `Message-ID`, and one
-   without an account by its text together with the time it was saved, or by
-   the text alone if no other has it and the bytes are still here. Any
-   other file is told as lost, of no particular draft
-   (`LostFile::DraftAttachment`).
+   files, unless its own table could not be read whole. One that was read has
+   the files its own row lists (`draft.files`), whether or not their table
+   could be read; a backup only gives bytes that are not on this Mac. Where a
+   row has no list (the table was damaged before migration 0091), a file of
+   the backup goes back only into the same draft, by its key or, from before
+   the keys, its `Message-ID`, if that was last saved before the second of the
+   backup and not since, and the bytes are still on this Mac. Any other file is
+   told as lost, of no particular draft (`LostFile::DraftAttachment`); no draft
+   is given files because it has the same text.
    Everything read from one database goes in, equal or not; only a permanent
    key says that a row of the backup is there already.
    Where the row of an account could not be read, all that belongs to it is

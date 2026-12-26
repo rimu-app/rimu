@@ -249,6 +249,10 @@ pub struct DraftData {
     pub copies: Vec<DraftCopyData>,
     /// Its attachments, in order.
     pub attachments: Vec<AttachmentData>,
+    /// Whether they are from the list in the draft's own row, and so certain
+    /// when the table of the files could not be read whole.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_file_list: bool,
 }
 
 /// A copy of a draft that Rimu itself put on the server.

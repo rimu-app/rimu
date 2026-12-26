@@ -280,7 +280,8 @@ pub(super) enum Keys {
     Both,
     /// The database only: the backup is from before the keys.
     Database,
-    /// None: the database is from before the keys too.
+    /// None: the database is from before the keys too, and before a draft's
+    /// row listed its files.
     None,
 }
 
@@ -297,19 +298,31 @@ enum Damaged {
     Both,
 }
 
-/// What there is to recover from: which tables cannot be read, and the
-/// backup, if any.
-const WAYS: [(Damaged, Option<Keys>); 10] = [
-    (Damaged::Rows, None),
-    (Damaged::Files, None),
-    (Damaged::Mail, Some(Keys::Both)),
-    (Damaged::Rows, Some(Keys::Both)),
-    (Damaged::Files, Some(Keys::Both)),
-    (Damaged::Both, Some(Keys::Both)),
-    (Damaged::Rows, Some(Keys::Database)),
-    (Damaged::Files, Some(Keys::Database)),
-    (Damaged::Rows, Some(Keys::None)),
-    (Damaged::Files, Some(Keys::None)),
+/// Whether the database is from before a draft's row had the list of its
+/// files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lists {
+    /// Every row has it.
+    There,
+    /// None has.
+    Unknown,
+}
+
+/// What there is to recover from: which tables cannot be read, the backup,
+/// if any, and whether the drafts list their files.
+const WAYS: [(Damaged, Option<Keys>, Lists); 12] = [
+    (Damaged::Rows, None, Lists::There),
+    (Damaged::Files, None, Lists::There),
+    (Damaged::Files, None, Lists::Unknown),
+    (Damaged::Mail, Some(Keys::Both), Lists::There),
+    (Damaged::Rows, Some(Keys::Both), Lists::There),
+    (Damaged::Files, Some(Keys::Both), Lists::There),
+    (Damaged::Files, Some(Keys::Both), Lists::Unknown),
+    (Damaged::Both, Some(Keys::Both), Lists::There),
+    (Damaged::Rows, Some(Keys::Database), Lists::There),
+    (Damaged::Files, Some(Keys::Database), Lists::There),
+    (Damaged::Rows, Some(Keys::None), Lists::Unknown),
+    (Damaged::Files, Some(Keys::None), Lists::Unknown),
 ];
 
 impl Since {
@@ -384,7 +397,7 @@ impl Since {
     fn expected(
         self,
         kind: Kind,
-        (damaged, backup): (Damaged, Option<Keys>),
+        (damaged, backup, lists): (Damaged, Option<Keys>, Lists),
         now: Vec<(&'static str, Vec<File>)>,
     ) -> (Vec<(&'static str, Vec<File>)>, usize) {
         let (text, file, _) = self.made_of();
@@ -393,19 +406,22 @@ impl Since {
             (Damaged::Mail, _) => (now, 0),
             (Damaged::Rows | Damaged::Both, Some(_)) => (vec![(text, vec![file])], 0),
             (Damaged::Rows | Damaged::Both, None) => (vec![], 0),
+            (Damaged::Files, _) if kind != Kind::Outgoing && lists == Lists::There => (now, 0),
             (Damaged::Files, None) => (without_files, 0),
             (Damaged::Files, Some(keys)) => {
-                // Without keys a saved draft is known by its `Message-ID`,
-                // and one without an account by nothing for certain.
-                let is_known = keys == Keys::Both || kind == Kind::Saved;
+                // Without keys a saved draft is known by its `Message-ID`, a
+                // message by its bytes, and a draft without an account by nothing.
+                let is_known = keys == Keys::Both || kind != Kind::Left;
+                if !is_known {
+                    return (without_files, 1);
+                }
                 match self {
                     Since::Nothing | Since::Deleted => (now, 0),
                     // The same bytes to the same people: it has the same files.
-                    Since::Replaced if !is_known && kind == Kind::Outgoing => (vec![(text, vec![file])], 0),
-                    Since::Replaced => (without_files, usize::from(!is_known)),
+                    Since::Replaced if keys != Keys::Both && kind == Kind::Outgoing => (vec![(text, vec![file])], 0),
+                    Since::Replaced => (without_files, 0),
                     // What the other had was made after the backup.
                     Since::Doubled => (vec![(text, vec![file]), (text, vec![])], 0),
-                    Since::Edited if is_known => (now, 0),
                     Since::Edited | Since::FileRemoved => (without_files, 1),
                 }
             }
@@ -454,6 +470,9 @@ fn check_every_way(kind: Kind) {
             }
             if way.1 == Some(Keys::None) {
                 forget_keys(&store);
+            }
+            if way.2 == Lists::Unknown {
+                forget_lists(&store);
             }
             let [rows, files] = kind.tables();
             let tables = match way.0 {
@@ -544,12 +563,10 @@ fn a_draft_that_moved_since_the_backup_is_known() {
     }
 }
 
-/// A draft was written on since the backup and its files cannot be read. One
-/// whose bytes another draft has too may have been taken out: nobody can
-/// tell, so it is told as lost. A picture that the text no longer shows was
-/// taken out for certain.
+/// A draft was written on since the backup, and its files cannot be read: one
+/// that was taken out stays out, also when another draft still has it.
 #[test]
-fn a_file_that_may_have_been_taken_out_stays_out() {
+fn a_file_that_was_taken_out_stays_out() {
     let (shared, own): (File, File) = (("shared.txt", "shared", None), ("own.txt", "own", None));
     let pictures: [File; 2] = [("a.png", "a", Some("a@x")), ("b.png", "b", Some("b@x"))];
     for kind in DRAFTS {
@@ -566,9 +583,7 @@ fn a_file_that_may_have_been_taken_out_stays_out() {
         let (store, report) = recovered(&places, store, &[kind.tables()[1]]);
         let expected = list(&[("only ![](cid:b@x)", &[own, pictures[1]]), ("another", &[shared])]);
         assert_eq!(seen(&store, kind, me), expected, "{kind:?}");
-        let hash = crate::ContentHash::of(b"shared").to_hex();
-        let lost = LostFile::DraftAttachment { draft: None, filename: "shared.txt".into(), file: hash };
-        assert_eq!(report.lost, LostFiles::from_iter([lost]), "{kind:?}");
+        assert!(report.lost.is_empty(), "{kind:?}: {report:?}");
     }
 }
 
@@ -594,4 +609,117 @@ fn drafts_and_messages_of_an_account_that_cannot_be_read_are_as_they_were() {
         assert_eq!(seen(&store, kind, me), list(&[("kept", &[file]), ("newer", &[file])]), "{kind:?}");
         assert_eq!(seen(&store, kind, work), list(&[("kept", &[file])]), "{kind:?}");
     }
+}
+
+/// One draft lost its file since the backup and another, for somebody else,
+/// has the same one: that the bytes are still there says nothing. Each has
+/// the files it had.
+#[test]
+fn a_file_that_moved_to_another_draft_stays_there() {
+    let file: File = ("plan.txt", "the plan", None);
+    for kind in DRAFTS {
+        for lists in [Lists::There, Lists::Unknown] {
+            let dir = tempfile::tempdir().unwrap();
+            let places = places(dir.path());
+            let (store, [me, _]) = store_of(&places);
+            let Entry::Draft(first) = write(&store, (kind, me), None, "first", &[file], NOW - 50) else { panic!() };
+            store.back_up_now(&places.backups, NOW - 40).unwrap();
+            write(&store, (kind, me), None, "second", &[file], NOW - 35);
+            write(&store, (kind, me), Some(first), "first", &[], NOW - 30);
+            if lists == Lists::Unknown {
+                forget_lists(&store);
+            }
+            let (store, report) = recovered(&places, store, &[kind.tables()[1]]);
+            // Without the lists nothing knows of the file of the second.
+            let (second, lost): (&[File], usize) = match lists {
+                Lists::There => (&[file], 0),
+                Lists::Unknown => (&[], 1),
+            };
+            let mut found = seen(&store, kind, me);
+            found.sort();
+            assert_eq!(found, list(&[("first", &[]), ("second", second)]), "{kind:?}, {lists:?}");
+            assert_eq!(LostParts::of(&report.lost).draft_attachments, lost, "{kind:?}, {lists:?}");
+        }
+    }
+}
+
+/// A draft is saved again in the second it was saved and backed up in, with
+/// the same text and other files: it has those of the last save.
+#[test]
+fn a_change_of_files_in_the_second_of_the_backup_counts() {
+    let (file, other): (File, File) = (("plan.txt", "the plan", None), ("plan.txt", "another plan", None));
+    for kind in DRAFTS {
+        for files in [&[][..], &[other], &[other, file]] {
+            for lists in [Lists::There, Lists::Unknown] {
+                let case = format!("{kind:?}, {files:?}, {lists:?}");
+                let dir = tempfile::tempdir().unwrap();
+                let places = places(dir.path());
+                let (store, [me, _]) = store_of(&places);
+                let Entry::Draft(draft) = write(&store, (kind, me), None, "text", &[file], NOW) else { panic!() };
+                store.back_up_now(&places.backups, NOW).unwrap();
+                write(&store, (kind, me), Some(draft), "text", files, NOW);
+                if lists == Lists::Unknown {
+                    forget_lists(&store);
+                }
+                let (store, report) = recovered(&places, store, &[kind.tables()[1]]);
+                let (expected, lost) = match lists {
+                    Lists::There => (files, 0),
+                    Lists::Unknown => (&[][..], 1),
+                };
+                assert_eq!(seen(&store, kind, me), list(&[("text", expected)]), "{case}");
+                assert_eq!(LostParts::of(&report.lost).draft_attachments, lost, "{case}");
+            }
+        }
+    }
+}
+
+/// From before the keys and the lists: a draft was thrown away, and one of
+/// the same text and time was made in another account, without its file, which
+/// a third draft still has. The file goes to neither and is told as lost.
+#[test]
+fn a_draft_of_another_account_with_the_same_text_gets_no_file() {
+    let file: File = ("plan.txt", "the plan", None);
+    let dir = tempfile::tempdir().unwrap();
+    let places = places(dir.path());
+    let (store, [me, work]) = store_of(&places);
+    let old = write(&store, (Kind::Saved, me), None, "text", &[file], NOW - 50);
+    forget_keys(&store);
+    store.back_up_now(&places.backups, NOW - 40).unwrap();
+    write(&store, (Kind::Saved, me), None, "another title", &[file], NOW - 35);
+    delete(&store, old);
+    write(&store, (Kind::Saved, work), None, "text", &[], NOW - 50);
+    forget_lists(&store);
+    let (store, report) = recovered(&places, store, &["draft_attachment"]);
+    assert_eq!(seen(&store, Kind::Saved, work), list(&[("text", &[])]));
+    assert_eq!(seen(&store, Kind::Saved, me), list(&[("another title", &[])]));
+    let hash = crate::ContentHash::of(b"the plan").to_hex();
+    let lost = LostFile::DraftAttachment { draft: None, filename: "plan.txt".into(), file: hash };
+    assert_eq!(report.lost, LostFiles::from_iter([lost]));
+}
+
+/// The row of a draft names its files: they are all there without any backup,
+/// and one whose bytes are nowhere is told as lost by that draft.
+#[test]
+fn the_files_a_draft_lists_need_no_backup() {
+    let (file, gone): (File, File) = (("plan.txt", "the plan", None), ("gone.txt", "gone", Some("c@x")));
+    for kind in DRAFTS {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let (store, [me, _]) = store_of(&places);
+        write(&store, (kind, me), None, "text", &[file, gone, file], NOW - 50);
+        let hash = crate::ContentHash::of(b"gone");
+        store.blobs.remove(&hash).unwrap();
+        let (store, report) = recovered(&places, store, &[kind.tables()[1]]);
+        assert_eq!(seen(&store, kind, me), list(&[("text", &[file, file])]), "{kind:?}");
+        let draft = if kind == Kind::Left { store.left_drafts().unwrap()[0].id } else { store.drafts().unwrap()[0].id };
+        let lost = LostFile::DraftAttachment { draft: Some(draft), filename: "gone.txt".into(), file: hash.to_hex() };
+        assert_eq!(report.lost, LostFiles::from_iter([lost]), "{kind:?}");
+    }
+}
+
+/// Set the lists of files of the drafts to unknown, as in a database that was
+/// damaged before there were any.
+fn forget_lists(store: &Store) {
+    let sql = "UPDATE draft SET files = NULL; UPDATE left_draft SET files = NULL;";
+    store.write(|tx| Ok(tx.execute_batch(sql)?)).unwrap();
 }
