@@ -34,7 +34,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 
 use super::automatic::{self, automatic_backups, timestamp, Files};
-use super::data::{LocalData, TemplateData, TemplateFileData};
+use super::data::{AccountData, LocalData, TemplateData, TemplateFileData};
 use super::error::BackupError;
 use super::format::Backup;
 use super::omissions::LostFiles;
@@ -100,7 +100,9 @@ pub struct RecoveryReport {
     /// The accounts of which nobody can tell which they were, for neither the
     /// damaged database nor a backup says it, with what is not put back for
     /// that: signatures, sender addresses, rules, snoozes and answers to invitations.
-    /// Their drafts are there without an account.
+    /// Their drafts are there without an account. Also such things of which the
+    /// account, or of a snooze the conversation or the time, is all that could
+    /// not be read: then there may be no account among the counts.
     pub without_account: Counts,
     /// Where the damaged files are now.
     pub damaged_files: PathBuf,
@@ -305,9 +307,10 @@ fn read_damaged(
     let files = Files { messages, templates: &templates };
     let data = automatic::to_json(&snapshot)?;
     automatic::write_snapshot(&snapshot, &data, files, &work.join(SALVAGED), version, now)?;
+    let incomplete = snapshot.incomplete.iter().chain(&snapshot.senseless).map(|table| table.to_string());
     let plan = Plan {
         folder: earlier.folder,
-        incomplete: snapshot.incomplete.iter().map(|table| table.to_string()).chain(earlier.incomplete).collect(),
+        incomplete: incomplete.chain(earlier.incomplete).collect(),
         unread_templates: snapshot.unread_templates,
         removed_templates: snapshot.removed_templates,
         unread: Some(snapshot.unread),
@@ -402,16 +405,28 @@ fn rebuild(
     }
     let store = Store::open_files(&new, &places.store)?;
     let mut salvaged = Backup::read(&work.join(SALVAGED))?;
+    let mut unread = plan.unread.clone().unwrap_or_default();
+    let read = |file: automatic::BackupFile| Backup::read(&file.path).ok();
+    // Where everything was read, a backup has nothing to give but for the rows
+    // that make no sense.
     let mut backup = None;
-    if !plan.incomplete.is_empty() || !salvaged.data.accounts.iter().all(validate::has_usable_address) {
-        backup = automatic_backups(&places.backups).into_iter().find_map(|file| Backup::read(&file.path).ok());
+    if !plan.incomplete.is_empty() {
+        backup = automatic_backups(&places.backups).into_iter().find_map(read);
     }
-    // Before anything is settled: accounts are found by their addresses.
-    if let Some(backup) = &backup {
-        recovery_parts::mend_addresses(salvaged.data_mut(), &backup.data);
+    // One made after the damage has these rows as they are now.
+    let mut older = Vec::new();
+    let is_unclear = !unread.snoozes.is_empty() || unread.accounts.iter().any(lacks_file);
+    if is_unclear || has_gaps(&salvaged.data) || backup.as_ref().is_some_and(|backup| has_gaps(&backup.data)) {
+        older = automatic_backups(&places.backups).into_iter().filter_map(read).collect();
     }
-    // Where everything was read, the backup has nothing else to give.
-    let mut backup = backup.filter(|_| !plan.incomplete.is_empty());
+    for older in &older {
+        // Before anything is settled: accounts are found by their addresses.
+        for data in [Some(&mut salvaged), backup.as_mut()].into_iter().flatten().map(Backup::data_mut) {
+            recovery_parts::mend_addresses(data, &older.data);
+            recovery_outbox::mend_files(&mut data.accounts, &older.data);
+        }
+        recovery_outbox::mend_files(&mut unread.accounts, &older.data);
+    }
     let ids = backup.as_ref().map_or(salvaged.header.ids, |backup| salvaged.header.ids.max(backup.header.ids));
     store.raise_mail_ids(ids)?;
     let directory = places.store.join(TEMPLATE_FILES_DIR);
@@ -421,35 +436,32 @@ fn rebuild(
         (&plan.unread_templates, &plan.removed_templates),
         &plan.incomplete,
     );
-    if let Some(unread) = &plan.unread {
-        unread.disputed_attachments.iter().for_each(|file| lost_files.add(recovery_drafts::nobodys(file)));
-        for template in &unread.disputed_templates {
-            let files = template.files.iter();
-            files.for_each(|file| lost_files.add(recovery_templates::lost(&template.name, file)));
-        }
+    unread.disputed_attachments.iter().for_each(|file| lost_files.add(recovery_drafts::nobodys(file)));
+    for template in &unread.disputed_templates {
+        let files = template.files.iter();
+        files.for_each(|file| lost_files.add(recovery_templates::lost(&template.name, file)));
     }
     // What goes in with the salvaged data and is from the backup.
     let mut taken = Counts::default();
-    let unread = plan.unread.as_ref().filter(|_| plan.incomplete.contains(tables::ACCOUNT.name));
-    if let Some(unread) = unread {
-        if let Some(backup) = &backup {
-            taken = recovery_parts::name_unread_accounts(salvaged.data_mut(), &backup.data, &unread.accounts);
-        }
-        recovery_unplaced::add(salvaged.data_mut(), &unread.accounts);
-        // Unlike a backup file, the plan has the ids as they were read.
-        salvaged.data_mut().keep_message_ids();
+    // Where every account was read, one that is not there was removed, or a row
+    // names the wrong one.
+    let has_all_accounts = !plan.incomplete.contains(tables::ACCOUNT.name);
+    if let (Some(backup), false, true) = (&backup, has_all_accounts, plan.unread.is_some()) {
+        taken = recovery_parts::name_unread_accounts(salvaged.data_mut(), &backup.data, &unread.accounts);
     }
+    let doubtful: BTreeSet<i64> = unread.accounts.iter().filter(|_| has_all_accounts).map(|one| one.id).collect();
+    recovery_unplaced::add(salvaged.data_mut(), unread.accounts, backup.as_ref().map(|backup| &backup.data));
+    for older in &older {
+        recovery_parts::mend_snoozes(salvaged.data_mut(), &older.data, &mut unread.snoozes);
+    }
+    // Unlike a backup file, the plan has the ids as they were read.
+    salvaged.data_mut().keep_message_ids();
     if let Some(backup) = &mut backup {
         let mut incomplete = plan.incomplete.clone();
         match &plan.unread {
             Some(unread) => {
                 recovery_parts::settle_pgp_keys(&salvaged.data, backup.data_mut(), &unread.pgp_keys, &plan.incomplete);
-                recovery_parts::settle_snoozes(
-                    salvaged.data_mut(),
-                    backup.data_mut(),
-                    &unread.snoozes,
-                    &plan.incomplete,
-                );
+                recovery_parts::settle_snoozes(salvaged.data_mut(), backup.data_mut(), &plan.incomplete);
             }
             None => recovery_rules::doubt_all(salvaged.data_mut(), backup.data_mut(), &mut incomplete),
         }
@@ -461,10 +473,17 @@ fn rebuild(
         taken.rules = recovery_rules::settle(salvaged.data_mut(), backup.data_mut(), &incomplete);
         recovery_parts::keep_default_senders(&salvaged.data, backup.data_mut());
     }
-    let mut unplaced = recovery_unplaced::take(salvaged.data_mut());
+    for file in &unread.stray_attachments {
+        let drafts = salvaged.data.all_drafts().chain(backup.iter().flat_map(|backup| backup.data.all_drafts()));
+        if !drafts.flat_map(|draft| &draft.attachments).any(|one| one.is_same_file(file)) {
+            lost_files.add(recovery_drafts::nobodys(file));
+        }
+    }
+    let mut unplaced = recovery_unplaced::take(salvaged.data_mut(), &doubtful);
+    unplaced.counts.snoozes += unread.snoozes.len();
     if let Some(backup) = &mut backup {
         // Only what is to be added is left in it. The accounts are counted above.
-        unplaced.outbox.append(&mut recovery_unplaced::take(backup.data_mut()).outbox);
+        unplaced.outbox.append(&mut recovery_unplaced::take(backup.data_mut(), &BTreeSet::new()).outbox);
     }
     let mut fetched = files_on_disk(&mut salvaged, messages, &directory)?;
     fetched.extend(fetch_files(&mut salvaged, messages, &places.backups)?);
@@ -498,7 +517,7 @@ fn rebuild(
     salvaged_report.added.drafts += unsent;
     lost.join(&undelivered);
     if unplaced.counts != Counts::default() {
-        tracing::warn!(counts = ?unplaced.counts, "accounts that nobody can name are not put back");
+        tracing::warn!(counts = ?unplaced.counts, "what belongs to accounts that nobody can name is not put back");
     }
     // Those of templates, which are stored elsewhere by now. What was there
     // before may be a message's file, which is listed below.
@@ -519,6 +538,17 @@ fn rebuild(
         damaged_files: places.damaged.join(&plan.folder),
         kept_files,
     })
+}
+
+/// Whether the file of a message in the outbox of an account could not be read.
+fn lacks_file(account: &AccountData) -> bool {
+    account.outbox.iter().any(recovery_outbox::lacks_file)
+}
+
+/// Whether an older backup may know what makes no sense in the data: the address
+/// of an account or the file of a message.
+fn has_gaps(data: &LocalData) -> bool {
+    data.accounts.iter().any(|account| !validate::has_usable_address(account) || lacks_file(account))
 }
 
 /// Take the files of templates that a backup names and does not have from the

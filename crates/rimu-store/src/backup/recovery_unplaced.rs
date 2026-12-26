@@ -7,6 +7,11 @@
 //! was not sent as the draft it was made from. Nothing of it goes out before the user
 //! chose a sender. The rest makes no sense without the account and is only
 //! counted.
+//!
+//! The same goes for rows that could be read and do not say which account they
+//! are of, or name one that is not there although every account could be read.
+
+use std::collections::BTreeSet;
 
 use rimu_model::DocId;
 
@@ -14,6 +19,7 @@ use super::data::{AccountData, LocalData, OutboxData, OutboxFileData};
 use super::error::BackupError;
 use super::omissions::{LostFile, LostFiles};
 use super::restore::message_file;
+use super::snapshot::NOBODY;
 use super::summary::Counts;
 use super::validate;
 use crate::blobs::BlobStore;
@@ -39,21 +45,39 @@ pub(super) struct Unplaced {
 /// Add the accounts that nobody can name to the salvaged data, without an
 /// address, so that their drafts are known where those of a backup are settled.
 ///
-/// Inputs: the salvaged data, which has every account that can be named, and
-/// what was read of those whose own row could not be. [`take`] takes them out.
-pub(super) fn add(salvaged: &mut LocalData, unread: &[AccountData]) {
-    let unnamed = unread.iter().filter(|one| !salvaged.accounts.iter().any(|known| known.id == one.id));
-    let unnamed: Vec<AccountData> = unnamed.cloned().collect();
-    salvaged.accounts.extend(unnamed);
+/// Inputs: the salvaged data, which has every account that can be named; what
+/// was read of those whose own row could not be; and the data of the backup,
+/// which fills in what it has of the rows that do not say whose they are.
+/// [`take`] takes them out.
+pub(super) fn add(salvaged: &mut LocalData, unread: Vec<AccountData>, backup: Option<&LocalData>) {
+    let known: BTreeSet<i64> = salvaged.accounts.iter().map(|known| known.id).collect();
+    for mut account in unread.into_iter().filter(|one| !known.contains(&one.id)) {
+        if account.id == NOBODY {
+            let others = || backup.into_iter().flat_map(|backup| &backup.accounts);
+            account.rules.retain(|rule| {
+                let is_it = |old: &super::data::RuleData| !rule.key.is_empty() && old.key == rule.key;
+                !others().flat_map(|other| &other.rules).any(is_it)
+            });
+            account.aliases.retain(|alias| {
+                !others().flat_map(|other| &other.aliases).any(|old| old.email == alias.email)
+            });
+            account.invite_answers.retain(|answer| {
+                let event = (&answer.uid, &answer.recurrence_id);
+                !others().flat_map(|other| &other.invite_answers).any(|old| (&old.uid, &old.recurrence_id) == event)
+            });
+        }
+        salvaged.accounts.push(account);
+    }
 }
 
 /// Take the accounts out of the data that cannot be put back, as nothing says
 /// what their address is, and the messages of the others that cannot be sent.
 ///
-/// Input: the data, before it is put back: that would drop them
-/// (`validate.rs`). The drafts of such accounts stay in it, without an account.
-/// Returns the rest.
-pub(super) fn take(data: &mut LocalData) -> Unplaced {
+/// Inputs: the data, before it is put back: that would drop them
+/// (`validate.rs`); and the ids of the accounts among them that may never have
+/// been, which count only if something of them is lost. The drafts of such
+/// accounts stay in the data, without an account. Returns the rest.
+pub(super) fn take(data: &mut LocalData, doubtful: &BTreeSet<i64>) -> Unplaced {
     let accounts = std::mem::take(&mut data.accounts);
     let (named, unnamed): (Vec<_>, Vec<_>) = accounts.into_iter().partition(validate::has_usable_address);
     data.accounts = named;
@@ -66,7 +90,9 @@ pub(super) fn take(data: &mut LocalData) -> Unplaced {
     }
     for account in unnamed {
         let counts = &mut unplaced.counts;
-        counts.accounts += 1;
+        let lost = account.aliases.len() + account.rules.len() + account.snoozes.len() + account.invite_answers.len();
+        let is_one = !doubtful.contains(&account.id) || lost > 0;
+        counts.accounts += usize::from(account.id != NOBODY && is_one);
         counts.signatures += usize::from(!account.signature.trim().is_empty());
         counts.aliases += account.aliases.len();
         counts.rules += account.rules.len();

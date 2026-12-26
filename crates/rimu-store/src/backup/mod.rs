@@ -30,6 +30,8 @@ mod recovery_templates;
 mod recovery_unplaced;
 #[cfg(test)]
 mod recovery_unplaced_tests;
+#[cfg(test)]
+mod recovery_value_tests;
 mod restore;
 mod snapshot;
 mod summary;
