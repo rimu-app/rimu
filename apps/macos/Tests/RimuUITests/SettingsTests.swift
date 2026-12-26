@@ -116,6 +116,105 @@ final class SettingsTests: XCTestCase {
         }
     }
 
+    /// Another account is chosen and this one again while its save is under
+    /// way: the fields show what was typed last, saved or not, and what is
+    /// typed then is what stays.
+    func testComingBackToAnAccountGoesOnFromWhatWasTypedLast() async throws {
+        let edits: [(call: String, type: @MainActor (AccountEditor, String) -> Void, typed: @MainActor (AccountEditor) -> String,
+            commit: @MainActor (AccountEditor) async -> Void, stored: (AccountInfo) -> String)] = [
+            ("updateAccount", { $0.displayName = $1 }, { $0.displayName }, { await $0.commitName() }, { $0.displayName }),
+            ("updateAccount", { $0.setSignature($1) }, { $0.signature }, { await $0.commitSignature() }, { $0.signature }),
+            ("setAccountLabel", { $0.label = $1 }, { $0.label }, { await $0.commitLabel() }, { $0.label }),
+        ]
+        for (call, type, typed, commit, stored) in edits {
+            let rig: Rig = await Rig.make(second: true)
+            let left: AccountEditor = try XCTUnwrap(rig.model.accountEditor(for: 1, signatureDebounce: .seconds(60)))
+            type(left, "Earlier")
+            rig.service.hold(call, .before)
+            let first: Task<Void, Never> = Task { await commit(left) }
+            try await QuickReplyFixtures.waitUntil { rig.service.isHolding }
+            type(left, "Typed last")
+            XCTAssertEqual(rig.model.accountEditor(for: 2)?.accountID, 2)
+
+            let editor: AccountEditor = try XCTUnwrap(rig.model.accountEditor(for: 1, signatureDebounce: .seconds(60)))
+            XCTAssertEqual(typed(editor), "Typed last")
+            type(editor, "Later")
+            let second: Task<Void, Never> = Task { await commit(editor) }
+            // The left editor's view goes after the new one is made.
+            let third: Task<Void, Never> = Task { await commit(left) }
+            try await Task.sleep(for: .milliseconds(100))
+            rig.service.letGo()
+            await first.value
+            await second.value
+            await third.value
+
+            XCTAssertEqual(try rig.service.accounts().first.map(stored), "Later")
+            XCTAssertEqual(rig.model.sidebar.accounts.first.map(stored), "Later")
+            XCTAssertNil(editor.saveFailure)
+            let fresh: AccountEditor = try XCTUnwrap(rig.model.accountEditor(for: 1))
+            XCTAssertFalse(fresh === editor, "with everything stored, the fields start from the store")
+            XCTAssertEqual(typed(fresh), "Later")
+        }
+    }
+
+    /// Text whose save failed is still there, with its Retry, when the account is chosen again.
+    func testAFailedSaveIsStillThereOnComingBack() async throws {
+        let rig: Rig = await Rig.make(second: true)
+        let left: AccountEditor = try XCTUnwrap(rig.model.accountEditor(for: 1))
+        rig.service.failUpdate(with: RimuError.Storage(message: "disk full"))
+        left.displayName = "Office"
+        await left.commitName()
+
+        let editor: AccountEditor = try XCTUnwrap(rig.model.accountEditor(for: 1))
+        XCTAssertEqual(editor.displayName, "Office")
+        XCTAssertEqual(editor.saveFailure, .displayName)
+        rig.service.failUpdate(with: nil)
+        await editor.retrySave()
+        XCTAssertNil(editor.saveFailure)
+        XCTAssertEqual(rig.model.sidebar.accounts.first?.displayName, "Office")
+    }
+
+    /// Settings closes during a save: what was typed last is stored all the same.
+    func testClosingSettingsDuringASaveStoresTheLastText() async throws {
+        let rig: Rig = await Rig.make()
+        var editor: AccountEditor? = rig.model.accountEditor(for: 1, signatureDebounce: .milliseconds(1))
+        editor?.displayName = "One"
+        rig.service.hold("updateAccount", .before)
+        let first: Task<Void, Never>? = editor.map { editor in Task { await editor.commitName() } }
+        try await QuickReplyFixtures.waitUntil { rig.service.isHolding }
+        editor?.displayName = "Two"
+        editor?.setSignature("Last")
+        editor = nil
+        rig.service.letGo()
+        await first?.value
+        try await QuickReplyFixtures.waitUntil { rig.model.sidebar.accounts.first?.signature == "Last" }
+        XCTAssertEqual(try rig.service.accounts().first?.displayName, "Two")
+    }
+
+    /// The account is removed during a save, with another one waiting: nothing of it comes back.
+    func testRemovingAnAccountDuringItsSaveBringsNothingBack() async throws {
+        let rig: Rig = await Rig.make(second: true)
+        let editor: AccountEditor = try XCTUnwrap(rig.model.accountEditor(for: 1))
+        let updates: Int = rig.service.accountUpdates.count
+        editor.displayName = "One"
+        rig.service.hold("updateAccount", .before)
+        let first: Task<Void, Never> = Task { await editor.commitName() }
+        try await QuickReplyFixtures.waitUntil { rig.service.isHolding }
+        editor.displayName = "Two"
+        let second: Task<Void, Never> = Task { await editor.commitName() }
+        let switched: Task<Void, Never> = Task { await rig.model.changeSignatureChoices(of: 1) { $0.onReplies.toggle() } }
+        try await rig.model.removeAccount(1)
+        rig.service.letGo()
+        await first.value
+        await second.value
+        await switched.value
+
+        XCTAssertEqual(rig.model.sidebar.accounts.map(\.id), [2])
+        XCTAssertNil(rig.model.accountEditor(for: 1))
+        XCTAssertNil(rig.model.settings.signatureChoicesFailure)
+        XCTAssertEqual(rig.service.accountUpdates.count, updates)
+    }
+
     // MARK: Removing
 
     /// Removal stops live updates, deletes the account's mail in the core and
