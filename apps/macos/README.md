@@ -460,12 +460,12 @@ offers to restore it at launch.
 
 ## Themes
 
-Settings › Appearance has the built-in themes (Arctic, Rimu, Solarized,
-Catppuccin, Monokai, and Mono, the default) and the light or dark mode.
-"Import…" copies a theme file into `themes` in the data directory, and "Export
-this theme" writes one to start from; the [main README](../../README.md#themes)
-has the format. A theme with one set of colours uses it in both modes. HTML
-mail keeps the sender's colours, darkened in dark mode.
+Settings › Appearance has the built-in themes (Mono, the default, then Arctic,
+Rimu, Solarized, Catppuccin and Monokai) and the light or dark mode. "Import…"
+copies a theme file into `themes` in the data directory, and "Export this
+theme" writes one to start from; the [main README](../../README.md#themes) has
+the format. A theme with one set of colours uses it in both modes. HTML mail
+keeps the sender's colours, darkened in dark mode.
 
 ## Accessibility
 
