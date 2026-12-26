@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The two rows that end the General pane (Figma "Settings · General,
+/// The two "Updates:" rows of the General pane (Figma "Settings · General,
 /// form with one control edge"): "Updates:" with the checkbox "Update
 /// automatically", then, under it and without a label, the version and
 /// the last check ("Rimu 1.0 (160) · Last checked today at 14:05") with
