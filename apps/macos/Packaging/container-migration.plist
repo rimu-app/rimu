@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Only in the build for the App Store: what macOS moves into the app's sandbox before its first launch, so
+     that someone who used the downloaded Rimu keeps their mail. The settings move without being listed. -->
+<plist version="1.0">
+<dict>
+	<key>Move</key>
+	<array>
+		<string>${ApplicationSupport}/Rimu</string>
+	</array>
+</dict>
+</plist>

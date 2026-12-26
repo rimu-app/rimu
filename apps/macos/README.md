@@ -72,6 +72,37 @@ compiles the icon. The ad-hoc signature runs on this Mac only, unless you set:
 | `RIMU_PACKAGE_DIR` | Put `Rimu.app` in this folder instead of `build` |
 | `RIMU_SPARKLE_PUBLIC_KEY` | Check updates with this key instead of the one in `Packaging/sparkle-public-key.txt` |
 
+### The build for the App Store
+
+```bash
+RIMU_APP_STORE=1 ./package.sh
+```
+
+This writes `build/app-store/Rimu.app`, which runs in the App Sandbox and has
+no Sparkle. The ad-hoc build is for trying the sandbox: it is called "Rimu
+Trial", has an identity of its own (`app.rimu.mail.trial`), and starts with no
+mail. For a package to upload to App Store Connect, set all three:
+
+| Variable | Effect |
+| --- | --- |
+| `RIMU_SIGN_IDENTITY` | Sign with this "Apple Distribution" certificate |
+| `RIMU_INSTALLER_IDENTITY` | Sign the package with this "3rd Party Mac Developer Installer" certificate |
+| `RIMU_PROVISIONING_PROFILE` | The App Store provisioning profile for `app.rimu.mail` |
+
+**A signed build takes over the mail of the downloaded Rimu.** Both have the
+same identity, and on the first launch macOS moves
+`~/Library/Application Support/Rimu` and the settings into the sandbox
+(`Packaging/container-migration.plist`). The downloaded Rimu then starts empty.
+
+Code for one of the builds goes in `#if APP_STORE`. To test that build:
+
+```bash
+RIMU_APP_STORE=1 swift test --scratch-path .build/app-store
+```
+
+In the sandbox only the file chosen in a save panel can be written, nothing
+beside it. Write such a file with `ChosenFile` or `AttachmentSession`.
+
 ### Installing a build on this Mac
 
 ```bash
@@ -86,7 +117,8 @@ leaves the app closed.
 
 ### Updates
 
-The packaged app updates itself with [Sparkle](https://sparkle-project.org).
+The packaged app updates itself with [Sparkle](https://sparkle-project.org);
+the App Store updates its own build.
 Once a day it reads `https://rimu.email/appcast.xml` and installs a newer build
 without asking; it runs from the next start. An update must be signed with the
 EdDSA key whose public half is in the installed build. "Update automatically"
