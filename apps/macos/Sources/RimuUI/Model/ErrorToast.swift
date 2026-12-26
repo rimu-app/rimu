@@ -16,7 +16,7 @@ public enum ErrorToast: Equatable, Sendable {
     /// A quick reply's draft could not be discarded (Trash): the saved
     /// draft could not be deleted.
     case draftNotDiscarded
-    /// A mail rule could not be saved (the rule editor in Settings › Rules).
+    /// A mail rule could not be saved (Settings › Rules: the editor, a move, Undo of a removal).
     case mailRuleNotSaved
     /// The server refused to create, rename or delete a folder: the message
     /// says which and why ("Rename failed: <reason>"); there is no Retry.

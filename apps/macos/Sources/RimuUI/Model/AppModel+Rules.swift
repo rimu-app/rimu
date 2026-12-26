@@ -84,12 +84,17 @@ extension AppModel {
 
     /// Undo a removal once the moves given before it are saved: the rule is
     /// back with the same content, after the rule it followed; the others keep
-    /// the order they have now. A failure shows as a notice and changes nothing.
+    /// the order they have now. A failure changes nothing and goes from the
+    /// screen once an Undo works. In Settings it shows as "Couldn't save the
+    /// rule", whose Retry is another Undo, if that can help; else as a notice.
     ///
-    /// - Parameter removed: The removed rule.
+    /// - Parameters:
+    ///   - removed: The removed rule.
+    ///   - offer: The action undone.
+    ///   - isFromSettings: Whether that was asked for in the Settings window.
     /// - Returns: What became of it: `.refused` when the rule cannot be saved
     ///   any more (its folder is gone, say), `.failed` for any other error.
-    func restoreRule(_ removed: RemovedRule) async -> UndoOutcome {
+    func restoreRule(_ removed: RemovedRule, of offer: UndoOffer, isFromSettings: Bool = false) async -> UndoOutcome {
         let rule: RuleInfo = removed.rule
         let draft: RuleDraftInfo = RuleDraftInfo(
             accountId: rule.accountId, name: rule.name, enabled: rule.enabled, mode: rule.mode,
@@ -109,14 +114,46 @@ extension AppModel {
         }.value
         switch restored {
         case .success:
+            withdrawNotice(about: offer.id)
+            withdrawErrorToast(about: offer.id)
             return .takenBack
         case .failure(let error):
-            notice = "Could not bring the rule back: \(ErrorText.describe(error))"
+            let text: String = "Could not bring the rule back: \(ErrorText.describe(error))"
             if case RuleError.Invalid = error {
+                withdrawErrorToast(about: offer.id)
+                report(text, about: offer.id)
                 return .refused
+            }
+            if isFromSettings {
+                showRuleNotSaved(about: offer.id) { [weak self] in
+                    await self?.startUndo(of: offer, isFromSettings: true).value
+                }
+            } else {
+                report(text, about: offer.id)
             }
             return .failed
         }
+    }
+
+    /// Show "Couldn't save the rule" in Settings; it takes the place of the one about moves.
+    ///
+    /// - Parameters:
+    ///   - source: What failed, for `withdrawErrorToast(about:)`.
+    ///   - retry: Tries again.
+    private func showRuleNotSaved(about source: UUID, retry: @escaping @MainActor () async -> Void) {
+        rules.refusedOrders = [:]
+        showErrorToast(.mailRuleNotSaved, about: source, retry: retry)
+    }
+
+    /// Take "Couldn't save the rule" away when it is about an Undo that was
+    /// dropped: its account or its folder is gone.
+    func withdrawToastOfDroppedUndo() {
+        guard let source = errorToastSource, rules.editor?.id != source,
+            !undo.history.entries.contains(where: { $0.offer.id == source })
+        else {
+            return
+        }
+        withdrawErrorToast(about: source)
     }
 
     // MARK: The editor
@@ -200,9 +237,7 @@ extension AppModel {
             guard rules.editor === editor else {
                 return
             }
-            // From here on the toast is about this rule.
-            rules.refusedOrders = [:]
-            showErrorToast(.mailRuleNotSaved, about: editor.id) { [weak self, weak editor] in
+            showRuleNotSaved(about: editor.id) { [weak self, weak editor] in
                 guard let self, let editor, self.rules.editor === editor else {
                     return
                 }

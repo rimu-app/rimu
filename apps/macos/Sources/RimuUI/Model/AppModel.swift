@@ -1595,7 +1595,7 @@ public final class AppModel {
         case .themeRemoved(let removed):
             return .of(restoreTheme(removed))
         case .ruleRemoved(let removed):
-            return await restoreRule(removed)
+            return await restoreRule(removed, of: request.offer, isFromSettings: request.isFromSettings)
         case .templateRemoved(let removed):
             return .of(await restoreTemplate(removed))
         case .savedSearchRemoved(let removed):

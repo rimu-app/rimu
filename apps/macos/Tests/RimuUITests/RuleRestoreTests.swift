@@ -15,12 +15,13 @@ final class RuleRestoreTests: XCTestCase {
         await model.undoFromBar()
         XCTAssertEqual(RuleOrderFixtures.stored(service), "BCD")
         XCTAssertEqual(RuleOrderFixtures.shown(model), "BCD")
-        XCTAssertEqual(model.notice?.hasPrefix("Could not bring the rule back"), true)
+        XCTAssertEqual(model.errorToast, .mailRuleNotSaved)
         service.ruleStore.failReorder(with: nil)
         service.ruleStore.failSave(with: nil)
         await model.startUndo().value
         XCTAssertEqual(RuleOrderFixtures.stored(service), "ABCD")
         XCTAssertEqual(RuleOrderFixtures.shown(model), "ABCD")
+        XCTAssertNil(model.errorToast)
         await model.startUndo().value
         XCTAssertEqual(RuleOrderFixtures.stored(service), "ABCD", "once")
     }
@@ -127,10 +128,11 @@ final class RuleRestoreTests: XCTestCase {
         service.ruleStore.failSave(with: RuleOrderFixtures.Refused())
         service.ruleStore.failReorder(with: RuleOrderFixtures.Refused())
         service.failReads(of: ["rules"], with: RuleOrderFixtures.Refused())
-        guard case .ruleRemoved(let removed) = model.undo.offer?.kind else {
+        let offer: UndoOffer = try XCTUnwrap(model.undo.offer)
+        guard case .ruleRemoved(let removed) = offer.kind else {
             return XCTFail("no removal to undo")
         }
-        let undo: Task<UndoOutcome, Never> = Task { await model.restoreRule(removed) }
+        let undo: Task<UndoOutcome, Never> = Task { await model.restoreRule(removed, of: offer) }
         await Task.yield()
         XCTAssertEqual(model.rules.orders[1]?.waiting, 1)
         await model.startMovingRule(3, by: .up).value
@@ -190,5 +192,59 @@ final class RuleRestoreTests: XCTestCase {
         await model.undoFromBar()
         XCTAssertEqual(RuleOrderFixtures.stored(service), "ACBD")
         XCTAssertEqual(RuleOrderFixtures.shown(model), "ACBD")
+    }
+
+    /// The Undo that works takes away the notice about the one that did
+    /// not, and no other.
+    func testTheNoticeGoesWithTheUndoThatWorks() async throws {
+        for other in [nil, "Something else"] as [String?] {
+            let (service, model) = try await RuleOrderFixtures.makeApp()
+            await model.removeRule(1)
+            service.ruleStore.failSave(with: RuleOrderFixtures.Refused())
+            await model.startUndo().value
+            XCTAssertEqual(model.notice?.hasPrefix("Could not bring the rule back"), true)
+            other.map { model.notice = $0 }
+            service.ruleStore.failSave(with: nil)
+            await model.startUndo().value
+            XCTAssertEqual(RuleOrderFixtures.stored(service), "ABCD")
+            XCTAssertEqual(model.notice, other)
+        }
+    }
+
+    /// Undo on the bar in Settings fails there: Retry brings the rule back once.
+    func testAFailedUndoOfSettingsIsShownThere() async throws {
+        let (service, model) = try await RuleOrderFixtures.makeApp()
+        await model.removeRule(1)
+        service.ruleStore.failSave(with: RuleOrderFixtures.Refused())
+        await model.undoFromBar()
+        XCTAssertEqual(model.errorToast, .mailRuleNotSaved)
+        XCTAssertNil(model.notice)
+        await model.retryErrorToast()
+        XCTAssertEqual(model.errorToast, .mailRuleNotSaved, "still failing")
+        service.ruleStore.failSave(with: nil)
+        await model.retryErrorToast()
+        XCTAssertEqual(RuleOrderFixtures.stored(service), "ABCD")
+        XCTAssertNil(model.errorToast)
+        XCTAssertNil(model.undo.newest)
+    }
+
+    /// The account of the rule goes, or the folder it files into: so does Retry.
+    func testRetryGoesWithWhatTheRuleNeeds() async throws {
+        let losses: [@MainActor (AppModel) async throws -> Void] = [
+            { try await $0.removeAccount(1) },
+            { await $0.mailboxesVanished(VanishedMailboxes(owners: [11: 1])) },
+        ]
+        for lose in losses {
+            let (service, model) = try await RuleOrderFixtures.makeApp()
+            var filing: RuleDraftInfo = RuleOrderFixtures.draft("A", accountID: 1)
+            filing.actions = [RuleActionInfo(kind: .moveTo, mailboxId: 11)]
+            try service.updateRule(ruleId: 1, draft: filing)
+            await model.removeRule(1)
+            service.ruleStore.failSave(with: RuleOrderFixtures.Refused())
+            await model.undoFromBar()
+            XCTAssertEqual(model.errorToast, .mailRuleNotSaved)
+            try await lose(model)
+            XCTAssertNil(model.errorToast)
+        }
     }
 }
