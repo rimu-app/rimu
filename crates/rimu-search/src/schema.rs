@@ -19,8 +19,7 @@ use crate::words::WordTokenizer;
 /// into the schema of every index on disk, and an index whose stored schema
 /// differs from the current one is wiped and rebuilt (see
 /// `SearchIndex::open`). Raise the number whenever [`analyzer`] gives other
-/// terms for the same text, and only then. The first version was called
-/// `shide`.
+/// terms for the same text, and only then.
 pub const ANALYZER: &str = "words-2";
 
 /// Name of the `doc_id` field (also used by fast-field collectors).

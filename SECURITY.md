@@ -28,6 +28,8 @@ without the user asking; a file from outside (attachment, invitation, theme,
 backup) that does more than it should; an update accepted without a valid
 signature.
 
-How Rimu guards against these is in
-[docs/architecture.md](docs/architecture.md) (Rendering, Signed mail,
-Encrypted mail, Backup and recovery).
+How Rimu guards against these is in the architecture:
+[Rendering](docs/architecture.md#rendering),
+[Signed mail](docs/architecture.md#signed-mail),
+[Encrypted mail](docs/architecture.md#encrypted-mail) and
+[Backup and recovery](docs/architecture.md#backup-and-recovery).

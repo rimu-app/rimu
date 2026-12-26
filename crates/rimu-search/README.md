@@ -1,59 +1,33 @@
 # rimu-search
 
-Keyword index, query language and hybrid (keyword + semantic) search for Rimu.
-Tantivy 0.27 schema, query parser, fuzzy/prefix/stem term expansion, `DisjunctionMax` scoring, snippets, and RRF
-(k = 60) fusion with the `rimu-embed` vector store.
+Rimu's keyword index (Tantivy), its query language, and search that mixes
+matches by word with matches by meaning (`rimu-embed`).
 
-Differences from `ts-index`:
-
-- One Tantivy document per message (`IndexDoc`), keyed by its `DocId` and never
-  rewritten. Re-adding a `doc_id` replaces the document. No folders, offsets,
-  Message-IDs or query-time de-duplication; no mbox scanning.
-- Mutable state is not in the index. `in:`/`folder:`, `label:` and `is:` are
-  parsed into `ParsedQuery::state_filters`; the store resolves them into a
-  `DocSet` allow-list that `search` applies to both keyword and semantic
-  hits. Those inside a group that keeps its parentheses are in
-  `ParsedQuery::group_states()` and need a set each (`search_grouped`).
-
-## API
+- **What can change is not in the index.** A message is one document, keyed by
+  its `DocId`. Folders, labels and flags stay in the store: `in:`, `label:` and
+  `is:` are parsed into `ParsedQuery::state_filters`, the store turns them into
+  a `DocSet`, and the search returns only messages in that set. Marking or
+  moving mail never touches the index.
+- **Order.** By relevance, every message that matches the words comes before
+  every message found by meaning alone. Of about equally good matches the
+  newer comes first.
+- **Results explain themselves**: the words actually searched (stems,
+  completions, corrections) for highlighting, and which typed word was
+  corrected to what.
 
 ```rust
-use rimu_search::{parse_query, SearchIndex, SearchOptions, StateFilter};
+use rimu_search::{parse_query, SearchIndex};
 
-let index = SearchIndex::open(dir)?;          // is_fresh(): re-add everything
-index.add(&doc)?;                             // replaces an existing doc_id
-index.delete(doc_id)?;
-index.commit()?;                              // durable + visible to searches
-index.contains(doc_id)?; index.len();
+let index = SearchIndex::open(dir)?;
+index.add(&doc)?;                             // replaces a document with the same id
+index.commit()?;
 
 let q = parse_query("from:anna invoice in:inbox -is:read");
-// q.state_filters == [InMailbox { "inbox", false }, Is { Read, negated: true }]
-let allow: Option<DocSet> = store.resolve(&q.state_filters); // caller's job
-let res = index.search(&q, allow.as_ref(), Some((&embedder, &vectors)), 50, 0)?;
-for hit in res.hits { hit.doc_id; hit.score; hit.snippet; /* Vec<Fragment> */ }
-// The terms searched, per place they are highlighted in, and a matcher for them.
-let words = res.highlight.terms(HighlightScope::Subject);
-let pieces = res.highlight.highlighter(HighlightScope::Subject).mark("Invoices for November");
-
-// Mode (Hybrid / Lexical / Semantic) and sort (Relevance / Date):
-index.search_with(&q, allow.as_ref(), None, &SearchOptions::default())?;
-
-// Groups with state filters in them: a set for each, and what to hide where none names a mailbox.
-let q = parse_query("budget (is:starred OR from:anna)");
-let groups = GroupSets { states /* HashMap<StateFilter, Arc<DocSet>> */, hidden: None };
-index.search_grouped(&q, allow.as_ref(), &groups, None, &SearchOptions::default())?;
-
-// Background embedding, newest first, interruptible (holds the store for the whole pass):
-rimu_search::embed_missing(&index, &embedder, &mut vectors, &progress, &cancel, deadline)?;
-// Or a few messages at a time beside searches: the store (a Mutex) is locked only briefly,
-// the step stops when `search_waiting()` says so, and the vectors are flushed before it returns.
-let step = rimu_search::embed_step(&index, &embedder, &vectors, 16, &search_waiting)?;
+let allow: Option<DocSet> = store.resolve(&q.state_filters); // the caller's job; None: no restriction
+let results = index.search(&q, allow.as_ref(), Some((&embedder, &vectors)), 50, 0)?;
 ```
 
-A query without text returns matching (or all allowed) messages newest first,
-so a state-filter-only query such as `in:inbox is:unread` lists the allowed
-messages by date. An empty allow-list gives no results; `None` means no
-restriction.
+A query without text lists the matching messages, newest first.
 
 ## Query syntax
 
@@ -100,22 +74,13 @@ Junk by default belongs to the store, not to the index.
 
 ## Limits
 
-Body text is capped at 100,000 characters and attachment text at 200,000
-characters per message at index time. The writer uses a 128 MiB heap. The
-semantic scan is restricted to the allowed set when it has at most 200,000
-messages; larger sets post-filter the top 200 candidates.
+Body text is indexed up to 100,000 characters per message and attachment text
+up to 200,000. When a filter leaves more than 200,000 messages, search by
+meaning looks only at its best 200 candidates.
 
 ## Tests
 
-```sh
+```bash
 cargo test -p rimu-search
-cargo clippy -p rimu-search --all-targets -- -D warnings
-```
-
-Semantic tests use the deterministic `HashEmbedder`; no model download.
-
-How long searches take in a synthetic mailbox of 300,000 messages:
-
-```sh
-cargo test --release -p rimu-search --test speed -- --ignored --nocapture
+cargo test --release -p rimu-search --test speed -- --ignored --nocapture   # timing, 300,000 messages
 ```

@@ -68,34 +68,23 @@ final class SecretStoreTests: XCTestCase {
         XCTAssertNil(store.secret(for: ""))
     }
 
-    /// An item that cannot be read is not written over with one from a
-    /// former name, as a missing one is; nor by the copy at the first launch.
-    func testAnUnreadableItemIsLeftAlone() {
-        for isReadable in [false, true] {
-            let written: LockedBox<[String]> = LockedBox([])
-            let read: SecretStore.KeychainLookup = { service, _ in
-                guard service == SecretStore.keychainService else {
-                    return "former"
-                }
-                if isReadable {
-                    return nil
-                }
-                throw SystemKeychain.ReadError(status: errSecInteractionNotAllowed)
-            }
-            let write: SecretStore.KeychainWriter = { service, _, _ in written.update { $0.append(service) } }
-            let expected: [String] = isReadable ? [SecretStore.keychainService] : []
-            let store: SecretStore = SecretStore(
-                dataDirectory: directory, writer: write, remover: { _, _ in }, keychain: read)
-            XCTAssertEqual(store.secret(for: "me@example.com"), "former")
-            XCTAssertEqual(written.value, expected)
+    /// An item that cannot be read counts as none: the file is used.
+    func testAnUnreadableItemFallsThrough() throws {
+        try writeSecret("file", for: "me@example.com")
+        let store: SecretStore = SecretStore(
+            dataDirectory: directory, keychain: { _, _ in throw SystemKeychain.ReadError(status: errSecInteractionNotAllowed) })
+        XCTAssertEqual(store.secret(for: "me@example.com"), "file")
+    }
 
-            written.update { $0 = [] }
-            LegacyMigration.adoptKeychainItemsIfNeeded(
-                preferences: MemoryPreferences(),
-                keychain: LegacyMigration.Keychain(accounts: { _ in ["me@example.com"] }, read: read, write: write),
-                legacyServices: [SecretStore.legacyKeychainServices[0]])
-            XCTAssertEqual(written.value, expected)
-        }
+    /// Removing an account deletes its item, once.
+    func testRemoveDeletesTheItem() throws {
+        let removed: LockedBox<[String]> = LockedBox([])
+        let store: SecretStore = SecretStore(
+            dataDirectory: directory, writer: { _, _, _ in },
+            remover: { service, account in removed.update { $0.append("\(service)|\(account)") } },
+            keychain: { _, _ in nil })
+        try store.remove(for: "me@example.com")
+        XCTAssertEqual(removed.value, ["app.rimu.mail|me@example.com"])
     }
 
     /// Data that is not text is an error with a reason, not a missing item.

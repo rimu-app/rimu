@@ -39,15 +39,15 @@ final class SnapshotModeTests: XCTestCase {
         XCTAssertNotNil(refusal(data: ""))
     }
 
-    /// The app's own directory is refused under every spelling, as are the
-    /// ones of its former names and anything inside them.
+    /// The app's own directory is refused under every spelling, as is
+    /// anything inside it.
     func testRefusesTheAppsOwnDirectory() throws {
         let own: String = support.appendingPathComponent("Rimu").path
         let link: URL = support.appendingPathComponent("link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: URL(fileURLWithPath: own))
         for path in [
             own, own + "/", own + "/store", own.replacingOccurrences(of: "Rimu", with: "rimu"), own + "/../Rimu", link.path,
-            link.path + "/store", support.path + "/Kitte", support.path + "/Shide",
+            link.path + "/store",
         ] {
             XCTAssertNotNil(refusal(data: path), path)
         }

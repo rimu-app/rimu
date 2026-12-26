@@ -338,7 +338,7 @@ pub struct CopyIdentity {
     /// The message's size in bytes, as downloaded.
     pub size: u64,
     /// The message's `Message-ID` as stored: without angle brackets, or
-    /// synthetic (`shide-<hash>@synthetic`) for a message that has none.
+    /// synthetic (`rimu-<hash>@synthetic`) for a message that has none.
     pub message_id: String,
     /// The message's `X-GM-MSGID`, when known.
     pub gmail_id: Option<u64>,

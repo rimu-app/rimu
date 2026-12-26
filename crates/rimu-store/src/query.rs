@@ -589,23 +589,19 @@ pub(crate) fn hidden_from_threads(alias: &str) -> String {
 
 /// SQL condition that is true for what is left here of a draft uploaded
 /// from this app after its copy in Drafts went (it was sent or discarded):
-/// a message with a draft's `Message-ID`, under the app's current name or a
-/// former one, that has no copies or only copies in All Mail. On Gmail a
-/// draft is also in All Mail, that copy is not flagged `\Draft`, and All
-/// Mail is synced after Drafts, so it outlives the copy in Drafts until the
-/// sync gets there. A copy in any other mailbox means the message was filed
-/// or sent under that id, and it is then not a leftover.
+/// a message with a draft's `Message-ID` that has no copies or only copies
+/// in All Mail. On Gmail a draft is also in All Mail, that copy is not
+/// flagged `\Draft`, and All Mail is synced after Drafts, so it outlives the
+/// copy in Drafts until the sync gets there. A copy in any other mailbox
+/// means the message was filed or sent under that id, and it is then not a
+/// leftover.
 ///
 /// Input: the alias of the `message` table in the surrounding query.
 /// Returns the condition text.
 pub(crate) fn leftover_own_draft(alias: &str) -> String {
-    let own_draft = std::iter::once(crate::drafts::MESSAGE_ID_PREFIX)
-        .chain(crate::drafts::LEGACY_MESSAGE_ID_PREFIXES)
-        .map(|prefix| format!("{alias}.message_id LIKE '{prefix}%'"))
-        .collect::<Vec<_>>()
-        .join(" OR ");
+    let prefix = crate::drafts::MESSAGE_ID_PREFIX;
     format!(
-        "(({own_draft})
+        "({alias}.message_id LIKE '{prefix}%'
           AND NOT EXISTS (SELECT 1 FROM mailbox_message lm JOIN mailbox lb ON lb.id = lm.mailbox_id
                           WHERE lm.message_id = {alias}.id AND lb.role IS NOT 'all'))"
     )

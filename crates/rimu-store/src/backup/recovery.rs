@@ -168,10 +168,6 @@ pub(crate) fn unfinished(store: &Path) -> bool {
 /// this again goes on.
 pub fn recover(places: &RecoveryPlaces, now: i64) -> Result<RecoveryReport, BackupError> {
     let work = places.store.join(WORK_DIR);
-    if !unfinished(&places.store) {
-        // A database under the app's former name is this one.
-        crate::db::adopt_legacy_database(&places.store)?;
-    }
     crate::private_dir::create_private_dir(&work)?;
     let _lock = lock(&work)?;
     let messages = BlobStore::open(&places.store.join(BLOBS_DIR))?;

@@ -134,7 +134,6 @@ class ScratchCheckout:
         (framework / "Updater.app").mkdir(parents=True)
         for path in (
             self.products / "Rimu",
-            self.products / "rimu-legacy-spotlight",
             framework / "Autoupdate",
             self.root / "target" / "release" / "librimu_ffi.dylib",
         ):

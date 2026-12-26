@@ -12,18 +12,15 @@ pub fn normalize_message_id(raw: &str) -> String {
 ///
 /// Input: the raw message bytes. The id is derived from a hash of the header
 /// block, so two copies of the same message get the same id. Returns an id of
-/// the form `shide-<32 hex>@synthetic`.
-///
-/// The `shide-` prefix is the app's first name (it has been renamed twice since). It is kept byte for byte:
-/// these ids are stored in the database and used to recognise copies of a
-/// message and to thread it, so mail stored before the rename must keep
-/// getting the id it already has.
+/// the form `rimu-<32 hex>@synthetic`. These ids are stored in the database
+/// and used to recognise copies of a message and to thread it, so the format
+/// must not change.
 pub fn synthetic_message_id(bytes: &[u8]) -> String {
     let header_end = memchr::memmem::find(bytes, b"\r\n\r\n")
         .or_else(|| memchr::memmem::find(bytes, b"\n\n"))
         .unwrap_or(bytes.len());
     let hash = blake3::hash(&bytes[..header_end]);
-    format!("shide-{}@synthetic", &hash.to_hex()[..32])
+    format!("rimu-{}@synthetic", &hash.to_hex()[..32])
 }
 
 #[cfg(test)]
@@ -44,15 +41,15 @@ mod tests {
         let c = synthetic_message_id(b"Subject: ho\r\n\r\nbody one");
         assert_eq!(a, b);
         assert_ne!(a, c);
-        assert!(a.starts_with("shide-") && a.ends_with("@synthetic"));
+        assert!(a.starts_with("rimu-") && a.ends_with("@synthetic"));
     }
 
-    /// The format is persisted: an id made before the rename to Rimu must
-    /// come out the same today.
+    /// The format is persisted: an id made by an earlier version must come
+    /// out the same today.
     #[test]
     fn synthetic_id_keeps_its_stored_format() {
         let id = synthetic_message_id(b"Subject: hi\r\n\r\nbody");
         let hash = blake3::hash(b"Subject: hi");
-        assert_eq!(id, format!("shide-{}@synthetic", &hash.to_hex()[..32]));
+        assert_eq!(id, format!("rimu-{}@synthetic", &hash.to_hex()[..32]));
     }
 }

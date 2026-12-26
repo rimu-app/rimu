@@ -34,26 +34,6 @@ pub(crate) const QUOTED_MARKER: &str = "<!--rimu-quoted-->";
 /// the original it draws the header itself and renders only what follows.
 pub(crate) const ORIGINAL_MARKER: &str = "<!--rimu-original-->";
 
-/// [`QUOTED_MARKER`] as written while the app was called Kitte and, before
-/// that, Shide. Messages in the outbox and sent mail taken back for editing
-/// may still carry one, so they are read; only the current marker is written.
-const LEGACY_QUOTED_MARKERS: [&str; 2] = ["<!--kitte-quoted-->", "<!--shide-quoted-->"];
-
-/// [`ORIGINAL_MARKER`] as written under the app's former names; saved
-/// forward drafts may still carry one. Read, never written.
-const LEGACY_ORIGINAL_MARKERS: [&str; 2] = ["<!--kitte-original-->", "<!--shide-original-->"];
-
-/// Cut a text at a marker in its current or one of its former spellings,
-/// whichever comes first.
-///
-/// Inputs: the text, the current spelling and the former ones. Returns what
-/// precedes and what follows the marker, or `None` when the text has none.
-fn split_at_marker<'a>(text: &'a str, current: &str, legacy: &[&str]) -> Option<(&'a str, &'a str)> {
-    let spellings = std::iter::once(current).chain(legacy.iter().copied());
-    let found = spellings.filter_map(|m| text.find(m).map(|at| (at, m.len()))).min();
-    found.map(|(at, len)| (&text[..at], &text[at + len..]))
-}
-
 /// The comment between a quoted original and the signature that follows it
 /// in the HTML part, when the account puts its signature at the very end.
 /// Like [`QUOTED_MARKER`], neither the original nor the signature can
@@ -423,7 +403,7 @@ fn without_reply_quote(original: &str) -> String {
 /// new reply is. Returns the fragment to store.
 pub(crate) fn clean_quoted(html: &str, trackers: &TrackerList) -> String {
     let clean = |html: &str| sanitize_for_sending(html, trackers).html;
-    let Some((header, original)) = split_at_marker(html, ORIGINAL_MARKER, &LEGACY_ORIGINAL_MARKERS) else {
+    let Some((header, original)) = html.split_once(ORIGINAL_MARKER) else {
         return clean(html);
     };
     let inner = without_reply_quote(original);
@@ -509,7 +489,7 @@ fn parse_utc_date(text: &str) -> Option<i64> {
 /// Input: the quoted HTML. Returns the "Forwarded message" block (empty
 /// when the fragment has no [`ORIGINAL_MARKER`]) and what follows it.
 fn split_header(quoted_html: &str) -> (&str, &str) {
-    match split_at_marker(quoted_html, ORIGINAL_MARKER, &LEGACY_ORIGINAL_MARKERS) {
+    match quoted_html.split_once(ORIGINAL_MARKER) {
         Some((header, original)) => (header, original),
         None => ("", quoted_html),
     }
@@ -587,7 +567,7 @@ pub(crate) fn join_text(markdown: &str, quoted_text: &str) -> String {
 /// Input: the HTML part. Returns the user's part and, when the marker is
 /// there, the quoted fragment after it.
 pub(crate) fn split_html(html: &str) -> (&str, Option<&str>) {
-    match split_at_marker(html, QUOTED_MARKER, &LEGACY_QUOTED_MARKERS) {
+    match html.split_once(QUOTED_MARKER) {
         Some((note, quoted)) => {
             (note, Some(quoted.strip_prefix("\r\n").or(quoted.strip_prefix('\n')).unwrap_or(quoted)))
         }
@@ -797,7 +777,7 @@ mod tests {
             assert_eq!(clean_quoted(&cleaned, trackers), cleaned, "cleaning again changes nothing");
         }
         let cleaned = clean_quoted(&reply, trackers);
-        let (_, original) = split_at_marker(&cleaned, ORIGINAL_MARKER, &[]).unwrap();
+        let (_, original) = cleaned.split_once(ORIGINAL_MARKER).unwrap();
         assert!(without_reply_quote(original).trim().starts_with("<p"), "the frame of the quote is still known");
     }
 
@@ -1075,29 +1055,16 @@ mod tests {
         assert_eq!(split_html("<p>Hi</p>"), ("<p>Hi</p>", None));
     }
 
-    /// Drafts and outbox messages saved while the app was called Kitte or
-    /// Shide carry the markers in their old spelling and are cut at them all
-    /// the same.
+    /// A message is cut at the first marker of each kind.
     #[test]
-    fn markers_written_before_the_rename_are_still_found() {
-        for name in ["kitte", "shide"] {
-            let old = format!(
-                "<p>FYI</p>\n<!--{name}-quoted-->\n<div>From: Anna</div><br>\n<!--{name}-original-->\n<p>Body</p>"
-            );
-            let (note, quoted) = split_html(&old);
-            assert_eq!(note, "<p>FYI</p>\n", "{name}");
-            let quoted = quoted.expect("the old marker is a boundary");
-            assert_eq!(split_header(quoted), ("<div>From: Anna</div><br>\n", "\n<p>Body</p>"), "{name}");
-        }
-        // What is written today uses the new spelling only.
-        let new = join_html("<p>FYI</p>\n", "<p>Body</p>");
-        assert!(new.contains("<!--rimu-quoted-->") && !new.contains("shide") && !new.contains("kitte"));
-        assert_eq!(split_html(&new), ("<p>FYI</p>\n", Some("<p>Body</p>")));
-        // The first marker wins whichever spelling it has.
-        let both = "a<!--rimu-quoted-->b<!--shide-quoted-->c";
-        assert_eq!(split_html(both), ("a", Some("b<!--shide-quoted-->c")));
-        let older_first = "a<!--shide-quoted-->b<!--kitte-quoted-->c";
-        assert_eq!(split_html(older_first), ("a", Some("b<!--kitte-quoted-->c")));
+    fn the_first_marker_is_the_boundary() {
+        let html = join_html("<p>FYI</p>\n", &format!("<div>From: Anna</div><br>\n{ORIGINAL_MARKER}\n<p>Body</p>"));
+        let (note, quoted) = split_html(&html);
+        assert_eq!(note, "<p>FYI</p>\n");
+        let quoted = quoted.expect("the marker is a boundary");
+        assert_eq!(split_header(quoted), ("<div>From: Anna</div><br>\n", "\n<p>Body</p>"));
+        let twice = format!("a{QUOTED_MARKER}b{QUOTED_MARKER}c");
+        assert_eq!(split_html(&twice), ("a", Some(format!("b{QUOTED_MARKER}c").as_str())));
     }
 
     #[test]

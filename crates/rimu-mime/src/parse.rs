@@ -605,7 +605,7 @@ https://click.example.com/?qs=1\r\n\r\nWrite to <editor@example.com>";
     fn synthesizes_a_stable_message_id() {
         let a = parse_message(b"Subject: hi\r\n\r\nbody\r\n", &no_extract).unwrap();
         let b = parse_message(b"Subject: hi\r\n\r\nbody\r\n", &no_extract).unwrap();
-        assert!(a.message_id.starts_with("shide-"), "the stored prefix from before the rename is kept");
+        assert!(a.message_id.starts_with("rimu-"));
         assert_eq!(a.message_id, b.message_id);
     }
 

@@ -1,8 +1,8 @@
 //! One full sync pass of an account over IMAP.
 //!
-//! This is the baseline algorithm that works on every server: compare UID
-//! lists, download what is missing newest-first, drop what is gone and
-//! refresh flags. CONDSTORE / QRESYNC shortcuts build on top of it later.
+//! The algorithm works on every server: compare UID lists, download what is
+//! missing newest-first, drop what is gone and refresh flags. A mailbox that
+//! is certain to be unchanged is skipped (see [`is_unchanged`]).
 
 use std::collections::{HashMap, HashSet};
 
@@ -885,7 +885,7 @@ async fn stored_copies_match<S: ImapStream>(
 fn same_message_id(stored: &str, server: Option<&[u8]>) -> bool {
     let server = server.map(|raw| String::from_utf8_lossy(raw).into_owned()).unwrap_or_default();
     let server = server.trim().trim_start_matches('<').trim_end_matches('>').trim();
-    if stored.ends_with("@synthetic") && stored.starts_with("shide-") {
+    if stored.ends_with("@synthetic") && stored.starts_with("rimu-") {
         server.is_empty()
     } else {
         server == stored

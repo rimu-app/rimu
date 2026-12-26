@@ -13,7 +13,6 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "Rimu", targets: ["Rimu"]),
-        .executable(name: "rimu-legacy-spotlight", targets: ["rimu-legacy-spotlight"]),
         .library(name: "RimuCore", targets: ["RimuCore"]),
         .library(name: "RimuUI", targets: ["RimuUI"]),
     ],
@@ -43,9 +42,6 @@ let package = Package(
         ),
         // The SwiftUI app entry point; kept tiny.
         .executableTarget(name: "Rimu", dependencies: ["RimuUI"], path: "Sources/Rimu", swiftSettings: strictSettings),
-        // Removes the Spotlight entries of the app's former identity; see package.sh.
-        .executableTarget(
-            name: "rimu-legacy-spotlight", path: "Sources/RimuLegacySpotlight", swiftSettings: strictSettings),
         .testTarget(name: "RimuCoreTests", dependencies: ["RimuCore"], path: "Tests/RimuCoreTests"),
         .testTarget(
             name: "RimuUITests",

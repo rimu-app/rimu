@@ -1,58 +1,31 @@
 # rimu-store
 
-Rimu's local store: a SQLite database for metadata and a tree of raw message
-files for everything else.
+Rimu's local store: a SQLite database for metadata and one file per message.
 
 ```
-<dir>/rimu.db                         accounts, mailboxes, messages, copies, threads
-<dir>/messages/ab/cd/<blake3 hex>.eml.zst  one file per unique message, zstd
-<dir>/recovery/                        only while a damaged database is replaced
-<dir>/damage-seen                      damage was met; the next open checks everything
+<dir>/rimu.db                              accounts, mailboxes, messages, copies, threads, queues
+<dir>/messages/ab/cd/<blake3 hex>.eml.zst  one raw message, compressed with zstd
+<dir>/recovery/                            only while a damaged database is replaced
+<dir>/damage-seen                          damage was met; the next open checks everything
 ```
 
-- A message file is the raw message compressed with zstd (`zstd -d` gives the
-  message back); its name is the BLAKE3 hash of the uncompressed bytes, and `ab`
-  and `cd` are the first two bytes of that hash. A store written before
-  compression has plain `<blake3 hex>.eml` files, which are still read and are
-  converted in the background (`blobs.rs`).
-- A message is one row and one file, however many mailboxes or labels hold it.
-  Each server-side copy is a `mailbox_message` row (mailbox, UID, flags).
-- A reply or forward sent from here marks the original (`sent_marks.rs`):
-  the message row keeps the mark, whatever the server reports, and the change
-  is queued for the server like any other flag. Rows add it to the flags of
-  the copies.
-- Message row ids are dense and never reused. They are the `DocId`s of the
-  search indexes, and `mailbox_docs` / `flagged_docs` / `marked_docs` /
-  `snoozed_docs` return them as `DocSet` allow-lists for `in:`, `label:` and
-  `is:` filters.
-- Threads are built at ingest from `Message-ID`, `References` and
-  `In-Reply-To`; threads merge when a late message links them.
-- `remove_copy` only forgets a copy. `purge_orphans(account)` deletes that
-  account's messages with no copies left and returns their ids, so the
-  caller can drop them from the indexes. Run it at the end of the account's
-  sync pass. `retire_mailboxes` deletes
-  mailboxes the server no longer has with their copies (not one with queued
-  work or a placeholder copy in it); their messages also wait for
-  `purge_orphans`.
-- User actions wait in `action` until the server has them. Actions on many
-  messages (`batches.rs`, "mark all as read") are queued, sent and undone as
-  one batch. So is deleting for good (`deletions.rs`), which takes the exact
-  copies the user confirmed and only from Trash and Spam.
-- `src/scans.rs` keeps the queue of attachments that may be scans and the
-  text recognized in them, once per file. `start_scan` commits before a file
-  is handed to the recognizer, so a file that ends the app is given up after
-  two attempts. The rows go with the message's attachment rows.
-- Writes go through one connection; reads use pooled read-only connections
-  (WAL), so lists stay responsive while sync writes.
-- Migrations are numbered files in `migrations/`, applied by
-  `PRAGMA user_version`. Add a new file and list it in `src/schema.rs`.
-- What exists only in the database (accounts, rules, templates, drafts, ...)
-  can be written to a file and put back: `back_up_if_due`, `export_backup`,
-  `restore_backup`. `recover` replaces a damaged database;
-  `StoreError::problem` says whether it is damaged or something else is
-  wrong. A new table or column must be backed up or named as left out in
-  `src/backup/snapshot_tests.rs`. See "Backup and recovery" in
-  `docs/architecture.md`.
+A message file is named by the BLAKE3 hash of the uncompressed message, and
+`zstd -d` gives the message back.
+
+- **One message, many copies.** A message is one row and one file, however many
+  mailboxes or labels hold it. Each copy on the server is a `mailbox_message`
+  row with its mailbox, UID and flags. `remove_copy` forgets a copy only;
+  `purge_orphans` deletes messages with no copies left, at the end of a sync.
+- **Row ids are the search indexes' `DocId`s**: dense and never reused.
+  `mailbox_docs`, `flagged_docs` and the like return sets of them, which is how
+  `in:`, `label:` and `is:` filters reach the search.
+- **Threads** are built from `Message-ID`, `References` and `In-Reply-To`, and
+  merge when a late message links them.
+- **User actions** wait in the `action` table until the server has them.
+  Actions on many messages are queued, sent and undone as one batch. Deleting
+  for good takes only the copies the user confirmed, from Trash and Spam.
+- **Reads never wait for sync**: writes go through one connection, reads use
+  pooled read-only ones (WAL).
 
 ```rust
 let store = Store::open(dir)?;
@@ -63,8 +36,17 @@ let done = store.ingest(&Location { mailbox: inbox, uid: 1, flags: Flags::defaul
 let rows = store.list_mailbox(inbox, 0, 50)?;
 ```
 
+## Changing the schema
+
+Migrations are numbered files in `migrations/`, applied by
+`PRAGMA user_version`: add a file and list it in `src/schema.rs`. What exists
+only in the database (accounts, rules, templates, drafts, ...) is
+[backed up](../../docs/architecture.md#backup-and-recovery), so a new table or
+column must be backed up or named as left out in
+`src/backup/snapshot_tests.rs`.
+
 ## Tests
 
-```
+```bash
 cargo test -p rimu-store
 ```

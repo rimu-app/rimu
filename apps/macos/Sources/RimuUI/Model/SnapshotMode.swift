@@ -43,9 +43,7 @@ public enum SnapshotMode {
             return "A snapshot run (\(directoryKey)) does not open the app's own data directory. \(hint)"
         }
         let directory: URL = URL(fileURLWithPath: (named as NSString).expandingTildeInPath, isDirectory: true)
-        let names: [String] = ["Rimu"] + LegacyMigration.formerNames.map(\.name)
-        let own: [URL] = names.map { applicationSupport.appendingPathComponent($0, isDirectory: true) }
-        guard own.contains(where: { isSame(directory, orInside: $0) }) else {
+        guard isSame(directory, orInside: applicationSupport.appendingPathComponent("Rimu", isDirectory: true)) else {
             return nil
         }
         return "A snapshot run (\(directoryKey)) does not open the app's own data directory, \(directory.path). \(hint)"

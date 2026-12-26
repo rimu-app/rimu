@@ -237,9 +237,7 @@ impl Restore<'_> {
             Origin::Own => return Ok(Some(id)),
             Origin::ChosenFile => {}
         }
-        let ours = std::iter::once(crate::drafts::MESSAGE_ID_PREFIX)
-            .chain(crate::drafts::LEGACY_MESSAGE_ID_PREFIXES)
-            .any(|prefix| id.starts_with(prefix));
+        let ours = id.starts_with(crate::drafts::MESSAGE_ID_PREFIX);
         let taken: bool = self.tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM message WHERE account_id = ?1 AND message_id = ?2)
                  OR EXISTS (SELECT 1 FROM draft_tombstone WHERE account_id = ?1 AND message_id = ?2)",

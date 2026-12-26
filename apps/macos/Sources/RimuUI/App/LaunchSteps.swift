@@ -54,27 +54,14 @@ extension LaunchSteps {
         automaticBackups(dataDir: directory.path).first { (try? backupSummary(path: $0.path)) != nil }?.date
     }
 
-    /// Move over what a former name of the app left, resolve the data
-    /// directory and read Increase Contrast before the first window draws.
+    /// Resolve the data directory and read Increase Contrast before the
+    /// first window draws.
     ///
-    /// - Returns: The directory, or why Rimu cannot start.
+    /// - Returns: The directory.
     private static func prepareLive() async -> Preparation {
-        // First launch after a rename (from Kitte, or from Shide): the data
-        // directory and the Keychain items move over before anything is opened.
-        if let former = LegacyMigration.blockingLegacyApp() {
-            return .blocked(LegacyMigration.legacyAppRunningMessage(former))
-        }
-        let directory: DataDirectory = DataDirectory.resolve()
-        if SpotlightIndex.wants(
-            environment: ProcessInfo.processInfo.environment, bundleIdentifier: Bundle.main.bundleIdentifier)
-        {
-            // Only the packaged app on its own data: development runs leave the Keychain and Spotlight alone.
-            _ = try? await Background.run { LegacyMigration.adoptKeychainItemsIfNeeded(preferences: UserDefaults.standard) }
-            LegacySpotlightCleanup.runIfNeeded(preferences: UserDefaults.standard)
-        }
         // Read before the first window draws and followed live.
         DisplayContrast.shared.followSystem()
-        return .directory(directory)
+        return .directory(DataDirectory.resolve())
     }
 
     /// Make the window model with the system's pieces, and its theme.

@@ -4,7 +4,7 @@ import XCTest
 
 @testable import RimuUI
 
-/// The secrets of a removed account when the Keychain does not delete all of them.
+/// The secrets of a removed account when the Keychain does not delete them.
 @MainActor
 final class LeftSecretsTests: XCTestCase {
     /// A Keychain in memory whose items can refuse to be deleted.
@@ -48,18 +48,13 @@ final class LeftSecretsTests: XCTestCase {
                 })
         }
 
-        /// Put a secret under every service name.
+        /// Put a secret in.
         ///
         /// - Parameter account: The address.
         func fill(_ account: String) {
-            for service in LeftSecretsTests.services {
-                stored.update { $0["\(service)|\(account)"] = "s3cret" }
-            }
+            stored.update { $0["\(SecretStore.keychainService)|\(account)"] = "s3cret" }
         }
     }
-
-    /// The service names a secret may be under.
-    private nonisolated static let services: [String] = [SecretStore.keychainService] + SecretStore.legacyKeychainServices
 
     /// A model over a fake core with the accounts "one" and "two".
     ///
@@ -82,21 +77,18 @@ final class LeftSecretsTests: XCTestCase {
         return (service, model)
     }
 
-    /// Each service name is tried whichever of them fails, and the error names what is left, without the secret.
-    func testEveryServiceIsTried() {
-        for refused in Self.services {
-            let items: Items = Items()
-            items.fill("me@example.com")
-            items.refused.update { $0 = [refused] }
-            XCTAssertThrowsError(try items.secrets.remove(for: "me@example.com")) { error in
-                XCTAssertEqual((error as? SecretStore.RemovalError)?.failures.map(\.service), [refused])
-                XCTAssertTrue(error.localizedDescription.contains(refused))
-                XCTAssertFalse(error.localizedDescription.contains("s3cret"))
-                XCTAssertFalse(error.localizedDescription.contains("save"), "it was not saving")
-            }
-            XCTAssertEqual(items.deletions.value, Self.services.map { "\($0)|me@example.com" })
-            XCTAssertEqual(Array(items.stored.value.keys), ["\(refused)|me@example.com"])
+    /// The error of a refused deletion names the item, without the secret.
+    func testARefusedDeletionNamesTheItem() {
+        let items: Items = Items()
+        items.fill("me@example.com")
+        items.refused.update { $0 = [SecretStore.keychainService] }
+        XCTAssertThrowsError(try items.secrets.remove(for: "me@example.com")) { error in
+            XCTAssertEqual((error as? SecretStore.RemovalError)?.service, SecretStore.keychainService)
+            XCTAssertTrue(error.localizedDescription.contains(SecretStore.keychainService))
+            XCTAssertFalse(error.localizedDescription.contains("s3cret"))
+            XCTAssertFalse(error.localizedDescription.contains("save"), "it was not saving")
         }
+        XCTAssertEqual(items.stored.value.count, 1)
     }
 
     /// The account is removed all the same, the Activity log says what is
@@ -248,11 +240,10 @@ final class LeftSecretsTests: XCTestCase {
     }
 
     /// When the account cannot be added, what the Keychain held before is
-    /// there again: another item, only a former name's, or nothing.
+    /// there again: another item, or nothing.
     func testAnAccountThatCannotBeAdded() async throws {
         let current: String = "\(SecretStore.keychainService)|new@example.com"
-        let former: String = "\(SecretStore.legacyKeychainServices[0])|new@example.com"
-        for before in [[:], [current: "older"], [former: "oldest"]] {
+        for before in [[:], [current: "older"]] {
             let items: Items = Items()
             items.stored.update { $0 = before }
             let (service, model) = await launch(items, MemoryPreferences())

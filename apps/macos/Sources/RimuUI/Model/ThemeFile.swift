@@ -84,9 +84,7 @@ public enum ThemeFile {
             let json: Any = try? JSONSerialization.jsonObject(with: data, options: [])
         else { throw ThemeFileError.notJSON }
         guard let object = json as? [String: Any] else { throw ThemeFileError.notAnObject }
-        // Files written while the app was called Kitte or Shide say `kitte_theme` or `shide_theme`; all are read.
-        let versionKey: String? = (["rimu_theme"] + legacyVersionKeys).first { object[$0] != nil }
-        guard isVersionOne(versionKey.flatMap { object[$0] }) else {
+        guard isVersionOne(object["rimu_theme"]) else {
             throw ThemeFileError.unsupportedVersion
         }
         guard let rawName = object["name"] as? String else { throw ThemeFileError.badName }
@@ -132,10 +130,6 @@ public enum ThemeFile {
         // Only strings, numbers and dictionaries: serialisation cannot fail.
         return (try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])) ?? Data()
     }
-
-    /// The version keys of theme files from when the app was called Kitte
-    /// and Shide, newest first. Read when `rimu_theme` is absent; never written.
-    static let legacyVersionKeys: [String] = ["kitte_theme", "shide_theme"]
 
     /// Whether `rimu_theme` is the number 1 (not `true`, not "1").
     ///

@@ -18,14 +18,6 @@ use crate::unreadable_files::UnreadableFiles;
 
 /// File name of the SQLite database inside the store directory.
 pub(crate) const DB_NAME: &str = "rimu.db";
-/// The database's file names while the app was called Kitte and, before
-/// that, Shide (newest first). A store that still has one is renamed when it
-/// is opened.
-const LEGACY_DB_NAMES: [&str; 2] = ["kitte.db", "shide.db"];
-/// What SQLite appends to the database's name for its write-ahead log and
-/// shared-memory files, then nothing for the database itself. The database
-/// goes last, so an interrupted rename is picked up again on the next open.
-const DB_FILE_SUFFIXES: [&str; 3] = ["-wal", "-shm", ""];
 /// Directory of raw message files inside the store directory.
 pub(crate) const BLOBS_DIR: &str = "messages";
 /// Directory inside the store's with the files of templates (see `templates.rs`).
@@ -90,11 +82,10 @@ impl Store {
     fn open_with(dir: &Path, backups: Option<&Path>) -> Result<Self> {
         crate::private_dir::create_private_dir(dir)?;
         // First of all: until a recovery is finished, a missing database is
-        // no reason to take up an older one or to make a new one.
+        // no reason to make a new one.
         if crate::backup::unfinished(dir) {
             return Err(StoreError::Damaged("its recovery was not finished".into()));
         }
-        adopt_legacy_database(dir)?;
         let db_path = dir.join(DB_NAME);
         damage::check_file(&db_path, &dir.join(BLOBS_DIR))?;
         let writer = connect(&db_path)?;
@@ -283,44 +274,6 @@ fn back_up_before_update(conn: &Connection, files: (&BlobStore, &Path), backups:
     }
 }
 
-/// Give a database stored under the app's former name its current name.
-///
-/// Input: the store directory. When it has `kitte.db` or `shide.db` (the
-/// newest former name that exists is taken) and no `rimu.db`, the database
-/// is renamed together with its write-ahead log, so commits that only the
-/// log holds come along. A directory that already has `rimu.db` is left
-/// alone. Returns an error when a file cannot be renamed or looked for; the
-/// store is then not opened, so a new empty database never takes the place
-/// of the existing one.
-pub(crate) fn adopt_legacy_database(dir: &Path) -> Result<()> {
-    let is_there = |name: &str| {
-        let path = dir.join(name);
-        path.try_exists().map_err(|e| StoreError::io(&path, e))
-    };
-    if is_there(DB_NAME)? {
-        return Ok(());
-    }
-    let mut found = None;
-    for name in LEGACY_DB_NAMES {
-        if is_there(name)? {
-            found = Some(name);
-            break;
-        }
-    }
-    let Some(legacy_name) = found else { return Ok(()) };
-    for suffix in DB_FILE_SUFFIXES {
-        let from = dir.join(format!("{legacy_name}{suffix}"));
-        let to = dir.join(format!("{DB_NAME}{suffix}"));
-        match std::fs::rename(&from, &to) {
-            Ok(()) => {}
-            // The log files exist only while there is something in them.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !suffix.is_empty() => {}
-            Err(e) => return Err(StoreError::io(&from, e)),
-        }
-    }
-    Ok(())
-}
-
 /// Apply the per-connection settings shared by the writer and readers.
 ///
 /// Input: a freshly opened connection. Returns an error if a pragma fails.
@@ -337,90 +290,6 @@ fn configure(conn: &Connection) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A store written before a rename opens with everything in it, also
-    /// what only its write-ahead log holds, and under the new file name.
-    #[test]
-    fn a_database_under_a_former_name_is_adopted_with_its_log() {
-        for legacy_name in LEGACY_DB_NAMES {
-            let dir = tempfile::tempdir().unwrap();
-            {
-                let store = Store::open(dir.path()).unwrap();
-                store
-                    .write(|tx| {
-                        tx.execute("INSERT INTO account (email) VALUES ('me@example.com')", [])?;
-                        Ok(())
-                    })
-                    .unwrap();
-                // Copy the files as they are with the store still open, so the
-                // insert is in the log and not yet in the database file.
-                for suffix in ["", "-wal"] {
-                    std::fs::copy(
-                        dir.path().join(format!("{DB_NAME}{suffix}")),
-                        dir.path().join(format!("{legacy_name}{suffix}")),
-                    )
-                    .unwrap();
-                }
-            }
-            for suffix in DB_FILE_SUFFIXES {
-                let _ = std::fs::remove_file(dir.path().join(format!("{DB_NAME}{suffix}")));
-            }
-            let count = |store: &Store| -> i64 {
-                store.read(|conn| Ok(conn.query_row("SELECT count(*) FROM account", [], |r| r.get(0))?)).unwrap()
-            };
-            let store = Store::open(dir.path()).unwrap();
-            assert_eq!(count(&store), 1, "{legacy_name}");
-            assert!(dir.path().join(DB_NAME).exists());
-            assert!(!dir.path().join(legacy_name).exists());
-            assert!(!dir.path().join(format!("{legacy_name}-wal")).exists());
-            drop(store);
-            assert_eq!(count(&Store::open(dir.path()).unwrap()), 1, "opening again changes nothing");
-        }
-    }
-
-    /// A rename interrupted after the log moved is finished on the next open.
-    #[test]
-    fn an_interrupted_adoption_is_finished() {
-        for legacy_name in LEGACY_DB_NAMES {
-            let dir = tempfile::tempdir().unwrap();
-            drop(Store::open(dir.path()).unwrap());
-            std::fs::rename(dir.path().join(DB_NAME), dir.path().join(legacy_name)).unwrap();
-            std::fs::write(dir.path().join(format!("{DB_NAME}-shm")), b"").unwrap();
-            drop(Store::open(dir.path()).unwrap());
-            assert!(dir.path().join(DB_NAME).exists() && !dir.path().join(legacy_name).exists(), "{legacy_name}");
-        }
-    }
-
-    /// With both files present the current one is used and the old one stays.
-    #[test]
-    fn a_current_database_wins_over_a_former_one() {
-        for legacy_name in LEGACY_DB_NAMES {
-            let dir = tempfile::tempdir().unwrap();
-            drop(Store::open(dir.path()).unwrap());
-            std::fs::write(dir.path().join(legacy_name), b"left alone").unwrap();
-            drop(Store::open(dir.path()).unwrap());
-            assert_eq!(std::fs::read(dir.path().join(legacy_name)).unwrap(), b"left alone", "{legacy_name}");
-        }
-    }
-
-    /// With databases under both former names, the newer name is the one
-    /// the app last used: it is adopted and the older file stays.
-    #[test]
-    fn the_newest_former_database_is_the_one_adopted() {
-        let dir = tempfile::tempdir().unwrap();
-        {
-            let store = Store::open(dir.path()).unwrap();
-            store.write(|tx| Ok(tx.execute("INSERT INTO account (email) VALUES ('me@example.com')", [])?)).unwrap();
-        }
-        std::fs::rename(dir.path().join(DB_NAME), dir.path().join("kitte.db")).unwrap();
-        std::fs::write(dir.path().join("shide.db"), b"left alone").unwrap();
-        let store = Store::open(dir.path()).unwrap();
-        let count: i64 =
-            store.read(|conn| Ok(conn.query_row("SELECT count(*) FROM account", [], |r| r.get(0))?)).unwrap();
-        assert_eq!(count, 1);
-        assert!(!dir.path().join("kitte.db").exists());
-        assert_eq!(std::fs::read(dir.path().join("shide.db")).unwrap(), b"left alone");
-    }
 
     #[test]
     fn opens_twice_and_rolls_back_failed_writes() {
