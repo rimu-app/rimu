@@ -213,6 +213,50 @@ final class AccountShapeTests: XCTestCase {
         XCTAssertEqual(found, Set(exceptions.keys))
     }
 
+    /// Of the built-in themes only Mono draws every shape in one colour. An
+    /// imported theme does when its six colours are equal in light and dark.
+    func testThemesWithOneShapeColour() throws {
+        XCTAssertEqual(BuiltInThemes.all.filter(\.hasOneShapeColor).map(\.name), ["Mono"])
+
+        /// A theme whose shapes are grey in light mode.
+        ///
+        /// - Parameter darkBlue: The blue shape in dark mode, where the others are #C4C4C4.
+        /// - Returns: The theme, read from a file.
+        func theme(darkBlue: String) throws -> Theme {
+            let names: [String] = ["blue", "green", "amber", "coral", "pink", "violet"]
+            let light: [String: String] = Dictionary(uniqueKeysWithValues: names.map { ("marker/\($0)", "#4F4F4F") })
+            var dark: [String: String] = Dictionary(uniqueKeysWithValues: names.map { ("marker/\($0)", "#C4C4C4") })
+            dark["marker/blue"] = darkBlue
+            let file: [String: Any] = ["rimu_theme": 1, "name": "Grey", "light": light, "dark": dark]
+            return try ThemeFile.parse(JSONSerialization.data(withJSONObject: file), origin: .builtIn)
+        }
+        XCTAssertTrue(try theme(darkBlue: "#C4C4C4").hasOneShapeColor)
+        XCTAssertFalse(try theme(darkBlue: "#89B4FA").hasOneShapeColor, "the colours differ in dark mode")
+    }
+
+    /// The colours follow the shapes while a shape is chosen, but not in a
+    /// theme that draws them all alike; they are back in the next theme.
+    func testColoursAreOfferedOnlyWhereTheyDiffer() {
+        defer { ActiveTheme.shared.apply(BuiltInThemes.standard) }
+
+        /// The width of the shape row: 188 for six cells, 397 with the divider and six colours.
+        ///
+        /// - Parameter chosen: The chosen shape.
+        /// - Returns: The width in points.
+        func width(_ chosen: AccountShape?) -> CGFloat {
+            NSHostingView(rootView: AccountShapePicker(chosen: chosen, onChooseKind: { _ in }, onChooseColor: { _ in }))
+                .fittingSize.width
+        }
+        let shape: AccountShape = AccountShape(kind: .circle, color: .coral)
+        ActiveTheme.shared.apply(BuiltInThemes.arctic)
+        XCTAssertEqual(width(nil), 188)
+        XCTAssertEqual(width(shape), 397)
+        ActiveTheme.shared.apply(BuiltInThemes.mono)
+        XCTAssertEqual(width(shape), 188)
+        ActiveTheme.shared.apply(BuiltInThemes.rimu)
+        XCTAssertEqual(width(shape), 397)
+    }
+
     /// A shape stands at 3:1 or more on the fills of sidebar and list
     /// rows, hovered and selected too, in every built-in set.
     func testMarkersStandOutOnRows() {

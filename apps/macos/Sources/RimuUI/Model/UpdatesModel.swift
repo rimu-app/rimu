@@ -96,16 +96,21 @@ public final class UpdatesModel {
     /// Build the app's model from the main bundle and the environment.
     ///
     /// - Returns: The model with Sparkle where `UpdateFeed.isConfigured`,
-    ///   the sample in a snapshot run, and no updater otherwise.
+    ///   the sample in a snapshot run, and no updater otherwise or in the
+    ///   App Store build.
     private static func makeShared() -> UpdatesModel {
         let info: [String: Any] = Bundle.main.infoDictionary ?? [:]
         let environment: [String: String] = ProcessInfo.processInfo.environment
         if SnapshotMode.isOn(environment: environment) {
             return UpdatesModel(service: SampleUpdateService(), version: "1.0", build: "160")
         }
+        #if APP_STORE
+        let service: (any UpdateService)? = nil
+        #else
         let service: (any UpdateService)? =
             UpdateFeed.isConfigured(info: info, bundleURL: Bundle.main.bundleURL, environment: environment)
             ? SparkleUpdateService() : nil
+        #endif
         return UpdatesModel(
             service: service,
             version: info["CFBundleShortVersionString"] as? String,

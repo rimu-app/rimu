@@ -25,8 +25,16 @@ RELEASES = "https://github.com/rimu-app/rimu/releases/download"
 # partial Info.plist does not exist.
 STUBS = {
     "swift": """case "$*" in *--show-bin-path*) echo "$STUB_BIN" ;; esac""",
-    "codesign": "exit 0",
+    # Keeps the entitlements an app is signed with where $STUB_ENTITLEMENTS says.
+    "codesign": """while [ $# -gt 0 ]; do
+    [ "$1" = --entitlements ] && [ -n "$STUB_ENTITLEMENTS" ] && cp "$2" "$STUB_ENTITLEMENTS"
+    shift
+done
+exit 0""",
     "install_name_tool": "exit 0",
+    "productbuild": """for last in "$@"; do :; done; echo pkg > "$last\"""",
+    # `security cms -D -i profile`: the profile of the tests is the property list itself.
+    "security": """[ "$1 $2 $3" = "cms -D -i" ] || exit 64; cat "$4\"""",
     "otool": """if [ "$1" = -D ]; then echo "$2:"; echo /old/librimu_ffi.dylib; fi""",
     "xcrun": """case "$1" in
 actool)
@@ -113,7 +121,7 @@ class ScratchCheckout:
         write_tool(self.macos / "build-core.sh", "#!/bin/sh\n")
         shutil.copytree(MACOS / "scripts", self.macos / "scripts", ignore=shutil.ignore_patterns("tests", "__pycache__"))
         (self.macos / "Packaging").mkdir()
-        for name in ("Info.plist", "Rimu.entitlements"):
+        for name in ("Info.plist", "Rimu.entitlements", "RimuAppStore.entitlements", "container-migration.plist"):
             shutil.copy(MACOS / "Packaging" / name, self.macos / "Packaging" / name)
         for name in ("Cargo.toml", "LICENSE", "THIRD_PARTY_NOTICES.md"):
             shutil.copy(ROOT / name, self.root / name)

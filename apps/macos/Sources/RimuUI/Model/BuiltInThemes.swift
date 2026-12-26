@@ -24,7 +24,7 @@ public enum BuiltInThemes {
     public static let standard: Theme = mono
 
     /// Every built-in theme, in picker order.
-    public static let all: [Theme] = [arctic, rimu, solarized, catppuccin, monokai, mono]
+    public static let all: [Theme] = [mono, arctic, rimu, solarized, catppuccin, monokai]
 
     /// The built-in theme with a name, ignoring case.
     ///

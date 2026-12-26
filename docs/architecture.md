@@ -73,7 +73,7 @@ says that something changed.
 | OpenPGP | `pgp` (rPGP) | Pure Rust with a permissive licence; Rimu needs no GnuPG |
 | S/MIME | macOS Security framework | Uses the Mac's certificates and keys, smart cards included |
 | OAuth | Own PKCE flow with a local redirect | Two requests for two providers; client ids are not in the repository |
-| App updates | Sparkle | Replacing a running signed app has many edge cases |
+| App updates | Sparkle, except in the build for the App Store | Replacing a running signed app has many edge cases |
 
 ## Rules for dependencies
 

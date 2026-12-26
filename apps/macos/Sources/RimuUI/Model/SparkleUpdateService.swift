@@ -1,3 +1,4 @@
+#if !APP_STORE
 import Foundation
 import Sparkle
 
@@ -65,3 +66,4 @@ final class SparkleUpdateService: NSObject, UpdateService, SPUUpdaterDelegate {
         Task { @MainActor in self.onChange?() }
     }
 }
+#endif

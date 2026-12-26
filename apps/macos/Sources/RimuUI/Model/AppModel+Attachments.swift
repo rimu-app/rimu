@@ -139,7 +139,7 @@ extension AppModel {
     /// and only then moved over it, so when the mark cannot be set or does
     /// not take the save fails and an existing file there is left as it was.
     /// On a volume that provably cannot hold the mark the file is saved
-    /// without it (see `AttachmentSession.saveMarked(_:in:install:)`).
+    /// without it (see `AttachmentSession.saveMarked(_:to:stagingFolder:)`).
     ///
     /// - Parameters:
     ///   - source: Where it comes from.
@@ -153,9 +153,7 @@ extension AppModel {
             let data: Data = file.data
             let session: AttachmentSession = attachmentSession
             _ = try await Background.run {
-                try session.saveMarked(data, in: destination.deletingLastPathComponent()) { file in
-                    try AttachmentSession.install(file, replacing: destination)
-                }
+                try session.saveMarked(data, to: destination)
             }
             return true
         } catch {
