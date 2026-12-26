@@ -52,7 +52,7 @@ pub(super) mod tables {
     };
     pub const RULE: Table = Table {
         name: "rule",
-        columns: &["id", "account_id", "name", "enabled", "match_mode", "position"],
+        columns: &["id", "account_id", "name", "enabled", "match_mode", "position", "key", "revision"],
         key: &["id"],
     };
     pub const RULE_CONDITION: Table = Table {
@@ -451,15 +451,14 @@ fn accounts(
     (accounts, unread)
 }
 
-/// The rules by account, in the order they run. A rule whose conditions or
-/// actions could not all be read is left out: with a condition missing it
+/// The rules by account, in the order they run. One of which a condition, an
+/// action or a folder may be missing is marked so: with a condition less it
 /// would match mail it was not written for.
 fn rules(reader: &mut Reader<'_>, mailboxes: &HashMap<i64, MailboxData>) -> HashMap<i64, Vec<RuleData>> {
     let mut rows = reader.rows(&tables::RULE);
     rows.sort_by_key(|row| (row.int("position"), row.int("id")));
     let mut conditions = reader.rows_by(&tables::RULE_CONDITION, "rule_id");
     let mut actions = reader.rows_by(&tables::RULE_ACTION, "rule_id");
-    let whole = |rows: &[RawRow]| rows.iter().zip(0i64..).all(|(row, at)| row.int("ord") == Some(at));
     let parts_missing = reader.incomplete.contains(tables::RULE_CONDITION.name)
         || reader.incomplete.contains(tables::RULE_ACTION.name);
     let mut by_account: HashMap<i64, Vec<RuleData>> = HashMap::new();
@@ -467,13 +466,15 @@ fn rules(reader: &mut Reader<'_>, mailboxes: &HashMap<i64, MailboxData>) -> Hash
         let (Some(id), Some(account)) = (row.int("id"), row.int("account_id")) else { continue };
         let conditions = conditions.remove(&id).unwrap_or_default();
         let actions = actions.remove(&id).unwrap_or_default();
-        if parts_missing && !(whole(&conditions) && whole(&actions)) {
-            continue;
-        }
+        let folder_missing =
+            actions.iter().filter_map(|part| part.int("mailbox_id")).any(|id| !mailboxes.contains_key(&id));
         by_account.entry(account).or_default().push(RuleData {
-            name: row.text_or_empty("name"),
+            key: row.text_or_empty("key"),
+            revision: row.text_or_empty("revision"),
             // Its last parts may be among the rows that could not be read.
-            enabled: row.flag("enabled", false) && !parts_missing,
+            is_partial: parts_missing || folder_missing,
+            name: row.text_or_empty("name"),
+            enabled: row.flag("enabled", false),
             match_mode: row.text_or_empty("match_mode"),
             conditions: conditions
                 .iter()

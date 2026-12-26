@@ -16,7 +16,7 @@
 //! message whose delivery is unknown, for it may have gone out after the
 //! backup was made.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 
 use rusqlite::{params, Transaction};
 
@@ -113,12 +113,10 @@ struct Restore<'a> {
     now: i64,
     /// The message files that are on disk, by hash (hex).
     files: &'a HashSet<String>,
-    /// The tables of a damaged database whose rows are being completed.
-    incomplete: &'a BTreeSet<String>,
     /// The files found missing so far, by hash (hex).
     missing: HashSet<String>,
-    /// The permanent keys of the drafts and unsent messages that are in the
-    /// store by now.
+    /// The permanent keys of the drafts, unsent messages and rules that are
+    /// in the store by now.
     keys: HashSet<String>,
     /// Those that were in the store before.
     keys_before: HashSet<String>,
@@ -144,22 +142,52 @@ impl Store {
         origin: Origin,
         now: i64,
     ) -> std::result::Result<RestoreReport, BackupError> {
-        self.restore(backup, origin, &BTreeSet::new(), now)
-    }
-
-    /// Fill what a damaged database did not give up from Rimu's own backup.
-    ///
-    /// Inputs: the backup, the tables that could not be read whole and the
-    /// current time, Unix seconds. As [`Store::restore_backup`], and rules
-    /// that were salvaged switched off for a part that might be missing are on
-    /// again where the backup shows that they are whole.
-    pub(super) fn complete_from_backup(
-        &self,
-        backup: &Backup,
-        incomplete: &BTreeSet<String>,
-        now: i64,
-    ) -> std::result::Result<RestoreReport, BackupError> {
-        self.restore(backup, Origin::Own, incomplete, now)
+        let mut data = backup.data.clone();
+        let unusable = validate::clean(&mut data)?;
+        let mut put: Vec<ContentHash> = Vec::new();
+        let result = self.write_backup(|tx| {
+            // Under the write lock, so no cleanup takes a file before its row.
+            let mut files = HashSet::new();
+            backup.for_each_file(&mut |name, bytes| {
+                let hash = ContentHash::of(&bytes);
+                if !self.blobs.holds(&hash) && self.blobs.replace(&hash, &bytes)? {
+                    put.push(hash);
+                }
+                files.insert(name.to_string());
+                Ok(())
+            })?;
+            if origin == Origin::Own {
+                // A file too large for the backup may still be on this Mac.
+                for name in data.file_hashes().into_iter().filter(|name| !backup.files.contains_key(*name)) {
+                    if message_file(name).is_some_and(|hash| self.blobs.holds(&hash)) {
+                        files.insert(name.to_string());
+                    }
+                }
+            }
+            let report = RestoreReport { unusable, omitted: backup.omitted, ..RestoreReport::default() };
+            let keys = permanent_keys(tx)?;
+            let mut restore = Restore {
+                store: self,
+                tx,
+                origin,
+                now,
+                files: &files,
+                missing: HashSet::new(),
+                keys_before: keys.clone(),
+                keys,
+                taken_drafts: HashSet::new(),
+                taken_messages: HashSet::new(),
+                report,
+            };
+            restore.run(&data)?;
+            Ok(restore.report)
+        });
+        // The files of templates and of what was there already. One that was
+        // on the disk before may be a message's that waits for its sync.
+        for hash in &put {
+            self.discard_blob_if_unused(hash);
+        }
+        result
     }
 
     /// Start the mailbox and message ids of a new database above those the
@@ -197,63 +225,6 @@ impl Store {
         })
     }
 
-    /// Put a backup in. Inputs and return value: see the two callers.
-    fn restore(
-        &self,
-        backup: &Backup,
-        origin: Origin,
-        incomplete: &BTreeSet<String>,
-        now: i64,
-    ) -> std::result::Result<RestoreReport, BackupError> {
-        let mut data = backup.data.clone();
-        let unusable = validate::clean(&mut data)?;
-        let mut put: Vec<ContentHash> = Vec::new();
-        let result = self.write_backup(|tx| {
-            // Under the write lock, so no cleanup takes a file before its row.
-            let mut files = HashSet::new();
-            backup.for_each_file(&mut |name, bytes| {
-                let hash = ContentHash::of(&bytes);
-                if !self.blobs.holds(&hash) && self.blobs.replace(&hash, &bytes)? {
-                    put.push(hash);
-                }
-                files.insert(name.to_string());
-                Ok(())
-            })?;
-            if origin == Origin::Own {
-                // A file too large for the backup may still be on this Mac.
-                for name in data.file_hashes().into_iter().filter(|name| !backup.files.contains_key(*name)) {
-                    if message_file(name).is_some_and(|hash| self.blobs.holds(&hash)) {
-                        files.insert(name.to_string());
-                    }
-                }
-            }
-            let report = RestoreReport { unusable, omitted: backup.omitted, ..RestoreReport::default() };
-            let keys = permanent_keys(tx)?;
-            let mut restore = Restore {
-                store: self,
-                tx,
-                origin,
-                now,
-                files: &files,
-                incomplete,
-                missing: HashSet::new(),
-                keys_before: keys.clone(),
-                keys,
-                taken_drafts: HashSet::new(),
-                taken_messages: HashSet::new(),
-                report,
-            };
-            restore.run(&data)?;
-            Ok(restore.report)
-        });
-        // The files of templates and of what was there already. One that was
-        // on the disk before may be a message's that waits for its sync.
-        for hash in &put {
-            self.discard_blob_if_unused(hash);
-        }
-        result
-    }
-
     /// [`Store::write`] for a closure that fails with a [`BackupError`].
     fn write_backup<T>(
         &self,
@@ -278,9 +249,10 @@ impl Store {
     }
 }
 
-/// The permanent keys of the drafts and unsent messages of a store.
+/// The permanent keys of the drafts, unsent messages and rules of a store.
 fn permanent_keys(tx: &Transaction<'_>) -> Result<HashSet<String>> {
-    let sql = "SELECT key FROM draft UNION ALL SELECT key FROM left_draft UNION ALL SELECT key FROM outbox";
+    let sql = "SELECT key FROM draft UNION ALL SELECT key FROM left_draft
+               UNION ALL SELECT key FROM outbox UNION ALL SELECT key FROM rule";
     let mut stmt = tx.prepare(sql)?;
     let keys = stmt.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
     Ok(keys)
@@ -448,7 +420,7 @@ impl Restore<'_> {
         self.report.lost.add(lost);
     }
 
-    /// The permanent key a draft or an unsent message is put back with.
+    /// The permanent key a draft, an unsent message or a rule is put back with.
     ///
     /// Input: the key in the backup. A row from Rimu's own backup keeps it,
     /// unless another has it. Returns nothing for any other: it gets a new one.

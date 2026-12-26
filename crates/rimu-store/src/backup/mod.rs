@@ -19,6 +19,9 @@ mod recovery;
 mod recovery_drafts;
 mod recovery_outbox;
 #[cfg(test)]
+mod recovery_rule_tests;
+mod recovery_rules;
+#[cfg(test)]
 mod recovery_row_tests;
 mod recovery_templates;
 mod restore;

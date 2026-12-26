@@ -38,7 +38,7 @@ use super::data::{AccountData, LocalData, TemplateData, TemplateFileData};
 use super::error::BackupError;
 use super::format::Backup;
 use super::omissions::LostFiles;
-use super::{recovery_drafts, recovery_outbox, recovery_templates};
+use super::{recovery_drafts, recovery_outbox, recovery_rules, recovery_templates};
 use super::restore::{message_file, Origin, RestoreReport};
 use super::snapshot::{tables, Snapshot};
 use crate::blobs::{BlobStore, ContentHash};
@@ -406,6 +406,7 @@ fn rebuild(
         let unclear = recovery_drafts::settle(salvaged.data_mut(), backup.data_mut(), &plan.incomplete, messages);
         lost_files.join(&unclear);
         recovery_outbox::settle(salvaged.data_mut(), backup.data_mut(), &plan.incomplete);
+        recovery_rules::settle(salvaged.data_mut(), backup.data_mut(), &plan.incomplete);
     }
     let mut fetched = files_on_disk(&mut salvaged, messages, &directory)?;
     fetched.extend(fetch_files(&mut salvaged, messages, &places.backups)?);
@@ -415,7 +416,7 @@ fn rebuild(
         keep_incomplete(backup.data_mut(), &read, &plan.incomplete);
         fetched.extend(files_on_disk(&mut backup, messages, &directory)?);
         fetched.extend(fetch_files(&mut backup, messages, &places.backups)?);
-        let report = store.complete_from_backup(&backup, &plan.incomplete, now)?;
+        let report = store.restore_backup(&backup, Origin::Own, now)?;
         from_backup = Some((report, backup.header.created_at));
     }
     store.write(|tx| crate::templates::keep_removed_keys(tx, &plan.removed_templates))?;
@@ -573,9 +574,9 @@ fn name_unread_accounts(salvaged: &mut LocalData, backup: &LocalData, unread: &[
 
 /// Leave in a backup only what the damaged database may have held and did
 /// not give up. The rest was read whole, and what the backup has beyond it
-/// was deleted by the user since. Drafts, unsent messages and templates are
-/// settled before (`recovery_drafts.rs`, `recovery_outbox.rs`,
-/// `recovery_templates.rs`).
+/// was deleted by the user since. Drafts, unsent messages, rules and templates
+/// are settled before (`recovery_drafts.rs`, `recovery_outbox.rs`,
+/// `recovery_rules.rs`, `recovery_templates.rs`).
 ///
 /// Inputs: the backup's data, the addresses of the accounts whose own row was
 /// read ([`addresses`]) and the tables that could not be read whole.
@@ -591,9 +592,6 @@ fn keep_incomplete(data: &mut LocalData, read: &BTreeSet<String>, incomplete: &B
         if read.contains(&rimu_model::mailbox_key(&account.email)) {
             if !missing(&[tables::ACCOUNT_ADDRESS]) {
                 account.aliases.clear();
-            }
-            if !missing(&[tables::RULE, tables::RULE_CONDITION, tables::RULE_ACTION, tables::MAILBOX]) {
-                account.rules.clear();
             }
             if !messages && !missing(&[tables::SNOOZE, tables::WAITING_SNOOZE, tables::WAITING_SNOOZE_MESSAGE]) {
                 account.snoozes.clear();

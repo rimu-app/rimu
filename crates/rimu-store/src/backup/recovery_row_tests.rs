@@ -48,7 +48,7 @@ type File = (&'static str, &'static str, Option<&'static str>);
 type Seen = (String, Vec<(String, String, Option<String>)>);
 
 /// A store with two accounts, `me@example.com` and `me@work.example`.
-fn store_of(places: &RecoveryPlaces) -> (Store, [AccountId; 2]) {
+pub(super) fn store_of(places: &RecoveryPlaces) -> (Store, [AccountId; 2]) {
     let store = Store::open(&places.store).unwrap();
     let accounts = ["me@example.com", "me@work.example"].map(|email| store.add_account(email, "Me").unwrap());
     (store, accounts)
@@ -170,7 +170,7 @@ fn list(expected: &[(&str, &[File])]) -> Vec<Seen> {
 }
 
 /// Damage tables, recover and open the store again.
-fn recovered(places: &RecoveryPlaces, store: Store, tables: &[&str]) -> (Store, RecoveryReport) {
+pub(super) fn recovered(places: &RecoveryPlaces, store: Store, tables: &[&str]) -> (Store, RecoveryReport) {
     spoil_tables(store, &places.store, tables);
     let report = recover(places, NOW).unwrap();
     (Store::open(&places.store).unwrap(), report)
@@ -275,7 +275,7 @@ enum Since {
 
 /// Which of the database and the backup have permanent keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Keys {
+pub(super) enum Keys {
     /// Both.
     Both,
     /// The database only: the backup is from before the keys.

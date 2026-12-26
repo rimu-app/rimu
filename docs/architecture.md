@@ -475,7 +475,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   "Tracker list".
 - `rule`, `rule_condition` and `rule_action` (migration 0024): the mail
   rules of each account, in running order, with their conditions and actions
-  as child rows whose kinds are stored by name. `message.rules_state` marks
+  as child rows whose kinds are stored by name. Each has a random permanent
+  key (`rule.key`, migration 0089, given by a trigger), by which a recovery
+  knows it, and a random `rule.revision`, which triggers replace whenever a
+  condition, an action or the name of a folder it uses changes.
+  `message.rules_state` marks
   the mail the rules still have to look at and `message.quiet` the mail a
   rule said not to notify about. See "Rules".
 - `saved_search` (migration 0027): the searches the user named for the
@@ -774,7 +778,7 @@ An export is the same file. An import merges, in one transaction, after an
 automatic backup of the present state. What is there always wins: only empty
 names and signatures are filled, entries the store has are skipped, a template whose
 name is taken becomes "Name (2)", a rule whose name is taken by a different one
-is added switched off. A draft is equal by its `Message-ID`, or by recipients,
+that was there before is added switched off. A draft is equal by its `Message-ID`, or by recipients,
 subject, text and files; an unsent message by its raw message, sender and
 recipients. Two entries of one file are two, however equal they are: each entry
 of the store stands for one of them only. A file that a draft has twice comes
@@ -857,6 +861,17 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    Unsent messages go the same way, account by account
    (`recovery_outbox.rs`); from before the keys one is known by its raw
    message, sender and recipients in its account.
+   Rules act on mail, so one runs again only if it is certain to be what the
+   user left (`recovery_rules.rs`). The permanent key says which rule of the
+   backup is meant; one that is not among those read stays away, unless the
+   table `rule` could not be read whole. Its name and its switch are as they
+   were read. Conditions, actions and folders that could not be read come from
+   the backup, and the rule is whole only if both have the same
+   `rule.revision`. Otherwise, always when there are no keys, and when its
+   folder is not there, it comes back switched off with what is known
+   of it. One of which no condition or no action is known cannot be stored
+   and is counted as unusable. A rule whose own row could not be read comes back as
+   the backup has it, in its place in the running order.
    Templates are two tables, put together by the permanent key that both have
    and the backup too (`recovery_templates.rs`). One that was read gets back
    the files the backup has for it. One that was not comes back from the
