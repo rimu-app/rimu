@@ -21,6 +21,7 @@ mod parse;
 mod redate;
 mod sign;
 mod signed;
+mod stray_tags;
 mod text;
 mod tnef;
 mod unwrapped;

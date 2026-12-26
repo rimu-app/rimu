@@ -5,8 +5,9 @@
 //! name. Migration 51 lists the messages that may be meant in the table
 //! `garbled_text`; the core reads each one again and hands its parsed form
 //! here. Migration 56 puts mail listed with a `winmail.dat` on the same list:
-//! its row names that file instead of the ones inside it. Nothing is added to
-//! the table later, so the work ends.
+//! its row names that file instead of the ones inside it. Migration 86 adds
+//! mail whose preview may show HTML tags. Nothing is added to the table
+//! later, so the work ends.
 
 use rimu_model::{DocId, ParsedMessage};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};

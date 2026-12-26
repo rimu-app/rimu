@@ -8,6 +8,7 @@ use rimu_model::{Address, ParsedAttachment, ParsedMessage};
 use crate::charset::{extractor_bytes, part_text};
 use crate::files::{message_files, MessageFile};
 use crate::ids::{normalize_message_id, synthetic_message_id};
+use crate::stray_tags::without_stray_tags;
 use crate::text::{honest_name, is_html_document, preview_of, truncate_chars};
 use crate::unwrapped::with_message;
 
@@ -74,8 +75,10 @@ impl BodyUse {
 ///
 /// Inputs: the raw RFC 5322 bytes and a callback that turns attachment bytes
 /// into text. A plain-text part that is really an HTML document gives its
-/// text without the tags. A missing `Message-ID` is replaced by a synthetic id derived
-/// from the header block, so copies of the same message still share an id.
+/// text without the tags; the preview leaves out the tags of any other
+/// plain text too, which `body_text` keeps. A missing `Message-ID` is
+/// replaced by a synthetic id derived from the header block, so copies of
+/// the same message still share an id.
 /// The files inside a `winmail.dat` are listed in its place, and its body is
 /// the message's when there is no other.
 /// Returns `None` only for input that is not a message at all.
@@ -116,6 +119,7 @@ fn parsed_form(msg: &Message<'_>, raw: &[u8], extract: Extractor<'_>, body_use: 
     };
 
     let mut body_text = String::new();
+    let mut preview = String::new();
     for part in msg.text_body() {
         // HTML-only bodies go through Rimu's own converter: mail-parser's
         // keeps conditional comments (`<!--[if mso]>`), which newsletters are full of.
@@ -125,6 +129,14 @@ fn parsed_form(msg: &Message<'_>, raw: &[u8], extract: Extractor<'_>, body_use: 
             PartKind::Binary | PartKind::InlineBinary | PartKind::Message(_) | PartKind::Multipart => None,
         };
         let Some(text) = text else { continue };
+        // Text of an HTML part has no tags left: what looks like one was
+        // written out (`&lt;p&gt;`) to be read.
+        match part.kind() {
+            PartKind::Text => add_to_preview(&mut preview, &without_stray_tags(&text)),
+            PartKind::Html | PartKind::Binary | PartKind::InlineBinary | PartKind::Message(_) | PartKind::Multipart => {
+                add_to_preview(&mut preview, &text)
+            }
+        }
         if !body_text.is_empty() {
             body_text.push('\n');
         }
@@ -152,10 +164,26 @@ fn parsed_form(msg: &Message<'_>, raw: &[u8], extract: Extractor<'_>, body_use: 
         cc: addresses(msg.cc()),
         bcc: addresses(msg.bcc()),
         reply_to: addresses(msg.reply_to()),
-        preview: preview_of(&body_text, PREVIEW_CHARS),
+        preview,
         body_text,
         has_html: has_html_part(msg),
         attachments,
+    }
+}
+
+/// Add the text of one more body part to a list preview.
+///
+/// Inputs: the preview so far, at most [`PREVIEW_CHARS`] characters, and
+/// the part's text, of which as much is added as still fits, after a space
+/// ([`preview_of`]). Returns nothing.
+fn add_to_preview(preview: &mut String, text: &str) {
+    let gap = usize::from(!preview.is_empty());
+    let more = preview_of(text, PREVIEW_CHARS.saturating_sub(preview.chars().count() + gap));
+    if !more.is_empty() {
+        if gap > 0 {
+            preview.push(' ');
+        }
+        preview.push_str(&more);
     }
 }
 
@@ -483,6 +511,42 @@ iVBORw0KGgo=\r\n\
             assert_eq!(msg.body_text.trim_end(), body);
             assert_eq!(msg.preview, body);
         }
+    }
+
+    #[test]
+    fn a_preview_leaves_out_tags_left_in_plain_text() {
+        let body = "<link rel=stylesheet href=https://cdn.example.com/css/font-face.css>\r\n\r\nThe Weekly\r\n\
+https://click.example.com/?qs=1\r\n\r\nWrite to <editor@example.com>";
+        let msg = plain(body);
+        assert_eq!(msg.preview, "The Weekly https://click.example.com/?qs=1 Write to <editor@example.com>");
+        assert_eq!(
+            msg.body_text.trim_end().replace('\r', ""),
+            body.replace('\r', ""),
+            "the text itself stays as written"
+        );
+    }
+
+    #[test]
+    fn a_preview_keeps_tags_an_html_part_shows_as_text() {
+        let raw = "Subject: x\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+<p>Write &lt;p class=&quot;x&quot;&gt;Hi&lt;/p&gt;</p>\r\n";
+        let msg = parse_message(raw.as_bytes(), &no_extract).unwrap();
+        assert_eq!(msg.preview, "Write <p class=\"x\">Hi</p>");
+    }
+
+    #[test]
+    fn a_preview_joins_the_text_parts_within_its_limit() {
+        let raw = |first: &str| {
+            format!(
+                "Subject: x\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+--b\r\nContent-Type: text/plain\r\n\r\n{first}\r\n--b\r\nContent-Type: text/plain\r\n\r\n<br>two words\r\n--b--\r\n"
+            )
+        };
+        let preview = |first: &str| parse_message(raw(first).as_bytes(), &no_extract).unwrap().preview;
+        assert_eq!(preview("One"), "One two words");
+        assert_eq!(preview(""), "two words");
+        assert_eq!(preview(&"a".repeat(195)), format!("{} two", "a".repeat(195)));
+        assert_eq!(preview(&"a".repeat(PREVIEW_CHARS)), "a".repeat(PREVIEW_CHARS));
     }
 
     #[test]
