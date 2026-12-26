@@ -243,7 +243,7 @@ and edit the file: UTF-8 JSON, at most 64 KB.
 | `accent/` | `default`, `button` (primary buttons; else `accent/default`), `soft` |
 | `status/` | `success`, `warning`, `warning-soft`, `danger`, `danger-soft` |
 | `avatar/` | `blue`, `teal`, `green`, `amber`, `coral`, `pink`, `violet`, `slate`, each with `-bg` and `-fg` |
-| `marker/` | `blue`, `green`, `amber`, `coral`, `pink`, `violet`: account shapes (else `avatar/<colour>-fg`) |
+| `marker/` | `blue`, `green`, `amber`, `coral`, `pink`, `violet`: account shapes (else `avatar/<colour>-fg`); if all six are equal, Settings offers no shape colours |
 | `account/`, `aurora/` | `personal`, `work`, `oss`; `green`, `blue`, `violet` |
 | others | `highlight/match`, `icon/facet`, `toggle/knob-on` |
 

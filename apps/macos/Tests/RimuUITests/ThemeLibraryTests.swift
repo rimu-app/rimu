@@ -42,7 +42,7 @@ final class ThemeLibraryTests: XCTestCase {
         XCTAssertEqual(theme?.name, "Rosé Pine")
         XCTAssertNil(library.importFailure)
         XCTAssertEqual(library.active.name, "Rosé Pine")
-        XCTAssertEqual(library.themes.map(\.name), ["Arctic", "Rimu", "Solarized", "Catppuccin", "Monokai", "Mono", "Rosé Pine"])
+        XCTAssertEqual(library.themes.map(\.name), ["Mono", "Arctic", "Rimu", "Solarized", "Catppuccin", "Monokai", "Rosé Pine"])
         let stored: [URL] = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
         XCTAssertEqual(stored.count, 1)
         XCTAssertEqual(try Data(contentsOf: stored[0]), bytes)

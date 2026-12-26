@@ -3,9 +3,9 @@ import SwiftUI
 /// The "Icon or shape" field of an account's details (Figma "Icon or shape
 /// field"): the label (Callout, text/secondary), 6 below it the row of the
 /// sixteen account icons, 6 below that the row of the six shapes, which the
-/// six colours follow while a shape is chosen. It is one choice across both
-/// rows. A click chooses and saves at once; with the keyboard on a row, the
-/// left and right arrows move the choice along it.
+/// six colours follow while a shape is chosen, unless the theme draws them all
+/// alike. It is one choice across both rows. A click chooses and saves at once;
+/// with the keyboard on a row, the left and right arrows move the choice along it.
 struct AccountIconField: View {
     /// The account.
     let accountID: Int64
@@ -65,7 +65,9 @@ struct AccountIconPicker: View {
 
 /// The shape row: the six shapes in text/secondary, the chosen one in its
 /// own colour, and, only while one is chosen, a 1x16 border/subtle divider
-/// with 6 on either side and that shape in each of the six colours.
+/// with 6 on either side and that shape in each of the six colours. A theme
+/// with one colour for all shapes (Mono) has no divider and no colours; the
+/// account keeps its colour for the next theme.
 struct AccountShapePicker: View {
     /// The chosen shape; `nil` while an icon is chosen.
     let chosen: AccountShape?
@@ -85,7 +87,7 @@ struct AccountShapePicker: View {
                     AccountShapeView(kind, color: color?.color ?? Palette.textSecondary, size: Metrics.scaled(16))
                 }
             }
-            if let chosen {
+            if let chosen, !ActiveTheme.shared.theme.hasOneShapeColor {
                 Rectangle()
                     .fill(Palette.borderSubtle)
                     .frame(width: 1, height: Metrics.scaled(16))

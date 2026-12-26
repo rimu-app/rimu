@@ -38,6 +38,18 @@ public enum AccountShapeColor: String, CaseIterable, Sendable {
     /// marker/violet.
     case violet
 
+    /// The theme token it is drawn with.
+    public var token: ThemeToken {
+        switch self {
+        case .blue: return .markerBlue
+        case .green: return .markerGreen
+        case .amber: return .markerAmber
+        case .coral: return .markerCoral
+        case .pink: return .markerPink
+        case .violet: return .markerViolet
+        }
+    }
+
     /// The colour's name for VoiceOver.
     public var title: String {
         rawValue.capitalized
@@ -99,6 +111,16 @@ public enum AccountShapes {
     /// - Returns: The colour.
     public static func firstUnusedColor(taken: Set<AccountShapeColor>) -> AccountShapeColor {
         AccountShapeColor.allCases.first { !taken.contains($0) } ?? .blue
+    }
+}
+
+extension Theme {
+    /// Whether every account shape has the same colour, in light and in dark
+    /// mode (Mono). Choosing between the colours then changes nothing on screen.
+    public var hasOneShapeColor: Bool {
+        [light, dark].allSatisfy { set in
+            Set(AccountShapeColor.allCases.map { set[$0.token] }).count == 1
+        }
     }
 }
 
