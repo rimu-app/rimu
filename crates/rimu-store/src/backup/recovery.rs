@@ -430,6 +430,8 @@ fn rebuild(
             taken = recovery_parts::name_unread_accounts(salvaged.data_mut(), &backup.data, &unread.accounts);
         }
         recovery_unplaced::add(salvaged.data_mut(), &unread.accounts);
+        // Unlike a backup file, the plan has the ids as they were read.
+        salvaged.data_mut().keep_message_ids();
     }
     if let Some(backup) = &mut backup {
         let mut incomplete = plan.incomplete.clone();

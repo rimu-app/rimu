@@ -81,6 +81,22 @@ fn drafts_stay_when_no_account_is_known_at_all() {
     assert_eq!(texts, ["Written before it went", "The answer as it is now"]);
 }
 
+/// What was read of an account whose own row could not be has the ids of messages
+/// in the form an earlier version wrote. They are as the store keeps them now,
+/// or the mail that comes would not be recognised.
+#[test]
+fn ids_of_an_unread_account_get_the_present_form() {
+    let (_dir, places, store) = start();
+    store.back_up_now(&places.backups, NOW - 40).unwrap();
+    let (former, current) = (format!("former-{0:032}@synthetic", 1), format!("rimu-{0:032}@synthetic", 1));
+    let sql = "UPDATE message SET message_id = ?1";
+    store.write(|tx| Ok(tx.execute(&format!("{sql} WHERE message_id = 'one@x.example'"), [&former])?)).unwrap();
+    let (store, _) = recovered(&places, store, &["account"]);
+    let sql = "SELECT message_id FROM waiting_snooze_message";
+    let id: String = store.read(|conn| Ok(conn.query_row(sql, [], |row| row.get(0))?)).unwrap();
+    assert_eq!(id, current);
+}
+
 /// Queue a message. Inputs: the store, its account and whom it is for.
 fn queue(store: &Store, account: AccountId, to: &str) -> OutboxId {
     let message = NewOutgoing {
