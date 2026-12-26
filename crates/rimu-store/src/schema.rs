@@ -94,6 +94,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0089_rule_keys.sql"),
     include_str!("../migrations/0090_snooze_keys.sql"),
     include_str!("../migrations/0091_draft_files.sql"),
+    include_str!("../migrations/0092_lost_undos.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -1577,6 +1578,8 @@ mod tests {
                 assert_eq!(store.due_actions(account, i64::MAX).unwrap(), [], "{case}");
                 let copies = |mailbox| store.mailbox_copies(crate::MailboxId(mailbox)).unwrap();
                 assert_eq!((copies(1).len(), copies(2).len()), (0, 2), "{case}");
+                let told: Vec<u64> = store.take_lost_undos(account).unwrap().iter().map(|undo| undo.message).collect();
+                assert_eq!(told, [1], "{case}: lost undos");
             }
         }
     }
@@ -1622,6 +1625,8 @@ mod tests {
                 assert_eq!((settled.ready, settled.given_up), (0, 2), "{case}");
                 let left: Vec<_> = store.due_actions(account, i64::MAX).unwrap().iter().map(|action| action.id.0).collect();
                 assert_eq!(left, [13, 14, 15], "{case}");
+                let told: Vec<u64> = store.take_lost_undos(account).unwrap().iter().map(|undo| undo.message).collect();
+                assert_eq!(told, [1, 2], "{case}: lost undos");
                 let copies = |mailbox| {
                     let mut all = store.mailbox_copies(crate::MailboxId(mailbox)).unwrap();
                     all.sort_by_key(|(uid, _)| *uid);

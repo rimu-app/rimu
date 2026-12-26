@@ -198,7 +198,9 @@ public enum ActivityFormat {
     }
 
     /// The details block's text: the account and host on the first line, the
-    /// raw message below ("Rimu OSS · accounts.google.com\ninvalid_grant…").
+    /// raw message below ("Rimu OSS · accounts.google.com\ninvalid_grant…");
+    /// for a lost Undo where the messages are, and their subjects
+    /// ("Rimu OSS · still in Archive\nHello").
     ///
     /// - Parameter entry: An entry with details.
     /// - Returns: The text, or the empty string without details.

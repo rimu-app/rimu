@@ -108,6 +108,14 @@ final class ActivityReportTests: XCTestCase {
                 ActivityEvents.copiesLeft(
                     accountID: 1, accountName: secret, folder: secret, count: count, now: now, locale: locale))
         }
+        for action: LostUndoAction in [.moveBack, .removeLabel, .addLabel] {
+            for count in [1, 1200] {
+                let group: LostUndoGroup = LostUndoGroup(
+                    action: action, target: secret, foundIn: secret, subjects: Array(repeating: secret, count: count))
+                entries.append(
+                    ActivityEvents.lostUndo(accountID: 1, accountName: secret, group: group, now: now, locale: locale))
+            }
+        }
         entries.append(ActivityEvents.meaningFailed(reason: secret, now: now))
         entries.append(ActivityEvents.searchModelFailed(reason: secret, now: now))
         entries.append(ActivityEvents.searchModelDownloaded(bytes: 487_352_505, now: now))

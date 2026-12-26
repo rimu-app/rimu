@@ -198,7 +198,18 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   copy before. Whether its original is still there, so that there is nothing
   to move back, only a sync can say that opened both mailboxes after the
   refusal and read them to the end (see "Order" under "Sync"); the undo waits
-  for it. A refusal that may pass (`refusals.rs`: a
+  for it. An accepted undo that comes to nothing in one of these ways, whose
+  opposite the server refuses, or that is dropped when its mailbox is
+  renumbered, is noted in the same transaction (`lost_undo`, migration 0092,
+  `lost_undos.rs`), with the message's subject and the name of the mailbox it
+  was to go back to. `take_lost_undos` hands each out once, at the end of a
+  round or a delivery that succeeded (`lost_undos` in `SyncSummary` and
+  `DeliverySummary`): at once when it is clear that the undone
+  action stands, else when the mailboxes concerned were read. It is dropped
+  untold when the message is as the undo wanted it, when only an attempt
+  without an answer speaks for the undone action and the message is not where
+  that would have put it, or when the user has moved the message since. Undone
+  flag changes are not noted. A refusal that may pass (`refusals.rs`: a
   response code such as `UNAVAILABLE` or `INUSE`, or words like "try again")
   leaves the action queued instead: it is sent again after a pause that grows
   from a minute to an hour (`postpone_action`, `action.refused_since`,
@@ -710,7 +721,7 @@ counters, index queues), with the marks for answered and forwarded mail that
 only this Mac has when a server cannot keep them;
 what is fetched again (`sender_logo`, `tracker_list`); what is noted about
 the search indexes (`stale_index`); and queued changes of
-mail (`action`, `action_batch`, `copied_move`, `draft_tombstone`), because repeating a delete or a move on
+mail (`action`, `action_batch`, `copied_move`, `lost_undo`, `draft_tombstone`), because repeating a delete or a move on
 the word of an old file could undo what happened since. A message deleted or
 a draft discarded just before the damage may therefore be back.
 

@@ -125,6 +125,18 @@ public final class ActivityLog {
         }
     }
 
+    /// Show an error row with its details open, under the Errors filter and
+    /// without a filter for another account.
+    ///
+    /// - Parameter entry: The row.
+    func showError(_ entry: ActivityEntry) {
+        filter = .errors
+        if accountFilter != entry.accountID {
+            accountFilter = nil
+        }
+        expanded.insert(entry.id)
+    }
+
     /// Development snapshots only: show exactly these entries (not stored).
     ///
     /// - Parameter entries: The entries, any order.

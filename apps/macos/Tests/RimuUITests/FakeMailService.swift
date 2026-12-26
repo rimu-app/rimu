@@ -1841,14 +1841,15 @@ final class FakeMailService: MailService, @unchecked Sendable {
             let scripted: DeliverySummary? = deliverSummaries.removeValue(forKey: accountId)
             return DeliverySummary(
                 sent: sent + (scripted?.sent ?? 0), sendFailures: scripted?.sendFailures ?? 0,
-                actionsApplied: scripted?.actionsApplied ?? 0, actionsRejected: scripted?.actionsRejected ?? 0)
+                actionsApplied: scripted?.actionsApplied ?? 0, actionsRejected: scripted?.actionsRejected ?? 0,
+                lostUndos: scripted?.lostUndos ?? [])
         }
     }
 
     /// Script the next delivery of an account.
     ///
     /// - Parameters:
-    ///   - summary: Counts added to what the fake sends.
+    ///   - summary: Counts added to what the fake sends, and the lost Undos.
     ///   - accountID: The account.
     func setDeliverySummary(_ summary: DeliverySummary, for accountID: Int64) {
         locked { deliverSummaries[accountID] = summary }

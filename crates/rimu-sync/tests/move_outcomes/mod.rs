@@ -159,6 +159,8 @@ struct End {
     rejected: usize,
     /// How many copies were reported as left.
     told: usize,
+    /// The undos reported as lost.
+    lost: Vec<LostUndo>,
 }
 
 /// The flags of a message on the server without its deletion mark, sorted.
@@ -226,7 +228,7 @@ async fn run(case: Case) -> End {
         });
     };
     set_up(case.can, case.named);
-    let mut end = End { own: [Vec::new(), Vec::new()], other: Vec::new(), undone: false, marked: false, rejected: 0, told: 0 };
+    let mut end = End { own: [Vec::new(), Vec::new()], other: Vec::new(), undone: false, marked: false, rejected: 0, told: 0, lost: Vec::new() };
 
     // The first attempt.
     let mut archived = None;
@@ -273,6 +275,7 @@ async fn run(case: Case) -> End {
         }
         Some((Attempt::Second, _)) | None => first.await,
     }
+    end.lost.extend(lost(&f));
     let archived = archived.unwrap();
     if case.other == Other::Later {
         add_other();
@@ -285,6 +288,7 @@ async fn run(case: Case) -> End {
         let report = f.sync().await;
         end.rejected += report.actions_rejected;
         end.told += report.copies_left.len();
+        end.lost.extend(lost(&f));
     }
     if case.marks == Marks::After {
         for name in ["INBOX", "Archive"] {
@@ -310,11 +314,13 @@ async fn run(case: Case) -> End {
         }
         Some((Attempt::First, _)) | None => second.await,
     }
+    end.lost.extend(lost(&f));
     f.on_server("INBOX", |m| m.refuse_next_select = false);
     for _ in 0..3 {
         let report = f.sync().await;
         end.rejected += report.actions_rejected;
         end.told += report.copies_left.len();
+        end.lost.extend(lost(&f));
     }
     end.rejected += rejected;
     end.undone = undone;
@@ -333,6 +339,16 @@ async fn run(case: Case) -> End {
         copies(&f, name).into_iter().map(|(_, flags)| flags).filter(|flags| !is_other(flags)).collect()
     });
     assert!(!end.own.concat().is_empty(), "{text}: the message is lost");
+    // An accepted undo is told once if the message is not back, else never.
+    let expected = (end.undone && end.own[0].is_empty()).then(|| LostUndo {
+        message: note,
+        subject: "Note 1".into(),
+        kind: LostUndoKind::MoveBack,
+        found_in: Some(f.id("Archive")),
+        target: Some(inbox),
+        target_name: "INBOX".into(),
+    });
+    assert_eq!(end.lost, Vec::from_iter(expected), "{text}: lost undos");
     end
 }
 

@@ -278,6 +278,7 @@ async fn wrongs(case: Case) -> Vec<String> {
     }
     let queued = [0, 1].map(|which| make(&f, case.changes[which], HOMES[which].0));
     let mut rejected = f.flush().await.unwrap().rejected;
+    let mut told = lost(&f);
     let undo_all = |f: &Fixture| [0, 1].map(|which| case.undone[which] && undo(f, queued[which]));
     let mut accepted = [false; 2];
     case.play(&f, When::Answered);
@@ -286,14 +287,17 @@ async fn wrongs(case: Case) -> Vec<String> {
         case.play(&f, When::Undone);
     }
     rejected += f.sync().await.actions_rejected;
+    told.extend(lost(&f));
     case.play(&f, When::Read);
     if !case.early {
         accepted = undo_all(&f);
         case.play(&f, When::Undone);
     }
     rejected += f.flush().await.unwrap().rejected;
+    told.extend(lost(&f));
     for _ in 0..3 {
         rejected += f.sync().await.actions_rejected;
+        told.extend(lost(&f));
     }
 
     assert_nothing_queued(&f, &format!("{case:?}"));
@@ -329,12 +333,22 @@ async fn wrongs(case: Case) -> Vec<String> {
         }
         let is_undone = found == [(home, flags.to_string())];
         let is_changed = found == case.changed(which);
-        let told = !accepted[which] || rejected > 0;
+        let is_said = !accepted[which] || rejected > 0;
         let is_right = match (case.undone[which], case.may_decline(which)) {
             (true, false) => is_undone,
-            (true, true) => is_undone || (is_changed && told),
+            (true, true) => is_undone || (is_changed && is_said),
             (false, _) => is_changed,
         };
+        // A message that is in the mailbox it was to go back to is back there,
+        // whichever copy that is.
+        let at_home = f.core.store().mailbox_copies(f.id(home)).unwrap().iter().any(|(uid, _)| {
+            f.on_server(home, |m| String::from_utf8_lossy(&m.messages[uid].raw).contains("Subject: Note 1\r\n"))
+        });
+        let is_lost = accepted[which] && case.changes[which] == Change::Move && !at_home;
+        let times = told.iter().filter(|undo| undo.target == Some(f.id(home))).count();
+        if times != usize::from(is_lost) {
+            wrong.push(format!("{}: told {times} times that its undo is lost, which is {is_lost}", TAGS[which]));
+        }
         if !is_right {
             wrong.push(format!("{}: {found:?}, undo accepted: {}, refused: {rejected}", TAGS[which], accepted[which]));
         }
@@ -444,6 +458,7 @@ async fn label_wrongs(change: LabelChange, event: LabelEvent, when: When, early:
         }
     };
     let mut rejected = f.flush().await.unwrap().rejected;
+    let mut told = lost(&f);
     play(When::Answered);
     let mut accepted = false;
     if early {
@@ -451,14 +466,17 @@ async fn label_wrongs(change: LabelChange, event: LabelEvent, when: When, early:
         play(When::Undone);
     }
     rejected += f.sync().await.actions_rejected;
+    told.extend(lost(&f));
     play(When::Read);
     if !early {
         accepted = f.core.undo(queued).unwrap();
         play(When::Undone);
     }
     rejected += f.flush().await.unwrap().rejected;
+    told.extend(lost(&f));
     for _ in 0..3 {
         rejected += f.sync().await.actions_rejected;
+        told.extend(lost(&f));
     }
 
     assert_nothing_queued(&f, &format!("{change:?} {event:?} {when:?}"));
@@ -469,11 +487,11 @@ async fn label_wrongs(change: LabelChange, event: LabelEvent, when: When, early:
             wrong.push(format!("{name}: {:?} here, {:?} on the server", here(&f, name), on_server(&f, name)));
         }
     }
-    let told = !accepted || rejected > 0;
+    let is_said = !accepted || rejected > 0;
     let is_right = match (event, change) {
         (LabelEvent::AllGoes, _) => count("INBOX") + count("Work") + count("All Mail") == 0,
         // Without a name nobody can tell which copy it is.
-        (LabelEvent::Nothing, LabelChange::Add) => count(label) == if named { 0 } else { 1 } && (named || told),
+        (LabelEvent::Nothing, LabelChange::Add) => count(label) == if named { 0 } else { 1 } && (named || is_said),
         (LabelEvent::Goes, LabelChange::Add) => count(label) == 0,
         // The label of the other client stays if it is known here that it is
         // theirs. A message has a label once: the opposite cannot tell.
@@ -485,6 +503,12 @@ async fn label_wrongs(change: LabelChange, event: LabelEvent, when: When, early:
         (LabelEvent::Goes, LabelChange::Remove) if early && when == When::Read => count(label) == 0,
         (LabelEvent::Nothing | LabelEvent::Goes | LabelEvent::ComesAnew, LabelChange::Remove) => count(label) == 1,
     };
+    // An undo that was given up is told if the label is not as asked by now.
+    let as_asked = (count(label) == 0) == (change == LabelChange::Add);
+    let is_lost = accepted && rejected > 0 && !as_asked;
+    if told.len() != usize::from(is_lost) {
+        wrong.push(format!("{label}: told {told:?}, lost: {is_lost}, refused: {rejected}"));
+    }
     if !is_right {
         wrong.push(format!("{label}: {} copies, undo accepted: {accepted}, refused: {rejected}", count(label)));
     }

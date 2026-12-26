@@ -38,6 +38,7 @@ use crate::batches::{BatchId, RENUMBERED};
 use crate::copied_moves::{self, ServerPlace};
 use crate::db::Store;
 use crate::error::{Result, StoreError};
+use crate::lost_undos::{self, Outcome};
 use crate::made_copies::{self, KnownUids};
 use crate::reading_order::{next_tick, read_since};
 use crate::query::{copy_elsewhere_in, OtherCopy};
@@ -603,23 +604,31 @@ impl Store {
     /// answer, it may have done both, and both are taken back as far as the
     /// server's flags show them ([`Action::takes_back`]). An opposite that
     /// waits for the copy of a move or an added label goes with it, unless an
-    /// earlier attempt made one the server named (see `settle`). Returns the change
+    /// earlier attempt made one the server named (see `settle`). An undo that is
+    /// lost with this is noted for [`Store::take_lost_undos`]. Returns the change
     /// queued for that, to be sent next, if any.
     pub fn reject_sent_action(&self, id: ActionId, refused: Refused) -> Result<Option<Action>> {
         self.write(|tx| {
             let queued = load_action(tx, id)?.ok_or(StoreError::NotFound("action"))?;
             let claims: i64 = tx.query_row("SELECT claimed FROM action WHERE id = ?1", [id.0], |row| row.get(0))?;
-            if let Some(opposite) = waiting_opposite(tx, &queued.action)? {
-                if copied_moves::named_copy(tx, id)?.is_none() {
-                    drop_queued(tx, opposite)?;
-                }
-            }
-            revert(tx, &queued.action, queued.prev_flags)?;
             // The claims whose outcome this refusal does not tell.
             let unknown = match refused {
                 Refused::First | Refused::Later => claims > 1,
                 Refused::Before => claims > 0,
             };
+            if let Some(opposite) = waiting_opposite(tx, &queued.action)? {
+                if copied_moves::named_copy(tx, id)?.is_none() {
+                    if let (true, Some(waiting)) = (unknown, load_action(tx, opposite)?) {
+                        lost_undos::note(tx, &waiting.action, Outcome::Unsure { since: None })?;
+                    }
+                    drop_queued(tx, opposite)?;
+                }
+            } else if lost_undos::is_undo(tx, id)? {
+                let in_part = refused == Refused::Later;
+                let outcome = if unknown || in_part { Outcome::Unsure { since: None } } else { Outcome::Known };
+                lost_undos::note(tx, &queued.action, outcome)?;
+            }
+            revert(tx, &queued.action, queued.prev_flags)?;
             match (unknown, refused) {
                 (true, Refused::First | Refused::Later | Refused::Before) => {
                     change_back(tx, &queued.action, queued.prev_flags, true)
@@ -1374,7 +1383,7 @@ enum Settled {
 /// waits as long as the action it reverses is queued. Then it becomes an
 /// ordinary action on the copy the server named ([`made_copies::find`]), which
 /// leaves the list there. It is given up when the server named none or that
-/// copy is gone, and dropped when the user did the same again with that
+/// copy is gone ([`lost_undos::note`]), and dropped when the user did the same again with that
 /// message since ([`was_repeated`]). A refused move may have made a named copy
 /// in an earlier attempt: whether the message is still where it was, so that
 /// there is nothing to reverse, only a sync can say that opened both mailboxes
@@ -1413,6 +1422,11 @@ fn settle(tx: &Transaction<'_>, id: ActionId) -> Result<Settled> {
         }
     }
     let Some((copy, uidvalidity)) = made_copies::find(tx, &traces, action.mailbox, doc, prev_flags)? else {
+        let outcome = match traces.named {
+            Some(_) => Outcome::Known,
+            None => Outcome::Unsure { since: Some(traces.answered_at) },
+        };
+        lost_undos::note(tx, &action, outcome)?;
         revert(tx, &action, prev_flags)?;
         return Ok(Settled::GivenUp);
     };
@@ -1611,8 +1625,8 @@ fn drop_queued(tx: &Transaction<'_>, id: ActionId) -> Result<()> {
 /// carry old UIDs and are for the caller to remove. A batch they belong to
 /// counts them as refused. An opposite that waits for its copy names no UID
 /// yet and stays, and so does the opposite of a move whose copy the server
-/// named under a UIDVALIDITY that is not the old one. Returns the number of
-/// actions dropped.
+/// named under a UIDVALIDITY that is not the old one. A dropped undo is noted
+/// ([`lost_undos::note`]). Returns the number of actions dropped.
 pub(crate) fn drop_pending_actions_in(tx: &Transaction<'_>, mailbox: MailboxId) -> Result<usize> {
     let ids: Vec<i64> = {
         let mut stmt =
@@ -1633,6 +1647,10 @@ pub(crate) fn drop_pending_actions_in(tx: &Transaction<'_>, mailbox: MailboxId) 
     )?;
     for id in &ids {
         if let Some(queued) = load_action(tx, ActionId(*id))? {
+            if lost_undos::is_undo(tx, queued.action.id)? {
+                let outcome = if queued.claimed { Outcome::Unsure { since: None } } else { Outcome::Unread };
+                lost_undos::note(tx, &queued.action, outcome)?;
+            }
             revert(tx, &queued.action, queued.prev_flags)?;
         }
     }

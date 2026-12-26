@@ -103,7 +103,8 @@ import WebKit
 /// `empty`) first fills the log, in memory only, with the Figma frame's
 /// example rows for that state.
 /// `RIMU_SNAPSHOT_ACTIVITY_SAMPLE=search-model` shows the search model's
-/// download card and its two log rows.
+/// download card and its two log rows; `undo-failed` shows Undos that had to
+/// be given up, with their toast in the main window.
 /// `RIMU_SNAPSHOT_ONBOARDING=other` opens Add Account on the "Other IMAP"
 /// form with the frame's sample address and name (nothing is connected);
 /// `gmail` on the Gmail form with its app-password guide, `gmail-refused`

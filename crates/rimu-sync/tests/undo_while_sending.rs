@@ -3,6 +3,7 @@
 //! opposite follows, so the user gets what they asked for either way.
 
 mod fake_imap;
+mod lost_undos;
 mod move_outcomes;
 mod synced_account;
 mod undo_outcomes;
@@ -12,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rimu_core::Core;
-use rimu_store::{ActionId, ActionKind, BatchUndo, Flags, MailboxId, Scope};
+use rimu_store::{ActionId, ActionKind, BatchUndo, Flags, LostUndo, LostUndoKind, MailboxId, Scope};
 use rimu_sync::{FlushReport, SyncReport};
 use synced_account::{mailbox, message, now, Fixture};
 use tokio::sync::{Barrier, Semaphore};
@@ -121,6 +122,11 @@ fn assert_nothing_queued(f: &Fixture, case: &str) {
     for mailbox in f.core.store().mailboxes(f.account).unwrap() {
         assert!(f.core.store().pending_uids(mailbox.id).unwrap().is_empty(), "{case}: {}", mailbox.name);
     }
+}
+
+/// The undos that are lost, as a round that has come to its end tells them.
+fn lost(f: &Fixture) -> Vec<LostUndo> {
+    f.core.store().take_lost_undos(f.account).unwrap()
 }
 
 /// Archive message 1. Returns the action.
