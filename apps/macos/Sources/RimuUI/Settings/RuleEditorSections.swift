@@ -102,7 +102,10 @@ struct RuleEditorSections: View {
             .frame(width: 140)
             .ruleEditorMenuAnchor(.test(condition.id))
             if RuleText.takesText(condition.test) {
-                TextField("", text: Binding(get: { condition.text }, set: { editor.setText($0, of: condition.id) }))
+                LockableTextField(
+                    text: Binding(get: { condition.text }, set: { editor.setText($0, of: condition.id) }),
+                    isLocked: editor.isSaving
+                )
                     .textFieldStyle(.plain)
                     .font(Typography.body)
                     .foregroundStyle(Palette.textPrimary)

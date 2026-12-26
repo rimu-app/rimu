@@ -240,10 +240,15 @@ final class RulesFlowTests: XCTestCase {
     }
 
     /// A run that fails as a whole is an error line with the core's message as its details.
-    func testApplyFailureIsLogged() async {
+    func testApplyFailureIsLogged() async throws {
         let (service, model) = await makeApp()
         service.ruleStore.failApply(with: RimuError.Storage(message: "disk full"))
-        await model.applyRuleToInbox(3, name: "GitHub", accountID: 1)
+        model.beginAddRule()
+        let editor: RuleEditorModel = try XCTUnwrap(model.rules.editor)
+        editor.name = "GitHub"
+        editor.setText("github.com", of: editor.conditions[0].id)
+        editor.appliesToInbox = true
+        await model.saveRuleEditor()
         XCTAssertEqual(model.activity.entries.map(\.text), ["Couldn't run rule GitHub"])
         XCTAssertEqual(model.activity.entries.first?.status, .error)
         XCTAssertNotNil(model.activity.entries.first?.detail)

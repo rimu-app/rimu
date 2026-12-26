@@ -204,72 +204,85 @@ extension AppModel {
 
     /// Save the editor's rule (Save, Return) once the changes given before it
     /// are made, and close the editor; the list shows what was saved also
-    /// when it cannot be read. With "Apply to mail already in the Inbox" on,
-    /// the saved rule then runs on the Inbox in the background. A failure keeps
-    /// the editor open and shows the error toast "Couldn't save the rule",
-    /// whose Retry saves again; after Cancel it says nothing.
+    /// when it cannot be read. All it acts on is taken now, and the editor is
+    /// locked until the save ends. With "Apply to mail already in the Inbox"
+    /// on, the saved rule then runs on the Inbox, before any change of the
+    /// account's rules given later. Cancel stops what has not begun: a save
+    /// that still waits stores nothing, and after one the store has already
+    /// been given nothing runs. A failure keeps the editor open and shows the
+    /// error toast "Couldn't save the rule", whose Retry saves again; after
+    /// Cancel it says nothing.
     public func saveRuleEditor() async {
         guard let editor = rules.editor, editor.canSave else {
             return
         }
         let draft: RuleDraftInfo = editor.draft
-        let ruleID: Int64? = editor.ruleID
+        let applies: Bool = editor.appliesToInbox
         let service: MailService = self.service
-        let rules: RulesModel = self.rules
-        editor.isSaving = true
+        editor.beginSaving()
         // A rule that changes accounts leaves the order of the one and joins that of the other.
         let accountIDs: Set<Int64> = Set([draft.accountId, editor.originalAccountID].compactMap { $0 })
-        let saved: Int64? = await rules.inTurn(ofAccounts: accountIDs) {
-            let saved: Int64? = try? await Background.run {
-                guard let ruleID else {
-                    return try service.createRule(draft: draft)
-                }
-                try service.updateRule(ruleId: ruleID, draft: draft)
-                return ruleID
+        let run: Result<[RuleRun], Error>? = await rules.inTurn(ofAccounts: accountIDs) { [self] in
+            guard rules.editor === editor, let saved = await store(draft, as: editor.ruleID) else {
+                return nil
             }
-            if let saved {
-                rules.showSaved(saved, as: draft)
-            }
-            return saved
-        }.value
-        editor.isSaving = false
-        guard let saved else {
+            rules.showSaved(saved, as: draft)
             guard rules.editor === editor else {
-                return
+                return nil
             }
-            showRuleNotSaved(about: editor.id) { [weak self, weak editor] in
-                guard let self, let editor, self.rules.editor === editor else {
-                    return
-                }
-                await saveRuleEditor()
+            closeRuleEditor()
+            guard applies else {
+                return nil
             }
+            // Still in its turn: the run reads the rule from the store.
+            return await Background.value { Result { try service.applyRuleToInbox(ruleId: saved) } }
+        }.value
+        editor.endSaving()
+        if let run {
+            await inboxRunEnded(run, name: draft.name, accountID: draft.accountId)
+        }
+        guard rules.editor === editor else {
             return
         }
-        let applies: Bool = editor.appliesToInbox
-        if rules.editor === editor {
-            closeRuleEditor()
+        showRuleNotSaved(about: editor.id) { [weak self, weak editor] in
+            guard let self, let editor, self.rules.editor === editor else {
+                return
+            }
+            await saveRuleEditor()
         }
-        if applies {
-            Task { await self.applyRuleToInbox(saved, name: draft.name, accountID: draft.accountId) }
+    }
+
+    /// Store a rule of the editor off the main thread.
+    ///
+    /// - Parameters:
+    ///   - draft: The rule.
+    ///   - ruleID: The stored rule it replaces; `nil` for a new one.
+    /// - Returns: The rule's id; `nil` when the store refused it.
+    private func store(_ draft: RuleDraftInfo, as ruleID: Int64?) async -> Int64? {
+        let service: MailService = self.service
+        return try? await Background.run {
+            guard let ruleID else {
+                return try service.createRule(draft: draft)
+            }
+            try service.updateRule(ruleId: ruleID, draft: draft)
+            return ruleID
         }
     }
 
     // MARK: Running
 
-    /// Run a rule on everything in its account's Inbox, off the main
-    /// thread; then show the result, log it in Activity and send what the
-    /// rule queued to the server.
+    /// After a rule ran on everything in its account's Inbox: show the
+    /// result, log it in Activity and send what the rule queued to the server.
     ///
     /// - Parameters:
-    ///   - ruleID: The rule.
-    ///   - name: Its name (for the log when the run fails).
+    ///   - run: What it did, or why it could not run.
+    ///   - name: Its name (for the log when the run failed).
     ///   - accountID: Its account.
-    func applyRuleToInbox(_ ruleID: Int64, name: String, accountID: Int64) async {
-        let service: MailService = self.service
-        do {
-            let runs: [RuleRun] = try await Background.run { try service.applyRuleToInbox(ruleId: ruleID) }
+    private func inboxRunEnded(_ run: Result<[RuleRun], Error>, name: String, accountID: Int64) async {
+        switch run {
+        case .success(let runs):
             await rulesRan(runs, accountID: accountID, refreshes: true)
-        } catch {
+        case .failure(let error):
             activity.record(
                 ActivityEvents.ruleRunFailed(
                     name: name, message: ErrorText.describe(error), accountID: accountID,
