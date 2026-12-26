@@ -496,6 +496,24 @@ impl Renamed {
         (action, new)
     }
 
+    /// The move of [`Renamed::send_to`] on a server without `MOVE`: the message is copied,
+    /// the original is not deleted, and the copy is found and then removed. The user moves
+    /// the original on. Inputs: the folder, and what happens before and after the refusal.
+    fn copy_only(&self, name: &str, before: Then, after: Then) {
+        let (action, new) = self.send_to(name);
+        let sent = self.f.store.due_actions(self.f.account, i64::MAX).unwrap();
+        let sent = sent.iter().find(|sent| sent.id == action).unwrap();
+        let note = self.f.store.note_copied_move(sent, 8, 7, new).unwrap();
+        before(self);
+        self.f.store.name_copied_move(note, 7, 20).unwrap();
+        self.f.store.reject_sent_action(action, Refused::Later).unwrap();
+        self.f.store.link_copy(&at(new, 20), 1).unwrap();
+        after(self);
+        let copies = self.f.store.copies_of_refused_moves(self.f.account).unwrap();
+        self.f.store.copied_move_removed(&copies[0]).unwrap();
+        self.move_on(self.mailbox("Second"), self.other);
+    }
+
     /// The server does not have a folder any more.
     fn retire(&self, mailbox: MailboxId) {
         assert_eq!(self.f.store.retire_mailboxes(&[mailbox]).unwrap(), [mailbox]);
@@ -517,7 +535,7 @@ type Then = fn(&Renamed);
 fn a_move_does_not_count_if_another_folder_may_be_the_renamed_source() {
     // What happens, and whether it is told where the old copy is the only one, and
     // where only its numbers tell it.
-    let cases: [(&str, Then, [bool; 2]); 22] = [
+    let cases: [(&str, Then, [bool; 2]); 26] = [
         ("two alike", |r| {
             r.folder("Renamed", 7);
             r.move_on(r.folder("Second", 7), r.other);
@@ -632,6 +650,19 @@ fn a_move_does_not_count_if_another_folder_may_be_the_renamed_source() {
             assert!(r.f.store.claim_action(action).unwrap());
             r.f.store.complete_action(action, None).unwrap();
         }, [true, true]),
+        ("copied to the other, but not deleted, the other read before", |r| {
+            let new = r.mailbox("Renamed");
+            r.number(new, 7);
+            r.f.store.link_copy(&at(new, 8), 1).unwrap();
+            r.copy_only("Renamed", |_| {}, |_| {});
+        }, [true, true]),
+        ("the same, the other read while that is sent", |r| {
+            r.copy_only("Renamed", |r| r.f.store.link_copy(&at(r.mailbox("Renamed"), 8), 1).unwrap(), |_| {});
+        }, [true, true]),
+        ("the same, the other read after it", |r| {
+            r.copy_only("Renamed", |_| {}, |r| r.f.store.link_copy(&at(r.mailbox("Renamed"), 8), 1).unwrap());
+        }, [true, true]),
+        ("copied to a new folder, but not deleted", |r| r.copy_only("New", |_| {}, |_| {}), [false, false]),
         ("copied by another client later", |r| {
             r.move_on(r.folder("Renamed", 7), r.other);
             r.f.read();
