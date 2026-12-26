@@ -578,7 +578,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   From then on every search passes over what that index holds of the message,
   and the embedding backlog counts it. A word that a search gives back (a
   correction, a word to highlight) counts only when a message the search may
-  use has it in that field: `expand.rs` asks the postings, as the term
+  use has it in that field, and of two such words the one more of those
+  messages have goes first: `expand.rs` asks the postings, as the term
   dictionary also has the words of passed-over and deleted mail. Relisting, the garbled-text pass and
   each `index_pending` remove the old entries and clear the flags; a clear
   names the change it is about, so a later one stays noted. A vector made
@@ -1012,7 +1013,7 @@ after 60 days. Rules do not run on this mail, as on any first download.
   match or not: one digit off is another order. "Used" is the
   indexed term within the typo distance with the fewest Damerau-Levenshtein
   edits, then the same length as the typed word (`tset` is `test`, not
-  `set`), then the highest document frequency, then the lexicographically
+  `set`), then the most messages the search may use, then the lexicographically
   smallest: always one of the searched terms.
   Results return the (typed, used) pairs in query order; a quoted word is
   searched literally and never corrected.
@@ -3473,6 +3474,8 @@ Sending encrypted mail is a later slice; signing what is sent is under
   the two it is (`withhold_unreadable`). What is left is a stand-in
   (`TextSource::StandIn`, stored as encrypted with `encryption_known` 0): it
   is read again when the message was downloaded anew and at the next launch.
+  Earlier versions stored a stand-in as read; a row with that text (no
+  subject, "Encrypted message") counts as one again (migration 0085).
   What a rule may go by is a question of its own, also with the setting on:
   of a row that is withheld or has a stand-in only the sender is known
   (`InboxMessage::is_unknown`). The rules look at such a message first, and

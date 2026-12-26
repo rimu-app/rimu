@@ -88,6 +88,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0081_left_drafts.sql"),
     include_str!("../migrations/0082_files_as_attached.sql"),
     include_str!("../migrations/0083_found_copies.sql"),
+    include_str!("../migrations/0085_stored_stand_ins.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -1149,6 +1150,31 @@ mod tests {
         assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
         let sql = "SELECT group_concat(id) FROM message WHERE encryption_known = 0";
         assert_eq!(conn.query_row(sql, [], |row| row.get::<_, String>(0)).unwrap(), "2");
+    }
+
+    /// What an earlier version wrote for an encrypted message it could not read
+    /// was stored as read from it. Such a row is not known; one that has an
+    /// outer subject, or says what is inside, was read and stays known.
+    #[test]
+    fn a_stand_in_of_an_earlier_version_is_not_known() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("ADD COLUMN outside_only")).unwrap() + 1;
+        migrate_to(&conn, version as u32);
+        conn.execute_batch(
+            "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
+             INSERT INTO thread (id, account_id) VALUES (1, 1);
+             INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size,
+                                  encrypted, encryption_known, outside_only, subject, preview) VALUES
+                 (1, 1, x'01', '1@x', 1, 1, 1, 1, 1, '', 'Encrypted message'),
+                 (2, 1, x'02', '2@x', 1, 1, 1, 1, 0, '', 'Encrypted message'),
+                 (3, 1, x'03', '3@x', 1, 1, 1, 1, 1, '...', 'Encrypted message'),
+                 (4, 1, x'04', '4@x', 1, 1, 1, 1, 0, '', 'What is inside'),
+                 (5, 1, x'05', '5@x', 1, 1, 0, 1, 1, '', 'Encrypted message');",
+        )
+        .unwrap();
+        assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        let sql = "SELECT group_concat(id) FROM (SELECT id FROM message WHERE encryption_known = 0 ORDER BY id)";
+        assert_eq!(conn.query_row(sql, [], |row| row.get::<_, Option<String>>(0)).unwrap().as_deref(), Some("1,2"));
     }
 
     /// The doubt an earlier version kept in the error text is kept.

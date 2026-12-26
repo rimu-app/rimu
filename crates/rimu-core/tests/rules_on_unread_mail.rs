@@ -277,3 +277,36 @@ fn a_stand_in_is_looked_at_again_at_the_next_start() {
     let report = core.run_pending_rules(account).unwrap();
     assert_eq!(report.rules.iter().map(|rule| rule.matched).sum::<usize>(), 1);
 }
+
+/// An earlier version stored a stand-in as if it had been read from the
+/// message. After the upgrade no rule goes by it: the rules wait until the
+/// message was read, at a look or once it was downloaded again, and run once.
+#[test]
+fn a_stand_in_of_an_earlier_version_is_no_answer_either() {
+    let upgrade = include_str!("../../rimu-store/migrations/0085_stored_stand_ins.sql");
+    for (text, matches) in [("...", 0), ("zebra", 1)] {
+        for is_downloaded in [false, true] {
+            let case = format!("{text}, downloaded: {is_downloaded}");
+            let mail = Mail::new(ENCRYPTED, true);
+            mail.rule(&RuleCondition { field: RuleField::Subject, test: RuleTest::DoesNotContain, text: text.into() });
+            let good = std::fs::read(mail.file_of(ENCRYPTED)).unwrap();
+            mail.spoil(File::Damaged);
+            mail.core.set_search_encrypted_mail(false).unwrap();
+            let before = rusqlite::Connection::open(mail.dir.path().join("store").join("rimu.db")).unwrap();
+            assert_eq!(before.execute("UPDATE message SET encryption_known = 1", []).unwrap(), 1);
+            before.execute_batch(upgrade).unwrap();
+            drop(before);
+
+            mail.core.look_through_stored_mail(std::time::Duration::ZERO).unwrap();
+            assert_eq!((mail.run(), mail.waits(), mail.subject().as_str()), (0, true, ""), "{case}");
+            if is_downloaded {
+                mail.download();
+            } else {
+                std::fs::write(mail.file_of(ENCRYPTED), good).unwrap();
+                mail.core.look_through_stored_mail(std::time::Duration::ZERO).unwrap();
+            }
+            assert_eq!((mail.subject().as_str(), mail.waits()), ("...", true), "{case}");
+            assert_eq!((mail.run(), mail.run(), mail.waits()), (matches, 0, false), "{case}");
+        }
+    }
+}

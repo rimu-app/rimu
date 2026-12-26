@@ -6,14 +6,15 @@ import RimuCore
 /// reply or forward that is untouched again is deleted on close.
 extension ComposeModel {
     /// Whether there is anything worth saving: the draft changed since the
-    /// window opened, or it is already a saved draft (keep it in sync).
+    /// window opened, or it is already a saved draft (keep it in sync). Not
+    /// one without an account that the user emptied.
     public var shouldSave: Bool {
         guard !isDiscarded else {
             return false
         }
         switch phase {
         case .editing:
-            return savedDraftID != nil || !isUntouched
+            return savedDraftID != nil || !(isUntouched || isEmptiedWithoutAccount)
         case .sending, .sent:
             return false
         }
@@ -76,7 +77,8 @@ extension ComposeModel {
         await chain.value
     }
 
-    /// Write the draft with `saveDraft`, keeping its id. A draft the
+    /// Write the draft with `saveDraft`, keeping its id. One that has no
+    /// account is kept without one, and `saveError` is about that. A draft the
     /// saved draft already holds (`savedContent`) is not written again;
     /// its save error, if any, is cleared and its forward link stored,
     /// and `onDraftsChanged` is called when that link changed.
@@ -128,9 +130,15 @@ extension ComposeModel {
             await storeForwardLink(draftID: saved)
             onDraftsChanged?()
         } catch {
-            if keptID != nil || account == nil {
+            let isWithoutAccount: Bool = hasNoAccount(writing)
+            if keptID != nil || isWithoutAccount {
                 // No account has it: what is new in it is kept without one.
-                await storeWithoutAccount()
+                let failure: Error? = await storeWithoutAccount()
+                if isWithoutAccount {
+                    // Nobody chose an account, so that is all there is to save.
+                    noteKept(failure)
+                    return
+                }
             }
             saveError = Self.saveFailed + ErrorText.describe(error)
             onSaveFailed?(self)
@@ -285,7 +293,7 @@ extension ComposeModel {
     }
 
     /// Whether the user emptied a draft that has no account and that the core keeps.
-    private var isEmptiedKept: Bool {
+    var isEmptiedKept: Bool {
         keptID != nil && !shouldSave && phase == .editing && !isDiscarded
     }
 

@@ -780,9 +780,13 @@ The label column and the box grow with the text size.
   already does not come back: Activity shows "Couldn't send 1 message" with
   its subject. The core keeps every draft with "Choose an account" from the
   step that deletes the account (`ComposeModel.keptID`), and what is typed
-  in it since, until it is saved in an account, sent or thrown away: when the app
+  in it since, until it is saved in an account, sent, thrown away, or emptied
+  (`ComposeDraft.holdsNothing`) and closed or left by quitting: when the app
   ends before that, by a crash too, the next start opens its window again
-  (`openLeftDrafts`), so quitting does not ask about it. Cancel
+  (`openLeftDrafts`), so quitting does not ask about it. Its window goes by
+  whether the core has the text ("Saved 09:51", or why not) and closes when it
+  has; that a send needs an account is said when the user sends. A save that
+  fails in an account chosen for it is an error as for any draft. Cancel
   counts until the core starts deleting. Remove first lets nothing
   new start for the account (a sync round, a delivery pass, a send, live
   updates) and drops what its running work still reports (no failure,
