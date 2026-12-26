@@ -780,7 +780,8 @@ The label column and the box grow with the text size.
   already does not come back: Activity shows "Couldn't send 1 message" with
   its subject. The core keeps every draft with "Choose an account" from the
   step that deletes the account (`ComposeModel.keptID`), and what is typed
-  in it since, until it is saved in an account, sent or thrown away: when the app
+  in it since, until it is saved in an account, sent, thrown away, or emptied
+  (`ComposeDraft.holdsNothing`) and closed or left by quitting: when the app
   ends before that, by a crash too, the next start opens its window again
   (`openLeftDrafts`), so quitting does not ask about it. Cancel
   counts until the core starts deleting. Remove first lets nothing

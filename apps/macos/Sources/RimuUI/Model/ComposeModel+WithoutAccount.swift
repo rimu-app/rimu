@@ -12,6 +12,13 @@ extension ComposeModel {
         account == nil && keptID != nil && keptContent == draft && phase == .editing && !isAdding
     }
 
+    /// Whether the user emptied a draft without an account: there is nothing
+    /// left to save. Also when they chose an account for it meanwhile that
+    /// has not saved it yet.
+    var isEmptiedWithoutAccount: Bool {
+        savedDraftID == nil && (account == nil || wasKept) && draft.holdsNothing
+    }
+
     /// Go on with a draft without an account that the core holds.
     ///
     /// - Parameters:
@@ -20,6 +27,7 @@ extension ComposeModel {
     func takeKept(_ id: Int64, holding content: ComposeDraft?) {
         keptID = id
         keptContent = content
+        wasKept = true
         onKept?(id)
     }
 
@@ -70,6 +78,7 @@ extension ComposeModel {
         }
         keptID = kept
         keptContent = writing
+        wasKept = true
         onKept?(kept)
     }
 }

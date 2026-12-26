@@ -6,14 +6,15 @@ import RimuCore
 /// reply or forward that is untouched again is deleted on close.
 extension ComposeModel {
     /// Whether there is anything worth saving: the draft changed since the
-    /// window opened, or it is already a saved draft (keep it in sync).
+    /// window opened, or it is already a saved draft (keep it in sync). Not
+    /// one without an account that the user emptied.
     public var shouldSave: Bool {
         guard !isDiscarded else {
             return false
         }
         switch phase {
         case .editing:
-            return savedDraftID != nil || !isUntouched
+            return savedDraftID != nil || !(isUntouched || isEmptiedWithoutAccount)
         case .sending, .sent:
             return false
         }
@@ -285,7 +286,7 @@ extension ComposeModel {
     }
 
     /// Whether the user emptied a draft that has no account and that the core keeps.
-    private var isEmptiedKept: Bool {
+    var isEmptiedKept: Bool {
         keptID != nil && !shouldSave && phase == .editing && !isDiscarded
     }
 
