@@ -38,7 +38,7 @@ use super::data::{AccountData, LocalData, TemplateData, TemplateFileData};
 use super::error::BackupError;
 use super::format::Backup;
 use super::omissions::LostFiles;
-use super::{recovery_drafts, recovery_outbox, recovery_rules, recovery_templates};
+use super::{recovery_drafts, recovery_outbox, recovery_parts, recovery_rules, recovery_templates};
 use super::restore::{message_file, Origin, RestoreReport};
 use super::snapshot::{tables, Snapshot};
 use crate::blobs::{BlobStore, ContentHash};
@@ -407,6 +407,7 @@ fn rebuild(
         lost_files.join(&unclear);
         recovery_outbox::settle(salvaged.data_mut(), backup.data_mut(), &plan.incomplete);
         recovery_rules::settle(salvaged.data_mut(), backup.data_mut(), &plan.incomplete);
+        recovery_parts::keep_default_senders(&salvaged.data, backup.data_mut());
     }
     let mut fetched = files_on_disk(&mut salvaged, messages, &directory)?;
     fetched.extend(fetch_files(&mut salvaged, messages, &places.backups)?);
