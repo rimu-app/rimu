@@ -316,6 +316,10 @@ public final class ComposeModel: Identifiable {
     /// reply the user emptied from one that was queued with nothing
     /// typed and came back out of the Outbox, which look the same.
     public internal(set) var savedErasure: Bool = false
+    /// Whether the user emptied the draft while the save that made its
+    /// saved draft was still running: without that save there would be
+    /// none, so it goes (`isEmptiedInSave`).
+    @ObservationIgnored var wasEmptiedInSave: Bool = false
     /// Whether the saved draft is a message that was taken back out of
     /// the Outbox (Cancel). Such a draft is the user's message even when
     /// nothing was typed in it, so it is not deleted as an untouched reply.
@@ -373,6 +377,8 @@ public final class ComposeModel: Identifiable {
     /// The account the save that is with the core now writes to, whatever
     /// account was chosen since: the core may have stored the draft there.
     @ObservationIgnored var savingInAccount: Int64?
+    /// The writes of the draft that are with the core now, in an account or without one.
+    @ObservationIgnored var writesUnderWay: Int = 0
     /// Called when the editor begins to save, close, discard or send, before
     /// it waits for anything, and when a save goes to the core.
     @ObservationIgnored var onWorkBegun: (@MainActor (ComposeModel) -> Void)?

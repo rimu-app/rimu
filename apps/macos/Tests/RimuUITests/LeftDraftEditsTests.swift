@@ -179,6 +179,103 @@ final class LeftDraftEditsTests: XCTestCase {
         }
     }
 
+    /// Start a save and hold it in the core, empty the text, leave the
+    /// editor and let the save end only then.
+    ///
+    /// - Parameters:
+    ///   - editor: The editor.
+    ///   - service: The store.
+    ///   - model: The app.
+    ///   - point: Whether the save is held before or after it stored the text.
+    ///   - closes: Whether the window is closed before the quit.
+    ///   - startsByLeaving: Whether the held save is that of the close or
+    ///     quit itself, and not an autosave before it.
+    /// - Returns: How the quit's saves ended.
+    private func emptyWhileSaving(
+        _ editor: ComposeModel, _ service: FakeMailService, _ model: AppModel, _ point: FakeMailService.HoldPoint,
+        closes: Bool, startsByLeaving: Bool
+    ) async throws -> QuitPreparation {
+        service.hold("saveDraft", point)
+        let leave: @MainActor () -> Task<QuitPreparation, Never> = {
+            let closing: Task<Void, Never>? = closes ? model.compose.beginClosingWindow(editor) : nil
+            return Task { @MainActor in
+                await closing?.value
+                return await model.prepareForQuit(timeout: .seconds(5))
+            }
+        }
+        let quit: Task<QuitPreparation, Never>
+        if startsByLeaving {
+            quit = leave()
+            try await QuickReplyFixtures.waitUntil { service.isHolding }
+            editor.setMarkdown("")
+        } else {
+            let saving: Task<Void, Never> = Task { await editor.saveNow() }
+            try await QuickReplyFixtures.waitUntil { service.isHolding }
+            editor.setMarkdown("")
+            quit = leave()
+            // Long enough for a leaving that does not wait to be over.
+            try await Task.sleep(for: .milliseconds(30))
+            service.letGo()
+            await saving.value
+        }
+        service.letGo()
+        return await quit.value
+    }
+
+    /// Text deleted while a save of it is still running is gone, whichever
+    /// save that is, and whether the draft had an id before or gets it from that save.
+    func testADraftEmptiedDuringASaveIsForgotten() async throws {
+        for hasID in [true, false] {
+            for choosesAccount in hasID ? [false, true] : [false] {
+                for point in [FakeMailService.HoldPoint.before, .after] {
+                    for closes in [true, false] {
+                        for startsByLeaving in [true, false] {
+                            let name: String =
+                                "id: \(hasID), account: \(choosesAccount), \(point), closes: \(closes), by leaving: \(startsByLeaving)"
+                            let service: FakeMailService = FakeMailService()
+                            let app: (model: AppModel, editor: ComposeModel) = try await open(draft(with: [.text]), in: service)
+                            let model: AppModel = app.model
+                            var editor: ComposeModel = app.editor
+                            if !hasID {
+                                await editor.discard()
+                                editor = model.makeComposeModel(ComposeDraft(accountID: 0), focus: .body)
+                                model.compose.open(editor)
+                                _ = model.compose.takePendingOpen()
+                            }
+                            if choosesAccount {
+                                editor.chooseFrom(accountID: 2, email: "personal@example.com")
+                            }
+                            editor.setMarkdown("after")
+                            let quit: QuitPreparation = try await emptyWhileSaving(
+                                editor, service, model, point, closes: closes, startsByLeaving: startsByLeaving)
+                            XCTAssertEqual(quit, .saved, name)
+                            XCTAssertEqual(try service.leftDrafts().map(\.draft.markdown), [], name)
+                            XCTAssertEqual(try service.drafts().count, 0, name)
+                            let opened: [ComposeDraft] = await reopened(service)
+                            XCTAssertEqual(opened, [], name)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// What is typed during a held save, or after an emptying, is kept.
+    func testTextTypedDuringASaveStays() async throws {
+        let service: FakeMailService = FakeMailService()
+        let (model, editor) = try await open(draft(with: [.text]), in: service)
+        editor.setMarkdown("after")
+        service.hold("saveDraft", .before)
+        let quit: Task<QuitPreparation, Never> = Task { await model.prepareForQuit(timeout: .seconds(5)) }
+        try await QuickReplyFixtures.waitUntil { service.isHolding }
+        editor.setMarkdown("")
+        editor.setMarkdown("last")
+        service.letGo()
+        let ended: QuitPreparation = await quit.value
+        XCTAssertEqual(ended, .saved)
+        XCTAssertEqual(try service.leftDrafts().map(\.draft.markdown), ["last"])
+    }
+
     /// An emptied draft that cannot be deleted says so in its window, which stays.
     func testAnEmptiedDraftThatCannotBeDeletedStaysOpen() async throws {
         let service: FakeMailService = FakeMailService()

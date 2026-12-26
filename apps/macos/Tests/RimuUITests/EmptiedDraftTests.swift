@@ -76,6 +76,75 @@ final class EmptiedDraftTests: XCTestCase {
         }
     }
 
+    /// A message emptied while its first save is still running leaves no
+    /// saved draft, a reply or not: without that save there would be none.
+    /// Text typed after that is kept.
+    func testAMessageEmptiedDuringItsFirstSaveIsDeleted() async throws {
+        for isReply in [true, false] {
+            for closes in [true, false] {
+                for typesAgain in [false, true] {
+                    let name: String = "reply: \(isReply), closes: \(closes), types again: \(typesAgain)"
+                    let service: FakeMailService = QuickReplyFixtures.makeService()
+                    let model: AppModel = await QuickReplyFixtures.makeModel(service)
+                    if isReply {
+                        await model.reply(to: 1, all: false)
+                    } else {
+                        await model.perform(.compose)
+                    }
+                    let editor: ComposeModel = try XCTUnwrap(model.compose.models.values.first)
+                    let start: String = editor.draft.markdown
+                    editor.setMarkdown("Hello" + start)
+                    service.hold("saveDraft", .after)
+                    let saving: Task<Void, Never> = Task { await editor.saveNow() }
+                    try await QuickReplyFixtures.waitUntil { service.isHolding }
+                    editor.setMarkdown(start)
+                    if typesAgain {
+                        service.letGo()
+                        await saving.value
+                        editor.setMarkdown("Again" + start)
+                        await editor.saveNow()
+                    }
+                    let leaving: Task<Void, Never> = Task {
+                        if closes {
+                            await model.compose.closeWindow(editor)
+                        } else {
+                            let quit: QuitPreparation = await model.prepareForQuit(timeout: .seconds(5))
+                            XCTAssertEqual(quit, .saved, name)
+                        }
+                    }
+                    try await Task.sleep(for: .milliseconds(30))
+                    service.letGo()
+                    await saving.value
+                    await leaving.value
+                    XCTAssertEqual(service.savedDraftCount, typesAgain ? 1 : 0, name)
+                    XCTAssertNil(editor.saveError, name)
+                }
+            }
+        }
+    }
+
+    /// Sent after that all the same and taken back out of the Outbox, the
+    /// message is the user's: it stays a draft.
+    func testAMessageEmptiedDuringItsFirstSaveAndTakenBackStays() async throws {
+        let service: FakeMailService = QuickReplyFixtures.makeService()
+        let model: AppModel = await QuickReplyFixtures.makeModel(service)
+        await model.perform(.compose)
+        let editor: ComposeModel = try XCTUnwrap(model.compose.models.values.first)
+        let start: String = editor.draft.markdown
+        editor.setMarkdown("Hello" + start)
+        service.hold("saveDraft", .after)
+        let saving: Task<Void, Never> = Task { await editor.saveNow() }
+        try await QuickReplyFixtures.waitUntil { service.isHolding }
+        editor.setMarkdown(start)
+        service.letGo()
+        await saving.value
+        XCTAssertTrue(editor.owesDeletion)
+        await editor.goOn(asDraft: try XCTUnwrap(editor.savedDraftID))
+        XCTAssertFalse(editor.owesDeletion)
+        await model.compose.closeWindow(editor)
+        XCTAssertEqual(service.savedDraftCount, 1)
+    }
+
     /// With the text deleted but a recipient added, the subject changed or
     /// a file of the user's attached, the draft stays.
     func testAnEmptiedReplyWithAnotherChangeStays() async throws {

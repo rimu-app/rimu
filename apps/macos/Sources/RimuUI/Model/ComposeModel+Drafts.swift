@@ -108,13 +108,22 @@ extension ComposeModel {
         // An emptied reply written over a saved draft that held more.
         let erasing: Bool = isEmptiedAnswer && savedContent != writing
         let emptied: Bool = isEmptiedAnswer
+        // Not so for an untouched draft whose discard was undone.
+        let wasWorthSaving: Bool = shouldSave
         savingInAccount = writing.accountID
-        defer { savingInAccount = nil }
+        writesUnderWay += 1
+        defer {
+            savingInAccount = nil
+            writesUnderWay -= 1
+        }
         onWorkBegun?(self)
         do {
             let saved: Int64 = try await Background.run { try service.saveDraft(draftId: id, draft: info) }
+            // Asked before the draft has its id: with one, any draft is worth saving.
+            let isEmptiedSince: Bool = wasWorthSaving && isEditing && !shouldSave
             letGoOfKept()
             savedDraftID = saved
+            wasEmptiedInSave = isEmptiedSince || isEmptiedInSave
             if phase == .sending || isDiscarding {
                 // The send or discard this save ran into owns the draft
                 // from the moment the draft has an id.
@@ -239,6 +248,7 @@ extension ComposeModel {
         deletionFailed = false
         failedDiscardOf = nil
         savedErasure = false
+        wasEmptiedInSave = false
         onDraftTouched?(id)
         onDraftGone?(id)
         onDraftsChanged?()
@@ -284,6 +294,8 @@ extension ComposeModel {
     /// - Parameter draftID: The saved draft.
     func goOn(asDraft draftID: Int64) async {
         reopenAfterUndo()
+        // The user sent it as it is: it stays, however little it holds.
+        wasEmptiedInSave = false
         savedDraftID = draftID
         savedContent = nil
         lastSavedAt = Date()
@@ -308,11 +320,18 @@ extension ComposeModel {
         isEmptiedAnswer && (!isCancelledMessage || hasUnsavedEdit || savedErasure || deletionFailed)
     }
 
+    /// Whether the user emptied the draft while the save that made its saved
+    /// draft was still running, and wrote nothing in it since. A new message
+    /// emptied after it was saved is not one: it stays a draft.
+    var isEmptiedInSave: Bool {
+        wasEmptiedInSave && savedDraftID != nil && isEditing && (isUntouched || draft.holdsNothing)
+    }
+
     /// Whether the user emptied a draft that is still stored, in its account
-    /// (`isErasedAnswer`) or without one (`isEmptiedKept`): a close and a
-    /// quit delete it, and neither is done before that worked.
+    /// (`isErasedAnswer`, `isEmptiedInSave`) or without one (`isEmptiedKept`):
+    /// a close and a quit delete it, and neither is done before that worked.
     var owesDeletion: Bool {
-        isErasedAnswer || isEmptiedKept
+        isErasedAnswer || isEmptiedKept || isEmptiedInSave
     }
 
     /// Whether Trash failed on exactly what the editor still holds, so
@@ -447,12 +466,16 @@ extension ComposeModel {
     /// Write what the editor holds, as a close does: a reply or forward
     /// the user emptied (`isErasedAnswer`) loses its saved draft, a draft
     /// without an account they emptied the one the core keeps, and
-    /// anything else worth keeping is saved.
+    /// anything else worth keeping is saved. A save that is running comes
+    /// first, as the draft may get its id from it, and what the user
+    /// emptied while this one ran is deleted after it.
     public func writeOrDrop() async {
+        await saveFinished()
+        if !owesDeletion, shouldSave {
+            await saveNow()
+        }
         if owesDeletion {
             await dropEmptiedAnswer()
-        } else if shouldSave {
-            await saveNow()
         }
     }
 
@@ -488,7 +511,7 @@ extension ComposeModel {
         }
         switch phase {
         case .editing:
-            return isAdding || (shouldSave && hasUnsavedEdit && !isErasedAnswer && !owesDiscard)
+            return isAdding || (shouldSave && hasUnsavedEdit && !owesDeletion && !owesDiscard)
         case .sending:
             return true
         case .sent:
@@ -498,10 +521,11 @@ extension ComposeModel {
 
     /// Whether the store does not have what the editor holds: something of
     /// the user's is saved nowhere (`holdsUnsaved`), or a draft they emptied
-    /// is still there (`owesDeletion`), which would bring back the text they
-    /// deleted. Not a draft without an account that the core keeps.
+    /// is still there (`owesDeletion`) or is being written right now, which
+    /// would bring back the text they deleted. Not a draft without an
+    /// account that the core keeps.
     var isUnsettled: Bool {
-        owesDeletion || (holdsUnsaved && !isKeptWithoutAccount)
+        owesDeletion || (writesUnderWay > 0 && isEditing && !shouldSave) || (holdsUnsaved && !isKeptWithoutAccount)
     }
 
     /// Write what the editor holds before the app quits, after a close or a
