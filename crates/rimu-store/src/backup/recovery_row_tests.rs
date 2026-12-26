@@ -818,6 +818,51 @@ fn files_in_dispute_are_in_no_draft() {
     }
 }
 
+/// The first of many files was replaced since the list in the row of a draft was
+/// written, and a page in the middle of their table is bad. The first row says
+/// what is there now, so the file it had before does not come back; it is told as
+/// lost with those of which only the list tells.
+#[test]
+fn a_file_is_not_put_back_in_the_place_of_one_that_was_read() {
+    let (old, new): (File, File) = (("plan.txt", "the plan", None), ("ordinary.txt", "ordinary", None));
+    let mut listed = vec![new; 300];
+    listed[0] = old;
+    for kind in DRAFTS {
+        for has_backup in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let places = places(dir.path());
+            let (store, [me, _]) = store_of(&places);
+            let Entry::Draft(draft) = write(&store, (kind, me), None, "1", &listed, NOW - 50) else { panic!() };
+            if has_backup {
+                store.back_up_now(&places.backups, NOW - 40).unwrap();
+            }
+            with_old_list(&store, kind, draft, || {
+                let table = kind.tables()[1];
+                let hash = store.blobs.put(b"ordinary").unwrap();
+                let sql = format!(
+                    "UPDATE {table} SET filename = 'ordinary.txt', content_hash = ?2 WHERE draft_id = ?1 AND ord = 0"
+                );
+                store.write(|tx| Ok(tx.execute(&sql, rusqlite::params![draft.0, &hash.0[..]])?)).unwrap();
+            });
+            spoil_middle(store, &places.store, kind.tables()[1]);
+            let report = recover(&places, NOW).unwrap();
+            let store = Store::open(&places.store).unwrap();
+            let case = format!("{kind:?}, backup: {has_backup}");
+            let found = seen(&store, kind, me);
+            let files = &found[0].1;
+            assert!(!files.is_empty() && files.len() < 300, "{case}: {} files", files.len());
+            assert!(files.iter().all(|file| file.0 == "ordinary.txt"), "{case}: {:?}", files[0]);
+            let lost = |(name, data, _): File| LostFile::DraftAttachment {
+                draft: None,
+                filename: name.into(),
+                file: crate::ContentHash::of(data.as_bytes()).to_hex(),
+            };
+            let expected = std::iter::once(old).chain(vec![new; 299 - files.len()]).map(lost);
+            assert_eq!(report.lost, LostFiles::from_iter(expected), "{case}");
+        }
+    }
+}
+
 /// Set the lists of files of the drafts to unknown, as in a database that was
 /// damaged before there were any.
 fn forget_lists(store: &Store) {
