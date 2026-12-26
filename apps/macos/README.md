@@ -296,8 +296,9 @@ above.
 - **Undo** takes back the last 20 actions of this run, one at a time, also after
   the server knows about them. A move or an added label can be taken back then
   only if the server said which copy it made (`UIDPLUS`). There is no redo. When
-  an accepted Undo fails on the server, a toast says so, and its "Details" opens
-  the row in Activity.
+  an accepted Undo of a move or a label fails on the server, a toast says so, and
+  its "Details" opens the row in Activity. A star or read mark that stays is not
+  reported.
 - **Trash.** Mail is deleted for good only from Trash, after a question. The
   server is told five seconds later; Undo works until then.
 - **[Snooze](../../docs/architecture.md#snooze)** exists on this Mac only: on
