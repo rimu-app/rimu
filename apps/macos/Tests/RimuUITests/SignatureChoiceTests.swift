@@ -16,10 +16,10 @@ final class SignatureChoiceTests: XCTestCase {
     ///
     /// - Parameter change: Edits the standard choices.
     /// - Returns: The choices.
-    private func choices(_ change: (inout SignatureChoices) -> Void) -> SignatureChoices {
-        var choices: SignatureChoices = Self.standard
-        change(&choices)
-        return choices
+    private func choices(_ change: (inout SignatureEdit) -> Void) -> SignatureChoices {
+        var edit: SignatureEdit = SignatureEdit()
+        change(&edit)
+        return edit.applied(to: Self.standard)
     }
 
     /// A fake with account 1 ("Gleb", the given choices) and account 2 ("Two", signing everything).

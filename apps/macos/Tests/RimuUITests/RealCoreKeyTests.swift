@@ -643,8 +643,9 @@ final class RealCoreKeyTests: XCTestCase {
 
         // (the account's switch for forwards, the box before queueing)
         for (switchOn, box) in [(true, false), (false, true)] {
-            await model.setSignatureChoices(
-                SignatureChoices(onNew: false, onReplies: false, onForwards: switchOn, position: .atEnd), for: accountID)
+            await model.changeSignatureChoices(of: accountID) {
+                $0 = SignatureEdit(onNew: false, onReplies: false, onForwards: switchOn, position: .atEnd)
+            }
             for between in Between.allCases {
                 let name: String = "switch \(switchOn), box \(box), \(between)"
                 let named: Bool = await model.updateAccount(accountID, displayName: "Me", signature: footer)
@@ -730,8 +731,9 @@ final class RealCoreKeyTests: XCTestCase {
         let model: AppModel = await makeModel(service)
         await model.generatePgpKey(for: accountID)
         await model.setSignOutgoing(for: accountID, .pgp)
-        await model.setSignatureChoices(
-            SignatureChoices(onNew: false, onReplies: false, onForwards: false, position: .atEnd), for: accountID)
+        await model.changeSignatureChoices(of: accountID) {
+            $0 = SignatureEdit(onNew: false, onReplies: false, onForwards: false, position: .atEnd)
+        }
 
         for lastSave in LastSave.allCases {
             // The overlapping case more than once: its order is up to the scheduler.
@@ -837,8 +839,9 @@ final class RealCoreKeyTests: XCTestCase {
         let model: AppModel = await makeModel(service)
         await model.generatePgpKey(for: accountID)
         await model.setSignOutgoing(for: accountID, .pgp)
-        await model.setSignatureChoices(
-            SignatureChoices(onNew: false, onReplies: false, onForwards: false, position: .atEnd), for: accountID)
+        await model.changeSignatureChoices(of: accountID) {
+            $0 = SignatureEdit(onNew: false, onReplies: false, onForwards: false, position: .atEnd)
+        }
         let named: Bool = await model.updateAccount(accountID, displayName: "Me", signature: "Footer test")
         XCTAssertTrue(named)
         var forward: ComposeDraft = ComposeDraft(
@@ -909,8 +912,9 @@ final class RealCoreKeyTests: XCTestCase {
         let model: AppModel = await makeModel(service)
         await model.generatePgpKey(for: accountID)
         await model.setSignOutgoing(for: accountID, .pgp)
-        await model.setSignatureChoices(
-            SignatureChoices(onNew: false, onReplies: false, onForwards: false, position: .atEnd), for: accountID)
+        await model.changeSignatureChoices(of: accountID) {
+            $0 = SignatureEdit(onNew: false, onReplies: false, onForwards: false, position: .atEnd)
+        }
         let named: Bool = await model.updateAccount(accountID, displayName: "Me", signature: "Footer test")
         XCTAssertTrue(named)
         var forward: ComposeDraft = ComposeDraft(

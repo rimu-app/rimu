@@ -308,22 +308,6 @@ extension SignatureChoices {
         }
     }
 
-    /// Turn a kind's switch on or off.
-    ///
-    /// - Parameters:
-    ///   - isOn: The new value.
-    ///   - kind: The kind of mail.
-    public mutating func set(_ isOn: Bool, for kind: DraftKind) {
-        switch kind {
-        case .new:
-            onNew = isOn
-        case .reply:
-            onReplies = isOn
-        case .forward:
-            onForwards = isOn
-        }
-    }
-
     /// Whether the place matters: replies or forwards are signed.
     public var showsPosition: Bool {
         onReplies || onForwards

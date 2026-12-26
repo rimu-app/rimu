@@ -175,9 +175,9 @@ struct AccountDetails: View {
                 StatusBanner(content: failure.banner) {
                     Task { await editor.retrySave() }
                 }
-            } else if model.settings.signatureChoicesFailure?.accountID == editor.accountID {
+            } else if let failed = model.settings.failedSignatureEdits[editor.accountID] {
                 StatusBanner(content: SaveFailure.signature.banner) {
-                    Task { await model.retrySignatureChoices() }
+                    Task { await model.retrySignatureChoices(failed, of: editor.accountID) }
                 }
             }
             SettingsField(label: "Label") {
