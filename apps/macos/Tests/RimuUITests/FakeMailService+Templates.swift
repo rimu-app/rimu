@@ -29,6 +29,15 @@ final class FakeTemplateStore: @unchecked Sendable {
     private var listHook: (@Sendable () -> Void)?
     /// Called before a template is saved, outside the lock (a store that is slow).
     private var saveHook: (@Sendable () -> Void)?
+    /// Called with a file's name before it is kept, outside the lock (a copy that is slow, or fails).
+    private var fileHook: (@Sendable (String) throws -> Void)?
+
+    /// Have something called before every file that is kept.
+    ///
+    /// - Parameter hook: What is called, with the file's name; what it throws the copy throws.
+    func beforeStoringFile(_ hook: @escaping @Sendable (String) throws -> Void) {
+        lock.withLock { fileHook = hook }
+    }
 
     /// Have something called before every template that is saved.
     ///
@@ -160,7 +169,8 @@ final class FakeTemplateStore: @unchecked Sendable {
     ///   - data: Its bytes.
     /// - Returns: The kept file.
     func storeFile(filename: String, mime: String, data: Data) throws -> TemplateFileInfo {
-        try lock.withLock {
+        try lock.withLock { fileHook }?(filename)
+        return try lock.withLock {
             if let failure { throw failure }
             let key: String = String(format: "%08x", nextKey)
             nextKey += 1

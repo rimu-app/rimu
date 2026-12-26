@@ -45,18 +45,23 @@ extension AppModel {
     }
 
     /// Save the editor's template (Save, Return) and close the editor, which
-    /// is locked meanwhile. A name another template has, or files over the
-    /// limit, keep the editor open and say so in it; a failure of the store
-    /// does too.
+    /// is locked meanwhile. Files still being attached are waited for: when
+    /// one cannot be, nothing is saved, and Cancel meanwhile saves nothing
+    /// either. A name another template has, or files over the limit, keep the
+    /// editor open and say so in it; a failure of the store does too.
     public func saveTemplateEditor() async {
         guard let editor = templates.editor, editor.canSave else {
+            return
+        }
+        editor.beginSaving()
+        guard await editor.filesAttached(), templates.editor === editor else {
+            editor.endSaving()
             return
         }
         let (id, name, subject, markdown, files): (Int64?, String, String, String, [TemplateFileInfo]) = (
             editor.templateID, editor.name, editor.subject, editor.markdown, editor.files
         )
         let service: MailService = self.service
-        editor.beginSaving()
         let result: SaveTemplateResult
         do {
             result = try await Background.run {
@@ -101,6 +106,18 @@ extension AppModel {
         guard let editor = templates.editor, !editor.isSaving else {
             return
         }
+        let attaching: Task<Void, Never> = Task { await attach(urls, to: editor) }
+        editor.beginAttaching(attaching)
+        await attaching.value
+    }
+
+    /// Keep copies of files with a template (`attachTemplateFiles`), one
+    /// after the other, until its editor closes.
+    ///
+    /// - Parameters:
+    ///   - urls: The files.
+    ///   - editor: The template's editor.
+    private func attach(_ urls: [URL], to editor: TemplateEditorModel) async {
         let service: MailService = self.service
         let limit: UInt64 = service.templateFilesLimit()
         for url in urls {
@@ -110,7 +127,7 @@ extension AppModel {
                     return
                 }
                 if editor.fileBytes + UInt64(file.data.count) > limit {
-                    editor.problem = TemplateText.tooLarge
+                    editor.attachingFailed(TemplateText.tooLarge)
                     Announcer.say(TemplateText.tooLarge)
                     continue
                 }
@@ -123,7 +140,7 @@ extension AppModel {
                 }
                 editor.add(kept)
             } catch {
-                editor.problem = "Could not read the file: \(ErrorText.describe(error))"
+                editor.attachingFailed("Could not read the file: \(ErrorText.describe(error))")
             }
         }
     }

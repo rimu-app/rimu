@@ -100,6 +100,10 @@ public final class TemplateEditorModel {
     public let fieldRows: [TemplateFieldMenuRow]
     /// The keys of every file the editor ever held (their copies are kept while it is open).
     @ObservationIgnored public private(set) var heldKeys: Set<String>
+    /// Ends when every file being attached is there, or could not be.
+    @ObservationIgnored private var attaching: Task<Void, Never>?
+    /// How many files could not be attached.
+    @ObservationIgnored private var failedFiles: Int = 0
 
     /// Create an editor.
     ///
@@ -144,13 +148,44 @@ public final class TemplateEditorModel {
         isSaving = false
     }
 
-    /// Add a file's kept copy to the list, also when it comes during a save.
+    /// Note files that are being attached; Save waits for them.
+    ///
+    /// - Parameter task: Attaches them.
+    func beginAttaching(_ task: Task<Void, Never>) {
+        let earlier: Task<Void, Never>? = attaching
+        attaching = Task {
+            await earlier?.value
+            await task.value
+        }
+    }
+
+    /// Wait for the files being attached.
+    ///
+    /// - Returns: `false` when one of them could not be; `problem` says why.
+    func filesAttached() async -> Bool {
+        let failed: Int = failedFiles
+        await attaching?.value
+        return failedFiles == failed
+    }
+
+    /// Add a file's kept copy to the list, also when it comes during a save,
+    /// which another file's problem then stops: that stays.
     ///
     /// - Parameter file: The file.
     func add(_ file: TemplateFileInfo) {
         files.append(file)
         heldKeys.insert(file.key)
-        problem = nil
+        if !isSaving {
+            problem = nil
+        }
+    }
+
+    /// Say that a file could not be attached.
+    ///
+    /// - Parameter problem: Why.
+    func attachingFailed(_ problem: String) {
+        failedFiles += 1
+        self.problem = problem
     }
 
     /// Take a file off the list (its chip's "Remove", Delete).

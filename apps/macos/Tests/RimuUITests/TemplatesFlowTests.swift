@@ -318,6 +318,115 @@ final class TemplatesFlowTests: XCTestCase {
         XCTAssertEqual(service.templateStore.keptKeys, [])
     }
 
+    /// Open the editor on a new template "Prices", begin to attach files whose copies wait, and press Save.
+    ///
+    /// - Parameters:
+    ///   - choices: The files of every "Attach File", with their sizes; the copy of "Bad.pdf" fails.
+    ///   - service: The fake.
+    ///   - model: The app model.
+    /// - Returns: The editor, the held copies and the attaching and the save.
+    private func saveWhileAttaching(
+        _ choices: [[(String, Int)]], _ service: FakeMailService, _ model: AppModel
+    ) async throws -> (TemplateEditorModel, HeldCall, [Task<Void, Never>]) {
+        let hold: HeldCall = HeldCall()
+        service.templateStore.beforeStoringFile { name in
+            hold.wait()
+            if name == "Bad.pdf" {
+                throw RimuError.Storage(message: "disk full")
+            }
+        }
+        model.beginAddTemplate(prefill: TemplatePrefill(markdown: "Attached."))
+        let editor: TemplateEditorModel = try XCTUnwrap(model.templates.editor)
+        editor.name = "Prices"
+        var tasks: [Task<Void, Never>] = []
+        for files in choices {
+            let urls: [URL] = try write(files)
+            tasks.append(Task { await model.attachTemplateFiles(urls: urls) })
+        }
+        try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+        tasks.append(Task { await model.saveTemplateEditor() })
+        try await QuickReplyFixtures.waitUntil { editor.isSaving }
+        try await Task.sleep(for: .milliseconds(50))
+        return (editor, hold, tasks)
+    }
+
+    /// Save waits for the files that are still being copied, and they are in the template.
+    func testSaveWaitsForFilesBeingAttached() async throws {
+        let (service, model) = await makeApp()
+        let (editor, hold, tasks) = try await saveWhileAttaching([[("A.pdf", 1), ("B.pdf", 2)], [("C.pdf", 3)]], service, model)
+        XCTAssertEqual(try service.templates().count, 0)
+        XCTAssertTrue(model.templates.editor === editor)
+        XCTAssertFalse(editor.canSave)
+        hold.release()
+        for task in tasks {
+            await task.value
+        }
+        let saved: TemplateInfo = try XCTUnwrap(model.templates.templates.first)
+        XCTAssertEqual(saved.files.map(\.filename).sorted(), ["A.pdf", "B.pdf", "C.pdf"])
+        XCTAssertEqual(service.templateStore.keptKeys, saved.files.map(\.key).sorted())
+        XCTAssertNil(model.templates.editor)
+    }
+
+    /// A file cannot be copied, or does not fit, while Save waits for it:
+    /// nothing is saved and the dialog says why, also when a later file
+    /// works. Save then takes what is there; after Cancel no copy stays.
+    func testAFailedCopyStopsTheSave() async throws {
+        let cases: [(file: String, size: Int, problem: String)] = [
+            ("Bad.pdf", 1, "Could not read the file"), ("Big.pdf", 25 * 1024 * 1024, TemplateText.tooLarge),
+        ]
+        for (file, size, problem) in cases {
+            for savesAgain in [true, false] {
+                let (service, model) = await makeApp()
+                let (editor, hold, tasks) = try await saveWhileAttaching(
+                    [[("A.pdf", 1), (file, size), ("C.pdf", 3)]], service, model)
+                hold.release()
+                for task in tasks {
+                    await task.value
+                }
+                XCTAssertTrue(model.templates.editor === editor)
+                XCTAssertEqual(editor.problem?.hasPrefix(problem), true)
+                XCTAssertEqual(try service.templates().count, 0)
+                XCTAssertEqual(editor.files.map(\.filename), ["A.pdf", "C.pdf"])
+                XCTAssertTrue(editor.canSave)
+                if savesAgain {
+                    await model.saveTemplateEditor()
+                    XCTAssertEqual(try service.templates().first?.files.count, 2)
+                } else {
+                    model.cancelTemplateEditor()
+                    try await QuickReplyFixtures.waitUntil { service.templateStore.keptKeys.isEmpty }
+                }
+            }
+        }
+    }
+
+    /// Cancel while Save waits for a file stores nothing and leaves no copy,
+    /// nor does Cancel of a save the store then refuses.
+    func testCancelWhileSaveWaits() async throws {
+        for isRefused in [false, true] {
+            let (service, model) = await makeApp()
+            if isRefused {
+                await add(model, name: "Prices", text: "Hi")
+            }
+            let (_, hold, tasks) = try await saveWhileAttaching([[("A.pdf", 1), ("B.pdf", 2)]], service, model)
+            let writing: HeldCall = HeldCall()
+            service.templateStore.beforeSave { writing.wait() }
+            if isRefused {
+                hold.release()
+                try await QuickReplyFixtures.waitUntil { writing.isWaiting }
+            }
+            model.cancelTemplateEditor()
+            hold.release()
+            writing.release()
+            for task in tasks {
+                await task.value
+            }
+            XCTAssertEqual(writing.isWaiting, isRefused)
+            XCTAssertEqual(try service.templates().count, isRefused ? 1 : 0)
+            XCTAssertNil(model.templates.editor)
+            try await QuickReplyFixtures.waitUntil { service.templateStore.keptKeys.isEmpty }
+        }
+    }
+
     /// A file added in a dialog that is then cancelled leaves no copy behind.
     func testCancelledEditorLeavesNoCopies() async throws {
         let (service, model) = await makeApp()
