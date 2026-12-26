@@ -35,6 +35,7 @@ mod invite_versions;
 mod kept_files;
 mod labels;
 mod left_drafts;
+mod lost_undos;
 mod made_copies;
 mod mailbox_admin;
 mod mailbox_name;
@@ -98,6 +99,7 @@ pub use invite_answers::{InviteAnswer, InviteKey, StoredInviteAnswer};
 pub use invite_versions::InviteVersion;
 pub use labels::label_spelling;
 pub use left_drafts::{GoingDrafts, LeftDraft, NO_ACCOUNT};
+pub use lost_undos::{LostUndo, LostUndoKind};
 pub use made_copies::KnownUids;
 pub use mailbox_admin::{
     delimiter_for, is_below, subtree_of, AppliedListing, ListedMailbox, MailboxAdminEpoch, MailboxAdminGuard,

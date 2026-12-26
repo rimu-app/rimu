@@ -441,6 +441,7 @@ const KEEP_QUEUED: &str = "EXISTS (SELECT 1 FROM action a WHERE a.message_id = m
 /// SQL that holds for a message with anything queued or waiting.
 const KEEP_WAITING: &str = "(message.marks_waiting != 0 OR message.rules_state != 0
     OR EXISTS (SELECT 1 FROM copied_move c WHERE c.message_id = message.id)
+    OR EXISTS (SELECT 1 FROM lost_undo l WHERE l.message_id = message.id)
     OR EXISTS (SELECT 1 FROM action a WHERE a.message_id = message.id AND a.state = 'pending'))";
 
 /// SQL that holds for a message the server moved to a mailbox that was not
