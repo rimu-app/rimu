@@ -165,8 +165,8 @@ pub(crate) fn original_message_id(raw: &[u8]) -> Option<String> {
         }
     }
     let text = String::from_utf8(value?).ok()?;
-    let id = text.trim().trim_start_matches('<').trim_end_matches('>').trim();
-    (!id.is_empty()).then(|| id.to_string())
+    let id = rimu_model::message_id_as_kept(&text);
+    (!id.is_empty()).then_some(id)
 }
 
 /// Give a message adopted by its original Message-ID the server's one.

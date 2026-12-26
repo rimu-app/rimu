@@ -324,14 +324,17 @@ fn open(path: &Path) -> Result<(u32, Stream), BackupError> {
 /// Read the text part. Inputs: the format version and its bytes. Returns the
 /// data as this build has it.
 ///
-/// `steps` are the changes from each version to the next ([`STEPS`]).
+/// `steps` are the changes from each version to the next ([`STEPS`]). Every
+/// `Message-ID` is as the store keeps it now, whichever version wrote it.
 fn parse(version: u32, bytes: &[u8], steps: &[Step]) -> Result<LocalData, BackupError> {
     let broken = |e: serde_json::Error| BackupError::Damaged(e.to_string());
     let mut value: serde_json::Value = serde_json::from_slice(bytes).map_err(broken)?;
     for step in steps.iter().skip(version as usize - 1) {
         step(&mut value);
     }
-    serde_json::from_value(value).map_err(broken)
+    let mut data: LocalData = serde_json::from_value(value).map_err(broken)?;
+    data.keep_message_ids();
+    Ok(data)
 }
 
 /// Takes one file of a backup: its hash (hex) and its bytes.

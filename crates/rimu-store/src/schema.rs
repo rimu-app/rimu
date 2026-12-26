@@ -95,6 +95,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0090_snooze_keys.sql"),
     include_str!("../migrations/0091_draft_files.sql"),
     include_str!("../migrations/0092_lost_undos.sql"),
+    include_str!("../migrations/0093_synthetic_ids.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -142,6 +143,14 @@ pub(crate) fn migrate_to(conn: &Connection, version: u32) {
         conn.execute_batch(script).unwrap();
     }
     conn.pragma_update(None, "user_version", version).unwrap();
+}
+
+/// The version a database had before a change of the schema, for tests.
+///
+/// Input: a text only the script of that change has. Returns the version.
+#[cfg(test)]
+pub(crate) fn version_before(change: &str) -> u32 {
+    MIGRATIONS.iter().position(|script| script.contains(change)).unwrap() as u32
 }
 
 #[cfg(test)]

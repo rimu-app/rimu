@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use mail_parser::{Message, MessagePart, PartKind};
 
 use crate::charset::part_text;
-use crate::ids::normalize_message_id;
+use crate::ids::normalize_content_id;
 use crate::text::honest_name;
 
 /// The longest address looked for in the HTML, in bytes. Longer ones are
@@ -74,7 +74,7 @@ fn is_file(part: &MessagePart<'_>) -> bool {
         PartKind::Message(_) => true,
         PartKind::Text | PartKind::Html | PartKind::Binary | PartKind::InlineBinary | PartKind::Multipart => {
             part.attachment_name().and_then(honest_name).is_some()
-                || part.content_id().map(normalize_message_id).is_some_and(|id| !id.is_empty())
+                || part.content_id().map(normalize_content_id).is_some_and(|id| !id.is_empty())
                 || !part.content_type().is_some_and(|ct| ct.ctype().eq_ignore_ascii_case("image"))
         }
     }
@@ -124,7 +124,7 @@ impl References {
     ///
     /// Input: the part.
     fn name(&self, part: &MessagePart<'_>) -> bool {
-        let id = part.content_id().map(normalize_message_id).filter(|id| !id.is_empty());
+        let id = part.content_id().map(normalize_content_id).filter(|id| !id.is_empty());
         let location = part.content_location().filter(|location| !location.trim().is_empty());
         id.is_some_and(|id| self.pieces.contains(&as_reference(&format!("cid:{id}"))))
             || location.is_some_and(|location| {

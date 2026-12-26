@@ -37,7 +37,7 @@ pub use display::{
 };
 pub use encrypted::{encrypted_message, is_encrypted, EncryptedMessage};
 pub use header_list::{header_list, HeaderField};
-pub use ids::{normalize_message_id, synthetic_message_id};
+pub use ids::{normalize_content_id, synthetic_message_id};
 pub use list_unsubscribe::{
     list_unsubscribe, parse_list_unsubscribe, ListUnsubscribe, UnsubscribeMail, MAX_UNSUBSCRIBE_URIS,
     MAX_UNSUBSCRIBE_URI_BYTES,

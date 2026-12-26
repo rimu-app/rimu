@@ -61,6 +61,8 @@ mod sent_marks;
 mod signing_keys;
 mod snooze;
 mod stale_index;
+#[cfg(test)]
+mod synthetic_id_tests;
 mod system_search;
 mod templates;
 mod threading;

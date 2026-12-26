@@ -365,12 +365,19 @@ async fn is_one_of<S: ImapStream>(session: &mut Session<S>, uid: u32, copies: &[
 /// UIDs of the messages with a given Message-ID in the selected mailbox that
 /// are not marked `\Deleted`.
 ///
-/// Inputs: the session and the Message-ID without angle brackets. Returns
-/// as [`search`].
+/// Inputs: the session and the Message-ID without angle brackets. An
+/// earlier version may have uploaded a synthetic one with another first word,
+/// so that is searched for by the rest as well. Returns as [`search`].
 async fn search_message_id<S: ImapStream>(session: &mut Session<S>, message_id: &str) -> Result<Vec<u32>> {
     // Draft ids are generated here from hex and a domain, but quote defensively.
     let quoted = message_id.replace(['\\', '"', '\r', '\n'], "");
-    search(session, &format!("UNDELETED HEADER Message-ID \"<{quoted}>\"")).await
+    let mut uids = search(session, &format!("UNDELETED HEADER Message-ID \"<{quoted}>\"")).await?;
+    if let Some(tail) = rimu_model::synthetic_id_tail(&quoted) {
+        uids.extend(search(session, &format!("UNDELETED HEADER Message-ID \"{tail}>\"")).await?);
+        uids.sort_unstable();
+        uids.dedup();
+    }
+    Ok(uids)
 }
 
 /// Search the selected Drafts mailbox.

@@ -7,11 +7,13 @@
 mod docset;
 mod mailbox;
 mod message;
+mod message_id;
 mod quoted;
 
 pub use docset::DocSet;
 pub use mailbox::{mailbox_as_kept, mailbox_key};
 pub use message::{ParsedAttachment, ParsedMessage};
+pub use message_id::{message_id_as_kept, synthetic_id_tail, synthetic_message_id};
 pub use quoted::QuotedOriginal;
 
 use serde::{Deserialize, Serialize};
