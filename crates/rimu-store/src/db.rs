@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OpenFlags, Transaction};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 use crate::backup::{BackupError, BackupKind};
 use crate::blobs::BlobStore;
@@ -208,7 +208,9 @@ impl Store {
     /// result.
     fn write_with<T>(&self, conn: &mut Connection, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
         let run = || {
-            let tx = conn.transaction()?;
+            // Asks for the lock first: SQLite waits for it only then, and not once
+            // the transaction has read something.
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
             self.check_active_fence(&tx)?;
             let out = f(&tx)?;
             tx.commit()?;
@@ -290,6 +292,26 @@ fn configure(conn: &Connection) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A reader can hold the lock for a moment too, when it meets a commit.
+    #[test]
+    fn a_write_waits_while_another_connection_has_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let other = Connection::open(&store.db_path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            other.execute_batch("COMMIT").unwrap();
+        });
+        let written = store.write(|tx| {
+            let accounts: i64 = tx.query_row("SELECT count(*) FROM account", [], |row| row.get(0))?;
+            tx.execute("INSERT INTO account (email) VALUES ('a@x.io')", [])?;
+            Ok(accounts)
+        });
+        release.join().unwrap();
+        assert_eq!(written.unwrap(), 0);
+    }
 
     #[test]
     fn opens_twice_and_rolls_back_failed_writes() {
