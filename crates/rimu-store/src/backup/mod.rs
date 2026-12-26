@@ -27,6 +27,9 @@ mod recovery_rules;
 #[cfg(test)]
 mod recovery_row_tests;
 mod recovery_templates;
+mod recovery_unplaced;
+#[cfg(test)]
+mod recovery_unplaced_tests;
 mod restore;
 mod snapshot;
 mod summary;
@@ -37,7 +40,8 @@ pub use data::{DraftData, LocalData, OutboxData, PgpKeyData};
 pub use error::BackupError;
 pub use format::Backup;
 pub use omissions::{LostFile, LostFiles, LostParts, OmissionReason, OmittedFile, OmittedFiles};
-pub use recovery::{recover, RecoveryPlaces, RecoveryReport};
+pub use recovery::{recover, recover_keeping_unsent, RecoveryPlaces, RecoveryReport};
+pub use recovery_unplaced::UnsentAsDraft;
 pub use restore::{AccountToSignIn, Origin, RestoreReport};
 pub use summary::{backup_summary, BackupSummary, Counts};
 

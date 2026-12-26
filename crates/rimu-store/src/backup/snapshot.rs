@@ -20,6 +20,7 @@ use super::format::HighestIds;
 use super::hex;
 use super::raw_table::{self, RawRow, Table};
 use crate::blobs::{BlobStore, ContentHash};
+use crate::outbox::OutboxState;
 
 /// The settings in the database that are the user's own choice. The others
 /// mark repairs that ran, and a database made anew has none to repair.
@@ -127,8 +128,8 @@ pub(super) mod tables {
         name: "outbox",
         columns: &[
             "id", "account_id", "content_hash", "mail_from", "rcpt_to", "subject", "state", "attempts", "last_error",
-            "queued_at", "thread_anchor", "preview", "date_on_send", "sign", "signed_as", "footer",
-            "key",
+            "queued_at", "thread_anchor", "preview", "date_on_send", "sign", "signed_as", "footer", "delivery_doubt",
+            "handed_over", "key",
         ],
         key: &["id"],
     };
@@ -696,14 +697,19 @@ fn outbox_message(
             file: hash,
         });
     }
+    let state = row.text_or_empty("state");
+    // Only while it is being sent does it matter whether its end went out; a
+    // schema without that column cannot tell.
+    let is_handed_over = state == OutboxState::Sending.as_str() && row.flag("handed_over", true);
     Some(OutboxData {
         key: row.text_or_empty("key"),
         file: message_file(row.bytes("content_hash")?, sources)?,
         mail_from: row.text_or_empty("mail_from"),
         rcpt_to: lines(row, "rcpt_to"),
         subject: row.text_or_empty("subject"),
-        state: row.text_or_empty("state"),
+        state,
         last_error: row.text("last_error"),
+        in_doubt: row.flag("delivery_doubt", false) || is_handed_over,
         attempts: row.int("attempts").unwrap_or(0),
         queued_at: row.int("queued_at").unwrap_or(0),
         thread_anchor: row.text("thread_anchor"),

@@ -301,6 +301,10 @@ pub struct OutboxData {
     pub state: String,
     /// Why the last attempt failed.
     pub last_error: Option<String>,
+    /// Whether the server may have it without having said so
+    /// ([`crate::OutboxItem::delivery_doubt`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub in_doubt: bool,
     /// How many times sending was tried.
     pub attempts: i64,
     /// When it was queued, Unix seconds.

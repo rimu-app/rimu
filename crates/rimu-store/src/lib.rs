@@ -78,10 +78,10 @@ pub use actions::{Action, ActionId, ActionKind, ActionTarget, Claim, LabelCopy, 
 pub use addresses::AddressSuggestion;
 pub use attached_files::{AttachedFile, SentCopy};
 pub use backup::{
-    automatic_backups, backup_summary, recover, AccountToSignIn, AutomaticBackup, Backup, BackupError, BackupFile,
-    BackupKind, BackupSummary, Counts, DraftData, LocalData, LostFile, LostFiles, LostParts, OmissionReason,
-    OmittedFile, OmittedFiles, Origin, OutboxData, PgpKeyData, RecoveryPlaces, RecoveryReport, RestoreReport,
-    BACKUP_EXTENSION,
+    automatic_backups, backup_summary, recover, recover_keeping_unsent, AccountToSignIn, AutomaticBackup, Backup,
+    BackupError, BackupFile, BackupKind, BackupSummary, Counts, DraftData, LocalData, LostFile, LostFiles, LostParts,
+    OmissionReason, OmittedFile, OmittedFiles, Origin, OutboxData, PgpKeyData, RecoveryPlaces, RecoveryReport,
+    RestoreReport, UnsentAsDraft, BACKUP_EXTENSION,
 };
 pub use batches::{BatchId, BatchKind, BatchStatus, BatchTarget, BatchUndo, QueuedBatch};
 pub use blobs::{CompressionPass, ContentHash};

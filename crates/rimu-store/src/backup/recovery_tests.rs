@@ -855,7 +855,7 @@ fn a_recovery_that_was_stopped_goes_on() {
         let salvaged = || salvage(&places, &work, &messages, NOW).unwrap();
         let rebuilt = || {
             let plan = salvaged();
-            rebuild(&places, &work, &messages, &plan, NOW).unwrap();
+            rebuild(&places, &work, &messages, &plan, (NOW, &mut |_| None)).unwrap();
             plan
         };
         match stop {
