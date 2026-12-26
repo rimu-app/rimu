@@ -516,7 +516,8 @@ impl Store {
     }
 
     /// Replace a rule's name, switch, mode, conditions and actions; its
-    /// position stays.
+    /// position stays. Conditions and actions that are as they were are not
+    /// written again, so the rule keeps its revision (migration 0089).
     ///
     /// Inputs: the rule's id and its new content, for the same account.
     /// Returns [`RuleError::Invalid`] when it cannot be saved as it is, or
@@ -538,9 +539,13 @@ impl Store {
                 "UPDATE rule SET name = ?2, enabled = ?3, match_mode = ?4 WHERE id = ?1",
                 params![id.0, draft.name.trim(), draft.enabled, draft.mode.as_str()],
             )?;
-            tx.execute("DELETE FROM rule_condition WHERE rule_id = ?1", [id.0])?;
-            tx.execute("DELETE FROM rule_action WHERE rule_id = ?1", [id.0])?;
-            write_parts(tx, id, draft)?;
+            // One that cannot be read is replaced: that is how it is mended.
+            let stored = load_rules(tx, None, Some(id)).ok().and_then(|mut rules| rules.pop());
+            if !stored.is_some_and(|rule| has_parts(&rule, draft)) {
+                tx.execute("DELETE FROM rule_condition WHERE rule_id = ?1", [id.0])?;
+                tx.execute("DELETE FROM rule_action WHERE rule_id = ?1", [id.0])?;
+                write_parts(tx, id, draft)?;
+            }
             Ok(Ok(()))
         })?;
         Ok(updated?)
@@ -621,6 +626,21 @@ fn check_mailboxes(tx: &Transaction<'_>, draft: &RuleDraft) -> Result<std::resul
     Ok(Ok(()))
 }
 
+/// The text a condition is stored with: none for a test that takes none.
+fn stored_text(condition: &RuleCondition) -> &str {
+    if condition.test.takes_text() {
+        &condition.text
+    } else {
+        ""
+    }
+}
+
+/// Whether a stored rule has the conditions and actions of a draft, in order.
+fn has_parts(rule: &Rule, draft: &RuleDraft) -> bool {
+    let key = |condition: &RuleCondition| (condition.field, condition.test, stored_text(condition).to_string());
+    rule.actions == draft.actions && rule.conditions.iter().map(key).eq(draft.conditions.iter().map(key))
+}
+
 /// Write a rule's conditions and actions.
 ///
 /// Inputs: the transaction, the rule and the checked draft. The rule must
@@ -629,8 +649,8 @@ fn write_parts(tx: &Transaction<'_>, id: RuleId, draft: &RuleDraft) -> Result<()
     let mut insert =
         tx.prepare_cached("INSERT INTO rule_condition (rule_id, ord, field, test, text) VALUES (?1, ?2, ?3, ?4, ?5)")?;
     for (ord, condition) in draft.conditions.iter().enumerate() {
-        let text = if condition.test.takes_text() { condition.text.as_str() } else { "" };
-        insert.execute(params![id.0, ord as i64, condition.field.as_str(), condition.test.as_str(), text])?;
+        let (field, test) = (condition.field.as_str(), condition.test.as_str());
+        insert.execute(params![id.0, ord as i64, field, test, stored_text(condition)])?;
     }
     let mut insert =
         tx.prepare_cached("INSERT INTO rule_action (rule_id, ord, kind, mailbox_id) VALUES (?1, ?2, ?3, ?4)")?;

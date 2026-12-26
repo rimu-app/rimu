@@ -69,7 +69,7 @@ extension AppModel {
         failures.merge(givenUp.mapValues(\.failedAdditions)) { max($0, $1) }
         failuresBeforeQuit = failures
         var editors: [ComposeModel] = quitEditors(with: left, without: givenUp).filter {
-            $0.shouldSave || isUnfinished($0, failures: failures)
+            $0.shouldSave || $0.isEmptiedKept || isUnfinished($0, failures: failures)
         }
         var outcome: QuitPreparation
         repeat {

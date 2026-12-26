@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
 
 use super::data::*;
 use super::format::HighestIds;
@@ -52,7 +53,7 @@ pub(super) mod tables {
     };
     pub const RULE: Table = Table {
         name: "rule",
-        columns: &["id", "account_id", "name", "enabled", "match_mode", "position"],
+        columns: &["id", "account_id", "name", "enabled", "match_mode", "position", "key", "revision"],
         key: &["id"],
     };
     pub const RULE_CONDITION: Table = Table {
@@ -67,12 +68,12 @@ pub(super) mod tables {
     };
     pub const SNOOZE: Table = Table {
         name: "snooze",
-        columns: &["thread_id", "until", "returned_at"],
+        columns: &["thread_id", "until", "returned_at", "key"],
         key: &["thread_id"],
     };
     pub const WAITING_SNOOZE: Table = Table {
         name: "waiting_snooze",
-        columns: &["id", "account_id", "until", "returned_at"],
+        columns: &["id", "account_id", "until", "returned_at", "key"],
         key: &["id"],
     };
     pub const WAITING_SNOOZE_MESSAGE: Table = Table {
@@ -89,7 +90,7 @@ pub(super) mod tables {
         name: "draft",
         columns: &[
             "id", "account_id", "to_list", "cc_list", "bcc_list", "subject", "markdown", "in_reply_to", "updated_at",
-            "message_id", "dirty", "from_address", "forward_of", "quoted_html", "quoted_text", "adds_signature",
+            "message_id", "dirty", "from_address", "forward_of", "quoted_html", "quoted_text", "adds_signature", "key",
         ],
         key: &["id"],
     };
@@ -102,7 +103,7 @@ pub(super) mod tables {
         name: "left_draft",
         columns: &[
             "id", "to_list", "cc_list", "bcc_list", "subject", "markdown", "quoted_html", "quoted_text",
-            "adds_signature", "in_reply_to", "forward_of", "updated_at",
+            "adds_signature", "in_reply_to", "forward_of", "updated_at", "key",
         ],
         key: &["id"],
     };
@@ -126,6 +127,7 @@ pub(super) mod tables {
         columns: &[
             "id", "account_id", "content_hash", "mail_from", "rcpt_to", "subject", "state", "attempts", "last_error",
             "queued_at", "thread_anchor", "preview", "date_on_send", "sign", "signed_as", "footer",
+            "key",
         ],
         key: &["id"],
     };
@@ -211,6 +213,21 @@ enum FileSource {
     Template(String),
 }
 
+/// What is there of things of which the row that says what they are could not
+/// be read.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct UnreadRows {
+    /// The accounts, each with its row id and all that belongs to it.
+    pub accounts: Vec<AccountData>,
+    /// The snoozes of which nobody knows the conversation: the mail could not
+    /// be read.
+    pub snoozes: Vec<SnoozeData>,
+    /// The OpenPGP keys of which only a part could be read: the fingerprint
+    /// and the addresses the user added it for, as far as there are any.
+    pub pgp_keys: Vec<PgpKeyData>,
+}
+
 /// The local-only data of a database.
 #[derive(Debug, Default)]
 pub(super) struct Snapshot {
@@ -224,6 +241,8 @@ pub(super) struct Snapshot {
     /// for them and their keys. No backup is made of such a database;
     /// recovery needs them.
     pub unread_templates: Vec<TemplateData>,
+    /// What belongs to rows that could not be read. Recovery needs it too.
+    pub unread: UnreadRows,
     /// The keys of the templates the user removed, as far as they are known.
     pub removed_templates: BTreeSet<String>,
     /// Where the files are, by hash (hex).
@@ -298,9 +317,13 @@ impl Snapshot {
         let mut sources = HashMap::new();
         let (templates, unread_templates) = templates(&mut reader, template_files, &mut sources);
         let removed = raw_table::read(conn, &tables::TEMPLATE_REMOVED).rows;
-        let removed_templates = removed.iter().filter_map(|row| row.text("key")).filter(|key| !key.is_empty()).collect();
+        let removed_keys = removed.iter().filter_map(|row| row.text("key"));
+        let removed_templates = removed_keys.filter(|key| !key.is_empty()).collect();
+        let (accounts, mut unread) = accounts(&mut reader, &mut sources);
+        let (pgp_keys, unread_keys) = pgp_keys(&mut reader);
+        unread.pgp_keys = unread_keys;
         let data = LocalData {
-            accounts: accounts(&mut reader, &mut sources),
+            accounts,
             left_drafts: left_drafts(&mut reader, &mut sources),
             templates,
             saved_searches: saved_searches(&mut reader),
@@ -308,10 +331,10 @@ impl Snapshot {
             trusted_senders: senders(&mut reader, &tables::REMOTE_SENDER),
             unsubscribe_requests: senders(&mut reader, &tables::UNSUBSCRIBE_REQUEST),
             settings: settings(&mut reader),
-            pgp_keys: pgp_keys(&mut reader),
+            pgp_keys,
         };
         let (ids, incomplete) = (highest_ids(conn), reader.incomplete);
-        Self { data, ids, incomplete, unread_templates, removed_templates, sources }
+        Self { data, ids, incomplete, unread_templates, unread, removed_templates, sources }
     }
 
     /// Whether the templates read before, from the same database, are here too.
@@ -358,8 +381,12 @@ pub(super) fn highest_ids(conn: &Connection) -> HighestIds {
     }
 }
 
-/// The accounts with everything that belongs to them, by id.
-fn accounts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) -> Vec<AccountData> {
+/// The accounts with everything that belongs to them, by id. Returns them
+/// and what could be read of others.
+fn accounts(
+    reader: &mut Reader<'_>,
+    sources: &mut HashMap<String, FileSource>,
+) -> (Vec<AccountData>, UnreadRows) {
     let rows = reader.rows(&tables::ACCOUNT);
     let mut aliases = reader.rows_by(&tables::ACCOUNT_ADDRESS, "account_id");
     let mailbox_rows = reader.rows(&tables::MAILBOX);
@@ -374,18 +401,21 @@ fn accounts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) 
         mailboxes.entry(account).or_default().push(mailbox);
     }
     let mut rules = rules(reader, &mailbox_by_id);
-    let mut snoozes = snoozes(reader);
+    let (mut snoozes, unread_snoozes) = snoozes(reader);
     let mut answers = reader.rows_by(&tables::INVITE_ANSWER, "account_id");
     let mut drafts = drafts(reader, sources);
     let mut outbox = reader.rows_by(&tables::OUTBOX, "account_id");
     let mut outbox_files = reader.rows_by(&tables::OUTBOX_FILE, "outbox_id");
-    let mut accounts = Vec::new();
-    for row in rows {
-        let (Some(id), Some(email)) = (row.int("id"), row.text("email")) else { continue };
-        let server = |host: &str, port: &str| {
-            let port = row.int(port).and_then(|port| u16::try_from(port).ok())?;
-            Some(ServerData { host: row.text(host)?, port })
-        };
+    let mut unsent = |messages: Option<Vec<RawRow>>| -> Vec<OutboxData> {
+        let messages = messages.unwrap_or_default().into_iter().filter_map(|message| {
+            let files = message.int("id").and_then(|id| outbox_files.remove(&id)).unwrap_or_default();
+            outbox_message(&message, files, sources)
+        });
+        messages.collect()
+    };
+    let mut ids: BTreeSet<i64> = aliases.keys().chain(mailboxes.keys()).chain(rules.keys()).copied().collect();
+    ids.extend(snoozes.keys().chain(answers.keys()).chain(drafts.keys()).chain(outbox.keys()));
+    let mut belongings = |id: i64| {
         let aliases = aliases.remove(&id).unwrap_or_default().into_iter().map(|alias| AliasData {
             email: alias.text_or_empty("email"),
             display_name: alias.text_or_empty("display_name"),
@@ -397,12 +427,27 @@ fn accounts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) 
             answer: answer.int("answer").unwrap_or(-1),
             answered_at: answer.int("answered_at").unwrap_or(0),
         });
-        let outbox = outbox.remove(&id).unwrap_or_default().into_iter().filter_map(|message| {
-            let files = message.int("id").and_then(|id| outbox_files.remove(&id)).unwrap_or_default();
-            outbox_message(&message, files, sources)
-        });
-        accounts.push(AccountData {
+        AccountData {
             id,
+            aliases: aliases.collect(),
+            mailboxes: mailboxes.remove(&id).unwrap_or_default(),
+            rules: rules.remove(&id).unwrap_or_default(),
+            snoozes: snoozes.remove(&id).unwrap_or_default(),
+            invite_answers: answers.collect(),
+            drafts: drafts.remove(&id).unwrap_or_default(),
+            outbox: unsent(outbox.remove(&id)),
+            ..AccountData::default()
+        }
+    };
+    let mut accounts = Vec::new();
+    for row in rows {
+        let (Some(id), Some(email)) = (row.int("id"), row.text("email")) else { continue };
+        let server = |host: &str, port: &str| {
+            let port = row.int(port).and_then(|port| u16::try_from(port).ok())?;
+            Some(ServerData { host: row.text(host)?, port })
+        };
+        ids.remove(&id);
+        accounts.push(AccountData {
             email,
             display_name: row.text_or_empty("display_name"),
             label: row.text_or_empty("label"),
@@ -418,27 +463,21 @@ fn accounts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) 
             signature_at_end: row.flag("signature_at_end", false),
             default_from: row.text("default_from"),
             sign_outgoing: row.text("sign_outgoing"),
-            aliases: aliases.collect(),
-            mailboxes: mailboxes.remove(&id).unwrap_or_default(),
-            rules: rules.remove(&id).unwrap_or_default(),
-            snoozes: snoozes.remove(&id).unwrap_or_default(),
-            invite_answers: answers.collect(),
-            drafts: drafts.remove(&id).unwrap_or_default(),
-            outbox: outbox.collect(),
+            ..belongings(id)
         });
     }
-    accounts
+    let unread = ids.into_iter().map(belongings).collect();
+    (accounts, UnreadRows { accounts: unread, snoozes: unread_snoozes, ..UnreadRows::default() })
 }
 
-/// The rules by account, in the order they run. A rule whose conditions or
-/// actions could not all be read is left out: with a condition missing it
+/// The rules by account, in the order they run. One of which a condition, an
+/// action or a folder may be missing is marked so: with a condition less it
 /// would match mail it was not written for.
 fn rules(reader: &mut Reader<'_>, mailboxes: &HashMap<i64, MailboxData>) -> HashMap<i64, Vec<RuleData>> {
     let mut rows = reader.rows(&tables::RULE);
     rows.sort_by_key(|row| (row.int("position"), row.int("id")));
     let mut conditions = reader.rows_by(&tables::RULE_CONDITION, "rule_id");
     let mut actions = reader.rows_by(&tables::RULE_ACTION, "rule_id");
-    let whole = |rows: &[RawRow]| rows.iter().zip(0i64..).all(|(row, at)| row.int("ord") == Some(at));
     let parts_missing = reader.incomplete.contains(tables::RULE_CONDITION.name)
         || reader.incomplete.contains(tables::RULE_ACTION.name);
     let mut by_account: HashMap<i64, Vec<RuleData>> = HashMap::new();
@@ -446,13 +485,15 @@ fn rules(reader: &mut Reader<'_>, mailboxes: &HashMap<i64, MailboxData>) -> Hash
         let (Some(id), Some(account)) = (row.int("id"), row.int("account_id")) else { continue };
         let conditions = conditions.remove(&id).unwrap_or_default();
         let actions = actions.remove(&id).unwrap_or_default();
-        if parts_missing && !(whole(&conditions) && whole(&actions)) {
-            continue;
-        }
+        let folder_missing =
+            actions.iter().filter_map(|part| part.int("mailbox_id")).any(|id| !mailboxes.contains_key(&id));
         by_account.entry(account).or_default().push(RuleData {
-            name: row.text_or_empty("name"),
+            key: row.text_or_empty("key"),
+            revision: row.text_or_empty("revision"),
             // Its last parts may be among the rows that could not be read.
-            enabled: row.flag("enabled", false) && !parts_missing,
+            is_partial: parts_missing || folder_missing,
+            name: row.text_or_empty("name"),
+            enabled: row.flag("enabled", false),
             match_mode: row.text_or_empty("match_mode"),
             conditions: conditions
                 .iter()
@@ -475,17 +516,25 @@ fn rules(reader: &mut Reader<'_>, mailboxes: &HashMap<i64, MailboxData>) -> Hash
 }
 
 /// The snoozed conversations by account: those tied to stored mail and
-/// those of an earlier restore that still wait for theirs.
-fn snoozes(reader: &mut Reader<'_>) -> HashMap<i64, Vec<SnoozeData>> {
+/// those of an earlier restore that still wait for theirs. Returns them and
+/// those of which the account or every message could not be read.
+fn snoozes(reader: &mut Reader<'_>) -> (HashMap<i64, Vec<SnoozeData>>, Vec<SnoozeData>) {
     let mut by_account: HashMap<i64, Vec<SnoozeData>> = HashMap::new();
+    let mut unread = Vec::new();
+    let mut add = |account: Option<i64>, row: &RawRow, messages: Vec<String>| {
+        let Some(until) = row.int("until") else { return };
+        let (key, returned_at) = (row.text_or_empty("key"), row.int("returned_at"));
+        let snooze = SnoozeData { key, until, returned_at, messages };
+        match account {
+            Some(account) if !snooze.messages.is_empty() => by_account.entry(account).or_default().push(snooze),
+            Some(_) | None => unread.push(snooze),
+        }
+    };
     for row in reader.rows(&tables::SNOOZE) {
-        let (Some(thread), Some(until)) = (row.int("thread_id"), row.int("until")) else { continue };
+        let Some(thread) = row.int("thread_id") else { continue };
         let account = reader.one("thread", "SELECT account_id FROM thread WHERE id = ?1", thread);
         let messages = conversation(reader, thread);
-        if let (Some(account), false) = (account, messages.is_empty()) {
-            let snooze = SnoozeData { until, returned_at: row.int("returned_at"), messages };
-            by_account.entry(account).or_default().push(snooze);
-        }
+        add(account, &row, messages);
     }
     let mut waiting_messages: HashMap<i64, Vec<String>> = HashMap::new();
     for row in reader.rows(&tables::WAITING_SNOOZE_MESSAGE) {
@@ -494,14 +543,10 @@ fn snoozes(reader: &mut Reader<'_>) -> HashMap<i64, Vec<SnoozeData>> {
         }
     }
     for row in reader.rows(&tables::WAITING_SNOOZE) {
-        let (Some(id), Some(account), Some(until)) = (row.int("id"), row.int("account_id"), row.int("until")) else {
-            continue;
-        };
-        let messages = waiting_messages.remove(&id).unwrap_or_default();
-        let snooze = SnoozeData { until, returned_at: row.int("returned_at"), messages };
-        by_account.entry(account).or_default().push(snooze);
+        let Some(id) = row.int("id") else { continue };
+        add(row.int("account_id"), &row, waiting_messages.remove(&id).unwrap_or_default());
     }
-    by_account
+    (by_account, unread)
 }
 
 /// The `Message-ID`s of a conversation's newest messages.
@@ -595,6 +640,7 @@ fn written_draft(
         })
     });
     DraftData {
+        key: row.text_or_empty("key"),
         to: lines(row, "to_list"),
         cc: lines(row, "cc_list"),
         bcc: lines(row, "bcc_list"),
@@ -634,6 +680,7 @@ fn outbox_message(
         });
     }
     Some(OutboxData {
+        key: row.text_or_empty("key"),
         file: message_file(row.bytes("content_hash")?, sources)?,
         mail_from: row.text_or_empty("mail_from"),
         rcpt_to: lines(row, "rcpt_to"),
@@ -752,31 +799,40 @@ fn settings(reader: &mut Reader<'_>) -> Vec<SettingData> {
 }
 
 /// The OpenPGP public keys the user added for an address. Keys learned from
-/// mail are left out: the mail brings them again.
-fn pgp_keys(reader: &mut Reader<'_>) -> Vec<PgpKeyData> {
+/// mail are left out: the mail brings them again. Returns them, and with only
+/// their fingerprint and addresses those of which the key itself or, as it
+/// may be, every address could not be read.
+fn pgp_keys(reader: &mut Reader<'_>) -> (Vec<PgpKeyData>, Vec<PgpKeyData>) {
     let rows = reader.rows(&tables::PGP_KEY);
     let ids = reader.rows(&tables::PGP_KEY_ID);
-    let addresses = reader.rows(&tables::PGP_KEY_ADDRESS);
     let file = crate::signing_keys::PgpKeySource::File.as_str();
-    rows.iter()
-        .filter_map(|row| {
-            let fingerprint = row.text("fingerprint")?;
-            let of_key = |other: &&RawRow| other.text("fingerprint").as_deref() == Some(&fingerprint);
-            let by_user = |address: &&RawRow| address.text("source").as_deref() == Some(file);
-            let added = addresses.iter().filter(of_key).filter(by_user);
-            let emails: Vec<String> = added.filter_map(|address| address.text("email")).collect();
-            if emails.is_empty() {
-                return None;
-            }
-            Some(PgpKeyData {
-                key: hex::encode(row.bytes("key")?),
+    let mut emails: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for address in reader.rows(&tables::PGP_KEY_ADDRESS) {
+        let by_user = address.text("source").as_deref() == Some(file);
+        if let (true, Some(fingerprint), Some(email)) = (by_user, address.text("fingerprint"), address.text("email")) {
+            emails.entry(fingerprint).or_default().push(email);
+        }
+    }
+    let (mut keys, mut unread) = (Vec::new(), Vec::new());
+    for row in &rows {
+        let Some(fingerprint) = row.text("fingerprint") else { continue };
+        let of_key = |other: &&RawRow| other.text("fingerprint").as_deref() == Some(&fingerprint);
+        match (emails.remove(&fingerprint), row.bytes("key")) {
+            (Some(emails), Some(key)) => keys.push(PgpKeyData {
+                key: hex::encode(key),
                 key_ids: ids.iter().filter(of_key).filter_map(|id| id.text("key_id")).collect(),
                 emails,
                 first_seen: row.int("first_seen").unwrap_or(0),
                 fingerprint,
-            })
-        })
-        .collect()
+            }),
+            (emails, _) => {
+                unread.push(PgpKeyData { fingerprint, emails: emails.unwrap_or_default(), ..PgpKeyData::default() });
+            }
+        }
+    }
+    let alone = emails.into_iter();
+    unread.extend(alone.map(|(fingerprint, emails)| PgpKeyData { fingerprint, emails, ..PgpKeyData::default() }));
+    (keys, unread)
 }
 
 #[cfg(test)]

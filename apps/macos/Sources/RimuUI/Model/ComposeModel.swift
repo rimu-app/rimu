@@ -188,6 +188,8 @@ public final class ComposeModel: Identifiable {
     @ObservationIgnored var keptID: Int64?
     /// What the core keeps under `keptID`, as far as that is known.
     @ObservationIgnored var keptContent: ComposeDraft?
+    /// Whether the core ever kept this draft without an account.
+    @ObservationIgnored var wasKept: Bool = false
     /// Called with `keptID` whenever the core has the draft without an account.
     @ObservationIgnored var onKept: (@MainActor (Int64) -> Void)?
     /// When the draft was last saved, for "Saved HH:mm".

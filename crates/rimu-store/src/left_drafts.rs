@@ -192,12 +192,13 @@ impl Store {
     ) -> Result<DraftId> {
         let mut put = Vec::with_capacity(content.attachments.len());
         let written = self.write(|tx| {
-            let (id, replaced) = match id {
+            let (id, old) = match id {
                 Some(id) => (id, take_left_draft(tx, id)?.ok_or(StoreError::NotFound("draft"))?),
-                None => (new_draft_id(tx)?, Vec::new()),
+                None => (new_draft_id(tx)?, TakenDraft::default()),
             };
             self.write_left_draft(tx, id, content, forward_of, now, &mut put)?;
-            Ok((id, replaced))
+            tx.execute("UPDATE left_draft SET key = ?2 WHERE id = ?1 AND ?2 <> ''", params![id.0, old.key])?;
+            Ok((id, old.files))
         });
         // The files it had, or those of a draft that was not stored.
         let (result, unused) = match written {
@@ -276,9 +277,9 @@ pub(crate) fn leave_drafts(tx: &Transaction<'_>, account: AccountId, going: &Goi
         }
         tx.execute(
             "INSERT INTO left_draft (id, to_list, cc_list, bcc_list, subject, markdown, quoted_html, quoted_text,
-                                     adds_signature, in_reply_to, forward_of, updated_at)
+                                     adds_signature, in_reply_to, forward_of, updated_at, key)
              SELECT id, to_list, cc_list, bcc_list, subject, markdown, quoted_html, quoted_text, adds_signature,
-                    in_reply_to, forward_of, updated_at
+                    in_reply_to, forward_of, updated_at, key
              FROM draft WHERE id = ?1",
             [id.0],
         )?;
@@ -301,23 +302,33 @@ pub(crate) fn leave_drafts(tx: &Transaction<'_>, account: AccountId, going: &Goi
 pub(crate) fn delete_chosen(tx: &Transaction<'_>, going: &GoingDrafts) -> Result<Vec<ContentHash>> {
     let mut files = Vec::new();
     for id in &going.chosen {
-        files.extend(take_left_draft(tx, *id)?.unwrap_or_default());
+        files.extend(take_left_draft(tx, *id)?.unwrap_or_default().files);
     }
     Ok(files)
+}
+
+/// What is left of a draft taken out of those without an account.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TakenDraft {
+    /// Its permanent key, which it keeps wherever it goes.
+    pub(crate) key: String,
+    /// The hashes of its files, to remove after the commit when unused.
+    pub(crate) files: Vec<ContentHash>,
 }
 
 /// Take a draft out of those without an account.
 ///
 /// Inputs: the transaction, which stores it elsewhere or throws it away, and
-/// its id. Returns the hashes of its files (to remove after the commit when
-/// unused), or `None` when it is not here.
-pub(crate) fn take_left_draft(tx: &Transaction<'_>, id: DraftId) -> Result<Option<Vec<ContentHash>>> {
+/// its id. Returns its key and files, or `None` when it is not here.
+pub(crate) fn take_left_draft(tx: &Transaction<'_>, id: DraftId) -> Result<Option<TakenDraft>> {
     let mut stmt = tx.prepare_cached("SELECT content_hash FROM left_draft_attachment WHERE draft_id = ?1")?;
     let hashes = stmt.query_map([id.0], |row| row.get::<_, Vec<u8>>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    if tx.execute("DELETE FROM left_draft WHERE id = ?1", [id.0])? == 0 {
-        return Ok(None);
-    }
-    hashes.iter().map(|hash| ContentHash::from_slice(hash)).collect::<Result<_>>().map(Some)
+    let key = tx
+        .query_row("DELETE FROM left_draft WHERE id = ?1 RETURNING key", [id.0], |row| row.get::<_, String>(0))
+        .optional()?;
+    let Some(key) = key else { return Ok(None) };
+    let files = hashes.iter().map(|hash| ContentHash::from_slice(hash)).collect::<Result<_>>()?;
+    Ok(Some(TakenDraft { key, files }))
 }
 
 /// Take the next id of a draft without making one: the counter SQLite gives

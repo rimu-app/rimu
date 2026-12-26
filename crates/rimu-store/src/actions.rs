@@ -205,6 +205,9 @@ pub enum Claim {
     NotQueued,
     /// There is nothing to send: the message has the label to be added.
     HasLabel,
+    /// No: the label an undo is to take off was given again meanwhile, by
+    /// another copy than the one the undone action made.
+    LabelReplaced,
     /// Send it. A copy among these UIDs of the other mailbox is not one the
     /// command makes.
     Send(KnownUids),
@@ -368,6 +371,9 @@ impl Store {
     /// the label back through it. A label the message has by now is not
     /// claimed, since adding it again changes nothing; one that is given back
     /// is, as nobody knows whether a removal without an answer was carried out.
+    /// Nor is the undo of an added label claimed once a sync has recorded
+    /// another copy there than the one that label made: the server was asked
+    /// for that one before the mailbox of the command was opened.
     /// Returns whether to send the command, and for one that makes a copy which
     /// UIDs were there before.
     pub fn claim_action_for(&self, id: ActionId, target: &ActionTarget) -> Result<Claim> {
@@ -380,6 +386,11 @@ impl Store {
                 ActionKind::AddLabel { label: dest } | ActionKind::Move { dest } => made_copies::known_uids(tx, dest)?,
                 ActionKind::SetFlags { .. } | ActionKind::RemoveLabel | ActionKind::Delete => KnownUids::default(),
             };
+            if let Some(copy) = &target.label_copy {
+                if label_replaced(tx, copy, action.doc_id)? {
+                    return Ok(Claim::LabelReplaced);
+                }
+            }
             made_copies::note_way(tx, id, target.mailbox, target.uid, target.uidvalidity)?;
             Ok(if claim(tx, id)? { Claim::Send(known) } else { Claim::NotQueued })
         })
@@ -821,6 +832,23 @@ fn has_label(tx: &Transaction<'_>, id: ActionId, label: MailboxId, doc_id: DocId
                AND (SELECT reverses FROM action WHERE id = ?3) IS NULL",
         )?
         .exists(params![label.0, doc_id as i64, id.0])?)
+}
+
+/// Whether a label's mailbox is known to have another copy of a message than
+/// the one an added label made.
+///
+/// Inputs: the transaction, the copy that label made and the message. True
+/// also when the mailbox was numbered anew since. A placeholder does not
+/// count.
+fn label_replaced(tx: &Transaction<'_>, copy: &LabelCopy, doc_id: DocId) -> Result<bool> {
+    let ServerPlace { mailbox, name: _, uidvalidity, uid } = &copy.place;
+    Ok(tx
+        .prepare_cached(
+            "SELECT 1 FROM mailbox WHERE id = ?1 AND uidvalidity <> ?2
+             UNION ALL
+             SELECT 1 FROM mailbox_message WHERE mailbox_id = ?1 AND message_id = ?3 AND uid > 0 AND uid <> ?4",
+        )?
+        .exists(params![mailbox.0, uidvalidity, doc_id as i64, uid])?)
 }
 
 /// Find the copy of a message in a mailbox.

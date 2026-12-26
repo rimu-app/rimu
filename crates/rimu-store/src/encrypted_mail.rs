@@ -29,6 +29,14 @@ pub(crate) fn content_differs(conn: &Connection, id: i64, parsed: &ParsedMessage
     if current != (parsed.subject.clone(), parsed.preview.clone(), has_attachments, parsed.has_html) {
         return Ok(true);
     }
+    files_differ(conn, id, parsed)
+}
+
+/// Whether other files are listed for a message than its parsed form has.
+///
+/// Inputs: a connection, the message's row id and its parsed form. The
+/// names, types, sizes, places and number of the files are compared.
+fn files_differ(conn: &Connection, id: i64, parsed: &ParsedMessage) -> Result<bool> {
     let mut stmt =
         conn.prepare_cached("SELECT filename, mime, size, inline FROM attachment WHERE message_id = ?1 ORDER BY ord")?;
     let listed: Vec<(Option<String>, String, i64, bool)> = stmt
@@ -37,6 +45,33 @@ pub(crate) fn content_differs(conn: &Connection, id: i64, parsed: &ParsedMessage
     let wanted: Vec<(Option<String>, String, i64, bool)> =
         parsed.attachments.iter().map(|a| (a.filename.clone(), a.mime.clone(), a.size as i64, a.inline)).collect();
     Ok(listed != wanted)
+}
+
+/// List the files of a message's parsed form in its rows.
+///
+/// Inputs: the write transaction, the message's row id and its parsed form.
+/// Rows that list the same files stay, and with them what hangs on them: the
+/// text recognized in a scan, or that nothing more is tried with it. Otherwise
+/// all are replaced, and that goes.
+fn write_files(tx: &Transaction<'_>, id: i64, parsed: &ParsedMessage) -> Result<()> {
+    if !files_differ(tx, id, parsed)? {
+        let mut update = tx.prepare_cached(
+            "UPDATE attachment SET content_id = ?3 WHERE message_id = ?1 AND ord = ?2 AND content_id IS NOT ?3",
+        )?;
+        for (ord, att) in parsed.attachments.iter().enumerate() {
+            update.execute(params![id, ord as i64, att.content_id])?;
+        }
+        return Ok(());
+    }
+    tx.execute("DELETE FROM attachment WHERE message_id = ?1", [id])?;
+    let mut insert = tx.prepare_cached(
+        "INSERT INTO attachment (message_id, ord, filename, mime, size, content_id, inline)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )?;
+    for (ord, att) in parsed.attachments.iter().enumerate() {
+        insert.execute(params![id, ord as i64, att.filename, att.mime, att.size as i64, att.content_id, att.inline])?;
+    }
+    Ok(())
 }
 
 /// Write what a message's row says about its content, and queue the
@@ -58,15 +93,7 @@ pub(crate) fn write_content(tx: &Transaction<'_>, id: i64, parsed: &ParsedMessag
     write_source(tx, id, source)?;
     leave_system_search(tx, id)?;
     note_stale(tx, id)?;
-    tx.execute("DELETE FROM attachment WHERE message_id = ?1", [id])?;
-    let mut insert = tx.prepare_cached(
-        "INSERT INTO attachment (message_id, ord, filename, mime, size, content_id, inline)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-    )?;
-    for (ord, att) in parsed.attachments.iter().enumerate() {
-        insert.execute(params![id, ord as i64, att.filename, att.mime, att.size as i64, att.content_id, att.inline])?;
-    }
-    Ok(())
+    write_files(tx, id, parsed)
 }
 
 /// Store where the text in a message's row is from.

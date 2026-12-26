@@ -268,7 +268,10 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   before the undo of an added label is sent, also again after a refusal, the
   label's mailbox is asked for the copy that label made
   (`ActionTarget::label_copy`, `label_still_there`). With another copy in its
-  place the undo is given up; without any the label is off already.
+  place the undo is given up; without any the label is off already. The undo
+  then waits for the mailbox it is sent through, so what a sync recorded in the
+  label's mailbox meanwhile is looked at once more at the claim
+  (`Claim::LabelReplaced`).
 - `action_batch` (migration 0060): actions on many messages at once ("mark
   all as read"). The batch is what the app shows and undoes; its actions are
   ordinary `action` rows with `batch_id`, one per copy, written with the
@@ -331,6 +334,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   say that it does; the tests here run against a fake server only.
 - `snooze` (migration 0031): the conversations snoozed on this device and
   those back from a snooze; see "Snooze".
+  Each row has a random permanent key (`snooze.key`, migration 0090), which it
+  keeps while the conversation is snoozed.
 - `outbox`: mail waiting to be sent, with its undo-send delay or a time the
   user chose (`scheduled`, migration 0032; see "Scheduled send"). The raw
   message sits in the same content-addressed files. States: queued, sending
@@ -369,7 +374,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   is then dropped, so it is shown once. Mail that starts a conversation has
   no anchor and shows only in the Outbox until delivered.
 - `draft` and `draft_attachment`: drafts being written, saved locally as the
-  user types, with attachment bytes in the same content-addressed files. A
+  user types, with attachment bytes in the same content-addressed files. Each
+  has a random permanent key (`draft.key`, migration 0087, given by a trigger),
+  as an unsent message has in `outbox`: it stays when the draft is edited,
+  loses its account or gets another one, backups note it, and it is how a
+  recovery knows a draft again. A
   forward also keeps its original apart from the Markdown (`quoted_html`,
   `quoted_text`, migration 0022; see "Forwarding").
   An image's "Reduce file size" choice is stored per attachment
@@ -446,7 +455,7 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   Drafts are dropped only when unchanged since their upload, right after the
   Drafts mailbox was synced (`settle_drafts`, `SyncReport::drafts_settled`),
   and for a missing copy only once the server confirms that it is gone. A
-  dropped draft may be open in a window: its id stays in `draft_dropped`,
+  dropped draft may be open in a window: its id and key stay in `draft_dropped`,
   and saving under it creates the draft again with a Message-ID of its own.
   Sending or discarding it ends that. A draft from before migration 0052 has
   no copies known (`copies_unrecorded`, migration 0065, on the draft and its
@@ -468,7 +477,11 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   "Tracker list".
 - `rule`, `rule_condition` and `rule_action` (migration 0024): the mail
   rules of each account, in running order, with their conditions and actions
-  as child rows whose kinds are stored by name. `message.rules_state` marks
+  as child rows whose kinds are stored by name. Each has a random permanent
+  key (`rule.key`, migration 0089, given by a trigger), by which a recovery
+  knows it, and a random `rule.revision`, which triggers replace whenever a
+  condition, an action or the name of a folder it uses changes.
+  `message.rules_state` marks
   the mail the rules still have to look at and `message.quiet` the mail a
   rule said not to notify about. See "Rules".
 - `saved_search` (migration 0027): the searches the user named for the
@@ -487,7 +500,9 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   it. A `scan` row refers to its `attachment` row and goes with it, and a
   trigger deletes a file's text with the last `scan` row that refers to it:
   when the message is purged or its account removed, and when an encrypted
-  message is listed anew without its content. See "Text in scans".
+  message is listed anew without its content. A message listed anew with the
+  same files keeps its `attachment` rows (`write_files` in
+  `rimu-store/src/encrypted_mail.rs`). See "Text in scans".
 - `message.indexed` and `message.embedded` mark what the search indexes have
   already taken in, so indexing resumes after a crash. A message whose PDF
   found the parser busy is added to the index but keeps `indexed = 0`; the
@@ -551,7 +566,7 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   with the account, as drafts without an account (`left_draft`,
   `left_draft_attachment`, migration 0081; `left_drafts.rs`). They have their
   own tables, which no list, sync, upload or search reads, and keep the id
-  they had in `draft`. One leaves in the transaction that saves it in an
+  and the key they had in `draft`. One leaves in the transaction that saves it in an
   account, queues it or throws it away (`Store::save_draft`, the outbox's
   `enqueue`, `Store::delete_draft`, each called with that id), so after a
   crash it is in one place. Its files count as used (`BLOB_IN_USE`).
@@ -579,7 +594,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   From then on every search passes over what that index holds of the message,
   and the embedding backlog counts it. A word that a search gives back (a
   correction, a word to highlight) counts only when a message the search may
-  use has it in that field: `expand.rs` asks the postings, as the term
+  use has it in that field, and of two such words the one more of those
+  messages have goes first: `expand.rs` asks the postings, as the term
   dictionary also has the words of passed-over and deleted mail. Relisting, the garbled-text pass and
   each `index_pending` remove the old entries and clear the flags; a clear
   names the change it is about, so a later one stays noted. A vector made
@@ -700,8 +716,7 @@ either; a recovery reads them from the damaged database and puts them into the
 new one, since the next recovery may read the same backup.
 
 A draft without an account (its account was removed) is put back without one,
-once: not when an account has a draft with the same recipients, subject and
-text by then. It counts as a draft in the summary and the reports. The message
+once: an import adds none that is equal to a draft an account has by then. It counts as a draft in the summary and the reports. The message
 it answers is linked again only when that is stored already.
 
 `snapshot_tests.rs` compares both lists with the schema: a new table or column
@@ -765,9 +780,13 @@ empty store makes none either.
 
 An export is the same file. An import merges, in one transaction, after an
 automatic backup of the present state. What is there always wins: only empty
-names and signatures are filled, equal entries are skipped, a template whose
+names and signatures are filled, entries the store has are skipped, a template whose
 name is taken becomes "Name (2)", a rule whose name is taken by a different one
-is added switched off. Importing a file twice adds nothing; files of templates
+that was there before is added switched off. A draft is equal by its `Message-ID`, or by recipients,
+subject, text and files; an unsent message by its raw message, sender and
+recipients. Two entries of one file are two, however equal they are: each entry
+of the store stands for one of them only. A file that a draft has twice comes
+back twice, in its place and with its content id each time. Importing a file twice adds nothing; files of templates
 that neither the store nor the file has are reported each time. Templates are
 equal only when their files are, by name and by hash; a backup may know the hash
 of bytes it lacks, and a file that is gone on either side still has its name.
@@ -826,6 +845,42 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    tables only, the newest automatic backup that is whole. What the user
    deleted since that backup stays deleted wherever the table could be read;
    from a table that could not be read whole, deleted entries may come back.
+   Drafts are known by their permanent key, in an account and without one
+   (`recovery_drafts.rs`): one that is not among those read stays away with its
+   files, unless its own table could not be read whole, and one that is there gets the
+   files the backup has for it, where that table could not be read. If it was
+   saved again since the backup, a file the user may have taken out goes back
+   only while its bytes are still on this Mac and nothing else has them; a
+   picture the text no longer shows does not. In a database or a backup
+   from before the keys a saved draft is known by its `Message-ID`, and one
+   without an account by its text together with the time it was saved, or by
+   the text alone if no other has it and the bytes are still here. Any
+   other file is told as lost, of no particular draft
+   (`LostFile::DraftAttachment`).
+   Everything read from one database goes in, equal or not; only a permanent
+   key says that a row of the backup is there already.
+   Where the row of an account could not be read, all that belongs to it is
+   read all the same (`UnreadRows`) and the backup says whose it is, by the id
+   of the account.
+   Unsent messages go the same way, account by account
+   (`recovery_outbox.rs`); from before the keys one is known by its raw
+   message, sender and recipients in its account.
+   Rules act on mail, so one runs again only if it is certain to be what the
+   user left (`recovery_rules.rs`). The permanent key says which rule of the
+   backup is meant; one that is not among those read stays away, unless the
+   table `rule` could not be read whole. Its name and its switch are as they
+   were read. Conditions, actions and folders that could not be read come from
+   the backup, and the rule is whole only if both have the same
+   `rule.revision`. Otherwise, always when there are no keys, and when its
+   folder is not there, it comes back switched off with what is known
+   of it. One of which no condition or no action is known cannot be stored
+   and is counted as unusable. A rule whose own row could not be read comes back as
+   the backup has it, in its place in the running order.
+   A snooze is known by its permanent key too (`recovery_parts.rs`): with the
+   mail unreadable the row still says until when, and the backup which
+   conversation. One without a row was ended and stays so. The default sender is
+   the one in the account's row. An OpenPGP key the user added stays away if
+   the list of addresses, or without that the list of keys, does not have it.
    Templates are two tables, put together by the permanent key that both have
    and the backup too (`recovery_templates.rs`). One that was read gets back
    the files the backup has for it. One that was not comes back from the
@@ -1013,7 +1068,7 @@ after 60 days. Rules do not run on this mail, as on any first download.
   match or not: one digit off is another order. "Used" is the
   indexed term within the typo distance with the fewest Damerau-Levenshtein
   edits, then the same length as the typed word (`tset` is `test`, not
-  `set`), then the highest document frequency, then the lexicographically
+  `set`), then the most messages the search may use, then the lexicographically
   smallest: always one of the searched terms.
   Results return the (typed, used) pairs in query order; a quoted word is
   searched literally and never corrected.
@@ -1117,13 +1172,18 @@ The preview is the first 200 characters of the body text
   before the first word, a `<br>` for a line break, `<details>` in a notice
   written in Markdown. The preview leaves them out
   (`rimu-mime/src/stray_tags.rs`), with comments and the content of a style,
-  a script or a title. Only names of HTML elements count, and only when the
-  text has a tag its author cannot have meant as a word: one with attributes,
-  a line break, a comment, or a pair around text. So `<anna@example.com>`,
-  `<https://…>`, `List<string>`, "put <html> first" and anything in backquotes
-  stay. The body text keeps every tag: the reader, the search text and
-  quotes show what was sent. Text from an HTML part is not touched, as its
-  brackets were written out (`&lt;`) to be read.
+  a script or a title. Only names of HTML elements count, and tags go only from
+  a text in which one of them can be nothing but markup: it has attributes,
+  breaks the line, is a comment, or is one of a pair that touches the text it is
+  around. Even there a tag that stands in its sentence like a word, with a space
+  before it and a space or a full stop behind it, stays, unless its partner does
+  not stand like that. So `<anna@example.com>`, `<https://…>`, `List<string>`,
+  "put <html> first" and anything in backquotes stay (a code span may run over a
+  line end within its paragraph), and so does `<b> $42 </b>`, which looks the
+  same as "between <b> and </b> it is bold". A `<br>` always counts as a line
+  break. The body text keeps every tag: the reader, the search text and
+  quotes show what was sent. Text converted from HTML, whichever type it was
+  sent as, is not touched: its brackets were written out (`&lt;`) to be read.
 - Previews stored with such tags are corrected in the background: migration
   0086 puts each message with a possible tag in its preview on the list of
   messages to read again (see "Charsets").
@@ -3488,6 +3548,8 @@ Sending encrypted mail is a later slice; signing what is sent is under
   the two it is (`withhold_unreadable`). What is left is a stand-in
   (`TextSource::StandIn`, stored as encrypted with `encryption_known` 0): it
   is read again when the message was downloaded anew and at the next launch.
+  Earlier versions stored a stand-in as read; a row with that text (no
+  subject, "Encrypted message") counts as one again (migration 0088).
   What a rule may go by is a question of its own, also with the setting on:
   of a row that is withheld or has a stand-in only the sender is known
   (`InboxMessage::is_unknown`). The rules look at such a message first, and

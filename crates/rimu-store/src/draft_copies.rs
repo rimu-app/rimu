@@ -496,8 +496,8 @@ fn separate(tx: &Transaction<'_>, draft: DraftId, account: AccountId, message_id
 fn drop_draft(tx: &Transaction<'_>, draft: &UnchangedDraft) -> Result<Option<Vec<ContentHash>>> {
     let mut files = attachment_hashes(tx, draft.id)?;
     let kept = tx.execute(
-        "INSERT OR REPLACE INTO draft_dropped (draft_id, revision)
-         SELECT id, revision FROM draft WHERE id = ?1 AND revision = ?2 AND dirty = 0",
+        "INSERT OR REPLACE INTO draft_dropped (draft_id, revision, key)
+         SELECT id, revision, key FROM draft WHERE id = ?1 AND revision = ?2 AND dirty = 0",
         params![draft.id.0, draft.revision],
     )?;
     if kept == 0 {

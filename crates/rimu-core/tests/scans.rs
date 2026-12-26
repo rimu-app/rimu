@@ -270,6 +270,52 @@ fn indexing_again_keeps_the_text_without_reading_again() {
     assert_eq!(reader.take(), ["zebra"], "once");
 }
 
+/// Correcting what a row says of a message's text leaves its files alone:
+/// what was read in them, and how often a bad one was tried. When the files
+/// are listed anew, what hung on the old rows goes.
+#[test]
+fn a_corrected_preview_keeps_what_was_read_in_the_files() {
+    const LISTED: &str = include_str!("../../rimu-store/migrations/0086_tags_in_previews.sql");
+    for (file_was, tables, again) in [("scan.png", (2, 2), vec![]), ("old.png", (0, 0), vec!["zebra", "damaged", "damaged"])] {
+        let f = Fixture::new();
+        let raw = format!(
+            "Message-ID: <1@x>\r\nFrom: a@example.com\r\nSubject: Papers\r\nDate: 1 Jan 2026 10:00:00 +0000\r\n\
+             MIME-Version: 1.0\r\n{}",
+            body(&[page("zebra"), picture("damaged", 1200, 1601)]).replace("see attached", "See<br>attached")
+        );
+        let id = f.store(f.inbox, 1, raw.as_bytes());
+        let given = RefCell::new(Vec::new());
+        let recognizer = With(|file: ScannedFile| {
+            given.borrow_mut().push(words(&file));
+            match words(&file).as_str() {
+                "damaged" => RecognizedText::Failed,
+                other => RecognizedText::Text(other.to_string()),
+            }
+        });
+        assert_eq!(f.step(&recognizer).remaining, 0);
+        f.index();
+        assert_eq!((f.found("zebra").len(), given.take()), (1, vec!["zebra".into(), "damaged".into(), "damaged".into()]));
+
+        // As an earlier version listed it.
+        let conn = rusqlite::Connection::open(f.dir.path().join("store").join("rimu.db")).unwrap();
+        conn.execute("UPDATE message SET preview = 'See<br>attached'", []).unwrap();
+        conn.execute("UPDATE attachment SET filename = ?1, content_id = 'old' WHERE ord = 0", [file_was]).unwrap();
+        conn.execute_batch(LISTED).unwrap();
+        assert_eq!(f.core.repair_garbled_text_step(10).unwrap().corrected, 1);
+        assert_eq!(f.core.store().summaries(&[id]).unwrap()[0].preview, "See attached");
+        assert_eq!((rows(f.dir.path(), "scan"), rows(f.dir.path(), "recognized_text")), tables, "{file_was}");
+        let ids = "SELECT count(*) FROM attachment WHERE content_id = 'old'";
+        assert_eq!(conn.query_row(ids, [], |row| row.get::<_, i64>(0)).unwrap(), 0, "the rows are right: {file_was}");
+
+        f.index();
+        assert_eq!(f.found("zebra").len(), usize::from(again.is_empty()), "{file_was}");
+        f.step(&recognizer);
+        assert_eq!(given.take(), again, "{file_was}");
+        f.index();
+        assert_eq!(f.found("zebra"), HashSet::from([id]), "{file_was}");
+    }
+}
+
 #[test]
 fn work_goes_on_after_a_restart() {
     let Fixture { dir, core, inbox, account } = Fixture::new();

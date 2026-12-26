@@ -12,6 +12,13 @@ extension ComposeModel {
         account == nil && keptID != nil && keptContent == draft && phase == .editing && !isAdding
     }
 
+    /// Whether the user emptied a draft without an account: there is nothing
+    /// left to save. Also when they chose an account for it meanwhile that
+    /// has not saved it yet.
+    var isEmptiedWithoutAccount: Bool {
+        savedDraftID == nil && (account == nil || wasKept) && draft.holdsNothing
+    }
+
     /// Go on with a draft without an account that the core holds.
     ///
     /// - Parameters:
@@ -20,6 +27,7 @@ extension ComposeModel {
     func takeKept(_ id: Int64, holding content: ComposeDraft?) {
         keptID = id
         keptContent = content
+        wasKept = true
         onKept?(id)
     }
 
@@ -38,14 +46,44 @@ extension ComposeModel {
         keptContent = nil
     }
 
+    /// Whether a draft names no account the app knows, so that keeping it
+    /// without one is what saving it means.
+    ///
+    /// - Parameter draft: The draft.
+    /// - Returns: `true` when its account is none of `accounts`.
+    func hasNoAccount(_ draft: ComposeDraft) -> Bool {
+        !accounts.contains { $0.id == draft.accountID }
+    }
+
+    /// Say how keeping a draft that has no account ended, as a save in an account does.
+    ///
+    /// - Parameter failure: Why the core has not got it; `nil` when it has.
+    func noteKept(_ failure: Error?) {
+        guard let failure else {
+            lastSavedAt = Date()
+            saveError = nil
+            return
+        }
+        saveError = Self.saveFailed + ErrorText.describe(failure)
+        onSaveFailed?(self)
+    }
+
     /// Store the draft without an account, after any save already running.
+    /// One that has no account says when that fails.
     func keepWithoutAccount() async {
         beginWork(.saving)
         defer { endWork(.saving) }
         let previous: Task<Void, Never>? = saveChain
         let chain: Task<Void, Never> = Task { @MainActor [weak self] in
             await previous?.value
-            await self?.storeWithoutAccount()
+            guard let self else {
+                return
+            }
+            let isWithoutAccount: Bool = self.hasNoAccount(self.draft)
+            let failure: Error? = await self.storeWithoutAccount()
+            if isWithoutAccount {
+                self.noteKept(failure)
+            }
         }
         saveChain = chain
         await chain.value
@@ -55,9 +93,11 @@ extension ComposeModel {
     /// account, or to a new one, unless that has it already. For use in the
     /// chain of saves. A failure changes nothing: the editor still holds the
     /// text, and a quit asks about it.
-    func storeWithoutAccount() async {
+    ///
+    /// - Returns: Why the core could not take it; `nil` when it has it.
+    func storeWithoutAccount() async -> Error? {
         guard !isDiscarded, keptID == nil || keptContent != draft else {
-            return
+            return nil
         }
         let service: MailService = mailService
         let writing: ComposeDraft = draft
@@ -65,11 +105,15 @@ extension ComposeModel {
         info.forwardOf = forwardOf ?? info.forwardOf
         let record: DraftInfo = info
         let id: Int64? = keptID
-        guard let kept = try? await Background.run({ try service.keepLeftDraft(draftId: id, draft: record) }) else {
-            return
+        do {
+            let kept: Int64 = try await Background.run { try service.keepLeftDraft(draftId: id, draft: record) }
+            keptID = kept
+            keptContent = writing
+            wasKept = true
+            onKept?(kept)
+            return nil
+        } catch {
+            return error
         }
-        keptID = kept
-        keptContent = writing
-        onKept?(kept)
     }
 }

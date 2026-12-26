@@ -39,14 +39,15 @@ pub(crate) enum SnoozeTied {
 /// Snooze a conversation known by its messages, now or once one is stored.
 ///
 /// Inputs: the transaction, the account, the `Message-ID`s (at least one),
-/// the time it comes back and when it did come back, as in `snooze`. A
-/// conversation that is snoozed keeps its own time. Returns what was done.
+/// the time it comes back and when it did come back, as in `snooze`, and its
+/// permanent key, or nothing for a new one. A conversation that is snoozed
+/// keeps its own time. Returns what was done.
 pub(crate) fn snooze_messages(
     tx: &Transaction<'_>,
     account: AccountId,
     messages: &[String],
-    until: i64,
-    returned_at: Option<i64>,
+    (until, returned_at): (i64, Option<i64>),
+    key: &str,
 ) -> Result<SnoozeTied> {
     let mut thread_of =
         tx.prepare_cached("SELECT thread_id FROM message WHERE account_id = ?1 AND message_id = ?2 LIMIT 1")?;
@@ -54,8 +55,8 @@ pub(crate) fn snooze_messages(
         let thread: Option<i64> = thread_of.query_row(params![account.0, message], |row| row.get(0)).optional()?;
         if let Some(thread) = thread {
             let snoozed = tx.execute(
-                "INSERT OR IGNORE INTO snooze (thread_id, until, returned_at) VALUES (?1, ?2, ?3)",
-                params![thread, until, returned_at],
+                "INSERT OR IGNORE INTO snooze (thread_id, until, returned_at, key) VALUES (?1, ?2, ?3, ?4)",
+                params![thread, until, returned_at, key],
             )?;
             return Ok(if snoozed > 0 { SnoozeTied::Snoozed } else { SnoozeTied::AlreadySnoozed });
         }
@@ -70,8 +71,8 @@ pub(crate) fn snooze_messages(
         }
     }
     tx.execute(
-        "INSERT INTO waiting_snooze (account_id, until, returned_at) VALUES (?1, ?2, ?3)",
-        params![account.0, until, returned_at],
+        "INSERT INTO waiting_snooze (account_id, until, returned_at, key) VALUES (?1, ?2, ?3, ?4)",
+        params![account.0, until, returned_at, key],
     )?;
     let id = tx.last_insert_rowid();
     for message in messages {
@@ -123,18 +124,18 @@ pub(crate) fn tie_draft(tx: &Transaction<'_>, draft: i64) -> Result<()> {
 /// account, its `Message-ID` and its thread. A conversation snoozed
 /// meanwhile keeps its own time.
 pub(crate) fn message_stored(tx: &Transaction<'_>, account: AccountId, message_id: &str, thread: i64) -> Result<()> {
-    let snooze: Option<(i64, i64, Option<i64>)> = tx
+    let snooze: Option<(i64, i64, Option<i64>, String)> = tx
         .prepare_cached(
-            "SELECT s.id, s.until, s.returned_at
+            "SELECT s.id, s.until, s.returned_at, s.key
              FROM waiting_snooze_message w JOIN waiting_snooze s ON s.id = w.snooze_id
              WHERE w.message_id = ?2 AND s.account_id = ?1",
         )?
-        .query_row(params![account.0, message_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .query_row(params![account.0, message_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
         .optional()?;
-    if let Some((id, until, returned_at)) = snooze {
+    if let Some((id, until, returned_at, key)) = snooze {
         tx.execute(
-            "INSERT OR IGNORE INTO snooze (thread_id, until, returned_at) VALUES (?1, ?2, ?3)",
-            params![thread, until, returned_at],
+            "INSERT OR IGNORE INTO snooze (thread_id, until, returned_at, key) VALUES (?1, ?2, ?3, ?4)",
+            params![thread, until, returned_at, key],
         )?;
         tx.execute("DELETE FROM waiting_snooze WHERE id = ?1", [id])?;
     }
@@ -224,13 +225,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (store, account, inbox) = store(dir.path());
         let ids = ["a@x".to_string(), "b@x".to_string()];
-        let snooze = |until| store.write(|tx| snooze_messages(tx, account, &ids, until, None)).unwrap();
+        let snooze = |until| store.write(|tx| snooze_messages(tx, account, &ids, (until, None), "")).unwrap();
         assert_eq!(snooze(500), SnoozeTied::Waits);
+        let key = |table: &str| -> String {
+            store.read(|conn| Ok(conn.query_row(&format!("SELECT key FROM {table}"), [], |r| r.get(0))?)).unwrap()
+        };
+        let waiting = key("waiting_snooze");
+        assert_eq!(waiting.len(), 32);
         assert_eq!(snooze(600), SnoozeTied::AlreadyWaits);
         let (_, other) = receive(&store, inbox, 1, "c@x");
         assert_eq!(store.snooze_state(other).unwrap(), (None, None));
         let (_, thread) = receive(&store, inbox, 2, "b@x");
         assert_eq!(store.snooze_state(thread).unwrap(), (Some(500), None));
+        assert_eq!(key("snooze"), waiting, "it is the same snooze");
         assert_eq!(snooze(700), SnoozeTied::AlreadySnoozed);
         assert_eq!(store.snooze_state(thread).unwrap(), (Some(500), None), "the time it has stays");
         // The user ends it: the older message arriving later must not bring it back.
@@ -243,7 +250,7 @@ mod tests {
     fn a_snooze_whose_mail_never_comes_is_forgotten() {
         let dir = tempfile::tempdir().unwrap();
         let (store, account, _) = store(dir.path());
-        store.write(|tx| snooze_messages(tx, account, &["a@x".to_string()], 1_000, None)).unwrap();
+        store.write(|tx| snooze_messages(tx, account, &["a@x".to_string()], (1_000, None), "")).unwrap();
         assert_eq!(store.drop_stale_waiting_snoozes(1_000 + SNOOZE_WAITS).unwrap(), 0);
         assert_eq!(store.drop_stale_waiting_snoozes(1_001 + SNOOZE_WAITS).unwrap(), 1);
     }

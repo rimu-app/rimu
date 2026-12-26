@@ -16,6 +16,16 @@ mod hex;
 mod omissions;
 mod raw_table;
 mod recovery;
+mod recovery_drafts;
+mod recovery_outbox;
+mod recovery_parts;
+#[cfg(test)]
+mod recovery_part_tests;
+#[cfg(test)]
+mod recovery_rule_tests;
+mod recovery_rules;
+#[cfg(test)]
+mod recovery_row_tests;
 mod recovery_templates;
 mod restore;
 mod snapshot;

@@ -89,6 +89,10 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0082_files_as_attached.sql"),
     include_str!("../migrations/0083_found_copies.sql"),
     include_str!("../migrations/0086_tags_in_previews.sql"),
+    include_str!("../migrations/0087_draft_keys.sql"),
+    include_str!("../migrations/0088_stored_stand_ins.sql"),
+    include_str!("../migrations/0089_rule_keys.sql"),
+    include_str!("../migrations/0090_snooze_keys.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -222,6 +226,83 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(marked, ["old@x", "old-gone@x"]);
+    }
+
+    /// Drafts and unsent messages from before there were permanent keys get
+    /// one each, and so does every new one that is written without.
+    #[test]
+    fn stored_drafts_and_messages_get_a_key_each() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("draft_gets_key")).unwrap();
+        migrate_to(&conn, version as u32);
+        let insert = |conn: &Connection, id: i64| {
+            conn.execute_batch(&format!(
+                "INSERT INTO draft (id, account_id, updated_at) VALUES ({id}, 1, 0);
+                 INSERT INTO left_draft (id, updated_at) VALUES ({id}, 0);
+                 INSERT INTO outbox (id, account_id, content_hash, mail_from, rcpt_to, not_before) VALUES ({id}, 1, x'01', '', '', 0);"
+            ))
+            .unwrap();
+        };
+        conn.execute_batch("INSERT INTO account (id, email) VALUES (1, 'me@example.com')").unwrap();
+        insert(&conn, 1);
+        insert(&conn, 2);
+        migrate(&mut conn).unwrap();
+        insert(&conn, 3);
+        assert_eq!(conn.last_insert_rowid(), 3);
+        let sql = "SELECT count(DISTINCT key) FROM (SELECT key FROM draft UNION ALL SELECT key FROM left_draft
+                                                    UNION ALL SELECT key FROM outbox) WHERE length(key) = 32";
+        assert_eq!(conn.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap(), 9);
+    }
+
+    /// Rules from before there were permanent keys get one each. A key never
+    /// changes, and the revision does with every change of a part.
+    #[test]
+    fn rules_have_a_key_and_a_revision_of_their_parts() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("rule_gets_key")).unwrap();
+        migrate_to(&conn, version as u32);
+        let insert = |conn: &Connection, id: i64| {
+            conn.execute_batch(&format!(
+                "INSERT INTO mailbox (id, account_id, name) VALUES ({id}, 1, 'Folder {id}');
+                 INSERT INTO rule (id, account_id, name, match_mode, position) VALUES ({id}, 1, 'Rule', 'all', {id});
+                 INSERT INTO rule_condition (rule_id, ord, field, test, text) VALUES ({id}, 0, 'subject', 'contains', 'x');
+                 INSERT INTO rule_action (rule_id, ord, kind, mailbox_id) VALUES ({id}, 0, 'move_to', {id});"
+            ))
+            .unwrap();
+        };
+        conn.execute_batch("INSERT INTO account (id, email) VALUES (1, 'me@example.com')").unwrap();
+        insert(&conn, 1);
+        insert(&conn, 2);
+        migrate(&mut conn).unwrap();
+        insert(&conn, 3);
+        let keys = "SELECT count(DISTINCT key) + count(DISTINCT revision) FROM rule
+                    WHERE length(key) = 32 AND length(revision) = 32";
+        assert_eq!(conn.query_row(keys, [], |row| row.get::<_, i64>(0)).unwrap(), 6);
+        let stamps = |conn: &Connection| -> Vec<(String, String)> {
+            let mut stmt = conn.prepare("SELECT key, revision FROM rule ORDER BY id").unwrap();
+            let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+            rows.collect::<rusqlite::Result<_>>().unwrap()
+        };
+        for (change, is_new) in [
+            ("UPDATE rule SET name = 'New', enabled = 0, position = 9 WHERE id = 1", false),
+            ("UPDATE mailbox SET uidnext = 7, name = name WHERE id = 1", false),
+            ("UPDATE rule_condition SET text = 'y' WHERE rule_id = 1", true),
+            ("INSERT INTO rule_condition (rule_id, ord, field, test) VALUES (1, 1, 'subject', 'is')", true),
+            ("DELETE FROM rule_condition WHERE rule_id = 1 AND ord = 1", true),
+            ("UPDATE rule_action SET kind = 'add_label' WHERE rule_id = 1", true),
+            ("INSERT INTO rule_action (rule_id, ord, kind) VALUES (1, 1, 'star')", true),
+            ("DELETE FROM rule_action WHERE rule_id = 1 AND ord = 1", true),
+            ("UPDATE mailbox SET name = 'Renamed' WHERE id = 1", true),
+            ("DELETE FROM mailbox WHERE id = 1", true),
+        ] {
+            let before = stamps(&conn);
+            conn.execute_batch(change).unwrap();
+            let after = stamps(&conn);
+            assert_eq!(after[0].0, before[0].0, "{change}");
+            assert_eq!(after[0].1 != before[0].1, is_new, "{change}");
+            assert_eq!(after[1..], before[1..], "{change}");
+        }
     }
 
     /// The migration that adds the table `garbled_text` lists the messages
@@ -845,6 +926,25 @@ mod tests {
                 "message_sent_marks",
                 "action_by_batch",
                 "action_by_message",
+                "draft_by_key",
+                "left_draft_by_key",
+                "outbox_by_key",
+                "draft_gets_key",
+                "left_draft_gets_key",
+                "outbox_gets_key",
+                "rule_by_key",
+                "rule_gets_key",
+                "rule_condition_added",
+                "rule_condition_changed",
+                "rule_condition_removed",
+                "rule_action_added",
+                "rule_action_changed",
+                "rule_action_removed",
+                "rule_folder_renamed",
+                "snooze_by_key",
+                "snooze_gets_key",
+                "waiting_snooze_by_key",
+                "waiting_snooze_gets_key",
                 "scan_waiting",
                 "scan_by_text",
                 "recognized_text_unused",
@@ -1188,6 +1288,31 @@ mod tests {
         assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
         let sql = "SELECT group_concat(id) FROM message WHERE encryption_known = 0";
         assert_eq!(conn.query_row(sql, [], |row| row.get::<_, String>(0)).unwrap(), "2");
+    }
+
+    /// What an earlier version wrote for an encrypted message it could not read
+    /// was stored as read from it. Such a row is not known; one that has an
+    /// outer subject, or says what is inside, was read and stays known.
+    #[test]
+    fn a_stand_in_of_an_earlier_version_is_not_known() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("ADD COLUMN outside_only")).unwrap() + 1;
+        migrate_to(&conn, version as u32);
+        conn.execute_batch(
+            "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
+             INSERT INTO thread (id, account_id) VALUES (1, 1);
+             INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size,
+                                  encrypted, encryption_known, outside_only, subject, preview) VALUES
+                 (1, 1, x'01', '1@x', 1, 1, 1, 1, 1, '', 'Encrypted message'),
+                 (2, 1, x'02', '2@x', 1, 1, 1, 1, 0, '', 'Encrypted message'),
+                 (3, 1, x'03', '3@x', 1, 1, 1, 1, 1, '...', 'Encrypted message'),
+                 (4, 1, x'04', '4@x', 1, 1, 1, 1, 0, '', 'What is inside'),
+                 (5, 1, x'05', '5@x', 1, 1, 0, 1, 1, '', 'Encrypted message');",
+        )
+        .unwrap();
+        assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        let sql = "SELECT group_concat(id) FROM (SELECT id FROM message WHERE encryption_known = 0 ORDER BY id)";
+        assert_eq!(conn.query_row(sql, [], |row| row.get::<_, Option<String>>(0)).unwrap().as_deref(), Some("1,2"));
     }
 
     /// The doubt an earlier version kept in the error text is kept.

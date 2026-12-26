@@ -50,9 +50,7 @@ pub(super) fn clean(data: &mut LocalData) -> Result<usize, BackupError> {
             clean_file(&mut file.filename, &mut file.mime);
         }
         template.files.retain(|file| is_hash(&file.file) || file.is_missing());
-        if !crate::templates::valid_key(&template.key) {
-            template.key.clear();
-        }
+        clean_key(&mut template.key);
         !template.name.is_empty()
     });
     data.saved_searches.retain_mut(|search| {
@@ -148,6 +146,7 @@ fn clean_account(account: &mut AccountData) {
     }
     account.rules.retain_mut(clean_rule);
     account.snoozes.retain_mut(|snooze| {
+        clean_key(&mut snooze.key);
         snooze.messages.retain(|id| is_stored_id(id));
         snooze.messages.truncate(super::snapshot::SNOOZE_MESSAGES);
         !snooze.messages.is_empty()
@@ -163,6 +162,7 @@ fn clean_account(account: &mut AccountData) {
         clean_draft(draft);
     }
     account.outbox.retain_mut(|message| {
+        clean_key(&mut message.key);
         clean_line(&mut message.subject);
         clean_line(&mut message.preview);
         message.rcpt_to.retain(|address| is_address(address));
@@ -184,6 +184,9 @@ fn clean_account(account: &mut AccountData) {
 /// Clean a rule. Returns whether it can be used: every condition and action
 /// is one this build knows, and together they make a rule.
 fn clean_rule(rule: &mut RuleData) -> bool {
+    clean_key(&mut rule.key);
+    clean_key(&mut rule.revision);
+    rule.enabled &= !rule.is_partial;
     clean_line(&mut rule.name);
     let conditions = rule.conditions.iter().all(|condition| {
         match (RuleField::parse(&condition.field), RuleTest::parse(&condition.test)) {
@@ -214,6 +217,7 @@ fn clean_rule(rule: &mut RuleData) -> bool {
 
 /// Clean a draft; every draft can be used.
 fn clean_draft(draft: &mut DraftData) {
+    clean_key(&mut draft.key);
     for list in [&mut draft.to, &mut draft.cc, &mut draft.bcc] {
         // What the user typed, finished or not; one entry is one line.
         for address in list.iter_mut() {
@@ -239,6 +243,13 @@ fn clean_draft(draft: &mut DraftData) {
         file.inline_cid = file.inline_cid.take().filter(|id| is_message_id(id));
     }
     draft.attachments.retain(|file| is_hash(&file.file));
+}
+
+/// Empty a permanent key that is none.
+fn clean_key(key: &mut String) {
+    if !crate::templates::valid_key(key) {
+        key.clear();
+    }
 }
 
 /// Whether a mailbox has a name that can be one.
@@ -405,6 +416,7 @@ mod tests {
             conditions: vec![RuleConditionData { field: field.into(), test: "contains".into(), text: "bill".into() }],
             actions: vec![RuleActionData { kind: kind.into(), mailbox: None }],
             enabled: true,
+            ..RuleData::default()
         };
         assert!(clean_rule(&mut rule("subject", "star")));
         assert!(clean_rule(&mut rule("subject", "move_to")), "a folder that is gone is a state rules have");

@@ -220,6 +220,14 @@ public struct ComposeDraft: Equatable, Sendable {
         )
     }
 
+    /// Whether there is nothing in the draft that a person wrote or added: no
+    /// recipient, subject or text (spaces and empty lines do not count), no
+    /// file, and no quoted original.
+    var holdsNothing: Bool {
+        let texts: [String] = [to, cc, bcc, subject, markdown]
+        return texts.allSatisfy { $0.allSatisfy(\.isWhitespace) } && attachments.isEmpty && quoted == nil
+    }
+
     /// Whether an attachment is an image shown inside the message: its
     /// content id is referenced by the Markdown or by the quoted original.
     ///

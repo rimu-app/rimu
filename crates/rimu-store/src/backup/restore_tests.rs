@@ -71,8 +71,10 @@ fn everything_comes_back_in_an_empty_store() {
     // Again: nothing is new.
     let again = store.restore_backup(&backup, Origin::Own, NOW).unwrap();
     assert_eq!(again.added, Counts::default());
-    assert_eq!(again.already_there, Counts { settings: 0, ..all_ones }, "settings go into a new store only");
+    assert_eq!(again.already_there, all_ones);
     assert_eq!(comparable(&store), comparable(&source));
+    let import = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+    assert_eq!((import.added.settings, import.already_there.settings), (0, 0), "a file brings none into a store in use");
 }
 
 /// The mail comes back under other row ids; snoozes, drafts and rules find
@@ -277,6 +279,7 @@ fn a_hostile_file_does_no_harm() {
         match_mode: "all".into(),
         conditions: vec![RuleConditionData { field: "subject".into(), test: "contains".into(), text: "x".into() }],
         actions: vec![RuleActionData { kind: kind.into(), mailbox: None }],
+        ..RuleData::default()
     };
     let data = LocalData {
         accounts: vec![AccountData {
@@ -636,7 +639,7 @@ fn what_a_later_restore_brought_is_not_lost() {
     let store = full_store(dir.path());
     let file = |bytes: &[u8]| ContentHash::of(bytes).to_hex();
     let draft = store.drafts().unwrap()[0].id;
-    let attachment = |draft, file| LostFile::DraftAttachment { draft, filename: "plan.txt".into(), file };
+    let attachment = |draft, file| LostFile::DraftAttachment { draft: Some(draft), filename: "plan.txt".into(), file };
     let [me, work] = [0, 1].map(|at| store.accounts().unwrap()[at].id);
     let message = |account, file| LostFile::OutgoingMessage { account, queued_at: NOW - 5, file };
     let there = [attachment(draft, file(b"the plan")), message(me, file(&raw("outgoing")))];
@@ -815,5 +818,125 @@ fn a_draft_without_an_account_comes_back_once() {
         store.save_draft(Some(draft.id), &crate::DraftContent { account, ..draft.content }, NOW).unwrap();
         let again = store.restore_backup(&backup, origin, NOW).unwrap();
         assert_eq!((again.added.drafts, store.left_drafts().unwrap().len()), (0, 0), "{origin:?}");
+    }
+}
+
+/// Rimu's own backup brings drafts and unsent messages back under their
+/// permanent keys, so that a later recovery knows them again. A chosen file
+/// has no say in them.
+#[test]
+fn permanent_keys_come_back_from_a_backup_of_rimus_own() {
+    let keys = |store: &Store| -> Vec<String> {
+        let sql = "SELECT key FROM draft UNION ALL SELECT key FROM left_draft UNION ALL SELECT key FROM outbox";
+        store
+            .read(|conn| Ok(conn.prepare(sql)?.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?))
+            .unwrap()
+    };
+    let old = tempfile::tempdir().unwrap();
+    let source = full_store(old.path());
+    let backup = Backup::read(&export(&source, old.path())).unwrap();
+    for origin in [Origin::Own, Origin::ChosenFile] {
+        let new = tempfile::tempdir().unwrap();
+        let store = Store::open(new.path()).unwrap();
+        store.restore_backup(&backup, origin, NOW).unwrap();
+        let (there, known) = (keys(&store), keys(&source));
+        assert!(there.len() == 3 && there.iter().all(|key| key.len() == 32), "{origin:?}: {there:?}");
+        match origin {
+            Origin::Own => assert_eq!(there, known),
+            Origin::ChosenFile => assert!(!there.iter().any(|key| known.contains(key)), "{there:?}"),
+        }
+    }
+}
+
+/// Two drafts or messages of a chosen file that are equal, or differ in their
+/// files or in whom they are for only, are two, in either order; and imported
+/// again they are the same two. What the store had already is not doubled.
+#[test]
+fn equal_entries_of_one_file_are_not_merged() {
+    let old = tempfile::tempdir().unwrap();
+    let source = full_store(old.path());
+    let data = Backup::read(&export(&source, old.path())).unwrap().data;
+    for changed in ["nothing", "the files", "whom it is for"] {
+        for swapped in [false, true] {
+            let case = format!("{changed}, swapped: {swapped}");
+            let mut data = data.clone();
+            let mut message = data.accounts[0].outbox[0].clone();
+            let mut saved = data.accounts[0].drafts[0].clone();
+            let mut left = data.left_drafts[0].clone();
+            saved.message_id = None;
+            match changed {
+                "nothing" => {}
+                "the files" => [&mut saved, &mut left].into_iter().for_each(|draft| draft.attachments.clear()),
+                "whom it is for" => {
+                    message.rcpt_to = vec!["other@example.org".into()];
+                    [&mut saved, &mut left].into_iter().for_each(|draft| draft.to = vec!["other@example.org".into()]);
+                }
+                other => panic!("{other}"),
+            }
+            data.accounts[0].outbox.push(message);
+            data.accounts[0].drafts.push(saved);
+            data.left_drafts.push(left);
+            if swapped {
+                data.accounts[0].outbox.reverse();
+                data.accounts[0].drafts.reverse();
+                data.left_drafts.reverse();
+            }
+            // With the bytes of every file, as an export has them.
+            let mut backup = Backup::read(&export(&source, old.path())).unwrap();
+            *backup.data_mut() = data;
+            for is_there in [false, true] {
+                let new = tempfile::tempdir().unwrap();
+                let store = Store::open(new.path()).unwrap();
+                let known = if is_there {
+                    let first = Backup::read(&export(&source, old.path())).unwrap();
+                    store.restore_backup(&first, Origin::ChosenFile, NOW).unwrap().added
+                } else {
+                    Counts::default()
+                };
+                let report = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+                let (drafts, messages) = (known.drafts + report.added.drafts, known.outbox + report.added.outbox);
+                assert_eq!((drafts, messages), (4, 2), "{case}, there: {is_there}");
+                let files = "SELECT (SELECT count(*) FROM draft_attachment) + (SELECT count(*) FROM left_draft_attachment)";
+                let expected = if changed == "the files" { 2 } else { 4 };
+                assert_eq!(number(&store, files), expected, "{case}, there: {is_there}");
+                let again = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+                assert_eq!((again.added.drafts, again.added.outbox), (0, 0), "{case}, there: {is_there}");
+            }
+        }
+    }
+}
+
+/// Two drafts of a file that claim one `Message-ID` would replace each other
+/// on the server: the second gets one of its own.
+#[test]
+fn no_two_drafts_get_one_message_id() {
+    for origin in [Origin::Own, Origin::ChosenFile] {
+        let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut backup = Backup::read(&export(&full_store(old.path()), old.path())).unwrap();
+        let mut second = backup.data.accounts[0].drafts[0].clone();
+        second.markdown = "Another text".into();
+        backup.data_mut().accounts[0].drafts.push(second);
+        let store = Store::open(new.path()).unwrap();
+        assert_eq!(store.restore_backup(&backup, origin, NOW).unwrap().added.drafts, 3, "{origin:?}");
+        assert_eq!(number(&store, "SELECT count(DISTINCT message_id) FROM draft"), 2, "{origin:?}");
+        assert_eq!(number(&store, "SELECT count(DISTINCT key) FROM draft WHERE length(key) = 32"), 2, "{origin:?}");
+    }
+}
+
+/// Two rules of a chosen file that are equal are two and run as they did; and
+/// imported again they are the same two.
+#[test]
+fn equal_rules_of_one_file_are_not_merged() {
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut backup = Backup::read(&export(&full_store(old.path()), old.path())).unwrap();
+    let mut second = backup.data.accounts[0].rules[0].clone();
+    second.enabled = false;
+    backup.data_mut().accounts[0].rules.push(second);
+    let store = Store::open(new.path()).unwrap();
+    for added in [2, 0] {
+        let report = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
+        assert_eq!((report.added.rules, report.already_there.rules), (added, 2 - added));
+        let rules = store.rules(None).unwrap();
+        assert_eq!(rules.iter().map(|rule| rule.enabled).collect::<Vec<_>>(), [true, false]);
     }
 }

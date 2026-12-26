@@ -3,6 +3,7 @@
 //! What the store has wins over what the backup has; the backup only adds.
 //! Putting the same backup in twice adds nothing the second time. All rows
 //! are written in one transaction, so a failure leaves the store as it was.
+//! Two entries of one backup are two, however equal they are.
 //!
 //! Two kinds of backup come here ([`Origin`]). One of Rimu's own, put into
 //! the new database of a recovery, is taken as it is: account ids stay (the
@@ -15,7 +16,7 @@
 //! message whose delivery is unknown, for it may have gone out after the
 //! backup was made.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 
 use rusqlite::{params, Transaction};
 
@@ -112,10 +113,18 @@ struct Restore<'a> {
     now: i64,
     /// The message files that are on disk, by hash (hex).
     files: &'a HashSet<String>,
-    /// The tables of a damaged database whose rows are being completed.
-    incomplete: &'a BTreeSet<String>,
     /// The files found missing so far, by hash (hex).
     missing: HashSet<String>,
+    /// The permanent keys of the drafts, unsent messages, rules and snoozes
+    /// that are in the store by now.
+    keys: HashSet<String>,
+    /// Those that were in the store before.
+    keys_before: HashSet<String>,
+    /// The rows that stand for a draft of the backup by now, found or made. A
+    /// row stands for one only: two in one backup are never one.
+    taken_drafts: HashSet<i64>,
+    /// As [`Restore::taken_drafts`], for the messages in the outbox.
+    taken_messages: HashSet<i64>,
     /// What was done so far.
     report: RestoreReport,
 }
@@ -133,21 +142,52 @@ impl Store {
         origin: Origin,
         now: i64,
     ) -> std::result::Result<RestoreReport, BackupError> {
-        self.restore(backup, origin, &BTreeSet::new(), now)
-    }
-
-    /// Fill what a damaged database did not give up from Rimu's own backup.
-    ///
-    /// Inputs: the backup, the tables that could not be read whole and the
-    /// current time, Unix seconds. As [`Store::restore_backup`], and drafts
-    /// and rules put in without all of their parts get them back.
-    pub(super) fn complete_from_backup(
-        &self,
-        backup: &Backup,
-        incomplete: &BTreeSet<String>,
-        now: i64,
-    ) -> std::result::Result<RestoreReport, BackupError> {
-        self.restore(backup, Origin::Own, incomplete, now)
+        let mut data = backup.data.clone();
+        let unusable = validate::clean(&mut data)?;
+        let mut put: Vec<ContentHash> = Vec::new();
+        let result = self.write_backup(|tx| {
+            // Under the write lock, so no cleanup takes a file before its row.
+            let mut files = HashSet::new();
+            backup.for_each_file(&mut |name, bytes| {
+                let hash = ContentHash::of(&bytes);
+                if !self.blobs.holds(&hash) && self.blobs.replace(&hash, &bytes)? {
+                    put.push(hash);
+                }
+                files.insert(name.to_string());
+                Ok(())
+            })?;
+            if origin == Origin::Own {
+                // A file too large for the backup may still be on this Mac.
+                for name in data.file_hashes().into_iter().filter(|name| !backup.files.contains_key(*name)) {
+                    if message_file(name).is_some_and(|hash| self.blobs.holds(&hash)) {
+                        files.insert(name.to_string());
+                    }
+                }
+            }
+            let report = RestoreReport { unusable, omitted: backup.omitted, ..RestoreReport::default() };
+            let keys = permanent_keys(tx)?;
+            let mut restore = Restore {
+                store: self,
+                tx,
+                origin,
+                now,
+                files: &files,
+                missing: HashSet::new(),
+                keys_before: keys.clone(),
+                keys,
+                taken_drafts: HashSet::new(),
+                taken_messages: HashSet::new(),
+                report,
+            };
+            restore.run(&data)?;
+            Ok(restore.report)
+        });
+        // The files of templates and of what was there already. One that was
+        // on the disk before may be a message's that waits for its sync.
+        for hash in &put {
+            self.discard_blob_if_unused(hash);
+        }
+        result
     }
 
     /// Start the mailbox and message ids of a new database above those the
@@ -185,50 +225,6 @@ impl Store {
         })
     }
 
-    /// Put a backup in. Inputs and return value: see the two callers.
-    fn restore(
-        &self,
-        backup: &Backup,
-        origin: Origin,
-        incomplete: &BTreeSet<String>,
-        now: i64,
-    ) -> std::result::Result<RestoreReport, BackupError> {
-        let mut data = backup.data.clone();
-        let unusable = validate::clean(&mut data)?;
-        let mut put: Vec<ContentHash> = Vec::new();
-        let result = self.write_backup(|tx| {
-            // Under the write lock, so no cleanup takes a file before its row.
-            let mut files = HashSet::new();
-            backup.for_each_file(&mut |name, bytes| {
-                let hash = ContentHash::of(&bytes);
-                if !self.blobs.holds(&hash) && self.blobs.replace(&hash, &bytes)? {
-                    put.push(hash);
-                }
-                files.insert(name.to_string());
-                Ok(())
-            })?;
-            if origin == Origin::Own {
-                // A file too large for the backup may still be on this Mac.
-                for name in data.file_hashes().into_iter().filter(|name| !backup.files.contains_key(*name)) {
-                    if message_file(name).is_some_and(|hash| self.blobs.holds(&hash)) {
-                        files.insert(name.to_string());
-                    }
-                }
-            }
-            let report = RestoreReport { unusable, omitted: backup.omitted, ..RestoreReport::default() };
-            let missing = HashSet::new();
-            let mut restore = Restore { store: self, tx, origin, now, files: &files, incomplete, missing, report };
-            restore.run(&data)?;
-            Ok(restore.report)
-        });
-        // The files of templates and of what was there already. One that was
-        // on the disk before may be a message's that waits for its sync.
-        for hash in &put {
-            self.discard_blob_if_unused(hash);
-        }
-        result
-    }
-
     /// [`Store::write`] for a closure that fails with a [`BackupError`].
     fn write_backup<T>(
         &self,
@@ -253,6 +249,17 @@ impl Store {
     }
 }
 
+/// The permanent keys of the drafts, unsent messages, rules and snoozes of a
+/// store.
+fn permanent_keys(tx: &Transaction<'_>) -> Result<HashSet<String>> {
+    let sql = "SELECT key FROM draft UNION ALL SELECT key FROM left_draft
+               UNION ALL SELECT key FROM outbox UNION ALL SELECT key FROM rule
+               UNION ALL SELECT key FROM snooze UNION ALL SELECT key FROM waiting_snooze";
+    let mut stmt = tx.prepare(sql)?;
+    let keys = stmt.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(keys)
+}
+
 /// The content hash a backup's file name stands for.
 pub(super) fn message_file(name: &str) -> Option<ContentHash> {
     ContentHash::from_slice(&hex::decode(name)?).ok()
@@ -266,8 +273,12 @@ impl Restore<'_> {
         let had_accounts: bool =
             self.tx.query_row("SELECT EXISTS (SELECT 1 FROM account)", [], |row| row.get(0)).map_err(StoreError::from)?;
         self.lists(data)?;
-        if !had_accounts {
+        let wants_settings = match self.origin {
+            Origin::Own => true,
             // In a store in use, a setting that is not there is a choice too.
+            Origin::ChosenFile => !had_accounts,
+        };
+        if wants_settings {
             self.settings(&data.settings)?;
         }
         self.templates(&data.templates)?;
@@ -321,7 +332,7 @@ impl Restore<'_> {
         Ok(())
     }
 
-    /// Add the user's settings, in a store that has no account yet.
+    /// Add the user's settings that the store does not have.
     fn settings(&mut self, settings: &[SettingData]) -> Result<()> {
         for setting in settings {
             let inserted = self.tx.execute(
@@ -343,7 +354,8 @@ impl Restore<'_> {
                 self.report.already_there.snoozes += 1;
                 continue;
             }
-            match waiting::snooze_messages(self.tx, account, &snooze.messages, snooze.until, snooze.returned_at)? {
+            let (time, key) = ((snooze.until, snooze.returned_at), self.permanent_key(&snooze.key));
+            match waiting::snooze_messages(self.tx, account, &snooze.messages, time, key)? {
                 SnoozeTied::Snoozed => self.report.added.snoozes += 1,
                 SnoozeTied::Waits => {
                     self.report.added.snoozes += 1;
@@ -413,6 +425,18 @@ impl Restore<'_> {
     fn lose(&mut self, file: &str, lost: LostFile) {
         self.miss(file);
         self.report.lost.add(lost);
+    }
+
+    /// The permanent key a draft, an unsent message, a rule or a snooze is put
+    /// back with.
+    ///
+    /// Input: the key in the backup. A row from Rimu's own backup keeps it,
+    /// unless another has it. Returns nothing for any other: it gets a new one.
+    fn permanent_key<'k>(&mut self, key: &'k str) -> &'k str {
+        match self.origin {
+            Origin::Own if self.keys.insert(key.to_string()) => key,
+            Origin::Own | Origin::ChosenFile => "",
+        }
     }
 
     /// Note a file as [`Restore::lose`] does, without which nothing is
