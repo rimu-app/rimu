@@ -69,14 +69,14 @@ final class MessageWebViewPoolTests: XCTestCase {
         second.retire()
     }
 
-    /// A new kit is a locked-down message web view with both scripts' handlers and nothing of a message.
+    /// A new kit is a locked-down message web view with the scripts, their handlers and nothing of a message.
     func testKitIsALockedDownMessageWebView() {
         let kit: MessageWebViewKit = MessageWebViewKit(navigationGuard: NavigationGuard(openExternally: { _ in }))
         defer { kit.retire() }
         let configuration: WKWebViewConfiguration = kit.webView.configuration
         XCTAssertFalse(configuration.defaultWebpagePreferences.allowsContentJavaScript)
         XCTAssertFalse(configuration.websiteDataStore.isPersistent)
-        XCTAssertEqual(configuration.userContentController.userScripts.count, 2, "the hover and the quote script")
+        XCTAssertEqual(configuration.userContentController.userScripts.count, 3, "the hover, the quote and the page background script")
         XCTAssertTrue(kit.webView.navigationDelegate === kit.navigationGuard)
         XCTAssertTrue(kit.webView.uiDelegate === kit.imageMenu)
         XCTAssertFalse(kit.webView.allowsBackForwardNavigationGestures)

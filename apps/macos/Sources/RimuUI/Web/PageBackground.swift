@@ -1,0 +1,133 @@
+import AppKit
+import WebKit
+
+/// The surface a message body or preview is drawn on.
+public enum PageSurface: Equatable, Sendable, CaseIterable {
+    /// The reading pane, the Outbox and the compose window's cards (bg/surface).
+    case pane
+    /// The light paper card, white in every theme (`BodyPaperCard`).
+    case paper
+    /// The compose preview (bg/window).
+    case window
+
+    /// The surface's colour in a colour set.
+    ///
+    /// - Parameter set: The colour set the surface is drawn with.
+    /// - Returns: The colour behind the page.
+    public func color(in set: ColorSet) -> ThemeColor {
+        switch self {
+        case .pane:
+            return BodyPaper.paneColor(in: set)
+        case .paper:
+            return ThemeColor(rgba: 0xFFFF_FFFF)
+        case .window:
+            return set[.bgWindow]
+        }
+    }
+}
+
+/// The colour of a page in the light and in the dark appearance.
+struct PageColor: Equatable {
+    /// The colour in the light appearance.
+    let light: ThemeColor
+    /// The colour in the dark appearance.
+    let dark: ThemeColor
+
+    /// The colour as Core Graphics takes it.
+    ///
+    /// - Parameter appearance: The appearance the page is drawn in.
+    /// - Returns: The sRGB colour.
+    func cgColor(in appearance: NSAppearance) -> CGColor {
+        let color: ThemeColor = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+        return CGColor(
+            srgbRed: CGFloat(color.red) / 255, green: CGFloat(color.green) / 255, blue: CGFloat(color.blue) / 255,
+            alpha: CGFloat(color.alpha) / 255)
+    }
+}
+
+/// Gives a page the colour of the surface it is drawn on, so that a mail
+/// without a background of its own seems to lie on that surface.
+///
+/// A web view always paints a background, and WebKit has no public way to
+/// turn that off in a `WKWebView`. The app names the surface's colour in the
+/// document (`style`), and a script of the app, run like `LinkHoverScript` in
+/// an isolated world, puts it under the page's own background once the
+/// document is parsed. A mail that sets an opaque background keeps it.
+@MainActor
+public enum PageBackground {
+    /// The custom property that holds the surface's colour.
+    nonisolated static let property: String = "--rimu-bg-page"
+
+    /// The isolated content world the script runs in.
+    public static let world: WKContentWorld = WKContentWorld.world(name: "app.rimu.pageBackground")
+
+    /// A JavaScript function `(page, root, body) => void` that puts the CSS
+    /// colour `page` under the background of the element whose background
+    /// fills the view: the root if it has one, else the body. An opaque
+    /// background stays, a picture stays on top, and a translucent colour
+    /// becomes a layer over the page's colour.
+    nonisolated static let paintFunction: String = """
+        (page, root, body) => {
+          const alpha = (color) => {
+            const parts = /^(?:rgba|color)\\(.*[,\\/]\\s*([\\d.]+%?)\\)$/.exec(color);
+            return parts ? parseFloat(parts[1]) : 1;
+          };
+          const look = (element) => {
+            const style = getComputedStyle(element);
+            return { color: style.backgroundColor, picture: style.backgroundImage !== "none" };
+          };
+          const own = look(root);
+          const usesRoot = !body || own.picture || alpha(own.color) > 0;
+          const element = usesRoot ? root : body;
+          const { color, picture } = usesRoot ? own : look(body);
+          if (alpha(color) >= 1) { return; }
+          if (alpha(color) > 0 && !picture) {
+            element.style.setProperty("background-image", `linear-gradient(${color}, ${color})`, "important");
+          }
+          element.style.setProperty("transition", "none", "important");
+          element.style.setProperty("background-color", page, "important");
+        }
+        """
+
+    /// The script's source. It does nothing in a document that names no
+    /// surface colour (one that is darkened: `DarkenScript` paints it), and
+    /// looks again when the appearance changes, since a mail may set its
+    /// background for one of them only.
+    static let source: String = """
+        (() => {
+          "use strict";
+          const paint = \(paintFunction);
+          const update = () => {
+            const root = document.documentElement;
+            const body = document.body;
+            if (!getComputedStyle(root).getPropertyValue("\(property)").trim()) { return; }
+            for (const element of [root, body]) {
+              if (!element) { continue; }
+              for (const name of ["background-color", "background-image", "transition"]) { element.style.removeProperty(name); }
+            }
+            paint("var(\(property))", root, body);
+          };
+          update();
+          matchMedia("(prefers-color-scheme: dark)").addEventListener("change", update);
+        })();
+        """
+
+    /// Add the script to a configuration's content controller.
+    ///
+    /// - Parameter configuration: The message web view's configuration, before the web view is made.
+    public static func install(into configuration: WKWebViewConfiguration) {
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world))
+    }
+
+    /// The style element that names the surface's colour for both appearances.
+    ///
+    /// - Parameters:
+    ///   - surface: The surface the page is drawn on.
+    ///   - theme: The active theme.
+    /// - Returns: The `<style>` element, for the document's head.
+    nonisolated public static func style(for surface: PageSurface, theme: Theme) -> String {
+        "<style>:root{\(property):\(surface.color(in: theme.light).css)}"
+            + "@media (prefers-color-scheme:dark){:root{\(property):\(surface.color(in: theme.dark).css)}}</style>"
+    }
+}

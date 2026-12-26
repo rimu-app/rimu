@@ -40,8 +40,8 @@ final class MessageWebViewKit {
     var onUnusable: (@MainActor () -> Void)?
 
     /// Build a kit the way a message web view is built: the locked-down
-    /// configuration, both scripts, the delegates, no back and forward
-    /// gestures, no link preview and no background of its own.
+    /// configuration, the scripts, the delegates, no back and forward
+    /// gestures and no link preview.
     ///
     /// - Parameter navigationGuard: The navigation delegate; tests pass one
     ///   that opens nothing outside the app.
@@ -54,13 +54,13 @@ final class MessageWebViewKit {
         let configuration: WKWebViewConfiguration = MessageWebViewConfiguration.make(schemeHandler: schemeHandler)
         LinkHoverScript.install(into: configuration, handler: linkHover)
         QuoteToggleScript.install(into: configuration, handler: quoteToggle)
+        PageBackground.install(into: configuration)
         webView = MessageWebView.FittingWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = navigationGuard
         webView.uiDelegate = imageMenu
         webView.onWillOpenMenu = { [weak imageMenu] menu in imageMenu?.adapt(menu) }
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
-        MessageWebView.makeTransparent(webView)
         navigationGuard.onProcessTerminated = { [weak self] in
             self?.processTerminated()
         }
