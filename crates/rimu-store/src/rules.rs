@@ -385,6 +385,15 @@ pub struct Rule {
     pub actions: Vec<RuleAction>,
 }
 
+/// A rule that was removed, with what bringing it back needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovedRule {
+    /// The rule as it was stored.
+    pub rule: Rule,
+    /// The rules of its account that ran before it, in running order.
+    pub before: Vec<RuleId>,
+}
+
 /// Why a rule cannot be saved as it is. Positions count from zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum RuleProblem {
@@ -449,17 +458,25 @@ impl RuleDraft {
     /// Returns the first problem. Whether a named mailbox exists in the
     /// account is checked when the rule is saved.
     pub fn check(&self) -> std::result::Result<(), RuleProblem> {
+        self.check_parts()?;
+        for (at, action) in self.actions.iter().enumerate() {
+            if action.kind().takes_mailbox() && action.mailbox().is_none() {
+                return Err(RuleProblem::NoMailbox(at));
+            }
+        }
+        Ok(())
+    }
+
+    /// Check what a stored rule always has: a name, conditions that work and an action.
+    ///
+    /// Returns the first problem.
+    fn check_parts(&self) -> std::result::Result<(), RuleProblem> {
         if self.name.trim().is_empty() {
             return Err(RuleProblem::NoName);
         }
         self.check_conditions()?;
         if self.actions.is_empty() {
             return Err(RuleProblem::NoActions);
-        }
-        for (at, action) in self.actions.iter().enumerate() {
-            if action.kind().takes_mailbox() && action.mailbox().is_none() {
-                return Err(RuleProblem::NoMailbox(at));
-            }
         }
         Ok(())
     }
@@ -499,16 +516,16 @@ impl Store {
     /// other rules keep the order they have now. All of it or nothing.
     ///
     /// Inputs: the id it had, its content and the rules that ran before it, in
-    /// running order. A rule that is there already stays as it is. Returns the
-    /// ids of the account's rules in running order, or the errors of
-    /// [`Store::create_rule`].
+    /// running order. A rule that is there already stays as it is, and one
+    /// that had lost its folder comes back without it. Returns the ids of the
+    /// account's rules in running order, or the errors of [`Store::create_rule`].
     pub fn restore_rule(
         &self,
         id: RuleId,
         draft: &RuleDraft,
         before: &[RuleId],
     ) -> std::result::Result<Vec<RuleId>, RuleError> {
-        draft.check()?;
+        draft.check_parts()?;
         let restored = self.write(|tx| {
             let mut order = running_order(tx, draft.account)?;
             if !order.contains(&id) {
@@ -562,10 +579,25 @@ impl Store {
         Ok(updated?)
     }
 
-    /// Delete a rule.
+    /// Delete a rule and say what was deleted, for [`Store::restore_rule`].
+    ///
+    /// Input: its id. Returns the rule as it was stored and where it ran,
+    /// `None` when there was none, or [`StoreError::Corrupt`] for one that
+    /// cannot be read, which stays.
+    pub fn remove_rule(&self, id: RuleId) -> Result<Option<RemovedRule>> {
+        self.write(|tx| {
+            let Some(rule) = load_rules(tx, None, Some(id))?.pop() else { return Ok(None) };
+            let before = running_order(tx, rule.account)?.into_iter().take_while(|other| *other != id).collect();
+            tx.execute("DELETE FROM rule WHERE id = ?1", [id.0])?;
+            Ok(Some(RemovedRule { rule, before }))
+        })
+    }
+
+    /// Delete a rule, for tests that do not bring it back.
     ///
     /// Input: its id. Returns true when it existed.
-    pub fn delete_rule(&self, id: RuleId) -> Result<bool> {
+    #[cfg(test)]
+    pub(crate) fn delete_rule(&self, id: RuleId) -> Result<bool> {
         self.write(|tx| Ok(tx.execute("DELETE FROM rule WHERE id = ?1", [id.0])? > 0))
     }
 
@@ -637,7 +669,10 @@ fn insert_rule(
 fn require_account(tx: &Transaction<'_>, account: AccountId) -> Result<()> {
     let known: bool =
         tx.query_row("SELECT EXISTS (SELECT 1 FROM account WHERE id = ?1)", [account.0], |row| row.get(0))?;
-    if known { Ok(()) } else { Err(StoreError::NotFound("account")) }
+    if !known {
+        return Err(StoreError::NotFound("account"));
+    }
+    Ok(())
 }
 
 /// The ids of an account's rules in running order.
@@ -939,6 +974,12 @@ mod tests {
         assert_eq!(names(None), ["Work"], "an account's rules go with it");
     }
 
+    /// What bringing a stored rule back takes. Input: the rule. Returns its content.
+    fn content(rule: Rule) -> RuleDraft {
+        let Rule { id: _, account, name, enabled, mode, position: _, conditions, actions } = rule;
+        RuleDraft { account, name, enabled, mode, conditions, actions }
+    }
+
     #[test]
     fn a_rule_changes_accounts_as_one_and_the_same_rule() {
         let (_dir, store, account, label) = fixture();
@@ -1001,12 +1042,14 @@ mod tests {
             let (_dir, store, account, label) = fixture();
             let ids = ["A", "B", "C"].map(|name| store.create_rule(&named(account, label, name)).unwrap());
             let gone = store.rule(ids[deleted]).unwrap();
-            assert!(store.delete_rule(ids[deleted]).unwrap());
+            let removed = store.remove_rule(ids[deleted]).unwrap().unwrap();
+            assert_eq!((&removed.rule, removed.before.as_slice()), (&gone, &ids[..deleted]));
+            assert_eq!(store.remove_rule(ids[deleted]).unwrap(), None);
             change(&store, account, &ids);
-            let content = named(account, label, &gone.name);
+            let content = content(removed.rule);
             // The second time it is there already.
             for _ in 0..2 {
-                let order = store.restore_rule(ids[deleted], &content, &ids[..deleted]).unwrap();
+                let order = store.restore_rule(ids[deleted], &content, &removed.before).unwrap();
                 let rules = store.rules(None).unwrap();
                 assert_eq!(rules.iter().map(|rule| rule.name.as_str()).collect::<String>(), expected);
                 assert_eq!(rules.iter().map(|rule| rule.id).collect::<Vec<_>>(), order);
@@ -1145,14 +1188,10 @@ mod tests {
         store.write(|tx| Ok(tx.execute("DELETE FROM mailbox WHERE id = ?1", [label.0])?)).unwrap();
         let stored = store.rule(id).unwrap();
         assert_eq!(stored.actions, vec![RuleAction::AddLabel(None)], "the rule stays and says what it lost");
-        let again = RuleDraft {
-            account,
-            name: stored.name,
-            enabled: stored.enabled,
-            mode: stored.mode,
-            conditions: stored.conditions,
-            actions: stored.actions,
-        };
+        let again = content(stored.clone());
         assert!(matches!(store.update_rule(id, &again), Err(RuleError::Invalid(RuleProblem::NoMailbox(0)))));
+        assert!(store.remove_rule(id).unwrap().is_some());
+        assert_eq!(store.restore_rule(id, &again, &[]).unwrap(), [id]);
+        assert_eq!(store.rule(id).unwrap(), stored, "it comes back as it was");
     }
 }

@@ -48,27 +48,38 @@ extension AppModel {
         await rules.load()
     }
 
-    /// Remove a rule at once (its row's "Remove") and offer undo with the
-    /// toast "Removed <name>". A failure shows as a notice.
+    /// Remove a rule (its row's "Remove") once the changes given before it are
+    /// made, and offer undo with the toast "Removed <name>". What is offered
+    /// is the rule the store had, not the row. A failure shows as a notice.
     ///
     /// - Parameter ruleID: The rule.
     public func removeRule(_ ruleID: Int64) async {
         guard let rule = rules.rules.first(where: { $0.id == ruleID }) else {
             return
         }
-        let order: [Int64] = rules.order(ofAccount: rule.accountId)
         let service: MailService = self.service
-        do {
-            _ = try await Background.run { try service.deleteRule(ruleId: ruleID) }
-        } catch {
-            notice = "Could not remove the rule: \(ErrorText.describe(error))"
+        let rules: RulesModel = self.rules
+        let removal: Result<RemovedRule?, Error> = await rules.inTurn(ofAccounts: [rule.accountId]) {
+            do {
+                let removed: RemovedRule? = try await Background.run { try service.removeRule(ruleId: ruleID) }
+                rules.showRemoved(ruleID)
+                return .success(removed)
+            } catch {
+                return .failure(error)
+            }
+        }.value
+        switch removal {
+        case .success(let removed?):
+            undo.present(
+                UndoOffer(
+                    kind: .ruleRemoved(removed), label: RuleText.removed(removed.rule.name),
+                    accountID: removed.rule.accountId))
+        case .success(nil):
+            // It was gone already.
             return
+        case .failure(let error):
+            notice = "Could not remove the rule: \(ErrorText.describe(error))"
         }
-        await rules.load()
-        undo.present(
-            UndoOffer(
-                kind: .ruleRemoved(RemovedRule(rule: rule, order: order)), label: RuleText.removed(rule.name),
-                accountID: rule.accountId))
     }
 
     /// Undo a removal once the moves given before it are saved: the rule is
@@ -83,13 +94,12 @@ extension AppModel {
         let draft: RuleDraftInfo = RuleDraftInfo(
             accountId: rule.accountId, name: rule.name, enabled: rule.enabled, mode: rule.mode,
             conditions: rule.conditions, actions: rule.actions)
-        let before: [Int64] = Array(removed.order.prefix { $0 != rule.id })
         let service: MailService = self.service
         let rules: RulesModel = self.rules
         let restored: Result<Void, Error> = await rules.inTurn(ofAccounts: [rule.accountId]) {
             do {
                 let order: [Int64] = try await Background.run {
-                    try service.restoreRule(ruleId: rule.id, draft: draft, before: before)
+                    try service.restoreRule(ruleId: rule.id, draft: draft, before: removed.before)
                 }
                 rules.showStored(rule, order: order)
                 return .success(())

@@ -308,6 +308,22 @@ impl From<rimu_store::Rule> for RuleInfo {
     }
 }
 
+/// A rule that was removed, with what bringing it back needs.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RemovedRule {
+    /// The rule as it was stored.
+    pub rule: RuleInfo,
+    /// The ids of the rules of its account that ran before it, in running order.
+    pub before: Vec<i64>,
+}
+
+impl From<rimu_store::RemovedRule> for RemovedRule {
+    /// Convert the store's removed rule.
+    fn from(removed: rimu_store::RemovedRule) -> Self {
+        Self { rule: removed.rule.into(), before: removed.before.into_iter().map(|id| id.0).collect() }
+    }
+}
+
 /// Why a rule cannot be saved as it is. Indexes count from zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum RuleProblem {
@@ -575,9 +591,12 @@ impl Rimu {
         Ok(self.core.update_rule(RuleId(rule_id), &draft.into())?)
     }
 
-    /// Delete a rule. Input: its id. Returns true when it existed.
-    pub fn delete_rule(&self, rule_id: i64) -> Result<bool> {
-        Ok(self.core.delete_rule(RuleId(rule_id))?)
+    /// Delete a rule and say what was deleted, for [`Rimu::restore_rule`].
+    ///
+    /// Input: its id. Returns the rule as it was stored and where it ran, or
+    /// `None` when there was none.
+    pub fn remove_rule(&self, rule_id: i64) -> Result<Option<RemovedRule>> {
+        Ok(self.core.remove_rule(RuleId(rule_id))?.map(RemovedRule::from))
     }
 
     /// Switch a rule on or off.
@@ -750,12 +769,13 @@ mod tests {
         assert!(matches!(refused, RuleError::Invalid { problem: RuleProblem::TargetIsInbox { index: 0 }, .. }));
         assert!(matches!(rimu.update_rule(9_999, draft(account, "X", "x")), Err(RuleError::NotFound { .. })));
 
-        assert!(rimu.delete_rule(first).unwrap());
-        assert!(!rimu.delete_rule(first).unwrap());
+        let removed = rimu.remove_rule(first).unwrap();
+        assert_eq!(removed, Some(RemovedRule { rule: listed[1].clone(), before: vec![second] }));
+        assert_eq!(rimu.remove_rule(first).unwrap(), None);
         let order = rimu.restore_rule(first, draft(account, "GitHub", "github.com"), vec![second]).unwrap();
         assert_eq!(order, [second, first]);
         assert_eq!(rimu.rules(None).unwrap().iter().map(|r| r.id).collect::<Vec<_>>(), order);
-        assert!(rimu.delete_rule(first).unwrap());
+        assert!(rimu.remove_rule(first).unwrap().is_some());
         assert!(rimu.set_rule_enabled(first, true).is_err());
     }
 

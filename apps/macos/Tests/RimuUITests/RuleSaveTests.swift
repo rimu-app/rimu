@@ -62,7 +62,7 @@ final class RuleSaveTests: XCTestCase {
     /// A rule that is gone is not saved as another one.
     func testMovingARuleThatIsGone() async throws {
         let (service, model) = try await RuleOrderFixtures.makeApp()
-        _ = try service.deleteRule(ruleId: 1)
+        _ = try service.removeRule(ruleId: 1)
         try await move(1, to: 2, in: model).value
         XCTAssertEqual(RuleOrderFixtures.stored(service), "BCD")
         XCTAssertEqual(model.errorToast, .mailRuleNotSaved)

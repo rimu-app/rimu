@@ -316,7 +316,7 @@ fn only_enabled_rules_of_the_account_run_and_only_on_new_mail() {
 
     // Without any rule the waiting mail is still taken off the list.
     for rule in f.core.rules(Some(f.account)).unwrap() {
-        assert!(f.core.delete_rule(rule.id).unwrap());
+        assert!(f.core.remove_rule(rule.id).unwrap().is_some());
     }
     f.github(2);
     assert_eq!(f.core.run_pending_rules(f.account).unwrap(), RulesReport::default());

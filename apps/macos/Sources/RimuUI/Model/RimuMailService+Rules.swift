@@ -39,12 +39,12 @@ extension RimuMailService {
         try core.updateRule(ruleId: ruleId, draft: draft)
     }
 
-    /// Forwards to `Rimu.deleteRule(ruleId:)`.
+    /// Forwards to `Rimu.removeRule(ruleId:)`.
     ///
     /// - Parameter ruleId: The rule.
-    /// - Returns: `true` when it existed.
-    public func deleteRule(ruleId: Int64) throws -> Bool {
-        try core.deleteRule(ruleId: ruleId)
+    /// - Returns: The rule as it was stored; `nil` when there was none.
+    public func removeRule(ruleId: Int64) throws -> RemovedRule? {
+        try core.removeRule(ruleId: ruleId)
     }
 
     /// Forwards to `Rimu.setRuleEnabled(ruleId:enabled:)`.

@@ -139,4 +139,56 @@ final class RuleRestoreTests: XCTestCase {
         XCTAssertEqual(RuleOrderFixtures.shown(model), "BCD")
         XCTAssertEqual(RuleOrderFixtures.stored(service), "BCD")
     }
+
+    /// The row shows an older version: Undo brings back what was stored when
+    /// the rule was removed, at the place it had there.
+    func testUndoBringsBackWhatWasStored() async throws {
+        let (service, model) = try await RuleOrderFixtures.makeApp()
+        var newer: RuleDraftInfo = RuleOrderFixtures.draft("N", accountID: 1)
+        newer.enabled = false
+        newer.mode = .any
+        newer.actions = [RuleActionInfo(kind: .star, mailboxId: nil)]
+        try service.updateRule(ruleId: 1, draft: newer)
+        try service.reorderRules(accountId: 1, order: [2, 3, 1])
+        let stored: RuleInfo = try XCTUnwrap(service.ruleStore.all.first { $0.id == 1 })
+        await model.removeRule(1)
+        XCTAssertEqual(model.undo.offer?.label, "Removed N")
+        await model.undoFromBar()
+        XCTAssertEqual(service.ruleStore.all.first { $0.id == 1 }, stored)
+        XCTAssertEqual(RuleOrderFixtures.shown(model), "BCND")
+    }
+
+    /// A rule that was gone already leaves the list, and nothing is offered.
+    func testRemovingARuleThatIsGone() async throws {
+        let (service, model) = try await RuleOrderFixtures.makeApp()
+        _ = try service.removeRule(ruleId: 1)
+        await model.removeRule(1)
+        XCTAssertNil(model.undo.offer)
+        XCTAssertEqual(RuleOrderFixtures.shown(model), "BCD")
+    }
+
+    /// The list cannot be read: the removed rule is not shown any more.
+    func testARemovedRuleGoesWithoutReading() async throws {
+        let (service, model) = try await RuleOrderFixtures.makeApp()
+        service.failReads(of: ["rules"], with: RuleOrderFixtures.Refused())
+        await model.removeRule(1)
+        XCTAssertEqual(RuleOrderFixtures.shown(model), "BCD")
+    }
+
+    /// A rule removed while a move waits comes back to the place the move gave it.
+    func testRemovingWhileAMoveWaits() async throws {
+        let (service, model) = try await RuleOrderFixtures.makeApp()
+        let hold: HeldCall = RuleOrderFixtures.holdOrders(service, ofAccount: 1)
+        let move: Task<Void, Never> = model.startMovingRule(3, by: .up)
+        try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+        let removal: Task<Void, Never> = Task { await model.removeRule(3) }
+        try await Task.sleep(for: .milliseconds(100))
+        hold.release()
+        await move.value
+        await removal.value
+        XCTAssertEqual(RuleOrderFixtures.stored(service), "ABD")
+        await model.undoFromBar()
+        XCTAssertEqual(RuleOrderFixtures.stored(service), "ACBD")
+        XCTAssertEqual(RuleOrderFixtures.shown(model), "ACBD")
+    }
 }

@@ -64,6 +64,15 @@ extension RulesModel {
         forgetOlderReads()
     }
 
+    /// Take a rule that the store no longer has off the list, whether or not
+    /// that can be read.
+    ///
+    /// - Parameter ruleID: The rule.
+    func showRemoved(_ ruleID: Int64) {
+        rules.removeAll { $0.id == ruleID }
+        forgetOlderReads()
+    }
+
     /// Show a rule that was saved from the editor: at its place, or after
     /// the others when it is new to its account.
     ///

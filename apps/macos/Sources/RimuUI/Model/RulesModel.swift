@@ -2,14 +2,6 @@ import Foundation
 import Observation
 import RimuCore
 
-/// A rule that was removed, with what bringing it back needs.
-public struct RemovedRule: Equatable, Sendable {
-    /// The rule as it was.
-    public let rule: RuleInfo
-    /// The ids of its account's rules in running order when it was removed, itself included.
-    public let order: [Int64]
-}
-
 /// One row of Settings › Rules.
 public struct RuleListRow: Identifiable, Equatable, Sendable {
     /// The rule.

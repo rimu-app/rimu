@@ -20,7 +20,8 @@ use std::collections::{HashMap, HashSet};
 use rimu_mime::{no_extract, parse_message};
 use rimu_model::{Address, DocId};
 use rimu_store::{
-    AccountId, InboxMessage, MatchMode, MessageFile, Rule, RuleCondition, RuleDraft, RuleError, RuleField, RuleId,
+    AccountId, InboxMessage, MatchMode, MessageFile, RemovedRule, Rule, RuleCondition, RuleDraft, RuleError, RuleField,
+    RuleId,
 };
 
 pub use report::{ActionActivity, RuleActivity, RuleSkip, RulesReport};
@@ -154,9 +155,12 @@ impl Core {
         self.store().update_rule(id, draft)
     }
 
-    /// Delete a rule. Input: its id. Returns true when it existed.
-    pub fn delete_rule(&self, id: RuleId) -> Result<bool> {
-        Ok(self.store().delete_rule(id)?)
+    /// Delete a rule and say what was deleted, for [`Core::restore_rule`].
+    ///
+    /// Input: its id. Returns the rule as it was stored and where it ran, or
+    /// `None` when there was none.
+    pub fn remove_rule(&self, id: RuleId) -> Result<Option<RemovedRule>> {
+        Ok(self.store().remove_rule(id)?)
     }
 
     /// Switch a rule on or off.

@@ -39,12 +39,12 @@ public protocol RulesService: AnyObject, Sendable {
     /// - Throws: `RuleError.Invalid` with the reason, or `RuleError.NotFound`.
     func updateRule(ruleId: Int64, draft: RuleDraftInfo) throws
 
-    /// Delete a rule.
+    /// Delete a rule and say what was deleted, for `restoreRule(ruleId:draft:before:)`.
     ///
     /// - Parameter ruleId: The rule.
-    /// - Returns: `true` when it existed.
+    /// - Returns: The rule as it was stored and where it ran; `nil` when there was none.
     /// - Throws: `RimuError` when the store fails.
-    func deleteRule(ruleId: Int64) throws -> Bool
+    func removeRule(ruleId: Int64) throws -> RemovedRule?
 
     /// Switch a rule on or off.
     ///
