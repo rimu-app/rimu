@@ -43,12 +43,18 @@ public enum StartProblem: Equatable, Sendable {
     }
 
     /// The primary button's title.
-    var actionTitle: String {
+    ///
+    /// - Parameter distribution: Where the app comes from, and so its updates.
+    /// - Returns: The title.
+    func actionTitle(in distribution: Distribution = .current) -> String {
         switch self {
         case .damaged:
             return "Restore"
         case .newerVersion:
-            return "Check for Updates"
+            switch distribution {
+            case .download: return "Check for Updates"
+            case .appStore: return "Open App Store"
+            }
         case .diskFull:
             return "Try Again"
         }

@@ -13,7 +13,8 @@ import SwiftUI
 /// "Search by meaning" (`SearchByMeaningRow`) and "Search encrypted mail" (`SearchEncryptedMailRow`),
 /// "Backup:" (`BackupRow`; a failure shows as a banner over the form), then "Updates:" with
 /// "Update automatically" and under it the version with "Check for
-/// Updates" (`UpdateRows`). An open pop-up's menu hangs under its button,
+/// Updates" (`UpdateRows`; not in a build from the App Store, Figma
+/// 702:99537). An open pop-up's menu hangs under its button,
 /// left edges aligned (`PopUpMenuHost`).
 struct GeneralPane: View {
     /// The window model (the preferences, the accounts, the Spotlight feed).
@@ -86,7 +87,9 @@ struct GeneralPane: View {
                 SearchByMeaningRow(model: model)
                 SearchEncryptedMailRow(model: model)
                 BackupRow(model: model)
-                UpdateRows(updates: updates)
+                if Distribution.current.updatesItself {
+                    UpdateRows(updates: updates)
+                }
             }
         }
         .popUpMenuHost(model)

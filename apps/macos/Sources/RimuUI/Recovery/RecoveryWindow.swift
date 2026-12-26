@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The window shown instead of the main one when the database cannot be
-/// opened (Figma "Recovery" 662:97630, 662:97676, 662:97710): 560x220,
+/// opened (Figma "Recovery" 662:97630, 662:97676, 662:97710; from the App Store 702:99783): 560x220,
 /// bg/surface, the lights on a 44 pt title row; the heading, the text, then
 /// Quit and the way on. It gives way to the main window once the core is open.
 public struct RecoveryWindow: View {
@@ -73,11 +73,14 @@ public struct RecoveryWindow: View {
         case .damaged, .diskFull:
             return !launcher.isWorking
         case .newerVersion:
-            return updates.canCheck
+            switch Distribution.current {
+            case .download: return updates.canCheck
+            case .appStore: return true
+            }
         }
     }
 
-    /// Restore, look for updates or try again.
+    /// Restore, look for updates (in the App Store for a build from there) or try again.
     ///
     /// - Parameter problem: The problem.
     private func act(on problem: StartProblem) {
@@ -85,7 +88,10 @@ public struct RecoveryWindow: View {
         case .damaged:
             Task { await launcher.restore() }
         case .newerVersion:
-            updates.check()
+            switch Distribution.current {
+            case .download: updates.check()
+            case .appStore: Task { await SystemPlace.appStoreUpdates.open() }
+            }
         case .diskFull:
             Task { await launcher.retry() }
         }
@@ -141,10 +147,10 @@ struct RecoveryView: View {
                 Spacer(minLength: 0)
                 if isWorking {
                     ProgressView().controlSize(.small)
-                        .accessibilityLabel(problem.actionTitle)
+                        .accessibilityLabel(problem.actionTitle())
                 }
                 RimuButton(title: "Quit", kind: .secondary, action: onQuit)
-                RimuButton(title: problem.actionTitle, kind: .primary, action: onAction)
+                RimuButton(title: problem.actionTitle(), kind: .primary, action: onAction)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canAct)
             }
