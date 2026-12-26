@@ -139,7 +139,7 @@ pub(super) mod tables {
     };
     pub const TEMPLATE: Table = Table {
         name: "template",
-        columns: &["id", "name", "subject", "markdown", "key"],
+        columns: &["id", "name", "subject", "markdown", "key", "files"],
         key: &["id"],
     };
     pub const TEMPLATE_FILE: Table = Table {
@@ -732,8 +732,37 @@ fn message_file(stored: &[u8], sources: &mut HashMap<String, FileSource>) -> Opt
     Some(name)
 }
 
-/// The templates, by id. Their files are hashed here: the store names them
-/// by random keys. A file that is gone or cannot be read is still named, by
+/// A row of `template_file`, as the list in the template's own row has it too
+/// (`template_file_list`, migration 0091).
+#[derive(Debug, Clone, Deserialize)]
+struct TemplateFileRow {
+    /// The row id.
+    id: i64,
+    /// The file's name.
+    filename: String,
+    /// Its media type.
+    mime: String,
+    /// The key the store has it under.
+    key: String,
+}
+
+impl TemplateFileRow {
+    /// The files of a template in order.
+    ///
+    /// Input: their rows. One without an id is left out.
+    fn in_order(mut rows: Vec<RawRow>) -> Vec<Self> {
+        rows.sort_by_key(|row| (row.int("position"), row.int("id")));
+        let files = rows.iter().filter_map(|row| {
+            let (filename, mime) = (row.text_or_empty("filename"), row.text_or_empty("mime"));
+            Some(Self { id: row.int("id")?, filename, mime, key: row.text_or_empty("key") })
+        });
+        files.collect()
+    }
+}
+
+/// The templates, by id. The list in a template's own row says which files it
+/// has; the rows of the files do where there is none. The files are hashed here:
+/// the store names them by random keys. A file that is gone or cannot be read is still named, by
 /// a mark in place of its hash ([`TemplateFileData::missing`]). Returns them
 /// and those of which only the files are listed, with nothing but these and
 /// the key.
@@ -744,11 +773,9 @@ fn templates(
 ) -> (Vec<TemplateData>, Vec<TemplateData>) {
     let rows = reader.rows(&tables::TEMPLATE);
     let mut files = reader.rows_by(&tables::TEMPLATE_FILE, "template_id");
-    let mut described = |mut files: Vec<RawRow>| -> Vec<TemplateFileData> {
-        files.sort_by_key(|file| (file.int("position"), file.int("id")));
-        let described = files.iter().filter_map(|file| {
-            let missing = TemplateFileData::missing(file.int("id")?);
-            let key = file.text_or_empty("key");
+    let mut described = |files: Vec<TemplateFileRow>| -> Vec<TemplateFileData> {
+        let described = files.into_iter().map(|TemplateFileRow { id, filename, mime, key }| {
+            let missing = TemplateFileData::missing(id);
             let hash = match crate::templates::file_path(template_files, &key).and_then(|path| hash_file(&path)) {
                 Some(hash) => {
                     sources.entry(hash.clone()).or_insert_with(|| FileSource::Template(key.clone()));
@@ -756,26 +783,28 @@ fn templates(
                 }
                 None => missing,
             };
-            let (filename, mime) = (file.text_or_empty("filename"), file.text_or_empty("mime"));
-            Some(TemplateFileData { filename, mime, file: hash, key })
+            TemplateFileData { filename, mime, file: hash, key }
         });
         described.collect()
     };
     let mut templates = Vec::new();
     for row in rows {
         let (Some(id), Some(name)) = (row.int("id"), row.text("name")) else { continue };
+        let read = files.remove(&id).unwrap_or_default();
+        let listed: Option<Vec<TemplateFileRow>> = row.text("files").and_then(|list| serde_json::from_str(&list).ok());
         templates.push(TemplateData {
             name,
             subject: row.text_or_empty("subject"),
             markdown: row.text_or_empty("markdown"),
-            files: described(files.remove(&id).unwrap_or_default()),
+            has_file_list: listed.is_some(),
+            files: described(listed.unwrap_or_else(|| TemplateFileRow::in_order(read))),
             key: row.text_or_empty("key"),
         });
     }
     let unread: BTreeMap<i64, Vec<RawRow>> = files.into_iter().collect();
     let unread = unread.into_values().map(|files| {
         let key = files.iter().find_map(|file| file.text("template_key")).unwrap_or_default();
-        TemplateData { files: described(files), key, ..TemplateData::default() }
+        TemplateData { files: described(TemplateFileRow::in_order(files)), key, ..TemplateData::default() }
     });
     (templates, unread.collect())
 }

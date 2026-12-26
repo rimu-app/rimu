@@ -314,15 +314,68 @@ mod tests {
         }
     }
 
-    /// Where the table of the files is damaged already, no draft gets a list
-    /// that looks certain. A page that cannot be read stops the migration, and
-    /// the store counts as damaged. One that can, with its rows out of order so
-    /// that some are not found, leaves the lists unknown.
+    /// Templates from before the list get it too, in order, and it follows
+    /// every change of the files.
     #[test]
-    fn drafts_with_a_damaged_table_of_files_list_none_for_certain() {
+    fn stored_templates_list_their_files() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("template_file_list")).unwrap();
+        migrate_to(&conn, version as u32);
+        conn.execute_batch(
+            "INSERT INTO template (id, name, name_key, markdown) VALUES (1, 'A', 'a', ''), (2, 'B', 'b', '');
+             INSERT INTO template_file (id, template_id, position, filename, mime, size, key) VALUES
+                 (1, 1, 1, 'last', 'm', 1, 'k1'), (2, 1, 0, 'first', 'm', 1, 'k2'), (3, 1, 1, 'last', 'm', 1, 'k1');",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let listed = |conn: &Connection| -> Vec<Vec<serde_json::Value>> {
+            let mut stmt = conn.prepare("SELECT files FROM template ORDER BY id").unwrap();
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0)).unwrap();
+            rows.map(|list| serde_json::from_str(&list.unwrap()).unwrap()).collect()
+        };
+        let file = |id: i64, filename: &str, key: &str| {
+            serde_json::json!({ "id": id, "filename": filename, "mime": "m", "key": key })
+        };
+        let (first, last, again) = (file(2, "first", "k2"), file(1, "last", "k1"), file(3, "last", "k1"));
+        assert_eq!(listed(&conn), [vec![first.clone(), last.clone(), again.clone()], vec![]]);
+        let new = file(4, "new", "k4");
+        for (change, expected) in [
+            (
+                "UPDATE template_file SET template_id = 2 WHERE id = 2",
+                [vec![last.clone(), again.clone()], vec![first.clone()]],
+            ),
+            (
+                "INSERT INTO template_file (id, template_id, position, filename, mime, size, key)
+                 VALUES (4, 2, 1, 'new', 'm', 1, 'k4')",
+                [vec![last.clone(), again.clone()], vec![first.clone(), new.clone()]],
+            ),
+            ("DELETE FROM template_file WHERE id IN (1, 2)", [vec![again.clone()], vec![new.clone()]]),
+        ] {
+            conn.execute_batch(change).unwrap();
+            assert_eq!(listed(&conn), expected, "{change}");
+        }
+        conn.execute_batch(
+            "UPDATE template SET files = NULL WHERE id = 1; DELETE FROM template_file WHERE template_id = 1;
+             DELETE FROM template WHERE id = 2;",
+        )
+        .unwrap();
+        let unknown = conn.query_row("SELECT files IS NULL FROM template", [], |row| row.get::<_, bool>(0));
+        assert!(unknown.unwrap(), "an unknown list stays unknown, whatever is written");
+    }
+
+    /// Where a table of files is damaged already, nothing gets a list that
+    /// looks certain. A page that cannot be read stops the migration, and the
+    /// store counts as damaged, or leaves the lists unknown; so does one that
+    /// can, with its rows out of order so that some are not found.
+    #[test]
+    fn rows_with_a_damaged_table_of_files_list_none_for_certain() {
         use std::os::unix::fs::FileExt;
-        for damaged in ["draft", "left_draft"] {
+        let tables =
+            [("draft", "draft_attachment"), ("left_draft", "left_draft_attachment"), ("template", "template_file")];
+        for (damaged, files) in tables {
             for is_readable in [false, true] {
+                let case = format!("{files}, readable: {is_readable}");
                 let dir = tempfile::tempdir().unwrap();
                 let path = dir.path().join("test.db");
                 let conn = Connection::open(&path).unwrap();
@@ -332,21 +385,20 @@ mod tests {
                 conn.execute_batch(
                     "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
                      INSERT INTO draft (id, account_id, updated_at) VALUES (1, 1, 0), (2, 1, 0);
-                     INSERT INTO left_draft (id, updated_at) VALUES (1, 0), (2, 0);",
+                     INSERT INTO left_draft (id, updated_at) VALUES (1, 0), (2, 0);
+                     INSERT INTO template (id, name, name_key, markdown) VALUES (1, 'A', 'a', ''), (2, 'B', 'b', '');
+                     INSERT INTO draft_attachment (draft_id, ord, filename, mime, content_hash)
+                     VALUES (1, 0, 'a', 'b', x'01'), (2, 0, 'c', 'd', x'02');
+                     INSERT INTO left_draft_attachment (draft_id, ord, filename, mime, content_hash)
+                     VALUES (1, 0, 'a', 'b', x'01'), (2, 0, 'c', 'd', x'02');
+                     INSERT INTO template_file (template_id, position, filename, mime, size, key)
+                     VALUES (1, 0, 'a', 'b', 1, 'k1'), (2, 0, 'c', 'd', 1, 'k2');",
                 )
                 .unwrap();
-                for table in ["draft", "left_draft"] {
-                    conn.execute_batch(&format!(
-                        "INSERT INTO {table}_attachment (draft_id, ord, filename, mime, content_hash)
-                         VALUES (1, 0, 'a', 'b', x'01'), (2, 0, 'c', 'd', x'02');"
-                    ))
-                    .unwrap();
-                }
                 let page = "SELECT (rootpage - 1) * page_size, page_size FROM sqlite_master, pragma_page_size
                             WHERE name = ?1";
-                let table = format!("{damaged}_attachment");
                 let (start, size): (i64, i64) =
-                    conn.query_row(page, [&table], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+                    conn.query_row(page, [files], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
                 conn.close().unwrap();
                 let file = std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
                 if is_readable {
@@ -360,18 +412,19 @@ mod tests {
                 }
                 drop(file);
                 let mut conn = Connection::open(&path).unwrap();
-                let migrated = migrate(&mut conn);
-                if !is_readable {
-                    let problem = migrated.unwrap_err().problem();
-                    assert_eq!(problem, Some(crate::StoreProblem::Damaged), "{damaged}");
-                    assert_eq!(version_of(&conn).unwrap(), version, "{damaged}");
-                    continue;
-                }
-                migrated.unwrap();
-                for table in ["draft", "left_draft"] {
-                    let sql = format!("SELECT count(*) FROM {table} WHERE files IS NULL");
-                    let unknown: i64 = conn.query_row(&sql, [], |row| row.get(0)).unwrap();
-                    assert_eq!(unknown, if table == damaged { 2 } else { 0 }, "{damaged}: {table}");
+                match migrate(&mut conn) {
+                    Ok(_) => {
+                        for (table, _) in tables {
+                            let sql = format!("SELECT count(*) FROM {table} WHERE files IS NULL");
+                            let unknown: i64 = conn.query_row(&sql, [], |row| row.get(0)).unwrap();
+                            assert_eq!(unknown, if table == damaged { 2 } else { 0 }, "{case}: {table}");
+                        }
+                    }
+                    Err(error) => {
+                        assert!(!is_readable, "{case}: {error:?}");
+                        assert_eq!(error.problem(), Some(crate::StoreProblem::Damaged), "{case}");
+                        assert_eq!(version_of(&conn).unwrap(), version, "{case}");
+                    }
                 }
             }
         }
@@ -1061,6 +1114,9 @@ mod tests {
                 "left_draft_file_added",
                 "left_draft_file_changed",
                 "left_draft_file_removed",
+                "template_file_added",
+                "template_file_changed",
+                "template_file_removed",
                 "rule_by_key",
                 "rule_gets_key",
                 "rule_condition_added",

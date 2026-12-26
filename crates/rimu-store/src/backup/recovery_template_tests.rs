@@ -2,7 +2,7 @@
 //! templates is damaged.
 
 use super::super::fixture::NOW;
-use super::super::omissions::LostParts;
+use super::super::omissions::{LostFile, LostFiles, LostParts};
 use super::super::recovery::tests::{places, spoil_table, spoil_tables};
 use super::super::recovery::{recover, RecoveryPlaces, RecoveryReport};
 use crate::{SaveTemplate, Store, Template, TemplateFile, TemplateId};
@@ -133,6 +133,59 @@ fn equal_templates_keep_their_keys_and_names_in_any_order() {
     assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// Set the lists of files of the templates to unknown, as in a database that
+/// was damaged before there were any.
+fn forget_lists(store: &Store) {
+    store.write(|tx| Ok(tx.execute_batch("UPDATE template SET files = NULL")?)).unwrap();
+}
+
+/// The files of a template were changed since the backup, while another
+/// template still has the one it had: it has those that its own row lists.
+/// Where there is no list nobody knows, so no file goes into it, and the one
+/// of the backup is told as lost.
+#[test]
+fn a_template_has_the_files_its_row_lists() {
+    for change in [&[][..], &["new.txt"], &["new.txt", "old.txt"], &["old.txt"]] {
+        for has_list in [true, false] {
+            let case = format!("{change:?}, list: {has_list}");
+            let dir = tempfile::tempdir().unwrap();
+            let places = places(dir.path());
+            let store = Store::open(&places.store).unwrap();
+            let files = [file(&store, "old.txt"), file(&store, "new.txt")];
+            let saved = save(&store, None, "Quote", "Text", &files[..1]);
+            store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+            save(&store, None, "Newer", "Another text", &files[..1]);
+            let now: Vec<TemplateFile> =
+                change.iter().map(|name| files.iter().find(|file| file.filename == *name).unwrap().clone()).collect();
+            save(&store, Some(saved.id), "Quote", "Text", &now);
+            if !has_list {
+                forget_lists(&store);
+            }
+            let (report, templates) = recovered(store, &places, "template_file");
+            let (newer, quote, lost): (&[&str], _, _) =
+                if has_list { (&["old.txt"], change, 0) } else { (&[], &[][..], 1) };
+            assert_eq!(templates, [one("Newer", "Another text", newer), one("Quote", "Text", quote)], "{case}");
+            assert_eq!(LostParts::of(&report.lost).template_files, lost, "{case}");
+        }
+    }
+}
+
+/// The row of a template names its files: they are all there without any
+/// backup, and one whose bytes are nowhere is told as lost by that template.
+#[test]
+fn the_files_a_template_lists_need_no_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let places = places(dir.path());
+    let store = Store::open(&places.store).unwrap();
+    let files = [file(&store, "b.txt"), file(&store, "gone.txt"), file(&store, "a.txt")];
+    save(&store, None, "Quote", "Text", &files);
+    std::fs::remove_file(crate::templates::file_path(&store.template_files, &files[1].key).unwrap()).unwrap();
+    let (report, templates) = recovered(store, &places, "template_file");
+    assert_eq!(templates, [one("Quote", "Text", &["b.txt", "a.txt"])]);
+    let lost = LostFile::TemplateFile { template: "Quote".into(), filename: "gone.txt".into() };
+    assert_eq!(report.lost, LostFiles::from_iter([lost]));
+}
+
 /// What the two templates of a [`Case`] have in common.
 #[derive(Debug, Clone, Copy)]
 enum Common {
@@ -199,6 +252,8 @@ struct Case {
     keys: Keys,
     /// Whether the files nothing refers to were deleted before the damage.
     collected: bool,
+    /// Whether the templates' own rows list their files.
+    has_lists: bool,
 }
 
 /// Everything in [`Common`].
@@ -232,7 +287,7 @@ const DAMAGED: [&[&str]; 3] = [&["template"], &["template_file"], &["template", 
 const KEYS: [Keys; 3] = [Keys::Both, Keys::Database, Keys::Neither];
 
 /// How many cases there are.
-const CASES: usize = COMMON.len() * SINCE.len() * SINCE.len() * DAMAGED.len() * KEYS.len() * 2;
+const CASES: usize = COMMON.len() * SINCE.len() * SINCE.len() * DAMAGED.len() * KEYS.len() * 2 * 2;
 
 impl Case {
     /// The case with a number below [`CASES`].
@@ -246,6 +301,7 @@ impl Case {
             damaged: DAMAGED[next(DAMAGED.len())],
             keys: KEYS[next(KEYS.len())],
             collected: next(2) == 0,
+            has_lists: next(2) == 0,
             since: [SINCE[next(SINCE.len())], SINCE[next(SINCE.len())]],
             common: COMMON[next(COMMON.len())],
         }
@@ -380,6 +436,9 @@ fn play(case: &Case, dir: &std::path::Path) -> (Vec<Remembered>, Vec<Remembered>
     if case.keys == Keys::Neither {
         without_keys(&store);
     }
+    if !case.has_lists {
+        forget_lists(&store);
+    }
     spoil_tables(store, &places.store, case.damaged);
     let report = recover(&places, NOW).unwrap();
     let templates = found(&Store::open(&places.store).unwrap());
@@ -408,18 +467,14 @@ fn wrongs(case: &Case) -> (Vec<String>, usize) {
         };
         let had = [of(&before, one.who), of(&now, one.who)].into_iter().flatten().flat_map(|one| one.files);
         let had: Vec<_> = had.collect();
-        // Nothing that is left tells the two apart.
-        let is_taken_for_old = !by_key
-            && !templates
-            && !case.collected
-            && one.who > 1
-            && matches!(case.since[one.who - 2], Since::MadeAnew | Since::MadeAnewWithFile);
-        if !is_taken_for_old {
-            wrong.extend(has.iter().filter(|file| !had.contains(file)).map(|file| format!("{name} got {file:?}")));
-        }
-        if by_key {
-            // Without the list of files the backup says what they were.
-            let expected = if files { of(&before, one.who) } else { of(&now, one.who) };
+        wrong.extend(has.iter().filter(|file| !had.contains(file)).map(|file| format!("{name} got {file:?}")));
+        if by_key || !templates {
+            let expected = match (templates, files) {
+                // Without both tables the backup says what the files were.
+                (true, true) => of(&before, one.who),
+                (true, false) | (false, false) => of(&now, one.who),
+                (false, true) => of(&now, one.who).filter(|_| case.has_lists),
+            };
             let expected = expected.map(|one| one.files).unwrap_or_default();
             if *has != expected {
                 wrong.push(format!("{name} has {has:?} and not {expected:?}"));
@@ -437,14 +492,17 @@ fn wrongs(case: &Case) -> (Vec<String>, usize) {
         if has.is_none() && (!templates || old.is_some()) {
             wrong.push(format!("{} is gone", one.name));
         }
-        // Without the list of files nobody knows of one added since.
-        let is_known = |file: &&(String, String)| !files || old.iter().any(|old| old.files.contains(file));
+        // Without any list of the files nobody knows of one added since.
+        let is_listed = !files || (case.has_lists && !templates);
+        let is_known = |file: &&(String, String)| is_listed || old.iter().any(|old| old.files.contains(file));
         let gone = one.files.iter().filter(is_known).filter(|file| !has.is_some_and(|has| has.contains(file)));
         untold.extend(gone.map(|(filename, _)| filename.clone()));
     }
     let told = LostParts::of(&report.lost).template_files;
     let names = format!("{:?}", report.lost);
-    if told < untold.len() || (by_key && told != untold.len()) {
+    // Without lists it is not known either that a file was taken out.
+    let is_certain = if files && !templates { case.has_lists } else { by_key };
+    if told < untold.len() || (is_certain && told != untold.len()) {
         wrong.push(format!("lost {untold:?}, told {names}"));
     }
     wrong.extend(untold.iter().filter(|name| !names.contains(&format!("{name:?}"))).map(|name| format!("{name} untold")));

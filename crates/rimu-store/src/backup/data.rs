@@ -357,6 +357,10 @@ pub struct TemplateData {
     /// files of an earlier version.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub key: String,
+    /// Whether its files are from the list in its own row, as
+    /// [`DraftData::has_file_list`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_file_list: bool,
 }
 
 /// A file of a template.
@@ -475,6 +479,7 @@ impl LocalData {
     /// does not say it: only a recovery asks, of what it salvaged itself.
     pub(super) fn forget_file_lists(&mut self) {
         self.all_drafts_mut().for_each(|draft| draft.has_file_list = false);
+        self.templates.iter_mut().for_each(|template| template.has_file_list = false);
     }
 
     /// The hashes of the files the data refers to, each once, in the order

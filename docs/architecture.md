@@ -884,17 +884,17 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    the one in the account's row. An OpenPGP key the user added stays away if
    the list of addresses, or without that the list of keys, does not have it.
    Templates are two tables, put together by the permanent key that both have
-   and the backup too (`recovery_templates.rs`). One that was read gets back
-   the files the backup has for it. One that was not comes back from the
-   backup with the files still listed for it, unless `template_removed` says
-   that the user removed it. No two are merged, however equal they are, as an
+   and the backup too (`recovery_templates.rs`). One that was read has the
+   files its own row lists (`template.files`), as a draft. Where a row has no
+   list, nobody can tell whether the template still had the files of the
+   backup, since it does not say when it was saved: they are told as lost.
+   One that was not read comes back from the backup with the files still listed
+   for it, unless `template_removed` says that the user removed it. No two are merged, however equal they are, as an
    import does it: each keeps its key and its name. Only when one from the
    backup has the name of one that was read, it gets a number after it. The
-   files listed for one the backup does not know
-   are told as lost. In a database or a backup from before the keys a file
-   goes back only where all that is known agrees: to a template of the same
-   name, subject and text while every file of it is still on this Mac and no
-   other template had it, or, without the list of templates, to the one with
+   files listed for one the backup does not know are told as lost. In a
+   database or a backup from before the keys, without the list of templates,
+   files go back only to the one with
    exactly the files listed when no other had any of them. Every other file is
    told as lost and its template comes back without it: a file must not end up
    in a template it did not belong to.
@@ -2399,7 +2399,9 @@ global and local: no account, no server.
 - **Permanent key.** `template.key` (0078) is random and stays when the
   template is renamed, edited, or removed and put back; each of its rows in
   `template_file` has it as `template_key`, and backups note it. It is how a
-  recovery knows a template again, never by name, text or files.
+  recovery knows a template again, never by name, text or files. The
+  template's row also lists its files (`template.files`, JSON, migration 0091,
+  kept by triggers), only for a recovery whose `template_file` is damaged.
   `template_removed` keeps the key of a removed template under its id, which
   is not given out again, so that `restore_template` finds it. A template from
   a chosen file gets a new key.
