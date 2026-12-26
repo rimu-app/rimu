@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// What the app shows about updating itself: the "Check for Updates…" menu
-/// item and the two rows that end Settings › General (Figma "Settings ·
+/// item and the two "Updates:" rows of Settings › General (Figma "Settings ·
 /// General, updates"). Without an update service (a development run, a
 /// build without the public key) nothing can be checked and both controls
 /// are disabled.
