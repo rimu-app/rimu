@@ -369,6 +369,7 @@ extension AppModel {
         await outbox.refresh()
         // The account's rules went with it.
         cancelRuleEditor()
+        forgetRefusedRuleOrder(ofAccount: accountID)
         await rules.load()
         settings.validate(accounts: sidebar.accounts.map(\.id))
         if sidebar.sections.isEmpty {

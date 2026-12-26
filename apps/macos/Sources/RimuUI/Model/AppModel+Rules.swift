@@ -168,6 +168,8 @@ extension AppModel {
             }
         } catch {
             editor.isSaving = false
+            // From here on the toast is about this rule.
+            rules.refusedOrders = [:]
             showErrorToast(.mailRuleNotSaved) { [weak self] in
                 await self?.saveRuleEditor()
             }

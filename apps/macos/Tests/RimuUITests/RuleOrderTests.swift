@@ -16,6 +16,18 @@ final class RuleOrderTests: XCTestCase {
         XCTAssertNil(RuleOrder.moving(7, to: 1, in: [1, 2, 3]), "unknown")
     }
 
+    /// An order is given to other rules than it was asked for.
+    func testApplying() {
+        XCTAssertEqual(RuleOrder.applying([3, 1, 2], to: [1, 2, 3]), [3, 1, 2])
+        XCTAssertEqual(RuleOrder.applying([3, 1, 2], to: [2, 3]), [3, 2], "one is gone")
+        XCTAssertEqual(RuleOrder.applying([3, 2], to: [1, 2, 3]), [1, 3, 2], "the first one is new")
+        XCTAssertEqual(RuleOrder.applying([3, 1], to: [1, 2, 3]), [3, 1, 2], "one after the first is new")
+        XCTAssertEqual(RuleOrder.applying([2, 1], to: [1, 2, 3, 4]), [2, 1, 3, 4], "the last ones are new")
+        XCTAssertEqual(RuleOrder.applying([3, 1], to: [1, 5, 6, 3]), [3, 1, 5, 6], "two in the middle are new")
+        XCTAssertEqual(RuleOrder.applying([], to: [1, 2]), [1, 2])
+        XCTAssertEqual(RuleOrder.applying([1, 2], to: []), [])
+    }
+
     /// The row follows the pointer within its account's rows and lands on the nearest place.
     func testDragging() {
         var drag: RuleDrag = RuleDrag(ruleID: 5, accountID: 1, start: 1, count: 4)

@@ -119,4 +119,26 @@ enum RuleOrder {
         moved.insert(ruleID, at: target)
         return moved
     }
+
+    /// Give the rules there are now an order that was asked for before some
+    /// of them came or went.
+    ///
+    /// - Parameters:
+    ///   - wanted: The order asked for.
+    ///   - current: The rules there are now, in running order.
+    /// - Returns: Every rule of `current` once. One that `wanted` does not name
+    ///   stays behind the rule it follows now, or at either end.
+    static func applying(_ wanted: [Int64], to current: [Int64]) -> [Int64] {
+        var order: [Int64] = wanted.filter(current.contains)
+        let named: Int = current.lastIndex(where: wanted.contains) ?? -1
+        for (place, id) in current.enumerated() where !wanted.contains(id) {
+            if place > named {
+                order.append(id)
+            } else {
+                let previous: Int? = place == 0 ? nil : order.firstIndex(of: current[place - 1])
+                order.insert(id, at: previous.map { $0 + 1 } ?? 0)
+            }
+        }
+        return order
+    }
 }
