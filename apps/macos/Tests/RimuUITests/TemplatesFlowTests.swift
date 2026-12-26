@@ -129,6 +129,47 @@ final class TemplatesFlowTests: XCTestCase {
         XCTAssertEqual(editor.problem?.hasPrefix("Could not save the template"), true)
     }
 
+    /// While a template is saved nothing in the dialog changes it, on screen
+    /// either; after a refusal it takes changes again.
+    func testTheEditorIsLockedWhileItSaves() async throws {
+        let (service, model) = await makeApp()
+        await add(model, name: "Intro call", text: "Hi")
+        let hold: HeldCall = HeldCall()
+        service.templateStore.beforeSave { hold.wait() }
+        let file: TemplateFileInfo = TemplateFileInfo(filename: "a.pdf", mime: "application/pdf", size: 3, key: "k")
+        model.beginAddTemplate(prefill: TemplatePrefill(subject: "S", markdown: "Hello"))
+        let editor: TemplateEditorModel = try XCTUnwrap(model.templates.editor)
+        editor.name = "Intro call"
+        editor.add(file)
+        editor.toggleFieldMenu()
+        let fields: TextFieldsWindow = try await TextFieldsWindow(TemplateEditorDialog(model: model, editor: editor))
+        defer { fields.close() }
+        XCTAssertEqual(fields.texts, ["Intro call", "S"])
+
+        let save: Task<Void, Never> = Task { await model.saveTemplateEditor() }
+        try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+        XCTAssertFalse(editor.showsFieldMenu)
+        for place in [0, 1] {
+            try await fields.type("W", into: place)
+        }
+        XCTAssertEqual(fields.texts, ["Intro call", "S"])
+        editor.markdown = "Other"
+        editor.removeFile("k")
+        editor.toggleFieldMenu()
+        editor.insertField(.firstName)
+        XCTAssertEqual([editor.name, editor.subject, editor.markdown], ["Intro call", "S", "Hello"])
+        XCTAssertEqual(editor.files, [file])
+        XCTAssertFalse(editor.showsFieldMenu)
+        XCTAssertNil(editor.nextInsertion)
+        hold.release()
+        await save.value
+
+        XCTAssertEqual(editor.problem, TemplateText.nameTaken)
+        try await fields.type("Z", into: 0)
+        XCTAssertEqual(editor.name, "Z")
+        XCTAssertEqual(fields.texts, ["Z", "S"])
+    }
+
     /// Remove deletes at once and offers undo in the Settings window; Undo brings the template back.
     func testRemoveAndUndo() async throws {
         let (service, model) = await makeApp()

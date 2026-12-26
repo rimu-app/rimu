@@ -44,9 +44,10 @@ extension AppModel {
         collectTemplateFiles()
     }
 
-    /// Save the editor's template (Save, Return) and close the editor. A
-    /// name another template has, or files over the limit, keep the editor
-    /// open and say so in it; a failure of the store does too.
+    /// Save the editor's template (Save, Return) and close the editor, which
+    /// is locked meanwhile. A name another template has, or files over the
+    /// limit, keep the editor open and say so in it; a failure of the store
+    /// does too.
     public func saveTemplateEditor() async {
         guard let editor = templates.editor, editor.canSave else {
             return
@@ -55,18 +56,18 @@ extension AppModel {
             editor.templateID, editor.name, editor.subject, editor.markdown, editor.files
         )
         let service: MailService = self.service
-        editor.isSaving = true
+        editor.beginSaving()
         let result: SaveTemplateResult
         do {
             result = try await Background.run {
                 try service.saveTemplate(id: id, name: name, subject: subject, markdown: markdown, files: files)
             }
         } catch {
-            editor.isSaving = false
+            editor.endSaving()
             editor.problem = "Could not save the template: \(ErrorText.describe(error))"
             return
         }
-        editor.isSaving = false
+        editor.endSaving()
         switch result {
         case .saved:
             if templates.editor === editor {
@@ -86,7 +87,7 @@ extension AppModel {
         case .missingFile:
             editor.problem = TemplateText.fileGone
         }
-        if let problem = editor.problem {
+        if templates.editor === editor, let problem = editor.problem {
             Announcer.say(problem)
         }
     }
@@ -97,7 +98,7 @@ extension AppModel {
     ///
     /// - Parameter urls: The chosen files.
     public func attachTemplateFiles(urls: [URL]) async {
-        guard let editor = templates.editor else {
+        guard let editor = templates.editor, !editor.isSaving else {
             return
         }
         let service: MailService = self.service
