@@ -257,7 +257,8 @@ pub(crate) fn note_retired(tx: &Transaction<'_>, mailbox: MailboxId) -> Result<(
 /// can tell which is the one, and the note has no source any more. What moves out of a
 /// mailbox that was taken for the source settled ([`note_done`]) is open again then.
 /// The numbers say more than that there was one copy only. A copy that an action of
-/// the user made is no other one.
+/// the user made is no other one: any where the server may have carried one out,
+/// unless it named another UID.
 pub(crate) fn note_found(tx: &Transaction<'_>, mailbox: MailboxId, uid: i64, message: i64) -> Result<()> {
     let notes = tx
         .prepare_cached(
@@ -265,7 +266,8 @@ pub(crate) fn note_found(tx: &Transaction<'_>, mailbox: MailboxId, uid: i64, mes
                     l.source_uidvalidity IS b.uidvalidity AND b.uidvalidity IS NOT NULL
                         AND EXISTS (SELECT 1 FROM json_each(l.source_uids) WHERE value = ?3),
                     EXISTS (SELECT 1 FROM action a WHERE a.message_id = l.message_id AND a.id > l.action_id
-                            AND a.dest_mailbox_id = b.id)
+                            AND a.dest_mailbox_id = b.id AND (a.state = 'done' OR a.claimed > 0)
+                            AND (a.new_uid IS NULL OR a.new_uid = ?3 OR a.new_uidvalidity IS NOT b.uidvalidity))
              FROM lost_undo l JOIN mailbox b ON b.id = ?2
              WHERE l.message_id = ?1 AND l.source_mailbox_id IS NOT b.id
                AND (l.source_uidvalidity IS NOT NULL OR l.source_was_only)",
@@ -276,7 +278,7 @@ pub(crate) fn note_found(tx: &Transaction<'_>, mailbox: MailboxId, uid: i64, mes
         .collect::<rusqlite::Result<Vec<(i64, bool, bool, bool, bool, bool)>>>()?;
     for (note, has_source, was_only, is_new, has_numbers, is_own) in notes {
         let has_numbers = is_new && has_numbers;
-        if !has_numbers && (!was_only || is_own) {
+        if is_own || !(has_numbers || was_only) {
             continue;
         }
         // Whether the source it has was taken for the same reason.
