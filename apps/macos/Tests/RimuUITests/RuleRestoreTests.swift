@@ -69,4 +69,74 @@ final class RuleRestoreTests: XCTestCase {
             XCTAssertEqual(RuleOrderFixtures.stored(service), "ABCD", "removed: \(ids)")
         }
     }
+
+    /// Undo given while a move waits comes after it and keeps it, and so does
+    /// a move given after the Undo.
+    func testUndoWhileAMoveWaits() async throws {
+        for movesAgain in [false, true] {
+            let (service, model) = try await RuleOrderFixtures.makeApp()
+            await model.removeRule(1)
+            let hold: HeldCall = RuleOrderFixtures.holdOrders(service, ofAccount: 1)
+            var tasks: [Task<Void, Never>] = [model.startMovingRule(3, by: .up)]
+            try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+            tasks.append(model.startUndoFromBar())
+            // The Undo has begun when the move goes on.
+            try await Task.sleep(for: .milliseconds(100))
+            if movesAgain {
+                tasks.append(model.startMovingRule(3, by: .down))
+            }
+            hold.release()
+            for task in tasks {
+                await task.value
+            }
+            let expected: String = movesAgain ? "ABCD" : "ACBD"
+            XCTAssertEqual(RuleOrderFixtures.stored(service), expected)
+            XCTAssertEqual(RuleOrderFixtures.shown(model), expected)
+            XCTAssertNil(model.errorToast)
+        }
+    }
+
+    /// The move Undo waited for is refused: it is taken back, the rule is
+    /// back at its place, and Retry keeps it there.
+    func testUndoAfterARefusedMove() async throws {
+        let (service, model) = try await RuleOrderFixtures.makeApp()
+        await model.removeRule(1)
+        let hold: HeldCall = RuleOrderFixtures.holdOrders(service, ofAccount: 1)
+        service.ruleStore.failReorder(with: RuleOrderFixtures.Refused())
+        let move: Task<Void, Never> = model.startMovingRule(3, by: .up)
+        try await QuickReplyFixtures.waitUntil { hold.isWaiting }
+        let undo: Task<Void, Never> = model.startUndoFromBar()
+        try await Task.sleep(for: .milliseconds(100))
+        hold.release()
+        await move.value
+        await undo.value
+        XCTAssertEqual(RuleOrderFixtures.stored(service), "ABCD")
+        XCTAssertEqual(RuleOrderFixtures.shown(model), "ABCD")
+        XCTAssertEqual(model.errorToast, .mailRuleNotSaved)
+        service.ruleStore.failReorder(with: nil)
+        await model.errorRetry?()
+        XCTAssertEqual(RuleOrderFixtures.stored(service), "ACBD")
+        XCTAssertEqual(RuleOrderFixtures.shown(model), "ACBD")
+    }
+
+    /// Neither the Undo nor the move given after it can be saved: the list
+    /// goes back to what the store has.
+    func testAMoveAfterARefusedUndo() async throws {
+        let (service, model) = try await RuleOrderFixtures.makeApp()
+        await model.removeRule(1)
+        service.ruleStore.failSave(with: RuleOrderFixtures.Refused())
+        service.ruleStore.failReorder(with: RuleOrderFixtures.Refused())
+        service.failReads(of: ["rules"], with: RuleOrderFixtures.Refused())
+        guard case .ruleRemoved(let removed) = model.undo.offer?.kind else {
+            return XCTFail("no removal to undo")
+        }
+        let undo: Task<UndoOutcome, Never> = Task { await model.restoreRule(removed) }
+        await Task.yield()
+        XCTAssertEqual(model.rules.orders[1]?.waiting, 1)
+        await model.startMovingRule(3, by: .up).value
+        let outcome: UndoOutcome = await undo.value
+        XCTAssertEqual(outcome, .failed)
+        XCTAssertEqual(RuleOrderFixtures.shown(model), "BCD")
+        XCTAssertEqual(RuleOrderFixtures.stored(service), "BCD")
+    }
 }

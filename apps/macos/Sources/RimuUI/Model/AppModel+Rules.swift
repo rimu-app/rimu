@@ -71,9 +71,9 @@ extension AppModel {
                 accountID: rule.accountId))
     }
 
-    /// Undo a removal: the rule is back with the same content, after the rule
-    /// it followed; the others keep the order they have now. A failure shows
-    /// as a notice and changes nothing.
+    /// Undo a removal once the moves given before it are saved: the rule is
+    /// back with the same content, after the rule it followed; the others keep
+    /// the order they have now. A failure shows as a notice and changes nothing.
     ///
     /// - Parameter removed: The removed rule.
     /// - Returns: What became of it: `.refused` when the rule cannot be saved
@@ -85,21 +85,28 @@ extension AppModel {
             conditions: rule.conditions, actions: rule.actions)
         let before: [Int64] = Array(removed.order.prefix { $0 != rule.id })
         let service: MailService = self.service
-        do {
-            let order: [Int64] = try await Background.run {
-                try service.restoreRule(ruleId: rule.id, draft: draft, before: before)
+        let rules: RulesModel = self.rules
+        let restored: Result<Void, Error> = await rules.inTurn(ofAccount: rule.accountId) {
+            do {
+                let order: [Int64] = try await Background.run {
+                    try service.restoreRule(ruleId: rule.id, draft: draft, before: before)
+                }
+                rules.putBack(rule, order: order)
+                return .success(())
+            } catch {
+                return .failure(error)
             }
-            rules.putBack(rule, order: order)
-        } catch {
+        }.value
+        switch restored {
+        case .success:
+            return .takenBack
+        case .failure(let error):
             notice = "Could not bring the rule back: \(ErrorText.describe(error))"
             if case RuleError.Invalid = error {
                 return .refused
             }
             return .failed
         }
-        // It is shown already, also when the list cannot be read.
-        await rules.load()
-        return .takenBack
     }
 
     // MARK: The editor

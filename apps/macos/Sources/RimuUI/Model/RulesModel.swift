@@ -90,6 +90,11 @@ public final class RulesModel {
         }
     }
 
+    /// Drop what reads under way will give: the list shown is newer.
+    func forgetOlderReads() {
+        shownRead = reads
+    }
+
     /// The rows of the list: all accounts' rules, by account in sidebar
     /// order (rules of an account no longer listed come last), then by position.
     ///
