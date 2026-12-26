@@ -486,13 +486,13 @@ fn rebuild(
         unplaced.outbox.append(&mut recovery_unplaced::take(backup.data_mut(), &BTreeSet::new()).outbox);
     }
     let mut fetched = files_on_disk(&mut salvaged, messages, &directory)?;
-    fetched.extend(fetch_files(&mut salvaged, messages, &places.backups)?);
+    fetched.extend(fetch_files(&mut salvaged, unplaced.file_hashes(), messages, &places.backups)?);
     let mut salvaged_report = store.restore_backup(&salvaged, Origin::Own, now)?;
     let mut from_backup = None;
     if let Some(mut backup) = backup {
         keep_incomplete(backup.data_mut(), &addresses(&salvaged.data), &plan.incomplete);
         fetched.extend(files_on_disk(&mut backup, messages, &directory)?);
-        fetched.extend(fetch_files(&mut backup, messages, &places.backups)?);
+        fetched.extend(fetch_files(&mut backup, std::iter::empty(), messages, &places.backups)?);
         let mut report = store.restore_backup(&backup, Origin::Own, now)?;
         let (read, added) = (&mut salvaged_report.added, &mut report.added);
         for (read, added, taken) in [
@@ -585,19 +585,25 @@ fn files_on_disk(
 /// Bring back the files a backup names and that neither it nor this Mac has
 /// from the automatic backups, each from the newest good one that has it.
 ///
-/// Inputs: the backup, the message files, where they go, and the directory
-/// of automatic backups. A file is known by its hash. That of a template's
+/// Inputs: the backup; the hashes (hex) of other files that are needed, which
+/// the backup itself may have too; the message files, where they go; and the
+/// directory of automatic backups. A file is known by its hash. That of a template's
 /// file that could not be read is not known: it is found by its key and
 /// written into the data. Nothing but bytes is taken, so what the user
 /// deleted since stays deleted. Returns the message files that were not
 /// there before, to which nothing may refer once the backup is put back, or
 /// the error of writing one; a backup that cannot be read is passed over.
-fn fetch_files(backup: &mut Backup, messages: &BlobStore, backups: &Path) -> Result<Vec<ContentHash>, BackupError> {
+fn fetch_files<'a>(
+    backup: &mut Backup,
+    others: impl Iterator<Item = &'a str>,
+    messages: &BlobStore,
+    backups: &Path,
+) -> Result<Vec<ContentHash>, BackupError> {
     let absent = |hash: &str| message_file(hash).filter(|hash| !messages.holds(hash));
     let named = backup.data.file_hashes().into_iter().filter(|hash| !backup.files.contains_key(*hash));
-    let mut wanted: HashMap<String, ContentHash> =
-        named.filter_map(|name| Some((name.to_string(), absent(name)?))).collect();
-    let mut fetched = Vec::new();
+    let find = |name: &str| Some((name.to_string(), absent(name)?));
+    let mut wanted: HashMap<String, ContentHash> = named.filter_map(find).chain(others.filter_map(find)).collect();
+    let mut fetched = take_files(backup, &mut wanted, messages)?;
     for file in automatic_backups(backups) {
         let templates = backup.data.templates.iter_mut().flat_map(|template| &mut template.files);
         let mut unknown: Vec<_> = templates.filter(|file| file.is_missing() && !file.key.is_empty()).collect();
@@ -617,32 +623,48 @@ fn fetch_files(backup: &mut Backup, messages: &BlobStore, backups: &Path) -> Res
                 wanted.insert(name.to_string(), hash);
             }
         }
-        if !wanted.keys().any(|name| older.files.contains_key(name)) {
-            continue;
-        }
-        let read = older.for_each_file(&mut |name, bytes| {
-            if let Some(hash) = wanted.remove(name) {
-                if messages.replace(&hash, &bytes)? {
-                    fetched.push(hash);
-                }
-            }
-            Ok(())
-        });
-        match read {
-            Ok(()) => {}
-            // A file could not be written, such as on a full disk.
-            Err(BackupError::Store(error)) => return Err(error.into()),
-            Err(
-                error @ (BackupError::NotABackup
-                | BackupError::TooNew { .. }
-                | BackupError::Damaged(_)
-                | BackupError::TooLarge
-                | BackupError::NothingToBackUp
-                | BackupError::NotDamaged),
-            ) => tracing::warn!(%error, "an automatic backup could not be read to its end"),
-        }
+        fetched.extend(take_files(&older, &mut wanted, messages)?);
     }
     Ok(fetched)
+}
+
+/// Take the bytes of files out of a backup.
+///
+/// Inputs: the backup, the files that are wanted, by name, of which those found
+/// are taken out, and the message files, where they go. Returns those that were
+/// not there before, or the error of writing one; what cannot be read is passed
+/// over.
+fn take_files(
+    backup: &Backup,
+    wanted: &mut HashMap<String, ContentHash>,
+    messages: &BlobStore,
+) -> Result<Vec<ContentHash>, BackupError> {
+    let mut taken = Vec::new();
+    if !wanted.keys().any(|name| backup.files.contains_key(name)) {
+        return Ok(taken);
+    }
+    let read = backup.for_each_file(&mut |name, bytes| {
+        if let Some(hash) = wanted.remove(name) {
+            if messages.replace(&hash, &bytes)? {
+                taken.push(hash);
+            }
+        }
+        Ok(())
+    });
+    match read {
+        Ok(()) => {}
+        // A file could not be written, such as on a full disk.
+        Err(BackupError::Store(error)) => return Err(error.into()),
+        Err(
+            error @ (BackupError::NotABackup
+            | BackupError::TooNew { .. }
+            | BackupError::Damaged(_)
+            | BackupError::TooLarge
+            | BackupError::NothingToBackUp
+            | BackupError::NotDamaged),
+        ) => tracing::warn!(%error, "a backup could not be read to its end"),
+    }
+    Ok(taken)
 }
 
 /// The addresses of the accounts of the data, in one spelling

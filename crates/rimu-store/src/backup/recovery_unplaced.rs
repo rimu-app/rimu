@@ -42,6 +42,17 @@ pub(super) struct Unplaced {
     pub counts: Counts,
 }
 
+impl Unplaced {
+    /// The hashes (hex) of the files that the drafts made of the messages need:
+    /// the raw messages and the originals of pictures they have smaller.
+    pub fn file_hashes(&self) -> impl Iterator<Item = &str> {
+        self.outbox.iter().flat_map(|(_, message)| {
+            let attached = message.files.iter().filter_map(|file| file.file.as_deref());
+            std::iter::once(message.file.as_str()).chain(attached)
+        })
+    }
+}
+
 /// Add the accounts that nobody can name to the salvaged data, without an
 /// address, so that their drafts are known where those of a backup are settled.
 ///

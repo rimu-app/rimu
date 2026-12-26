@@ -340,3 +340,47 @@ fn an_unsent_message_with_a_damaged_envelope_becomes_a_draft() {
         assert_eq!(store.drafts().unwrap().len(), 1);
     }
 }
+
+/// The files of a message that becomes a draft are looked for in the backups like
+/// those of any other: the raw message and the original of its picture, whether
+/// the message was read or is one that only the backup has.
+#[test]
+fn an_unsent_message_that_becomes_a_draft_has_its_files_from_a_backup() {
+    let (raw, photo) = (raw("outgoing"), b"the whole photo".to_vec());
+    let (sender, account) = ("UPDATE outbox SET mail_from = 'broken'", "UPDATE outbox SET account_id = 3");
+    // The database has it, or only the newest backup, which lacks the files.
+    for (damaged, table) in [(sender, "mailbox_message"), (account, "mailbox_message"), (sender, "outbox")] {
+        for gone in [&[&raw, &photo][..], &[&photo], &[&raw]] {
+            let case = format!("{damaged}, {table}, {} gone", gone.len());
+            let (_dir, places, store) = start();
+            store.back_up_now(&places.backups, NOW - 50).unwrap();
+            let files: Vec<_> = gone.iter().map(|bytes| crate::ContentHash::of(bytes)).collect();
+            files.iter().for_each(|hash| std::fs::remove_file(store.blobs.path_of(hash)).unwrap());
+            if damaged == account {
+                // No backup says which one this is.
+                assert_eq!(store.add_account("new@example.com", "New").unwrap(), AccountId(3));
+                damage(&store, "UPDATE account SET email = 'broken' WHERE id = 3");
+            }
+            damage(&store, damaged);
+            if table == "outbox" {
+                store.back_up_now(&places.backups, NOW - 40).unwrap();
+            }
+            spoil_tables(store, &places.store, &[table]);
+            let mut asked = Vec::new();
+            let report = recover_keeping_unsent(&places, NOW, &mut |message| {
+                let files: Vec<_> = message.files.iter().map(|file| file.data.clone()).collect();
+                asked.push((message.raw.clone(), files));
+                Some(unsent(message))
+            })
+            .unwrap();
+            assert_eq!(asked, [(Some(raw.clone()), vec![Some(photo.clone())])], "{case}");
+            assert!(report.lost.is_empty(), "{case}: {report:?}");
+            let store = Store::open(&places.store).unwrap();
+            assert_eq!(waiting(&store), Vec::<String>::new(), "{case}: never sent by itself");
+            assert!(left(&store).contains(&("Unsent".to_string(), vec![])), "{case}");
+            for hash in &files {
+                assert!(!store.blobs.path_of(hash).exists(), "{case}: nothing needs it now");
+            }
+        }
+    }
+}
