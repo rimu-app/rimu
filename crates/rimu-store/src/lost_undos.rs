@@ -11,11 +11,11 @@
 //! user settles where the message belongs.
 //!
 //! Such an action is written down with the undo when the server has carried it
-//! out (`settled_by`, migration 0094), also while the undo is still queued. Its
-//! own row does not last until the undo is judged: it goes with the folder it
-//! moved the message to, with the message, after a day, or when it is undone,
-//! which the server may refuse. It counts as long as no undo of it is queued or
-//! was carried out.
+//! out (`settling_actions`, migration 0095), also while the undo is still
+//! queued. Its own row does not last until the undo is judged: it goes with the
+//! folder it moved the message to, with the message, after a day, or when it is
+//! undone, which the server may refuse. It counts as long as no undo of it is
+//! queued or was carried out.
 //!
 //! Undone flag changes are not noted.
 
@@ -112,9 +112,9 @@ pub(crate) fn note(tx: &Transaction<'_>, opposite: &Action, outcome: Outcome) ->
     };
     tx.execute(
         "INSERT INTO lost_undo (account_id, action_id, message_id, subject, kind, source_mailbox_id,
-                                target_mailbox_id, target_name, read_after, unsure, settled_by)
+                                target_mailbox_id, target_name, read_after, unsure, settling_actions)
          SELECT ?1, ?2, m.id, m.subject, ?4, ?5, b.id, b.name, ?7, ?8,
-                coalesce((SELECT settled_by FROM action WHERE id = ?2), '[]')
+                coalesce((SELECT settling_actions FROM action WHERE id = ?2), '[]')
          FROM message m, mailbox b WHERE m.id = ?3 AND b.id = ?6",
         params![
             opposite.account.0,
@@ -157,9 +157,10 @@ pub(crate) fn note_done(tx: &Transaction<'_>, action: &Action) -> Result<()> {
     if let Some(reversed) = reversed {
         for table in ["lost_undo", "action"] {
             tx.prepare_cached(&format!(
-                "UPDATE {table} SET settled_by = (SELECT json_group_array(value) FROM json_each(settled_by)
-                                                  WHERE value <> ?2)
-                 WHERE message_id = ?1 AND settled_by <> '[]'"
+                "UPDATE {table}
+                 SET settling_actions = (SELECT json_group_array(value) FROM json_each(settling_actions)
+                                         WHERE value <> ?2)
+                 WHERE message_id = ?1 AND settling_actions <> '[]'"
             ))?
             .execute([message, reversed])?;
         }
@@ -189,7 +190,7 @@ pub(crate) fn note_done(tx: &Transaction<'_>, action: &Action) -> Result<()> {
     for (table, (id, source, target)) in undos {
         if settles(tx, (source, target), action)? {
             tx.prepare_cached(&format!(
-                "UPDATE {table} SET settled_by = json_insert(settled_by, '$[#]', ?2) WHERE id = ?1"
+                "UPDATE {table} SET settling_actions = json_insert(settling_actions, '$[#]', ?2) WHERE id = ?1"
             ))?
             .execute([id, action.id.0])?;
         }
@@ -348,7 +349,7 @@ enum Settled {
 fn settled_since(tx: &Transaction<'_>, noted: &Noted) -> Result<Settled> {
     let is_settled = tx
         .prepare_cached(
-            "SELECT 1 FROM lost_undo l, json_each(l.settled_by) s WHERE l.id = ?1
+            "SELECT 1 FROM lost_undo l, json_each(l.settling_actions) s WHERE l.id = ?1
                AND NOT EXISTS (SELECT 1 FROM action o WHERE o.message_id = l.message_id AND o.reverses = s.value)",
         )?
         .exists([noted.id])?;
