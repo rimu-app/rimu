@@ -477,7 +477,8 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   sort)`), names free. Local only; nothing about it reaches a mail server.
 - `garbled_text` (migration 0051): messages to read again once, because their
   stored text may have been read in the wrong charset, because they are
-  listed with a `winmail.dat` (migration 0056) or because they may have a file
+  listed with a `winmail.dat` (migration 0056), because their preview may show
+  HTML tags (migration 0086) or because they may have a file
   in the text that was not listed (migration 0064); only ever gets shorter. See
   "Charsets", "winmail.dat" and "Files in the text of a message".
 - `scan` and `recognized_text` (migration 0063): the attachments that may be
@@ -1113,7 +1114,21 @@ The preview is the first 200 characters of the body text
   reply's quote hold no tags. `parse_message_uncapped`, which turns drafts
   and queued mail back into editable text, keeps the part as written, and
   the reader still shows it as the plain text it is declared to be.
-- Previews stored before that are put right once per store by `Core::open`
+- Others leave single tags in their plain text: a `<link rel=stylesheet …>`
+  before the first word, a `<br>` for a line break, `<details>` in a notice
+  written in Markdown. The preview leaves them out
+  (`rimu-mime/src/stray_tags.rs`), with comments and the content of a style,
+  a script or a title. Only names of HTML elements count, and only when the
+  text has a tag its author cannot have meant as a word: one with attributes,
+  a line break, a comment, or a pair around text. So `<anna@example.com>`,
+  `<https://…>`, `List<string>`, "put <html> first" and anything in backquotes
+  stay. The body text keeps every tag: the reader, the search text and
+  quotes show what was sent. Text from an HTML part is not touched, as its
+  brackets were written out (`&lt;`) to be read.
+- Previews stored with such tags are corrected in the background: migration
+  0086 puts each message with a possible tag in its preview on the list of
+  messages to read again (see "Charsets").
+- Previews of whole HTML documents stored before are put right once per store by `Core::open`
   (`rimu-core/src/stored_html_preview_repair.rs`, recorded in the setting
   `stored-html-preview-repair`). Only messages whose preview starts that way
   are read from disk; a changed one is queued for the keyword index and the
@@ -3475,7 +3490,7 @@ Sending encrypted mail is a later slice; signing what is sent is under
   (`TextSource::StandIn`, stored as encrypted with `encryption_known` 0): it
   is read again when the message was downloaded anew and at the next launch.
   Earlier versions stored a stand-in as read; a row with that text (no
-  subject, "Encrypted message") counts as one again (migration 0085).
+  subject, "Encrypted message") counts as one again (migration 0088).
   What a rule may go by is a question of its own, also with the setting on:
   of a row that is withheld or has a stand-in only the sender is known
   (`InboxMessage::is_unknown`). The rules look at such a message first, and

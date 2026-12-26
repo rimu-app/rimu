@@ -283,7 +283,7 @@ fn a_stand_in_is_looked_at_again_at_the_next_start() {
 /// message was read, at a look or once it was downloaded again, and run once.
 #[test]
 fn a_stand_in_of_an_earlier_version_is_no_answer_either() {
-    let upgrade = include_str!("../../rimu-store/migrations/0085_stored_stand_ins.sql");
+    let upgrade = include_str!("../../rimu-store/migrations/0088_stored_stand_ins.sql");
     for (text, matches) in [("...", 0), ("zebra", 1)] {
         for is_downloaded in [false, true] {
             let case = format!("{text}, downloaded: {is_downloaded}");

@@ -10,7 +10,9 @@
 //!
 //! The list also holds the mail that was stored with a `winmail.dat` before
 //! the files inside one were listed (migration 0056). It is put right the
-//! same way: read again, compared, corrected and indexed again.
+//! same way: read again, compared, corrected and indexed again. So is the
+//! mail whose preview was stored with HTML tags left in its plain text
+//! (migration 0086).
 
 use rimu_mime::no_extract;
 use rimu_model::{DocId, ParsedMessage};
