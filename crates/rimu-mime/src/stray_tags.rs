@@ -7,9 +7,15 @@
 //! them. Text also has angle brackets of its own (`<anna@example.com>`,
 //! `<https://example.com>`, `a < b`, `List<string>`), and people write
 //! about tags; both must stay.
+//!
+//! The rule: tags go only from a text in which one of them can be nothing but
+//! markup: it has attributes, breaks the line, is a comment, or is one of a
+//! pair that touches the text it is around. Even there a tag that stands in
+//! its sentence like a word, with a space before it and a space or a full stop
+//! behind it, stays, unless its partner does not stand like that.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// Elements that run on within a line: their tags leave no gap.
@@ -107,6 +113,26 @@ struct Tag {
     name: &'static str,
     /// What it is.
     kind: Kind,
+    /// Whether it stands in its sentence like a word ([`find_words`]).
+    is_word: bool,
+    /// For a start tag, which tag of the text ends the element.
+    closed_by: Option<usize>,
+}
+
+impl Tag {
+    /// A tag that was not looked at in its text yet.
+    fn new(range: Range<usize>, name: &'static str, kind: Kind) -> Self {
+        Self { range, name, kind, is_word: false, closed_by: None }
+    }
+
+    /// Whether the tag can be nothing but markup, wherever it stands.
+    fn is_plain_markup(&self) -> bool {
+        match self.kind {
+            Kind::Declaration => true,
+            Kind::Opening { attributes } => attributes || BREAKS.contains(&self.name),
+            Kind::Closing => BREAKS.contains(&self.name),
+        }
+    }
 }
 
 /// The HTML element a word names.
@@ -117,19 +143,33 @@ fn element(word: &str) -> Option<&'static str> {
     INLINE.iter().chain(&APART).copied().find(|name| name.eq_ignore_ascii_case(word))
 }
 
+/// Read the name of an HTML element behind a `<`.
+///
+/// Inputs: the text and the offset of the `<`. Returns the name, the offset
+/// behind it and whether a `/` is before it, or `None` when no element's name
+/// stands there.
+fn name_at(text: &str, start: usize) -> Option<(&'static str, usize, bool)> {
+    let is_closing = text[start + 1..].starts_with('/');
+    let from = start + 1 + usize::from(is_closing);
+    let length = text[from..].bytes().take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b':').count();
+    element(&text[from..from + length]).map(|name| (name, from + length, is_closing))
+}
+
 /// Find where a tag ends.
 ///
-/// Inputs: the text and the offset behind the element's name. A `>` inside
-/// a quoted attribute value does not end the tag, unless the quote is never
-/// closed. A tag holds no `<`, so no byte is looked at for two tags.
-/// Returns the offset of the closing `>`, or `None` when there is none.
+/// Inputs: the text and the offset behind the element's name. A `>` or `<`
+/// inside a quoted attribute value does not end the tag, unless the quote is
+/// never closed. A tag never holds the start of another one, quoted or not,
+/// so no byte is looked at for two tags. Returns the offset of the closing
+/// `>`, or `None` when there is none.
 fn tag_end(text: &str, from: usize) -> Option<usize> {
     let mut quote: Option<u8> = None;
     let mut first = None;
     let mut before = b' ';
     for (at, &byte) in text.as_bytes().iter().enumerate().skip(from) {
         match (quote, byte) {
-            (_, b'<') => break,
+            (None, b'<') => break,
+            (Some(_), b'<') if text[at + 1..].starts_with('!') || name_at(text, at).is_some() => break,
             (None, b'>') => return Some(at),
             (Some(_), b'>') => first = first.or(Some(at)),
             (Some(open), _) if open == byte => quote = None,
@@ -154,18 +194,15 @@ fn tag_at(text: &str, start: usize) -> Option<Tag> {
     let rest = &text[start + 1..];
     if rest.starts_with("!--") {
         let end = start + 4 + text[start + 4..].find("-->")? + 3;
-        return Some(Tag { range: start..end, name: "", kind: Kind::Declaration });
+        return Some(Tag::new(start..end, "", Kind::Declaration));
     }
     if rest.get(..8).is_some_and(|head| head.eq_ignore_ascii_case("!doctype")) {
         let end = tag_end(text, start + 9)? + 1;
-        return Some(Tag { range: start..end, name: "", kind: Kind::Declaration });
+        return Some(Tag::new(start..end, "", Kind::Declaration));
     }
-    let closing = rest.starts_with('/');
-    let from = start + 1 + usize::from(closing);
-    let length = text[from..].bytes().take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b':').count();
-    let name = element(&text[from..from + length])?;
-    let end = tag_end(text, from + length)?;
-    let inside = &text[from + length..end];
+    let (name, name_end, is_closing) = name_at(text, start)?;
+    let end = tag_end(text, name_end)?;
+    let inside = &text[name_end..end];
     if !inside.is_empty() && !inside.starts_with(|ch: char| ch == '/' || ch.is_ascii_whitespace()) {
         return None;
     }
@@ -174,34 +211,36 @@ fn tag_at(text: &str, start: usize) -> Option<Tag> {
     if !inside.is_empty() && !attributes {
         return None;
     }
-    let kind = if closing { Kind::Closing } else { Kind::Opening { attributes } };
-    Some(Tag { range: start..end + 1, name, kind })
+    let kind = if is_closing { Kind::Closing } else { Kind::Opening { attributes } };
+    Some(Tag::new(start..end + 1, name, kind))
 }
 
 /// Find the end of a piece of code set in backquotes, as Markdown has it.
 ///
 /// Inputs: the text and the offset of its first backquote. One or two
-/// backquotes are closed by as many on the same line, three or more by
-/// three or more anywhere below. Returns the offset behind the closing
-/// ones, or behind the opening ones when they are not closed.
+/// backquotes are closed by as many in the same paragraph, which ends at an
+/// empty line, three or more by three or more anywhere below. Returns the
+/// offset behind the closing ones, or behind the opening ones when they are
+/// not closed. Within a paragraph the search fails once at most for one
+/// backquote and once for two, so all of them take linear time.
 fn code_end(text: &str, start: usize) -> usize {
     let run = |at: usize| text[at..].bytes().take_while(|&byte| byte == b'`').count();
     let opened = run(start);
     let from = start + opened;
-    let block = opened >= 3;
+    let is_block = opened >= 3;
     let mut at = from;
     while let Some(next) = text[at..].find(['`', '\n']) {
         at += next;
         if text.as_bytes()[at] == b'\n' {
-            if !block {
+            at += 1;
+            if !is_block && text[at..].trim_start_matches([' ', '\t', '\r']).starts_with('\n') {
                 break;
             }
-            at += 1;
             continue;
         }
         let length = run(at);
         at += length;
-        if length == opened || (block && length >= 3) {
+        if length == opened || (is_block && length >= 3) {
             return at;
         }
     }
@@ -248,67 +287,87 @@ fn tags_of(text: &str) -> Vec<Tag> {
 
 /// Whether a tag stands where a word of a sentence would.
 ///
-/// Inputs: the text and the tag. Returns true when text comes before it on
-/// its line and white space, a full stop or the like right after it, as in
-/// "Put <html> first" and unlike "<p> Dear Anna" or "a <b>bold</b> step".
-fn stands_as_a_word(text: &str, tag: &Tag) -> bool {
-    let before = text[..tag.range.start].trim_end_matches([' ', '\t']);
-    let after = text[tag.range.end..].chars().next();
-    !(before.is_empty() || before.ends_with(['\n', '>']))
-        && after.is_none_or(|ch| ch.is_whitespace() || matches!(ch, '.' | ',' | ';' | ':' | '!' | '?' | ')'))
+/// Inputs: the text, the tag and the one before it, already looked at.
+/// Returns true when text comes before the tag on its line, white space or an
+/// opening bracket or quote right before it, and white space, a full stop or
+/// the like right after it, as in "Put <html> first" and unlike
+/// "<p> Dear Anna" or "a <b>bold</b> step". Behind another tag and a space it
+/// is a word when that one is.
+fn stands_as_a_word(text: &str, tag: &Tag, previous: Option<&Tag>) -> bool {
+    let before = &text[..tag.range.start];
+    let line = before.trim_end_matches([' ', '\t']);
+    let has_text_before = match previous.filter(|previous| previous.range.end == line.len()) {
+        Some(previous) => previous.is_word,
+        None => !(line.is_empty() || line.ends_with('\n')),
+    };
+    let opens = |ch: char| ch.is_whitespace() || matches!(ch, '(' | '[' | '"' | '\'' | '“' | '‘' | '«');
+    let ends = |ch: char| {
+        ch.is_whitespace() || matches!(ch, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '"' | '\'' | '”' | '’' | '»')
+    };
+    has_text_before
+        && before.chars().next_back().is_some_and(opens)
+        && text[tag.range.end..].chars().next().is_none_or(ends)
 }
 
-/// Whether the tags of a text are its markup, not words of its author.
+/// Tell the tags the author wrote about from markup, and find the pairs.
 ///
-/// Inputs: the text and its tags. One tag that only markup has is enough:
-/// one with attributes, a line break or rule, a comment, or an element that
-/// is both opened and closed around its content. "Start with <html> and end
-/// with </html>" has none of them.
-fn are_markup(text: &str, tags: &[Tag]) -> bool {
-    let mut open: HashSet<&str> = HashSet::new();
-    tags.iter().any(|tag| match tag.kind {
-        Kind::Declaration => true,
-        Kind::Opening { attributes } => {
-            if !stands_as_a_word(text, tag) {
-                open.insert(tag.name);
+/// Inputs: the text and its tags, whose `is_word` and `closed_by` are set. A
+/// tag stands like a word ([`stands_as_a_word`]) only when it can be
+/// something else than markup, and one of a pair only when both do. Returns
+/// whether any tag is surely markup: by itself, or as one of a pair that does
+/// not stand like words.
+fn find_words(text: &str, tags: &mut [Tag]) -> bool {
+    let mut has_markup = false;
+    let mut open: HashMap<&str, Vec<usize>> = HashMap::new();
+    for n in 0..tags.len() {
+        let is_markup = tags[n].is_plain_markup();
+        has_markup |= is_markup;
+        tags[n].is_word = !is_markup && stands_as_a_word(text, &tags[n], n.checked_sub(1).map(|previous| &tags[previous]));
+        match tags[n].kind {
+            Kind::Opening { .. } => open.entry(tags[n].name).or_default().push(n),
+            Kind::Closing => {
+                let Some(start) = open.get_mut(tags[n].name).and_then(Vec::pop) else { continue };
+                tags[start].closed_by = Some(n);
+                if !(tags[start].is_word && tags[n].is_word) {
+                    has_markup = true;
+                    tags[start].is_word = false;
+                    tags[n].is_word = false;
+                }
             }
-            attributes || BREAKS.contains(&tag.name)
+            Kind::Declaration => {}
         }
-        Kind::Closing => open.contains(tag.name) || BREAKS.contains(&tag.name),
-    })
+    }
+    has_markup
 }
 
 /// A plain text without the HTML tags left in it.
 ///
-/// Input: the text of a `text/plain` part. When its tags are markup
-/// ([`are_markup`]), every tag of an HTML element and every comment goes,
-/// and so does what stands inside a style, a script or a title; a tag that
-/// parts two pieces of text leaves a space. Everything else in angle
-/// brackets, quoted reply lines and code in backquotes stay as written.
-/// Returns the text, borrowed when nothing changed. Takes time linear in
-/// the length of the text.
+/// Input: the text of a `text/plain` part. When one of its tags is surely
+/// markup ([`find_words`]), every comment and every tag of an HTML element
+/// goes that does not stand like a word, and so does what stands inside a
+/// style, a script or a title; a tag that parts two pieces of text leaves a
+/// space. Everything else in angle brackets, quoted reply lines and code in
+/// backquotes stay as written. Returns the text, borrowed when nothing
+/// changed. Takes time linear in the length of the text.
 pub(crate) fn without_stray_tags(text: &str) -> Cow<'_, str> {
-    let tags = tags_of(text);
-    if !are_markup(text, &tags) {
+    let mut tags = tags_of(text);
+    if !find_words(text, &mut tags) {
         return Cow::Borrowed(text);
     }
-    let last_closing: HashMap<&str, usize> =
-        tags.iter().enumerate().filter(|(_, tag)| tag.kind == Kind::Closing).map(|(n, tag)| (tag.name, n)).collect();
     let mut out = String::with_capacity(text.len());
     let mut kept_from = 0;
     let mut n = 0;
     while let Some(tag) = tags.get(n) {
-        out.push_str(&text[kept_from..tag.range.start]);
-        if !INLINE.contains(&tag.name) {
-            out.push(' ');
+        if !tag.is_word {
+            out.push_str(&text[kept_from..tag.range.start]);
+            if !INLINE.contains(&tag.name) {
+                out.push(' ');
+            }
+            if UNREAD.contains(&tag.name) {
+                n = tag.closed_by.unwrap_or(n);
+            }
+            kept_from = tags[n].range.end;
         }
-        let unread = matches!(tag.kind, Kind::Opening { .. })
-            && UNREAD.contains(&tag.name)
-            && last_closing.get(tag.name).is_some_and(|&last| last > n);
-        if unread {
-            n += tags[n..].iter().take_while(|other| other.kind != Kind::Closing || other.name != tag.name).count();
-        }
-        kept_from = tags[n].range.end;
         n += 1;
     }
     out.push_str(&text[kept_from..]);
@@ -324,59 +383,75 @@ mod tests {
         without_stray_tags(text).split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
+    /// What the rule makes of a text; `None` when it stays as written.
     #[test]
-    fn tags_left_by_a_newsletter_go() {
+    fn markup_goes_and_what_the_author_wrote_stays() {
         for (text, expected) in [
+            // Tags left by a newsletter or a notice.
             (
                 "<link rel=stylesheet href=https://cdn.example.com/font-face.css>\nThe Weekly\nhttps://example.com/a",
-                "The Weekly https://example.com/a",
+                Some("The Weekly https://example.com/a"),
             ),
-            ("Dear Anna,<br>your parcel<BR/>is here.<br />Bye", "Dear Anna, your parcel is here. Bye"),
-            ("<style type=\"text/css\">p > a { color: red }</style><p>Hello</p>", "Hello"),
-            ("<p>One</p><p>Two", "One Two"),
-            ("See <a\n href=\"https://example.com/?a>b\"\n>the page</a>.", "See the page."),
-            ("A <b>bold</b>er step", "A bolder step"),
-            ("<!-- id: 5 -->\nDone <!--[if mso]><p>x</p><![endif]-->now", "Done now"),
-            ("<!DOCTYPE html PUBLIC \"-//W3C\">Hi", "Hi"),
-            ("<img src='x.png' alt='A logo'>Hi", "Hi"),
-            ("Hi <a href=\"https://example.com>there", "Hi there"),
-            ("Dear Anna,</br>hello", "Dear Anna, hello"),
-            ("Files <details open>\n<summary>More</summary>\n\nText", "Files More Text"),
-            ("<details> <summary>More</summary>\n\nText</details>", "More Text"),
+            ("Dear Anna,<br>your parcel<BR/>is here.<br />Bye", Some("Dear Anna, your parcel is here. Bye")),
+            ("<style type=\"text/css\">p > a { color: red }</style><p>Hello</p>", Some("Hello")),
+            ("<p>One</p><p>Two", Some("One Two")),
+            ("<p> Dear Anna,<p> hello </p><br>", Some("Dear Anna, hello")),
+            ("See <a\n href=\"https://example.com/?a>b\"\n>the page</a>.", Some("See the page.")),
+            ("See <a href=\"https://example.com\"> the page </a> now", Some("See the page now")),
+            ("A <b>bold</b>er step", Some("A bolder step")),
+            ("Your total is <b>$42 </b> today.", Some("Your total is $42 today.")),
+            ("<!-- id: 5 -->\nDone <!--[if mso]><p>x</p><![endif]-->now", Some("Done now")),
+            ("<!DOCTYPE html PUBLIC \"-//W3C\">Hi", Some("Hi")),
+            ("<img src='x.png' alt='A logo'>Hi", Some("Hi")),
+            ("<img src='comparison.png' alt='x < y'>Today's maths roundup", Some("Today's maths roundup")),
+            ("<img alt=\"I <3 a<c and c>a\" src=x>Hi", Some("Hi")),
+            ("Hi <a href=\"https://example.com>there", Some("Hi there")),
+            ("Dear Anna,</br>hello", Some("Dear Anna, hello")),
+            ("Files <details open>\n<summary>More</summary>\n\nText", Some("Files More Text")),
+            ("<details> <summary>More</summary>\n\nText</details>", Some("More Text")),
+            ("<tr> <td> One </td> <td> Two </td> </tr><br>", Some("One Two")),
+            // Angle brackets of the text, without and beside markup.
+            ("", None),
+            ("Write to Anna <anna@example.com> or <b@example.com>", None),
+            ("See <https://example.com/a?b=c> and <mailto:a@example.com>", None),
+            ("1 < 2 and 3 > 2, a<b && c>d, x <b and c> y", None),
+            ("List<string> and Map<String, List<i>>", None),
+            ("Run it with <name> and <path/to/file>", None),
+            ("I <3 you", None),
+            ("An open <a href=\"x", None),
+            ("<!-- never closed", None),
+            ("<", None),
+            ("`", None),
+            ("</", None),
+            (
+                "<p>Write to <anna@example.com>, not `<br>`: 1 < 2</p>",
+                Some("Write to <anna@example.com>, not `<br>`: 1 < 2"),
+            ),
+            // Tags the author writes about, without and beside markup.
+            ("Put <html> first, then the <title>", None),
+            ("Start the page with <html> and end it with </html>.", None),
+            ("Put <html> first.<br>Then add a heading.", Some("Put <html> first. Then add a heading.")),
+            (
+                "<p>Start with <html> (or \"<body>\") and end with </html>.</p>",
+                Some("Start with <html> (or \"<body>\") and end with </html>."),
+            ),
+            ("Put <html> <head> first.<br>Bye", Some("Put <html> <head> first. Bye")),
+            // The same shape as the line on <html> and </html>, so it stays too.
+            ("Your total is <b> $42 </b> today.", None),
+            // Code in backquotes.
+            ("Use `<br>` or ``<p class=\"x\">a</p>`` here", None),
+            ("```\n<div class=\"x\">\n\n</div>\n```", None),
+            ("Use the `the\n<br> tag` here", None),
+            ("Use `the\r\n<br> tag` here.<br>Bye", Some("Use `the <br> tag` here. Bye")),
+            ("It`s one\n \nparagraph<br>and it`s over", Some("It`s one paragraph and it`s over")),
+            // Quoted reply lines.
+            ("> <p class=\"x\">quoted</p>\n  > <br>", None),
         ] {
-            assert_eq!(cleaned(text), expected, "{text:?}");
+            match expected {
+                Some(expected) => assert_eq!(cleaned(text), expected, "{text:?}"),
+                None => assert!(matches!(without_stray_tags(text), Cow::Borrowed(_)), "{text:?}: {:?}", cleaned(text)),
+            }
         }
-    }
-
-    #[test]
-    fn angle_brackets_of_the_text_stay() {
-        for text in [
-            "",
-            "Write to Anna <anna@example.com> or <b@example.com>",
-            "See <https://example.com/a?b=c> and <mailto:a@example.com>",
-            "1 < 2 and 3 > 2, a<b && c>d, x <b and c> y",
-            "List<string> and Map<String, List<i>>",
-            "Put <html> first, then the <title>",
-            "Start the page with <html> and end it with </html>.",
-            "Run it with <name> and <path/to/file>",
-            "I <3 you",
-            "An open <a href=\"x",
-            "<!-- never closed",
-            "Use `<br>` or ``<p class=\"x\">a</p>`` here",
-            "```\n<div class=\"x\">\n</div>\n```",
-            "> <p class=\"x\">quoted</p>\n  > <br>",
-            "<",
-            "`",
-            "</",
-        ] {
-            assert!(matches!(without_stray_tags(text), Cow::Borrowed(_)), "{text:?}");
-        }
-    }
-
-    #[test]
-    fn marked_up_text_keeps_its_other_angle_brackets() {
-        let text = "<p>Write to <anna@example.com>, not `<br>`: 1 < 2</p>";
-        assert_eq!(cleaned(text), "Write to <anna@example.com>, not `<br>`: 1 < 2");
     }
 
     #[test]
@@ -385,15 +460,32 @@ mod tests {
         assert_eq!(without_stray_tags(text), "Yes \n> <a\n> href=\"x\">old</a>\nBye");
     }
 
+    /// Texts of 200 kB made to have the same bytes read over and over.
     #[test]
     fn hostile_text_takes_linear_time() {
+        const LENGTH: usize = 200_000;
+        let pieces = [
+            "<", "\"", "`", "<\"`", "<a ", "<a b=\"", "<a \" =\"", "<a b='<3\" =\"'", "<a b=\"<x", "<!--", "<style>",
+            "<style a=b>", "``` ` ", "` `` ", "`\n", "``\n\n", "`\n \t", "<p>`", "</p>", "\n>", " <b>", "x <b> y </b> ",
+        ];
+        let mut texts: Vec<String> = pieces.iter().map(|piece| piece.repeat(LENGTH / piece.len())).collect();
+        // Runs of backquotes of ever new lengths, and one of each sign without any order.
+        texts.push((1..630).map(|length| "`".repeat(length) + "<b>").collect());
+        let mut state = 1u32;
+        texts.push(
+            (0..LENGTH)
+                .map(|_| {
+                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    char::from(b"<<>\"'`=/!-ab \n"[(state >> 16) as usize % 14])
+                })
+                .collect(),
+        );
         let started = std::time::Instant::now();
-        for piece in ["<", "<a ", "<a b=\"", "<!--", "<style>", "<style a=b>", "`", "``` ` ", "<p>`", "</p>", "\n>"] {
-            let text = piece.repeat(256 * 1024 / piece.len());
+        for text in texts {
             let _ = without_stray_tags(&text);
-            let _ = without_stray_tags(&format!("{text}--></style><br>"));
+            let _ = without_stray_tags(&format!("<a b=\"{text}--></style><br>"));
         }
         // Quadratic time would be many minutes; the margin is for a machine busy with other builds.
-        assert!(started.elapsed() < std::time::Duration::from_secs(60), "took {:?}", started.elapsed());
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "took {:?}", started.elapsed());
     }
 }

@@ -494,7 +494,9 @@ adds its name to the lists in `legacy.rs`, `db.rs`, `drafts.rs`,
   it. A `scan` row refers to its `attachment` row and goes with it, and a
   trigger deletes a file's text with the last `scan` row that refers to it:
   when the message is purged or its account removed, and when an encrypted
-  message is listed anew without its content. See "Text in scans".
+  message is listed anew without its content. A message listed anew with the
+  same files keeps its `attachment` rows (`write_files` in
+  `rimu-store/src/encrypted_mail.rs`). See "Text in scans".
 - `message.indexed` and `message.embedded` mark what the search indexes have
   already taken in, so indexing resumes after a crash. A message whose PDF
   found the parser busy is added to the index but keeps `indexed = 0`; the
@@ -1148,13 +1150,18 @@ The preview is the first 200 characters of the body text
   before the first word, a `<br>` for a line break, `<details>` in a notice
   written in Markdown. The preview leaves them out
   (`rimu-mime/src/stray_tags.rs`), with comments and the content of a style,
-  a script or a title. Only names of HTML elements count, and only when the
-  text has a tag its author cannot have meant as a word: one with attributes,
-  a line break, a comment, or a pair around text. So `<anna@example.com>`,
-  `<https://…>`, `List<string>`, "put <html> first" and anything in backquotes
-  stay. The body text keeps every tag: the reader, the search text and
-  quotes show what was sent. Text from an HTML part is not touched, as its
-  brackets were written out (`&lt;`) to be read.
+  a script or a title. Only names of HTML elements count, and tags go only from
+  a text in which one of them can be nothing but markup: it has attributes,
+  breaks the line, is a comment, or is one of a pair that touches the text it is
+  around. Even there a tag that stands in its sentence like a word, with a space
+  before it and a space or a full stop behind it, stays, unless its partner does
+  not stand like that. So `<anna@example.com>`, `<https://…>`, `List<string>`,
+  "put <html> first" and anything in backquotes stay (a code span may run over a
+  line end within its paragraph), and so does `<b> $42 </b>`, which looks the
+  same as "between <b> and </b> it is bold". A `<br>` always counts as a line
+  break. The body text keeps every tag: the reader, the search text and
+  quotes show what was sent. Text converted from HTML, whichever type it was
+  sent as, is not touched: its brackets were written out (`&lt;`) to be read.
 - Previews stored with such tags are corrected in the background: migration
   0086 puts each message with a possible tag in its preview on the list of
   messages to read again (see "Charsets").
