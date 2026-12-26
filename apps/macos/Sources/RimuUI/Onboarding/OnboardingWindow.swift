@@ -137,7 +137,7 @@ struct WelcomeView: View {
                     .font(.system(size: Typography.size(26), weight: .bold))
                     .tracking(-0.4)
                     .foregroundStyle(Palette.textPrimary)
-                Text("All your mail, kept on this Mac. Search is instant and works offline.")
+                Text("All your mail, kept on this Mac.")
                     .font(Typography.body)
                     .foregroundStyle(Palette.textSecondary)
             }
