@@ -4,11 +4,11 @@
 
 use super::fixture::{raw, NOW};
 use super::omissions::LostParts;
-use super::recovery::tests::spoil_tables;
+use super::recovery::tests::{spoil_middle, spoil_tables};
 use super::recovery::{recover_keeping_unsent, RecoveryPlaces, RecoveryReport};
 use super::recovery_unplaced_tests::{left, start, unsent, waiting};
 use super::recovery_value_tests::garble;
-use crate::Store;
+use crate::{AccountId, AttachedFile, NewOutgoing, Store};
 
 /// Why the unsent message of [`super::fixture::full_store`] becomes a draft: the
 /// changes that make it so.
@@ -166,5 +166,116 @@ fn drafts_of_an_account_nobody_can_name_keep_their_files() {
             assert_eq!(left(&store), expected, "{case}");
             assert_eq!(waiting(&store), ["On its way"], "{case}");
         }
+    }
+}
+
+/// Queue another message with a photo of the same name and bytes. Inputs: the
+/// store and its subject.
+fn queue_alike(store: &Store, subject: &str) {
+    let photo = AttachedFile {
+        inline_cid: None,
+        place: 0,
+        filename: "photo.heic".into(),
+        mime: "image/heic".into(),
+        reduce_file_size: true,
+        data: Some(b"the whole photo".to_vec()),
+    };
+    let message = NewOutgoing {
+        account: AccountId(1),
+        raw: &raw(subject),
+        mail_from: "me@example.com",
+        rcpt_to: &["friend@example.org".to_string()],
+        subject,
+        thread_anchor: None,
+        preview: &"Long text. ".repeat(40),
+        sign: None,
+        footer: None,
+        marks: None,
+        files: &[photo],
+    };
+    store.enqueue_outgoing(&message, NOW - 4, 0).unwrap();
+}
+
+/// That another message has the same photo says nothing about the one of a draft:
+/// it is told as lost unless a backup gave it back to the message it is of.
+#[test]
+fn a_photo_that_another_message_has_too_is_told_as_lost() {
+    /// What the backup has.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum InBackup {
+        /// There is none.
+        Nothing,
+        /// The other message only, whose list is whole.
+        Other,
+        /// Both.
+        Both,
+    }
+    let backups = [InBackup::Nothing, InBackup::Other, InBackup::Both];
+    // What else is damaged in the row of the photo.
+    let damages = ["", ", content_hash = X'00'", ", place = X'FF'", ", filename = X'FF'"];
+    for (in_backup, damage) in backups.into_iter().flat_map(|one| damages.map(|damage| (one, damage))) {
+        let case = format!("{in_backup:?}{damage}");
+        let (_dir, places, store) = start();
+        queue_alike(&store, "alike");
+        match in_backup {
+            InBackup::Nothing => {}
+            InBackup::Other => {
+                let mine = "SELECT id FROM outbox WHERE subject = 'On its way'";
+                let away = format!("UPDATE outbox SET key = 'another' WHERE id = ({mine})");
+                store.write(|tx| Ok(tx.execute(&away, [])?)).unwrap();
+                store.back_up_now(&places.backups, NOW - 3).unwrap();
+                let back = format!("UPDATE outbox SET key = 'its own' WHERE id = ({mine})");
+                store.write(|tx| Ok(tx.execute(&back, [])?)).unwrap();
+            }
+            InBackup::Both => drop(store.back_up_now(&places.backups, NOW - 3).unwrap()),
+        }
+        spoil_tables(store, &places.store, &["mailbox_message"]);
+        garble(&places, "UPDATE outbox SET mail_from = 'broken' WHERE subject = 'On its way'");
+        garble(&places, &format!("UPDATE outbox_file SET outbox_id = 99{damage} WHERE outbox_id = 1"));
+        let mut asked = Vec::new();
+        let report = recover_keeping_unsent(&places, NOW, &mut |message| {
+            asked.push(message.files.len());
+            Some(unsent(message))
+        })
+        .unwrap();
+        let has_it = usize::from(in_backup == InBackup::Both);
+        assert_eq!(asked, [has_it], "{case}");
+        let expected = LostParts { draft_attachments: 1 - has_it, ..LostParts::default() };
+        assert_eq!(LostParts::of(&report.lost), expected, "{case}");
+        let store = Store::open(&places.store).unwrap();
+        assert_eq!(waiting(&store), ["alike"], "{case}");
+    }
+}
+
+/// The list of messages has a gap, and a backup gives back one that is in it, with
+/// the same photo. The row of that photo is there and names it, so it is not the
+/// one whose message nobody can tell.
+#[test]
+fn a_photo_of_a_message_that_could_not_be_read_is_not_another_ones() {
+    for is_known in [false, true] {
+        let (_dir, places, store) = start();
+        for number in 0..60 {
+            queue_alike(&store, &format!("alike {number}"));
+        }
+        if !is_known {
+            store.back_up_now(&places.backups, NOW - 3).unwrap();
+        }
+        queue_alike(&store, "newest");
+        if is_known {
+            store.back_up_now(&places.backups, NOW - 3).unwrap();
+        }
+        spoil_middle(store, &places.store, "outbox");
+        garble(&places, "UPDATE outbox SET mail_from = 'broken' WHERE id = 62");
+        garble(&places, "UPDATE outbox_file SET outbox_id = X'FF' WHERE outbox_id = 62");
+        let mut asked = Vec::new();
+        let report = recover_keeping_unsent(&places, NOW, &mut |message| {
+            asked.push((message.item.subject.clone(), message.files.len()));
+            Some(unsent(message))
+        })
+        .unwrap();
+        assert_eq!(asked, [("newest".to_string(), usize::from(is_known))]);
+        let expected = LostParts { draft_attachments: usize::from(!is_known), ..LostParts::default() };
+        assert_eq!(LostParts::of(&report.lost), expected, "known: {is_known}");
+        assert_eq!(waiting(&Store::open(&places.store).unwrap()).len(), 61, "known: {is_known}");
     }
 }

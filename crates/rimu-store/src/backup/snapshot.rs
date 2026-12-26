@@ -239,6 +239,8 @@ pub(super) struct UnreadRows {
     /// The same of the files of unsent messages as they were attached, where
     /// the message does not have the same.
     pub stray_originals: Vec<OutboxFileData>,
+    /// Such files that do name their message, which could not be read.
+    pub named_originals: Vec<OutboxFileData>,
 }
 
 /// What stands for the account of a row that does not say which one it belongs
@@ -289,6 +291,8 @@ struct Reader<'a> {
     stray_attachments: Vec<AttachmentData>,
     /// As in [`UnreadRows`].
     stray_originals: Vec<OutboxFileData>,
+    /// As in [`UnreadRows`].
+    named_originals: Vec<OutboxFileData>,
 }
 
 /// The rows of a table of files.
@@ -472,6 +476,7 @@ impl Snapshot {
             disputed_templates: Vec::new(),
             stray_attachments: Vec::new(),
             stray_originals: Vec::new(),
+            named_originals: Vec::new(),
         };
         let mut sources = HashMap::new();
         let (templates, unread_templates) = templates(&mut reader, template_files, &mut sources);
@@ -497,6 +502,7 @@ impl Snapshot {
         unread.disputed_templates = reader.disputed_templates;
         unread.stray_attachments = reader.stray_attachments;
         unread.stray_originals = reader.stray_originals;
+        unread.named_originals = reader.named_originals;
         let (ids, incomplete, senseless) = (highest_ids(conn), reader.incomplete, reader.senseless);
         Self { data, ids, incomplete, senseless, unread_templates, unread, removed_templates, sources }
     }
@@ -928,12 +934,16 @@ fn outbox(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) ->
         let account = message.int("account_id").unwrap_or(NOBODY);
         by_account.entry(account).or_default().push(outbox_message(&message, files, reader, sources));
     }
-    // Those of a message that could not be read are missing with it.
     let has_all = !reader.incomplete.contains(tables::OUTBOX.name);
-    for (_, files) in files.into_iter().filter(|(message, _)| has_all || *message == NOBODY) {
-        reader.senseless.insert(tables::OUTBOX_FILE.name);
-        let strays: Vec<_> = files.iter().map(|file| original(file, reader, sources)).collect();
-        reader.stray_originals.extend(strays.into_iter().filter(|file| file.file.is_some()));
+    for (message, files) in files {
+        let originals: Vec<_> = files.iter().map(|file| original(file, reader, sources)).collect();
+        let originals = originals.into_iter().filter(|file| file.file.is_some());
+        if has_all || message == NOBODY {
+            reader.senseless.insert(tables::OUTBOX_FILE.name);
+            reader.stray_originals.extend(originals);
+        } else {
+            reader.named_originals.extend(originals);
+        }
     }
     by_account
 }
