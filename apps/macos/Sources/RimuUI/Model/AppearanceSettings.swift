@@ -41,7 +41,7 @@ extension ReadingAppearance {
 }
 
 /// Appearance preferences, kept in the preference store: the Mode, the
-/// text size, the message list options (snippets, day groups, sender avatars) and whether
+/// text size, the titles under icons, the message list options (snippets, day groups, sender avatars) and whether
 /// light emails are darkened. All apply live.
 /// The colour theme itself is `ThemeLibrary`.
 @MainActor
@@ -61,6 +61,11 @@ public final class AppearanceSettings {
     /// Whether `textSize` changes are written to the store (`false` in a
     /// snapshot run that sets the size in memory).
     @ObservationIgnored public var persistsTextSize: Bool = true
+    /// Whether the toolbar's and the message's icon buttons have titles
+    /// under them, in a window wide enough for them.
+    public var showsIconTitles: Bool {
+        didSet { store.set(showsIconTitles, forKey: Keys.showsIconTitles) }
+    }
     /// Whether message rows show their snippet line.
     public var showsSnippets: Bool {
         didSet { store.set(showsSnippets, forKey: Keys.showsSnippets) }
@@ -106,6 +111,8 @@ public final class AppearanceSettings {
         static let mode: String = "appearance.theme"
         /// The text size's raw value.
         static let textSize: String = "appearance.textSize"
+        /// Whether titles show under icons.
+        static let showsIconTitles: String = "appearance.showsIconTitles"
         /// Whether snippets show.
         static let showsSnippets: String = "appearance.showsSnippets"
         /// Whether the list is grouped by day.
@@ -118,7 +125,7 @@ public final class AppearanceSettings {
         static let darkensLightEmails: String = "appearance.darkensLightEmails"
     }
 
-    /// Read the preferences (System, Default text size, snippets on, grouped by day, sender
+    /// Read the preferences (System, Default text size, titles under icons, snippets on, grouped by day, sender
     /// avatars on, light emails darkened when unset). Company logos are on
     /// when unset, but off for someone who turned sender avatars off when
     /// that switch was also the one for logos.
@@ -128,6 +135,7 @@ public final class AppearanceSettings {
         self.store = store
         self.mode = (store.object(forKey: Keys.mode) as? String).flatMap(AppearanceMode.init(rawValue:)) ?? .system
         self.textSize = (store.object(forKey: Keys.textSize) as? String).flatMap(TextSize.init(rawValue:)) ?? .default
+        self.showsIconTitles = store.object(forKey: Keys.showsIconTitles) as? Bool ?? true
         self.showsSnippets = store.object(forKey: Keys.showsSnippets) as? Bool ?? true
         self.groupsByDay = store.object(forKey: Keys.groupsByDay) as? Bool ?? true
         let showsAvatars: Bool = store.object(forKey: Keys.showsSenderAvatars) as? Bool ?? true

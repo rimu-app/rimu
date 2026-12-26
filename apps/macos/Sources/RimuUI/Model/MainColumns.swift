@@ -68,6 +68,14 @@ public final class MainColumns {
         min(listWidth, listLimits.upperBound)
     }
 
+    /// Whether the window has room for titles under icons: one with a
+    /// sidebar column's room, whose reading pane is wide enough. A mail tab
+    /// goes by the mailbox tab's pane, so titles do not come and go with tabs.
+    public var fitsIconTitles: Bool {
+        let pane: CGFloat = windowWidth - (showsSidebarColumn ? sidebarWidth : 0) - shownListWidth
+        return !isSmallWindow && IconTitles.fit(paneWidth: pane)
+    }
+
     /// Where the columns are kept.
     @ObservationIgnored private let store: PreferenceStore
     /// Hears of a new text size, which can give the sidebar its column back.

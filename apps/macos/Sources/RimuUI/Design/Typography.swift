@@ -28,6 +28,8 @@ public enum Typography {
     public static var caption: Font { .system(size: size(11)) }
     /// Caption Medium: Medium 11/14, tracking 0.06. Keycaps, avatar initials.
     public static var captionMedium: Font { .system(size: size(11), weight: .medium) }
+    /// Icon Title: Regular 10/12. The titles under icons.
+    public static var iconTitle: Font { .system(size: size(10)) }
     /// Section: Semibold 11/14, tracking 0.3. Sidebar and list group headers (not uppercased).
     public static var section: Font { .system(size: size(11), weight: .semibold) }
     /// Reading: Regular 14/22. Message bodies (the web view sets its own).

@@ -183,6 +183,7 @@ final class QuickFilterTests: XCTestCase {
         XCTAssertEqual(QuickFilter.allCases.map(\.icon), [.mail, .star, .paperclip])
         XCTAssertEqual(QuickFilter.allCases.map(\.icon), QuickFilter.allCases.map(\.command.icon))
         XCTAssertEqual(QuickFilter.allCases.map(\.title), ["Unread", "Starred", "Attachments"])
+        XCTAssertEqual(QuickFilter.allCases.map(\.caption), ["Unread", "Starred", "Files"])
         XCTAssertEqual(QuickFilter.emptyTitle([.unread]), "No unread mail")
         XCTAssertEqual(QuickFilter.emptyTitle([.starred]), "No starred mail")
         XCTAssertEqual(QuickFilter.emptyTitle([.attachments]), "No mail with attachments")

@@ -17,12 +17,17 @@ struct MessageWindow: View {
     /// Tells the model when this window gets or loses the keyboard.
     @State private var keyObserver: WindowKeyObserver = WindowKeyObserver()
 
+    /// The window's width, which decides whether titles fit under the icons.
+    @State private var width: CGFloat = .infinity
+
     /// The title bar over the conversation, with the undo bar and key handling.
     var body: some View {
         VStack(spacing: 0) {
             MessageWindowTitleBar(title: tab.title)
             ReadingPaneView(model: model, reader: tab.reader, sidePadding: ReadingPaneView.messageWindowSidePadding)
         }
+        .environment(\.showsIconTitles, model.appearance.showsIconTitles && IconTitles.fit(paneWidth: width))
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
         .background(Palette.surface)
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 560, minHeight: 420)

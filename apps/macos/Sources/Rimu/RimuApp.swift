@@ -13,9 +13,10 @@ struct RimuApp: App {
     /// snapshot run has preferences of its own.
     @AppStorage(KeymapSettings.presetKey, store: SnapshotMode.preferences) private var presetName: String = KeymapPreset.gmail.rawValue
 
-    /// A snapshot run ends here when it was not given a data directory of
-    /// its own.
+    /// Sets the tooltips' delay, before any window reads it. A snapshot run
+    /// ends here when it was not given a data directory of its own.
     init() {
+        TooltipDelay.register()
         SnapshotMode.exitIfRefused()
     }
 

@@ -17,6 +17,14 @@ public enum SpamAction: Equatable, Sendable {
         }
     }
 
+    /// The title under the button's icon, where titles show.
+    public var caption: String {
+        switch self {
+        case .moveToSpam: return "Spam"
+        case .notSpam: return "Not Spam"
+        }
+    }
+
     /// The undo bar's wording for one conversation or message.
     public var doneLabel: String {
         switch self {

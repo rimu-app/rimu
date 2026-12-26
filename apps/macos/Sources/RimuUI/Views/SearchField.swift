@@ -9,6 +9,8 @@ struct SearchField: View {
     let model: AppModel
     /// The window's focus.
     var focus: FocusState<PaneFocus?>.Binding
+    /// The widest the field gets.
+    var maxWidth: CGFloat = 560
     /// Whether the text field has the keyboard, as AppKit reports it.
     @State private var isFocused: Bool = false
 
@@ -50,7 +52,7 @@ struct SearchField: View {
                 .accessibilityLabel("Clear search")
             }
         }
-        .searchFieldChrome(style, minWidth: Metrics.scaled(240), idealWidth: 560, maxWidth: 560)
+        .searchFieldChrome(style, minWidth: Metrics.scaled(240), idealWidth: 560, maxWidth: maxWidth)
         .overlay(alignment: .topLeading) {
             // The hint panel, 6 below the field, as wide as it.
             if model.showsSearchHints, let list = model.searchHints.list {

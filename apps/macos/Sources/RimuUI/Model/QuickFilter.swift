@@ -21,6 +21,15 @@ public enum QuickFilter: CaseIterable, Hashable, Sendable {
         }
     }
 
+    /// The title under the button's icon, short enough for three equal buttons.
+    public var caption: String {
+        switch self {
+        case .unread: return "Unread"
+        case .starred: return "Starred"
+        case .attachments: return "Files"
+        }
+    }
+
     /// The icon of the filter's toolbar button, the same as its command's.
     public var icon: Icon {
         switch self {

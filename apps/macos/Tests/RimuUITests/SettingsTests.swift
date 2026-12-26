@@ -261,13 +261,16 @@ final class SettingsTests: XCTestCase {
         let store: MemoryPreferences = MemoryPreferences()
         let first: AppearanceSettings = AppearanceSettings(store: store)
         XCTAssertEqual(first.mode, .system)
+        XCTAssertTrue(first.showsIconTitles)
         XCTAssertTrue(first.showsSnippets)
         XCTAssertTrue(first.groupsByDay)
         first.mode = .dark
+        first.showsIconTitles = false
         first.showsSnippets = false
         first.groupsByDay = false
         let second: AppearanceSettings = AppearanceSettings(store: store)
         XCTAssertEqual(second.mode, .dark)
+        XCTAssertFalse(second.showsIconTitles)
         XCTAssertFalse(second.showsSnippets)
         XCTAssertFalse(second.groupsByDay)
         XCTAssertEqual(AppearanceMode.allCases.map(\.title), ["System", "Light", "Dark"])

@@ -352,6 +352,11 @@ above.
   answered in the message, by email. "Add to Calendar" hands the event to the
   Mac's calendar app.
 
+The icons over the list and the message have titles under them, which Settings ›
+Appearance turns off. A window without room for all of them, below about 1,280
+points, shows icons only; tooltips come after 0.2 seconds instead of the Mac's
+usual 1.5.
+
 ## Reading
 
 A conversation opens with its unread messages expanded, or the newest when all

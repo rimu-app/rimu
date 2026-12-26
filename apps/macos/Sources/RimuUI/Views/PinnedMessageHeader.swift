@@ -92,7 +92,7 @@ struct ReplyToMessageButton: View {
 
     /// The icon button.
     var body: some View {
-        IconButton(icon: .reply, title: "Reply", tooltip: "Reply to this message") {
+        IconButton(icon: .reply, title: "Reply", tooltip: "Reply to this message", caption: "Reply") {
             model.startReplying(to: messageID, in: reader)
         }
     }
@@ -105,8 +105,13 @@ enum PinnedHeader {
     static var height: CGFloat { Metrics.scaled(52) }
 
     /// The thread header's top, in the visible area, at which the pinned
-    /// header takes over: where the row centres its own 28 pt buttons.
-    static var headerTop: CGFloat { (height - Metrics.scaled(16) - 12) / 2 }
+    /// header takes over: where the row centres its own buttons.
+    ///
+    /// - Parameter titled: Whether the buttons have titles, which makes them higher.
+    /// - Returns: The distance from the top.
+    static func headerTop(titled: Bool) -> CGFloat {
+        (height - (titled ? IconTitles.height : Metrics.scaled(16) + 12)) / 2
+    }
 
     /// How far down the visible area a message's top may be for it to be the
     /// one being read: where `n`/`p` put it, `FocusScroll.margin` below the

@@ -45,8 +45,11 @@ struct AppearancePane: View {
             }
             ThemePickerView(model: model, library: model.themes, panels: panels)
             SettingsDivider()
-            // Figma: the four rows are 4 apart.
+            // Figma: the rows are 4 apart.
             SettingsRows {
+                SettingsRow(
+                    title: "Titles under icons", caption: "When the window is wide enough",
+                    isOn: $appearance.showsIconTitles)
                 SettingsRow(
                     title: "Show snippets in the list", caption: "One line of preview under each subject",
                     isOn: $appearance.showsSnippets)

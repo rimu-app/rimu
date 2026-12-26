@@ -121,7 +121,8 @@ struct MessageFromRow: View {
                 }
                 if let showsOriginal {
                     IconButton(
-                        icon: .contrast, title: BodyPaper.toggleTitle(showsOriginal: showsOriginal), isActive: showsOriginal
+                        icon: .contrast, title: BodyPaper.toggleTitle(showsOriginal: showsOriginal), caption: "Original",
+                        isActive: showsOriginal
                     ) {
                         model.originals.toggle(row.id)
                     }
@@ -129,7 +130,7 @@ struct MessageFromRow: View {
                 if let isSimplified {
                     IconButton(
                         icon: .reader, title: SimplifiedChoices.toggleTitle(isSimplified: isSimplified),
-                        isActive: isSimplified
+                        caption: SimplifiedChoices.simplifyTitle, isActive: isSimplified
                     ) {
                         model.simplified.toggle(row.id)
                     }

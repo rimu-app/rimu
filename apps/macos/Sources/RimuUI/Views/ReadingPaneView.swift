@@ -29,6 +29,8 @@ struct ReadingPaneView: View {
     let reader: ReaderModel
     /// The horizontal padding around the conversation.
     var sidePadding: CGFloat = ReadingPaneView.mailboxSidePadding
+    /// Whether the window shows titles under icons.
+    @Environment(\.showsIconTitles) private var showsIconTitles: Bool
     /// The top of the first expanded message in the visible area.
     @State private var anchorOffset: CGFloat = 0
     /// The visible area's height.
@@ -197,7 +199,7 @@ struct ReadingPaneView: View {
         let rows: Content = content()
         let viewport: String = Self.viewportSpace
         let translatedSubject: String? = model.translatedSubject(in: reader) ?? reader.subjectInsideEncryption
-        let pinnedTop: CGFloat = PinnedHeader.headerTop
+        let pinnedTop: CGFloat = PinnedHeader.headerTop(titled: showsIconTitles)
         return ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {

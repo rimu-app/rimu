@@ -24,7 +24,8 @@ struct RemoteContentButton: View {
 
     /// The button and, while open, its popover.
     var body: some View {
-        IconButton(icon: note.icon, title: RemoteContentNote.buttonTitle, isActive: isOpen, action: onToggle)
+        IconButton(
+            icon: note.icon, title: RemoteContentNote.buttonTitle, caption: "Remote", isActive: isOpen, action: onToggle)
             .menuOpenerAccessibility(isOpen: isOpen)
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { buttonFrame = $0 }
             .overlay(alignment: .topTrailing) {
