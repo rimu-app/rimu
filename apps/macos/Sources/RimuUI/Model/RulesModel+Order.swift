@@ -49,6 +49,44 @@ extension RulesModel {
         }
     }
 
+    /// Show a rule as the store has it now, whether or not the list can be
+    /// read. The order shown stays, which may not be saved yet.
+    ///
+    /// - Parameters:
+    ///   - rule: The rule.
+    ///   - order: The ids of its account's rules in running order.
+    func showStored(_ rule: RuleInfo, order: [Int64]) {
+        let shown: [Int64] = self.order(ofAccount: rule.accountId)
+        rules.removeAll { $0.id == rule.id }
+        rules.append(rule)
+        show(order: RuleOrder.applying(shown, to: order))
+        orders[rule.accountId]?.confirmed = order
+        forgetOlderReads()
+    }
+
+    /// Take a rule that the store no longer has off the list, whether or not
+    /// that can be read.
+    ///
+    /// - Parameter ruleID: The rule.
+    func showRemoved(_ ruleID: Int64) {
+        rules.removeAll { $0.id == ruleID }
+        forgetOlderReads()
+    }
+
+    /// Show a rule that was saved from the editor: at its place, or after
+    /// the others when it is new to its account.
+    ///
+    /// - Parameters:
+    ///   - ruleID: Its id.
+    ///   - draft: What was saved.
+    func showSaved(_ ruleID: Int64, as draft: RuleDraftInfo) {
+        let stored: [Int64] = orders[draft.accountId]?.confirmed ?? order(ofAccount: draft.accountId)
+        let rule: RuleInfo = RuleInfo(
+            id: ruleID, accountId: draft.accountId, name: draft.name, enabled: draft.enabled, mode: draft.mode,
+            position: 0, conditions: draft.conditions, actions: draft.actions)
+        showStored(rule, order: stored.contains(ruleID) ? stored : stored + [ruleID])
+    }
+
     // MARK: Dragging
 
     /// The pointer drags a rule's row. The first call lifts it; an

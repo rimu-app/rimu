@@ -49,6 +49,9 @@ struct UndoRequest {
     /// Notes that a queued message is being taken back, which the removal of
     /// its account waits for (`workUnderWay`); `nil` for anything else.
     let work: UUID?
+    /// Whether it was given in the Settings window, on its bar or with
+    /// `⌘Z`: a failure of what Settings can retry shows there.
+    let isFromSettings: Bool
 }
 
 /// Undo: what it is about, and when it is done. Something with a time limit
@@ -61,26 +64,30 @@ extension AppModel {
     /// Undo the newest action of the history (`z`, `⌘Z`, Edit › Undo, the
     /// palette), with no time limit; each call steps one action further back.
     /// What is still being moved or marked is over first, as that can be the newest.
+    /// The window that has the keyboard now is the one it was given in, also when it waits.
     ///
     /// - Parameter given: The order of the window it is given in; `nil` for the one with the keyboard.
     /// - Returns: The task.
     @discardableResult
     func startUndo(in given: CommandOrder? = nil) -> Task<Void, Never> {
         let order: CommandOrder = given ?? messageWindows.focused?.commandOrder ?? commandOrder
+        let isFromSettings: Bool = settings.isInFront
         guard mustWait(.undo, in: order) else {
-            return beginUndo(undoRequest(in: order), in: order)
+            return beginUndo(undoRequest(in: order, isFromSettings: isFromSettings), in: order, isFromSettings: isFromSettings)
         }
         // What waits begins outside this task, and opens the same editor.
         let editor: UUID? = EditorsAhead.asked
         guard let offer = undoTarget(in: order), offer.hasTimeLimit else {
             let turn: CommandTurn = order.enqueue(historyEffect: .takes) { [self] turn in
                 EditorsAhead.$asked.withValue(editor) {
-                    beginUndo(undoRequest(in: order, except: turn), in: order, as: turn)
+                    beginUndo(
+                        undoRequest(in: order, except: turn, isFromSettings: isFromSettings), in: order, as: turn,
+                        isFromSettings: isFromSettings)
                 }
             }
             return Task { await turn.finished() }
         }
-        let request: UndoRequest = undoRequest(for: offer)
+        let request: UndoRequest = undoRequest(for: offer, isFromSettings: isFromSettings)
         let turn: CommandTurn = order.enqueue(
             historyEffect: .none,
             remainder: { [self] in
@@ -106,10 +113,14 @@ extension AppModel {
     @discardableResult
     public func startUndoFromBar() -> Task<Void, Never> {
         // An offer of Settings has its bar there, where nothing is over it.
-        guard let offer = undo.offer, UndoToastStyle.showsInSettings(offer) || acceptsClickInFront() else {
+        guard let offer = undo.offer else {
             return Task {}
         }
-        return startUndo(of: offer)
+        let isFromSettings: Bool = UndoToastStyle.showsInSettings(offer)
+        guard isFromSettings || acceptsClickInFront() else {
+            return Task {}
+        }
+        return startUndo(of: offer, isFromSettings: isFromSettings)
     }
 
     /// Carry out `startUndoFromBar` and wait for it.
@@ -119,11 +130,13 @@ extension AppModel {
 
     /// Undo one action, chosen with the pointer.
     ///
-    /// - Parameter offer: The action.
+    /// - Parameters:
+    ///   - offer: The action.
+    ///   - isFromSettings: Whether that was in the Settings window.
     /// - Returns: The task.
     @discardableResult
-    func startUndo(of offer: UndoOffer) -> Task<Void, Never> {
-        let request: UndoRequest = undoRequest(for: offer)
+    func startUndo(of offer: UndoOffer, isFromSettings: Bool = false) -> Task<Void, Never> {
+        let request: UndoRequest = undoRequest(for: offer, isFromSettings: isFromSettings)
         guard !waitsForServer(offer) else {
             return Task { await takeBack(request) }
         }
@@ -140,9 +153,10 @@ extension AppModel {
     ///   - request: What to take back; `nil` when that is known only then.
     ///   - order: The order of the window it was given in.
     ///   - given: Its turn, when it waited.
+    ///   - isFromSettings: For a `nil` request, whether it was given in the Settings window.
     /// - Returns: The task.
     private func beginUndo(
-        _ request: UndoRequest?, in order: CommandOrder, as given: CommandTurn? = nil
+        _ request: UndoRequest?, in order: CommandOrder, as given: CommandTurn? = nil, isFromSettings: Bool = false
     ) -> Task<Void, Never> {
         let turn: CommandTurn? = takeTurn(
             .undone, in: order, as: given, messages: request.flatMap { Self.messages(changedBy: $0.offer) })
@@ -151,7 +165,8 @@ extension AppModel {
         return Task {
             await CommandTurn.Scope.$current.withValue(turn) {
                 await turn?.afterOthers()
-                var request: UndoRequest? = request ?? undoRequest(in: order, except: turn)
+                var request: UndoRequest? =
+                    request ?? undoRequest(in: order, except: turn, isFromSettings: isFromSettings)
                 turn?.historyEffect = .none
                 request?.choice = choice
                 await carryOut(request)
@@ -196,10 +211,13 @@ extension AppModel {
     /// - Parameters:
     ///   - order: The order of the window it is given in.
     ///   - turn: Its own turn, when it has one.
+    ///   - isFromSettings: Whether it was given in the Settings window.
     /// - Returns: The request; `nil` when there is nothing to undo, or a
     ///   command under way decides what it is.
-    func undoRequest(in order: CommandOrder, except turn: CommandTurn? = nil) -> UndoRequest? {
-        undoTarget(in: order, except: turn).map(undoRequest)
+    func undoRequest(
+        in order: CommandOrder, except turn: CommandTurn? = nil, isFromSettings: Bool = false
+    ) -> UndoRequest? {
+        undoTarget(in: order, except: turn).map { undoRequest(for: $0, isFromSettings: isFromSettings) }
     }
 
     /// The action Undo is about when it is given now: the newest of the
@@ -236,12 +254,15 @@ extension AppModel {
     /// Take an action out of the history to undo it. One with a time limit
     /// is asked of the core now.
     ///
-    /// - Parameter offer: The action.
+    /// - Parameters:
+    ///   - offer: The action.
+    ///   - isFromSettings: Whether it was given in the Settings window.
     /// - Returns: The request.
-    private func undoRequest(for offer: UndoOffer) -> UndoRequest {
+    private func undoRequest(for offer: UndoOffer, isFromSettings: Bool = false) -> UndoRequest {
         undo.take(offer)
         let work: UUID? = offer.outboxID.map { workUnderWay.begin(offer.accountID ?? accountOfOutgoing($0)) }
-        return UndoRequest(offer: offer, answer: askToTakeBack(offer), choice: choices.inList, work: work)
+        return UndoRequest(
+            offer: offer, answer: askToTakeBack(offer), choice: choices.inList, work: work, isFromSettings: isFromSettings)
     }
 
     /// Ask the core to take something back before it is too late.

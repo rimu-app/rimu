@@ -121,6 +121,45 @@ final class BackupTextTests: XCTestCase {
             ["1 unsent message and 2 attachments could not be restored", "Their files are missing from the backup."])
     }
 
+    /// The banner after a recovery that could not name an account, alone and with lost files.
+    func testLostAccountBanner() {
+        let one: UnknownAccounts = UnknownAccounts(accounts: 1, rules: 3, snoozes: 2, inviteAnswers: 1)
+        let cases: [(BackupLosses, UnknownAccounts, [String])] = [
+            (BackupLosses(), one, ["1 account could not be restored", "Add it again. 3 rules and 2 snoozes are lost."]),
+            (
+                BackupLosses(outgoingMessages: 1), one,
+                [
+                    "1 account and 1 unsent message could not be restored",
+                    "Add the account again. 3 rules and 2 snoozes are lost.",
+                ]
+            ),
+            (
+                BackupLosses(draftAttachments: 2, outgoingMessages: 1), UnknownAccounts(accounts: 2, snoozes: 1),
+                ["2 accounts, 1 unsent message and 2 attachments could not be restored", "Add the accounts again. 1 snooze is lost."]
+            ),
+            (
+                BackupLosses(), UnknownAccounts(accounts: 2, rules: 1),
+                ["2 accounts could not be restored", "Add them again. 1 rule is lost."]
+            ),
+            (
+                BackupLosses(), UnknownAccounts(accounts: 1, signatures: 1),
+                ["1 account could not be restored", "Add it again. 1 signature is lost."]
+            ),
+            (
+                BackupLosses(), UnknownAccounts(accounts: 1, signatures: 1, aliases: 2, rules: 3),
+                ["1 account could not be restored", "Add it again. 3 rules, 1 signature and 2 sender addresses are lost."]
+            ),
+            (BackupLosses(), UnknownAccounts(accounts: 1), ["1 account could not be restored", "Add it again."]),
+        ]
+        for (losses, accounts, expected) in cases {
+            for hasBackup in [true, false] {
+                let banner: BannerContent? = BackupText.lossBanner(
+                    for: losses, accounts: accounts, hasBackup: hasBackup, locale: locale)
+                XCTAssertEqual(banner.map { [$0.title, $0.detail] }, expected)
+            }
+        }
+    }
+
     /// An export is named after its day.
     func testExportFileName() throws {
         let utc: TimeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))

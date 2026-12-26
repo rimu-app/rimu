@@ -147,7 +147,7 @@ final class RuleEditorTests: XCTestCase {
         editor.setKind(.star, of: action)
         XCTAssertEqual(editor.draft.actions, [RuleActionInfo(kind: .star, mailboxId: nil)], "the label goes with its kind")
 
-        editor.isSaving = true
+        editor.beginSaving()
         XCTAssertFalse(editor.canSave, "not twice at once")
     }
 

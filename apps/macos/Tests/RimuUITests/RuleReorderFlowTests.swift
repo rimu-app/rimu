@@ -10,42 +10,19 @@ import XCTest
 /// a move; then the same with real clicks on the list.
 @MainActor
 final class RuleReorderFlowTests: XCTestCase {
-    /// A refused save.
-    private struct Refused: Error {}
-
-    /// A model with the rules A, B and C in account 1 and D in account 2, ids 1 to 4.
-    ///
-    /// - Returns: The fake and the model, the rules read.
+    /// See `RuleOrderFixtures.makeApp`.
     private func makeApp() async throws -> (FakeMailService, AppModel) {
-        let service: FakeMailService = FakeMailService()
-        service.addAccount(id: 1, email: "work@example.com", displayName: "Work", usesLabels: true)
-        service.addAccount(id: 2, email: "home@example.com", displayName: "Personal")
-        let model: AppModel = AppModel(
-            service: service,
-            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "secret" }),
-            searchDebounce: .zero,
-            undo: UndoModel(window: .seconds(60))
-        )
-        await model.loadInitialState()
-        for (name, account) in [("A", 1), ("B", 1), ("C", 1), ("D", 2)] as [(String, Int64)] {
-            _ = try service.createRule(
-                draft: RuleDraftInfo(
-                    accountId: account, name: name, enabled: true, mode: .all,
-                    conditions: [RuleConditionInfo(field: .from, test: .contains, text: "example.com")],
-                    actions: [RuleActionInfo(kind: .skipInbox, mailboxId: nil)]))
-        }
-        await model.rules.load()
-        return (service, model)
+        try await RuleOrderFixtures.makeApp()
     }
 
     /// The names in the list.
     private func shown(_ model: AppModel) -> String {
-        model.ruleRows.map(\.rule.name).joined()
+        RuleOrderFixtures.shown(model)
     }
 
     /// The names in the store.
     private func stored(_ service: FakeMailService) -> String {
-        service.ruleStore.all.map(\.name).joined()
+        RuleOrderFixtures.stored(service)
     }
 
     /// A move shows at once, is saved off the main thread and leaves other accounts alone.
@@ -89,7 +66,7 @@ final class RuleReorderFlowTests: XCTestCase {
     /// A refused move goes back and offers Retry, which moves it.
     func testFailureAndRetry() async throws {
         let (service, model) = try await makeApp()
-        service.ruleStore.failReorder(with: Refused())
+        service.ruleStore.failReorder(with: RuleOrderFixtures.Refused())
         await model.startMovingRule(1, by: .down).value
         XCTAssertEqual(shown(model), "ABCD")
         XCTAssertEqual(model.errorToast, .mailRuleNotSaved)
@@ -105,8 +82,8 @@ final class RuleReorderFlowTests: XCTestCase {
     /// A refused move goes back even when the list cannot be read again.
     func testFailureWithoutReading() async throws {
         let (service, model) = try await makeApp()
-        service.ruleStore.failReorder(with: Refused())
-        service.failReads(of: ["rules"], with: Refused())
+        service.ruleStore.failReorder(with: RuleOrderFixtures.Refused())
+        service.failReads(of: ["rules"], with: RuleOrderFixtures.Refused())
         await model.startMovingRule(1, by: .down).value
         XCTAssertEqual(shown(model), "ABCD")
         XCTAssertEqual(model.errorToast, .mailRuleNotSaved)
@@ -122,8 +99,8 @@ final class RuleReorderFlowTests: XCTestCase {
         }
         await model.startMovingRule(3, by: .up).value
         XCTAssertEqual(stored(service), "CAD")
-        let isBack: Bool = await model.restoreRule(removed)
-        XCTAssertTrue(isBack)
+        let outcome: UndoOutcome = await model.restoreRule(removed, of: offer)
+        XCTAssertEqual(outcome, .takenBack)
         XCTAssertEqual(stored(service), "CABD")
     }
 

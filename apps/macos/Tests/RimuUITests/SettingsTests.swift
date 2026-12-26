@@ -92,6 +92,30 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(rig.service.mainThreadCalls, 0)
     }
 
+    /// Something is changed again while its save is under way: what is stored in the end is what was typed last.
+    func testTheLastEditOfAnAccountIsStoredLast() async throws {
+        let edits: [(call: String, change: @MainActor (AccountEditor, String) async -> Void, stored: (AccountInfo) -> String)] = [
+            ("updateAccount", { $0.displayName = $1; await $0.commitName() }, { $0.displayName }),
+            ("updateAccount", { $0.setSignature($1); await $0.commitSignature() }, { $0.signature }),
+            ("setAccountLabel", { $0.label = $1; await $0.commitLabel() }, { $0.label }),
+        ]
+        for (call, change, stored) in edits {
+            let rig: Rig = await Rig.make()
+            let editor: AccountEditor = try XCTUnwrap(rig.model.accountEditor(for: 1, signatureDebounce: .seconds(60)))
+            rig.service.hold(call, .before)
+            let first: Task<Void, Never> = Task { await change(editor, "One") }
+            try await QuickReplyFixtures.waitUntil { rig.service.isHolding }
+            let second: Task<Void, Never> = Task { await change(editor, "Two") }
+            try await Task.sleep(for: .milliseconds(100))
+            rig.service.letGo()
+            await first.value
+            await second.value
+            XCTAssertEqual(try rig.service.accounts().first.map(stored), "Two")
+            XCTAssertEqual(rig.model.sidebar.accounts.first.map(stored), "Two")
+            XCTAssertNil(editor.saveFailure)
+        }
+    }
+
     // MARK: Removing
 
     /// Removal stops live updates, deletes the account's mail in the core and

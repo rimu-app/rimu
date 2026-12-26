@@ -22,6 +22,7 @@ use crate::db::Store;
 use crate::error::Result;
 use crate::query::in_mailboxes_with;
 use crate::types::{Flags, MailboxId, MailboxRole, ThreadId};
+use crate::waiting::forget_snoozes_of;
 
 /// SQL condition over a copy `mm` in mailbox `b` that is false for an Inbox
 /// copy of a message in a snoozed conversation, true otherwise.
@@ -82,6 +83,7 @@ impl Store {
                  ON CONFLICT (thread_id) DO UPDATE SET until = excluded.until, returned_at = NULL",
                 params![thread.0, until],
             )?;
+            forget_snoozes_of(tx, thread.0)?;
             Ok(true)
         })
     }
@@ -94,13 +96,17 @@ impl Store {
     /// marker is left alone.
     pub fn unsnooze_thread(&self, thread: ThreadId) -> Result<Option<i64>> {
         self.write(|tx| {
-            Ok(tx
+            let until = tx
                 .query_row(
                     "DELETE FROM snooze WHERE thread_id = ?1 AND returned_at IS NULL RETURNING until",
                     [thread.0],
                     |row| row.get(0),
                 )
-                .optional()?)
+                .optional()?;
+            if until.is_some() {
+                forget_snoozes_of(tx, thread.0)?;
+            }
+            Ok(until)
         })
     }
 
@@ -155,7 +161,12 @@ impl Store {
     /// whether a marker was removed.
     pub fn clear_returned(&self, thread: ThreadId) -> Result<bool> {
         self.write(|tx| {
-            Ok(tx.execute("DELETE FROM snooze WHERE thread_id = ?1 AND returned_at IS NOT NULL", [thread.0])? > 0)
+            let removed =
+                tx.execute("DELETE FROM snooze WHERE thread_id = ?1 AND returned_at IS NOT NULL", [thread.0])? > 0;
+            if removed {
+                forget_snoozes_of(tx, thread.0)?;
+            }
+            Ok(removed)
         })
     }
 
@@ -209,10 +220,18 @@ impl Store {
 ///
 /// Inputs: the open transaction and the message row id. Called when new
 /// mail of the conversation reaches the Inbox and when a message of it is
-/// moved: either way the conversation is an ordinary one again. Returns an
-/// error if the delete fails.
+/// moved: either way the conversation is an ordinary one again, also for a
+/// restored snooze that still waits for its mail. Returns an error if a
+/// statement fails.
 pub(crate) fn end_snooze_of_message(tx: &Transaction<'_>, message: i64) -> Result<()> {
-    tx.execute("DELETE FROM snooze WHERE thread_id = (SELECT thread_id FROM message WHERE id = ?1)", [message])?;
+    let thread: Option<i64> = tx
+        .prepare_cached("SELECT thread_id FROM message WHERE id = ?1")?
+        .query_row([message], |row| row.get(0))
+        .optional()?;
+    if let Some(thread) = thread {
+        tx.prepare_cached("DELETE FROM snooze WHERE thread_id = ?1")?.execute([thread])?;
+        forget_snoozes_of(tx, thread)?;
+    }
     Ok(())
 }
 

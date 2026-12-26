@@ -2,14 +2,6 @@ import Foundation
 import Observation
 import RimuCore
 
-/// A rule that was removed, with what bringing it back needs.
-public struct RemovedRule: Equatable, Sendable {
-    /// The rule as it was.
-    public let rule: RuleInfo
-    /// The ids of its account's rules in running order when it was removed, itself included.
-    public let order: [Int64]
-}
-
 /// One row of Settings › Rules.
 public struct RuleListRow: Identifiable, Equatable, Sendable {
     /// The rule.
@@ -43,13 +35,15 @@ public final class RulesModel {
     public internal(set) var menu: RuleMenuState?
 
     /// The mail core.
-    @ObservationIgnored private let service: MailService
-    /// The last save of an order; the next one waits for it.
-    @ObservationIgnored private var orderSave: Task<Void, Never>?
-    /// How many orders are shown and not saved yet.
-    @ObservationIgnored private var unsavedOrders: Int = 0
-    /// How often an order was changed, by account.
-    @ObservationIgnored private var orderChanges: [Int64: Int] = [:]
+    @ObservationIgnored let service: MailService
+    /// What is under way with the order of each account's rules.
+    @ObservationIgnored var orders: [Int64: RuleOrderState] = [:]
+    /// The orders the error toast's Retry saves, by account.
+    @ObservationIgnored var refusedOrders: [Int64: [Int64]] = [:]
+    /// How many times the list was read, or began to be.
+    @ObservationIgnored private var reads: Int = 0
+    /// Which of those reads gave the list shown.
+    @ObservationIgnored private var shownRead: Int = 0
 
     /// Create the model.
     ///
@@ -58,19 +52,29 @@ public final class RulesModel {
         self.service = service
     }
 
-    /// Read the rules off the main thread; a failure keeps the old list.
-    /// What was read is dropped when an order was changed meanwhile: the
-    /// list is read again once that is saved.
+    /// Read the rules off the main thread; a failure keeps the old list, and
+    /// so does an answer that comes after a later one. An account whose order
+    /// was changed meanwhile keeps the order shown: what was read may be older.
     ///
     /// - Returns: Why it could not be read; `nil` when it was.
     @discardableResult
     public func load() async -> Error? {
         let service: MailService = self.service
-        let changes: [Int64: Int] = orderChanges
+        let changes: [Int64: Int] = orders.mapValues(\.changes)
+        reads += 1
+        let read: Int = reads
         do {
             let loaded: [RuleInfo] = try await Background.run { try service.rules(accountId: nil) }
-            if unsavedOrders == 0 && changes == orderChanges {
-                rules = loaded
+            guard read > shownRead else {
+                return nil
+            }
+            shownRead = read
+            let kept: [(accountID: Int64, order: [Int64])] = orders
+                .filter { $0.value.waiting > 0 || $0.value.changes != changes[$0.key] }
+                .map { ($0.key, order(ofAccount: $0.key)) }
+            rules = loaded
+            for (accountID, shown) in kept {
+                show(order: RuleOrder.applying(shown, to: order(ofAccount: accountID)))
             }
             return nil
         } catch {
@@ -78,45 +82,9 @@ public final class RulesModel {
         }
     }
 
-    /// Save an account's new order after the ones changed before it, then
-    /// read the list again unless another order still waits.
-    ///
-    /// - Parameters:
-    ///   - accountID: The account.
-    ///   - before: The order it had, shown again when the save fails.
-    ///   - save: Stores the order.
-    ///   - onFailure: Called when it could not be stored and no later order of the account replaces it.
-    /// - Returns: The save.
-    func saveOrder(
-        ofAccount accountID: Int64, before: [Int64], _ save: @escaping @MainActor () async throws -> Void,
-        onFailure: @escaping @MainActor () -> Void
-    ) -> Task<Void, Never> {
-        let previous: Task<Void, Never>? = orderSave
-        let change: Int = orderChanges[accountID, default: 0] + 1
-        orderChanges[accountID] = change
-        unsavedOrders += 1
-        let task: Task<Void, Never> = Task {
-            await previous?.value
-            var failed: Bool = false
-            do {
-                try await save()
-            } catch {
-                failed = orderChanges[accountID] == change
-            }
-            if failed {
-                show(order: before)
-            }
-            unsavedOrders -= 1
-            if unsavedOrders == 0 {
-                await load()
-            }
-            if failed && orderChanges[accountID] == change {
-                // Not while the list was read: a later order replaces this one.
-                onFailure()
-            }
-        }
-        orderSave = task
-        return task
+    /// Drop what reads under way will give: the list shown is newer.
+    func forgetOlderReads() {
+        shownRead = reads
     }
 
     /// The rows of the list: all accounts' rules, by account in sidebar

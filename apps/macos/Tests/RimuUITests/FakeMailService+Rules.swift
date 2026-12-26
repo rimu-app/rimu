@@ -11,10 +11,18 @@ final class FakeRuleStore: @unchecked Sendable {
     private var stored: [RuleInfo] = []
     /// The next rule id.
     private var nextID: Int64 = 1
-    /// The error `createRule` and `updateRule` throw, if set.
+    /// The error `createRule`, `restoreRule` and `updateRule` throw, if set.
     private var saveError: Error?
+    /// The error `removeRule` throws, if set.
+    private var deleteError: Error?
     /// The error `reorderRules` throws, if set.
     private var reorderError: Error?
+    /// Runs before an order is stored, with its account.
+    private var reorderHook: (@Sendable (Int64) -> Void)?
+    /// Runs before a rule is stored with `createRule` or `updateRule`.
+    private var saveHook: (@Sendable () -> Void)?
+    /// Runs before a rule is applied to the Inbox, with its id.
+    private var applyHook: (@Sendable (Int64) -> Void)?
     /// How often an order was stored.
     private var reordered: Int = 0
     /// What `countMatchingInInbox` returns.
@@ -25,8 +33,8 @@ final class FakeRuleStore: @unchecked Sendable {
     private var applyError: Error?
     /// The drafts passed to `countMatchingInInbox`, in order.
     private var counted: [RuleDraftInfo] = []
-    /// The rules passed to `applyRuleToInbox`, in order.
-    private var applied: [Int64] = []
+    /// The rules `applyRuleToInbox` ran, as they were stored then, in order.
+    private var applied: [RuleInfo] = []
     /// How many calls ran on the main thread.
     private var mainThread: Int = 0
 
@@ -54,8 +62,13 @@ final class FakeRuleStore: @unchecked Sendable {
         lock.withLock { counted }
     }
 
-    /// The rules applied to the Inbox so far.
+    /// The rules applied to the Inbox so far; one that was not stored has no entry.
     var appliedRules: [Int64] {
+        applications.map(\.id)
+    }
+
+    /// The rules applied to the Inbox so far, as they were stored then.
+    var applications: [RuleInfo] {
         lock.withLock { applied }
     }
 
@@ -71,6 +84,13 @@ final class FakeRuleStore: @unchecked Sendable {
         lock.withLock { saveError = error }
     }
 
+    /// Make deleting a rule fail (or work again).
+    ///
+    /// - Parameter error: The error, or `nil`.
+    func failDelete(with error: Error?) {
+        lock.withLock { deleteError = error }
+    }
+
     /// How often an order was stored.
     var reorders: Int {
         lock.withLock { reordered }
@@ -81,6 +101,34 @@ final class FakeRuleStore: @unchecked Sendable {
     /// - Parameter error: The error, or `nil`.
     func failReorder(with error: Error?) {
         lock.withLock { reorderError = error }
+    }
+
+    /// Do something before every order that is stored, on the calling thread.
+    ///
+    /// - Parameter hook: Called with the account.
+    func beforeReorder(_ hook: @escaping @Sendable (Int64) -> Void) {
+        lock.withLock { reorderHook = hook }
+    }
+
+    /// Do something before every rule that is created or updated, on the calling thread.
+    ///
+    /// - Parameter hook: The work.
+    func beforeSave(_ hook: @escaping @Sendable () -> Void) {
+        lock.withLock { saveHook = hook }
+    }
+
+    /// Do something before every rule that is applied to the Inbox, on the calling thread.
+    ///
+    /// - Parameter hook: Called with the rule's id.
+    func beforeApply(_ hook: @escaping @Sendable (Int64) -> Void) {
+        lock.withLock { applyHook = hook }
+    }
+
+    /// Forget an account's rules, as the core does with the account.
+    ///
+    /// - Parameter accountID: The account.
+    func removeAccount(_ accountID: Int64) {
+        lock.withLock { stored.removeAll { $0.accountId == accountID } }
     }
 
     /// Make "apply to Inbox" fail (or work again).
@@ -125,7 +173,8 @@ final class FakeRuleStore: @unchecked Sendable {
     ///
     /// - Returns: The new id.
     func create(_ draft: RuleDraftInfo) throws -> Int64 {
-        try call {
+        lock.withLock { saveHook }?()
+        return try call {
             if let saveError {
                 throw saveError
             }
@@ -140,8 +189,34 @@ final class FakeRuleStore: @unchecked Sendable {
         }
     }
 
+    /// See `RulesService.restoreRule(ruleId:draft:before:)`.
+    ///
+    /// - Returns: The account's rules in running order.
+    func restore(_ ruleID: Int64, _ draft: RuleDraftInfo, before: [Int64]) throws -> [Int64] {
+        try call {
+            if let saveError {
+                throw saveError
+            }
+            var order: [RuleInfo] = sorted(stored.filter { $0.accountId == draft.accountId })
+            if !order.contains(where: { $0.id == ruleID }) {
+                let previous: Int? = before.reversed().lazy.compactMap { id in order.firstIndex { $0.id == id } }.first
+                order.insert(
+                    RuleInfo(
+                        id: ruleID, accountId: draft.accountId, name: draft.name, enabled: draft.enabled, mode: draft.mode,
+                        position: 0, conditions: draft.conditions, actions: draft.actions),
+                    at: previous.map { $0 + 1 } ?? 0)
+                for place in order.indices {
+                    order[place].position = Int64(place + 1)
+                }
+                stored = stored.filter { $0.accountId != draft.accountId } + order
+            }
+            return order.map(\.id)
+        }
+    }
+
     /// See `RulesService.updateRule(ruleId:draft:)`.
     func update(_ ruleID: Int64, _ draft: RuleDraftInfo) throws {
+        lock.withLock { saveHook }?()
         try call {
             if let saveError {
                 throw saveError
@@ -149,8 +224,9 @@ final class FakeRuleStore: @unchecked Sendable {
             guard let index = stored.firstIndex(where: { $0.id == ruleID }) else {
                 throw RuleError.NotFound(message: "rule")
             }
-            guard stored[index].accountId == draft.accountId else {
-                throw RuleError.Invalid(problem: .accountChanged, message: "a rule cannot be moved to another account")
+            if stored[index].accountId != draft.accountId {
+                stored[index].position = (stored.filter { $0.accountId == draft.accountId }.map(\.position).max() ?? 0) + 1
+                stored[index].accountId = draft.accountId
             }
             stored[index].name = draft.name
             stored[index].enabled = draft.enabled
@@ -160,14 +236,20 @@ final class FakeRuleStore: @unchecked Sendable {
         }
     }
 
-    /// See `RulesService.deleteRule(ruleId:)`.
+    /// See `RulesService.removeRule(ruleId:)`.
     ///
-    /// - Returns: Whether it existed.
-    func delete(_ ruleID: Int64) -> Bool {
-        call {
-            let before: Int = stored.count
+    /// - Returns: The rule as it was; `nil` when there was none.
+    func remove(_ ruleID: Int64) throws -> RemovedRule? {
+        try call {
+            if let deleteError {
+                throw deleteError
+            }
+            guard let rule = stored.first(where: { $0.id == ruleID }) else {
+                return nil
+            }
+            let order: [Int64] = sorted(stored.filter { $0.accountId == rule.accountId }).map(\.id)
             stored.removeAll { $0.id == ruleID }
-            return stored.count < before
+            return RemovedRule(rule: rule, before: Array(order.prefix { $0 != ruleID }))
         }
     }
 
@@ -183,6 +265,7 @@ final class FakeRuleStore: @unchecked Sendable {
 
     /// See `RulesService.reorderRules(accountId:order:)`.
     func reorder(_ accountID: Int64, _ order: [Int64]) throws {
+        lock.withLock { reorderHook }?(accountID)
         try call {
             if let reorderError {
                 throw reorderError
@@ -214,12 +297,17 @@ final class FakeRuleStore: @unchecked Sendable {
     /// See `RulesService.applyRuleToInbox(ruleId:)`.
     ///
     /// - Returns: The scripted report.
+    /// - Throws: The scripted error; `RimuError.NotFound` for a rule that is not stored.
     func apply(_ ruleID: Int64) throws -> [RuleRun] {
-        try call {
+        lock.withLock { applyHook }?(ruleID)
+        return try call {
             if let applyError {
                 throw applyError
             }
-            applied.append(ruleID)
+            guard let rule = stored.first(where: { $0.id == ruleID }) else {
+                throw RimuError.NotFound(message: "rule")
+            }
+            applied.append(rule)
             return runs[ruleID] ?? []
         }
     }
@@ -244,16 +332,23 @@ extension FakeMailService {
         try ruleStore.create(draft)
     }
 
+    /// See `RulesService.restoreRule(ruleId:draft:before:)`.
+    ///
+    /// - Returns: The account's rules in running order.
+    func restoreRule(ruleId: Int64, draft: RuleDraftInfo, before: [Int64]) throws -> [Int64] {
+        try ruleStore.restore(ruleId, draft, before: before)
+    }
+
     /// See `RulesService.updateRule(ruleId:draft:)`.
     func updateRule(ruleId: Int64, draft: RuleDraftInfo) throws {
         try ruleStore.update(ruleId, draft)
     }
 
-    /// See `RulesService.deleteRule(ruleId:)`.
+    /// See `RulesService.removeRule(ruleId:)`.
     ///
-    /// - Returns: Whether it existed.
-    func deleteRule(ruleId: Int64) throws -> Bool {
-        ruleStore.delete(ruleId)
+    /// - Returns: The rule as it was; `nil` when there was none.
+    func removeRule(ruleId: Int64) throws -> RemovedRule? {
+        try ruleStore.remove(ruleId)
     }
 
     /// See `RulesService.setRuleEnabled(ruleId:enabled:)`.

@@ -244,6 +244,8 @@ public final class AppModel {
     /// The saved draft the error toast is about, for a toast about one
     /// ("Couldn't discard the draft"): it goes when that draft changes.
     @ObservationIgnored var errorToastDraft: Int64?
+    /// What failed, for an error toast that goes when that is over (`withdrawErrorToast(about:)`).
+    @ObservationIgnored var errorToastSource: UUID?
     /// Shows the toast about an Undo that was given up, once no undo bar is
     /// in its place (`tellLostUndos`); tests await it.
     @ObservationIgnored var lostUndoToast: Task<Void, Never>?
@@ -1489,8 +1491,8 @@ public final class AppModel {
     /// Take back one action: a move or flag through the core's action queue
     /// (then reload and reselect the message), a send by cancelling it, a
     /// removed sender rule by setting it again. A refusal shows the failure
-    /// notice, and the action is gone from the history. A move, a flag or a
-    /// batch that an error kept from being undone stays there for another try.
+    /// notice, and the action is gone from the history. A move, a flag, a batch
+    /// or a removed rule that an error kept from being undone stays there for another try.
     /// The next command can begin when the list and the cursor are where this
     /// puts them, and not at all when what was to come back did not: it would
     /// act on something else, and hide why. Nor when a text came back in a
@@ -1583,9 +1585,8 @@ public final class AppModel {
             return .of(await restoreRemoteSender(address))
         case .senderBlock(let address, let wasBlocked, _):
             return .of(await restoreSenderBlock(address, blocked: wasBlocked))
-        case .senderAddress(let accountID, let email, let displayName, let wasDefault):
-            return .of(
-                await restoreSenderAddress(email, displayName: displayName, wasDefault: wasDefault, account: accountID))
+        case .senderAddress(let accountID, let removed):
+            return .of(await restoreSenderAddress(removed, account: accountID))
         case .outgoingCancelled(let draftID, let accountID):
             return .of(await sendCancelledAgain(draftID: draftID, accountID: accountID))
         case .draftDiscarded(let draftID):
@@ -1593,7 +1594,7 @@ public final class AppModel {
         case .themeRemoved(let removed):
             return .of(restoreTheme(removed))
         case .ruleRemoved(let removed):
-            return .of(await restoreRule(removed))
+            return await restoreRule(removed, of: request.offer, isFromSettings: request.isFromSettings)
         case .templateRemoved(let removed):
             return .of(await restoreTemplate(removed))
         case .savedSearchRemoved(let removed):

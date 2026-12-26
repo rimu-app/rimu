@@ -1,5 +1,6 @@
 //! Tests of bringing the ids of mail without a `Message-ID` into their
-//! present form (`0093_synthetic_ids.sql`).
+//! present form (`0093_synthetic_ids.sql`), and what waited for one of them is
+//! tied to it (`0094_arrived_mail.sql`).
 
 use rimu_model::ParsedMessage;
 use rusqlite::Connection;
@@ -31,8 +32,14 @@ fn hash_of(digit: char) -> String {
 /// Input: the directory and SQL with the rows it holds, after an account 1
 /// with the mailboxes 1 (Inbox) and 2. Returns the open store.
 fn upgraded(dir: &std::path::Path, rows: &str) -> Store {
+    upgraded_from(dir, version_before("TEMP TABLE same_id"), rows)
+}
+
+/// [`upgraded`] from any version. Inputs: the directory, the version and the
+/// rows.
+fn upgraded_from(dir: &std::path::Path, version: u32, rows: &str) -> Store {
     let conn = Connection::open(dir.join("rimu.db")).unwrap();
-    migrate_to(&conn, version_before("TEMP TABLE same_id"));
+    migrate_to(&conn, version);
     conn.execute_batch(
         "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
          INSERT INTO mailbox (id, account_id, name, role, uidvalidity) VALUES (1, 1, 'INBOX', 'inbox', 1),
@@ -87,6 +94,130 @@ fn stored_mail_is_recognised_after_the_upgrade() {
         ParsedMessage { message_id: "reply@x".into(), references: vec![current(HASH)], ..Default::default() };
     let reply = store.ingest(&at(1, 104), b"Subject: Re: Report\r\n\r\nThanks\r\n", &reply).unwrap();
     assert_eq!(reply.thread, ThreadId(4));
+}
+
+/// A restored snooze and draft waited for a message under its old id, and the
+/// message was stored meanwhile, so none comes that would tie them. The upgrade
+/// does it, in the same account only, and leaves what the user set since. It
+/// does so too where an earlier upgrade has brought the ids up to date.
+#[test]
+fn what_waited_for_a_stored_message_is_tied_to_it() {
+    check_what_waited("TEMP TABLE same_id", former);
+    check_what_waited("TEMP TABLE arrived_snooze", current);
+}
+
+/// Upgrade a store in which things wait for messages that are stored.
+///
+/// Inputs: a text of the first change of the schema it is to get, and the form
+/// of the ids it has.
+fn check_what_waited(change: &str, former: fn(&str) -> String) {
+    let hash = |digit| hash_of(digit);
+    let dir = tempfile::tempdir().unwrap();
+    let store = upgraded_from(
+        dir.path(),
+        version_before(change),
+        &format!(
+            "INSERT INTO account (id, email) VALUES (2, 'other@example.com');
+             INSERT INTO thread (id, account_id) VALUES (1, 1), (2, 1), (3, 1), (4, 2), (5, 1), (6, 1);
+             INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size) VALUES
+                 (1, 1, x'01', '{}', 1, 1), (2, 1, x'02', '{}', 2, 1), (3, 1, x'03', '{}', 3, 1),
+                 (4, 2, x'04', '{}', 4, 1), (5, 1, x'05', '{}', 5, 1), (6, 1, x'06', '{}', 6, 1);
+             INSERT INTO snooze (thread_id, until, key) VALUES (3, 99, 'newer');
+             INSERT INTO waiting_snooze (id, account_id, until, returned_at, key) VALUES
+                 (1, 1, 11, NULL, 'one'), (2, 1, 12, 7, 'two'), (3, 1, 13, NULL, 'three'), (4, 1, 14, NULL, 'four'),
+                 (5, 1, 15, NULL, 'five');
+             INSERT INTO waiting_snooze_message (message_id, snooze_id) VALUES
+                 ('{}', 1), ('{}', 2), ('{}', 3), ('{}', 4), ('{}', 5), ('{}', 5), ('{}', 5);
+             INSERT INTO draft (id, account_id, updated_at, in_reply_to) VALUES
+                 (1, 1, 0, NULL), (2, 1, 0, NULL), (3, 1, 0, NULL), (4, 1, 0, 2);
+             INSERT INTO waiting_draft_link (draft_id, kind, message_id) VALUES
+                 (1, 'reply', '{}'), (2, 'forward', '{}'), (3, 'reply', '{}'), (4, 'reply', '{}');",
+            // Stored under the old id and, downloaded by a later version, the present one.
+            former(&hash('1')),
+            current(&hash('2')),
+            former(&hash('3')),
+            former(&hash('4')),
+            former(&hash('5')),
+            current(&hash('6')),
+            // The snoozes.
+            former(&hash('1')),
+            former(&hash('2')),
+            former(&hash('3')),
+            former(&hash('4')),
+            former(&hash('5')),
+            former(&hash('6')),
+            former(&hash('7')),
+            // The drafts.
+            former(&hash('1')),
+            former(&hash('2')),
+            former(&hash('4')),
+            former(&hash('1')),
+        ),
+    );
+    let snoozed = "SELECT thread_id || ' ' || until || ' ' || coalesce(returned_at, '-') || ' ' || key FROM snooze
+                   ORDER BY thread_id";
+    assert_eq!(texts(&store, snoozed), ["1 11 - one", "2 12 7 two", "3 99 - newer", "6 15 - five"]);
+    assert_eq!(texts(&store, "SELECT key FROM waiting_snooze"), ["four"], "another account has that message");
+    assert_eq!(texts(&store, "SELECT message_id FROM waiting_snooze_message"), [current(&hash('4'))]);
+    let links = "SELECT id || ' ' || coalesce(in_reply_to, '-') || ' ' || coalesce(forward_of, '-') FROM draft ORDER BY id";
+    assert_eq!(texts(&store, links), ["1 1 -", "2 - 2", "3 - -", "4 2 -"]);
+}
+
+/// A conversation that was moved since a restore is no longer snoozed, so what
+/// waited for it goes. That one was only unsnoozed is written down nowhere.
+#[test]
+fn what_waited_to_snooze_a_conversation_moved_since_goes() {
+    for (change, form) in [("TEMP TABLE same_id", former as fn(&str) -> String), ("TEMP TABLE arrived_snooze", current)]
+    {
+        let ids = [form(&hash_of('1')), form(&hash_of('2'))];
+        let dir = tempfile::tempdir().unwrap();
+        let store = upgraded_from(
+            dir.path(),
+            version_before(change),
+            &format!(
+                "INSERT INTO thread (id, account_id) VALUES (1, 1), (2, 1);
+                 INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size) VALUES
+                     (1, 1, x'01', '{0}', 1, 1), (2, 1, x'02', '{1}', 2, 1), (3, 1, x'03', 'reply@x', 1, 1);
+                 INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, dest_mailbox_id,
+                                     not_before, state) VALUES
+                     (1, 'move', 1, 5, 3, 0, 2, 0, 'done'), (1, 'flags', 1, 6, 2, 0, NULL, 0, 'done');
+                 INSERT INTO waiting_snooze (id, account_id, until, key) VALUES (1, 1, 11, 'one'), (2, 1, 12, 'two');
+                 INSERT INTO waiting_snooze_message (message_id, snooze_id) VALUES ('{0}', 1), ('{1}', 2);",
+                ids[0], ids[1]
+            ),
+        );
+        assert_eq!(texts(&store, "SELECT key FROM snooze"), ["two"], "{change}");
+        assert_eq!(texts(&store, "SELECT key FROM waiting_snooze"), Vec::<String>::new(), "{change}");
+    }
+}
+
+/// A restored draft was made a forward before the upgrade, or a reply: it does
+/// not get back the link it had. One that waits for both gets both.
+#[test]
+fn a_draft_that_was_made_another_kind_keeps_it() {
+    for (change, form) in [("TEMP TABLE same_id", former as fn(&str) -> String), ("TEMP TABLE arrived_snooze", current)]
+    {
+        let id = form(&hash_of('1'));
+        let dir = tempfile::tempdir().unwrap();
+        let store = upgraded_from(
+            dir.path(),
+            version_before(change),
+            &format!(
+                "INSERT INTO thread (id, account_id) VALUES (1, 1);
+                 INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size) VALUES
+                     (1, 1, x'01', '{id}', 1, 1), (2, 1, x'02', 'two@x', 1, 1);
+                 INSERT INTO draft (id, account_id, updated_at, in_reply_to, forward_of) VALUES
+                     (1, 1, 0, NULL, 2), (2, 1, 0, 2, NULL), (3, 1, 0, NULL, 2);
+                 INSERT INTO waiting_draft_link (draft_id, kind, message_id) VALUES
+                     (1, 'reply', '{id}'), (2, 'forward', '{id}'), (3, 'reply', '{id}'), (3, 'forward', 'two@x');"
+            ),
+        );
+        let links =
+            "SELECT id || ' ' || coalesce(in_reply_to, '-') || ' ' || coalesce(forward_of, '-') FROM draft ORDER BY id";
+        assert_eq!(texts(&store, links), ["1 - 2", "2 2 -", "3 1 2"], "{change}");
+        let waiting = "SELECT draft_id || ' ' || kind FROM waiting_draft_link ORDER BY draft_id, kind";
+        assert_eq!(texts(&store, waiting), ["3 forward", "3 reply"], "{change}");
+    }
 }
 
 /// Every place that names a message by its id gets the present form, and no

@@ -27,6 +27,24 @@ final class FakeTemplateStore: @unchecked Sendable {
     private var collected: [[String]] = []
     /// Called before the templates are listed, outside the lock (a list read that is slow).
     private var listHook: (@Sendable () -> Void)?
+    /// Called before a template is saved, outside the lock (a store that is slow).
+    private var saveHook: (@Sendable () -> Void)?
+    /// Called with a file's name before it is kept, outside the lock (a copy that is slow, or fails).
+    private var fileHook: (@Sendable (String) throws -> Void)?
+
+    /// Have something called before every file that is kept.
+    ///
+    /// - Parameter hook: What is called, with the file's name; what it throws the copy throws.
+    func beforeStoringFile(_ hook: @escaping @Sendable (String) throws -> Void) {
+        lock.withLock { fileHook = hook }
+    }
+
+    /// Have something called before every template that is saved.
+    ///
+    /// - Parameter hook: What is called.
+    func beforeSave(_ hook: @escaping @Sendable () -> Void) {
+        lock.withLock { saveHook = hook }
+    }
 
     /// Have something called before the templates are listed.
     ///
@@ -83,7 +101,8 @@ final class FakeTemplateStore: @unchecked Sendable {
     func save(
         id: Int64?, name: String, subject: String, markdown: String, files: [TemplateFileInfo]
     ) throws -> SaveTemplateResult {
-        try lock.withLock {
+        lock.withLock { saveHook }?()
+        return try lock.withLock {
             if let failure { throw failure }
             let trimmed: String = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
@@ -150,7 +169,8 @@ final class FakeTemplateStore: @unchecked Sendable {
     ///   - data: Its bytes.
     /// - Returns: The kept file.
     func storeFile(filename: String, mime: String, data: Data) throws -> TemplateFileInfo {
-        try lock.withLock {
+        try lock.withLock { fileHook }?(filename)
+        return try lock.withLock {
             if let failure { throw failure }
             let key: String = String(format: "%08x", nextKey)
             nextKey += 1

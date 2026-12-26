@@ -19,6 +19,17 @@ extension RimuMailService {
         try core.createRule(draft: draft)
     }
 
+    /// Forwards to `Rimu.restoreRule(ruleId:draft:before:)`.
+    ///
+    /// - Parameters:
+    ///   - ruleId: The id it had.
+    ///   - draft: Its content.
+    ///   - before: The rules that ran before it.
+    /// - Returns: The account's rules in running order.
+    public func restoreRule(ruleId: Int64, draft: RuleDraftInfo, before: [Int64]) throws -> [Int64] {
+        try core.restoreRule(ruleId: ruleId, draft: draft, before: before)
+    }
+
     /// Forwards to `Rimu.updateRule(ruleId:draft:)`.
     ///
     /// - Parameters:
@@ -28,12 +39,12 @@ extension RimuMailService {
         try core.updateRule(ruleId: ruleId, draft: draft)
     }
 
-    /// Forwards to `Rimu.deleteRule(ruleId:)`.
+    /// Forwards to `Rimu.removeRule(ruleId:)`.
     ///
     /// - Parameter ruleId: The rule.
-    /// - Returns: `true` when it existed.
-    public func deleteRule(ruleId: Int64) throws -> Bool {
-        try core.deleteRule(ruleId: ruleId)
+    /// - Returns: The rule as it was stored; `nil` when there was none.
+    public func removeRule(ruleId: Int64) throws -> RemovedRule? {
+        try core.removeRule(ruleId: ruleId)
     }
 
     /// Forwards to `Rimu.setRuleEnabled(ruleId:enabled:)`.

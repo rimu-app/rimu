@@ -30,12 +30,14 @@ extension AppModel {
     }
 
     /// Add the dialog's address (Add, Return when enabled) off the main
-    /// thread, then reload the accounts and close the dialog. A failure keeps
-    /// the dialog open and shows the notice.
+    /// thread, then reload the accounts and close the dialog, which does not
+    /// change meanwhile. A failure keeps the dialog open and shows the notice.
+    /// One opened after a Cancel is left alone.
     public func submitAddAddress() async {
-        guard canAddAddress, let form = settings.addressForm else {
+        guard canAddAddress, let form = settings.addressForm, !form.isAdding else {
             return
         }
+        settings.addressForm?.isAdding = true
         let service: MailService = self.service
         let email: String = FormText.used(form.email)
         let name: String = FormText.used(form.name)
@@ -43,10 +45,15 @@ extension AppModel {
             _ = try await Background.run {
                 try service.addSenderAddress(accountId: form.accountID, email: email, displayName: name)
             }
-            settings.addressForm = nil
+            if settings.addressForm?.id == form.id {
+                settings.addressForm = nil
+            }
             await sidebar.load()
             refreshSendersOfOpenDrafts()
         } catch {
+            if settings.addressForm?.id == form.id {
+                settings.addressForm?.isAdding = false
+            }
             notice = "Could not add the address: \(ErrorText.describe(error))"
         }
     }
@@ -67,8 +74,8 @@ extension AppModel {
         }
     }
 
-    /// Remove an alias at once and offer undo ("Removed <address>"); the
-    /// account's own address cannot be removed.
+    /// Remove an alias at once and offer undo ("Removed <address>"), of what
+    /// the store had, not of the row; the account's own address cannot be removed.
     ///
     /// - Parameters:
     ///   - email: The alias.
@@ -82,37 +89,35 @@ extension AppModel {
         }
         let service: MailService = self.service
         do {
-            _ = try await Background.run { try service.removeSenderAddress(accountId: accountID, email: email) }
+            let removed: SenderAddressInfo? = try await Background.run {
+                try service.removeSenderAddress(accountId: accountID, email: email)
+            }
             await sidebar.load()
             refreshSendersOfOpenDrafts()
+            guard let removed else {
+                // It was gone already.
+                return
+            }
             undo.present(
                 UndoOffer(
-                    kind: .senderAddress(
-                        accountID: accountID, email: email, displayName: address.displayName, wasDefault: address.isDefault),
-                    label: RemoteSenderText.removed(email), accountID: accountID))
+                    kind: .senderAddress(accountID: accountID, removed: removed),
+                    label: RemoteSenderText.removed(removed.email), accountID: accountID))
         } catch {
             notice = "Could not remove the address: \(ErrorText.describe(error))"
         }
     }
 
-    /// Undo a removal: add the address again with its name, and make it the
-    /// default again when it was.
+    /// Undo a removal: the address is back with its name, and the default
+    /// again when it was, unless another one was made that since.
     ///
     /// - Parameters:
-    ///   - email: The address.
-    ///   - displayName: Its name.
-    ///   - wasDefault: Whether it was the default.
+    ///   - removed: The address as it was stored.
     ///   - accountID: The account.
     /// - Returns: Whether it was taken back; a notice says why not.
-    func restoreSenderAddress(_ email: String, displayName: String, wasDefault: Bool, account accountID: Int64) async -> Bool {
+    func restoreSenderAddress(_ removed: SenderAddressInfo, account accountID: Int64) async -> Bool {
         let service: MailService = self.service
         do {
-            try await Background.run {
-                _ = try service.addSenderAddress(accountId: accountID, email: email, displayName: displayName)
-                if wasDefault {
-                    try service.setDefaultSender(accountId: accountID, email: email)
-                }
-            }
+            try await Background.run { try service.restoreSenderAddress(accountId: accountID, removed: removed) }
             await sidebar.load()
             refreshSendersOfOpenDrafts()
             if let error = sidebar.loadError {

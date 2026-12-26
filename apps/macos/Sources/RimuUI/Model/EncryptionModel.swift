@@ -5,6 +5,8 @@ import RimuCore
 /// The fields of the Import PGP key dialog (Figma "Settings · Import PGP
 /// key, passphrase"), open while a chosen key file waits for its passphrase.
 public struct PgpImportForm: Equatable, Sendable {
+    /// Identifies this opening of the dialog.
+    let id: UUID = UUID()
     /// The account the key is for.
     public let accountID: Int64
     /// The chosen file's bytes.

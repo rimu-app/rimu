@@ -242,6 +242,8 @@ public enum AddressAction: Equatable, Sendable {
 /// The Add address dialog's fields (Figma 147:15096). Values are one line
 /// (`FormText`); Add is possible with a valid address not already listed.
 public struct AddAddressForm: Equatable, Sendable {
+    /// Identifies this opening of the dialog.
+    let id: UUID = UUID()
     /// The account the address is added to.
     public let accountID: Int64
     /// The account's name (the title).
@@ -250,6 +252,8 @@ public struct AddAddressForm: Equatable, Sendable {
     public private(set) var email: String = ""
     /// The display name, prefilled with the account's.
     public private(set) var name: String
+    /// Whether the address is being added: the form does not change meanwhile.
+    var isAdding: Bool = false
 
     /// Start the form.
     ///
@@ -268,18 +272,22 @@ public struct AddAddressForm: Equatable, Sendable {
         "Add address to \(accountName)"
     }
 
-    /// Change the address (cleaned to one line).
+    /// Change the address (cleaned to one line), unless it is being added.
     ///
     /// - Parameter text: The new text.
     public mutating func setEmail(_ text: String) {
-        email = FormText.oneLine(text)
+        if !isAdding {
+            email = FormText.oneLine(text)
+        }
     }
 
-    /// Change the display name (cleaned to one line).
+    /// Change the display name (cleaned to one line), unless it is being added.
     ///
     /// - Parameter text: The new text.
     public mutating func setName(_ text: String) {
-        name = FormText.oneLine(text)
+        if !isAdding {
+            name = FormText.oneLine(text)
+        }
     }
 
     /// Whether Add is enabled: a valid address that is not already listed

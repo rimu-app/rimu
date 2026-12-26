@@ -19,7 +19,19 @@ public protocol RulesService: AnyObject, Sendable {
     /// - Throws: `RuleError.Invalid` with the reason when it cannot be saved as it is.
     func createRule(draft: RuleDraftInfo) throws -> Int64
 
-    /// Replace a rule's content; its account and position stay.
+    /// Bring a deleted rule back, with its id and after the nearest rule that
+    /// ran before it and is still there; all of it or nothing.
+    ///
+    /// - Parameters:
+    ///   - ruleId: The id it had. A rule that is there already stays as it is.
+    ///   - draft: Its content.
+    ///   - before: The ids of the rules that ran before it, in running order.
+    /// - Returns: The ids of the account's rules in running order.
+    /// - Throws: `RuleError.Invalid` with the reason when it cannot be saved as it is.
+    func restoreRule(ruleId: Int64, draft: RuleDraftInfo, before: [Int64]) throws -> [Int64]
+
+    /// Replace a rule's content and account; it keeps its id and place, or
+    /// runs after the other account's rules when it changes accounts.
     ///
     /// - Parameters:
     ///   - ruleId: The rule.
@@ -27,12 +39,12 @@ public protocol RulesService: AnyObject, Sendable {
     /// - Throws: `RuleError.Invalid` with the reason, or `RuleError.NotFound`.
     func updateRule(ruleId: Int64, draft: RuleDraftInfo) throws
 
-    /// Delete a rule.
+    /// Delete a rule and say what was deleted, for `restoreRule(ruleId:draft:before:)`.
     ///
     /// - Parameter ruleId: The rule.
-    /// - Returns: `true` when it existed.
+    /// - Returns: The rule as it was stored and where it ran; `nil` when there was none.
     /// - Throws: `RimuError` when the store fails.
-    func deleteRule(ruleId: Int64) throws -> Bool
+    func removeRule(ruleId: Int64) throws -> RemovedRule?
 
     /// Switch a rule on or off.
     ///

@@ -25,18 +25,24 @@ const MAX_ITEMS: usize = 100_000;
 const MAX_RECIPIENTS: usize = 10_000;
 /// The most characters of a name, an address, a subject or an id.
 const MAX_LINE: usize = 2_000;
+/// The most characters of a template's name that is made from its content.
+const MAX_MADE_NAME: usize = 60;
 /// The media type of a file whose own is no media type.
 const PLAIN_BYTES: &str = "application/octet-stream";
 
 /// Bring the data of a backup into the shape the database expects.
 ///
-/// Input: the data; what cannot be used is taken out of it. Returns how many
+/// Input: the data; what cannot be used is taken out of it, only the drafts of
+/// an account that cannot be stay, without one. Returns how many
 /// items were taken out, or [`BackupError::TooLarge`] when a list is longer
 /// than any real one.
 pub(super) fn clean(data: &mut LocalData) -> Result<usize, BackupError> {
     check_sizes(data)?;
     let before = items(data);
-    data.accounts.retain(|account| is_address(&account.email));
+    let accounts = std::mem::take(&mut data.accounts);
+    let (usable, others): (Vec<_>, Vec<_>) = accounts.into_iter().partition(has_usable_address);
+    data.accounts = usable;
+    others.into_iter().for_each(|account| data.leave_drafts(account.drafts));
     for account in &mut data.accounts {
         clean_account(account);
     }
@@ -46,6 +52,9 @@ pub(super) fn clean(data: &mut LocalData) -> Result<usize, BackupError> {
     data.templates.retain_mut(|template| {
         clean_line(&mut template.name);
         clean_line(&mut template.subject);
+        if template.name.is_empty() {
+            template.name = name_from_content(template);
+        }
         for file in &mut template.files {
             clean_file(&mut file.filename, &mut file.mime);
         }
@@ -70,6 +79,21 @@ pub(super) fn clean(data: &mut LocalData) -> Result<usize, BackupError> {
         !key.emails.is_empty() && super::hex::decode(&key.key).is_some_and(|bytes| !bytes.is_empty())
     });
     Ok(before - items(data))
+}
+
+/// A name for a template that has none, which only damage leaves behind.
+///
+/// Input: the template. Returns its subject, the start of its text or the name
+/// of a file, whichever it has; or nothing for an empty one.
+fn name_from_content(template: &TemplateData) -> String {
+    let files = template.files.iter().map(|file| file.filename.as_str());
+    let texts = std::iter::once(template.subject.as_str()).chain(template.markdown.lines()).chain(files);
+    let mut names = texts.map(|text| {
+        let mut name: String = text.trim().chars().take(MAX_MADE_NAME).collect();
+        clean_line(&mut name);
+        name
+    });
+    names.find(|name| !name.is_empty()).unwrap_or_default()
 }
 
 /// How many items the data has: what [`clean`] counts.
@@ -177,8 +201,21 @@ fn clean_account(account: &mut AccountData) {
                 && file.inline_cid.as_deref().is_none_or(is_message_id)
                 && file.file.as_deref().is_none_or(is_hash)
         });
-        is_hash(&message.file) && is_address(&message.mail_from) && !message.rcpt_to.is_empty()
+        can_be_sent(message)
     });
+}
+
+/// Whether an account can be put back: its address is one.
+pub(super) fn has_usable_address(account: &AccountData) -> bool {
+    is_address(&account.email)
+}
+
+/// Whether a message can be put back into an outbox: its file has a name, and
+/// it goes from an address to at least one.
+pub(super) fn can_be_sent(message: &OutboxData) -> bool {
+    is_hash(&message.file)
+        && is_address(&message.mail_from)
+        && message.rcpt_to.iter().any(|address| is_address(address))
 }
 
 /// Clean a rule. Returns whether it can be used: every condition and action
@@ -404,6 +441,23 @@ mod tests {
         assert_eq!(account.drafts[0].to, ["a@x.io b@x.io"]);
         assert_eq!((&account.drafts[0].message_id, &account.drafts[0].quoted_html), (&None, &None));
         assert!(account.snoozes.is_empty());
+    }
+
+    /// What was written in an account that cannot be put back stays, without
+    /// one and as clean as any other draft.
+    #[test]
+    fn drafts_of_an_account_without_a_usable_address_stay() {
+        let draft = DraftData {
+            subject: "Hello\nthere".into(),
+            message_id: Some("draft@example.com".into()),
+            from: Some("alias@example.com".into()),
+            ..Default::default()
+        };
+        let account = AccountData { email: "broken".into(), drafts: vec![draft], ..Default::default() };
+        let mut data = LocalData { accounts: vec![account], ..Default::default() };
+        assert_eq!(clean(&mut data).unwrap(), 1, "the account");
+        let left = DraftData { subject: "Hello there".into(), ..Default::default() };
+        assert_eq!(data, LocalData { left_drafts: vec![left], ..Default::default() });
     }
 
     /// A rule with a word this build does not know is dropped whole: with a

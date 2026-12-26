@@ -18,15 +18,23 @@ final class AppLauncherTests: XCTestCase {
         private var recoveries: [Error?]
         /// Whether a step ran on the main thread.
         private(set) var usedMainThread: Bool = false
+        /// What a recovery could not put back.
+        let lost: BackupLosses
+        /// The accounts a recovery could not name.
+        let withoutAccount: UnknownAccounts
 
         /// Create a script.
         ///
         /// - Parameters:
         ///   - openings: What each opening throws; `nil` opens.
         ///   - recoveries: What each recovery throws; `nil` succeeds.
-        init(openings: [Error?], recoveries: [Error?]) {
+        ///   - lost: What a recovery could not put back.
+        ///   - withoutAccount: The accounts it could not name.
+        init(openings: [Error?], recoveries: [Error?], lost: BackupLosses, withoutAccount: UnknownAccounts) {
             self.openings = openings
             self.recoveries = recoveries
+            self.lost = lost
+            self.withoutAccount = withoutAccount
         }
 
         /// The next opening.
@@ -66,9 +74,14 @@ final class AppLauncherTests: XCTestCase {
     /// - Parameters:
     ///   - openings: What each opening throws; `nil` opens.
     ///   - recoveries: What each recovery throws; `nil` succeeds.
+    ///   - lost: What a recovery could not put back.
+    ///   - withoutAccount: The accounts it could not name.
     /// - Returns: The launcher and the script.
-    private func makeLauncher(_ openings: [Error?], recoveries: [Error?] = []) -> (AppLauncher, Script) {
-        let script: Script = Script(openings: openings, recoveries: recoveries)
+    private func makeLauncher(
+        _ openings: [Error?], recoveries: [Error?] = [], lost: BackupLosses = BackupLosses(outgoingMessages: 1),
+        withoutAccount: UnknownAccounts = UnknownAccounts()
+    ) -> (AppLauncher, Script) {
+        let script: Script = Script(openings: openings, recoveries: recoveries, lost: lost, withoutAccount: withoutAccount)
         let backedUp: Date = self.backedUp
         let service: FakeMailService = FakeMailService()
         service.addAccount(id: 1, email: "me@example.com")
@@ -87,7 +100,7 @@ final class AppLauncherTests: XCTestCase {
                 return RecoveryResult(
                     salvaged: FakeBackupStore.counts(outbox: 2), salvagedAll: false,
                     fromBackup: FakeBackupStore.counts(outbox: 1), backupCreatedAt: nil, damagedFiles: "", keptMessages: 0,
-                    lost: BackupLosses(outgoingMessages: 1))
+                    lost: script.lost, withoutAccount: script.withoutAccount)
             },
             newestBackup: { _ in backedUp },
             makeModel: { service, _ in
@@ -143,6 +156,17 @@ final class AppLauncherTests: XCTestCase {
             XCTAssertNil(launcher.problem)
             XCTAssertEqual(failure(launcher), "Could not open /none: why")
         }
+    }
+
+    /// A restore that lost no file but an account says so.
+    func testRestoreWithoutAnAccount() async {
+        let (launcher, _) = makeLauncher(
+            [OpenError.Damaged(message: "x"), nil], recoveries: [nil], lost: BackupLosses(),
+            withoutAccount: UnknownAccounts(accounts: 1, rules: 1))
+        await launcher.launch()
+        await launcher.restore()
+        XCTAssertEqual(launcher.model?.backup.recoveryLoss?.title, "1 account could not be restored")
+        XCTAssertEqual(launcher.model?.backup.recoveryLoss?.detail, "Add it again. 1 rule is lost.")
     }
 
     /// Restore replaces the database, opens it and announces what came back.

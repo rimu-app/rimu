@@ -120,19 +120,25 @@ enum RuleOrder {
         return moved
     }
 
-    /// Put a removed rule back after the nearest rule that ran before it
-    /// and is still there; the others keep the order they have now.
+    /// Give the rules there are now an order that was asked for before some
+    /// of them came or went.
     ///
     /// - Parameters:
-    ///   - restored: The rule's new id.
-    ///   - removed: The id it had.
-    ///   - before: The order when it was removed, itself included.
-    ///   - current: The order now; the restored rule may be in it.
-    /// - Returns: The order with the restored rule at its place.
-    static func restoring(_ restored: Int64, removed: Int64, before: [Int64], current: [Int64]) -> [Int64] {
-        var order: [Int64] = current.filter { $0 != restored }
-        let previous: Int? = before.prefix { $0 != removed }.reversed().lazy.compactMap { order.firstIndex(of: $0) }.first
-        order.insert(restored, at: previous.map { $0 + 1 } ?? 0)
+    ///   - wanted: The order asked for.
+    ///   - current: The rules there are now, in running order.
+    /// - Returns: Every rule of `current` once. One that `wanted` does not name
+    ///   stays behind the rule it follows now, or at either end.
+    static func applying(_ wanted: [Int64], to current: [Int64]) -> [Int64] {
+        var order: [Int64] = wanted.filter(current.contains)
+        let named: Int = current.lastIndex(where: wanted.contains) ?? -1
+        for (place, id) in current.enumerated() where !wanted.contains(id) {
+            if place > named {
+                order.append(id)
+            } else {
+                let previous: Int? = place == 0 ? nil : order.firstIndex(of: current[place - 1])
+                order.insert(id, at: previous.map { $0 + 1 } ?? 0)
+            }
+        }
         return order
     }
 }

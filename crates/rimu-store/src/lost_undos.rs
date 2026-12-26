@@ -7,15 +7,26 @@
 //! Each is noted in `lost_undo` (migration 0092) in the transaction that gives
 //! it up, and handed out once ([`Store::take_lost_undos`]) if something was
 //! lost: not when the undo's effect is there all the same, when the undone
-//! action turns out not to have been carried out, or when the user has done
-//! something else with the message since.
+//! action turns out not to have been carried out, or when a later action of the
+//! user settles where the message belongs.
+//!
+//! Such an action is written down with the undo when the server has carried it
+//! out (`settling_actions`, migration 0095), also while the undo is still
+//! queued. Its own row does not last until the undo is judged: it goes with the
+//! folder it moved the message to, with the message, after a day, or when it is
+//! undone, which the server may refuse. It counts as long as no undo of it is
+//! queued or was carried out.
+//!
+//! A folder that is renamed on the server is deleted here and comes as a new
+//! one. When it is the one the message was to be moved back from, a move out of the
+//! new one counts only if that surely takes the same copy ([`source_of`]).
 //!
 //! Undone flag changes are not noted.
 
 use rimu_model::DocId;
 use rusqlite::{params, OptionalExtension, Transaction};
 
-use crate::actions::{Action, ActionId, ActionKind};
+use crate::actions::{action_from_row, Action, ActionId, ActionKind, ACTION_COLUMNS};
 use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::reading_order::{next_tick, read_since};
@@ -96,12 +107,7 @@ pub(crate) enum Outcome {
 /// about the outcome. Nothing is noted for a flag change, which has no text to
 /// tell it with, nor for a deletion, which is never an opposite.
 pub(crate) fn note(tx: &Transaction<'_>, opposite: &Action, outcome: Outcome) -> Result<()> {
-    let (kind, source, target) = match opposite.kind {
-        ActionKind::Move { dest } => (LostUndoKind::MoveBack, Some(opposite.mailbox), dest),
-        ActionKind::RemoveLabel => (LostUndoKind::RemoveLabel, None, opposite.mailbox),
-        ActionKind::AddLabel { label } => (LostUndoKind::AddLabel, None, label),
-        ActionKind::SetFlags { .. } | ActionKind::Delete => return Ok(()),
-    };
+    let Some((kind, source, target)) = aim_of(opposite) else { return Ok(()) };
     let (read_after, unsure) = match outcome {
         Outcome::Known => (0, false),
         Outcome::Unread => (next_tick(tx)?, false),
@@ -110,8 +116,11 @@ pub(crate) fn note(tx: &Transaction<'_>, opposite: &Action, outcome: Outcome) ->
     };
     tx.execute(
         "INSERT INTO lost_undo (account_id, action_id, message_id, subject, kind, source_mailbox_id,
-                                target_mailbox_id, target_name, read_after, unsure)
-         SELECT ?1, ?2, m.id, m.subject, ?4, ?5, b.id, b.name, ?7, ?8
+                                target_mailbox_id, target_name, read_after, unsure, settling_actions,
+                                newest_mailbox)
+         SELECT ?1, ?2, m.id, m.subject, ?4, ?5, b.id, b.name, ?7, ?8,
+                coalesce((SELECT settling_actions FROM action WHERE id = ?2), '[]'),
+                (SELECT id FROM mailbox_id_floor WHERE one = 1)
          FROM message m, mailbox b WHERE m.id = ?3 AND b.id = ?6",
         params![
             opposite.account.0,
@@ -125,6 +134,140 @@ pub(crate) fn note(tx: &Transaction<'_>, opposite: &Action, outcome: Outcome) ->
         ],
     )?;
     Ok(())
+}
+
+/// What an opposite is to do.
+///
+/// Input: the opposite. Returns the kind, where the message is to be moved back
+/// from and where to, or the label's mailbox; `None` for a flag change and for a
+/// deletion.
+fn aim_of(opposite: &Action) -> Option<(LostUndoKind, Option<MailboxId>, MailboxId)> {
+    match opposite.kind {
+        ActionKind::Move { dest } => Some((LostUndoKind::MoveBack, Some(opposite.mailbox), dest)),
+        ActionKind::RemoveLabel => Some((LostUndoKind::RemoveLabel, None, opposite.mailbox)),
+        ActionKind::AddLabel { label } => Some((LostUndoKind::AddLabel, None, label)),
+        ActionKind::SetFlags { .. } | ActionKind::Delete => None,
+    }
+}
+
+/// Write down what an action that the server carried out means for the undos of
+/// changes to the same message that came before it, given up or still queued.
+///
+/// Inputs: the transaction and the action. One that settles what such an undo
+/// was about is added to it. An undo itself settles nothing: what it reversed is
+/// taken out again, for good.
+pub(crate) fn note_done(tx: &Transaction<'_>, action: &Action) -> Result<()> {
+    let message = action.doc_id as i64;
+    let reversed: Option<i64> =
+        tx.prepare_cached("SELECT reverses FROM action WHERE id = ?1")?.query_row([action.id.0], |row| row.get(0))?;
+    if let Some(reversed) = reversed {
+        for table in ["lost_undo", "action"] {
+            tx.prepare_cached(&format!(
+                "UPDATE {table}
+                 SET settling_actions = (SELECT json_group_array(value) FROM json_each(settling_actions)
+                                         WHERE value <> ?2)
+                 WHERE message_id = ?1 AND settling_actions <> '[]'"
+            ))?
+            .execute([message, reversed])?;
+        }
+        return Ok(());
+    }
+    let given_up = tx
+        .prepare_cached(
+            "SELECT id, source_mailbox_id, target_mailbox_id FROM lost_undo WHERE message_id = ?1 AND action_id < ?2",
+        )?
+        .query_map([message, action.id.0], |row| {
+            let mailbox = |id: Option<i64>| id.map(MailboxId);
+            Ok((row.get(0)?, mailbox(row.get(1)?), mailbox(row.get(2)?)))
+        })?
+        .collect::<rusqlite::Result<Vec<(i64, _, _)>>>()?;
+    let queued = tx
+        .prepare_cached(&format!(
+            "SELECT {ACTION_COLUMNS} FROM action
+             WHERE message_id = ?1 AND id < ?2 AND state = 'pending' AND reverses IS NOT NULL"
+        ))?
+        .query_map([message, action.id.0], action_from_row)?
+        .collect::<rusqlite::Result<Result<Vec<_>>>>()??;
+    let queued = queued.iter().filter_map(|undo| {
+        let (_, source, target) = aim_of(undo)?;
+        Some((undo.id.0, source, Some(target)))
+    });
+    let mut undos = Vec::new();
+    for (id, source, target) in given_up {
+        undos.push(("lost_undo", (id, source_of(tx, (id, source), action)?, target)));
+    }
+    undos.extend(queued.map(|undo| ("action", undo)));
+    for (table, (id, source, target)) in undos {
+        if settles(tx, (source, target), action)? {
+            tx.prepare_cached(&format!(
+                "UPDATE {table} SET settling_actions = json_insert(settling_actions, '$[#]', ?2) WHERE id = ?1"
+            ))?
+            .execute([id, action.id.0])?;
+        }
+    }
+    Ok(())
+}
+
+/// Keep what tells a folder that is deleted here when it comes back under another
+/// name, for the undos that were to move a message back from it.
+///
+/// Inputs: the transaction and the mailbox, which still has its copies. On Gmail
+/// All Mail has each message as well, so none is only in one mailbox.
+pub(crate) fn note_retired(tx: &Transaction<'_>, mailbox: MailboxId) -> Result<()> {
+    tx.prepare_cached(
+        "UPDATE lost_undo SET
+             source_uidvalidity = (
+                 SELECT b.uidvalidity FROM mailbox b WHERE b.id = ?1
+                 AND NOT EXISTS (SELECT 1 FROM mailbox o WHERE o.account_id = b.account_id AND o.id <> b.id
+                                 AND o.uidvalidity = b.uidvalidity)),
+             source_uids = (SELECT json_group_array(mm.uid) FROM mailbox_message mm
+                            WHERE mm.mailbox_id = ?1 AND mm.message_id = lost_undo.message_id AND mm.uid > 0),
+             source_was_only =
+                 EXISTS (SELECT 1 FROM mailbox_message mm
+                         WHERE mm.message_id = lost_undo.message_id AND mm.mailbox_id = ?1)
+                 AND NOT EXISTS (SELECT 1 FROM mailbox_message mm
+                                 WHERE mm.message_id = lost_undo.message_id AND mm.mailbox_id <> ?1)
+                 AND EXISTS (SELECT 1 FROM message m WHERE m.id = lost_undo.message_id AND m.gm_msgid IS NULL)
+         WHERE source_mailbox_id = ?1 AND kind = ?2",
+    )?
+    .execute(params![mailbox.0, LostUndoKind::MoveBack.as_str()])?;
+    Ok(())
+}
+
+/// Where a message was to be moved back from, as a later action on it sees it.
+///
+/// Inputs: the transaction, the note with its source, and the action. When the
+/// source was deleted here, this is the mailbox of the action if that is new since
+/// and its copy is the one the source had: it has the UID and the UIDVALIDITY of
+/// that, which no other mailbox shared; or the source had the only copy there was
+/// and no third mailbox has one now. That a folder is new is not enough: the source
+/// may be gone with its copy, and another one have been copied into the new folder.
+fn source_of(
+    tx: &Transaction<'_>,
+    (note, source): (i64, Option<MailboxId>),
+    action: &Action,
+) -> Result<Option<MailboxId>> {
+    if source.is_some() {
+        return Ok(source);
+    }
+    let is_same_copy = tx
+        .prepare_cached(
+            "SELECT 1 FROM lost_undo l
+             WHERE l.id = ?1 AND l.source_mailbox_id IS NULL AND l.newest_mailbox < ?2
+               AND ((l.source_uidvalidity = ?3 AND EXISTS (SELECT 1 FROM json_each(l.source_uids) WHERE value = ?4))
+                    OR (l.source_was_only
+                        AND NOT EXISTS (SELECT 1 FROM mailbox_message mm
+                                        WHERE mm.message_id = l.message_id AND mm.mailbox_id NOT IN (?2, ?5))))",
+        )?
+        .exists(params![
+            note,
+            action.mailbox.0,
+            action.uidvalidity,
+            action.uid,
+            // Where the action itself puts the message.
+            action.kind.copies_to().unwrap_or(action.mailbox).0
+        ])?;
+    Ok(is_same_copy.then_some(action.mailbox))
 }
 
 /// Whether an action is the opposite of another one.
@@ -155,9 +298,10 @@ impl Store {
     ///
     /// Input: the account. To be called when a sync round or a delivery has
     /// come to its end and can tell the user. One of which nothing was lost is
-    /// forgotten, and one whose mailboxes have to be read first stays for a
-    /// later call. Returns the others in the order they were given up, each
-    /// message once for the same undo.
+    /// forgotten. One whose mailboxes have to be read first stays for a later
+    /// call, and so does one that a queued action of the user would settle.
+    /// Returns the others in the order they were given up, each message once
+    /// for the same undo.
     pub fn take_lost_undos(&self, account: AccountId) -> Result<Vec<LostUndo>> {
         const NOTED: &str = "SELECT id, action_id, message_id, subject, kind, source_mailbox_id, target_mailbox_id,
                                     target_name, read_after, unsure
@@ -176,7 +320,14 @@ impl Store {
                 if !was_read(tx, &noted)? {
                     continue;
                 }
+                let settled = settled_since(tx, &noted)?;
+                if settled == Settled::Maybe {
+                    continue;
+                }
                 tx.execute("DELETE FROM lost_undo WHERE id = ?1", [noted.id])?;
+                if settled == Settled::Yes {
+                    continue;
+                }
                 if let Some(lost) = what_was_lost(tx, noted)? {
                     if !taken.contains(&lost) {
                         taken.push(lost);
@@ -230,14 +381,11 @@ fn was_read(tx: &Transaction<'_>, noted: &Noted) -> Result<bool> {
 
 /// Compare a given-up undo with where the message is.
 ///
-/// Inputs: the transaction and the note, whose mailboxes were read. Returns
-/// what to tell, or `None` when the undo's effect is there, there was nothing
-/// to undo or the user has done something else since.
+/// Inputs: the transaction and the note, whose mailboxes were read and which
+/// no later action settles. Returns what to tell, or `None` when the undo's
+/// effect is there or there was nothing to undo.
 fn what_was_lost(tx: &Transaction<'_>, noted: Noted) -> Result<Option<LostUndo>> {
-    let Noted { action, source, unsure, mut lost, .. } = noted;
-    if was_overtaken(tx, action, source, &lost)? {
-        return Ok(None);
-    }
+    let Noted { source, unsure, mut lost, .. } = noted;
     let in_target = is_in(tx, lost.target, lost.message)?;
     match lost.kind {
         LostUndoKind::MoveBack => {
@@ -254,24 +402,97 @@ fn what_was_lost(tx: &Transaction<'_>, noted: Noted) -> Result<Option<LostUndo>>
     Ok(Some(lost))
 }
 
-/// Whether a later action of the user decides where the message belongs.
+/// Whether the user has settled what a given-up undo was about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Settled {
+    /// No: the message is still where they did not want it.
+    No,
+    /// By an action that the server may still refuse or the user undo.
+    Maybe,
+    /// By an action that was carried out.
+    Yes,
+}
+
+/// Whether an action after a given-up undo settles where the message belongs.
 ///
-/// Inputs: the transaction, the undo's own action, where it was to move the
-/// message from and what it was to do. A later action counts when it takes the
-/// message from one of the two mailboxes or puts it there. A flag change does
-/// not, nor does another undo: one gesture may undo the moves of two copies.
-fn was_overtaken(tx: &Transaction<'_>, undo: i64, source: Option<MailboxId>, lost: &LostUndo) -> Result<bool> {
-    Ok(tx
+/// Inputs: the transaction and the note. An action that was refused or undone
+/// does not count, nor does another undo: one gesture may undo the moves of
+/// two copies. Those that were carried out are in the note ([`note_done`]).
+fn settled_since(tx: &Transaction<'_>, noted: &Noted) -> Result<Settled> {
+    let is_settled = tx
         .prepare_cached(
-            "SELECT 1 FROM action WHERE message_id = ?1 AND id > ?2 AND kind <> 'set_flags' AND reverses IS NULL
-               AND (mailbox_id IN (?3, ?4) OR dest_mailbox_id IN (?3, ?4))",
+            "SELECT 1 FROM lost_undo l, json_each(l.settling_actions) s WHERE l.id = ?1
+               AND NOT EXISTS (SELECT 1 FROM action o WHERE o.message_id = l.message_id AND o.reverses = s.value)",
         )?
-        .exists(params![
-            lost.message as i64,
-            undo,
-            source.map(|mailbox| mailbox.0),
-            lost.target.map(|mailbox| mailbox.0)
-        ])?)
+        .exists([noted.id])?;
+    if is_settled {
+        return Ok(Settled::Yes);
+    }
+    let queued = tx
+        .prepare_cached(&format!(
+            "SELECT {ACTION_COLUMNS} FROM action a
+             WHERE message_id = ?1 AND id > ?2 AND state = 'pending' AND reverses IS NULL
+               AND NOT EXISTS (SELECT 1 FROM action o WHERE o.message_id = ?1 AND o.reverses = a.id)"
+        ))?
+        .query_map(params![noted.lost.message as i64, noted.action], action_from_row)?
+        .collect::<rusqlite::Result<Result<Vec<_>>>>()??;
+    for action in queued {
+        let source = source_of(tx, (noted.id, noted.source), &action)?;
+        if settles(tx, (source, noted.lost.target), &action)? {
+            return Ok(Settled::Maybe);
+        }
+    }
+    Ok(Settled::No)
+}
+
+/// Whether an action, once carried out, settles what an undo was about.
+///
+/// Inputs: the transaction, the source and the target of the undo (of a label
+/// only the target) and the action, a later one on the same message. It does
+/// when it
+///
+/// - puts the message into the undo's target, or takes it out of there;
+/// - moves it away from where it was to be moved back from, or deletes it there;
+/// - takes a Gmail message out of all its mailboxes.
+///
+/// Anything else leaves the undo as undone as it was. A label is added through
+/// a copy that stays, so the mailbox of that copy says nothing.
+fn settles(
+    tx: &Transaction<'_>,
+    (source, target): (Option<MailboxId>, Option<MailboxId>),
+    action: &Action,
+) -> Result<bool> {
+    let at = Some(action.mailbox);
+    let from_target = at == target;
+    // Only a move back has a source.
+    let from_source = at == source;
+    Ok(match action.kind {
+        ActionKind::SetFlags { .. } => false,
+        ActionKind::Move { dest } => {
+            from_target
+                || from_source
+                || Some(dest) == target
+                || (is_trash_or_junk(tx, dest)? && is_on_gmail(tx, action.doc_id)?)
+        }
+        ActionKind::AddLabel { label } => Some(label) == target,
+        ActionKind::RemoveLabel => from_target,
+        ActionKind::Delete => from_target || from_source || is_on_gmail(tx, action.doc_id)?,
+    })
+}
+
+/// Whether a mailbox is a Trash or Spam. On Gmail a message in one of them is
+/// in no other mailbox.
+fn is_trash_or_junk(tx: &Transaction<'_>, mailbox: MailboxId) -> Result<bool> {
+    Ok(tx
+        .prepare_cached("SELECT 1 FROM mailbox WHERE id = ?1 AND role IN (?2, ?3)")?
+        .exists(params![mailbox.0, MailboxRole::Trash.as_str(), MailboxRole::Junk.as_str()])?)
+}
+
+/// Whether a message is on Gmail.
+fn is_on_gmail(tx: &Transaction<'_>, message: DocId) -> Result<bool> {
+    Ok(tx
+        .prepare_cached("SELECT 1 FROM message WHERE id = ?1 AND gm_msgid IS NOT NULL")?
+        .exists([message as i64])?)
 }
 
 /// Whether a message is listed in a mailbox; false for a deleted one.

@@ -6,7 +6,9 @@
 //! backup is still there, whatever was written in it since. Where the drafts
 //! could be read, one that is not there was thrown away or sent, and stays away
 //! with its files. Which files a draft has is also in its own row, so a draft
-//! that was read has its files, and a backup only gives their bytes.
+//! that was read has its files, and a backup only gives their bytes. Where the
+//! two say different things, it has only the files that are certain
+//! (`FileLists` in `snapshot.rs`).
 //!
 //! A database that was damaged before there were such lists tells less. A
 //! file of the backup goes back only into the same draft, by its key or
@@ -113,7 +115,7 @@ pub(super) fn settle(
             && is_same_text(draft, there);
         let mut left = std::mem::take(&mut there.attachments);
         for file in &draft.attachments {
-            if let Some(at) = left.iter().position(|one| is_same_file(one, file)) {
+            if let Some(at) = left.iter().position(|one| one.is_same_file(file)) {
                 there.attachments.push(left.remove(at));
             } else if is_untouched && message_file(&file.file).is_some_and(|hash| messages.holds(&hash)) {
                 there.attachments.push(file.clone());
@@ -136,7 +138,7 @@ fn pair(old: &[Placed<DraftData>], read: &[Placed<&mut DraftData>]) -> Vec<Optio
     let is_alike: IsIt = |a, b| !is_told(a, b) && a.0 == b.0 && is_same_text(&a.1, b.1);
     let is_equal: IsIt = |a, b| {
         let (files, others) = (&a.1.attachments, &b.1.attachments);
-        files.len() == others.len() && files.iter().zip(others).all(|(one, other)| is_same_file(one, other))
+        files.len() == others.len() && files.iter().zip(others).all(|(one, other)| one.is_same_file(other))
     };
     let mut pairs: Vec<Option<Found>> = vec![None; old.len()];
     let mut free: Vec<usize> = (0..read.len()).collect();
@@ -176,14 +178,8 @@ fn is_same_text(a: &DraftData, b: &DraftData) -> bool {
         && (&a.quoted_html, &a.quoted_text) == (&b.quoted_html, &b.quoted_text)
 }
 
-/// Whether two records are of one file at one place in the text. A draft may
-/// have several that are the same.
-fn is_same_file(a: &AttachmentData, b: &AttachmentData) -> bool {
-    (&a.file, &a.filename, &a.inline_cid) == (&b.file, &b.filename, &b.inline_cid)
-}
-
 /// The loss of a file of a draft, which one nobody can tell.
-fn nobodys(file: &AttachmentData) -> LostFile {
+pub(super) fn nobodys(file: &AttachmentData) -> LostFile {
     LostFile::DraftAttachment { draft: None, filename: file.filename.clone(), file: file.file.clone() }
 }
 

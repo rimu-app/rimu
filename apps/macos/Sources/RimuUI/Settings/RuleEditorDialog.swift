@@ -86,7 +86,7 @@ struct RuleEditorDialog: View {
     private var fields: some View {
         HStack(alignment: .bottom, spacing: 12) {
             SettingsField(label: "Name") {
-                TextField("", text: Binding(get: { editor.name }, set: { editor.name = $0 }))
+                LockableTextField(text: Binding(get: { editor.name }, set: { editor.name = $0 }), isLocked: editor.isSaving)
                     .textFieldStyle(.plain)
                     .focused($nameFocused)
                     .onSubmit(save)

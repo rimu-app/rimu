@@ -122,13 +122,16 @@ public struct RuleEditorMenuState: Equatable, Sendable {
 
 /// The rule editor dialog's state (Figma "Settings · Rule editor"): the
 /// fields of a new or stored rule, its pop-up menus, whether it can be
-/// saved, and the count of Inbox conversations it would match.
+/// saved, and the count of Inbox conversations it would match. While it is
+/// saved it is locked: no control changes it or opens a menu.
 @MainActor
 @Observable
 public final class RuleEditorModel {
     /// How long the conditions must stay unchanged before they are counted.
     public static let countDelay: Duration = .milliseconds(300)
 
+    /// Identifies this opening of the editor.
+    let id: UUID = UUID()
     /// The stored rule being edited; `nil` for a new rule.
     public let ruleID: Int64?
     /// The account the stored rule belongs to; `nil` for a new rule.
@@ -139,7 +142,16 @@ public final class RuleEditorModel {
     public private(set) var accounts: [RuleEditorAccount]
 
     /// The name.
-    public var name: String
+    public var name: String {
+        get { typedName }
+        set {
+            if !isSaving {
+                typedName = newValue
+            }
+        }
+    }
+    /// `name` as stored.
+    private var typedName: String
     /// The account whose Inbox the rule works on.
     public private(set) var accountID: Int64
     /// Whether all conditions must match or any one.
@@ -149,14 +161,23 @@ public final class RuleEditorModel {
     /// The action rows, at least one.
     public private(set) var actions: [RuleEditorAction]
     /// "Apply to mail already in the Inbox": off whenever the editor opens.
-    public var appliesToInbox: Bool = false
+    public var appliesToInbox: Bool {
+        get { isApplyChecked }
+        set {
+            if !isSaving {
+                isApplyChecked = newValue
+            }
+        }
+    }
+    /// `appliesToInbox` as stored.
+    private var isApplyChecked: Bool = false
     /// The Inbox conversations the conditions match, once counted; `nil`
     /// while they are incomplete or not counted yet.
     public private(set) var matchCount: UInt32?
     /// The open pop-up menu, if any.
     public private(set) var openMenu: RuleEditorMenuState?
-    /// Whether a save is running (Save waits).
-    public var isSaving: Bool = false
+    /// Whether a save is under way: Save waits, and the editor is locked.
+    public private(set) var isSaving: Bool = false
 
     /// Counts the Inbox conversations a draft matches, off the main thread; `nil` when it cannot.
     @ObservationIgnored private let counter: @Sendable (RuleDraftInfo) async -> UInt32?
@@ -182,7 +203,7 @@ public final class RuleEditorModel {
         self.originalAccountID = nil
         self.isEnabled = true
         self.accounts = accounts
-        self.name = ""
+        self.typedName = ""
         self.accountID = accountID
         self.mode = .all
         self.conditions = [Self.newCondition()]
@@ -208,7 +229,7 @@ public final class RuleEditorModel {
         self.originalAccountID = rule.accountId
         self.isEnabled = rule.enabled
         self.accounts = accounts
-        self.name = rule.name
+        self.typedName = rule.name
         self.accountID = rule.accountId
         self.mode = rule.mode
         self.conditions = rule.conditions.map { RuleEditorCondition(field: $0.field, test: $0.test, text: $0.text) }
@@ -306,6 +327,17 @@ public final class RuleEditorModel {
 
     // MARK: Editing
 
+    /// Lock the editor for its save; an open menu closes.
+    func beginSaving() {
+        isSaving = true
+        closeMenu()
+    }
+
+    /// Take changes again: the save ended.
+    func endSaving() {
+        isSaving = false
+    }
+
     /// Choose the account. Labels and folders chosen in the old account are
     /// cleared; when the kind of account changes, "Add label" becomes "Move
     /// to folder" and the other way round, so every action is one the new
@@ -313,7 +345,7 @@ public final class RuleEditorModel {
     ///
     /// - Parameter id: The account.
     public func setAccount(_ id: Int64) {
-        guard id != accountID, let chosen = accounts.first(where: { $0.id == id }) else {
+        guard !isSaving, id != accountID, let chosen = accounts.first(where: { $0.id == id }) else {
             return
         }
         accountID = id
@@ -335,7 +367,7 @@ public final class RuleEditorModel {
     ///
     /// - Parameter mode: All or any.
     public func setMode(_ mode: RuleMatchMode) {
-        guard mode != self.mode else {
+        guard !isSaving, mode != self.mode else {
             return
         }
         self.mode = mode
@@ -349,7 +381,7 @@ public final class RuleEditorModel {
     ///   - field: The field.
     ///   - id: The condition row.
     public func setField(_ field: RuleField, of id: UUID) {
-        guard let index = conditions.firstIndex(where: { $0.id == id }), conditions[index].field != field else {
+        guard !isSaving, let index = conditions.firstIndex(where: { $0.id == id }), conditions[index].field != field else {
             return
         }
         conditions[index].field = field
@@ -366,7 +398,7 @@ public final class RuleEditorModel {
     ///   - test: The test; one the row's field has.
     ///   - id: The condition row.
     public func setTest(_ test: RuleTest, of id: UUID) {
-        guard let index = conditions.firstIndex(where: { $0.id == id }), conditions[index].test != test,
+        guard !isSaving, let index = conditions.firstIndex(where: { $0.id == id }), conditions[index].test != test,
             RuleText.tests(for: conditions[index].field).contains(test)
         else {
             return
@@ -381,7 +413,7 @@ public final class RuleEditorModel {
     ///   - text: The text.
     ///   - id: The condition row.
     public func setText(_ text: String, of id: UUID) {
-        guard let index = conditions.firstIndex(where: { $0.id == id }), conditions[index].text != text else {
+        guard !isSaving, let index = conditions.firstIndex(where: { $0.id == id }), conditions[index].text != text else {
             return
         }
         conditions[index].text = text
@@ -390,6 +422,9 @@ public final class RuleEditorModel {
 
     /// Add a condition row at the end ("Add condition").
     public func addCondition() {
+        guard !isSaving else {
+            return
+        }
         conditions.append(Self.newCondition())
         scheduleCount()
     }
@@ -398,7 +433,7 @@ public final class RuleEditorModel {
     ///
     /// - Parameter id: The row.
     public func removeCondition(_ id: UUID) {
-        guard canRemoveCondition else {
+        guard !isSaving, canRemoveCondition else {
             return
         }
         conditions.removeAll { $0.id == id }
@@ -412,7 +447,7 @@ public final class RuleEditorModel {
     ///   - kind: The action.
     ///   - id: The action row.
     public func setKind(_ kind: RuleActionKind, of id: UUID) {
-        guard let index = actions.firstIndex(where: { $0.id == id }), actions[index].kind != kind else {
+        guard !isSaving, let index = actions.firstIndex(where: { $0.id == id }), actions[index].kind != kind else {
             return
         }
         actions[index].kind = kind
@@ -427,16 +462,16 @@ public final class RuleEditorModel {
     ///   - mailboxID: The mailbox, one of the selected account's.
     ///   - id: The action row.
     public func setMailbox(_ mailboxID: Int64, of id: UUID) {
-        guard let index = actions.firstIndex(where: { $0.id == id }) else {
+        guard !isSaving, let index = actions.firstIndex(where: { $0.id == id }) else {
             return
         }
         actions[index].mailboxID = mailboxID
     }
 
-    /// Forget labels or folders that went away while the editor was open:
-    /// they leave the accounts' menus, an action that named one has none
-    /// again (so the rule cannot be saved until another is chosen), and an
-    /// open label or folder menu closes.
+    /// Forget labels or folders that went away while the editor was open,
+    /// also during its save: they leave the accounts' menus, an action that
+    /// named one has none again (so the rule cannot be saved until another is
+    /// chosen), and an open label or folder menu closes.
     ///
     /// - Parameter ids: The mailboxes that went.
     public func dropMailboxes(_ ids: Set<Int64>) {
@@ -463,6 +498,9 @@ public final class RuleEditorModel {
 
     /// Add an action row at the end ("Add action").
     public func addAction() {
+        guard !isSaving else {
+            return
+        }
         actions.append(Self.newAction())
     }
 
@@ -470,7 +508,7 @@ public final class RuleEditorModel {
     ///
     /// - Parameter id: The row.
     public func removeAction(_ id: UUID) {
-        guard canRemoveAction else {
+        guard !isSaving, canRemoveAction else {
             return
         }
         actions.removeAll { $0.id == id }
@@ -525,6 +563,9 @@ public final class RuleEditorModel {
     ///
     /// - Parameter menu: Which menu.
     public func toggleMenu(_ menu: RuleEditorMenu) {
+        guard !isSaving else {
+            return
+        }
         if openMenu?.menu == menu {
             openMenu = nil
             return

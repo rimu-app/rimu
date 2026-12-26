@@ -3,7 +3,7 @@
 
 use super::super::fixture::NOW;
 use super::super::omissions::{LostFile, LostFiles, LostParts};
-use super::super::recovery::tests::{places, spoil_table, spoil_tables};
+use super::super::recovery::tests::{places, spoil_middle, spoil_table, spoil_tables};
 use super::super::recovery::{recover, RecoveryPlaces, RecoveryReport};
 use crate::{SaveTemplate, Store, Template, TemplateFile, TemplateId};
 
@@ -131,6 +131,80 @@ fn equal_templates_keep_their_keys_and_names_in_any_order() {
         }
     }
     assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The list in the row of a template names a file that it no longer has. The
+/// table of the files decides, as far as it can be read: whole, nothing is lost.
+/// With a bad page in its middle nobody can tell which of the two is right, so
+/// the template has neither file, and both are told as lost.
+#[test]
+fn a_list_that_is_out_of_date_gives_a_template_no_file_back() {
+    for is_whole in [true, false] {
+        for has_backup in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let places = places(dir.path());
+            let store = Store::open(&places.store).unwrap();
+            let (old, new, many) = (file(&store, "old.txt"), file(&store, "new.txt"), file(&store, "many.txt"));
+            let changed = save(&store, None, "A", "A", std::slice::from_ref(&old));
+            save(&store, None, "B", "B", &vec![many; 300]);
+            save(&store, None, "C", "C", &[old]);
+            if has_backup {
+                store.back_up_now(&places.backups, NOW - 90_000).unwrap();
+            }
+            let sql = "SELECT files FROM template WHERE name = 'A'";
+            let list: String = store.read(|conn| Ok(conn.query_row(sql, [], |row| row.get(0))?)).unwrap();
+            save(&store, Some(changed.id), "A", "A", &[new]);
+            store.write(|tx| Ok(tx.execute("UPDATE template SET files = ?1 WHERE name = 'A'", [list])?)).unwrap();
+            if is_whole {
+                spoil_table(store, &places.store, "mailbox_message");
+            } else {
+                spoil_middle(store, &places.store, "template_file");
+            }
+            let report = recover(&places, NOW).unwrap();
+            let store = Store::open(&places.store).unwrap();
+            let files: Vec<Vec<String>> = store
+                .templates()
+                .unwrap()
+                .into_iter()
+                .map(|template| template.files.into_iter().map(|file| file.filename).collect())
+                .collect();
+            let (of_a, lost): (Vec<String>, &[&str]) =
+                if is_whole { (vec!["new.txt".into()], &[]) } else { (vec![], &["old.txt", "new.txt"]) };
+            let case = format!("whole: {is_whole}, backup: {has_backup}");
+            let expected = [of_a, vec!["many.txt".to_string(); 300], vec!["old.txt".to_string()]];
+            assert!(files == expected, "{case}: {files:?}");
+            let lost = lost.iter().map(|name| LostFile::TemplateFile { template: "A".into(), filename: name.to_string() });
+            assert_eq!(report.lost, LostFiles::from_iter(lost), "{case}");
+            assert_eq!(report.salvaged_all, is_whole, "{case}");
+        }
+    }
+}
+
+/// As before, where the file that was replaced is one of many of the same
+/// template and its row could be read.
+#[test]
+fn a_file_of_a_template_is_not_put_back_in_the_place_of_one_that_was_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let places = places(dir.path());
+    let store = Store::open(&places.store).unwrap();
+    let (old, many) = (file(&store, "old.txt"), file(&store, "many.txt"));
+    let mut files = vec![many.clone(); 300];
+    files[0] = old;
+    save(&store, None, "A", "A", &files);
+    let sql = "SELECT files FROM template";
+    let list: String = store.read(|conn| Ok(conn.query_row(sql, [], |row| row.get(0))?)).unwrap();
+    let sql = "UPDATE template_file SET filename = 'many.txt', key = ?1 WHERE position = 0";
+    assert_eq!(store.write(|tx| Ok(tx.execute(sql, [&many.key])?)).unwrap(), 1);
+    store.write(|tx| Ok(tx.execute("UPDATE template SET files = ?1", [list])?)).unwrap();
+    spoil_middle(store, &places.store, "template_file");
+    let report = recover(&places, NOW).unwrap();
+    let store = Store::open(&places.store).unwrap();
+    let files = &store.templates().unwrap()[0].files;
+    assert!(!files.is_empty() && files.len() < 300, "{} files", files.len());
+    assert!(files.iter().all(|file| file.filename == "many.txt"), "{:?}", files[0]);
+    let lost = |name: &str| LostFile::TemplateFile { template: "A".into(), filename: name.into() };
+    let expected = std::iter::once("old.txt").chain(vec!["many.txt"; 299 - files.len()]).map(lost);
+    assert_eq!(report.lost, LostFiles::from_iter(expected));
 }
 
 /// Set the lists of files of the templates to unknown, as in a database that

@@ -163,6 +163,33 @@ final class EncryptionSettingsTests: XCTestCase {
         XCTAssertNil(try store.key(for: "gleb@work.example"))
     }
 
+    /// Cancel while the key is read keeps nothing and says nothing, whatever
+    /// the passphrase, and a dialog opened since stays as it is.
+    func testCancellingWhileTheKeyIsRead() async throws {
+        for (passphrase, opensAnother) in [("sesame", false), ("sesame", true), ("wrong", false), ("wrong", true)] {
+            let (service, store, model) = await makeApp()
+            let locked: KeyPanels = try panels(file: "locked:sesame:41C7D0B39E158F2A")
+            await model.importPgpKey(for: 1, panels: locked)
+            model.encryption.importForm?.passphrase = passphrase
+            let hold: HeldCall = HeldCall()
+            service.encryptionStore.beforeImport { hold.wait() }
+            let reading: Task<Void, Never> = Task { await model.submitPgpImport() }
+            await waitUntil { hold.isWaiting }
+            model.cancelPgpImport()
+            if opensAnother {
+                service.encryptionStore.beforeImport {}
+                await model.importPgpKey(for: 2, panels: locked)
+                model.encryption.importForm?.passphrase = "typed"
+            }
+            hold.release()
+            await reading.value
+            XCTAssertNil(try store.key(for: "gleb@work.example"))
+            XCTAssertNil(model.encryption.keys[1])
+            XCTAssertNil(model.notice)
+            XCTAssertEqual(model.encryption.importForm?.passphrase, opensAnother ? "typed" : nil)
+        }
+    }
+
     /// A file that is not a key, and a cancelled panel, keep nothing.
     func testImportOfSomethingElse() async throws {
         let (_, store, model) = await makeApp()

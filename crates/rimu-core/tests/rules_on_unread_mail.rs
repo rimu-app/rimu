@@ -142,7 +142,7 @@ impl Mail {
             let db = rusqlite::Connection::open(self.dir.path().join("store").join("rimu.db")).unwrap();
             db.execute("UPDATE message SET rules_state = 2", []).unwrap();
         }
-        self.core.delete_rule(rule).unwrap();
+        self.core.remove_rule(rule).unwrap();
         answer
     }
 
@@ -237,7 +237,7 @@ fn a_rule_about_the_sender_need_not_wait() {
     mail.rule(&from);
     assert_eq!(mail.run(), 0, "the rules run on a message together");
     assert!(mail.waits());
-    mail.core.delete_rule(other).unwrap();
+    mail.core.remove_rule(other).unwrap();
     assert_eq!((mail.run(), mail.waits()), (1, false));
 }
 

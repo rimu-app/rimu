@@ -21,6 +21,7 @@ extension AppModel {
     func mailboxesVanished(_ vanished: VanishedMailboxes) async {
         closeOverlays(on: vanished)
         undo.forget { $0.actsOn(vanished) }
+        withdrawToastOfDroppedUndo()
         rules.editor?.dropMailboxes(vanished.ids)
         if labelsByThread.values.contains(where: { $0.contains(where: vanished.contains) }) {
             labelsByThread = labelsByThread.mapValues { $0.filter { !vanished.contains($0) } }

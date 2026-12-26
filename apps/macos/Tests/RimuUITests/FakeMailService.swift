@@ -901,7 +901,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// Hold the next call of a method at a point until `letGo`: `saveDraft`,
     /// `send`, `sendScheduled`, `outgoingToDraft`, `cancelSend`, `loadDraft`,
-    /// `waitingOutbox`, `drafts` or `removeAccount`.
+    /// `waitingOutbox`, `drafts`, `removeAccount`, or, before only, `addSenderAddress`,
+    /// `updateAccount` or `setAccountLabel`.
     ///
     /// - Parameters:
     ///   - call: The method.
@@ -1057,7 +1058,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: `false` for the account's own address.
     func addSenderAddress(accountId: Int64, email: String, displayName: String) throws -> Bool {
-        try recordThrowing("addSenderAddress") {
+        pass("addSenderAddress", .before)
+        return try recordThrowing("addSenderAddress") {
             if let addSenderAddressError {
                 throw addSenderAddressError
             }
@@ -1080,15 +1082,35 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.removeSenderAddress(accountId:email:)`.
     ///
-    /// - Returns: Whether an alias was removed.
-    func removeSenderAddress(accountId: Int64, email: String) throws -> Bool {
+    /// - Returns: The alias as it was; `nil` when there was none.
+    func removeSenderAddress(accountId: Int64, email: String) throws -> SenderAddressInfo? {
         record("removeSenderAddress") {
-            let before: Int = aliases[accountId]?.count ?? 0
-            aliases[accountId]?.removeAll { SenderAddresses.same($0.email, email) }
+            guard let index = aliases[accountId]?.firstIndex(where: { SenderAddresses.same($0.email, email) }),
+                var removed = aliases[accountId]?.remove(at: index)
+            else {
+                return nil
+            }
             if let chosen = defaultSenders[accountId], SenderAddresses.same(chosen, email) {
                 defaultSenders[accountId] = nil
+                removed.isDefault = true
             }
-            return (aliases[accountId]?.count ?? 0) < before
+            return removed
+        }
+    }
+
+    /// See `MailService.restoreSenderAddress(accountId:removed:)`. Fails with `addSenderAddressError`.
+    func restoreSenderAddress(accountId: Int64, removed: SenderAddressInfo) throws {
+        try recordThrowing("restoreSenderAddress") {
+            if let addSenderAddressError {
+                throw addSenderAddressError
+            }
+            guard aliases[accountId]?.contains(where: { SenderAddresses.same($0.email, removed.email) }) != true else {
+                return
+            }
+            aliases[accountId, default: []].append(removed)
+            if removed.isDefault, defaultSenders[accountId] == nil {
+                defaultSenders[accountId] = removed.email
+            }
         }
     }
 
@@ -1099,6 +1121,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.setAccountLabel(accountId:label:)`. Fails like `updateAccount` after `failUpdate`.
     func setAccountLabel(accountId: Int64, label: String) throws {
+        pass("setAccountLabel", .before)
         try recordThrowing("setAccountLabel") {
             if let updateError {
                 throw updateError
@@ -1113,6 +1136,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.updateAccount(accountId:displayName:signature:)`.
     func updateAccount(accountId: Int64, displayName: String, signature: String) throws {
+        pass("updateAccount", .before)
         try recordThrowing("updateAccount") {
             if let updateError {
                 throw updateError
@@ -1184,6 +1208,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             mailboxList[accountId] = nil
             accountList.removeAll { $0.id == accountId }
             pushing.remove(accountId)
+            ruleStore.removeAccount(accountId)
             removedAccounts.append(accountId)
             for id in deletedDrafts {
                 leftDraftsByID[id] = nil

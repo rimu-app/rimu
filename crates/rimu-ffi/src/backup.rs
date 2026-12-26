@@ -475,6 +475,51 @@ impl From<rimu_core::ImportReport> for ImportResult {
     }
 }
 
+/// Accounts of which nobody can tell any more which they were, and what is not
+/// put back for that. All zero says that there are none.
+///
+/// Their drafts are there without an account, and so are their unsent messages,
+/// as drafts, where that is possible; the others are in
+/// [`RecoveryResult::lost`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Record)]
+pub struct UnknownAccounts {
+    /// The accounts.
+    #[uniffi(default = 0)]
+    pub accounts: u32,
+    /// Their signatures.
+    #[uniffi(default = 0)]
+    pub signatures: u32,
+    /// Their sender addresses besides their own.
+    #[uniffi(default = 0)]
+    pub aliases: u32,
+    /// Their mail rules.
+    #[uniffi(default = 0)]
+    pub rules: u32,
+    /// Their snoozed conversations.
+    #[uniffi(default = 0)]
+    pub snoozes: u32,
+    /// The answers to invitations given in them.
+    #[uniffi(default = 0)]
+    pub invite_answers: u32,
+}
+
+impl From<rimu_core::Counts> for UnknownAccounts {
+    /// Carry the numbers across the bridge.
+    ///
+    /// Input: the counts of a recovery's `without_account`. What an account is
+    /// not needed for is in its other numbers, which are left out.
+    fn from(counts: rimu_core::Counts) -> Self {
+        UnknownAccounts {
+            accounts: counts.accounts as u32,
+            signatures: counts.signatures as u32,
+            aliases: counts.aliases as u32,
+            rules: counts.rules as u32,
+            snoozes: counts.snoozes as u32,
+            invite_answers: counts.invite_answers as u32,
+        }
+    }
+}
+
 /// What a recovery did.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct RecoveryResult {
@@ -495,6 +540,10 @@ pub struct RecoveryResult {
     /// is neither on this Mac nor in any automatic backup.
     #[uniffi(default)]
     pub lost: BackupLosses,
+    /// What belonged to accounts that nobody can name, which no file is
+    /// missing for: it has to be set up again.
+    #[uniffi(default)]
+    pub without_account: UnknownAccounts,
 }
 
 impl From<rimu_core::RecoveryReport> for RecoveryResult {
@@ -508,6 +557,7 @@ impl From<rimu_core::RecoveryReport> for RecoveryResult {
             damaged_files: report.damaged_files.to_string_lossy().into_owned(),
             kept_messages: report.kept_files as u32,
             lost: rimu_core::LostParts::of(&report.lost).into(),
+            without_account: report.without_account.into(),
         }
     }
 }
@@ -738,10 +788,41 @@ mod tests {
             from_backup: None,
             backup_created_at: None,
             lost: [message(1), message(2)].into_iter().collect(),
+            without_account: Default::default(),
             damaged_files: PathBuf::new(),
             kept_files: 0,
         };
-        assert_eq!(RecoveryResult::from(report).lost, lost);
+        let result = RecoveryResult::from(report);
+        assert_eq!((result.lost, result.without_account), (lost, UnknownAccounts::default()));
+    }
+
+    /// The app hears what is gone with accounts that nobody can name, also when
+    /// no file is lost.
+    #[test]
+    fn what_is_gone_with_an_unknown_account_crosses_the_bridge() {
+        let without_account = rimu_core::Counts {
+            accounts: 1,
+            signatures: 2,
+            aliases: 3,
+            rules: 4,
+            snoozes: 5,
+            invite_answers: 6,
+            ..Default::default()
+        };
+        let report = rimu_core::RecoveryReport {
+            salvaged: Default::default(),
+            salvaged_all: false,
+            from_backup: None,
+            backup_created_at: None,
+            lost: Default::default(),
+            without_account,
+            damaged_files: PathBuf::new(),
+            kept_files: 0,
+        };
+        let result = RecoveryResult::from(report);
+        let expected =
+            UnknownAccounts { accounts: 1, signatures: 2, aliases: 3, rules: 4, snoozes: 5, invite_answers: 6 };
+        assert_eq!((result.without_account, result.lost), (expected, BackupLosses::default()));
     }
 
     #[test]

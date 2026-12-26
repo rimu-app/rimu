@@ -267,6 +267,7 @@ impl Store {
             if changed == 0 {
                 return Err(StoreError::NotFound("draft"));
             }
+            crate::waiting::drop_replaced_link(tx, draft.0, message.is_some())?;
             // As in `write_draft`: a restored draft keeps what it forwards.
             crate::waiting::tie_draft(tx, draft.0)
         })

@@ -358,6 +358,7 @@ extension AppModel {
         }
         sync.forget(accountID)
         undo.forget(accountID: accountID)
+        withdrawToastOfDroppedUndo()
         notificationSettings.forget(accountID)
         sidebar.forgetExpansion(accountID)
         for tab in conversationTabs where tab.reader.state.row?.mailboxId.map(mailboxes.contains) == true {
@@ -369,6 +370,7 @@ extension AppModel {
         await outbox.refresh()
         // The account's rules went with it.
         cancelRuleEditor()
+        forgetRefusedRuleOrder(ofAccount: accountID)
         await rules.load()
         settings.validate(accounts: sidebar.accounts.map(\.id))
         if sidebar.sections.isEmpty {
