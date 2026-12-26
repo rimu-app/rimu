@@ -490,7 +490,10 @@ file's servers are only proposed for you to check, because a file must not
 decide where your password goes. Unsent messages from an import or a restore
 stay in the Outbox until you send them. When the database is damaged, a window
 offers to restore it at launch. A banner over the list then says what could not
-be restored, and whether an account has to be added again.
+be restored, and whether an account has to be added again. After such a restore,
+look in Drafts too: an unsent message is there instead of in the Outbox when its
+account, sender or recipients could not be read. Choose the sender before you
+send it.
 
 ## Themes
 
