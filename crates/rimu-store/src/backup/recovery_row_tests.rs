@@ -178,6 +178,29 @@ fn recovered(places: &RecoveryPlaces, store: Store, tables: &[&str]) -> (Store, 
 
 /// The kinds that are drafts.
 const DRAFTS: [Kind; 2] = [Kind::Saved, Kind::Left];
+/// All kinds.
+const ALL: [Kind; 3] = [Kind::Saved, Kind::Left, Kind::Outgoing];
+
+/// Two that differ only in their files, or in nothing, are two: read from
+/// one database, both come back, in either order.
+#[test]
+fn equal_ones_of_one_database_stay_apart() {
+    let (left, right): (File, File) = (("left.txt", "left", None), ("right.txt", "right", None));
+    for kind in ALL {
+        for files in [[&[left][..], &[right]], [&[right], &[left]], [&[left], &[left]], [&[], &[right]], [&[], &[]]] {
+            let dir = tempfile::tempdir().unwrap();
+            let places = places(dir.path());
+            let (store, [me, _]) = store_of(&places);
+            for files in files {
+                write(&store, (kind, me), None, "same", files, NOW - 50);
+            }
+            let (store, report) = recovered(&places, store, &["mailbox_message"]);
+            assert!(report.salvaged_all && report.lost.is_empty(), "{kind:?} {files:?}: {report:?}");
+            assert_eq!(seen(&store, kind, me), list(&[("same", files[0]), ("same", files[1])]), "{kind:?}");
+        }
+    }
+}
+
 /// A message queued in two accounts, whose copy in one was cancelled since the
 /// backup: only the files cannot be read, so that one stays away and the
 /// other gets its files back.
@@ -284,8 +307,7 @@ impl Since {
     /// changes.
     fn happens_to(self, kind: Kind) -> bool {
         match self {
-            Since::Nothing | Since::Deleted | Since::Replaced => true,
-            Since::Doubled => false,
+            Since::Nothing | Since::Deleted | Since::Replaced | Since::Doubled => true,
             Since::Edited | Since::FileRemoved => kind != Kind::Outgoing,
         }
     }
@@ -437,6 +459,11 @@ fn saved_drafts_are_put_together_with_their_files() {
 #[test]
 fn drafts_without_an_account_are_put_together_with_their_files() {
     check_every_way(Kind::Left);
+}
+
+#[test]
+fn unsent_messages_are_put_together_with_their_files() {
+    check_every_way(Kind::Outgoing);
 }
 
 /// The permanent keys of the entries of a kind, each with its row id.

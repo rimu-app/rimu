@@ -706,8 +706,7 @@ either; a recovery reads them from the damaged database and puts them into the
 new one, since the next recovery may read the same backup.
 
 A draft without an account (its account was removed) is put back without one,
-once: not when an account has a draft with the same recipients, subject and
-text by then. It counts as a draft in the summary and the reports. The message
+once: an import adds none that is equal to a draft an account has by then. It counts as a draft in the summary and the reports. The message
 it answers is linked again only when that is stored already.
 
 `snapshot_tests.rs` compares both lists with the schema: a new table or column
@@ -771,9 +770,12 @@ empty store makes none either.
 
 An export is the same file. An import merges, in one transaction, after an
 automatic backup of the present state. What is there always wins: only empty
-names and signatures are filled, equal entries are skipped, a template whose
+names and signatures are filled, entries the store has are skipped, a template whose
 name is taken becomes "Name (2)", a rule whose name is taken by a different one
-is added switched off. Importing a file twice adds nothing; files of templates
+is added switched off. A draft is equal by its `Message-ID`, or by recipients,
+subject, text and files; an unsent message by its raw message, sender and
+recipients. Two entries of one file are two, however equal they are: each entry
+of the store stands for one of them only. Importing a file twice adds nothing; files of templates
 that neither the store nor the file has are reported each time. Templates are
 equal only when their files are, by name and by hash; a backup may know the hash
 of bytes it lacks, and a file that is gone on either side still has its name.
@@ -844,6 +846,8 @@ next open runs `PRAGMA integrity_check`. The mark goes when that finds nothing.
    the text alone if no other has it and the bytes are still here. Any
    other file is told as lost, of no particular draft
    (`LostFile::DraftAttachment`).
+   Everything read from one database goes in, equal or not; only a permanent
+   key says that a row of the backup is there already.
    Unsent messages go the same way, account by account
    (`recovery_outbox.rs`); from before the keys one is known by its raw
    message, sender and recipients in its account.
