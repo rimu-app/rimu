@@ -306,6 +306,140 @@ fn a_later_move_counts_whatever_takes_its_row_away() {
     assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// What happened to the folder the message was to be moved back from, Archive,
+/// before the user moved the message on.
+struct Retired {
+    /// What it is.
+    name: &'static str,
+    /// The UIDVALIDITY of Archive; every other folder has 1.
+    uidvalidity: u32,
+    /// The Gmail id of the message.
+    gmail: Option<u64>,
+    /// Whether another folder has a copy too.
+    has_other_copy: bool,
+    /// The folder it is found in then: one that was there before, or a new one with
+    /// this UIDVALIDITY.
+    found: Option<u32>,
+    /// Its UID there. It was 8 in Archive.
+    uid: u32,
+    /// Whether moving it on from there settles the undo.
+    settles: bool,
+}
+
+/// A folder that is renamed on the server is another one here. Moving the message
+/// on from there counts as from the old one if it must be the same copy: it was
+/// the only one, or it has the same UID and UIDVALIDITY. Else the folder may be
+/// gone and the message be in the new one from elsewhere.
+#[test]
+fn a_move_out_of_the_renamed_source_counts_if_it_is_the_same_copy() {
+    let renamed = Retired {
+        name: "renamed",
+        uidvalidity: 1,
+        gmail: None,
+        has_other_copy: false,
+        found: Some(1),
+        uid: 8,
+        settles: true,
+    };
+    let cases = [
+        Retired { name: "renamed, numbered anew", uidvalidity: 7, found: Some(9), uid: 1, ..renamed },
+        Retired { name: "a folder that was there", found: None, settles: false, ..renamed },
+        Retired { name: "two copies, one numbering", has_other_copy: true, settles: false, ..renamed },
+        Retired { name: "two copies, kept", uidvalidity: 7, has_other_copy: true, found: Some(7), ..renamed },
+        Retired {
+            name: "two copies, another UID",
+            uidvalidity: 7,
+            has_other_copy: true,
+            found: Some(7),
+            uid: 9,
+            settles: false,
+            ..renamed
+        },
+        Retired {
+            name: "two copies, another UIDVALIDITY",
+            uidvalidity: 7,
+            has_other_copy: true,
+            found: Some(9),
+            settles: false,
+            ..renamed
+        },
+        // All Mail has it as well, so a new label says nothing.
+        Retired {
+            name: "Gmail, a new label",
+            uidvalidity: 7,
+            gmail: Some(77),
+            found: Some(9),
+            settles: false,
+            ..renamed
+        },
+        Retired { name: "Gmail, renamed", uidvalidity: 7, gmail: Some(77), found: Some(7), ..renamed },
+        renamed,
+    ];
+    /// What becomes of the move.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Moved {
+        /// It was carried out.
+        Done,
+        /// It waits.
+        Queued,
+        /// It was refused.
+        Refused,
+        /// It was carried out and undone.
+        Undone,
+    }
+    let mut wrong = Vec::new();
+    for case in &cases {
+        for moved in [Moved::Done, Moved::Queued, Moved::Refused, Moved::Undone] {
+            let f = Fixture::new();
+            let mailbox = |name: &str, uidvalidity| {
+                let mailbox = f.store.upsert_listed_mailbox(f.account, name, None, None).unwrap();
+                let cursor = SyncCursor { uidvalidity: Some(uidvalidity), uidnext: Some(100), highestmodseq: None };
+                f.store.set_sync_cursor(mailbox, cursor).unwrap();
+                mailbox
+            };
+            let (other, there) = (mailbox("Other", 1), mailbox("There", 1));
+            let cursor = SyncCursor { uidvalidity: Some(case.uidvalidity), uidnext: Some(100), highestmodseq: None };
+            f.store.set_sync_cursor(f.archive, cursor).unwrap();
+            if let Some(id) = case.gmail {
+                f.store.set_gmail_id(1, id).unwrap();
+            }
+            if case.has_other_copy {
+                f.store.link_copy(&at(mailbox("Copy", 1), 3), 1).unwrap();
+            }
+            f.store.reject_action(f.undone()).unwrap();
+            // As the next reading finds it.
+            f.store.link_copy(&at(f.archive, 8), 1).unwrap();
+            assert_eq!(f.store.retire_mailboxes(&[f.archive]).unwrap(), [f.archive]);
+            let found = case.found.map_or(there, |uidvalidity| mailbox("Archive Renamed", uidvalidity));
+            f.store.link_copy(&at(found, case.uid), 1).unwrap();
+            let action = f.store.enqueue_move(found, 1, other, 0, 0).unwrap();
+            match moved {
+                Moved::Done => drop(f.store.complete_copied_action(action, 1, 20).unwrap()),
+                Moved::Queued => {}
+                Moved::Refused => f.store.reject_action(action).unwrap(),
+                Moved::Undone => {
+                    f.store.complete_copied_action(action, 1, 20).unwrap();
+                    let back = f.store.reverse_action(action, 0).unwrap().unwrap();
+                    f.store.complete_copied_action(back, found.0 as u32, 30).unwrap();
+                }
+            }
+            let is_told = !f.take().is_empty();
+            let expected = match moved {
+                Moved::Done | Moved::Queued => !case.settles,
+                Moved::Refused | Moved::Undone => true,
+            };
+            if is_told != expected {
+                wrong.push(format!("{}, {moved:?}: told is {is_told}", case.name));
+            }
+            if moved == Moved::Queued && case.settles {
+                f.store.reject_action(action).unwrap();
+                assert_eq!(f.take().len(), 1, "{}: it waited for the move", case.name);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// A later action also counts when it was carried out, and its row went, before
 /// the undo was given up.
 #[test]

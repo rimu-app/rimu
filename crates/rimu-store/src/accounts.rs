@@ -568,6 +568,7 @@ impl Store {
             if !exists || mailbox_has_local_work(tx, *mailbox)? {
                 continue;
             }
+            crate::lost_undos::note_retired(tx, *mailbox)?;
             tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1", [mailbox.0])?;
             tx.execute("DELETE FROM mailbox WHERE id = ?1", [mailbox.0])?;
             self.note_retired_mailbox(*mailbox);

@@ -98,6 +98,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0093_synthetic_ids.sql"),
     include_str!("../migrations/0094_arrived_mail.sql"),
     include_str!("../migrations/0095_settled_undos.sql"),
+    include_str!("../migrations/0096_retired_sources.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -1637,6 +1638,9 @@ mod tests {
             for undo in [30, 40] {
                 store.reject_action(crate::ActionId(undo)).unwrap();
             }
+            let sql = "SELECT count(*) FROM lost_undo WHERE newest_mailbox = 3";
+            let noted: i64 = store.read(|conn| Ok(conn.query_row(sql, [], |row| row.get(0))?)).unwrap();
+            assert_eq!(noted, 4, "the folders there are");
             drop(store);
             let told = || {
                 let store = crate::Store::open(dir.path()).unwrap();
