@@ -592,12 +592,62 @@ fn an_account_sends_from_its_address_and_its_aliases() {
     assert_eq!(store.sender_for(account, Some("stranger@example.com")).unwrap().email, "sales@example.com");
     assert!(matches!(store.set_default_sender(account, "stranger@example.com"), Err(StoreError::NotFound(_))));
 
-    assert!(!store.remove_sender_address(account, "me@example.com").unwrap(), "the main address stays");
-    assert!(store.remove_sender_address(account, "sales@example.com").unwrap());
+    assert_eq!(store.remove_sender_address(account, "me@example.com").unwrap(), None, "the main address stays");
+    assert!(store.remove_sender_address(account, "sales@example.com").unwrap().is_some());
     assert_eq!(store.sender_for(account, None).unwrap().email, "me@example.com", "the default falls back");
     store.set_default_sender(account, "alias@example.com").unwrap();
     store.set_default_sender(account, "me@example.com").unwrap();
     assert!(emails(&store)[0].2);
+}
+
+#[test]
+fn a_removed_sender_address_comes_back_as_it_was_or_not_at_all() {
+    let (dir, store, inbox, _) = fixture();
+    let account = store.mailbox(inbox).unwrap().account;
+    store.add_sender_address(account, "Rémi@bücher.example", "Rémi").unwrap();
+    store.add_sender_address(account, "alias@example.com", "Me").unwrap();
+    store.set_default_sender(account, "Rémi@bücher.example").unwrap();
+    let addresses = || store.sender_addresses(account).unwrap();
+    let before = addresses();
+    let stored = before.iter().find(|address| address.is_default).unwrap();
+
+    // Removed under another spelling, it is what was stored.
+    let removed = store.remove_sender_address(account, "Rémi@xn--bcher-kva.example").unwrap().unwrap();
+    assert_eq!(&removed, stored);
+    assert_eq!(store.remove_sender_address(account, &removed.email).unwrap(), None);
+    let without = addresses();
+
+    // The default cannot be written: the address is not there either.
+    let db = rusqlite::Connection::open(dir.path().join("rimu.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse BEFORE UPDATE OF default_from ON account BEGIN SELECT raise(ABORT, 'no'); END;",
+    )
+    .unwrap();
+    assert!(store.restore_sender_address(account, &removed).is_err());
+    assert_eq!(addresses(), without);
+    db.execute_batch("DROP TRIGGER refuse;").unwrap();
+    // The second time it is there already.
+    for _ in 0..2 {
+        store.restore_sender_address(account, &removed).unwrap();
+        assert_eq!(addresses(), before);
+    }
+
+    // Another alias was made the default since: that is newer.
+    let removed = store.remove_sender_address(account, &removed.email).unwrap().unwrap();
+    store.set_default_sender(account, "alias@example.com").unwrap();
+    store.restore_sender_address(account, &removed).unwrap();
+    assert_eq!(addresses().len(), before.len());
+    assert_eq!(store.sender_for(account, None).unwrap().email, "alias@example.com");
+
+    // It was added again since, under another name: that is newer, too.
+    let removed = store.remove_sender_address(account, &removed.email).unwrap().unwrap();
+    store.add_sender_address(account, "Rémi@xn--bcher-kva.example", "New").unwrap();
+    let again = addresses();
+    store.restore_sender_address(account, &removed).unwrap();
+    assert_eq!(addresses(), again);
+
+    store.remove_account(account).unwrap();
+    assert!(matches!(store.restore_sender_address(account, &removed), Err(StoreError::NotFound(_))));
 }
 
 /// Count regular files under `dir`, recursively.

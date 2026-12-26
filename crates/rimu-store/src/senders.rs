@@ -205,19 +205,53 @@ impl Store {
     /// becomes the default again.
     ///
     /// Inputs: the account and the address, in any spelling of the
-    /// mailbox. Returns whether an alias was removed (the account's own
-    /// address never is).
-    pub fn remove_sender_address(&self, account: AccountId, email: &str) -> Result<bool> {
+    /// mailbox. Returns the alias as it was stored, for
+    /// [`Store::restore_sender_address`], or `None` when there was none (the
+    /// account's own address is never removed).
+    pub fn remove_sender_address(&self, account: AccountId, email: &str) -> Result<Option<SenderAddress>> {
         self.write(|tx| {
             let Some(email) = stored_alias(tx, account, email)? else {
-                return Ok(false);
+                return Ok(None);
             };
-            tx.execute("DELETE FROM account_address WHERE account_id = ?1 AND email = ?2", params![account.0, email])?;
-            tx.execute(
+            let display_name = tx.query_row(
+                "DELETE FROM account_address WHERE account_id = ?1 AND email = ?2 RETURNING display_name",
+                params![account.0, email],
+                |row| row.get(0),
+            )?;
+            let is_default = tx.execute(
                 "UPDATE account SET default_from = NULL WHERE id = ?1 AND default_from = ?2",
                 params![account.0, email],
+            )? > 0;
+            Ok(Some(SenderAddress { email, display_name, is_main: false, is_default }))
+        })
+    }
+
+    /// Bring a removed alias back as it was, all of it or nothing. If it was
+    /// the default it is that again, unless another alias was made the
+    /// default since.
+    ///
+    /// Inputs: the account and what [`Store::remove_sender_address`]
+    /// returned. An address the account has again already stays as it is.
+    /// Returns [`StoreError::NotFound`] if the account does not exist.
+    pub fn restore_sender_address(&self, account: AccountId, removed: &SenderAddress) -> Result<()> {
+        self.write(|tx| {
+            let main: Option<String> =
+                tx.query_row("SELECT email FROM account WHERE id = ?1", [account.0], |row| row.get(0)).optional()?;
+            let main = main.ok_or(StoreError::NotFound("account"))?;
+            if same_mailbox(&main, &removed.email) || stored_alias(tx, account, &removed.email)?.is_some() {
+                return Ok(());
+            }
+            tx.execute(
+                "INSERT INTO account_address (account_id, email, display_name) VALUES (?1, ?2, ?3)",
+                params![account.0, removed.email, removed.display_name],
             )?;
-            Ok(true)
+            if removed.is_default {
+                tx.execute(
+                    "UPDATE account SET default_from = ?2 WHERE id = ?1 AND default_from IS NULL",
+                    params![account.0, removed.email],
+                )?;
+            }
+            Ok(())
         })
     }
 

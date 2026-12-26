@@ -822,9 +822,14 @@ public final class RimuMailService: MailService {
 
     /// Forwards to `Rimu.removeSenderAddress(accountId:email:)`.
     ///
-    /// - Returns: Whether it was removed.
-    public func removeSenderAddress(accountId: Int64, email: String) throws -> Bool {
+    /// - Returns: The alias as it was stored; `nil` when there was none.
+    public func removeSenderAddress(accountId: Int64, email: String) throws -> SenderAddressInfo? {
         try core.removeSenderAddress(accountId: accountId, email: email)
+    }
+
+    /// Forwards to `Rimu.restoreSenderAddress(accountId:removed:)`.
+    public func restoreSenderAddress(accountId: Int64, removed: SenderAddressInfo) throws {
+        try core.restoreSenderAddress(accountId: accountId, removed: removed)
     }
 
     /// Forwards to `Rimu.setDefaultSender(accountId:email:)`.

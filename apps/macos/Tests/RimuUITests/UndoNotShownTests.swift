@@ -44,7 +44,9 @@ final class UndoNotShownTests: XCTestCase {
         case .senderBlock:
             return .senderBlock(address: "list@example.com", wasBlocked: true, inSettings: false)
         case .senderAddress:
-            return .senderAddress(accountID: 1, email: "alias@example.com", displayName: "", wasDefault: false)
+            return .senderAddress(
+                accountID: 1,
+                removed: SenderAddressInfo(email: "alias@example.com", displayName: "", isMain: false, isDefault: false))
         case .template:
             return .templateRemoved(TemplateInfo(id: 5, name: "Thanks", subject: "", markdown: "", files: []))
         case .savedSearch:
