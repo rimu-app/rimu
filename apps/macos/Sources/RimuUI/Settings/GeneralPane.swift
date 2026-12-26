@@ -14,14 +14,14 @@ import SwiftUI
 /// "Backup:" (`BackupRow`; a failure shows as a banner over the form), then "Updates:" with
 /// "Update automatically" and under it the version with "Check for
 /// Updates" (`UpdateRows`; not in a build from the App Store, Figma
-/// 702:99537). An open pop-up's menu hangs under its button,
-/// left edges aligned (`PopUpMenuHost`).
+/// 702:99537), and "Privacy:" (`PrivacyPolicyRow`). An open pop-up's menu
+/// hangs under its button, left edges aligned (`PopUpMenuHost`).
 struct GeneralPane: View {
     /// The window model (the preferences, the accounts, the Spotlight feed).
     let model: AppModel
     /// Whether Rimu is the Mac's mail app (the first row).
     var mailApp: DefaultMailApp = .shared
-    /// The app's updates (the last two rows).
+    /// The app's updates (the two rows before the last).
     var updates: UpdatesModel = .shared
 
     /// The pane, with the open menu over it.
@@ -90,6 +90,7 @@ struct GeneralPane: View {
                 if Distribution.current.updatesItself {
                     UpdateRows(updates: updates)
                 }
+                PrivacyPolicyRow(openURL: model.openURL)
             }
         }
         .popUpMenuHost(model)
