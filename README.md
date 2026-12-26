@@ -184,7 +184,8 @@ one account ([how they run](docs/architecture.md#rules)).
   the next sync if it is still in the Inbox. Mail already there when a rule is
   made is left alone unless you ask for it when saving.
 - Every matching rule runs, in the order of the list; if several would move
-  the message, the first one wins.
+  the message, the first one wins. Drag a rule to change the order within its
+  account, or right-click it for Move Up and Move Down.
 - Window › Show Activity lists what rules did, and rules that could not run
   because their label or folder is gone.
 

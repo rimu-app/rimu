@@ -12,7 +12,7 @@ struct SidebarAccountItems: View {
     /// The account.
     let section: AccountSection
     /// The sidebar's right-click finder.
-    let rightClicks: RowRightClicks
+    let rightClicks: RowRightClicks<RowMenuSubject>
     /// Selects a row.
     let choose: (SidebarSelection) -> Void
 
