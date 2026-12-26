@@ -44,8 +44,7 @@ extension AppModel {
 
     /// Put a rule at another place among its account's rules: shown at
     /// once, then saved after the moves before it. A failure shows the
-    /// error toast "Couldn't save the rule", whose Retry moves it again,
-    /// unless a later move saved the account's whole order.
+    /// error toast "Couldn't save the rule" (`saveRuleOrder`).
     ///
     /// - Parameters:
     ///   - ruleID: The rule.
@@ -53,25 +52,65 @@ extension AppModel {
     /// - Returns: The save; it does nothing when the rule stays where it is.
     @discardableResult
     func startMovingRule(_ ruleID: Int64, to place: Int) -> Task<Void, Never> {
-        guard let accountID = rules.place(of: ruleID)?.accountID else {
+        guard let accountID = rules.place(of: ruleID)?.accountID,
+            let order = RuleOrder.moving(ruleID, to: place, in: rules.order(ofAccount: accountID))
+        else {
             return Task {}
         }
-        let before: [Int64] = rules.order(ofAccount: accountID)
-        guard let order = RuleOrder.moving(ruleID, to: place, in: before) else {
-            return Task {}
-        }
-        if errorToast == .mailRuleNotSaved {
-            // Its Retry would put back an older order.
-            clearErrorToast()
-        }
-        rules.show(order: order)
-        let service: MailService = self.service
-        return rules.saveOrder(ofAccount: accountID, before: before) {
-            try await Background.run { try service.reorderRules(accountId: accountID, order: order) }
-        } onFailure: { [weak self] in
-            self?.showErrorToast(.mailRuleNotSaved) { [weak self] in
-                await self?.startMovingRule(ruleID, to: place).value
+        // Retry would put back an older order.
+        forgetRefusedRuleOrder(ofAccount: accountID)
+        return saveRuleOrder(order, ofAccount: accountID)
+    }
+
+    /// Save the order of an account's rules. A failure takes back what was
+    /// not saved and shows the error toast "Couldn't save the rule", whose
+    /// Retry saves the order asked for last, in every account the toast is about.
+    ///
+    /// - Parameters:
+    ///   - order: The ids of its rules in the order asked for.
+    ///   - accountID: The account.
+    /// - Returns: The save.
+    private func saveRuleOrder(_ order: [Int64], ofAccount accountID: Int64) -> Task<Void, Never> {
+        rules.saveOrder(order, ofAccount: accountID) { [weak self] order in
+            guard let self else {
+                return
             }
+            if errorToast != .mailRuleNotSaved {
+                // Somebody closed the toast about these.
+                rules.refusedOrders = [:]
+            }
+            rules.refusedOrders[accountID] = order
+            showErrorToast(.mailRuleNotSaved) { [weak self] in
+                await self?.saveRefusedRuleOrders()
+            }
+        }
+    }
+
+    /// Save the refused orders again, each with the rules its account has now.
+    private func saveRefusedRuleOrders() async {
+        let refused: [Int64: [Int64]] = rules.refusedOrders
+        rules.refusedOrders = [:]
+        var saves: [Task<Void, Never>] = []
+        for (accountID, wanted) in refused.sorted(by: { $0.key < $1.key }) {
+            let current: [Int64] = rules.order(ofAccount: accountID)
+            let order: [Int64] = RuleOrder.applying(wanted, to: current)
+            if order != current {
+                saves.append(saveRuleOrder(order, ofAccount: accountID))
+            }
+        }
+        for save in saves {
+            await save.value
+        }
+    }
+
+    /// Forget the order of an account that Retry would save, as there is a
+    /// newer one or the account is gone; the toast goes when it is about nothing else.
+    ///
+    /// - Parameter accountID: The account.
+    func forgetRefusedRuleOrder(ofAccount accountID: Int64) {
+        let isKnown: Bool = rules.refusedOrders.removeValue(forKey: accountID) != nil
+        if isKnown, rules.refusedOrders.isEmpty, errorToast == .mailRuleNotSaved {
+            clearErrorToast()
         }
     }
 }

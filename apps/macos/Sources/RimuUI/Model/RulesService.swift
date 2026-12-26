@@ -19,6 +19,17 @@ public protocol RulesService: AnyObject, Sendable {
     /// - Throws: `RuleError.Invalid` with the reason when it cannot be saved as it is.
     func createRule(draft: RuleDraftInfo) throws -> Int64
 
+    /// Bring a deleted rule back, with its id and after the nearest rule that
+    /// ran before it and is still there; all of it or nothing.
+    ///
+    /// - Parameters:
+    ///   - ruleId: The id it had. A rule that is there already stays as it is.
+    ///   - draft: Its content.
+    ///   - before: The ids of the rules that ran before it, in running order.
+    /// - Returns: The ids of the account's rules in running order.
+    /// - Throws: `RuleError.Invalid` with the reason when it cannot be saved as it is.
+    func restoreRule(ruleId: Int64, draft: RuleDraftInfo, before: [Int64]) throws -> [Int64]
+
     /// Replace a rule's content; its account and position stay.
     ///
     /// - Parameters:

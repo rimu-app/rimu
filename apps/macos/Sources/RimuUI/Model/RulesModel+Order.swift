@@ -49,6 +49,22 @@ extension RulesModel {
         }
     }
 
+    /// Show a removed rule again that the store has brought back, whether or
+    /// not the list can be read. The others stay in the order shown, which
+    /// may not be saved yet.
+    ///
+    /// - Parameters:
+    ///   - rule: The rule as it was.
+    ///   - order: The ids of its account's rules in running order.
+    func putBack(_ rule: RuleInfo, order: [Int64]) {
+        rules.removeAll { $0.id == rule.id }
+        let shown: [Int64] = self.order(ofAccount: rule.accountId)
+        rules.append(rule)
+        show(order: RuleOrder.applying(shown, to: order))
+        orders[rule.accountId]?.confirmed = order
+        forgetOlderReads()
+    }
+
     // MARK: Dragging
 
     /// The pointer drags a rule's row. The first call lifts it; an

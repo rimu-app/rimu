@@ -3,8 +3,8 @@ import XCTest
 
 @testable import RimuUI
 
-/// The order of an account's rules as plain values: moving and restoring a
-/// rule, and following a drag.
+/// The order of an account's rules as plain values: moving a rule, and
+/// following a drag.
 final class RuleOrderTests: XCTestCase {
     /// A rule goes to its new place; the others keep their order.
     func testMoving() {
@@ -16,14 +16,16 @@ final class RuleOrderTests: XCTestCase {
         XCTAssertNil(RuleOrder.moving(7, to: 1, in: [1, 2, 3]), "unknown")
     }
 
-    /// A restored rule goes after the nearest one that ran before it, in the order of now.
-    func testRestoring() {
-        XCTAssertEqual(RuleOrder.restoring(9, removed: 2, before: [1, 2, 3], current: [1, 3, 9]), [1, 9, 3])
-        XCTAssertEqual(RuleOrder.restoring(9, removed: 1, before: [1, 2, 3], current: [2, 3, 9]), [9, 2, 3])
-        XCTAssertEqual(
-            RuleOrder.restoring(9, removed: 2, before: [1, 2, 3], current: [3, 1, 9]), [3, 1, 9], "reordered since")
-        XCTAssertEqual(
-            RuleOrder.restoring(9, removed: 3, before: [1, 2, 3], current: [1, 4, 9]), [1, 9, 4], "its neighbour is gone")
+    /// An order is given to other rules than it was asked for.
+    func testApplying() {
+        XCTAssertEqual(RuleOrder.applying([3, 1, 2], to: [1, 2, 3]), [3, 1, 2])
+        XCTAssertEqual(RuleOrder.applying([3, 1, 2], to: [2, 3]), [3, 2], "one is gone")
+        XCTAssertEqual(RuleOrder.applying([3, 2], to: [1, 2, 3]), [1, 3, 2], "the first one is new")
+        XCTAssertEqual(RuleOrder.applying([3, 1], to: [1, 2, 3]), [3, 1, 2], "one after the first is new")
+        XCTAssertEqual(RuleOrder.applying([2, 1], to: [1, 2, 3, 4]), [2, 1, 3, 4], "the last ones are new")
+        XCTAssertEqual(RuleOrder.applying([3, 1], to: [1, 5, 6, 3]), [3, 1, 5, 6], "two in the middle are new")
+        XCTAssertEqual(RuleOrder.applying([], to: [1, 2]), [1, 2])
+        XCTAssertEqual(RuleOrder.applying([1, 2], to: []), [])
     }
 
     /// The row follows the pointer within its account's rows and lands on the nearest place.

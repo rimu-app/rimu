@@ -128,6 +128,22 @@ impl Core {
         self.store().create_rule(draft)
     }
 
+    /// Bring a deleted rule back, with its id and at its place among the
+    /// account's rules, all of it or nothing.
+    ///
+    /// Inputs: the id it had, its content and the rules that ran before it, in
+    /// running order. A rule that is there already stays as it is. Returns the
+    /// ids of the account's rules in running order, or the errors of
+    /// [`Core::create_rule`].
+    pub fn restore_rule(
+        &self,
+        id: RuleId,
+        draft: &RuleDraft,
+        before: &[RuleId],
+    ) -> std::result::Result<Vec<RuleId>, RuleError> {
+        self.store().restore_rule(id, draft, before)
+    }
+
     /// Replace a rule's content; its account and position stay.
     ///
     /// Inputs: the rule's id and the new content. Returns

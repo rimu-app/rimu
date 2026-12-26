@@ -19,6 +19,17 @@ extension RimuMailService {
         try core.createRule(draft: draft)
     }
 
+    /// Forwards to `Rimu.restoreRule(ruleId:draft:before:)`.
+    ///
+    /// - Parameters:
+    ///   - ruleId: The id it had.
+    ///   - draft: Its content.
+    ///   - before: The rules that ran before it.
+    /// - Returns: The account's rules in running order.
+    public func restoreRule(ruleId: Int64, draft: RuleDraftInfo, before: [Int64]) throws -> [Int64] {
+        try core.restoreRule(ruleId: ruleId, draft: draft, before: before)
+    }
+
     /// Forwards to `Rimu.updateRule(ruleId:draft:)`.
     ///
     /// - Parameters:

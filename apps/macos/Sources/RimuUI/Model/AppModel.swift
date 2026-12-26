@@ -1489,8 +1489,8 @@ public final class AppModel {
     /// Take back one action: a move or flag through the core's action queue
     /// (then reload and reselect the message), a send by cancelling it, a
     /// removed sender rule by setting it again. A refusal shows the failure
-    /// notice, and the action is gone from the history. A move, a flag or a
-    /// batch that an error kept from being undone stays there for another try.
+    /// notice, and the action is gone from the history. A move, a flag, a batch
+    /// or a removed rule that an error kept from being undone stays there for another try.
     /// The next command can begin when the list and the cursor are where this
     /// puts them, and not at all when what was to come back did not: it would
     /// act on something else, and hide why. Nor when a text came back in a
@@ -1593,7 +1593,7 @@ public final class AppModel {
         case .themeRemoved(let removed):
             return .of(restoreTheme(removed))
         case .ruleRemoved(let removed):
-            return .of(await restoreRule(removed))
+            return await restoreRule(removed)
         case .templateRemoved(let removed):
             return .of(await restoreTemplate(removed))
         case .savedSearchRemoved(let removed):
