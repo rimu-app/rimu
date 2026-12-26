@@ -88,6 +88,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0081_left_drafts.sql"),
     include_str!("../migrations/0082_files_as_attached.sql"),
     include_str!("../migrations/0083_found_copies.sql"),
+    include_str!("../migrations/0086_tags_in_previews.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -316,6 +317,44 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(listed, vec![1, 2, 3, 4]);
+    }
+
+    /// Migration 86 lists the messages whose preview may hold an HTML tag to
+    /// be read again, next to those already waiting, and no others.
+    #[test]
+    fn stored_messages_with_tags_in_the_preview_are_listed() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("Previews with HTML tags")).unwrap();
+        migrate_to(&conn, version as u32);
+        conn.execute("INSERT INTO account (id, email) VALUES (1, 'me@example.com')", []).unwrap();
+        conn.execute("INSERT INTO thread (id, account_id) VALUES (1, 1)", []).unwrap();
+        let previews = [
+            (1, "<link rel=stylesheet href=https://cdn.example.com/a.css> The Weekly"),
+            (2, "Dear Anna,<BR>hello"),
+            (3, "Hello</p>"),
+            (4, "Done <!-- id: 5 -->"),
+            (5, "I <3 you, 1 < 2"),
+            (6, "Hello"),
+            (7, "Cut off at <a hr"),
+        ];
+        for (id, preview) in previews {
+            conn.execute(
+                "INSERT INTO message (id, account_id, content_hash, message_id, thread_id, subject, preview, size)
+                 VALUES (?1, 1, ?2, ?3, 1, '', ?4, 1)",
+                rusqlite::params![id, vec![id as u8], format!("{id}@x"), preview],
+            )
+            .unwrap();
+        }
+        conn.execute("INSERT INTO garbled_text (message_id) VALUES (1), (6)", []).unwrap();
+        assert_eq!(migrate(&mut conn).unwrap(), MIGRATIONS.len() as u32);
+        let listed: Vec<i64> = conn
+            .prepare("SELECT message_id FROM garbled_text ORDER BY message_id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(listed, vec![1, 2, 3, 4, 6, 7]);
     }
 
     /// The migration that adds the table `scan` puts stored attachments that

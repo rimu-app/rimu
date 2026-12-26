@@ -202,3 +202,34 @@ fn a_correction_without_the_embedder_leaves_no_old_vector_in_use() {
     core.embed_pending(None).unwrap();
     assert_eq!(core.embed_step(0).unwrap().remaining, 0);
 }
+
+/// A preview stored with the tags its plain text has loses them; one with an
+/// address in angle brackets is looked at and stays.
+#[test]
+fn a_preview_with_html_tags_is_corrected() {
+    const TAGS: &str = include_str!("../../rimu-store/migrations/0086_tags_in_previews.sql");
+    const NEWSLETTER: &[u8] = b"From: Weekly <news@example.org>\r\nSubject: In brief\r\n\
+Content-Type: text/plain; charset=utf-8\r\n\r\n\
+<link rel=stylesheet href=https://cdn.example.org/font-face.css>\r\nThe Weekly\r\n";
+    const ADDRESS: &[u8] = b"From: Ivan <ivan@example.org>\r\nSubject: Lunch\r\n\r\nAsk <anna@example.org>.\r\n";
+    let dir = tempfile::tempdir().unwrap();
+    let (core, inbox) = new_core(dir.path());
+    let newsletter = core.ingest(&at(inbox, 1), NEWSLETTER).unwrap().doc_id;
+    let address = core.ingest(&at(inbox, 2), ADDRESS).unwrap().doc_id;
+    assert_eq!(row(&core, newsletter).preview, "The Weekly", "new mail is listed right");
+    settle(&core);
+    let untouched = row(&core, address);
+    drop(core);
+    let conn = Connection::open(dir.path().join("store").join("rimu.db")).unwrap();
+    let old = "<link rel=stylesheet href=https://cdn.example.org/font-face.css> The Weekly";
+    conn.execute("UPDATE message SET preview = ?1 WHERE id = ?2", rusqlite::params![old, newsletter as i64]).unwrap();
+    conn.execute_batch(TAGS).unwrap();
+    drop(conn);
+
+    let core = open(dir.path());
+    assert_eq!(core.repair_garbled_text_step(10).unwrap(), GarbledTextStep { checked: 2, corrected: 1 });
+    assert_eq!(row(&core, newsletter).preview, "The Weekly");
+    assert_eq!(row(&core, address), untouched);
+    assert_eq!(core.store().unindexed(10).unwrap(), vec![newsletter]);
+    assert_eq!(core.repair_garbled_text_step(10).unwrap(), GarbledTextStep::default());
+}
