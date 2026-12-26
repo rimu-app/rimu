@@ -1594,6 +1594,102 @@ mod tests {
         }
     }
 
+    /// What the user did after an undo, before the upgrade, counts for that undo,
+    /// given up or still queued, if it settles where the message belongs.
+    #[test]
+    fn what_settled_an_undo_before_the_upgrade_is_written_down() {
+        let version = MIGRATIONS.iter().position(|script| script.contains("ADD COLUMN settled_by")).unwrap() as u32;
+        // The later action: its kind, its mailbox and where it goes; the undo
+        // is a move from Archive (2) to the Inbox (1), or takes the label 1 off.
+        for (later, of_move, of_label) in [
+            ("'move', 2, 3", true, false),
+            ("'move', 1, 3", true, true),
+            ("'move', 3, 1", true, true),
+            ("'move', 3, 4", false, false),
+            ("'add_label', 3, 1", true, true),
+            ("'add_label', 3, 2", false, false),
+            ("'remove_label', 1, NULL", true, true),
+            ("'remove_label', 2, NULL", false, false),
+            ("'delete', 2, NULL", true, false),
+            ("'delete', 3, NULL", false, false),
+            ("'set_flags', 1, NULL", false, false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let conn = Connection::open(dir.path().join("rimu.db")).unwrap();
+            migrate_to(&conn, version);
+            let mut rows = String::from(
+                "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
+                 INSERT INTO mailbox (id, account_id, name, uidvalidity) VALUES
+                     (1, 1, 'INBOX', 1), (2, 1, 'Archive', 1), (3, 1, 'Other', 1), (4, 1, 'More', 1);
+                 INSERT INTO thread (id, account_id) VALUES (1, 1);",
+            );
+            // Messages with an undo of a move and of a label, each given up or
+            // queued; then the same with the later action undone, and refused.
+            let noted = ["'move', 2, 1", "'remove_label', NULL, 1"];
+            let queued = ["'move', 2, 1", "'remove_label', 1, NULL"];
+            for message in 1..=12 {
+                let (undo, later_state) = ((message - 1) % 4, (message - 1) / 4);
+                let (first, second) = (message * 10, message * 10 + 5);
+                rows += &format!(
+                    "INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size) VALUES
+                         ({message}, 1, x'{message:02x}', '{message}@x', 1, 1);"
+                );
+                let kind = (undo % 2) as usize;
+                rows += &if undo < 2 {
+                    format!(
+                        "INSERT INTO lost_undo (id, account_id, action_id, message_id, subject, kind, source_mailbox_id,
+                                                target_mailbox_id, target_name, read_after, unsure) VALUES
+                             ({message}, 1, {first}, {message}, '', {}, 'INBOX', 0, 0);",
+                        noted[kind]
+                    )
+                } else {
+                    format!(
+                        "INSERT INTO action (id, account_id, message_id, kind, mailbox_id, dest_mailbox_id, uid,
+                                             prev_flags, not_before, reverses) VALUES
+                             ({first}, 1, {message}, {}, 1, 0, 0, 1);",
+                        queued[kind]
+                    )
+                };
+                // Done, done and undone, and still queued.
+                let state = if later_state == 2 { "pending" } else { "done" };
+                rows += &format!(
+                    "INSERT INTO action (id, account_id, message_id, kind, mailbox_id, dest_mailbox_id, uid, prev_flags,
+                                         not_before, state) VALUES
+                         ({second}, 1, {message}, {later}, 2, 0, 0, '{state}');"
+                );
+                if later_state == 1 {
+                    rows += &format!(
+                        "INSERT INTO action (id, account_id, message_id, kind, mailbox_id, uid, prev_flags, not_before,
+                                             state, reverses) VALUES
+                             ({second} + 1, 1, {message}, 'set_flags', 1, 3, 0, 0, 'done', {second});"
+                    );
+                }
+            }
+            conn.execute_batch(&rows).unwrap();
+            drop(conn);
+            let store = crate::Store::open(dir.path()).unwrap();
+            let found: Vec<(i64, String)> = store
+                .read(|conn| {
+                    let sql = "SELECT message_id, settled_by FROM lost_undo
+                               UNION ALL SELECT message_id, settled_by FROM action WHERE settled_by <> '[]'
+                               ORDER BY 1";
+                    let mut read = conn.prepare(sql)?;
+                    let rows = read.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                    Ok(rows.collect::<rusqlite::Result<_>>()?)
+                })
+                .unwrap();
+            let expected: Vec<(i64, String)> = (1..=12)
+                .filter_map(|message| {
+                    let is_settled = message <= 4 && if message % 2 == 1 { of_move } else { of_label };
+                    let is_queued = (message - 1) % 4 >= 2;
+                    let list = if is_settled { format!("[{}]", message * 10 + 5) } else { "[]".to_string() };
+                    (!is_queued || is_settled).then_some((message, list))
+                })
+                .collect();
+            assert_eq!(found, expected, "{later}");
+        }
+    }
+
     /// Earlier versions queued an undo on a copy they had found, which may be
     /// another client's. Whether or not it was sent before, it is given up and
     /// told, and the copy is listed where it is. What the user queued, and an

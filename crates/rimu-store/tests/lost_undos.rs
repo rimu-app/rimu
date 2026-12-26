@@ -184,6 +184,163 @@ fn a_later_move_counts_however_late_the_mailboxes_are_read() {
     }
 }
 
+/// What takes the row of an action away that the server has carried out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Forgotten {
+    /// The folder it moved the message to is renamed on the server: it is gone,
+    /// and the message is in one with another name.
+    Renamed,
+    /// That folder is gone with the message.
+    Deleted,
+    /// That folder is numbered anew.
+    Renumbered,
+    /// Two days go by.
+    Old,
+    /// The message has no copy left and is purged.
+    Purged,
+}
+
+impl Forgotten {
+    /// Every way.
+    const ALL: [Forgotten; 5] =
+        [Forgotten::Renamed, Forgotten::Deleted, Forgotten::Renumbered, Forgotten::Old, Forgotten::Purged];
+}
+
+/// What became of a later move when its undo came.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Later {
+    /// There was no undo.
+    Stands,
+    /// The server moved the message back.
+    Undone,
+    /// The server refused that, so the move stands, and this is told instead.
+    UndoRefused,
+}
+
+/// A later move counts although nothing but the noted undo knows of it by the
+/// time the Inbox is read, and one that was undone does not count.
+#[test]
+fn a_later_move_counts_whatever_takes_its_row_away() {
+    let mut wrong = Vec::new();
+    for forgotten in Forgotten::ALL {
+        for later in [Later::Stands, Later::Undone, Later::UndoRefused] {
+            let f = Fixture::new();
+            let mailbox = |name: &str| {
+                let mailbox = f.store.upsert_mailbox(f.account, name, None).unwrap();
+                let cursor = SyncCursor { uidvalidity: Some(1), uidnext: Some(100), highestmodseq: None };
+                f.store.set_sync_cursor(mailbox, cursor).unwrap();
+                mailbox
+            };
+            let other = mailbox("Other");
+            f.undone();
+            f.store.reset_mailbox(f.archive).unwrap();
+            assert!(f.store.begin_mailbox_generation(f.archive, 2, true).unwrap());
+            f.store.link_copy(&at(f.archive, 9), 1).unwrap();
+            let moved = f.store.enqueue_move(f.archive, 1, other, 0, 0).unwrap();
+            f.store.complete_copied_action(moved, 1, 20).unwrap();
+            let is_undone = match later {
+                Later::Stands => false,
+                Later::Undone => {
+                    let back = f.store.reverse_action(moved, 0).unwrap().unwrap();
+                    f.store.complete_copied_action(back, 2, 10).unwrap();
+                    true
+                }
+                Later::UndoRefused => {
+                    f.store.reject_action(f.store.reverse_action(moved, 0).unwrap().unwrap()).unwrap();
+                    false
+                }
+            };
+            let at_once = f.take();
+            let mut renamed = None;
+            match forgotten {
+                Forgotten::Renamed | Forgotten::Deleted => {
+                    assert_eq!(f.store.retire_mailboxes(&[other]).unwrap(), [other]);
+                    if forgotten == Forgotten::Renamed {
+                        let mailbox = mailbox("Renamed");
+                        if !is_undone {
+                            f.store.link_copy(&at(mailbox, 20), 1).unwrap();
+                        }
+                        renamed = Some(mailbox);
+                    }
+                    assert!(!f.store.undo_actions(&[moved], 0).unwrap(), "it cannot be undone after that");
+                }
+                Forgotten::Renumbered => {
+                    f.store.reset_mailbox(other).unwrap();
+                    assert!(f.store.begin_mailbox_generation(other, 2, true).unwrap());
+                }
+                Forgotten::Old => two_days_later(&f, 30),
+                Forgotten::Purged => {
+                    for mailbox in [f.archive, other] {
+                        f.store.reset_mailbox(mailbox).unwrap();
+                        assert!(f.store.begin_mailbox_generation(mailbox, 3, true).unwrap());
+                    }
+                    let start = f.store.start_reading().unwrap();
+                    for mailbox in [f.archive, other] {
+                        f.store.mailbox_was_read(mailbox, start, Some(3)).unwrap();
+                    }
+                    assert_eq!(f.store.purge_orphans(f.account).unwrap(), [1]);
+                }
+            }
+            f.read();
+            let told: Vec<LostUndo> = at_once.into_iter().chain(f.take()).collect();
+            // Where the message is now, if anywhere.
+            let found_in = match forgotten {
+                Forgotten::Purged => None,
+                Forgotten::Renamed | Forgotten::Deleted | Forgotten::Renumbered | Forgotten::Old => Some(f.archive),
+            };
+            let expected = match later {
+                Later::Stands => vec![],
+                Later::Undone => vec![LostUndo { found_in, ..f.lost() }],
+                Later::UndoRefused => vec![LostUndo {
+                    found_in: Some(other),
+                    target: Some(f.archive),
+                    target_name: "Archive".into(),
+                    ..f.lost()
+                }],
+            };
+            if told != expected {
+                wrong.push(format!("{forgotten:?}, {later:?}, Renamed is {renamed:?}: {told:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// A later action also counts when it was carried out, and its row went, before
+/// the undo was given up.
+#[test]
+fn an_action_after_an_undo_that_still_waits_counts() {
+    for forgotten in [Forgotten::Deleted, Forgotten::Old] {
+        for undone in [false, true] {
+            let f = Fixture::new();
+            let work = f.store.upsert_mailbox(f.account, "Work", None).unwrap();
+            let spam = f.store.upsert_mailbox(f.account, "Spam", Some(MailboxRole::Junk)).unwrap();
+            for mailbox in [work, spam] {
+                let cursor = SyncCursor { uidvalidity: Some(1), uidnext: Some(100), highestmodseq: None };
+                f.store.set_sync_cursor(mailbox, cursor).unwrap();
+            }
+            f.store.link_copy(&at(work, 3), 1).unwrap();
+            f.store.set_gmail_id(1, 77).unwrap();
+            let waits = f.undone();
+            // On Gmail this takes the message out of all its mailboxes.
+            let moved = f.store.enqueue_move(work, 1, spam, 0, 0).unwrap();
+            f.store.complete_copied_action(moved, 1, 20).unwrap();
+            if undone {
+                let back = f.store.reverse_action(moved, 0).unwrap().unwrap();
+                f.store.complete_copied_action(back, 1, 4).unwrap();
+            }
+            match forgotten {
+                Forgotten::Deleted => assert_eq!(f.store.retire_mailboxes(&[work]).unwrap(), [work]),
+                Forgotten::Old => two_days_later(&f, 30),
+                Forgotten::Renamed | Forgotten::Renumbered | Forgotten::Purged => unreachable!(),
+            }
+            f.store.reject_action(waits).unwrap();
+            let expected = if undone { vec![f.lost()] } else { vec![] };
+            assert_eq!(f.take(), expected, "{forgotten:?}, undone: {undone}");
+        }
+    }
+}
+
 /// The message is found nowhere after that. It is lost for the undo if the
 /// opposite was never sent; otherwise nobody knows what became of it.
 #[test]
