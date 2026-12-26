@@ -152,6 +152,24 @@ pub(crate) fn message_stored(tx: &Transaction<'_>, account: AccountId, message_i
     Ok(())
 }
 
+/// Forget the snoozes that wait for messages of a conversation: something was
+/// decided about it since they were restored.
+///
+/// Inputs: the transaction and the thread. The messages need not be stored: one
+/// that is and mentions them says that they belong to it. Without this,
+/// the snooze would come back with the first of them.
+pub(crate) fn forget_snoozes_of(tx: &Transaction<'_>, thread: i64) -> Result<()> {
+    tx.prepare_cached(
+        "DELETE FROM waiting_snooze WHERE id IN (
+             SELECT s.id FROM waiting_snooze_message w
+                 CROSS JOIN waiting_snooze s ON s.id = w.snooze_id
+                 CROSS JOIN thread_ref r ON r.account_id = s.account_id AND r.ref = w.message_id
+             WHERE r.thread_id = ?1)",
+    )?
+    .execute([thread])?;
+    Ok(())
+}
+
 /// The id for a message row about to be inserted.
 ///
 /// Input: the transaction. Returns `None` (SQLite's own choice, one above
@@ -283,6 +301,68 @@ mod tests {
         assert_eq!(store.draft(draft).unwrap().in_reply_to, Some(message));
         store.save_draft(Some(draft), &content, 2).unwrap();
         assert_eq!(store.draft(draft).unwrap().in_reply_to, Some(message));
+    }
+
+    /// Mail of a conversation comes before the message a restored snooze waits
+    /// for. What the user does with the conversation until then counts, and not
+    /// the snooze, which would hide it again.
+    #[test]
+    fn a_snooze_that_waits_does_not_undo_what_the_user_did_since() {
+        /// What the user does; gets the store, the conversation, the message
+        /// that is there and its mailbox.
+        type Act = fn(&Store, ThreadId, u64, MailboxId);
+        let snooze: Act = |store, thread, _, _| assert!(store.snooze_thread(thread, 900).unwrap());
+        let unsnooze: Act = |store, thread, _, _| {
+            assert!(store.snooze_thread(thread, 900).unwrap());
+            assert_eq!(store.unsnooze_thread(thread).unwrap(), Some(900));
+        };
+        let open: Act = |store, thread, _, _| {
+            assert!(store.snooze_thread(thread, 900).unwrap());
+            assert_eq!(store.return_due_snoozes(950).unwrap().len(), 1);
+            assert!(store.clear_returned(thread).unwrap());
+        };
+        let archive: Act = |store, _, message, inbox| {
+            let account = store.accounts().unwrap()[0].id;
+            let archive = store.upsert_mailbox(account, "Archive", Some(MailboxRole::Archive)).unwrap();
+            store.enqueue_move(inbox, message, archive, 0, 0).unwrap();
+        };
+        // Neither ends a snooze.
+        let nothing: Act = |store, thread, _, _| {
+            assert_eq!(store.unsnooze_thread(thread).unwrap(), None);
+            assert!(!store.clear_returned(thread).unwrap());
+        };
+        let cases: [(&str, Act, Option<i64>); 5] = [
+            ("nothing", nothing, Some(500)),
+            ("snoozed", snooze, Some(900)),
+            ("unsnoozed", unsnooze, None),
+            ("opened", open, None),
+            ("archived", archive, None),
+        ];
+        for (name, act, until) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let (store, account, inbox) = store(dir.path());
+            let other = store.add_account("other@example.com", "Other").unwrap();
+            let ids = ["a@x".to_string(), "b@x".to_string()];
+            for account in [account, other] {
+                store.write(|tx| snooze_messages(tx, account, &ids, (500, None), "")).unwrap();
+            }
+            store.write(|tx| snooze_messages(tx, account, &["d@x".to_string()], (600, None), "")).unwrap();
+            let reply =
+                ParsedMessage { message_id: "c@x".into(), references: vec!["a@x".into()], ..Default::default() };
+            let location = Location { mailbox: inbox, uid: 1, flags: Flags::default(), modseq: None };
+            let reply = store.ingest(&location, b"c@x", &reply).unwrap();
+            act(&store, reply.thread, reply.doc_id, inbox);
+            let (_, thread) = receive(&store, inbox, 2, "a@x");
+            assert_eq!(thread, reply.thread);
+            assert_eq!(store.snooze_state(thread).unwrap(), (until, None), "{name}");
+            let sql = "SELECT count(*) FROM waiting_snooze WHERE account_id = ?1 AND until = 500";
+            let left = |account: AccountId| -> i64 {
+                store.read(|conn| Ok(conn.query_row(sql, [account.0], |row| row.get(0))?)).unwrap()
+            };
+            assert_eq!((left(account), left(other)), (0, 1), "{name}: that of the other account stays");
+            let (_, thread) = receive(&store, inbox, 3, "d@x");
+            assert_eq!(store.snooze_state(thread).unwrap(), (Some(600), None), "{name}: another conversation");
+        }
     }
 
     /// The first message of a new database gets an id above those of the

@@ -163,6 +163,34 @@ fn check_what_waited(change: &str, former: fn(&str) -> String) {
     assert_eq!(texts(&store, links), ["1 1 -", "2 - 2", "3 - -", "4 2 -"]);
 }
 
+/// A conversation that was moved since a restore is no longer snoozed, so what
+/// waited for it goes. That one was only unsnoozed is written down nowhere.
+#[test]
+fn what_waited_to_snooze_a_conversation_moved_since_goes() {
+    for (change, form) in [("TEMP TABLE same_id", former as fn(&str) -> String), ("TEMP TABLE arrived_snooze", current)]
+    {
+        let ids = [form(&hash_of('1')), form(&hash_of('2'))];
+        let dir = tempfile::tempdir().unwrap();
+        let store = upgraded_from(
+            dir.path(),
+            version_before(change),
+            &format!(
+                "INSERT INTO thread (id, account_id) VALUES (1, 1), (2, 1);
+                 INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size) VALUES
+                     (1, 1, x'01', '{0}', 1, 1), (2, 1, x'02', '{1}', 2, 1), (3, 1, x'03', 'reply@x', 1, 1);
+                 INSERT INTO action (account_id, kind, mailbox_id, uid, message_id, prev_flags, dest_mailbox_id,
+                                     not_before, state) VALUES
+                     (1, 'move', 1, 5, 3, 0, 2, 0, 'done'), (1, 'flags', 1, 6, 2, 0, NULL, 0, 'done');
+                 INSERT INTO waiting_snooze (id, account_id, until, key) VALUES (1, 1, 11, 'one'), (2, 1, 12, 'two');
+                 INSERT INTO waiting_snooze_message (message_id, snooze_id) VALUES ('{0}', 1), ('{1}', 2);",
+                ids[0], ids[1]
+            ),
+        );
+        assert_eq!(texts(&store, "SELECT key FROM snooze"), ["two"], "{change}");
+        assert_eq!(texts(&store, "SELECT key FROM waiting_snooze"), Vec::<String>::new(), "{change}");
+    }
+}
+
 /// Every place that names a message by its id gets the present form, and no
 /// other id is touched.
 #[test]

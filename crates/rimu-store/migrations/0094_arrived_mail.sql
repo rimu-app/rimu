@@ -3,7 +3,9 @@
 -- forms of its id, that did not happen, and since 0093 made them one, a message
 -- that is stored does not come again. So it is done here for all that
 -- wait for a message their account has. A conversation that is snoozed
--- keeps its own time, and a draft a link it has.
+-- keeps its own time, and a draft a link it has. One that was moved since is
+-- not snoozed any more. That one was unsnoozed is written down nowhere, so
+-- such a conversation is snoozed again.
 CREATE TEMP TABLE arrived_snooze (
     id     INTEGER PRIMARY KEY,
     thread INTEGER NOT NULL
@@ -17,6 +19,8 @@ ORDER BY m.id DESC;
 INSERT OR IGNORE INTO snooze (thread_id, until, returned_at, key)
 SELECT a.thread, s.until, s.returned_at, s.key
 FROM arrived_snooze a JOIN waiting_snooze s ON s.id = a.id
+WHERE NOT EXISTS (SELECT 1 FROM message m JOIN action moved ON moved.message_id = m.id
+                  WHERE m.thread_id = a.thread AND moved.kind = 'move')
 ORDER BY a.id;
 DELETE FROM waiting_snooze_message WHERE snooze_id IN (SELECT id FROM arrived_snooze);
 DELETE FROM waiting_snooze WHERE id IN (SELECT id FROM arrived_snooze);
