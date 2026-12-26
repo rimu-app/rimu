@@ -61,12 +61,13 @@ fn the_used_word_is_among_the_expansions_and_ties_break_deterministically() {
 #[test]
 fn words_of_messages_that_may_not_be_used_do_not_count() {
     let fields_of = |index: &SearchIndex| fuzzy_fields(&index.fields, TextField::Any);
-    // Many messages passed over say `tablet`; the one after them may be used.
+    // Many messages passed over say `tablet`; the last one may be used, and in
+    // one case two of the others.
     let subjects: Vec<(u64, &str)> = (1..=300).map(|id| (id, "tablet tablets")).chain([(301, "tables")]).collect();
     let (_tmp, index) = index_of(&subjects);
     let fields = fields_of(&index);
     let all: HashSet<u64> = (1..=300).collect();
-    let but_one: HashSet<u64> = (1..=299).collect();
+    let but_two: HashSet<u64> = (1..=298).collect();
     let deletes = |index: &SearchIndex| {
         for id in 1..=300 {
             index.delete(id).unwrap();
@@ -74,7 +75,7 @@ fn words_of_messages_that_may_not_be_used_do_not_count() {
         index.commit().unwrap();
     };
     for (case, stale, is_used) in
-        [("none", HashSet::new(), true), ("all but one", but_one, true), ("all", all, false), ("deleted", HashSet::new(), false)]
+        [("none", HashSet::new(), true), ("all but two", but_two, true), ("all", all, false), ("deleted", HashSet::new(), false)]
     {
         if case == "deleted" {
             deletes(&index);
@@ -94,4 +95,43 @@ fn words_of_messages_that_may_not_be_used_do_not_count() {
         }
         assert!(terms("tab", true).contains(&"tables".to_string()), "{case}");
     }
+}
+
+/// Messages that may not be used change nothing about which words are offered
+/// or their order, however often they have one: all is as in an index that
+/// never had them. So nobody can tell from the order what is in them.
+#[test]
+fn messages_that_may_not_be_used_break_no_ties() {
+    // Two usable messages for each of two words, and more completions than are kept.
+    let completions: Vec<String> = ('a'..='z').flat_map(|a| ["x", "y"].map(|b| format!("quo{a}{b}"))).collect();
+    let mut usable: Vec<(u64, &str)> = vec![(1, "studia"), (2, "studio"), (3, "invoice"), (4, "invoicer")];
+    usable.extend((5..).zip(completions.iter().map(String::as_str)));
+    let hidden: Vec<(u64, &str)> = (1000..1040).map(|id| (id, "studio invoicer invoicers quozy quozx quoyy")).collect();
+    let (_clean_dir, clean) = index_of(&usable);
+    let both: Vec<(u64, &str)> = hidden.iter().chain(&usable).copied().collect();
+    let (_dir, index) = index_of(&both);
+    let fields = fuzzy_fields(&clean.fields, TextField::Any);
+    let answers = |index: &SearchIndex, stale: &HashSet<u64>| {
+        let searcher = index.searcher();
+        let expander = Expander::new(&searcher, stale);
+        let words = [("studii", false), ("invoica", false), ("invoicr", false), ("quo", true), ("quoz", true), ("stu", true)];
+        words.map(|(word, is_prefix)| {
+            (expander.correction(&fields, word, is_prefix), expander.expand(&fields, word, is_prefix, true))
+        })
+    };
+    let expected = answers(&clean, &HashSet::new());
+    assert_eq!(expected[0].0.as_deref(), Some("studia"), "the first of two alike");
+    let hidden: HashSet<u64> = hidden.iter().map(|(id, _)| *id).collect();
+    assert_eq!(answers(&index, &hidden), expected, "passed over");
+    let half: HashSet<u64> = hidden.iter().copied().filter(|id| id % 2 == 0).collect();
+    for id in hidden.difference(&half) {
+        index.delete(*id).unwrap();
+    }
+    index.commit().unwrap();
+    assert_eq!(answers(&index, &half), expected, "half of them deleted");
+    for id in &half {
+        index.delete(*id).unwrap();
+    }
+    index.commit().unwrap();
+    assert_eq!(answers(&index, &HashSet::new()), expected, "deleted");
 }

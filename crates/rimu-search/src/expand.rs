@@ -9,12 +9,13 @@
 //! The terms are shown to the user (corrections, marked words), and a
 //! dictionary also has words of messages that a search may not use: those
 //! passed over, and deleted ones until their segment is merged. So a term
-//! counts only when a message that may be used has it.
+//! counts only when a message that may be used has it, and which of two terms
+//! goes first depends on how many such messages have each.
 
-use std::collections::{HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use rimu_model::DocId;
-use tantivy::columnar::Column;
 use tantivy::postings::TermInfo;
 use tantivy::query::FuzzyTermQuery;
 use tantivy::schema::{Field, IndexRecordOption};
@@ -61,8 +62,8 @@ pub struct Expanded {
     pub more_completions: bool,
 }
 
-/// Terms found in the dictionaries, with their summed document frequency. That
-/// no usable message has a term is not looked at yet ([`Expander::occurs`]).
+/// Terms found in the dictionaries, with their summed document frequency, which
+/// also counts messages that may not be used ([`Expander::ranked`]).
 struct Scan {
     /// Term → number of documents with it.
     terms: HashMap<String, u64>,
@@ -71,26 +72,44 @@ struct Scan {
     complete: bool,
 }
 
+/// A term waiting for its turn in [`Expander::ranked`]. The greatest is next.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Candidate<R> {
+    /// What counts before the number of messages; greater is better.
+    rank: R,
+    /// How many messages have the term, or the most that can.
+    count: u64,
+    /// The term; of two alike the smaller one goes first.
+    term: Reverse<String>,
+    /// `count` is the most that can.
+    is_estimate: bool,
+}
+
 /// Expands words against the term dictionaries of a searcher.
 pub struct Expander<'a> {
     /// Searcher whose segments' term dictionaries are scanned.
     searcher: &'a Searcher,
-    /// The messages passed over, whose words do not count.
-    stale: &'a HashSet<DocId>,
-    /// The message of each document, by segment; empty when none is passed
-    /// over, `None` for a segment that does not tell.
-    messages: Vec<Option<Column<u64>>>,
+    /// Whether each document of a segment is of a message passed over, by
+    /// segment; empty when none is.
+    passed_over: Vec<Vec<bool>>,
 }
 
 impl<'a> Expander<'a> {
     /// Create an expander over `searcher`'s segments.
     ///
     /// Inputs: the searcher and the messages it passes over
-    /// ([`crate::SearchOptions::stale`]). Returns the expander borrowing both.
-    pub fn new(searcher: &'a Searcher, stale: &'a HashSet<DocId>) -> Self {
+    /// ([`crate::SearchOptions::stale`]). A segment that does not tell which
+    /// messages it has counts as passed over. Returns the expander,
+    /// which borrows the searcher.
+    pub fn new(searcher: &'a Searcher, stale: &HashSet<DocId>) -> Self {
         let segments = if stale.is_empty() { &[] } else { searcher.segment_readers() };
-        let messages = segments.iter().map(|segment| segment.fast_fields().u64(DOC_ID_FIELD).ok()).collect();
-        Self { searcher, stale, messages }
+        let of_segment = |segment: &SegmentReader| {
+            let messages = segment.fast_fields().u64(DOC_ID_FIELD).ok();
+            let message = |doc| messages.as_ref().and_then(|messages| messages.first(doc));
+            (0..segment.max_doc()).map(|doc| message(doc).is_none_or(|id| stale.contains(&id))).collect()
+        };
+        let passed_over = segments.iter().map(of_segment).collect();
+        Self { searcher, passed_over }
     }
 
     /// Call `f` with the index of each of `fields` in every segment, until it
@@ -103,39 +122,78 @@ impl<'a> Expander<'a> {
         })
     }
 
-    /// Whether a message that may be used has a term.
+    /// How many messages that may be used have a term.
     ///
-    /// Inputs: the segment with its number, the index of a field in it, and
-    /// where that has the term. Reads the term's messages up to the first
-    /// usable one, or none when the segment has only such. Returns false also
-    /// when they cannot be read.
-    fn in_use(&self, ord: usize, segment: &SegmentReader, index: &InvertedIndexReader, term: &TermInfo) -> bool {
-        if self.stale.is_empty() && !segment.has_deletes() {
-            return term.doc_freq > 0;
+    /// Inputs: the segment with its number, the index of a field in it, where
+    /// that has the term, and how many are enough: no more are looked for.
+    /// Returns at least that many or all there are; 0 when they cannot be read.
+    fn usable(
+        &self,
+        ord: usize,
+        segment: &SegmentReader,
+        index: &InvertedIndexReader,
+        term: &TermInfo,
+        enough: u64,
+    ) -> u64 {
+        let passed_over = self.passed_over.get(ord);
+        if passed_over.is_none() && !segment.has_deletes() {
+            return u64::from(term.doc_freq);
         }
-        let Ok(mut postings) = index.read_postings_from_terminfo(term, IndexRecordOption::Basic) else { return false };
-        let is_passed_over = |doc| {
-            !self.stale.is_empty()
-                && self.messages[ord]
-                    .as_ref()
-                    .and_then(|messages| messages.first(doc))
-                    .is_none_or(|message| self.stale.contains(&message))
-        };
+        let Ok(mut postings) = index.read_postings_from_terminfo(term, IndexRecordOption::Basic) else { return 0 };
+        let mut count = 0;
         let mut doc = postings.doc();
-        while doc != TERMINATED {
-            if !segment.is_deleted(doc) && !is_passed_over(doc) {
-                return true;
+        while doc != TERMINATED && count < enough {
+            if !segment.is_deleted(doc) && passed_over.is_none_or(|passed_over| !passed_over[doc as usize]) {
+                count += 1;
             }
             doc = postings.advance();
         }
-        false
+        count
+    }
+
+    /// How many messages that may be used have `term`, summed over `fields`.
+    fn count(&self, fields: &[Field], term: &str) -> u64 {
+        let mut count = 0;
+        self.any_index(fields, |ord, segment, index| {
+            if let Ok(Some(info)) = index.terms().get(term.as_bytes()) {
+                count += self.usable(ord, segment, index, &info, u64::MAX);
+            }
+            false
+        });
+        count
+    }
+
+    /// Put found terms in order: the highest rank first, then the one that
+    /// more messages that may be used have, then the smaller word.
+    ///
+    /// Inputs: the fields, and the terms with their rank and their summed
+    /// document frequency. As no term is in more usable messages than that,
+    /// only those that can be next are counted. Returns the terms that such a
+    /// message has, with their rank and the number of those, one by one.
+    fn ranked<'b, R: Ord + 'b>(
+        &'b self,
+        fields: &'b [Field],
+        found: impl IntoIterator<Item = (String, R, u64)>,
+    ) -> impl Iterator<Item = (String, R, u64)> + 'b {
+        let waiting = |(term, rank, count)| Candidate { rank, count, term: Reverse(term), is_estimate: true };
+        let mut candidates: BinaryHeap<Candidate<R>> = found.into_iter().map(waiting).collect();
+        std::iter::from_fn(move || loop {
+            let best = candidates.pop()?;
+            if !best.is_estimate {
+                return Some((best.term.0, best.rank, best.count));
+            }
+            let count = self.count(fields, &best.term.0).min(best.count);
+            if count > 0 {
+                candidates.push(Candidate { count, is_estimate: false, ..best });
+            }
+        })
     }
 
     /// Whether a message that may be used has `term` in one of `fields`.
     fn occurs(&self, fields: &[Field], term: &str) -> bool {
         self.any_index(fields, |ord, segment, index| {
             index.terms().get(term.as_bytes()).is_ok_and(|info| {
-                info.is_some_and(|info| self.in_use(ord, segment, index, &info))
+                info.is_some_and(|info| self.usable(ord, segment, index, &info, 1) > 0)
             })
         })
     }
@@ -178,7 +236,7 @@ impl<'a> Expander<'a> {
         self.any_index(fields, |ord, segment, index| {
             let Ok(mut stream) = index.terms().range().ge(prefix.as_bytes()).into_stream() else { return false };
             while stream.advance() && stream.key().starts_with(prefix.as_bytes()) {
-                if self.in_use(ord, segment, index, stream.value()) {
+                if self.usable(ord, segment, index, stream.value(), 1) > 0 {
                     return true;
                 }
             }
@@ -224,7 +282,7 @@ impl<'a> Expander<'a> {
     /// uses), the one with the fewest Damerau-Levenshtein edits is used, then
     /// one of the same length as the typed word (swapped or mistyped letters
     /// are likelier than a dropped or extra one: `tset` is `test`, not
-    /// `set`), then the highest document frequency, then the
+    /// `set`), then the one most usable messages have, then the
     /// lexicographically smallest. The result is always among the terms
     /// actually searched by [`Expander::expand`].
     ///
@@ -247,17 +305,13 @@ impl<'a> Expander<'a> {
         if distance == 0 {
             return None;
         }
-        let mut near: Vec<_> = self
-            .fuzzy_terms(fields, token, distance)
-            .into_iter()
-            .map(|(term, df)| {
-                let edits = strsim::damerau_levenshtein(&term, token);
-                let other_length = term.chars().count() != chars;
-                (edits, other_length, std::cmp::Reverse(df), term)
-            })
-            .collect();
-        near.sort();
-        near.into_iter().map(|(_, _, _, term)| term).find(|term| self.occurs(fields, term))
+        let near = self.fuzzy_terms(fields, token, distance).into_iter().map(|(term, df)| {
+            let edits = strsim::damerau_levenshtein(&term, token);
+            let other_length = term.chars().count() != chars;
+            (term, Reverse((edits, other_length)), df)
+        });
+        let used = self.ranked(fields, near).next();
+        used.map(|(term, _, _)| term)
     }
 
     /// Expand one analyzed token searched in `fields`.
@@ -268,7 +322,7 @@ impl<'a> Expander<'a> {
     /// does not drag in unrelated words). With `is_prefix`, completions are
     /// added, most frequent first. With `typos`, typo corrections are added for
     /// tokens of four or more characters without a digit. At most [`MAX_EXPANSIONS`] extra terms are
-    /// kept, preferring higher weight, then higher document frequency.
+    /// kept, preferring higher weight, then more messages that may be used.
     ///
     /// When that leaves completions out, the last ones kept are dropped too
     /// if they are no more frequent than the first one left out: nothing
@@ -308,7 +362,7 @@ impl<'a> Expander<'a> {
         }
         let distance = if typos { typo_distance(token) } else { 0 };
         if distance > 0 {
-            let mut corrections: Vec<(String, f32, u64)> = Vec::new();
+            let mut corrections: Vec<(String, u32, u64)> = Vec::new();
             for (term, df) in self.fuzzy_terms(fields, token, distance) {
                 let d = strsim::damerau_levenshtein(&term, token);
                 let w = match d {
@@ -316,14 +370,15 @@ impl<'a> Expander<'a> {
                     1 => W_FUZZY1,
                     _ => W_FUZZY2,
                 };
-                corrections.push((term.clone(), w, df));
+                if w < W_EXACT {
+                    corrections.push((term.clone(), w.to_bits(), df));
+                }
                 offer(term, w, df);
             }
             // Morphological variants of the most common corrections
             // (`invoce` → `invoice` → `invoices`).
-            corrections.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.cmp(&a.2)));
-            let common = corrections.into_iter().filter(|c| c.1 < W_EXACT && self.occurs(fields, &c.0));
-            for (corr, w, _) in common.take(MAX_CORRECTION_STEMS) {
+            for (corr, w, _) in self.ranked(fields, corrections).take(MAX_CORRECTION_STEMS) {
+                let w = f32::from_bits(w);
                 let s = stem(&corr);
                 if s.chars().count() < 3 {
                     continue;
@@ -337,10 +392,10 @@ impl<'a> Expander<'a> {
         }
         best.remove(token);
 
-        let mut extra: Vec<(String, f32, u64)> = best.into_iter().map(|(t, (w, df))| (t, w, df)).collect();
-        extra.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.cmp(&a.2)).then(a.0.cmp(&b.0)));
+        // The bits of a positive number sort as the number does.
+        let extra = best.into_iter().map(|(term, (weight, df))| (term, weight.to_bits(), df));
         // Best first, only as many as are kept and the first one left out.
-        let mut rest = extra.into_iter().filter(|e| self.occurs(fields, &e.0));
+        let mut rest = self.ranked(fields, extra).map(|(term, weight, count)| (term, f32::from_bits(weight), count));
         let mut extra: Vec<(String, f32, u64)> = rest.by_ref().take(MAX_EXPANSIONS + 1).collect();
         more_completions |=
             completing && extra.iter().skip(MAX_EXPANSIONS).cloned().chain(rest).any(|e| e.0.starts_with(token));
