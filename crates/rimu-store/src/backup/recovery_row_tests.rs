@@ -571,3 +571,27 @@ fn a_file_that_may_have_been_taken_out_stays_out() {
         assert_eq!(report.lost, LostFiles::from_iter([lost]), "{kind:?}");
     }
 }
+
+/// The list of accounts cannot be read, and that of drafts and of the outbox
+/// can: with the accounts from the backup there is what was there, not
+/// what the backup has.
+#[test]
+fn drafts_and_messages_of_an_account_that_cannot_be_read_are_as_they_were() {
+    let file: File = ("plan.txt", "the plan", None);
+    for kind in [Kind::Saved, Kind::Outgoing] {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let (store, [me, work]) = store_of(&places);
+        for account in [me, work] {
+            write(&store, (kind, account), None, "kept", &[file], NOW - 50);
+        }
+        let deleted = write(&store, (kind, me), None, "deleted", &[file], NOW - 50);
+        store.back_up_now(&places.backups, NOW - 40).unwrap();
+        delete(&store, deleted);
+        write(&store, (kind, me), None, "newer", &[file], NOW - 30);
+        let (store, report) = recovered(&places, store, &["account"]);
+        assert!(!report.salvaged_all && report.lost.is_empty(), "{kind:?}: {report:?}");
+        assert_eq!(seen(&store, kind, me), list(&[("kept", &[file]), ("newer", &[file])]), "{kind:?}");
+        assert_eq!(seen(&store, kind, work), list(&[("kept", &[file])]), "{kind:?}");
+    }
+}
