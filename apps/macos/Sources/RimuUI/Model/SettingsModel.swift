@@ -94,15 +94,6 @@ public enum GeneralMenu: Hashable, Sendable {
     case addAlwaysLanguage
 }
 
-/// A change of an account's signature choices that failed: the Danger
-/// banner in that account's details, until a change works.
-public struct SignatureChoicesFailure: Equatable, Sendable {
-    /// The account.
-    public let accountID: Int64
-    /// The choices that could not be stored (Retry stores them).
-    public let choices: SignatureChoices
-}
-
 /// An open General pop-up menu.
 public struct GeneralMenuState: Equatable, Sendable {
     /// Which menu.
@@ -162,8 +153,9 @@ public final class SettingsModel {
     public var addressForm: AddAddressForm?
     /// The open pop-up menu of the General or Accounts pane, if any.
     public private(set) var generalMenu: GeneralMenuState?
-    /// The last change of an account's signature choices that failed.
-    public var signatureChoicesFailure: SignatureChoicesFailure?
+    /// The changes of each account's signature choices that failed: the
+    /// Danger banner in its details, whose Retry makes them again.
+    public var failedSignatureEdits: [Int64: SignatureEdit] = [:]
 
     /// Create the model (Accounts selected).
     public init() {}

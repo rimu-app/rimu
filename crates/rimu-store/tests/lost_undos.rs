@@ -501,7 +501,7 @@ type Then = fn(&Renamed);
 fn a_move_does_not_count_if_another_folder_may_be_the_renamed_source() {
     // What happens, and whether it is told where the old copy is the only one, and
     // where only its numbers tell it.
-    let cases: [(&str, Then, [bool; 2]); 14] = [
+    let cases: [(&str, Then, [bool; 2]); 17] = [
         ("two alike", |r| {
             r.folder("Renamed", 7);
             r.move_on(r.folder("Second", 7), r.other);
@@ -566,6 +566,28 @@ fn a_move_does_not_count_if_another_folder_may_be_the_renamed_source() {
             r.f.read();
             r.move_on(r.folder("Again", 7), r.other);
         }, [false, false]),
+        ("it is moved to a new folder, the server names no copy", |r| {
+            let renamed = r.folder("Renamed", 7);
+            let new = r.f.store.upsert_listed_mailbox(r.f.account, "New", None, None).unwrap();
+            r.number(new, 7);
+            let action = r.f.store.enqueue_move(renamed, 1, new, 0, 0).unwrap();
+            r.f.store.complete_action(action, None).unwrap();
+            r.f.store.link_copy(&at(new, 8), 1).unwrap();
+        }, [false, false]),
+        ("it is moved to the other, which is read later", |r| {
+            let new = r.f.store.upsert_listed_mailbox(r.f.account, "Renamed", None, None).unwrap();
+            r.number(new, 7);
+            let action = r.f.store.enqueue_move(r.folder("Second", 7), 1, new, 0, 0).unwrap();
+            r.f.store.complete_copied_action(action, 7, 20).unwrap();
+            r.f.store.link_copy(&at(new, 8), 1).unwrap();
+        }, [true, true]),
+        ("it is to be moved to the other, which is read before", |r| {
+            let new = r.f.store.upsert_listed_mailbox(r.f.account, "Renamed", None, None).unwrap();
+            r.number(new, 7);
+            let action = r.f.store.enqueue_move(r.folder("Second", 7), 1, new, 0, 0).unwrap();
+            r.f.store.link_copy(&at(new, 8), 1).unwrap();
+            r.f.store.complete_copied_action(action, 7, 20).unwrap();
+        }, [true, true]),
         ("copied by another client later", |r| {
             r.move_on(r.folder("Renamed", 7), r.other);
             r.f.read();
