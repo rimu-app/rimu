@@ -818,12 +818,15 @@ fn note_last_word(tx: &Transaction<'_>, action: &Action, named: Option<(u32, Opt
 ///
 /// Input: the transaction. Those of a message without a copy stay until the
 /// purge takes the message or a copy is found: a deletion is what hides the
-/// message until then, and a move says where it may be. Returns an error if
-/// the statement fails.
+/// message until then, and a move says where it may be. So do those that came
+/// after an undo that is noted as lost, until it is known whether they settle it
+/// (`lost_undos.rs`). Returns an error if the statement fails.
 pub(crate) fn forget_old_done(tx: &Transaction<'_>) -> Result<()> {
     tx.execute(
         "DELETE FROM action WHERE state = 'done' AND done_at < unixepoch() - ?1
-           AND EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = action.message_id)",
+           AND EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = action.message_id)
+           AND NOT EXISTS (SELECT 1 FROM lost_undo l
+                           WHERE l.message_id = action.message_id AND l.action_id < action.id)",
         [DONE_RETENTION_SECS],
     )?;
     Ok(())

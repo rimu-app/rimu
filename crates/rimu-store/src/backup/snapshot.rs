@@ -268,30 +268,33 @@ struct Reader<'a> {
     disputed_templates: Vec<TemplateData>,
 }
 
-/// Which rows of a table could not be read, by the first column of its key.
-#[derive(Debug, Clone, Copy)]
+/// Which rows of a table could not be read, by its whole key.
+#[derive(Debug, Clone)]
 struct Missing {
     /// Whether there are any.
     any: bool,
-    /// None has a lower value than this.
-    from: Option<i64>,
-    /// None has a higher value than this.
-    to: Option<i64>,
+    /// The last row before them: each comes after it.
+    from: Option<Vec<i64>>,
+    /// The first row behind them: each comes before it.
+    to: Option<Vec<i64>>,
 }
 
 impl Missing {
-    /// Whether a row with this value may be among them.
-    fn may_have(&self, value: i64) -> bool {
-        self.any && self.from.is_none_or(|from| from <= value) && self.to.is_none_or(|to| value <= to)
+    /// Whether the row with this key may be among them.
+    fn may_have(&self, key: &[i64]) -> bool {
+        self.any
+            && self.from.as_ref().is_none_or(|from| &from[..] < key)
+            && self.to.as_ref().is_none_or(|to| key < &to[..])
     }
 }
 
-/// The files of one draft or template as the two places say that have them.
+/// The files of one draft or template as the two places say that have them,
+/// each with what tells its row from the others of the same one.
 struct FileLists<T> {
     /// Those of the list in its own row; `None` where there is no list.
-    listed: Option<Vec<T>>,
+    listed: Option<Vec<(i64, T)>>,
     /// Those of the rows of the table of files that could be read.
-    read: Vec<T>,
+    read: Vec<(i64, T)>,
     /// Whether every row of that table was read.
     is_whole: bool,
 }
@@ -300,29 +303,34 @@ impl<T> FileLists<T> {
     /// Say which files there are.
     ///
     /// The table decides if it is whole. Otherwise the list fills in the rows
-    /// that could not be read. If a row that was read is not in the list, or the
-    /// row of a listed file is not where it could be read, the list is not of
-    /// the same time as the table: then only what both have is certain. Inputs:
-    /// whether two records are of one file and whether the row of a listed one
-    /// may be among those not read. Returns the files, in order, and those of
-    /// which nobody can tell.
-    fn of(self, is_same: impl Fn(&T, &T) -> bool, may_be_unread: impl Fn(&T) -> bool) -> (Vec<T>, Vec<T>) {
-        let (Some(listed), false) = (self.listed, self.is_whole) else { return (self.read, Vec::new()) };
-        let mut read = self.read;
-        let pairs: Vec<(T, bool)> = listed
-            .into_iter()
-            .map(|file| {
-                let place = read.iter().position(|row| is_same(row, &file));
-                let is_read = place.map(|place| read.remove(place)).is_some();
-                (file, is_read)
-            })
-            .collect();
-        if read.is_empty() && !pairs.iter().any(|(file, is_read)| !is_read && !may_be_unread(file)) {
-            return (pairs.into_iter().map(|(file, _)| file).collect(), Vec::new());
+    /// that could not be read. If a row that was read is not in the list, or is
+    /// another file there, or the row of a listed file is not where it could be
+    /// read, the list is not of the same time as the table: then only what both
+    /// have is certain. Inputs: whether two records are of one file and
+    /// whether a row may be among those not read. Returns the files, in
+    /// order, and those of which nobody can tell.
+    fn of(self, is_same: impl Fn(&T, &T) -> bool, may_be_unread: impl Fn(i64) -> bool) -> (Vec<T>, Vec<T>) {
+        let files = |list: Vec<(i64, T)>| -> Vec<T> { list.into_iter().map(|(_, file)| file).collect() };
+        let (Some(mut listed), false) = (self.listed, self.is_whole) else { return (files(self.read), Vec::new()) };
+        let read: HashMap<i64, &T> = self.read.iter().map(|(row, file)| (*row, file)).collect();
+        let agreeing = |(row, file): &&(i64, T)| read.get(row).is_some_and(|there| is_same(there, file));
+        let is_current = listed.iter().filter(agreeing).count() == read.len()
+            && listed.iter().all(|(row, _)| read.contains_key(row) || may_be_unread(*row));
+        if is_current {
+            return (files(listed), Vec::new());
         }
-        let (both, one): (Vec<_>, Vec<_>) = pairs.into_iter().partition(|(_, is_read)| *is_read);
-        let files = |pairs: Vec<(T, bool)>| pairs.into_iter().map(|(file, _)| file);
-        (files(both).collect(), files(one).chain(read).collect())
+        let (mut both, mut disputed) = (Vec::new(), Vec::new());
+        for (_, file) in self.read {
+            match listed.iter().position(|(_, one)| is_same(&file, one)) {
+                Some(place) => {
+                    listed.remove(place);
+                    both.push(file);
+                }
+                None => disputed.push(file),
+            }
+        }
+        disputed.extend(files(listed));
+        (both, disputed)
     }
 }
 
@@ -337,7 +345,9 @@ impl Reader<'_> {
         if !read.complete {
             self.incomplete.insert(table.name);
         }
-        let end = |row: Option<&RawRow>| row.and_then(|row| row.int(table.key[0]));
+        let end = |row: Option<&RawRow>| -> Option<Vec<i64>> {
+            row.and_then(|row| table.key.iter().map(|column| row.int(column)).collect())
+        };
         let (first, last) = read.rows.split_at(read.from_start);
         let any = !read.complete || !raw_table::exists(self.conn, table.name);
         let missing = Missing { any, from: end(first.last()), to: end(last.first()) };
@@ -688,7 +698,7 @@ fn drafts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) ->
             message_id.is_some() && copy.text("message_id") == message_id
         });
         let files = attachments.remove(&id).unwrap_or_default();
-        let written = written_draft(reader, &row, (files, missing), sources);
+        let written = written_draft(reader, &row, (files, &missing), sources);
         by_account.entry(account).or_default().push(DraftData {
             from: row.text("from_address"),
             reply_to: written.reply_to.or_else(|| waiting(crate::waiting::REPLY)),
@@ -714,7 +724,7 @@ fn left_drafts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource
     let mut drafts = Vec::with_capacity(rows.len());
     for row in rows {
         let files = row.int("id").and_then(|id| attachments.remove(&id)).unwrap_or_default();
-        drafts.push(written_draft(reader, &row, (files, missing), sources));
+        drafts.push(written_draft(reader, &row, (files, &missing), sources));
     }
     drafts
 }
@@ -729,26 +739,38 @@ fn left_drafts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource
 fn written_draft(
     reader: &mut Reader<'_>,
     row: &RawRow,
-    (files, missing): (Vec<RawRow>, Missing),
+    (files, missing): (Vec<RawRow>, &Missing),
     sources: &mut HashMap<String, FileSource>,
 ) -> DraftData {
     let listed = row.text("files").and_then(|list| listed_files(&list, sources));
     let has_file_list = listed.is_some();
-    let read = files.iter().filter_map(|file| {
-        Some(AttachmentData {
+    let mut read = Vec::with_capacity(files.len());
+    // A row that makes no sense is as good as one that was not read.
+    let mut senseless = Vec::new();
+    for file in &files {
+        let place = file.int("ord");
+        let hash = file.bytes("content_hash").and_then(|hash| message_file(hash, sources));
+        let (Some(at), Some(hash)) = (place, hash) else {
+            senseless.push(place);
+            continue;
+        };
+        read.push((at, AttachmentData {
             filename: file.text_or_empty("filename"),
             mime: file.text_or_empty("mime"),
             inline_cid: file.text("inline_cid"),
             reduce_file_size: file.flag("reduce_file_size", false),
-            file: message_file(file.bytes("content_hash")?, sources)?,
-        })
-    });
-    let read: Vec<AttachmentData> = read.collect();
-    // A row that makes no sense is as good as one that was not read.
-    let is_whole = !missing.any && read.len() == files.len();
-    let may_be_unread = read.len() < files.len() || row.int("id").is_none_or(|id| missing.may_have(id));
+            file: hash,
+        }));
+    }
+    let is_whole = !missing.any && senseless.is_empty();
+    let may_be_unread = |place: i64| {
+        senseless.iter().any(|one| one.is_none_or(|one| one == place))
+            || row.int("id").is_none_or(|id| missing.may_have(&[id, place]))
+    };
+    // A draft is saved with its files numbered from 0.
+    let listed = listed.map(|files| (0..).zip(files).collect());
     let lists = FileLists { listed, read, is_whole };
-    let (attachments, disputed) = lists.of(AttachmentData::is_same_file, |_| may_be_unread);
+    let (attachments, disputed) = lists.of(AttachmentData::is_same_file, may_be_unread);
     reader.disputed_attachments.extend(disputed);
     DraftData {
         key: row.text_or_empty("key"),
@@ -906,10 +928,11 @@ fn templates(
         let read = files.remove(&id).unwrap_or_default();
         let listed: Option<Vec<TemplateFileRow>> = row.text("files").and_then(|list| serde_json::from_str(&list).ok());
         let has_file_list = listed.is_some();
-        let read = TemplateFileRow::in_order(read);
-        let is_same = |a: &TemplateFileRow, b: &TemplateFileRow| (a.id, &a.key) == (b.id, &b.key);
-        let lists = FileLists { listed, read, is_whole: !missing.any };
-        let (files, disputed) = lists.of(is_same, |file| missing.may_have(file.id));
+        let by_id = |files: Vec<TemplateFileRow>| files.into_iter().map(|file| (file.id, file)).collect();
+        let read = by_id(TemplateFileRow::in_order(read));
+        let is_same = |a: &TemplateFileRow, b: &TemplateFileRow| a.key == b.key;
+        let lists = FileLists { listed: listed.map(by_id), read, is_whole: !missing.any };
+        let (files, disputed) = lists.of(is_same, |id| missing.may_have(&[id]));
         if !disputed.is_empty() {
             let files = described(disputed);
             reader.disputed_templates.push(TemplateData { name: name.clone(), files, ..TemplateData::default() });

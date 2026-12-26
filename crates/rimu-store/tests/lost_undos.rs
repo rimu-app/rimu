@@ -137,6 +137,53 @@ fn an_undo_dropped_with_a_renumbered_mailbox_waits_for_the_next_reading() {
     }
 }
 
+/// Whatever was carried out so far is two days old by now, and the change that
+/// comes next lets go of what is no longer needed of it.
+///
+/// Inputs: the account and a free UID in its Trash for the message to change.
+fn two_days_later(f: &Fixture, uid: u32) {
+    let conn = rusqlite::Connection::open(f.dir.path().join("rimu.db")).unwrap();
+    conn.execute("UPDATE action SET done_at = done_at - 2 * 86400 WHERE state = 'done'", []).unwrap();
+    let id = format!("{uid}@x");
+    let parsed = ParsedMessage { message_id: id.clone(), subject: "Another".into(), ..Default::default() };
+    let another = f.store.ingest(&at(f.trash, uid), id.as_bytes(), &parsed).unwrap().doc_id;
+    let read = f.store.enqueue_set_flags(f.trash, another, Flags::SEEN, Flags::default(), 0, 0).unwrap().unwrap();
+    f.store.complete_action(read, None).unwrap();
+}
+
+/// What the user did since is not forgotten while the mailboxes are not read,
+/// however long that takes: a move settles the undo, and one that was undone
+/// does not.
+#[test]
+fn a_later_move_counts_however_late_the_mailboxes_are_read() {
+    for undone in [false, true] {
+        let f = Fixture::new();
+        let other = f.store.upsert_mailbox(f.account, "Other", None).unwrap();
+        let cursor = SyncCursor { uidvalidity: Some(1), uidnext: Some(100), highestmodseq: None };
+        f.store.set_sync_cursor(other, cursor).unwrap();
+        f.undone();
+        f.store.reset_mailbox(f.archive).unwrap();
+        assert!(f.store.begin_mailbox_generation(f.archive, 2, true).unwrap());
+        f.store.link_copy(&at(f.archive, 9), 1).unwrap();
+        let moved = f.store.enqueue_move(f.archive, 1, other, 0, 0).unwrap();
+        f.store.complete_copied_action(moved, 1, 20).unwrap();
+        if undone {
+            let back = f.store.reverse_action(moved, 0).unwrap().unwrap();
+            f.store.complete_copied_action(back, 2, 10).unwrap();
+        }
+        assert_eq!(f.take(), [], "the Inbox was not read yet");
+        two_days_later(&f, 30);
+        f.read();
+        let expected = if undone { vec![f.lost()] } else { vec![] };
+        assert_eq!([f.take(), f.take()], [expected, vec![]], "undone: {undone}");
+        two_days_later(&f, 31);
+        let conn = rusqlite::Connection::open(f.dir.path().join("rimu.db")).unwrap();
+        let kept: i64 =
+            conn.query_row("SELECT count(*) FROM action WHERE message_id = 1", [], |row| row.get(0)).unwrap();
+        assert_eq!(kept, 0, "undone: {undone}: nothing needs it now");
+    }
+}
+
 /// The message is found nowhere after that. It is lost for the undo if the
 /// opposite was never sent; otherwise nobody knows what became of it.
 #[test]

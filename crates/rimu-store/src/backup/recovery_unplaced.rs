@@ -1,7 +1,7 @@
 //! What a recovery does with things of an account that nobody can name.
 //!
-//! When the row of an account cannot be read, a backup says which one it was
-//! (`recovery_parts::name_unread_accounts`). An account that is newer than the
+//! When the row of an account cannot be read, or has no usable address, a
+//! backup says which one it was (`recovery_parts.rs`). An account that is newer than the
 //! backup is in none. What the user wrote in it stays all the same, as when an
 //! account is removed: a draft without an account, and a message that surely
 //! was not sent as the draft it was made from. Nothing of it goes out before the user
@@ -10,11 +10,12 @@
 
 use rimu_model::DocId;
 
-use super::data::{AccountData, DraftData, LocalData, OutboxData, OutboxFileData};
+use super::data::{AccountData, LocalData, OutboxData, OutboxFileData};
 use super::error::BackupError;
 use super::omissions::{LostFile, LostFiles};
 use super::restore::message_file;
 use super::summary::Counts;
+use super::validate;
 use crate::blobs::BlobStore;
 use crate::db::Store;
 use crate::outbox::{OutboxItem, OutboxState, RemovedOutgoing, MAY_HAVE_BEEN_DELIVERED};
@@ -25,11 +26,12 @@ use crate::{AttachedFile, DraftContent, OutboxId};
 /// when the server may have it or it cannot be read.
 pub type UnsentAsDraft<'a> = &'a mut dyn FnMut(&RemovedOutgoing) -> Option<DraftContent>;
 
-/// What was read of accounts that nobody can name, their drafts aside.
+/// What was read of accounts that nobody can name, their drafts aside, and the
+/// messages of others that have no usable sender or recipient.
 #[derive(Debug, Default)]
 pub(super) struct Unplaced {
-    /// Their messages in the outbox, each with the id the account had.
-    outbox: Vec<(AccountId, OutboxData)>,
+    /// The messages in the outbox, each with the id its account had.
+    pub outbox: Vec<(AccountId, OutboxData)>,
     /// How much there is of what cannot be put back.
     pub counts: Counts,
 }
@@ -45,35 +47,38 @@ pub(super) fn add(salvaged: &mut LocalData, unread: &[AccountData]) {
     salvaged.accounts.extend(unnamed);
 }
 
-/// Take the accounts without an address out of the salvaged data.
+/// Take the accounts out of the data that cannot be put back, as nothing says
+/// what their address is, and the messages of the others that cannot be sent.
 ///
-/// Input: the data. Their drafts stay in it, without an account: what belongs
-/// to a copy on a server is left out. Returns the rest.
-pub(super) fn take(salvaged: &mut LocalData) -> Unplaced {
-    let (named, unnamed) = std::mem::take(&mut salvaged.accounts).into_iter().partition(|one| !one.email.is_empty());
-    salvaged.accounts = named;
-    let unnamed: Vec<AccountData> = unnamed;
+/// Input: the data, before it is put back: that would drop them
+/// (`validate.rs`). The drafts of such accounts stay in it, without an account.
+/// Returns the rest.
+pub(super) fn take(data: &mut LocalData) -> Unplaced {
+    let accounts = std::mem::take(&mut data.accounts);
+    let (named, unnamed): (Vec<_>, Vec<_>) = accounts.into_iter().partition(validate::has_usable_address);
+    data.accounts = named;
     let mut unplaced = Unplaced::default();
+    for account in &mut data.accounts {
+        let messages = std::mem::take(&mut account.outbox);
+        let (good, others): (Vec<_>, Vec<_>) = messages.into_iter().partition(validate::can_be_sent);
+        account.outbox = good;
+        unplaced.outbox.extend(others.into_iter().map(|message| (AccountId(account.id), message)));
+    }
     for account in unnamed {
         let counts = &mut unplaced.counts;
         counts.accounts += 1;
+        counts.signatures += usize::from(!account.signature.trim().is_empty());
         counts.aliases += account.aliases.len();
         counts.rules += account.rules.len();
         counts.snoozes += account.snoozes.len();
         counts.invite_answers += account.invite_answers.len();
-        let drafts = account.drafts.into_iter();
-        salvaged.left_drafts.extend(drafts.map(|draft| DraftData {
-            message_id: None,
-            from: None,
-            copies: Vec::new(),
-            ..draft
-        }));
+        data.leave_drafts(account.drafts);
         unplaced.outbox.extend(account.outbox.into_iter().map(|message| (AccountId(account.id), message)));
     }
     unplaced
 }
 
-/// Keep the unsent messages of these accounts as drafts without an account.
+/// Keep these unsent messages as drafts without an account.
 ///
 /// Inputs: the new store, the message files, what [`take`] returned and what
 /// makes a draft of a message. One the server accepted is left out. Returns

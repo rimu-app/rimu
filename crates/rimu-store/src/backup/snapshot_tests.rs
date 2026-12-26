@@ -175,3 +175,18 @@ fn every_older_schema_can_be_read() {
         assert!(snapshot.data.accounts[0].signature_on_new);
     }
 }
+
+/// Rows are missing between the last one that was read from the start of a table
+/// and the first one read from its end. Those two were read, whoever they
+/// belong to.
+#[test]
+fn only_a_row_between_those_that_were_read_may_be_missing() {
+    let missing = Missing { any: true, from: Some(vec![2, 5]), to: Some(vec![4, 0]) };
+    let may_be = [[2, 6], [3, 0], [3, 900]];
+    let was_read = [[1, 9], [2, 0], [2, 5], [4, 0], [4, 1], [5, 0]];
+    assert!(may_be.iter().all(|key| missing.may_have(key)));
+    assert!(!was_read.iter().any(|key| missing.may_have(key)));
+    let open = Missing { any: true, from: None, to: None };
+    assert!(open.may_have(&[0, 0]));
+    assert!(!Missing { any: false, ..open }.may_have(&[0, 0]));
+}

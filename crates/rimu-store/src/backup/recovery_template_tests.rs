@@ -180,6 +180,33 @@ fn a_list_that_is_out_of_date_gives_a_template_no_file_back() {
     }
 }
 
+/// As before, where the file that was replaced is one of many of the same
+/// template and its row could be read.
+#[test]
+fn a_file_of_a_template_is_not_put_back_in_the_place_of_one_that_was_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let places = places(dir.path());
+    let store = Store::open(&places.store).unwrap();
+    let (old, many) = (file(&store, "old.txt"), file(&store, "many.txt"));
+    let mut files = vec![many.clone(); 300];
+    files[0] = old;
+    save(&store, None, "A", "A", &files);
+    let sql = "SELECT files FROM template";
+    let list: String = store.read(|conn| Ok(conn.query_row(sql, [], |row| row.get(0))?)).unwrap();
+    let sql = "UPDATE template_file SET filename = 'many.txt', key = ?1 WHERE position = 0";
+    assert_eq!(store.write(|tx| Ok(tx.execute(sql, [&many.key])?)).unwrap(), 1);
+    store.write(|tx| Ok(tx.execute("UPDATE template SET files = ?1", [list])?)).unwrap();
+    spoil_middle(store, &places.store, "template_file");
+    let report = recover(&places, NOW).unwrap();
+    let store = Store::open(&places.store).unwrap();
+    let files = &store.templates().unwrap()[0].files;
+    assert!(!files.is_empty() && files.len() < 300, "{} files", files.len());
+    assert!(files.iter().all(|file| file.filename == "many.txt"), "{:?}", files[0]);
+    let lost = |name: &str| LostFile::TemplateFile { template: "A".into(), filename: name.into() };
+    let expected = std::iter::once("old.txt").chain(vec!["many.txt"; 299 - files.len()]).map(lost);
+    assert_eq!(report.lost, LostFiles::from_iter(expected));
+}
+
 /// Set the lists of files of the templates to unknown, as in a database that
 /// was damaged before there were any.
 fn forget_lists(store: &Store) {
