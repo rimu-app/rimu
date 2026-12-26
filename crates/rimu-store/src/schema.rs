@@ -96,6 +96,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0091_draft_files.sql"),
     include_str!("../migrations/0092_lost_undos.sql"),
     include_str!("../migrations/0093_synthetic_ids.sql"),
+    include_str!("../migrations/0094_arrived_mail.sql"),
 ];
 
 /// The newest schema version this build knows.
