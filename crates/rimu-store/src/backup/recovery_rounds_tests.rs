@@ -107,14 +107,14 @@ fn take(store: &Store, step: Step, round: usize) {
 ///
 /// Inputs: the damaged tables, the templates before the damage, those in the
 /// backup and the keys of the removed ones. The list of templates says what
-/// there is; without it, the backup does, but for what was removed.
-/// The files likewise.
+/// there is and which files each has; without it, the backup does, but for
+/// what was removed, and the list of files says which they are.
 fn expected(damaged: &[&str], before: &Contents, backup: &Contents, removed: &BTreeSet<String>) -> (Contents, usize) {
     let (list, files) = (damaged.contains(&"template"), damaged.contains(&"template_file"));
     let mut left: Contents = if list { backup.clone() } else { before.clone() };
     left.retain(|key, _| !removed.contains(key));
     for (key, content) in &mut left {
-        let source = if files { backup } else { before };
+        let source = if list && files { backup } else { before };
         content.2 = source.get(key).map(|one| one.2.clone()).unwrap_or_default();
     }
     let nobodys = before.iter().filter(|(key, _)| list && !files && !left.contains_key(*key));

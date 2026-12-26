@@ -422,8 +422,9 @@ fn lost_files(expected: &[(&str, &str)]) -> LostFiles {
 }
 
 /// Only the list of templates' files is damaged. The templates are those of
-/// the damaged database, and get their files back from the backup also when
-/// renamed or edited since. One the user deleted stays deleted.
+/// the damaged database with their files, also when renamed or edited since,
+/// and the backup gives the bytes that are gone. One the user deleted stays
+/// deleted.
 #[test]
 fn files_go_back_to_the_templates_that_are_left() {
     for gone_from_disk in [false, true] {
@@ -469,15 +470,17 @@ fn forget_template_keys(store: &Store) {
     store.write(|tx| Ok(tx.execute_batch(sql)?)).unwrap();
 }
 
-/// A file goes back to its template by the permanent key, whatever became of
-/// name and text. In a database and a backup from before these keys nothing
-/// says which template it belonged to when they differ, or when a new one has
-/// the name of one that is gone, files and all: it is told as lost, and no
-/// template is added for it.
+/// A template has the files its row lists, whatever became of its name and
+/// text, and with or without a permanent key. In a database that was damaged
+/// before there were such lists nobody knows whether it still had those of the
+/// backup: they are told as lost, and no template is added for them. With the
+/// keys it is certain at least that a template that is gone took its files along.
 #[test]
 fn a_file_without_a_clear_template_is_told_as_lost() {
     let ways = ["rewritten", "made anew", "two alike"];
-    for (way, keys) in ways.iter().flat_map(|way| [(*way, true), (*way, false)]) {
+    let known = [(true, true), (false, true), (true, false), (false, false)];
+    for (way, (keys, lists)) in ways.iter().flat_map(|way| known.map(|known| (*way, known))) {
+        let case = format!("{way}, keys: {keys}, lists: {lists}");
         let dir = tempfile::tempdir().unwrap();
         let places = places(dir.path());
         let store = full_store(&places.store);
@@ -507,22 +510,31 @@ fn a_file_without_a_clear_template_is_told_as_lost() {
         if !keys {
             forget_template_keys(&store);
         }
+        if !lists {
+            store.write(|tx| Ok(tx.execute_batch("UPDATE template SET files = NULL")?)).unwrap();
+        }
         spoil_table(store, &places.store, "template_file");
 
         let report = recover(&places, NOW).unwrap();
-        // With the keys it is certain that the template made anew is another.
-        let lost: &[(&str, &str)] = if keys { &[] } else { &[("Old", "old.txt")] };
-        assert_eq!(report.lost, lost_files(lost), "{way}, keys: {keys}");
+        let lost: &[(&str, &str)] = match (lists, keys, way) {
+            (true, _, _) => &[],
+            (false, false, _) => &[("Offer", "price.pdf"), ("Old", "old.txt")],
+            (false, true, "rewritten") => &[("Offer", "price.pdf"), ("New", "old.txt")],
+            // It is another one.
+            (false, true, "made anew") => &[("Offer", "price.pdf")],
+            (false, true, _) => &[("Offer", "price.pdf"), ("One", "old.txt")],
+        };
+        assert_eq!(report.lost, lost_files(lost), "{case}");
         let left = templates(&Store::open(&places.store).unwrap());
         let files = |name: &str| -> &[&str] {
             match name {
-                "Offer" => &["price.pdf"],
-                "New" | "One" if keys => &["old.txt"],
+                "Offer" if lists => &["price.pdf"],
+                "New" | "One" if lists => &["old.txt"],
                 _ => &[],
             }
         };
         let expected: Vec<(&str, &[&str])> = expected.iter().map(|name| (*name, files(name))).collect();
-        assert_eq!(left, list(&expected), "{way}, keys: {keys}");
+        assert_eq!(left, list(&expected), "{case}");
     }
 }
 

@@ -249,6 +249,11 @@ pub struct DraftData {
     pub copies: Vec<DraftCopyData>,
     /// Its attachments, in order.
     pub attachments: Vec<AttachmentData>,
+    /// Whether they are from the list in the draft's own row, and so certain
+    /// when the table of the files could not be read whole. Only in what a
+    /// recovery salvaged (`LocalData::forget_file_lists`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_file_list: bool,
 }
 
 /// A copy of a draft that Rimu itself put on the server.
@@ -352,6 +357,10 @@ pub struct TemplateData {
     /// files of an earlier version.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub key: String,
+    /// Whether its files are from the list in its own row, as
+    /// [`DraftData::has_file_list`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_file_list: bool,
 }
 
 /// A file of a template.
@@ -464,6 +473,13 @@ impl LocalData {
     /// Every draft, in an account or without one, to change it.
     pub fn all_drafts_mut(&mut self) -> impl Iterator<Item = &mut DraftData> {
         self.accounts.iter_mut().flat_map(|account| &mut account.drafts).chain(&mut self.left_drafts)
+    }
+
+    /// Forget which files are from a list in the row of what has them. A backup
+    /// does not say it: only a recovery asks, of what it salvaged itself.
+    pub(super) fn forget_file_lists(&mut self) {
+        self.all_drafts_mut().for_each(|draft| draft.has_file_list = false);
+        self.templates.iter_mut().for_each(|template| template.has_file_list = false);
     }
 
     /// The hashes of the files the data refers to, each once, in the order

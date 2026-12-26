@@ -391,14 +391,12 @@ fn rebuild(
     let ids = backup.as_ref().map_or(salvaged.header.ids, |backup| salvaged.header.ids.max(backup.header.ids));
     store.raise_mail_ids(ids)?;
     let directory = places.store.join(TEMPLATE_FILES_DIR);
-    let lost_files = recovery_templates::settle(
-        salvaged.data_mut(),
+    let mut lost_files = recovery_templates::settle(
+        &salvaged.data,
         backup.as_mut().map(Backup::data_mut),
         (&plan.unread_templates, &plan.removed_templates),
         &plan.incomplete,
-        &directory,
     );
-    let mut lost_files = lost_files;
     // What goes in with the salvaged data and is from the backup.
     let mut taken = Counts::default();
     if let Some(backup) = &mut backup {
@@ -418,7 +416,9 @@ fn rebuild(
             }
             None => recovery_rules::doubt_all(salvaged.data_mut(), backup.data_mut(), &mut incomplete),
         }
-        let unclear = recovery_drafts::settle(salvaged.data_mut(), backup.data_mut(), &plan.incomplete, messages);
+        let made_at = backup.header.created_at;
+        let unclear =
+            recovery_drafts::settle(salvaged.data_mut(), (backup.data_mut(), made_at), &plan.incomplete, messages);
         lost_files.join(&unclear);
         recovery_outbox::settle(salvaged.data_mut(), backup.data_mut(), &plan.incomplete);
         taken.rules = recovery_rules::settle(salvaged.data_mut(), backup.data_mut(), &incomplete);

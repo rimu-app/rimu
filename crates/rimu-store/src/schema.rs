@@ -93,6 +93,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0088_stored_stand_ins.sql"),
     include_str!("../migrations/0089_rule_keys.sql"),
     include_str!("../migrations/0090_snooze_keys.sql"),
+    include_str!("../migrations/0091_draft_files.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -252,6 +253,181 @@ mod tests {
         let sql = "SELECT count(DISTINCT key) FROM (SELECT key FROM draft UNION ALL SELECT key FROM left_draft
                                                     UNION ALL SELECT key FROM outbox) WHERE length(key) = 32";
         assert_eq!(conn.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap(), 9);
+    }
+
+    /// Drafts from before there was a list of their files in their own row get
+    /// it, in order, and it follows every change of the files.
+    #[test]
+    fn stored_drafts_list_their_files() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("draft_file_list")).unwrap();
+        migrate_to(&conn, version as u32);
+        conn.execute_batch("INSERT INTO account (id, email) VALUES (1, 'me@example.com')").unwrap();
+        for table in ["draft", "left_draft"] {
+            let account = if table == "draft" { ("account_id, ", "1, ") } else { ("", "") };
+            conn.execute_batch(&format!(
+                "INSERT INTO {table} (id, {0}updated_at) VALUES (1, {1}0), (2, {1}0);
+                 INSERT INTO {table}_attachment
+                     (draft_id, ord, filename, mime, inline_cid, content_hash, reduce_file_size)
+                 VALUES (1, 10, 'last \"x\".txt', 'text/plain', NULL, x'0A', 0),
+                        (1, 2, 'first.png', 'image/png', 'a@x', x'FF', 1);",
+                account.0, account.1
+            ))
+            .unwrap();
+        }
+        migrate(&mut conn).unwrap();
+        let listed = |conn: &Connection, table: &str| -> Vec<Vec<serde_json::Value>> {
+            let mut stmt = conn.prepare(&format!("SELECT files FROM {table} ORDER BY id")).unwrap();
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0)).unwrap();
+            rows.map(|list| serde_json::from_str(&list.unwrap()).unwrap()).collect()
+        };
+        let file = |filename: &str, mime: &str, cid: Option<&str>, file: &str, reduce: bool| {
+            serde_json::json!({
+                "filename": filename, "mime": mime, "inline_cid": cid, "reduce_file_size": reduce, "file": file
+            })
+        };
+        let first = file("first.png", "image/png", Some("a@x"), "ff", true);
+        let last = file("last \"x\".txt", "text/plain", None, "0a", false);
+        let renamed = file("new.png", "image/png", Some("a@x"), "ff", true);
+        for table in ["draft", "left_draft"] {
+            assert_eq!(listed(&conn, table), [vec![first.clone(), last.clone()], vec![]], "{table}");
+            for (change, expected) in [
+                ("UPDATE {} SET filename = 'new.png' WHERE ord = 2", [vec![renamed.clone(), last.clone()], vec![]]),
+                ("UPDATE {} SET draft_id = 2 WHERE ord = 2", [vec![last.clone()], vec![renamed.clone()]]),
+                ("DELETE FROM {} WHERE draft_id = 1", [vec![], vec![renamed.clone()]]),
+            ] {
+                conn.execute_batch(&change.replace("{}", &format!("{table}_attachment"))).unwrap();
+                assert_eq!(listed(&conn, table), expected, "{table}: {change}");
+            }
+            conn.execute_batch(&format!("DELETE FROM {table} WHERE id = 2")).unwrap();
+            assert_eq!(listed(&conn, table), [Vec::<serde_json::Value>::new()], "{table}");
+            // An unknown list stays unknown, whatever is written.
+            conn.execute_batch(&format!(
+                "UPDATE {table} SET files = NULL;
+                 INSERT INTO {table}_attachment (draft_id, ord, filename, mime, content_hash)
+                 VALUES (1, 0, 'a', 'b', x'01');"
+            ))
+            .unwrap();
+            let unknown = format!("SELECT files IS NULL FROM {table}");
+            assert!(conn.query_row(&unknown, [], |row| row.get::<_, bool>(0)).unwrap(), "{table}");
+        }
+    }
+
+    /// Templates from before the list get it too, in order, and it follows
+    /// every change of the files.
+    #[test]
+    fn stored_templates_list_their_files() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        let version = MIGRATIONS.iter().position(|script| script.contains("template_file_list")).unwrap();
+        migrate_to(&conn, version as u32);
+        conn.execute_batch(
+            "INSERT INTO template (id, name, name_key, markdown) VALUES (1, 'A', 'a', ''), (2, 'B', 'b', '');
+             INSERT INTO template_file (id, template_id, position, filename, mime, size, key) VALUES
+                 (1, 1, 1, 'last', 'm', 1, 'k1'), (2, 1, 0, 'first', 'm', 1, 'k2'), (3, 1, 1, 'last', 'm', 1, 'k1');",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let listed = |conn: &Connection| -> Vec<Vec<serde_json::Value>> {
+            let mut stmt = conn.prepare("SELECT files FROM template ORDER BY id").unwrap();
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0)).unwrap();
+            rows.map(|list| serde_json::from_str(&list.unwrap()).unwrap()).collect()
+        };
+        let file = |id: i64, filename: &str, key: &str| {
+            serde_json::json!({ "id": id, "filename": filename, "mime": "m", "key": key })
+        };
+        let (first, last, again) = (file(2, "first", "k2"), file(1, "last", "k1"), file(3, "last", "k1"));
+        assert_eq!(listed(&conn), [vec![first.clone(), last.clone(), again.clone()], vec![]]);
+        let new = file(4, "new", "k4");
+        for (change, expected) in [
+            (
+                "UPDATE template_file SET template_id = 2 WHERE id = 2",
+                [vec![last.clone(), again.clone()], vec![first.clone()]],
+            ),
+            (
+                "INSERT INTO template_file (id, template_id, position, filename, mime, size, key)
+                 VALUES (4, 2, 1, 'new', 'm', 1, 'k4')",
+                [vec![last.clone(), again.clone()], vec![first.clone(), new.clone()]],
+            ),
+            ("DELETE FROM template_file WHERE id IN (1, 2)", [vec![again.clone()], vec![new.clone()]]),
+        ] {
+            conn.execute_batch(change).unwrap();
+            assert_eq!(listed(&conn), expected, "{change}");
+        }
+        conn.execute_batch(
+            "UPDATE template SET files = NULL WHERE id = 1; DELETE FROM template_file WHERE template_id = 1;
+             DELETE FROM template WHERE id = 2;",
+        )
+        .unwrap();
+        let unknown = conn.query_row("SELECT files IS NULL FROM template", [], |row| row.get::<_, bool>(0));
+        assert!(unknown.unwrap(), "an unknown list stays unknown, whatever is written");
+    }
+
+    /// Where a table of files is damaged already, nothing gets a list that
+    /// looks certain. A page that cannot be read stops the migration, and the
+    /// store counts as damaged, or leaves the lists unknown; so does one that
+    /// can, with its rows out of order so that some are not found.
+    #[test]
+    fn rows_with_a_damaged_table_of_files_list_none_for_certain() {
+        use std::os::unix::fs::FileExt;
+        let tables =
+            [("draft", "draft_attachment"), ("left_draft", "left_draft_attachment"), ("template", "template_file")];
+        for (damaged, files) in tables {
+            for is_readable in [false, true] {
+                let case = format!("{files}, readable: {is_readable}");
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("test.db");
+                let conn = Connection::open(&path).unwrap();
+                let version = MIGRATIONS.iter().position(|script| script.contains("draft_file_list")).unwrap() as u32;
+                migrate_to(&conn, version);
+                conn.pragma_update(None, "user_version", version).unwrap();
+                conn.execute_batch(
+                    "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
+                     INSERT INTO draft (id, account_id, updated_at) VALUES (1, 1, 0), (2, 1, 0);
+                     INSERT INTO left_draft (id, updated_at) VALUES (1, 0), (2, 0);
+                     INSERT INTO template (id, name, name_key, markdown) VALUES (1, 'A', 'a', ''), (2, 'B', 'b', '');
+                     INSERT INTO draft_attachment (draft_id, ord, filename, mime, content_hash)
+                     VALUES (1, 0, 'a', 'b', x'01'), (2, 0, 'c', 'd', x'02');
+                     INSERT INTO left_draft_attachment (draft_id, ord, filename, mime, content_hash)
+                     VALUES (1, 0, 'a', 'b', x'01'), (2, 0, 'c', 'd', x'02');
+                     INSERT INTO template_file (template_id, position, filename, mime, size, key)
+                     VALUES (1, 0, 'a', 'b', 1, 'k1'), (2, 0, 'c', 'd', 1, 'k2');",
+                )
+                .unwrap();
+                let page = "SELECT (rootpage - 1) * page_size, page_size FROM sqlite_master, pragma_page_size
+                            WHERE name = ?1";
+                let (start, size): (i64, i64) =
+                    conn.query_row(page, [files], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+                conn.close().unwrap();
+                let file = std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
+                if is_readable {
+                    // The places of the two rows on the page, after its header.
+                    let mut places = [0; 4];
+                    file.read_exact_at(&mut places, start as u64 + 8).unwrap();
+                    places.rotate_left(2);
+                    file.write_all_at(&places, start as u64 + 8).unwrap();
+                } else {
+                    file.write_all_at(&vec![0xAA; size as usize], start as u64).unwrap();
+                }
+                drop(file);
+                let mut conn = Connection::open(&path).unwrap();
+                match migrate(&mut conn) {
+                    Ok(_) => {
+                        for (table, _) in tables {
+                            let sql = format!("SELECT count(*) FROM {table} WHERE files IS NULL");
+                            let unknown: i64 = conn.query_row(&sql, [], |row| row.get(0)).unwrap();
+                            assert_eq!(unknown, if table == damaged { 2 } else { 0 }, "{case}: {table}");
+                        }
+                    }
+                    Err(error) => {
+                        assert!(!is_readable, "{case}: {error:?}");
+                        assert_eq!(error.problem(), Some(crate::StoreProblem::Damaged), "{case}");
+                        assert_eq!(version_of(&conn).unwrap(), version, "{case}");
+                    }
+                }
+            }
+        }
     }
 
     /// Rules from before there were permanent keys get one each. A key never
@@ -932,6 +1108,15 @@ mod tests {
                 "draft_gets_key",
                 "left_draft_gets_key",
                 "outbox_gets_key",
+                "draft_file_added",
+                "draft_file_changed",
+                "draft_file_removed",
+                "left_draft_file_added",
+                "left_draft_file_changed",
+                "left_draft_file_removed",
+                "template_file_added",
+                "template_file_changed",
+                "template_file_removed",
                 "rule_by_key",
                 "rule_gets_key",
                 "rule_condition_added",
