@@ -30,7 +30,8 @@ public protocol RulesService: AnyObject, Sendable {
     /// - Throws: `RuleError.Invalid` with the reason when it cannot be saved as it is.
     func restoreRule(ruleId: Int64, draft: RuleDraftInfo, before: [Int64]) throws -> [Int64]
 
-    /// Replace a rule's content; its account and position stay.
+    /// Replace a rule's content and account; it keeps its id and place, or
+    /// runs after the other account's rules when it changes accounts.
     ///
     /// - Parameters:
     ///   - ruleId: The rule.

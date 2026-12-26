@@ -410,9 +410,6 @@ pub enum RuleProblem {
     /// The action at this position labels with or moves to the Inbox itself.
     #[error("action {} points at the Inbox", .0 + 1)]
     TargetIsInbox(usize),
-    /// An update names another account than the rule's own.
-    #[error("a rule cannot be moved to another account")]
-    AccountChanged,
 }
 
 /// What can go wrong when a rule is saved or tried out.
@@ -527,30 +524,32 @@ impl Store {
         Ok(restored?)
     }
 
-    /// Replace a rule's name, switch, mode, conditions and actions; its
-    /// position stays. Conditions and actions that are as they were are not
-    /// written again, so the rule keeps its revision (migration 0089).
+    /// Replace a rule's name, switch, mode, conditions, actions and account.
+    /// It keeps its id, and its position unless it changes accounts: then it
+    /// runs after the other account's rules. All of it or nothing. Conditions
+    /// and actions that are as they were are not written again, so the rule
+    /// keeps its revision (migration 0089).
     ///
-    /// Inputs: the rule's id and its new content, for the same account.
-    /// Returns [`RuleError::Invalid`] when it cannot be saved as it is, or
-    /// [`StoreError::NotFound`] for an unknown rule.
+    /// Inputs: the rule's id and its new content. Returns
+    /// [`RuleError::Invalid`] when it cannot be saved as it is, or
+    /// [`StoreError::NotFound`] for an unknown rule or account.
     pub fn update_rule(&self, id: RuleId, draft: &RuleDraft) -> std::result::Result<(), RuleError> {
         draft.check()?;
         let updated = self.write(|tx| {
-            let account: i64 = tx
-                .query_row("SELECT account_id FROM rule WHERE id = ?1", [id.0], |row| row.get(0))
-                .optional()?
-                .ok_or(StoreError::NotFound("rule"))?;
-            if account != draft.account.0 {
-                return Ok(Err(RuleProblem::AccountChanged));
-            }
+            require_account(tx, draft.account)?;
             if let Err(problem) = check_mailboxes(tx, draft)? {
                 return Ok(Err(problem));
             }
-            tx.execute(
-                "UPDATE rule SET name = ?2, enabled = ?3, match_mode = ?4 WHERE id = ?1",
-                params![id.0, draft.name.trim(), draft.enabled, draft.mode.as_str()],
+            let changed = tx.execute(
+                "UPDATE rule SET name = ?2, enabled = ?3, match_mode = ?4, account_id = ?5,
+                     position = CASE WHEN account_id = ?5 THEN position
+                         ELSE (SELECT coalesce(max(position), 0) + 1 FROM rule WHERE account_id = ?5) END
+                 WHERE id = ?1",
+                params![id.0, draft.name.trim(), draft.enabled, draft.mode.as_str(), draft.account.0],
             )?;
+            if changed == 0 {
+                return Err(StoreError::NotFound("rule"));
+            }
             // One that cannot be read is replaced: that is how it is mended.
             let stored = load_rules(tx, None, Some(id)).ok().and_then(|mut rules| rules.pop());
             if !stored.is_some_and(|rule| has_parts(&rule, draft)) {
@@ -618,11 +617,7 @@ fn insert_rule(
     id: Option<RuleId>,
     draft: &RuleDraft,
 ) -> Result<std::result::Result<RuleId, RuleProblem>> {
-    let known: bool =
-        tx.query_row("SELECT EXISTS (SELECT 1 FROM account WHERE id = ?1)", [draft.account.0], |r| r.get(0))?;
-    if !known {
-        return Err(StoreError::NotFound("account"));
-    }
+    require_account(tx, draft.account)?;
     if let Err(problem) = check_mailboxes(tx, draft)? {
         return Ok(Err(problem));
     }
@@ -634,6 +629,15 @@ fn insert_rule(
     let id = RuleId(tx.last_insert_rowid());
     write_parts(tx, id, draft)?;
     Ok(Ok(id))
+}
+
+/// Check that an account exists.
+///
+/// Inputs: the transaction and the account. Returns [`StoreError::NotFound`] when it does not.
+fn require_account(tx: &Transaction<'_>, account: AccountId) -> Result<()> {
+    let known: bool =
+        tx.query_row("SELECT EXISTS (SELECT 1 FROM account WHERE id = ?1)", [account.0], |row| row.get(0))?;
+    if known { Ok(()) } else { Err(StoreError::NotFound("account")) }
 }
 
 /// The ids of an account's rules in running order.
@@ -927,16 +931,56 @@ mod tests {
         assert_eq!((stored.name.as_str(), stored.enabled, stored.position), ("A2", true, 2), "the position stays");
         assert_eq!(stored.actions, changed.actions);
         assert!(matches!(store.update_rule(RuleId(999), &changed), Err(RuleError::Store(StoreError::NotFound(_)))));
-        assert!(matches!(
-            store.update_rule(a, &RuleDraft { account: other, ..changed.clone() }),
-            Err(RuleError::Invalid(RuleProblem::AccountChanged))
-        ));
 
         assert!(store.delete_rule(d).unwrap());
         assert!(!store.delete_rule(d).unwrap());
         assert!(matches!(store.rule(d), Err(StoreError::NotFound(_))));
         store.remove_account(account).unwrap();
         assert_eq!(names(None), ["Work"], "an account's rules go with it");
+    }
+
+    #[test]
+    fn a_rule_changes_accounts_as_one_and_the_same_rule() {
+        let (_dir, store, account, label) = fixture();
+        let other = store.add_account("work@example.com", "Work").unwrap();
+        let elsewhere = store.upsert_mailbox(other, "Lists", None).unwrap();
+        let named = |name: &str| RuleDraft { name: name.into(), ..draft(account, label) };
+        let [a, b] = ["A", "B"].map(|name| store.create_rule(&named(name)).unwrap());
+        let there = RuleDraft { account: other, actions: vec![RuleAction::MoveTo(Some(elsewhere))], ..named("A") };
+        let c = store.create_rule(&RuleDraft { name: "C".into(), ..there.clone() }).unwrap();
+        let ids = |account| store.rules(Some(account)).unwrap().iter().map(|rule| rule.id).collect::<Vec<_>>();
+        let unchanged = |store: &Store| {
+            assert_eq!(store.rule(a).unwrap().account, account);
+            assert_eq!((ids(account), ids(other)), (vec![a, b], vec![c]));
+        };
+
+        // A label of the account it leaves is none of the other one.
+        assert!(matches!(
+            store.update_rule(a, &RuleDraft { account: other, ..named("A") }),
+            Err(RuleError::Invalid(RuleProblem::NoMailbox(_)))
+        ));
+        unchanged(&store);
+        assert!(matches!(
+            store.update_rule(a, &RuleDraft { account: AccountId(999), actions: vec![RuleAction::Star], ..named("A") }),
+            Err(RuleError::Store(StoreError::NotFound("account")))
+        ));
+        // Its actions cannot be written: it is still whole where it was.
+        let trigger = "CREATE TRIGGER refuse BEFORE INSERT ON rule_action BEGIN SELECT raise(ABORT, 'no'); END;";
+        store.write(|tx| Ok(tx.execute_batch(trigger)?)).unwrap();
+        assert!(matches!(store.update_rule(a, &there), Err(RuleError::Store(_))));
+        unchanged(&store);
+        store.write(|tx| Ok(tx.execute_batch("DROP TRIGGER refuse;")?)).unwrap();
+
+        // Saved twice, it is there once.
+        for _ in 0..2 {
+            store.update_rule(a, &there).unwrap();
+            assert_eq!((ids(account), ids(other)), (vec![b], vec![c, a]));
+        }
+        assert_eq!(store.rule(a).unwrap().actions, there.actions);
+
+        assert!(store.delete_rule(a).unwrap());
+        assert!(matches!(store.update_rule(a, &named("A")), Err(RuleError::Store(StoreError::NotFound("rule")))));
+        assert_eq!((ids(account), ids(other)), (vec![b], vec![c]));
     }
 
     #[test]

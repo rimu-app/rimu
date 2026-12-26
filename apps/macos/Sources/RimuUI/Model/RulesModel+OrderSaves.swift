@@ -18,38 +18,49 @@ struct RuleOrderState {
 }
 
 /// Saving the order of an account's rules. The changes of one account are
-/// made one after the other, and do not wait for those of another.
+/// made one after the other, and do not wait for those of another, except
+/// one that is about both.
 extension RulesModel {
-    /// Make a change to an account's rules after the ones asked for before
-    /// it, then read the list again unless another one still waits.
+    /// Make a change to the rules of an account, or of two, after the ones
+    /// asked for before it, then read the list again unless another one still
+    /// waits. It joins both lines in one step, so no two changes wait for each other.
     ///
     /// - Parameters:
-    ///   - accountID: The account.
+    ///   - accountIDs: The accounts.
     ///   - change: Makes the change.
     /// - Returns: What `change` returned, once the list was read.
     func inTurn<T: Sendable>(
-        ofAccount accountID: Int64, _ change: @escaping @MainActor () async -> T
+        ofAccounts accountIDs: Set<Int64>, _ change: @escaping @MainActor () async -> T
     ) -> Task<T, Never> {
-        var state: RuleOrderState = orders[accountID] ?? RuleOrderState()
-        let previous: Task<Void, Never>? = state.last
-        if state.waiting == 0 {
-            // Nothing is under way: what is shown is what the store has.
-            state.confirmed = order(ofAccount: accountID)
+        let previous: [Task<Void, Never>] = accountIDs.compactMap { orders[$0]?.last }
+        for accountID in accountIDs {
+            var state: RuleOrderState = orders[accountID] ?? RuleOrderState()
+            if state.waiting == 0 {
+                // Nothing is under way: what is shown is what the store has.
+                state.confirmed = order(ofAccount: accountID)
+            }
+            state.waiting += 1
+            state.changes += 1
+            orders[accountID] = state
         }
-        state.waiting += 1
-        state.changes += 1
-        orders[accountID] = state
         let task: Task<T, Never> = Task {
-            await previous?.value
+            for change in previous {
+                await change.value
+            }
             let result: T = await change()
-            orders[accountID]?.waiting -= 1
-            orders[accountID]?.changes += 1
-            if orders[accountID]?.waiting == 0 {
+            for accountID in accountIDs {
+                orders[accountID]?.waiting -= 1
+                orders[accountID]?.changes += 1
+            }
+            if accountIDs.allSatisfy({ orders[$0]?.waiting == 0 }) {
                 await load()
             }
             return result
         }
-        orders[accountID]?.last = Task { _ = await task.value }
+        let last: Task<Void, Never> = Task { _ = await task.value }
+        for accountID in accountIDs {
+            orders[accountID]?.last = last
+        }
         return task
     }
 
@@ -68,7 +79,7 @@ extension RulesModel {
         orders[accountID, default: RuleOrderState()].wanted = wanted
         orders[accountID]?.moves += 1
         let move: Int = orders[accountID]?.moves ?? 0
-        let turn: Task<Bool, Never> = inTurn(ofAccount: accountID) { [self] in
+        let turn: Task<Bool, Never> = inTurn(ofAccounts: [accountID]) { [self] in
             await storeWantedOrder(ofAccount: accountID, move: move)
         }
         show(order: wanted)

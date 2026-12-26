@@ -86,12 +86,12 @@ extension AppModel {
         let before: [Int64] = Array(removed.order.prefix { $0 != rule.id })
         let service: MailService = self.service
         let rules: RulesModel = self.rules
-        let restored: Result<Void, Error> = await rules.inTurn(ofAccount: rule.accountId) {
+        let restored: Result<Void, Error> = await rules.inTurn(ofAccounts: [rule.accountId]) {
             do {
                 let order: [Int64] = try await Background.run {
                     try service.restoreRule(ruleId: rule.id, draft: draft, before: before)
                 }
-                rules.putBack(rule, order: order)
+                rules.showStored(rule, order: order)
                 return .success(())
             } catch {
                 return .failure(error)
@@ -145,36 +145,38 @@ extension AppModel {
         rules.editor = nil
     }
 
-    /// Save the editor's rule (Save, Return) and close the editor; with
-    /// "Apply to mail already in the Inbox" on, the saved rule then runs on
-    /// the Inbox in the background. A failure keeps the editor open and
-    /// shows the error toast "Couldn't save the rule", whose Retry saves again.
+    /// Save the editor's rule (Save, Return) once the changes given before it
+    /// are made, and close the editor; the list shows what was saved also
+    /// when it cannot be read. With "Apply to mail already in the Inbox" on,
+    /// the saved rule then runs on the Inbox in the background. A failure keeps
+    /// the editor open and shows the error toast "Couldn't save the rule",
+    /// whose Retry saves again.
     public func saveRuleEditor() async {
         guard let editor = rules.editor, editor.canSave else {
             return
         }
         let draft: RuleDraftInfo = editor.draft
-        let (ruleID, originalAccountID): (Int64?, Int64?) = (editor.ruleID, editor.originalAccountID)
+        let ruleID: Int64? = editor.ruleID
         let service: MailService = self.service
+        let rules: RulesModel = self.rules
         editor.isSaving = true
-        let saved: Int64
-        do {
-            saved = try await Background.run {
+        // A rule that changes accounts leaves the order of the one and joins that of the other.
+        let accountIDs: Set<Int64> = Set([draft.accountId, editor.originalAccountID].compactMap { $0 })
+        let saved: Int64? = await rules.inTurn(ofAccounts: accountIDs) {
+            let saved: Int64? = try? await Background.run {
                 guard let ruleID else {
                     return try service.createRule(draft: draft)
                 }
-                if originalAccountID == draft.accountId {
-                    try service.updateRule(ruleId: ruleID, draft: draft)
-                    return ruleID
-                }
-                // A rule cannot change accounts: it is saved as a new rule
-                // of the other account (after that account's rules) and the old one goes.
-                let created: Int64 = try service.createRule(draft: draft)
-                _ = try service.deleteRule(ruleId: ruleID)
-                return created
+                try service.updateRule(ruleId: ruleID, draft: draft)
+                return ruleID
             }
-        } catch {
-            editor.isSaving = false
+            if let saved {
+                rules.showSaved(saved, as: draft)
+            }
+            return saved
+        }.value
+        editor.isSaving = false
+        guard let saved else {
             // From here on the toast is about this rule.
             rules.refusedOrders = [:]
             showErrorToast(.mailRuleNotSaved) { [weak self] in
@@ -182,13 +184,11 @@ extension AppModel {
             }
             return
         }
-        editor.isSaving = false
         let applies: Bool = editor.appliesToInbox
         editor.stopCounting()
         if rules.editor === editor {
             rules.editor = nil
         }
-        await rules.load()
         if applies {
             Task { await self.applyRuleToInbox(saved, name: draft.name, accountID: draft.accountId) }
         }

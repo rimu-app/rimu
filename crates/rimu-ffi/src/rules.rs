@@ -337,8 +337,6 @@ pub enum RuleProblem {
         /// The action's place in the rule.
         index: u32,
     },
-    /// An update names another account than the rule's own.
-    AccountChanged,
 }
 
 impl From<rimu_store::RuleProblem> for RuleProblem {
@@ -352,7 +350,6 @@ impl From<rimu_store::RuleProblem> for RuleProblem {
             rimu_store::RuleProblem::TestNotAllowed(at) => RuleProblem::TestNotAllowed { index: at as u32 },
             rimu_store::RuleProblem::NoMailbox(at) => RuleProblem::NoMailbox { index: at as u32 },
             rimu_store::RuleProblem::TargetIsInbox(at) => RuleProblem::TargetIsInbox { index: at as u32 },
-            rimu_store::RuleProblem::AccountChanged => RuleProblem::AccountChanged,
         }
     }
 }
@@ -568,11 +565,12 @@ impl Rimu {
         Ok(order.into_iter().map(|id| id.0).collect())
     }
 
-    /// Replace a rule's content; its account and position stay.
+    /// Replace a rule's content and account. It keeps its id and place, or
+    /// runs after the other account's rules when it changes accounts.
     ///
     /// Inputs: the rule's id and the new content. Returns
     /// [`RuleError::Invalid`] with the reason when it cannot be saved as it
-    /// is, or [`RuleError::NotFound`] for an unknown rule.
+    /// is, or [`RuleError::NotFound`] for an unknown rule or account.
     pub fn update_rule(&self, rule_id: i64, draft: RuleDraftInfo) -> std::result::Result<(), RuleError> {
         Ok(self.core.update_rule(RuleId(rule_id), &draft.into())?)
     }
@@ -707,7 +705,6 @@ mod tests {
             (rimu_store::RuleProblem::TestNotAllowed(1), RuleProblem::TestNotAllowed { index: 1 }),
             (rimu_store::RuleProblem::NoMailbox(3), RuleProblem::NoMailbox { index: 3 }),
             (rimu_store::RuleProblem::TargetIsInbox(0), RuleProblem::TargetIsInbox { index: 0 }),
-            (rimu_store::RuleProblem::AccountChanged, RuleProblem::AccountChanged),
         ];
         for (store, bridge) in cases {
             assert_eq!(RuleProblem::from(store), bridge);

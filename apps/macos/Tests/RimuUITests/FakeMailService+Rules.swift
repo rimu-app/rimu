@@ -13,6 +13,8 @@ final class FakeRuleStore: @unchecked Sendable {
     private var nextID: Int64 = 1
     /// The error `createRule`, `restoreRule` and `updateRule` throw, if set.
     private var saveError: Error?
+    /// The error `deleteRule` throws, if set.
+    private var deleteError: Error?
     /// The error `reorderRules` throws, if set.
     private var reorderError: Error?
     /// Runs before an order is stored, with its account.
@@ -71,6 +73,13 @@ final class FakeRuleStore: @unchecked Sendable {
     /// - Parameter error: The error, or `nil`.
     func failSave(with error: Error?) {
         lock.withLock { saveError = error }
+    }
+
+    /// Make deleting a rule fail (or work again).
+    ///
+    /// - Parameter error: The error, or `nil`.
+    func failDelete(with error: Error?) {
+        lock.withLock { deleteError = error }
     }
 
     /// How often an order was stored.
@@ -190,8 +199,9 @@ final class FakeRuleStore: @unchecked Sendable {
             guard let index = stored.firstIndex(where: { $0.id == ruleID }) else {
                 throw RuleError.NotFound(message: "rule")
             }
-            guard stored[index].accountId == draft.accountId else {
-                throw RuleError.Invalid(problem: .accountChanged, message: "a rule cannot be moved to another account")
+            if stored[index].accountId != draft.accountId {
+                stored[index].position = (stored.filter { $0.accountId == draft.accountId }.map(\.position).max() ?? 0) + 1
+                stored[index].accountId = draft.accountId
             }
             stored[index].name = draft.name
             stored[index].enabled = draft.enabled
@@ -204,8 +214,11 @@ final class FakeRuleStore: @unchecked Sendable {
     /// See `RulesService.deleteRule(ruleId:)`.
     ///
     /// - Returns: Whether it existed.
-    func delete(_ ruleID: Int64) -> Bool {
-        call {
+    func delete(_ ruleID: Int64) throws -> Bool {
+        try call {
+            if let deleteError {
+                throw deleteError
+            }
             let before: Int = stored.count
             stored.removeAll { $0.id == ruleID }
             return stored.count < before
@@ -302,7 +315,7 @@ extension FakeMailService {
     ///
     /// - Returns: Whether it existed.
     func deleteRule(ruleId: Int64) throws -> Bool {
-        ruleStore.delete(ruleId)
+        try ruleStore.delete(ruleId)
     }
 
     /// See `RulesService.setRuleEnabled(ruleId:enabled:)`.
