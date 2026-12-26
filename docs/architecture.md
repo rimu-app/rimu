@@ -775,7 +775,8 @@ name is taken becomes "Name (2)", a rule whose name is taken by a different one
 is added switched off. A draft is equal by its `Message-ID`, or by recipients,
 subject, text and files; an unsent message by its raw message, sender and
 recipients. Two entries of one file are two, however equal they are: each entry
-of the store stands for one of them only. Importing a file twice adds nothing; files of templates
+of the store stands for one of them only. A file that a draft has twice comes
+back twice, in its place and with its content id each time. Importing a file twice adds nothing; files of templates
 that neither the store nor the file has are reported each time. Templates are
 equal only when their files are, by name and by hash; a backup may know the hash
 of bytes it lacks, and a file that is gone on either side still has its name.

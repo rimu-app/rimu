@@ -201,6 +201,31 @@ fn equal_ones_of_one_database_stay_apart() {
     }
 }
 
+/// One file attached twice is there twice, each with its content id and in
+/// its place: read from the database and completed from a backup.
+#[test]
+fn a_file_attached_twice_comes_back_twice() {
+    let pictures: [&[File]; 3] = [
+        &[("same.png", "p", Some("a@x")), ("other.txt", "o", None), ("same.png", "p", Some("b@x"))],
+        &[("same.txt", "p", None), ("same.txt", "p", None)],
+        &[("b.txt", "p", None), ("a.txt", "p", None), ("b.txt", "p", None)],
+    ];
+    for kind in DRAFTS {
+        for table in ["mailbox_message", kind.tables()[0], kind.tables()[1]] {
+            for files in pictures {
+                let dir = tempfile::tempdir().unwrap();
+                let places = places(dir.path());
+                let (store, [me, _]) = store_of(&places);
+                write(&store, (kind, me), None, "![](cid:a@x) ![](cid:b@x)", files, NOW - 50);
+                store.back_up_now(&places.backups, NOW - 40).unwrap();
+                let (store, report) = recovered(&places, store, &[table]);
+                assert!(report.lost.is_empty(), "{kind:?} {table} {files:?}: {report:?}");
+                assert_eq!(seen(&store, kind, me), list(&[("![](cid:a@x) ![](cid:b@x)", files)]), "{kind:?} {table}");
+            }
+        }
+    }
+}
+
 /// A message queued in two accounts, whose copy in one was cancelled since the
 /// backup: only the files cannot be read, so that one stays away and the
 /// other gets its files back.

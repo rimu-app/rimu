@@ -193,12 +193,13 @@ impl Restore<'_> {
         Ok(stored.next().is_none())
     }
 
-    /// Add the files a draft does not have, after those it has.
+    /// Give a draft that was just put back its files, in order.
     ///
     /// Inputs: the table of the files, the draft's row id and the draft in
-    /// the backup. A file that is not there is noted as lost.
+    /// the backup. The same file twice is two, each with its content id. One
+    /// whose bytes are not there is noted as lost.
     fn files_of(&mut self, table: &str, draft: i64, source: &DraftData) -> Result<()> {
-        for file in &source.attachments {
+        for (ord, file) in source.attachments.iter().enumerate() {
             let Some(hash) = message_file(&file.file).filter(|_| self.files.contains(&file.file)) else {
                 let (filename, hash) = (file.filename.clone(), file.file.clone());
                 self.lose(&file.file, LostFile::DraftAttachment { draft: Some(DraftId(draft)), filename, file: hash });
@@ -207,12 +208,17 @@ impl Restore<'_> {
             self.tx.execute(
                 &format!(
                     "INSERT INTO {table} (draft_id, ord, filename, mime, inline_cid, content_hash, reduce_file_size)
-                     SELECT ?1, (SELECT coalesce(max(ord), -1) + 1 FROM {table} WHERE draft_id = ?1),
-                            ?2, ?3, ?4, ?5, ?6
-                     WHERE NOT EXISTS (SELECT 1 FROM {table}
-                                       WHERE draft_id = ?1 AND content_hash = ?5 AND filename = ?2)"
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
                 ),
-                params![draft, file.filename, file.mime, file.inline_cid, &hash.0[..], file.reduce_file_size],
+                params![
+                    draft,
+                    ord as i64,
+                    file.filename,
+                    file.mime,
+                    file.inline_cid,
+                    &hash.0[..],
+                    file.reduce_file_size
+                ],
             )?;
         }
         Ok(())
