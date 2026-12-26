@@ -122,7 +122,9 @@ What the server refuses is rolled back.
 - An undo that was accepted but cannot be carried out is noted in `lost_undo`
   and handed to the app once, at the end of a sync or a delivery. If it is not
   clear yet whether anything was lost, the note waits until the mailboxes were
-  read again. Undone stars and read marks are not noted.
+  read again. It is dropped when a later action of the user that was carried
+  out settles where the message belongs; adding some other label does not.
+  Undone stars and read marks are not noted.
 - A moved message shows in its new folder immediately through a placeholder
   copy with a negative UID, which gives way to the real one.
 - An action remembers the mailbox's UIDVALIDITY. If the server has renumbered

@@ -151,7 +151,7 @@ pub(crate) const CLAIM: &str = "min(claimed + 1, 2)";
 pub(crate) const UNCLAIM: &str = "CASE WHEN ?5 AND claimed <= 1 THEN 0 ELSE claimed END";
 
 /// Columns selected for an [`Action`], in the order [`action_from_row`] reads them.
-const ACTION_COLUMNS: &str =
+pub(crate) const ACTION_COLUMNS: &str =
     "id, account_id, mailbox_id, uid, message_id, kind, add_flags, remove_flags, dest_mailbox_id, \
      attempts, uidvalidity, batch_id, takes_back";
 
@@ -1706,7 +1706,7 @@ fn revert(tx: &Transaction<'_>, action: &Action, prev_flags: u32) -> Result<()> 
 ///
 /// Input: the row. Returns the action; the inner error reports an unknown
 /// kind or a move without a destination.
-fn action_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Action>> {
+pub(crate) fn action_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Action>> {
     let kind_name: String = row.get(5)?;
     let dest: Option<i64> = row.get(8)?;
     let kind = match (kind_name.as_str(), dest) {
