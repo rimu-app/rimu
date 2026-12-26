@@ -32,6 +32,7 @@ public struct SettingsView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
                 .modifier(SettingsUndoKey(model: model))
+                .modifier(SettingsFrontTracker(settings: model.settings))
                 .overlay {
                     if let menu = model.rules.menu {
                         RuleMenuView(model: model, menu: menu)
