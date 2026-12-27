@@ -16,7 +16,9 @@ enum USKeyPositions {
         kVK_ANSI_5: ("5", "%"), kVK_ANSI_6: ("6", "^"), kVK_ANSI_7: ("7", "&"), kVK_ANSI_8: ("8", "*"),
         kVK_ANSI_9: ("9", "("), kVK_ANSI_0: ("0", ")"),
         kVK_ANSI_LeftBracket: ("[", "{"), kVK_ANSI_RightBracket: ("]", "}"), kVK_ANSI_Period: (".", ">"),
-        kVK_ANSI_Comma: (",", "<"), kVK_ANSI_Slash: ("/", "?"),
+        kVK_ANSI_Comma: (",", "<"), kVK_ANSI_Slash: ("/", "?"), kVK_ANSI_Semicolon: (";", ":"),
+        kVK_ANSI_Quote: ("'", "\""), kVK_ANSI_Grave: ("`", "~"), kVK_ANSI_Backslash: ("\\", "|"),
+        kVK_ANSI_Minus: ("-", "_"), kVK_ANSI_Equal: ("=", "+"),
     ]
 
     /// The keys in the table.

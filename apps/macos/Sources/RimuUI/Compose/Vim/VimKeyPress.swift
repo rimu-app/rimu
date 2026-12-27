@@ -19,14 +19,15 @@ enum VimKeyPress: Equatable {
     /// - Parameters:
     ///   - event: The key press.
     ///   - mode: The mode.
+    ///   - layouts: The keyboard layouts to read it with.
     @MainActor
-    init(_ event: NSEvent, mode: VimMode) {
+    init(_ event: NSEvent, mode: VimMode, layouts: KeyLayouts = KeyLayouts()) {
         let modifiers: NSEvent.ModifierFlags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         guard !modifiers.contains(.command) else {
             self = .native
             return
         }
-        if Self.isEscape(event, modifiers: modifiers) {
+        if Self.isEscape(event, modifiers: modifiers, layouts: layouts) {
             self = .key(.escape)
             return
         }
@@ -49,7 +50,7 @@ enum VimKeyPress: Equatable {
             self = .key(.enter)
         default:
             // Deliberate fallback: every other key is told apart by what it types.
-            self = .key(Self.character(of: event, modifiers: modifiers))
+            self = .key(Self.character(of: event, modifiers: modifiers, layouts: layouts))
         }
     }
 
@@ -58,13 +59,14 @@ enum VimKeyPress: Equatable {
     /// - Parameters:
     ///   - event: The key press.
     ///   - modifiers: Its modifiers.
+    ///   - layouts: The keyboard layouts.
     /// - Returns: `true` for Esc.
     @MainActor
-    private static func isEscape(_ event: NSEvent, modifiers: NSEvent.ModifierFlags) -> Bool {
+    private static func isEscape(_ event: NSEvent, modifiers: NSEvent.ModifierFlags, layouts: KeyLayouts) -> Bool {
         if Int(event.keyCode) == kVK_Escape {
             return modifiers.isEmpty
         }
-        return modifiers == .control && (event.characters == KeyboardMap.escape || event.chordCharacters == "[")
+        return modifiers == .control && (event.characters == KeyboardMap.escape || event.chordCharacters(in: layouts) == "[")
     }
 
     /// An arrow for the engine.
@@ -87,16 +89,17 @@ enum VimKeyPress: Equatable {
     /// - Parameters:
     ///   - event: The key press.
     ///   - modifiers: Its modifiers.
+    ///   - layouts: The keyboard layouts.
     /// - Returns: The key; one that means nothing to the engine for a key without a character.
     @MainActor
-    private static func character(of event: NSEvent, modifiers: NSEvent.ModifierFlags) -> VimKey {
+    private static func character(of event: NSEvent, modifiers: NSEvent.ModifierFlags, layouts: KeyLayouts) -> VimKey {
         if modifiers.contains(.control) {
-            return .control(event.chordCharacters.lowercased())
+            return .control(event.chordCharacters(in: layouts).lowercased())
         }
         var typed: String = event.characters ?? ""
         if typed.isEmpty, !modifiers.contains(.option) {
             // A dead key ("^" on a German or French layout) stands for its own sign.
-            typed = KeyLayout.active?.characters(for: ShortcutCharacters.Press(
+            typed = layouts.active()?.characters(for: ShortcutCharacters.Press(
                 keyCode: event.keyCode, shift: modifiers.contains(.shift), capsLock: event.modifierFlags.contains(.capsLock))) ?? ""
         }
         guard let first = typed.unicodeScalars.first, !isWithoutText(first) else {
@@ -106,7 +109,7 @@ enum VimKeyPress: Equatable {
             // A sign of the layout itself: "{" with Option, or the dead key's.
             return .character(typed, typed: typed)
         }
-        return .character(event.singleKeyCharacters, typed: typed)
+        return .character(event.singleKeyCharacters(in: layouts), typed: typed)
     }
 
     /// Whether a character stands for a key that types no text: Tab, Delete, F1.

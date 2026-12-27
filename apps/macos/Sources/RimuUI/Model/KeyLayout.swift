@@ -1,6 +1,15 @@
 import Carbon
 import Foundation
 
+/// The layouts a key press is read with: the system's, unless a test gives others.
+@MainActor
+struct KeyLayouts {
+    /// The layout keys are typed with.
+    var active: @MainActor () -> KeyLayout? = { KeyLayout.active }
+    /// The Latin layout whose positions count under a layout of another script.
+    var latin: @MainActor () -> KeyLayout? = { KeyLayout.latin }
+}
+
 /// A keyboard layout of the system: what each physical key types in it.
 ///
 /// Only read, never switched: the active layout stays the user's. The

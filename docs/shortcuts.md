@@ -100,6 +100,7 @@ The other keys with Command are the same in every preset.
 - Most commands that have only a single key are also in the menus or the command
   palette.
 - With a keyboard layout without Latin letters, such as Russian or Greek,
-  shortcuts go by the key's position.
+  shortcuts go by the key's position. So do Vim's keys, but `f`, `t` and `r`
+  take the letter really typed.
 - Holding a key repeats only what moves about. Archiving and the like act once
   for each press.

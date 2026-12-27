@@ -82,28 +82,45 @@ enum ShortcutCharacters {
 extension NSEvent {
     /// The characters to match against single-key shortcuts (`ShortcutCharacters`), from `characters`.
     @MainActor var singleKeyCharacters: String {
-        shortcutCharacters(typed: characters, use: .singleKey)
+        singleKeyCharacters(in: KeyLayouts())
+    }
+
+    /// The same with given layouts.
+    ///
+    /// - Parameter layouts: The layouts.
+    /// - Returns: The characters.
+    @MainActor func singleKeyCharacters(in layouts: KeyLayouts) -> String {
+        shortcutCharacters(typed: characters, use: .singleKey, layouts: layouts)
     }
 
     /// The characters to match against shortcuts with Command, Control or
     /// Option (`ShortcutCharacters`), from `charactersIgnoringModifiers`.
     @MainActor var chordCharacters: String {
-        shortcutCharacters(typed: charactersIgnoringModifiers, use: .chord)
+        chordCharacters(in: KeyLayouts())
     }
 
-    /// The characters to match against shortcuts, asking the system's layouts.
+    /// The same with given layouts.
+    ///
+    /// - Parameter layouts: The layouts.
+    /// - Returns: The characters.
+    @MainActor func chordCharacters(in layouts: KeyLayouts) -> String {
+        shortcutCharacters(typed: charactersIgnoringModifiers, use: .chord, layouts: layouts)
+    }
+
+    /// The characters to match against shortcuts.
     ///
     /// - Parameters:
     ///   - typed: What the event reports as typed.
     ///   - use: What the characters are for.
+    ///   - layouts: The layouts to ask.
     /// - Returns: The characters.
     @MainActor
-    private func shortcutCharacters(typed: String?, use: ShortcutCharacters.Use) -> String {
+    private func shortcutCharacters(typed: String?, use: ShortcutCharacters.Use, layouts: KeyLayouts) -> String {
         ShortcutCharacters.resolve(
             typed: typed ?? "",
             press: ShortcutCharacters.Press(
                 keyCode: keyCode, shift: modifierFlags.contains(.shift), capsLock: modifierFlags.contains(.capsLock)),
-            use: use, isLatinLayout: KeyLayout.active?.isASCIICapable ?? true,
-            latinCharacters: { KeyLayout.latin?.characters(for: $0) })
+            use: use, isLatinLayout: layouts.active()?.isASCIICapable ?? true,
+            latinCharacters: { layouts.latin()?.characters(for: $0) })
     }
 }
