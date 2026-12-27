@@ -80,6 +80,7 @@ struct QuickReplyBox: View {
             onPasteImage: { image in compose.addInlineImage(image) },
             onPasteHTML: { html in compose.pastedTablesMarkdown(html: html) },
             onInlineImagesUndo: { cids, present in compose.setInlineImages(cids: cids, present: present) },
+            images: compose,
             onDropFiles: { inline, attach in compose.takeDrop(inline: inline, attach: attach) },
             vim: model.keymap.usesVimMode ? compose.vim : nil,
             onChange: { text in

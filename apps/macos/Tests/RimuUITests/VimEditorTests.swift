@@ -26,6 +26,7 @@ final class VimEditorTests: XCTestCase {
                 formatRequest: model.formatRequest, inlineImage: { model.inlineImageChip(cid: $0) },
                 onPasteImage: { model.addInlineImage($0) },
                 onInlineImagesUndo: { cids, present in model.setInlineImages(cids: cids, present: present) },
+                images: model,
                 acceptsEdits: { model.acceptsEdits }, vim: settings.usesVimMode ? model.vim : nil,
                 onChange: { model.setMarkdown($0) }
             )
@@ -351,6 +352,60 @@ final class VimEditorTests: XCTestCase {
             XCTAssertEqual(target.model.draft.attachments.count, 1, "shown twice, sent once")
             XCTAssertEqual(target.textView.imageTokenReferences().count, 2)
         }
+    }
+
+    /// The same with ⌘C and ⌘V, or a drag, with and without Vim mode; `y` and ⌘V too.
+    func testAPastedImageComesWithItsFile() throws {
+        let png: Data = try InlineImageSizeTests.png(width: 40)
+        for (usesVim, yanks) in [(false, false), (true, false), (true, true)] {
+            let source: Editor = try editor("|", vim: usesVim)
+            source.model.insertInlineImage(IncomingFile(filename: "Fjord.png", mime: "image/png", data: png))
+            Self.spin()
+            let text: String = source.textView.string
+            if yanks {
+                try source.press("␛0vy")
+            } else {
+                source.textView.selectAll(nil)
+                XCTAssertTrue(source.textView.writeSelection(to: source.clipboard, types: source.textView.writablePasteboardTypes))
+            }
+            let target: Editor = try editor("one |two", vim: usesVim)
+            let undoManager: UndoManager = try XCTUnwrap(target.textView.undoManager)
+            XCTAssertTrue(target.textView.readSelection(from: source.clipboard, type: .string))
+            for step in ["paste", "undo", "redo"] {
+                switch step {
+                case "undo": undoManager.undo()
+                case "redo": undoManager.redo()
+                // Deliberate fallback: the paste is done.
+                default: break
+                }
+                Self.spin()
+                let name: String = "\(step), Vim mode: \(usesVim), y: \(yanks)"
+                let isThere: Bool = step != "undo"
+                XCTAssertEqual(target.textView.string, isThere ? "one \(text)two" : "one two", name)
+                XCTAssertEqual(target.model.draft.markdown, target.textView.string, name)
+                XCTAssertEqual(target.model.draft.attachments.map(\.data), isThere ? [png] : [], name)
+                XCTAssertEqual(target.textView.imageTokenReferences().count, isThere ? 1 : 0, name)
+            }
+            XCTAssertTrue(target.textView.readSelection(from: source.clipboard, type: .string))
+            XCTAssertEqual(target.model.draft.attachments.count, 1, "shown twice, sent once")
+            XCTAssertEqual(source.model.draft.attachments.count, 1)
+        }
+    }
+
+    /// A pasted image too large for the draft is refused with the notice, with its text.
+    func testAPastedImageThatIsTooLargeIsNotPutIn() throws {
+        let editor: Editor = try editor("one|", vim: false)
+        CopiedImages.shared.keep([
+            ComposeAttachment(
+                filename: "Fjord.png", mime: "image/png", data: Data(count: ComposeModel.maxBytes + 1),
+                inlineCid: "large@example.com")
+        ])
+        editor.clipboard.clearContents()
+        editor.clipboard.setString("![Fjord](cid:large@example.com)", forType: .string)
+        XCTAssertFalse(editor.textView.readSelection(from: editor.clipboard, type: .string))
+        XCTAssertEqual(editor.marked, "one|")
+        XCTAssertEqual(editor.model.draft.attachments, [])
+        XCTAssertNotNil(editor.model.attachmentNotice)
     }
 
     /// An image too large for the draft is refused with the notice, and its text is not put in.

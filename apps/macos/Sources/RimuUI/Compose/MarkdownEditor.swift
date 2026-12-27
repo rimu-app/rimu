@@ -72,6 +72,8 @@ struct MarkdownEditor: NSViewRepresentable {
     /// is `false`: the images leave the draft with their references) and
     /// when Redo repeats it (`true`), with the images' content ids.
     var onInlineImagesUndo: (@MainActor (_ cids: [String], _ present: Bool) -> Void)?
+    /// The draft, for the images in text that is copied, cut, dragged or pasted.
+    var images: (any EditorImages)?
     /// Handles files dropped on the text: image files to insert inline at the
     /// drop position (the cursor is moved there first), other files to attach.
     /// Returns whether they are taken.
@@ -144,6 +146,7 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.inlineImage = inlineImage
         textView.onToggleImageReduction = onToggleImageReduction
         textView.onInlineImagesUndo = onInlineImagesUndo
+        textView.images = images
         textView.onDropFiles = onDropFiles
         textView.onFileDragChange = onFileDragChange
         textView.setAccessibilityLabel(accessibilityName)
@@ -182,6 +185,7 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.inlineImage = inlineImage
         textView.onToggleImageReduction = onToggleImageReduction
         textView.onInlineImagesUndo = onInlineImagesUndo
+        textView.images = images
         textView.onDropFiles = onDropFiles
         textView.onFileDragChange = onFileDragChange
         textView.formatsMarkdown = stylesMarkdown
@@ -356,6 +360,8 @@ struct MarkdownEditor: NSViewRepresentable {
         /// Told when Undo takes inserted inline images back (`false`) and
         /// when Redo inserts them again (`true`), with their content ids.
         var onInlineImagesUndo: (@MainActor (_ cids: [String], _ present: Bool) -> Void)?
+        /// The draft, for the images in copied and pasted text (see `EditorImages.swift`).
+        weak var images: (any EditorImages)?
         /// Handles dropped files (image files inline, others attached).
         var onDropFiles: (@MainActor (_ inline: [URL], _ attach: [URL]) -> Bool)?
         /// Told whether a file drag is over the text.

@@ -244,6 +244,7 @@ struct ComposeWindow: View {
                     onPasteImage: { model.addInlineImage($0) },
                     onPasteHTML: { model.pastedTablesMarkdown(html: $0) },
                     onInlineImagesUndo: { cids, present in model.setInlineImages(cids: cids, present: present) },
+                    images: model,
                     onDropFiles: { inline, attach in model.takeDrop(inline: inline, attach: attach) },
                     onFileDragChange: { isFileDragOver = $0 },
                     acceptsEdits: { model.acceptsEdits },

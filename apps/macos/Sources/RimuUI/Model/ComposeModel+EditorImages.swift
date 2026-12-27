@@ -1,7 +1,7 @@
 import Foundation
 
-/// The images in text that Vim's keys copy and put in, in this draft or another one.
-extension ComposeModel: VimImages {
+/// The images in text that is copied and put in, in this draft or another one.
+extension ComposeModel: EditorImages {
     /// The draft's inline images among some content ids.
     ///
     /// - Parameter cids: The content ids.
@@ -16,7 +16,7 @@ extension ComposeModel: VimImages {
     ///
     /// - Parameters:
     ///   - cids: The content ids in the text.
-    ///   - copies: The images kept with the text.
+    ///   - copies: Images copied with the text; they can be of another draft.
     /// - Returns: The content ids of the images added; `nil` when the draft
     ///   takes no edits now or the images are too large for it, which the notice says.
     func bringInlineImages(cids: [String], copies: [ComposeAttachment]) -> [String]? {
