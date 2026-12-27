@@ -56,7 +56,10 @@ async fn create_in_once(
 /// [`create_mailbox_in`] over an open session.
 ///
 /// Inputs: the core, the account, an authenticated session, the parent
-/// folder (`None` for the top level) and the name as typed. The full name is
+/// folder (`None` for the top level) and the name as typed. It waits for its
+/// turn among the account's folder changes
+/// ([`rimu_store::Store::mailbox_admin_turn`]), so the parent's name is the
+/// one the change before it left. The full name is
 /// the parent's as the server lists it, the hierarchy delimiter and the
 /// name in modified UTF-7. The server's `ALREADYEXISTS` is
 /// [`rimu_core::FolderRefusal::Exists`], as a name the store knows is.
@@ -68,6 +71,7 @@ pub async fn create_mailbox_in_on<S: ImapStream>(
     parent: Option<MailboxId>,
     name: &str,
 ) -> Result<Mailbox> {
+    let _turn = core.store().mailbox_admin_turn(account).await;
     let plan = tokio::task::block_in_place(|| core.plan_create(account, parent, name))?;
     let names = [plan.wire_name.as_str()];
     let creating = commands::mailbox_command(session, "CREATE", &names);

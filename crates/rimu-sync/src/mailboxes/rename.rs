@@ -168,7 +168,9 @@ async fn change_name_once(
 /// Rename or move a folder over an open session.
 ///
 /// Inputs: the core, the account, an authenticated session, the folder and
-/// the change. The whole change runs under the account's folder
+/// the change. It waits for its turn among the account's folder changes
+/// ([`rimu_store::Store::mailbox_admin_turn`]) and is planned then, from the
+/// names the change before it left. The whole change runs under the account's folder
 /// guard ([`rimu_store::Store::begin_mailbox_admin`]), so a sync pass whose
 /// listing it overlaps neither retires the renamed rows nor brings the old
 /// names back. `RENAME` goes to the server with both full names in modified
@@ -185,6 +187,7 @@ async fn change_name_on<S: ImapStream>(
     mailbox: MailboxId,
     change: NameChange<'_>,
 ) -> Result<MailboxRename> {
+    let _turn = core.store().mailbox_admin_turn(account).await;
     let guard = core.store().begin_mailbox_admin(account);
     // Planned under the guard, so the names it compares are the ones a sync
     // pass leaves alone from here on.

@@ -1,6 +1,8 @@
 //! Folder management in the store: delimiters, the listing guard, the
 //! local half of a rename and what a delete would take.
 
+use std::future::Future;
+
 use rimu_model::ParsedMessage;
 use rimu_store::{
     AccountId, Flags, ListedMailbox, Location, MailboxId, MailboxRole, RuleAction, RuleCondition, RuleDraft, RuleField,
@@ -206,6 +208,30 @@ fn a_folder_moved_up_can_take_names_its_own_subfolders_had() {
     assert_eq!(renamed.mailboxes, ids, "in tree order");
     let after = ids.map(|id| f.store.mailbox(id).unwrap().name);
     assert_eq!(after, ["A", "A/A", "A/A/z", "A/z"]);
+}
+
+/// Ask for something once, without waiting for it.
+///
+/// Input: the future. Returns whether it was ready.
+fn is_ready<F: Future>(future: std::pin::Pin<&mut F>) -> bool {
+    future.poll(&mut std::task::Context::from_waker(std::task::Waker::noop())).is_ready()
+}
+
+#[test]
+fn folder_changes_of_an_account_take_turns_and_other_accounts_do_not_wait() {
+    let f = fixture();
+    let other = f.store.add_account("other@example.com", "Other").unwrap();
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    let std::task::Poll::Ready(first) = std::pin::pin!(f.store.mailbox_admin_turn(f.account)).poll(&mut context) else {
+        panic!("nothing is under way")
+    };
+    let mut second = std::pin::pin!(f.store.mailbox_admin_turn(f.account));
+    assert!(!is_ready(second.as_mut()));
+    assert!(is_ready(std::pin::pin!(f.store.mailbox_admin_turn(other))));
+    // Waiting for a turn is no change yet: sync passes go on as usual.
+    assert!(!f.store.mailbox_admin_active(f.account));
+    drop(first);
+    assert!(is_ready(second.as_mut()));
 }
 
 #[test]

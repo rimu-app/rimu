@@ -14,8 +14,14 @@
 //! updates the rows it finds by name. The next pass lists again and is
 //! complete. The counts are kept in memory, like the removals of `fence.rs`:
 //! passes do not outlive the process.
+//!
+//! Two changes of one account do not overlap either: the names one is worked
+//! out from may be the ones the other is replacing. Each change, creating a
+//! folder too, waits for its [`MailboxAdminTurn`] and holds it until the
+//! store has the result. Sync passes take no turn and never wait for one.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use rusqlite::{params, OptionalExtension, Transaction};
 
@@ -34,6 +40,8 @@ pub(crate) struct MailboxAdmin {
     /// Per account id: how many changes began or ended (the epoch), and how
     /// many are under way now.
     accounts: HashMap<i64, AdminState>,
+    /// Per account id: the lock behind [`MailboxAdminTurn`].
+    turns: HashMap<i64, Arc<tokio::sync::Mutex<()>>>,
 }
 
 /// One account's part of [`MailboxAdmin`].
@@ -49,6 +57,14 @@ struct AdminState {
 /// account's mailboxes ([`Store::mailbox_admin_epoch`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MailboxAdminEpoch(u64);
+
+/// The right to change an account's folders, which one change at a time has
+/// ([`Store::mailbox_admin_turn`]). Dropping it lets the next one go on.
+#[derive(Debug)]
+pub struct MailboxAdminTurn {
+    /// The account's lock, held.
+    _held: tokio::sync::OwnedMutexGuard<()>,
+}
 
 /// Held while a folder of an account is changed on the server and in the
 /// store ([`Store::begin_mailbox_admin`]). Letting it go (dropping it) ends
@@ -181,10 +197,24 @@ impl Store {
         self.admin().accounts.get(&account.0).is_some_and(|state| state.in_flight > 0)
     }
 
+    /// Wait until no other folder change of an account is under way.
+    ///
+    /// Input: the account. Take the turn before the change is worked out from
+    /// the stored names, and hold it until the store has the result; take no
+    /// second one meanwhile. Changes go in the order they asked. The wait
+    /// blocks no thread and is as long as the changes before this one take,
+    /// so whoever holds a turn limits the time of every server command.
+    /// Returns the turn.
+    pub async fn mailbox_admin_turn(&self, account: AccountId) -> MailboxAdminTurn {
+        let turn = self.admin().turns.entry(account.0).or_default().clone();
+        MailboxAdminTurn { _held: turn.lock_owned().await }
+    }
+
     /// Start a folder change (rename, move, delete) of an account.
     ///
-    /// Input: the account. Take it before the first command goes to the
-    /// server and hold it until the store has the result. Returns the guard.
+    /// Input: the account. Take it after the change's turn
+    /// ([`Store::mailbox_admin_turn`]) and before the first
+    /// command goes to the server, and hold it until the store has the result. Returns the guard.
     pub fn begin_mailbox_admin(&self, account: AccountId) -> MailboxAdminGuard<'_> {
         let mut admin = self.admin();
         let state = admin.accounts.entry(account.0).or_default();

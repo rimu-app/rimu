@@ -669,6 +669,178 @@ async fn a_sync_that_listed_before_a_move_keeps_the_moved_folders() {
     assert_eq!(sync(&core, account, addr).await, quiet(6));
 }
 
+/// Hold back the server's answer to the next folder command.
+///
+/// Input: the server's mailboxes. Returns the barrier the server waits at
+/// twice: once the command is carried out, and again before its answer.
+fn hold_next_folder_command(state: &Mailboxes) -> Arc<tokio::sync::Barrier> {
+    let pause = Arc::new(tokio::sync::Barrier::new(2));
+    state.lock().unwrap().get_mut("INBOX").unwrap().folder_pause = Some(pause.clone());
+    pause
+}
+
+/// Let a held command be answered, after a second change had time to
+/// overtake it if nothing keeps it from doing so.
+///
+/// Inputs: the barrier of [`hold_next_folder_command`] and the second change.
+/// Returns what the second change returned.
+async fn answer_first<T>(pause: &tokio::sync::Barrier, second: tokio::task::JoinHandle<T>) -> T {
+    for _ in 0..50 {
+        if second.is_finished() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    pause.wait().await;
+    second.await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_parent_renamed_while_a_folder_moves_into_it_keeps_ids_rules_and_searches() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let year = mailbox_named(&core, account, "Projects/2026").unwrap();
+    let q1 = mailbox_named(&core, account, "Projects/2026/Q1").unwrap();
+    let old = mailbox_named(&core, account, "Projects 2025").unwrap();
+    rule_into(&core, account, q1);
+    core.store().save_search("Year", "in:Projects/2026", SavedSearchSort::NewestFirst).unwrap();
+
+    let core = Arc::new(core);
+    let pause = hold_next_folder_command(&state);
+    let moving = tokio::spawn({
+        let core = core.clone();
+        async move {
+            let mut session = session(addr).await;
+            move_mailbox_on(&core, account, &mut session, year, &MoveParent::Mailbox(old)).await
+        }
+    });
+    // The server has moved the folder; the store does not know it yet.
+    pause.wait().await;
+    let renaming = tokio::spawn({
+        let core = core.clone();
+        async move {
+            let mut session = session(addr).await;
+            rename_mailbox_on(&core, account, &mut session, old, "Clients").await
+        }
+    });
+    answer_first(&pause, renaming).await.unwrap();
+    assert_eq!(moving.await.unwrap().unwrap().mailbox.id, year);
+
+    let expected = ["Clients", "Clients/2026", "Clients/2026/Q1", "INBOX", "Projects", "Trash"];
+    assert_eq!(server_names(&state), expected);
+    assert_eq!(stored_names(&core, account), expected);
+    assert_eq!(sync(&core, account, addr).await, quiet(6));
+    assert_eq!(mailbox_named(&core, account, "Clients/2026"), Some(year));
+    assert_eq!(mailbox_named(&core, account, "Clients/2026/Q1"), Some(q1));
+    let rules = core.store().rules(Some(account)).unwrap();
+    assert_eq!(rules[0].actions, [RuleAction::MoveTo(Some(q1))]);
+    let query = core.store().saved_searches().unwrap()[0].query.clone();
+    assert_eq!(query, "in:\"Clients/2026\"");
+    assert_eq!(found(&core, &query), ["Yearly report"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_created_while_its_parent_is_renamed_goes_into_the_renamed_one() {
+    // Whichever of the two the server hears first.
+    for creates_first in [true, false] {
+        let state = server('/');
+        let addr = fake_imap::start(state.clone(), PASSWORD).await;
+        let (_dir, core, account) = core();
+        sync(&core, account, addr).await;
+        let old = mailbox_named(&core, account, "Projects 2025").unwrap();
+
+        let core = Arc::new(core);
+        let change = |creates: bool| {
+            let core = core.clone();
+            tokio::spawn(async move {
+                let mut session = session(addr).await;
+                if creates {
+                    create_mailbox_in_on(&core, account, &mut session, Some(old), "New").await.map(|_| ())
+                } else {
+                    rename_mailbox_on(&core, account, &mut session, old, "Clients").await.map(|_| ())
+                }
+            })
+        };
+        let pause = hold_next_folder_command(&state);
+        let first = change(creates_first);
+        pause.wait().await;
+        let second = change(!creates_first);
+        answer_first(&pause, second).await.unwrap();
+        first.await.unwrap().unwrap();
+
+        let expected = ["Clients", "Clients/New", "INBOX", "Projects", "Projects/2026", "Projects/2026/Q1", "Trash"];
+        assert_eq!(server_names(&state), expected, "{creates_first}");
+        assert_eq!(stored_names(&core, account), expected, "{creates_first}");
+        assert_eq!(mailbox_named(&core, account, "Clients"), Some(old), "{creates_first}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_deleted_while_another_moves_into_it_leaves_nothing_behind() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let projects = mailbox_named(&core, account, "Projects").unwrap();
+    let old = mailbox_named(&core, account, "Projects 2025").unwrap();
+
+    let core = Arc::new(core);
+    let pause = hold_next_folder_command(&state);
+    let moving = tokio::spawn({
+        let core = core.clone();
+        async move {
+            let mut session = session(addr).await;
+            move_mailbox_on(&core, account, &mut session, old, &MoveParent::Mailbox(projects)).await
+        }
+    });
+    pause.wait().await;
+    let deleting = tokio::spawn({
+        let core = core.clone();
+        async move {
+            let mut session = session(addr).await;
+            delete_mailbox_on(&core, account, &mut session, projects).await
+        }
+    });
+    let retired = answer_first(&pause, deleting).await.unwrap();
+    moving.await.unwrap().unwrap();
+
+    assert!(retired.contains(&old), "{retired:?}");
+    assert_eq!(server_names(&state), ["INBOX", "Trash"]);
+    assert_eq!(stored_names(&core, account), ["INBOX", "Trash"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sync_passes_while_a_folder_change_waits_for_another() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let year = mailbox_named(&core, account, "Projects/2026").unwrap();
+    let old = mailbox_named(&core, account, "Projects 2025").unwrap();
+
+    let core = Arc::new(core);
+    let pause = hold_next_folder_command(&state);
+    let rename = |mailbox: MailboxId, name: &'static str| {
+        let core = core.clone();
+        tokio::spawn(async move {
+            let mut session = session(addr).await;
+            rename_mailbox_on(&core, account, &mut session, mailbox, name).await
+        })
+    };
+    let first = rename(old, "Clients");
+    pause.wait().await;
+    let second = rename(year, "2027");
+    let passed = tokio::time::timeout(std::time::Duration::from_secs(20), sync(&core, account, addr)).await;
+    assert_eq!(passed.expect("the pass does not wait").mailboxes_retired, 0);
+    assert!(!second.is_finished());
+    answer_first(&pause, second).await.unwrap();
+    first.await.unwrap().unwrap();
+    assert_eq!(stored_names(&core, account), server_names(&state));
+    assert_eq!(sync(&core, account, addr).await, quiet(6));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_delete_removes_the_subfolders_deepest_first_and_retires_them() {
     for delimiter in ['/', '.'] {

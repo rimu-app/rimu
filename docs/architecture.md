@@ -349,6 +349,11 @@ A sync that overlaps a rename would see the old names in the store and the new
 ones on the server. It notices the change and leaves the list of folders to the
 next pass.
 
+Folder changes of one account wait for each other, from working out the names
+until the store has the result. A sync never waits for them. A change made on
+another device is only seen by the next sync, which takes a folder renamed there
+for a deleted one and a new one.
+
 **The user's own order** exists on this Mac only, because IMAP has no order of
 folders. It is kept in the app's preferences by account and path, as are the
 closed levels, and follows a folder that is renamed or moved. Reordering works

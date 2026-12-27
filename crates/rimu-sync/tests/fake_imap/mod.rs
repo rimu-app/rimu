@@ -152,6 +152,10 @@ pub struct FakeMailbox {
     /// When set, such a command is carried out, then the connection drops
     /// before the answer.
     pub drop_after_change: bool,
+    /// When set on any mailbox, the next `CREATE`, `RENAME` or `DELETE` is
+    /// carried out, or refused, then waits at this barrier twice before it is
+    /// answered, as `list_pause` does; it happens once.
+    pub folder_pause: Option<Arc<tokio::sync::Barrier>>,
     /// When set, what goes wrong with the next command of a kind while this
     /// mailbox is selected; it happens once.
     pub fault: Option<Fault>,
@@ -785,6 +789,13 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             }
             if dropped {
                 return;
+            }
+        }
+        if ["CREATE ", "RENAME ", "DELETE "].iter().any(|command| upper.starts_with(command)) {
+            let pause = mailboxes.lock().unwrap().values_mut().find_map(|m| m.folder_pause.take());
+            if let Some(pause) = pause {
+                pause.wait().await;
+                pause.wait().await;
             }
         }
         if let Some(Fault { pause, .. }) = fault {

@@ -16,6 +16,8 @@ tracing.workspace = true
 rusqlite = { version = "0.43", features = ["bundled"] }
 zstd = "0.14"
 getrandom = "0.3"
+# Only the lock that folder changes wait for (src/mailbox_admin.rs).
+tokio = { version = "1", features = ["sync"] }
 
 [dev-dependencies]
 tempfile.workspace = true
