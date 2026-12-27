@@ -57,7 +57,7 @@ final class RuleOrderTests: XCTestCase {
 
     /// Every move has its title and direction.
     func testMoves() {
-        XCTAssertEqual(RuleMove.allCases.map(\.title), ["Move Up", "Move Down"])
-        XCTAssertEqual(RuleMove.allCases.map(\.step), [-1, 1])
+        XCTAssertEqual(OrderMove.allCases.map(\.title), ["Move Up", "Move Down"])
+        XCTAssertEqual(OrderMove.allCases.map(\.step), [-1, 1])
     }
 }

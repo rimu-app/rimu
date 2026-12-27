@@ -83,6 +83,8 @@ public struct UndoOffer: Equatable, Sendable {
         case folderRenamed(accountID: Int64, mailboxID: Int64, path: String, from: String, to: String)
         /// A folder or label was moved into another one or to the top level; undo moves it back.
         case folderMoved(MovedFolder)
+        /// The user's own order of an account's labels was dropped ("Sort A to Z"); undo brings it back.
+        case labelsSorted(accountID: Int64, order: LabelOrder)
         /// An empty folder or label was deleted; undo creates it again in the same place.
         case folderDeleted(DeletedFolder)
     }
@@ -115,7 +117,7 @@ public struct UndoOffer: Equatable, Sendable {
         case .send, .unsubscribeEmail, .inviteAnswer, .deletedForGood:
             return true
         case .move, .flag, .markedAllRead, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
-            .savedSearchRemoved, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
+            .savedSearchRemoved, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             return false
         }
     }
@@ -127,7 +129,7 @@ public struct UndoOffer: Equatable, Sendable {
             return id
         case .move, .flag, .markedAllRead, .deletedForGood, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled,
             .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .snooze, .unsnooze, .done,
-            .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
+            .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             return nil
         }
     }
@@ -140,7 +142,7 @@ public struct UndoOffer: Equatable, Sendable {
             return true
         case .move, .flag, .markedAllRead, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled,
             .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .snooze, .unsnooze, .done,
-            .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
+            .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             return false
         }
     }
@@ -152,7 +154,7 @@ public struct UndoOffer: Equatable, Sendable {
             return true
         case .unsubscribeEmail, .inviteAnswer, .deletedForGood, .move, .flag, .markedAllRead, .remoteSender, .senderBlock,
             .senderAddress, .outgoingCancelled, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved,
-            .snooze, .unsnooze, .done, .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
+            .snooze, .unsnooze, .done, .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             return false
         }
     }
@@ -164,7 +166,7 @@ public struct UndoOffer: Equatable, Sendable {
             return messageID
         case .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
             .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles,
-            .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
+            .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             return nil
         }
     }
@@ -475,7 +477,7 @@ public final class UndoModel {
                 return template.files.map(\.key)
             case .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded,
                 .themeRemoved, .ruleRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
-                .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
+                .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
                 return []
             }
         }

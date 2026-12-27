@@ -200,10 +200,12 @@ public enum MovePicker {
     /// An account's labels in tree order ("Parent / Child"), for the Label
     /// picker: every one is offered, the current one too (it can be taken off).
     ///
-    /// - Parameter section: The account with its mailboxes.
+    /// - Parameters:
+    ///   - section: The account with its mailboxes.
+    ///   - order: The user's own order of its labels.
     /// - Returns: The labels, in order.
-    public static func labels(in section: AccountSection) -> [MoveDestination] {
-        folderRows(LabelTree.build(section.folders), parents: []).map { mailbox, title in
+    public static func labels(in section: AccountSection, order: LabelOrder) -> [MoveDestination] {
+        folderRows(LabelTree.build(section.folders, order: order), parents: []).map { mailbox, title in
             MoveDestination(mailboxID: mailbox.id, title: title, icon: section.icon(of: mailbox))
         }
     }
@@ -216,8 +218,9 @@ public enum MovePicker {
     /// - Parameters:
     ///   - folder: The folder.
     ///   - section: Its account.
+    ///   - order: The user's own order of its labels.
     /// - Returns: The places, in order.
-    static func parents(for folder: MovableFolder, in section: AccountSection) -> [MoveDestination] {
+    static func parents(for folder: MovableFolder, in section: AccountSection, order: LabelOrder) -> [MoveDestination] {
         let delimiter: Character = LabelTree.delimiter(of: section.folders)
         let parent: String? = SidebarFolderPaths.parent(of: folder.path, delimiter: delimiter)
         let top: [MoveDestination] =
@@ -228,7 +231,7 @@ public enum MovePicker {
                 let path: String = MailboxOrdering.folderTitle(of: mailbox.name)
                 return path == parent || SidebarFolderPaths.isSelfOrDescendant(path, of: folder.path, delimiter: delimiter)
             }.map(\.id))
-        return top + labels(in: section).filter { $0.mailboxID.map(excluded.contains) == false }
+        return top + labels(in: section, order: order).filter { $0.mailboxID.map(excluded.contains) == false }
     }
 
     /// "Move “Acme” into…".
@@ -258,9 +261,12 @@ public enum MovePicker {
     ///
     /// - Parameters:
     ///   - section: The account with its mailboxes.
+    ///   - order: The user's own order of its labels.
     ///   - excluding: Mailboxes not offered.
     /// - Returns: The destinations, in order.
-    public static func destinations(in section: AccountSection, excluding: Set<Int64>) -> [MoveDestination] {
+    public static func destinations(
+        in section: AccountSection, order: LabelOrder, excluding: Set<Int64>
+    ) -> [MoveDestination] {
         /// A destination for a mailbox.
         func destination(_ mailbox: MailboxInfo, title: String? = nil) -> MoveDestination {
             MoveDestination(
@@ -270,7 +276,7 @@ public enum MovePicker {
             section.mailboxes.filter { $0.kind == kind }.map { destination($0) }
         }
         var result: [MoveDestination] = byKind(.inbox) + byKind(.archive) + byKind(.all)
-        result += folderRows(LabelTree.build(section.folders), parents: []).map { node, title in destination(node, title: title) }
+        result += folderRows(LabelTree.build(section.folders, order: order), parents: []).map { node, title in destination(node, title: title) }
         result += byKind(.junk) + byKind(.trash)
         return result.filter { $0.mailboxID.map(excluding.contains) == false }
     }

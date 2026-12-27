@@ -93,6 +93,8 @@ public final class SidebarModel {
     public private(set) var collapsedFolderLists: Set<Int64>
     /// The parent labels that hide their children, by account (open by default).
     public private(set) var collapsedLabels: [Int64: Set<String>]
+    /// The user's own order of labels, by account (A to Z by default).
+    public private(set) var labelOrder: [Int64: LabelOrder]
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -113,7 +115,7 @@ public final class SidebarModel {
     @ObservationIgnored private let expansion: AccountExpansionStore
     /// Every account's icon; told the accounts in order after each load.
     @ObservationIgnored private let icons: AccountIconStore
-    /// Where the closed lists and parent labels are remembered.
+    /// Where the closed lists and parent labels, and the labels' order, are remembered.
     @ObservationIgnored private let folderStore: SidebarFolderStore
     /// The load reading the store now, if any.
     @ObservationIgnored private var runningLoad: Task<Void, Never>?
@@ -131,7 +133,7 @@ public final class SidebarModel {
     /// - Parameters:
     ///   - service: The mail core.
     ///   - expansion: Where expanded accounts are remembered (memory by default).
-    ///   - folders: Where closed lists and parent labels are remembered (memory by default).
+    ///   - folders: Where closed lists and parent labels, and the labels' order, are remembered (memory by default).
     ///   - icons: Every account's icon (the app's by default).
     public init(
         service: MailService,
@@ -146,6 +148,7 @@ public final class SidebarModel {
         self.expandedAccounts = expansion.load()
         self.collapsedFolderLists = folders.loadLists()
         self.collapsedLabels = folders.loadLabels()
+        self.labelOrder = folders.loadOrder()
     }
 
     // MARK: Labels and folders
@@ -266,6 +269,19 @@ public final class SidebarModel {
         folderStore.saveLabels(collapsedLabels)
     }
 
+    /// Give an account's labels an order and remember it.
+    ///
+    /// - Parameters:
+    ///   - order: The order; an empty one makes every level A to Z.
+    ///   - accountID: The account.
+    func setLabelOrder(_ order: LabelOrder, account accountID: Int64) {
+        guard order != labelOrder[accountID] ?? LabelOrder() else {
+            return
+        }
+        labelOrder[accountID] = order.isEmpty ? nil : order
+        folderStore.saveOrder(labelOrder)
+    }
+
     /// The number of labels or folders an account has (the closed header shows it).
     ///
     /// - Parameter section: The account.
@@ -284,7 +300,7 @@ public final class SidebarModel {
             return []
         }
         return LabelTree.visibleRows(
-            LabelTree.build(section.folders), collapsed: collapsedLabels[section.id] ?? [], accountID: section.id)
+            labelTree(section), collapsed: collapsedLabels[section.id] ?? [], accountID: section.id)
     }
 
     /// Development snapshots only: show sample folders for an account and
@@ -360,7 +376,8 @@ public final class SidebarModel {
         expandedAccounts.contains(accountID)
     }
 
-    /// Forget that an account was expanded, and its closed list and parent labels (a removed account).
+    /// Forget that an account was expanded, its closed list and parent
+    /// labels, and the order of its labels (a removed account).
     ///
     /// - Parameter accountID: The account.
     public func forgetExpansion(_ accountID: Int64) {
@@ -370,6 +387,7 @@ public final class SidebarModel {
         if collapsedLabels.removeValue(forKey: accountID) != nil {
             folderStore.saveLabels(collapsedLabels)
         }
+        setLabelOrder(LabelOrder(), account: accountID)
         guard expandedAccounts.remove(accountID) != nil else {
             return
         }
@@ -624,17 +642,19 @@ public final class SidebarModel {
         return vanished
     }
 
-    /// Forget closed parent labels that no longer exist in an account's tree
-    /// (their folders vanished), and remember the rest.
+    /// Forget closed parent labels, and places in the labels' order, that no
+    /// longer exist in an account's tree (their folders vanished), and
+    /// remember the rest.
     ///
     /// - Parameter accounts: The accounts that lost folders.
-    private func pruneCollapsedLabels(accounts: Set<Int64>) {
+    private func pruneLabels(accounts: Set<Int64>) {
         var changed: Bool = false
         for accountID in accounts {
+            let tree: [LabelNode] = sections.first { $0.id == accountID }.map(labelTree) ?? []
+            setLabelOrder(order(of: accountID).pruned(to: tree), account: accountID)
             guard let closed = collapsedLabels[accountID] else {
                 continue
             }
-            let tree: [LabelNode] = sections.first { $0.id == accountID }.map { LabelTree.build($0.folders) } ?? []
             let kept: Set<String> = closed.filter { LabelTree.node(at: $0, in: tree) != nil }
             if kept != closed {
                 collapsedLabels[accountID] = kept.isEmpty ? nil : kept
@@ -649,7 +669,7 @@ public final class SidebarModel {
     /// Read smart mailboxes, accounts, mailboxes and counts off the main
     /// thread and show them; keeps the previous content when reading fails.
     /// Mailboxes no longer listed as they were are kept for `handOnVanished`,
-    /// and the closed state of parent labels that went with them is forgotten.
+    /// and the closed state and the place of labels that went with them are forgotten.
     private func readStore() async {
         let service: MailService = self.service
         readsStarted += 1
@@ -669,7 +689,7 @@ public final class SidebarModel {
             let vanished: VanishedMailboxes = vanished(in: shown, read: read)
             sections = shown
             if !vanished.isEmpty {
-                pruneCollapsedLabels(accounts: vanished.accounts)
+                pruneLabels(accounts: vanished.accounts)
                 pendingVanished.formUnion(vanished)
             }
             loadError = nil

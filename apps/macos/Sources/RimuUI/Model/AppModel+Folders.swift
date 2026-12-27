@@ -75,7 +75,7 @@ extension AppModel {
             mailbox: mailboxMenuEntries(for: .folder(subject)),
             folder: RowMenu.folder(
                 subject.kind, usesLabels: section.account.usesLabels, account: section.name,
-                block: folderChangeBlock(accountID: section.id)))
+                block: folderChangeBlock(accountID: section.id), hasOwnOrder: !sidebar.order(of: section.id).isEmpty))
     }
 
     /// A right-click on a sidebar row with the folder menu: open it at the
@@ -101,6 +101,8 @@ extension AppModel {
             beginRenameFolder(subject)
         case .moveFolder:
             openFolderMovePicker(for: subject)
+        case .sortLabels:
+            sortLabels(accountID: subject.accountID)
         case .deleteFolder:
             await deleteFolder(subject)
         case .tryAgain:
@@ -269,6 +271,7 @@ extension AppModel {
             let newPath: String = MailboxOrdering.folderTitle(of: renamed.name)
             followRename(from: path, to: newPath, accountID: accountID, delimiter: renamed.hierarchyDelimiter)
             await sidebar.load()
+            sidebar.settleLabelOrder(leaving: path, account: accountID, delimiter: renamed.hierarchyDelimiter)
             await savedSearches.load()
             let shown: String = MailboxOrdering.leafName(of: renamed)
             undo.present(
@@ -280,17 +283,22 @@ extension AppModel {
         }
     }
 
-    /// Carry what the sidebar remembers by path across a rename: the closed
-    /// parents, and a selected parent that is not a folder of its own (a
-    /// selected folder keeps its id and stays selected).
+    /// Carry what the sidebar remembers by path across a rename or a move:
+    /// the closed parents, the labels' order (`settleLabelOrder` ends that
+    /// after the next load), and a selected parent that is not a folder of
+    /// its own (a selected folder keeps its id and stays selected).
     ///
     /// - Parameters:
     ///   - oldPath: The folder's path before.
     ///   - newPath: Its path after.
+    ///   - place: Its place in the new level; `nil` leaves it to the level's order.
     ///   - accountID: The account.
     ///   - delimiter: What joins the paths' parts.
-    func followRename(from oldPath: String, to newPath: String, accountID: Int64, delimiter: Character) {
+    func followRename(
+        from oldPath: String, to newPath: String, at place: LabelPlace? = nil, accountID: Int64, delimiter: Character
+    ) {
         sidebar.moveCollapsedLabels(from: oldPath, to: newPath, account: accountID, delimiter: delimiter)
+        sidebar.followLabelOrder(from: oldPath, to: newPath, at: place, account: accountID, delimiter: delimiter)
         guard case .labelGroup(let account, let path) = sidebar.selection, account == accountID,
             SidebarFolderPaths.isSelfOrDescendant(path, of: oldPath, delimiter: delimiter)
         else {
@@ -477,6 +485,7 @@ extension AppModel {
                 from: path, to: MailboxOrdering.folderTitle(of: renamed.name), accountID: accountID,
                 delimiter: renamed.hierarchyDelimiter)
             await sidebar.load()
+            sidebar.settleLabelOrder(leaving: path, account: accountID, delimiter: renamed.hierarchyDelimiter)
             await savedSearches.load()
         } catch {
             showFailure(FolderDeleteText.failed(.rename, reason: ErrorText.describe(error)))

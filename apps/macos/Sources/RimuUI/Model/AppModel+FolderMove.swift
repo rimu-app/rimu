@@ -22,7 +22,7 @@ extension AppModel {
         rowMenu = nil
         movePicker = MovePickerModel(
             purpose: .folder(folder), rows: [], accountID: accountID, accountName: section.name, accountIndex: index,
-            destinations: MovePicker.parents(for: folder, in: section), place: commandPlace(for: []))
+            destinations: MovePicker.parents(for: folder, in: section, order: sidebar.order(of: accountID)), place: commandPlace(for: []))
     }
 
     // MARK: Moving
@@ -38,7 +38,8 @@ extension AppModel {
     /// - Parameters:
     ///   - folder: The folder.
     ///   - parentID: The folder it goes into, or `nil` for the top level.
-    func moveFolder(_ folder: MovableFolder, into parentID: Int64?) async {
+    ///   - place: Its place there; `nil` leaves it to the level's order.
+    func moveFolder(_ folder: MovableFolder, into parentID: Int64?, at place: LabelPlace? = nil) async {
         do {
             try requireFolder(folder.mailboxID, accountID: folder.accountID, path: folder.path)
             if let parentID {
@@ -50,14 +51,18 @@ extension AppModel {
             let delimiter: Character = mailbox.hierarchyDelimiter
             let parent: MailboxInfo? = parentID.flatMap(sidebar.mailbox(id:))
             let oldParentPath: String? = SidebarFolderPaths.parent(of: folder.path, delimiter: delimiter)
-            guard oldParentPath != parent.map({ MailboxOrdering.folderTitle(of: $0.name) }) else {
+            let parentPath: String? = parent.map { MailboxOrdering.folderTitle(of: $0.name) }
+            guard oldParentPath != parentPath else {
                 return
             }
             let from: MoveParent = currentParent(of: mailbox, path: oldParentPath)
+            let order: LabelOrder = sidebar.order(of: folder.accountID)
+            let oldPlace: LabelPlace? = order.isOwn(under: oldParentPath) ? currentPlace(of: folder, under: oldParentPath) : nil
             let newPath: String = try await carryMove(
-                mailbox, path: folder.path, to: parentID.map(MoveParent.mailbox(id:)) ?? .topLevel)
+                mailbox, path: folder.path, to: parentID.map(MoveParent.mailbox(id:)) ?? .topLevel, at: place)
             let moved: MovedFolder = MovedFolder(
-                accountID: folder.accountID, mailboxID: folder.mailboxID, path: newPath, isLabel: folder.isLabel, from: from)
+                accountID: folder.accountID, mailboxID: folder.mailboxID, path: newPath, isLabel: folder.isLabel, from: from,
+                place: oldPlace, startedOrder: place != nil && !order.isOwn(under: parentPath))
             undo.present(
                 UndoOffer(
                     kind: .folderMoved(moved),
@@ -68,9 +73,9 @@ extension AppModel {
         }
     }
 
-    /// Undo a move: move the folder back to where it was; refused ("Move
-    /// failed: mailbox not found") when the account no longer lists it where
-    /// the move put it.
+    /// Undo a move: move the folder back to where it was, also to its place
+    /// in an order of the level's own; refused ("Move failed: mailbox not
+    /// found") when the account no longer lists it where the move put it.
     ///
     /// - Parameter moved: The folder.
     func undoFolderMoved(_ moved: MovedFolder) async {
@@ -82,13 +87,29 @@ extension AppModel {
             guard let mailbox = sidebar.mailbox(id: moved.mailboxID) else {
                 return
             }
-            _ = try await carryMove(mailbox, path: moved.path, to: moved.from)
+            _ = try await carryMove(mailbox, path: moved.path, to: moved.from, at: moved.place)
+            if moved.startedOrder {
+                sidebar.dropAlphabeticalOrder(
+                    under: SidebarFolderPaths.parent(of: moved.path, delimiter: mailbox.hierarchyDelimiter),
+                    account: moved.accountID)
+            }
         } catch {
             showFailure(FolderDeleteText.moveFailed(error, isLabel: moved.isLabel))
         }
     }
 
     // MARK: Helpers
+
+    /// The place a folder has in its level now, for Undo.
+    ///
+    /// - Parameters:
+    ///   - folder: The folder.
+    ///   - parentPath: Its parent's path, or `nil` at the top level.
+    /// - Returns: The place; it starts no order.
+    private func currentPlace(of folder: MovableFolder, under parentPath: String?) -> LabelPlace {
+        let titles: [String] = sidebar.labelTitles(under: parentPath, account: folder.accountID)
+        return LabelPlace(preceding: titles.prefix { $0 != folder.name }.reversed(), startsOrder: false)
+    }
 
     /// Where a folder is now, so Undo can put it back there: inside a folder,
     /// inside a parent that is no folder of its own (by its server name), or
@@ -111,24 +132,28 @@ extension AppModel {
     }
 
     /// Move a folder on the server and let the sidebar follow: what it
-    /// remembers by path, the new parent open, its rows and the saved
-    /// searches read again.
+    /// remembers by path, the labels' order, the new parent open, its rows
+    /// and the saved searches read again.
     ///
     /// - Parameters:
     ///   - mailbox: The folder as it is listed now.
     ///   - path: Its path now.
     ///   - parent: Where it goes.
+    ///   - place: Its place there; `nil` leaves it to the level's order.
     /// - Returns: Its new path.
     /// - Throws: The move's error; nothing changed then.
-    private func carryMove(_ mailbox: MailboxInfo, path: String, to parent: MoveParent) async throws -> String {
+    private func carryMove(
+        _ mailbox: MailboxInfo, path: String, to parent: MoveParent, at place: LabelPlace?
+    ) async throws -> String {
         let accountID: Int64 = mailbox.accountId
         let moved: MailboxInfo = try await moveOnServer(mailbox, to: parent)
         let delimiter: Character = moved.hierarchyDelimiter
         let newPath: String = MailboxOrdering.folderTitle(of: moved.name)
-        followRename(from: path, to: newPath, accountID: accountID, delimiter: delimiter)
+        followRename(from: path, to: newPath, at: place, accountID: accountID, delimiter: delimiter)
         sidebar.reveal(
             labelPath: SidebarFolderPaths.parent(of: newPath, delimiter: delimiter), account: accountID, delimiter: delimiter)
         await sidebar.load()
+        sidebar.settleLabelOrder(leaving: path, account: accountID, delimiter: delimiter)
         await savedSearches.load()
         return newPath
     }

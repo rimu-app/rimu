@@ -8,9 +8,9 @@ import SwiftUI
 /// Every row answers a right-click with its menu: what acts on its mail,
 /// then the folder lines (Figma "35 · Folder management"); a
 /// folder being named or renamed shows as the name field in its place.
-/// A label row can be dragged into another one or onto the header (Figma
-/// "Folder levels"): it and the rows under it dim, a ring shows where it
-/// lands, and Esc ends the drag.
+/// A label row can be dragged into another one, onto the header or between
+/// two rows (Figma "Folder levels"): it and the rows under it dim, a ring
+/// or a line shows where it lands, and Esc ends the drag.
 struct SidebarAccountItems: View {
     /// The main window model.
     let model: AppModel
@@ -63,7 +63,10 @@ struct SidebarAccountItems: View {
                 switch line {
                 case .row(let row):
                     labelItem(row)
-                        .padding(.leading, CGFloat(row.depth) * 14)
+                        .labelDropLine(model.labelDrag.drop(in: section.id), on: row)
+                        .padding(.leading, CGFloat(row.depth) * LabelDropPlanner.indent)
+                        // The line reaches over the row below.
+                        .zIndex(isLined(row) ? 1 : 0)
                 case .newRow(let depth):
                     newField(isInTree: true)
                         .padding(.leading, CGFloat(depth) * 14)
@@ -96,6 +99,17 @@ struct SidebarAccountItems: View {
                 isCancelled = false
             }
         }
+    }
+
+    /// Whether the drop line is on a row.
+    ///
+    /// - Parameter row: The row.
+    /// - Returns: `true` while the dragged label lands at one of its edges.
+    private func isLined(_ row: LabelRow) -> Bool {
+        if case .between(let gap) = model.labelDrag.drop(in: section.id) {
+            return gap.row == row.path
+        }
+        return false
     }
 
     /// Whether one of this account's rows is being dragged.
@@ -223,7 +237,7 @@ struct SidebarAccountItems: View {
         }
     }
 
-    /// The row's button with its menu; dragging it moves the label.
+    /// The row's button with its menu; dragging it moves the label or changes its place.
     ///
     /// - Parameters:
     ///   - row: The row.
@@ -248,10 +262,10 @@ struct SidebarAccountItems: View {
             .folder(subject), clicks: rightClicks,
             ringed: model.rowMenuRing == .folder(subject) || model.labelDrag.drop(in: section.id) == .into(row.path),
             cornerRadius: 6)
-        .sidebarFolderAccessibility(model: model, subject: subject)
+        .sidebarFolderAccessibility(model: model, subject: subject, label: row)
     }
 
-    /// The drag that moves a label.
+    /// The drag that moves a label or changes its place.
     ///
     /// - Parameters:
     ///   - row: Its row.

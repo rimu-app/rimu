@@ -489,7 +489,7 @@ extension AppModel {
         let current: Set<Int64> = Set(rows.compactMap(\.mailboxId))
         movePicker = MovePickerModel(
             rows: rows, accountID: accountID, accountName: section.name, accountIndex: index,
-            destinations: MovePicker.destinations(in: section, excluding: current), place: place)
+            destinations: MovePicker.destinations(in: section, order: sidebar.order(of: accountID), excluding: current), place: place)
     }
 
     /// Close the Move picker without moving (Esc, a click outside).
@@ -563,7 +563,7 @@ extension AppModel {
         }
         movePicker = MovePickerModel(
             purpose: .label, rows: rows, accountID: accountID, accountName: section.name, accountIndex: index,
-            destinations: MovePicker.labels(in: section), checked: checked, place: place)
+            destinations: MovePicker.labels(in: section, order: sidebar.order(of: accountID)), checked: checked, place: place)
     }
 
     /// Carry out what the open picker's Enter or click picked: move there (conversations or a folder),
@@ -711,6 +711,7 @@ extension AppModel {
             return []
         }
         let shown: Set<Int64> = Set(labels).subtracting([mailboxID])
-        return MovePicker.labels(in: section).filter { $0.mailboxID.map(shown.contains) ?? false }.map(\.title)
+        return MovePicker.labels(in: section, order: sidebar.order(of: section.id))
+            .filter { $0.mailboxID.map(shown.contains) ?? false }.map(\.title)
     }
 }

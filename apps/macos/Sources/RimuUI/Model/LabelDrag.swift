@@ -2,69 +2,6 @@ import CoreGraphics
 import Foundation
 import Observation
 
-/// Where a dragged label or folder lands when it is dropped now.
-public enum LabelDrop: Equatable, Sendable {
-    /// Inside the folder at a path; `nil` is the top level (the "Labels" or "Folders" header).
-    case into(String?)
-}
-
-/// The rows of an account's label list as they are on screen, in the
-/// window's coordinates (top-left origin).
-struct LabelDropArea {
-    /// A label row on screen.
-    struct Row {
-        /// The row.
-        let row: LabelRow
-        /// Its frame, starting at its own indent.
-        let frame: CGRect
-    }
-
-    /// The rows, top to bottom.
-    let rows: [Row]
-    /// The "Labels" or "Folders" header.
-    let header: CGRect?
-    /// The part of the sidebar that scrolls: rows outside it are hidden.
-    let visible: CGRect
-
-    /// The row at a height; the 1 pt between two rows belongs to both, the upper one first.
-    ///
-    /// - Parameter point: The pointer.
-    /// - Returns: The row, or `nil` when the pointer is not over the list.
-    func row(at point: CGPoint) -> Row? {
-        guard visible.contains(point) else {
-            return nil
-        }
-        return rows.first { $0.frame.minY - 1 <= point.y && point.y <= $0.frame.maxY + 1 }
-    }
-}
-
-/// Finds where a dragged label lands. Pure.
-enum LabelDropPlanner {
-    /// Where a label dropped at a point goes.
-    ///
-    /// Not offered: the label itself and everything inside it, its parent
-    /// (it is there already), and a parent that is no folder of its own.
-    ///
-    /// - Parameters:
-    ///   - path: The dragged label's path.
-    ///   - point: The pointer.
-    ///   - area: The account's rows on screen.
-    ///   - delimiter: What joins the paths' parts.
-    /// - Returns: The place, or `nil` when dropping there does nothing.
-    static func drop(of path: String, at point: CGPoint, in area: LabelDropArea, delimiter: Character) -> LabelDrop? {
-        let parent: String? = SidebarFolderPaths.parent(of: path, delimiter: delimiter)
-        if let header = area.header, area.visible.contains(point), header.minY <= point.y, point.y < header.maxY {
-            return parent == nil ? nil : .into(nil)
-        }
-        guard let target = area.row(at: point)?.row, target.mailbox != nil, target.path != parent,
-            !SidebarFolderPaths.isSelfOrDescendant(target.path, of: path, delimiter: delimiter)
-        else {
-            return nil
-        }
-        return .into(target.path)
-    }
-}
-
 /// The label or folder being dragged in the sidebar: which one, where the
 /// pointer is and where it would land.
 @MainActor
@@ -80,7 +17,7 @@ public final class LabelDragModel {
         public let title: String
         /// Its icon.
         public let icon: Icon
-        /// Its mailbox; `nil` for a parent that is no folder of its own.
+        /// Its mailbox; `nil` for a parent that is no folder of its own, which only changes its place in its level.
         public let mailboxID: Int64?
         /// What joins the parts of its path.
         public let delimiter: Character

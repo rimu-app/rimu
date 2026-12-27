@@ -23,6 +23,8 @@ enum FolderSnapshotSample {
         case levels
         /// As `levels`, while the account is offline.
         case levelsOffline = "levels-offline"
+        /// As `levels`, in an order of the user's own: Receipts, Clients, Suppliers.
+        case ordered
         /// As `levels`, with the picker of where "Acme" can go.
         case move
         /// A new row inside "Clients", its name selected.
@@ -49,7 +51,7 @@ enum FolderSnapshotSample {
         /// Whether it shows the labels of Figma "Folder levels".
         var showsLevels: Bool {
             switch self {
-            case .levels, .levelsOffline, .move:
+            case .levels, .levelsOffline, .ordered, .move:
                 return true
             case .menu, .menuRole, .menuHeader, .menuOffline, .naming, .renaming, .confirm, .confirmSubfolders, .confirmRules,
                 .toastCreated, .toastRenamed, .toastDeleted, .toastDeletedMail, .failed:
@@ -62,7 +64,7 @@ enum FolderSnapshotSample {
             switch self {
             case .menuOffline, .levelsOffline:
                 return true
-            case .menu, .menuRole, .menuHeader, .levels, .move, .naming, .renaming, .confirm, .confirmSubfolders,
+            case .menu, .menuRole, .menuHeader, .levels, .ordered, .move, .naming, .renaming, .confirm, .confirmSubfolders,
                 .confirmRules, .toastCreated, .toastRenamed, .toastDeleted, .toastDeletedMail, .failed:
                 return false
             }
@@ -123,6 +125,8 @@ enum FolderSnapshotSample {
         switch state {
         case .menu, .menuRole, .menuHeader, .menuOffline, .levels, .levelsOffline:
             break
+        case .ordered:
+            model.sidebar.setLabelOrder(LabelOrder(levels: ["": ["Receipts", "Clients", "Suppliers"]]), account: accountID)
         case .move:
             model.openFolderMovePicker(for: .folder(accountID: accountID, mailboxID: acme))
         case .naming:

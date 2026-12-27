@@ -306,13 +306,14 @@ final class FolderMoveTests: XCTestCase {
         XCTAssertEqual(service.folderCalls.count, 2)
     }
 
-    /// Nothing is dragged while the account's folders can't be changed or
-    /// something is open, nor a parent that is no label of its own; a
-    /// dragged label that goes ends the drag.
+    /// Nothing is dragged while something is open; a dragged label that goes
+    /// ends the drag. A parent that is no label of its own, and any label
+    /// while the account's folders can't be changed, has no place in another one.
     func testNoDrag() async throws {
         let (service, model) = await makeApp()
         try drag("Alarm", to: try middle(of: "Suppliers", model), model)
-        XCTAssertNil(model.labelDrag.dragged)
+        XCTAssertNil(model.labelDrag.drop)
+        model.labelDrag.cancel()
         model.openFolderMenu(.folderList(accountID: 1), at: .zero)
         try drag("Receipts", to: try middle(of: "Suppliers", model), model)
         XCTAssertNil(model.labelDrag.dragged)
@@ -325,7 +326,10 @@ final class FolderMoveTests: XCTestCase {
 
         model.push.record(.pushDisconnected(accountId: 1, error: "timed out", retryIn: 40))
         try drag("Clients/Acme", to: try middle(of: "Suppliers", model), model)
-        XCTAssertNil(model.labelDrag.dragged)
+        XCTAssertNotNil(model.labelDrag.dragged)
+        XCTAssertNil(model.labelDrag.drop)
+        try drag("Clients/Acme", to: CGPoint(x: 100, y: 12), model)
+        XCTAssertNil(model.labelDrag.drop, "the header")
     }
 
     /// Resting on a closed parent opens it; passing over it does not.

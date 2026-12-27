@@ -39,7 +39,8 @@ final class FolderTextTests: XCTestCase {
             for usesLabels in [true, false] {
                 for block: FolderChangeBlock? in [nil] + FolderChangeBlock.allCases {
                     let context: String = "\(kind) labels=\(usesLabels) block=\(String(describing: block))"
-                    var entries: [RowMenuEntry] = RowMenu.folder(kind, usesLabels: usesLabels, account: "Work", block: block)
+                    var entries: [RowMenuEntry] = RowMenu.folder(
+                        kind, usesLabels: usesLabels, account: "Work", block: block, hasOwnOrder: false)
                     if let block, !entries.isEmpty {
                         XCTAssertEqual(
                             entries.suffix(3),
@@ -62,6 +63,27 @@ final class FolderTextTests: XCTestCase {
         }
     }
 
+    /// "Sort A to Z" stands in a group of its own, above a reason, enabled
+    /// also then; only the header of an account with an order of its own has it.
+    func testSortInTheHeaderMenu() {
+        for kind in FolderRowKind.allCases {
+            for block: FolderChangeBlock? in [nil] + FolderChangeBlock.allCases {
+                let entries: [RowMenuEntry] = RowMenu.folder(
+                    kind, usesLabels: true, account: "Work", block: block, hasOwnOrder: true)
+                XCTAssertEqual(entries.contains(.item(.sortLabels, enabled: true)), kind == .header, "\(kind)")
+            }
+        }
+        XCTAssertEqual(
+            RowMenu.folder(.header, usesLabels: true, account: "Work", block: .offline, hasOwnOrder: true),
+            [
+                .item(.newLabel, enabled: false), .separator, .item(.sortLabels, enabled: true), .separator,
+                .reason(FolderChangeBlock.offline.reason(account: "Work", usesLabels: true)), .item(.tryAgain, enabled: true),
+            ])
+        XCTAssertEqual(RowMenuItem.sortLabels.title, "Sort A to Z")
+        XCTAssertEqual(FolderDeleteText.sorted(isLabel: true), "Labels sorted A to Z")
+        XCTAssertEqual(FolderDeleteText.sorted(isLabel: false), "Folders sorted A to Z")
+    }
+
     /// The words and the item for each reason.
     func testReasons() {
         XCTAssertEqual(
@@ -76,7 +98,8 @@ final class FolderTextTests: XCTestCase {
     /// The reason counts in the menu's height, by the lines its words take
     /// at every text size, and the arrow keys pass over it.
     func testReasonRow() {
-        let entries: [RowMenuEntry] = RowMenu.folder(.header, usesLabels: true, account: "Work", block: .offline)
+        let entries: [RowMenuEntry] = RowMenu.folder(
+            .header, usesLabels: true, account: "Work", block: .offline, hasOwnOrder: false)
         XCTAssertEqual(RowMenu.size(of: entries).height, 10 + 28 + 9 + 34 + 28)
         XCTAssertEqual(RowMenuReason.height(of: "Offline.", scale: 1), 20)
         let long: String = FolderChangeBlock.offline.reason(account: "a.very.long.address@some.example", usesLabels: false)
@@ -102,7 +125,7 @@ final class FolderTextTests: XCTestCase {
 
     /// The new items have no keycap in any preset and read as their titles.
     func testFolderItemsHaveNoKeys() {
-        let items: [RowMenuItem] = [.newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .moveFolder, .deleteFolder, .tryAgain, .signInAgain]
+        let items: [RowMenuItem] = [.newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .moveFolder, .deleteFolder, .sortLabels, .tryAgain, .signInAgain]
         for item in items {
             XCTAssertNil(item.key)
             for preset in KeymapPreset.allCases {
@@ -114,10 +137,10 @@ final class FolderTextTests: XCTestCase {
     /// A folder row offers every enabled line of its menu as an accessibility action, in order.
     func testEnabledItemsOfAMenu() {
         XCTAssertEqual(
-            RowAccessibility.enabledItems(of: RowMenu.folder(.ordinary, usesLabels: true, account: "Work", block: nil)),
+            RowAccessibility.enabledItems(of: RowMenu.folder(.ordinary, usesLabels: true, account: "Work", block: nil, hasOwnOrder: false)),
             [.newLabelInside, .renameFolder, .moveFolder, .deleteFolder])
         XCTAssertEqual(
-            RowAccessibility.enabledItems(of: RowMenu.folder(.ordinary, usesLabels: false, account: "Work", block: .offline)),
+            RowAccessibility.enabledItems(of: RowMenu.folder(.ordinary, usesLabels: false, account: "Work", block: .offline, hasOwnOrder: false)),
             [.tryAgain])
     }
 
@@ -265,7 +288,7 @@ final class FolderTextTests: XCTestCase {
     func testNewRowPlace() {
         /// A visible row.
         func row(_ path: String, _ depth: Int) -> LabelRow {
-            LabelRow(accountID: 1, path: path, title: path, mailbox: nil, depth: depth, disclosure: .none)
+            LabelRow(accountID: 1, path: path, title: path, mailbox: nil, depth: depth, disclosure: .none, moves: [])
         }
         let rows: [LabelRow] = [row("Clients", 0), row("Clients/Acme", 1), row("Invoices", 0), row("Receipts", 0)]
         XCTAssertEqual(SidebarFolderPaths.newRowPlace(in: rows, parentPath: "Clients", delimiter: "/").index, 2)

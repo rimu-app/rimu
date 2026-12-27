@@ -12,7 +12,8 @@ extension AppModel {
         sidebar.sections.map { section in
             RuleEditorAccount(
                 id: section.account.id, name: AccountText.name(of: section.account),
-                usesLabels: section.account.usesLabels, mailboxes: MovePicker.labels(in: section))
+                usesLabels: section.account.usesLabels,
+                mailboxes: MovePicker.labels(in: section, order: sidebar.order(of: section.id)))
         }
     }
 

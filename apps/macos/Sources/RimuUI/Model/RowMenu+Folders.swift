@@ -63,8 +63,9 @@ extension RowMenu {
     /// Inside…" (Gmail) or "New Folder Inside…", "Rename", "Move…" and "Delete…"; an
     /// account's own mailbox has only "New Folder Inside…", and none on
     /// Gmail; a parent that is no folder of its own has none; the Labels / Folders header and the account row have "New
-    /// Label…" or "New Folder…". While the account's folders can't be changed
-    /// these lines are disabled, and the reason and what helps follow them
+    /// Label…" or "New Folder…", and the header "Sort A to Z" in a group of
+    /// its own while the account has an order of its own. While the account's folders can't be changed
+    /// the other lines are disabled, and the reason and what helps follow them
     /// after a separator (Figma "Folder levels").
     ///
     /// - Parameters:
@@ -72,9 +73,10 @@ extension RowMenu {
     ///   - usesLabels: Whether the account has labels (Gmail).
     ///   - account: The account's name as the app shows it.
     ///   - block: Why its folders can't be changed now, if so.
+    ///   - hasOwnOrder: Whether the user ordered the account's labels.
     /// - Returns: The lines; empty when the row has none of them.
     public static func folder(
-        _ kind: FolderRowKind, usesLabels: Bool, account: String, block: FolderChangeBlock?
+        _ kind: FolderRowKind, usesLabels: Bool, account: String, block: FolderChangeBlock?, hasOwnOrder: Bool
     ) -> [RowMenuEntry] {
         let items: [RowMenuItem]
         switch kind {
@@ -87,10 +89,12 @@ extension RowMenu {
         case .header, .account:
             items = [usesLabels ? .newLabel : .newFolder]
         }
+        // The order is kept on this Mac, so sorting works offline too.
+        let sort: [RowMenuEntry] = kind == .header && hasOwnOrder ? [.separator, .item(.sortLabels, enabled: true)] : []
         guard let block, !items.isEmpty else {
-            return items.map { .item($0, enabled: true) }
+            return items.map { .item($0, enabled: true) } + sort
         }
-        return items.map { .item($0, enabled: false) } + [
+        return items.map { .item($0, enabled: false) } + sort + [
             .separator, .reason(block.reason(account: account, usesLabels: usesLabels)), .item(block.remedy, enabled: true),
         ]
     }

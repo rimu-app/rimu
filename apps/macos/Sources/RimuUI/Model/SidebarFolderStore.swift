@@ -1,15 +1,19 @@
 import Foundation
 
-/// Remembers, per account, what the user closed in the sidebar: its Labels /
-/// Folders list and the parent labels that hide their children, in a
-/// preference store (`UserDefaults` in the app, memory in tests). Everything
-/// else is open.
+/// Remembers, per account, what the user closed in the sidebar (its Labels /
+/// Folders list and the parent labels that hide their children; everything
+/// else is open) and the user's own order of labels, in a preference store
+/// (`UserDefaults` in the app, memory in tests).
 @MainActor
 public final class SidebarFolderStore {
     /// The key holding the ids of accounts whose list is closed.
     static let listsKey: String = "sidebar.collapsedFolderLists"
     /// The key holding the closed parent labels: account id (as text) to paths.
     static let labelsKey: String = "sidebar.collapsedLabels"
+
+    /// The key holding the user's own order: account id (as text) to the
+    /// path of a parent ("" for the top level) to its labels' titles in order.
+    static let orderKey: String = "sidebar.labelOrder"
 
     /// Where the state is kept.
     private let preferences: PreferenceStore
@@ -64,5 +68,36 @@ public final class SidebarFolderStore {
             stored[String(id)] = paths.sorted()
         }
         preferences.set(stored, forKey: Self.labelsKey)
+    }
+
+    /// The user's own order of labels per account.
+    ///
+    /// - Returns: The orders by account; accounts whose labels are all A to Z are absent.
+    public func loadOrder() -> [Int64: LabelOrder] {
+        guard let stored = preferences.object(forKey: Self.orderKey) as? [String: Any] else {
+            return [:]
+        }
+        var result: [Int64: LabelOrder] = [:]
+        for (key, value) in stored {
+            guard let id = Int64(key), let levels = value as? [String: Any] else {
+                continue
+            }
+            let order: LabelOrder = LabelOrder(levels: levels.compactMapValues { $0 as? [String] })
+            if !order.isEmpty {
+                result[id] = order
+            }
+        }
+        return result
+    }
+
+    /// Store the user's own order of labels per account.
+    ///
+    /// - Parameter orders: The orders by account.
+    public func saveOrder(_ orders: [Int64: LabelOrder]) {
+        var stored: [String: [String: [String]]] = [:]
+        for (id, order) in orders where !order.isEmpty {
+            stored[String(id)] = order.levels
+        }
+        preferences.set(stored, forKey: Self.orderKey)
     }
 }

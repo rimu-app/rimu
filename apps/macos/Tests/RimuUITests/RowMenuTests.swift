@@ -122,7 +122,8 @@ final class RowMenuTests: XCTestCase {
             .newLabelInside: ("New Label Inside…", nil), .newFolderInside: ("New Folder Inside…", nil),
             .newLabel: ("New Label…", nil), .newFolder: ("New Folder…", nil), .renameFolder: ("Rename", nil),
             .moveFolder: ("Move…", nil),
-            .deleteFolder: ("Delete…", nil), .tryAgain: ("Try Again", nil), .signInAgain: ("Sign In Again…", nil),
+            .deleteFolder: ("Delete…", nil), .sortLabels: ("Sort A to Z", nil), .tryAgain: ("Try Again", nil),
+            .signInAgain: ("Sign In Again…", nil),
             .markAllRead: ("Mark All as Read", nil),
             .emptyTrash: ("Empty Trash…", nil), .deleteForGood: ("Delete for Good…", "#"),
         ]

@@ -201,6 +201,14 @@ public enum FolderDeleteText {
         return failed(.move, reason: ErrorText.describe(error))
     }
 
+    /// The toast after "Sort A to Z": "Labels sorted A to Z" or "Folders sorted A to Z".
+    ///
+    /// - Parameter isLabel: Whether the account has labels (Gmail).
+    /// - Returns: The toast text.
+    static func sorted(isLabel: Bool) -> String {
+        "\(capitalNoun(isLabel: isLabel))s sorted A to Z"
+    }
+
     /// The first row of the picker for a move: "Top level of Work".
     ///
     /// - Parameter account: The account's name as the app shows it.

@@ -40,6 +40,11 @@ public struct MovedFolder: Equatable, Sendable {
     public let isLabel: Bool
     /// Where it was.
     public let from: MoveParent
+    /// Its place there when that level had an order of its own; Undo puts it
+    /// back there unless the level is A to Z by then.
+    public let place: LabelPlace?
+    /// Whether dropping it at a place started the order of the level it is in now.
+    public let startedOrder: Bool
 
     /// The folder it was in; `nil` for the top level and for a parent that is no folder of its own.
     var parentID: Int64? {

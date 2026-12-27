@@ -77,6 +77,8 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
     case moveFolder
     /// Delete a sidebar label or folder (asking first when it holds anything).
     case deleteFolder
+    /// Forget the user's own order of an account's labels or folders.
+    case sortLabels
     /// Check an account whose server could not be reached for mail now.
     case tryAgain
     /// Sign an account in again.
@@ -121,6 +123,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .renameFolder: return "Rename"
         case .moveFolder: return "Move…"
         case .deleteFolder: return "Delete…"
+        case .sortLabels: return "Sort A to Z"
         case .tryAgain: return "Try Again"
         case .signInAgain: return "Sign In Again…"
         }
@@ -160,7 +163,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .label: label = MailCommand.label.shortcutLabel(in: preset)
         case .print, .saveMessage, .showHeaders, .showRawMessage: return key
         case .cancelSend, .renameSavedSearch, .removeSavedSearch, .blockSender, .unblockSender, .markAllRead, .emptyTrash, .newLabelInside,
-            .newFolderInside, .newLabel, .newFolder, .renameFolder, .moveFolder, .deleteFolder, .tryAgain, .signInAgain:
+            .newFolderInside, .newLabel, .newFolder, .renameFolder, .moveFolder, .deleteFolder, .sortLabels, .tryAgain, .signInAgain:
             return nil
         }
         return label.isEmpty ? nil : label
@@ -188,7 +191,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .showRawMessage: return "⌥⌘U"
         case .openInWindow, .cancelSend, .renameSavedSearch, .removeSavedSearch, .blockSender, .unblockSender,
             .markAllRead, .emptyTrash, .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .moveFolder, .deleteFolder,
-            .tryAgain, .signInAgain:
+            .sortLabels, .tryAgain, .signInAgain:
             return nil
         }
     }

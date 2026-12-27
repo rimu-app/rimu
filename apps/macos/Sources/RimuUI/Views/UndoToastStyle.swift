@@ -44,7 +44,7 @@ struct UndoToastStyle: Equatable {
         switch offer.kind {
         case .remoteSender, .senderBlock, .senderAddress, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
             .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done,
-            .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
+            .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             icon = .check
             iconColor = Palette.success
         case .savedFiles, .markedAllRead:
@@ -71,7 +71,7 @@ struct UndoToastStyle: Equatable {
             return false
         case .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded,
             .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
-            .scheduledSend, .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
+            .scheduledSend, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             return true
         }
     }
@@ -87,7 +87,7 @@ struct UndoToastStyle: Equatable {
             return files
         case .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded,
             .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
-            .scheduledSend, .done, .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
+            .scheduledSend, .done, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             return nil
         }
     }
@@ -104,7 +104,7 @@ struct UndoToastStyle: Equatable {
         case .senderBlock(_, _, let inSettings):
             return inSettings
         case .move, .flag, .markedAllRead, .deletedForGood, .send, .outgoingCancelled, .draftDiscarded, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer,
-            .snooze, .unsnooze, .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
+            .snooze, .unsnooze, .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             return false
         }
     }

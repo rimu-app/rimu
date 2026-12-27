@@ -1499,7 +1499,7 @@ public final class AppModel {
         case .folderCreated(_, let mailboxID, _, _):
             return sidebar.selection == .mailbox(id: mailboxID)
         case .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .templateRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .folderRenamed, .folderMoved, .folderDeleted, .done,
+            .templateRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted, .done,
             .savedFiles:
             return false
         }
@@ -1578,7 +1578,7 @@ public final class AppModel {
             return !movesCursorBack(offer)
         case .folderRenamed, .folderMoved, .folderDeleted:
             return true
-        case .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress,
+        case .labelsSorted, .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress,
             .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved,
             .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles:
             return false
@@ -1638,6 +1638,9 @@ public final class AppModel {
             return .takenBack
         case .folderMoved(let moved):
             await undoFolderMoved(moved)
+            return .takenBack
+        case .labelsSorted(let accountID, let order):
+            undoLabelsSorted(accountID: accountID, order: order)
             return .takenBack
         case .folderDeleted(let deleted):
             await undoFolderDeleted(deleted)

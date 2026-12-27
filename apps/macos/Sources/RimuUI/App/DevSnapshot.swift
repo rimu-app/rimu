@@ -170,8 +170,9 @@ import WebKit
 /// over the sample labels above (open, Invoices selected), in memory only:
 /// nothing is created, renamed or deleted; `RIMU_SNAPSHOT_FOLDERS_KIND=label`
 /// (Gmail wording, the default) or `folder` (other accounts; the default for
-/// `menu-role`) picks the wording. `levels`, `levels-offline` and `move`
-/// (the picker for "Acme") show the labels of Figma "Folder levels" instead
+/// `menu-role`) picks the wording. `levels`, `levels-offline`, `ordered` (an
+/// order of the user's own) and `move` (the picker for "Acme") show the
+/// labels of Figma "Folder levels" instead
 /// (see `FolderSnapshotSample`).
 /// `RIMU_SNAPSHOT_CLICK_AT=<x>,<y>` clicks and `RIMU_SNAPSHOT_DRAG=<x>,<y>,<x>,<y>`
 /// drags in the main window, held at its end unless `RIMU_SNAPSHOT_DROP=1`
