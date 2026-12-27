@@ -136,7 +136,8 @@ pub async fn delete_mailbox_on<S: ImapStream>(
     let mut looks = 0;
     let plan = loop {
         looks += 1;
-        let on_server = as_folder_error(ask_server(core, session, &before, &holding_mail, approved).await)?;
+        let asking = ask_server(core, session, &before, &holding_mail, approved, looks > 1);
+        let on_server = as_folder_error(asking.await)?;
         // Changes made here while the server answered count too: a rule, or
         // mail that is being moved in. Nothing is awaited from here to the
         // first DELETE.

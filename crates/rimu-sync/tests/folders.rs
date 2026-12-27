@@ -1574,6 +1574,67 @@ async fn a_delete_during_which_the_store_never_settles_asks_and_can_be_approved_
     assert_eq!(deleted, MailboxDeletion::Deleted(folder_ids(&now)));
 }
 
+/// A message that answers another one, so both are one conversation.
+fn reply(id: &str, to: &str) -> FakeMessage {
+    let raw =
+        [format!("In-Reply-To: <{to}>\r\nReferences: <{to}>\r\n").into_bytes(), raw(id, "Re: Quiet note")].concat();
+    FakeMessage { flags: String::new(), raw, gmail_id: None }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mail_of_a_mailbox_that_is_gone_does_not_count_for_the_one_in_its_place() {
+    // One conversation of two messages; the one below holds part of it, or nothing.
+    for (inside, expected) in [(None, 2), (Some(reply("q3@x", "q1@x")), 3)] {
+        let state = server('/');
+        let mut quiet = fake("", &[(1, "q1@x", "Quiet note")]);
+        quiet.messages.insert(2, reply("q2@x", "q1@x"));
+        let mut child = fake("", &[]);
+        child.messages.extend(inside.map(|message| (1, message)));
+        state.lock().unwrap().extend([("Quiet".to_string(), quiet), ("Quiet/Child".to_string(), child)]);
+        let addr = fake_imap::start(state.clone(), PASSWORD).await;
+        let (_dir, core, account) = core();
+        sync(&core, account, addr).await;
+        let quiet = mailbox_named(&core, account, "Quiet").unwrap();
+        let approved = core.store().mailbox_delete_summary(quiet).unwrap();
+        assert_eq!(approved.conversations, 1);
+
+        put(&state, "Quiet", 99, &[(1, "z1@x", "Unrelated"), (2, "z2@x", "Another")]);
+        let mut session = session(addr).await;
+        let now = more_than_approved(delete_mailbox_on(&core, account, &mut session, quiet, &approved).await.unwrap());
+        assert_eq!((now.folders[0].uidvalidity, now.conversations), (Some(99), expected));
+
+        // The same count, when it asks again for another reason, before a sync and after one.
+        rule_into(&core, account, quiet);
+        let again = more_than_approved(delete_mailbox_on(&core, account, &mut session, quiet, &now).await.unwrap());
+        assert_eq!((again.conversations, again.rules), (expected, 1));
+        sync(&core, account, addr).await;
+        assert_eq!(core.store().mailbox_delete_summary(quiet).unwrap(), again);
+
+        // Mail that arrives in what was approved with mail asks nothing.
+        put(&state, "Quiet", 99, &[(1, "z1@x", "Unrelated"), (2, "z2@x", "Another"), (3, "z3@x", "New")]);
+        let deleted = delete_mailbox_on(&core, account, &mut session, quiet, &again).await.unwrap();
+        session.logout().await.unwrap();
+        assert_eq!(deleted, MailboxDeletion::Deleted(folder_ids(&now)));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_mailbox_in_the_place_of_one_with_mail_counts_as_empty() {
+    let (state, addr, (_dir, core, account), quiet) = synced_quiet(None).await;
+    let approved = core.store().mailbox_delete_summary(quiet).unwrap();
+    put(&state, "Quiet", 99, &[]);
+    let mut session = session(addr).await;
+    let now = more_than_approved(delete_mailbox_on(&core, account, &mut session, quiet, &approved).await.unwrap());
+    assert_eq!(now.conversations, 0);
+    // Mail that arrives in it asks, though the store has as much of the one before.
+    put(&state, "Quiet", 99, &[(1, "z1@x", "Unrelated")]);
+    let filled = more_than_approved(delete_mailbox_on(&core, account, &mut session, quiet, &now).await.unwrap());
+    assert_eq!(filled.conversations, 1);
+    let deleted = delete_mailbox_on(&core, account, &mut session, quiet, &filled).await.unwrap();
+    session.logout().await.unwrap();
+    assert_eq!(deleted, MailboxDeletion::Deleted(vec![quiet]));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sync_passes_while_a_folder_change_waits_for_another() {
     let state = server('/');

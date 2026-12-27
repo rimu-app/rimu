@@ -5,7 +5,7 @@
 use async_imap::error::Error as ImapError;
 use async_imap::Session;
 use rimu_core::{Core, DeletePlan};
-use rimu_store::{MailboxDeleteSummary, MailboxId};
+use rimu_store::{Mailbox, MailboxDeleteSummary, MailboxId};
 
 use crate::commands;
 use crate::connect::ImapStream;
@@ -18,7 +18,9 @@ pub(super) struct OnServer<'n> {
     name: &'n str,
     /// Which mailbox it is (UIDVALIDITY).
     uidvalidity: u32,
-    /// The number of messages in it, when it was counted and the store has fewer.
+    /// The number of messages in it, when it was counted and is above the
+    /// stored copies of this mailbox. The store may have the copies of
+    /// another one, which do not count.
     more: Option<u32>,
 }
 
@@ -27,27 +29,35 @@ pub(super) struct OnServer<'n> {
 ///
 /// Inputs: the core, the session, the folder with the stored ones below it,
 /// the names to delete that hold mail (containers hold none) and the summary
-/// the user approved. One question for each name. The mail counts in a folder
-/// that was not approved as the mailbox it is now, and in all of them when no
-/// mail was approved. Returns every name with what the server says ([`look_into`]).
+/// the user approved, and whether this is a further look, during which the
+/// store may change again. One question for each name. The mail counts in a
+/// folder that was not approved as the mailbox it is now, in all of them when
+/// no mail was approved, and in one that the store does not have as the mailbox
+/// it is now, or may not by the end of a further look; there no stored copy is
+/// taken off. Returns every name with what the server says ([`look_into`]).
 pub(super) async fn ask_server<'n, S: ImapStream>(
     core: &Core,
     session: &mut Session<S>,
     plan: &DeletePlan,
     holding_mail: &[&'n str],
     approved: &MailboxDeleteSummary,
+    again: bool,
 ) -> Result<Vec<OnServer<'n>>> {
     let mut on_server = Vec::with_capacity(holding_mail.len());
     for &name in holding_mail {
-        let id = id_of(plan, name);
+        let folder = folder_named(plan, name);
+        let id = folder.map(|folder| folder.id);
+        let stored = folder.and_then(|folder| folder.uidvalidity);
         let known = id.and_then(|id| approved.folder(id)).and_then(|folder| folder.uidvalidity);
         let copies = tokio::task::block_in_place(|| stored_copies(core, id))?;
-        let counts = approved.conversations == 0 || known.is_none();
-        let mut found = look_into(session, name, counts.then_some(copies)).await?;
-        if !counts && known != Some(found.uidvalidity) {
-            found = look_into(session, name, Some(copies)).await?;
-        }
-        on_server.push(found);
+        let copies_of = |server: u32| {
+            if again || stored != Some(server) {
+                Some(0)
+            } else {
+                (approved.conversations == 0 || known != Some(server)).then_some(copies)
+            }
+        };
+        on_server.push(look_into(session, name, copies_of).await?);
     }
     Ok(on_server)
 }
@@ -109,8 +119,11 @@ pub(super) enum Comparison {
 /// names is not an approved folder, when there is more in them or another
 /// mailbox in the place of one ([`identify`], [`MailboxDeleteSummary::exceeds`]),
 /// when a folder no sync had opened has mail, or when with the new separator an
-/// approved folder is no longer among them. The summary returned then has the
-/// mailboxes the server named, so the next delete passes with it while they
+/// approved folder is no longer among them. The conversations are those stored
+/// of the mailboxes that are there now, and one for each message counted
+/// ([`ask_server`]) beyond the stored ones: several of those can turn out to
+/// be one conversation. The summary returned
+/// then has the mailboxes the server named, so the next delete passes with it while they
 /// stay, also when the store is behind.
 pub(super) fn compare(
     core: &Core,
@@ -122,25 +135,34 @@ pub(super) fn compare(
 ) -> Result<Comparison> {
     let mut summary = core.store().mailbox_delete_summary(plan.mailbox().id)?;
     let mut differs = false;
+    let mut counted_here: Vec<MailboxId> = summary.folders.iter().map(|folder| folder.id).collect();
+    let mut only_on_server = 0;
     for found in on_server {
-        let id = id_of(plan, found.name);
+        let id = folder_named(plan, found.name).map(|folder| folder.id);
+        // The stored copies of another mailbox say nothing about this one.
+        let is_stored = summary.folders.iter().any(|f| Some(f.id) == id && f.uidvalidity == Some(found.uidvalidity));
+        let copies = if is_stored { stored_copies(core, id)? } else { 0 };
+        if !is_stored {
+            counted_here.retain(|folder| Some(*folder) != id);
+        }
         // Which conversations a message belongs to is not known before it is
         // downloaded, so every one the store lacks counts as one.
-        let copies = stored_copies(core, id)?;
         let count = found.more.unwrap_or(0);
-        summary.conversations += u64::from(count.saturating_sub(copies));
+        only_on_server += u64::from(count.saturating_sub(copies));
 
         let Some(folder) = summary.folders.iter_mut().find(|folder| Some(folder.id) == id) else {
             differs = true;
             continue;
         };
         let stored_before = before.subtree.iter().find(|m| m.id == folder.id).and_then(|m| m.uidvalidity);
-        let Some(known) = approved.folder(folder.id) else {
-            folder.uidvalidity = Some(found.uidvalidity);
-            differs = true;
-            continue;
-        };
-        match identify(known.uidvalidity, stored_before, found.uidvalidity, folder.uidvalidity) {
+        let known = approved.folder(folder.id);
+        differs |= known.is_none();
+        match identify(
+            known.and_then(|folder| folder.uidvalidity),
+            stored_before,
+            found.uidvalidity,
+            folder.uidvalidity,
+        ) {
             Identity::Approved => {}
             Identity::Unseen => differs |= copies > 0 || count > 0,
             Identity::Other => differs = true,
@@ -149,6 +171,7 @@ pub(super) fn compare(
         }
         folder.uidvalidity = Some(found.uidvalidity);
     }
+    summary.conversations = core.store().conversations_in(&counted_here)? + only_on_server;
     differs |= summary.exceeds(approved)
         || (separator_changed && approved.folders.iter().any(|folder| summary.folder(folder.id).is_none()));
     Ok(if differs { Comparison::Differs(summary) } else { Comparison::AsApproved })
@@ -156,9 +179,9 @@ pub(super) fn compare(
 
 /// The stored folder with a server name among those to delete.
 ///
-/// Inputs: the plan and the name. Returns its id, or `None`.
-fn id_of(plan: &DeletePlan, name: &str) -> Option<MailboxId> {
-    plan.subtree.iter().find(|mailbox| mailbox.name == name).map(|mailbox| mailbox.id)
+/// Inputs: the plan and the name. Returns it, or `None`.
+fn folder_named<'p>(plan: &'p DeletePlan, name: &str) -> Option<&'p Mailbox> {
+    plan.subtree.iter().find(|mailbox| mailbox.name == name)
 }
 
 /// How many messages the store has in a folder.
@@ -171,24 +194,25 @@ fn stored_copies(core: &Core, folder: Option<MailboxId>) -> Result<u32> {
 
 /// Ask the server which mailbox a name is now, and count what is in it.
 ///
-/// Inputs: the session, the mailbox's server name and how many copies of it
-/// are stored, `None` to leave its mail uncounted. `STATUS` is enough when the
-/// server has no more than those. Otherwise, or when the server refuses
-/// `STATUS` or leaves the UIDVALIDITY out, the mailbox is opened read-only,
-/// and left again for the Inbox, so it is not open when it is deleted. The
-/// messages marked as deleted are left out of the count, as the store does not
-/// keep them either. Returns what the server says, or the error when it does
-/// not tell: a delete does not go on then.
+/// Inputs: the session, the mailbox's server name and what gives the number
+/// of stored copies of the mailbox with a UIDVALIDITY, `None` to leave its
+/// mail uncounted. `STATUS` is enough when the server has no more than those.
+/// Otherwise, or when the server refuses `STATUS` or leaves the UIDVALIDITY
+/// out, the mailbox is opened read-only, and left again for the Inbox, so it
+/// is not open when it is deleted. The messages marked as deleted are left out
+/// of the count, as the store does not keep them either. Returns what the
+/// server says, or the error when it does not tell: a delete does not go on
+/// then.
 async fn look_into<'n, S: ImapStream>(
     session: &mut Session<S>,
     name: &'n str,
-    copies: Option<u32>,
+    copies_of: impl Fn(u32) -> Option<u32>,
 ) -> Result<OnServer<'n>> {
-    let has_more = |exists: u32| copies.is_some_and(|copies| exists > copies);
+    let has_more = |uidvalidity: u32, exists: u32| copies_of(uidvalidity).is_some_and(|copies| exists > copies);
     let asking = session.status(name, "(MESSAGES UIDVALIDITY)");
     match within("counting messages", timeout::COMMAND, asking).await {
         Ok(status) => {
-            if let Some(uidvalidity) = status.uid_validity.filter(|_| !has_more(status.exists)) {
+            if let Some(uidvalidity) = status.uid_validity.filter(|number| !has_more(*number, status.exists)) {
                 return Ok(OnServer { name, uidvalidity, more: None });
             }
         }
@@ -196,7 +220,10 @@ async fn look_into<'n, S: ImapStream>(
         Err(e) => return Err(e),
     }
     let opened = within("opening a mailbox", timeout::COMMAND, session.examine(name)).await?;
-    let more = if has_more(opened.exists) {
+    let uidvalidity = opened
+        .uid_validity
+        .ok_or_else(|| SyncError::Protocol("the server does not give the folder's UIDVALIDITY".into()))?;
+    let more = if has_more(uidvalidity, opened.exists) {
         let searching = commands::uid_search(session, "UNDELETED");
         let found = within("listing message ids", timeout::TRANSFER, searching).await?;
         Some(u32::try_from(found.len()).unwrap_or(u32::MAX))
@@ -204,9 +231,6 @@ async fn look_into<'n, S: ImapStream>(
         None
     };
     within("opening a mailbox", timeout::COMMAND, session.examine("INBOX")).await?;
-    let uidvalidity = opened
-        .uid_validity
-        .ok_or_else(|| SyncError::Protocol("the server does not give the folder's UIDVALIDITY".into()))?;
     Ok(OnServer { name, uidvalidity, more })
 }
 

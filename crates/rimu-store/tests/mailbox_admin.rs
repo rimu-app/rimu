@@ -274,6 +274,10 @@ fn the_delete_summary_counts_conversations_subfolders_and_rules_below_the_folder
     let leaf = f.store.mailbox_delete_summary(f.quarter).unwrap();
     assert_eq!((leaf.conversations, leaf.subfolders.len(), leaf.rules), (1, 0, 1));
     assert!(f.store.mailbox_delete_summary(MailboxId(999)).is_err());
+
+    let count = |mailboxes: &[MailboxId]| f.store.conversations_in(mailboxes).unwrap();
+    assert_eq!(count(&[f.projects, f.year, f.quarter]), 2);
+    assert_eq!((count(&[f.quarter]), count(&[])), (1, 0));
 }
 
 #[test]
