@@ -284,6 +284,13 @@ public final class RimuMailService: MailService {
         try core.searchSorted(query: query, sort: sort, utcOffsetSeconds: utcOffsetSeconds, offset: offset, limit: limit)
     }
 
+    /// Forwards to `Rimu.searchAmong(query:utcOffsetSeconds:messageIds:)`.
+    ///
+    /// - Returns: The rows of those found.
+    public func searchAmong(query: String, utcOffsetSeconds: Int32, messageIds: [UInt64]) throws -> [MessageRow] {
+        try core.searchAmong(query: query, utcOffsetSeconds: utcOffsetSeconds, messageIds: messageIds)
+    }
+
     /// Forwards to `Rimu.renderMessage(messageId:allowRemote:)`.
     ///
     /// - Returns: The rendered body.

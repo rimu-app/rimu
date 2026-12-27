@@ -48,12 +48,8 @@ final class SearchReadTests: XCTestCase {
     func testWhatIsGone() {
         let listed: [MessageRow] = rows([1, 2, 3])
         XCTAssertEqual(read([1, 3, 4]).gone(from: listed), [])
-        XCTAssertFalse(read([1, 3, 4]).settles([2, 3], in: listed))
-        XCTAssertTrue(read([1, 3, 4]).settles([3, 9], in: listed), "9 is not listed")
         XCTAssertEqual(read([3, 4], from: 2, reachesEnd: true).gone(from: listed), [], "the first ones were not read")
-        XCTAssertFalse(read([3, 4], from: 2, reachesEnd: true).settles([1], in: listed))
         XCTAssertEqual(read([7, 1], reachesEnd: true).gone(from: listed), [2, 3])
-        XCTAssertTrue(read([7, 1], reachesEnd: true).settles([1, 2, 3], in: listed))
     }
 
     /// The listed rows that are not found are counted as far as the read says something about them.

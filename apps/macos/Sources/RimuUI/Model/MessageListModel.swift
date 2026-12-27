@@ -99,7 +99,7 @@ public final class MessageListModel {
     @ObservationIgnored private var marked: Set<UInt64> = []
     /// Search only: whether the last reload failed, so that the rows are from before a change.
     @ObservationIgnored private(set) var isOutdated: Bool = false
-    /// The read that settles them, while there is one.
+    /// The question that settles them, while there is one.
     @ObservationIgnored private var settling: Task<CursorLoss?, Never>?
 
     /// Create a model.
@@ -537,7 +537,7 @@ public final class MessageListModel {
         while true {
             guard
                 let (page, read) = try await readFromTheTop(
-                    of: source, generation: generation, atLeast: whole ? total + Int(pageSize) : 0, settlesFirst: true,
+                    of: source, generation: generation, atLeast: whole ? total + Int(pageSize) : 0,
                     until: { [self, whole] read in !whole && (rows.isEmpty || read.finds(anyOf: rows)) })
             else {
                 return nil
@@ -592,16 +592,15 @@ public final class MessageListModel {
     ///   - source: The search.
     ///   - generation: `generation` when it was asked for.
     ///   - atLeast: How many results to read at least.
-    ///   - settlesFirst: Whether to wait for moved rows to be settled.
     ///   - isEnough: Whether a read that did not come to the end says enough.
     /// - Returns: The read; `nil` when the list shows something else by then.
     /// - Throws: The core's error.
     private func readFromTheTop(
-        of source: ListSource, generation: Int, atLeast: Int = 0, settlesFirst: Bool, until isEnough: (SearchRead) -> Bool
+        of source: ListSource, generation: Int, atLeast: Int, until isEnough: (SearchRead) -> Bool
     ) async throws -> (page: Page, read: SearchRead)? {
         var limit: Int = atLeast
         while true {
-            while settlesFirst, let settling {
+            while let settling {
                 _ = await settling.value
             }
             let (edits, reload): (Int, Int) = (self.edits, shownReload)
@@ -926,29 +925,27 @@ public final class MessageListModel {
         return returned.contains(messageID) ? messageID : rows.first { returned.contains($0.id) }?.id
     }
 
-    /// Read the search again for rows whose folders changed: one that is
+    /// Ask the search again about rows whose folders changed: one that is
     /// still found is shown as it is now, one that is not leaves the list.
-    /// It is looked for as far down as it takes, for the ranks change with the
-    /// mail: every result is read when the first ones do not have it.
     /// The other rows stay as they are, also those that would leave with
     /// `reload` (under `is:unread` a message leaves by being opened). When the
-    /// search cannot be read all rows stay, and the next read settles them.
+    /// search cannot answer all rows stay, and the next answer settles them.
     ///
-    /// Like `reload`, a read that overlaps a local change or a reload is made
-    /// again. Rows given meanwhile are settled by the same read.
+    /// Like `reload`, an answer that overlaps a local change or a reload is
+    /// asked for again. Rows given meanwhile are settled by the same answer.
     ///
     /// - Parameter changed: The rows (`rowsChanged`).
     /// - Returns: The row under the cursor when it left; `nil` when it did
     ///   not, or the list shows something else by then.
     func settle(_ changed: Set<UInt64>) async -> CursorLoss? {
-        guard isSearch else {
+        guard case .search(let query, _) = source else {
             return nil
         }
         unsettled.formUnion(changed)
-        // A window being read now can be from before the change.
+        // An answer on its way now can be from before the change.
         edits += 1
         let task: Task<CursorLoss?, Never> =
-            settling ?? Task { [generation, source] in await readUnsettled(in: source, generation: generation) }
+            settling ?? Task { [generation] in await askAboutUnsettled(in: query, generation: generation) }
         settling = task
         return await task.value
     }
@@ -956,44 +953,66 @@ public final class MessageListModel {
     /// Carry out `settle` for all rows that wait for it.
     ///
     /// - Parameters:
-    ///   - source: The search.
+    ///   - query: The search.
     ///   - generation: `generation` when it was asked for.
     /// - Returns: See `settle`.
-    private func readUnsettled(in source: ListSource, generation: Int) async -> CursorLoss? {
+    private func askAboutUnsettled(in query: String, generation: Int) async -> CursorLoss? {
+        var found: [UInt64: MessageRow]
+        var (edits, reload): (Int, Int)
+        repeat {
+            guard generation == self.generation else {
+                return nil
+            }
+            (edits, reload) = (self.edits, shownReload)
+            do {
+                found = try await stillFound(rows.map(\.id).filter(unsettled.contains), by: query)
+            } catch {
+                if generation == self.generation {
+                    settling = nil
+                }
+                return nil
+            }
+        } while edits != self.edits || reload != shownReload
         guard generation == self.generation else {
             return nil
         }
-        let result: (page: Page, read: SearchRead)?
-        do {
-            result = try await readFromTheTop(of: source, generation: generation, settlesFirst: false) { [self] read in
-                read.settles(unsettled, in: rows)
-            }
-        } catch {
-            if generation == self.generation {
-                settling = nil
-            }
-            return nil
-        }
-        guard let (page, read) = result else {
-            return nil
-        }
-        let found: [UInt64: MessageRow] = Dictionary(page.rows.map { ($0.id, $0) }) { first, _ in first }
-        let left: Set<UInt64> = unsettled.intersection(read.gone(from: rows))
+        let left: Set<UInt64> = unsettled.intersection(rows.map(\.id)).subtracting(found.keys)
         var loss: CursorLoss?
         if let selectedID, left.contains(selectedID) {
             loss = CursorLoss(row: selectedID, next: nextAfterRemoving([selectedID], leaving: left))
             selection = nil
         }
-        rows = rows.filter { !left.contains($0.id) }.map { unsettled.contains($0.id) ? found[$0.id] ?? $0 : $0 }
-        multi.prune(rows.map(\.id))
-        if let total = page.total {
-            // With the rows that stay listed though they are not found any more.
-            searchTotal = total + UInt64(read.keptCount(in: rows))
+        rows = rows.filter { !left.contains($0.id) }.map { row in
+            var current: MessageRow = found[row.id] ?? row
+            current.snippet = row.snippet
+            current.meaningOnly = row.meaningOnly
+            return current
         }
+        multi.prune(rows.map(\.id))
+        searchTotal = searchTotal.map { $0 - min($0, UInt64(left.count)) }
         unsettled = []
         settling = nil
-        edits += 1
+        self.edits += 1
         return loss
+    }
+
+    /// Which of some messages a search finds now.
+    ///
+    /// - Parameters:
+    ///   - ids: The messages.
+    ///   - query: The search.
+    /// - Returns: The rows of those found, as they are now, without an excerpt.
+    /// - Throws: The core's error.
+    private func stillFound(_ ids: [UInt64], by query: String) async throws -> [UInt64: MessageRow] {
+        guard !ids.isEmpty else {
+            return [:]
+        }
+        let service: MailService = self.service
+        let zone: Int32 = Int32(TimeZone.current.secondsFromGMT())
+        let rows: [MessageRow] = try await Background.run {
+            try service.searchAmong(query: query, utcOffsetSeconds: zone, messageIds: ids)
+        }
+        return Dictionary(rows.map { ($0.id, $0) }) { first, _ in first }
     }
 
     /// The loaded rows that are unread.

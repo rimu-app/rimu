@@ -72,16 +72,6 @@ struct SearchRead {
         isWhole ? Set(listed.map(\.id)).subtracting(rows.map(\.id)) : []
     }
 
-    /// Whether it is known of some listed rows if they are still found.
-    ///
-    /// - Parameters:
-    ///   - ids: The rows; those not listed do not count.
-    ///   - listed: The rows listed.
-    /// - Returns: `false` when one of them may be among the results that were not read.
-    func settles(_ ids: Set<UInt64>, in listed: [MessageRow]) -> Bool {
-        isWhole || ids.intersection(listed.map(\.id)).isSubset(of: rows.map(\.id))
-    }
-
     /// How many listed rows the search does not find any more, as far as it
     /// was read. That is exact when these are all the results, and else
     /// taken from their places: near enough for the number shown.

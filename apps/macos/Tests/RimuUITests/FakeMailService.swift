@@ -1425,6 +1425,26 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
+    /// See `MailService.searchAmong(query:utcOffsetSeconds:messageIds:)`.
+    /// It fails with `failSearch` as a search does.
+    ///
+    /// - Returns: The rows of those among the hits of the query.
+    func searchAmong(query: String, utcOffsetSeconds: Int32, messageIds: [UInt64]) throws -> [MessageRow] {
+        if let error = locked({ searchError }) {
+            throw error
+        }
+        return record("searchAmong") {
+            let hits: Set<UInt64> = Set(currentHits(query))
+            return messageIds.filter(hits.contains).compactMap { id in
+                row(id: id, in: confirmedMailbox(of: id)).map { row in
+                    var hit: MessageRow = row
+                    hit.mailboxIds = mailboxesHolding(id)
+                    return hit
+                }
+            }
+        }
+    }
+
     /// The highlight words the fake search reports: the query's plain words,
     /// lower-cased, in every place (operators such as `in:all` are left out).
     ///

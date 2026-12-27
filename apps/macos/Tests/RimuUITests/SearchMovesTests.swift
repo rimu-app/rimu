@@ -500,10 +500,10 @@ final class SearchMovesTests: XCTestCase {
             XCTAssertEqual(rows(model).filter { $0 < 6 }.prefix(3), [1, 2, 3], "open: \(isOpen)")
             XCTAssertNil(model.list.rows.first { $0.id == 1 }?.mailboxId, "as it is now")
             XCTAssertEqual(model.list.selectedID, 2)
-            XCTAssertEqual(model.list.searchTotal, 10)
 
             await choose(.trash, on: 3, in: model)
             XCTAssertFalse(rows(model).contains(3), "one that is gone leaves")
+            await model.list.reload()
             XCTAssertEqual(model.list.searchTotal, 9)
         }
     }
@@ -518,11 +518,28 @@ final class SearchMovesTests: XCTestCase {
             await choose(command, on: 1, in: model)
             XCTAssertEqual(rows(model).contains(1), stays, "\(command)")
             XCTAssertTrue(rows(model).contains(2), "\(command)")
-            XCTAssertEqual(model.list.searchTotal, stays ? 6 : 5, "\(command)")
             while !model.list.reachedEnd {
                 await model.list.loadMore()
             }
             XCTAssertEqual(rows(model).sorted(), stays ? [1, 2, 3, 4, 5, 7] : [2, 3, 4, 5, 7], "\(command)")
+            XCTAssertEqual(model.list.searchTotal, stays ? 6 : 5, "\(command)")
+        }
+    }
+
+    /// A moved row is asked about by itself: the results are not read for it,
+    /// however many there are, and the excerpt of one that stays is kept.
+    func testAMovedRowIsAskedAbout() async {
+        for (command, stays) in [(RowMenuItem.archive, true), (.trash, false)] {
+            let (service, model) = await makeApp(pageSize: 2)
+            let snippet: [SnippetPart] = model.list.rows[1].snippet
+            XCTAssertFalse(snippet.isEmpty)
+            let reads: Int = service.calls.count { $0 == "search" }
+            await choose(command, on: 2, in: model)
+            XCTAssertEqual(rows(model), stays ? [1, 2] : [1], "\(command)")
+            XCTAssertEqual(model.list.rows.first { $0.id == 2 }?.snippet, stays ? snippet : nil, "\(command)")
+            XCTAssertEqual(model.list.searchTotal, stays ? 5 : 4, "\(command)")
+            XCTAssertEqual(service.calls.count { $0 == "searchAmong" }, 1, "\(command)")
+            XCTAssertEqual(service.calls.count { $0 == "search" }, reads, "\(command)")
         }
     }
 

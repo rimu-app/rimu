@@ -4,7 +4,7 @@ import RimuCore
 /// Going on after mail was moved from search results. Most searches look in
 /// every folder, so the message is usually found where it is now, and its row stays.
 extension AppModel {
-    /// Open the next result, and read the search again for the rows moved:
+    /// Open the next result, and ask the search again about the rows moved:
     /// those it does not find any more leave the list. With nothing to go on
     /// to, the cursor and the open message stay while the row does. The rows
     /// moved leave the selection, as they do in a mailbox.
@@ -34,7 +34,7 @@ extension AppModel {
         await settling.value
     }
 
-    /// Read the search again for rows whose folders changed. When the row
+    /// Ask the search again about rows whose folders changed. When the row
     /// under the cursor left the list, the next one opens.
     ///
     /// - Parameters:
