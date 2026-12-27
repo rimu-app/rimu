@@ -47,7 +47,7 @@ final class RowMenuTests: XCTestCase {
             switch entry {
             case .item(let item, _):
                 return item
-            case .separator:
+            case .separator, .reason:
                 return nil
             }
         }
@@ -62,7 +62,7 @@ final class RowMenuTests: XCTestCase {
             switch entry {
             case .item(let item, let enabled):
                 return enabled ? nil : item
-            case .separator:
+            case .separator, .reason:
                 return nil
             }
         }
@@ -121,7 +121,10 @@ final class RowMenuTests: XCTestCase {
             .renameSavedSearch: ("Rename", nil), .removeSavedSearch: ("Remove", nil),
             .newLabelInside: ("New Label Inside…", nil), .newFolderInside: ("New Folder Inside…", nil),
             .newLabel: ("New Label…", nil), .newFolder: ("New Folder…", nil), .renameFolder: ("Rename", nil),
-            .deleteFolder: ("Delete…", nil), .markAllRead: ("Mark All as Read", nil),
+            .moveFolder: ("Move…", nil),
+            .deleteFolder: ("Delete…", nil), .sortLabels: ("Sort A to Z", nil), .tryAgain: ("Try Again", nil),
+            .signInAgain: ("Sign In Again…", nil),
+            .markAllRead: ("Mark All as Read", nil),
             .emptyTrash: ("Empty Trash…", nil), .deleteForGood: ("Delete for Good…", "#"),
         ]
         for item in RowMenuItem.allCases {

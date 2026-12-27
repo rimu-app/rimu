@@ -413,7 +413,8 @@ impl From<rimu_store::RuleError> for RuleError {
                 | RimuError::MailboxProtected { message }
                 | RimuError::MailboxBusy { message }
                 | RimuError::MailboxNameInvalid { message, .. }
-                | RimuError::MailboxExists { message } => RuleError::Storage { message },
+                | RimuError::MailboxExists { message }
+                | RimuError::MailboxIntoItself { message } => RuleError::Storage { message },
             },
         }
     }

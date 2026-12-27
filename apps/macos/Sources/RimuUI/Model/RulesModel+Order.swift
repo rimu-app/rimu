@@ -30,11 +30,11 @@ extension RulesModel {
     ///
     /// - Parameter ruleID: The rule.
     /// - Returns: The moves, in menu order.
-    public func moves(for ruleID: Int64) -> [RuleMove] {
+    public func moves(for ruleID: Int64) -> [OrderMove] {
         guard let place = place(of: ruleID) else {
             return []
         }
-        return RuleMove.allCases.filter { (0..<place.count).contains(place.index + $0.step) }
+        return OrderMove.allCases.filter { (0..<place.count).contains(place.index + $0.step) }
     }
 
     /// Show an account's rules in a new order before it is saved.
@@ -145,7 +145,7 @@ extension RulesModel {
     /// The pointer moved over an item; one that cannot be chosen is not highlighted.
     ///
     /// - Parameter move: The item.
-    public func highlightMenu(_ move: RuleMove) {
+    public func highlightMenu(_ move: OrderMove) {
         guard let menu, moves(for: menu.ruleID).contains(move) else {
             return
         }
@@ -159,7 +159,7 @@ extension RulesModel {
         guard let menu else {
             return
         }
-        let choosable: [RuleMove] = moves(for: menu.ruleID)
+        let choosable: [OrderMove] = moves(for: menu.ruleID)
         guard let current = menu.highlighted.flatMap({ choosable.firstIndex(of: $0) }) else {
             self.menu?.highlighted = delta > 0 ? choosable.first : choosable.last
             return

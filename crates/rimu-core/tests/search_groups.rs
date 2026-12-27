@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use rimu_core::Core;
+use rimu_core::{Core, MoveParent};
 use rimu_embed::Embedder;
 use rimu_model::DocId;
 use rimu_store::{AccountId, Flags, Location, MailboxId, MailboxRole, SavedSearchSort};
@@ -367,4 +367,51 @@ fn saved_searches_follow_a_renamed_folder() {
     assert_eq!(f.core.record_rename(&plan).unwrap().saved_searches, 1);
     let renamed = "(in:\"Old Work/Ideas\" OR label:\"Old Work/Ideas\") sun";
     assert_eq!(store.saved_searches().unwrap()[0].query, renamed);
+}
+
+/// Saved searches follow a folder moved into another one and back to the
+/// top level, in `in:`, `folder:` and `label:`, also inside groups and for
+/// the folders below it.
+#[test]
+fn saved_searches_follow_a_moved_folder() {
+    let f = Fixture::new();
+    let store = f.core.store();
+    let june = store.upsert_listed_mailbox(f.account, "Old Work/Plans/June", None, Some('/')).unwrap();
+    let year = store.upsert_listed_mailbox(f.account, "2026", None, Some('/')).unwrap();
+    let doc = f.put(&[june], 1, Flags::default(), "From: a@x.org", "sun");
+    f.index();
+    let queries = |place: &str| {
+        [
+            format!("(in:\"{place}Plans\" OR -(folder:\"{place}Plans/June\" sun)) map"),
+            format!("(label:\"{place}Plans/June\" OR is:starred) sun"),
+            format!("folder:\"{place}Plans/June\""),
+        ]
+    };
+    for query in queries("Old Work/").iter().chain(&["in:trash".to_string(), "label:\"Old Work\"".to_string()]) {
+        store.save_search(query, query, SavedSearchSort::Relevance).unwrap();
+    }
+    let saved = || -> Vec<String> { store.saved_searches().unwrap().into_iter().map(|s| s.query).collect() };
+    for (parent, place) in [(MoveParent::Mailbox(year), "2026/"), (MoveParent::TopLevel, "")] {
+        let plan = f.core.plan_move(f.account, f.work, &parent).unwrap();
+        assert_eq!(f.core.record_rename(&plan).unwrap().saved_searches, 3, "{place}");
+        assert_eq!(store.mailbox(june).unwrap().name, format!("{place}Plans/June"));
+        assert_eq!(saved()[..3], queries(place));
+        assert_eq!(saved()[3..], ["in:trash", "label:\"Old Work\""], "others stay");
+        for query in &saved()[1..3] {
+            assert_eq!(f.found(query, false), BTreeSet::from([doc]), "{query}");
+        }
+    }
+}
+
+/// A label written Gmail's way (`old-work/plans`) follows a move.
+#[test]
+fn a_label_in_gmails_spelling_follows_a_moved_folder() {
+    let f = Fixture::new();
+    let store = f.core.store();
+    store
+        .save_search("Plans", "(label:old-work/plans OR -label:old-work/plans/june)", SavedSearchSort::Relevance)
+        .unwrap();
+    let plan = f.core.plan_move(f.account, f.work, &MoveParent::TopLevel).unwrap();
+    assert_eq!(f.core.record_rename(&plan).unwrap().saved_searches, 1);
+    assert_eq!(store.saved_searches().unwrap()[0].query, "(label:Plans OR -label:Plans/june)");
 }

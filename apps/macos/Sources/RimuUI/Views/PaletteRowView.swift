@@ -30,11 +30,13 @@ struct PaletteRowView: View {
     var state: State = .normal
     /// Whether the trailing check shows.
     var checked: Bool = false
+    /// The sidebar position of the account whose icon or shape stands in the icon's place, if any.
+    var accountIndex: Int?
 
     /// The row.
     var body: some View {
         HStack(spacing: 10) {
-            IconView(icon, size: Metrics.scaled(16), color: state == .selected ? Palette.textPrimary : Palette.textSecondary)
+            leading
                 .frame(width: Metrics.scaled(16), height: Metrics.scaled(16))
             Text(title)
                 .font(Typography.body)
@@ -62,6 +64,16 @@ struct PaletteRowView: View {
         .padding(.horizontal, 12)
         .background(fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .contentShape(Rectangle())
+    }
+
+    /// The icon, or the account's.
+    @ViewBuilder private var leading: some View {
+        if let accountIndex {
+            AccountIconView(index: accountIndex)
+                .scaleEffect(Metrics.factor)
+        } else {
+            IconView(icon, size: Metrics.scaled(16), color: state == .selected ? Palette.textPrimary : Palette.textSecondary)
+        }
     }
 
     /// The fill for the state.

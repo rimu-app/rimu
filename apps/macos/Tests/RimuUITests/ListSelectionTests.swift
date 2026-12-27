@@ -160,11 +160,16 @@ final class ListSelectionTests: XCTestCase {
                 mailbox(13, "Clients/Acme"), mailbox(14, "Invoices"), mailbox(15, "Receipts"), mailbox(16, "[Gmail]/Spam", .junk),
                 mailbox(17, "[Gmail]/Trash", .trash), mailbox(18, "[Gmail]/Drafts", .drafts), mailbox(19, "[Gmail]/Sent Mail", .sent),
             ]))
-        let all: [MoveDestination] = MovePicker.destinations(in: section, excluding: [])
+        let all: [MoveDestination] = MovePicker.destinations(in: section, order: LabelOrder(), excluding: [])
         XCTAssertEqual(all.map(\.title), ["Inbox", "All Mail", "Clients", "Clients / Acme", "Invoices", "Receipts", "Spam", "Trash"])
         XCTAssertEqual(all.map(\.icon), [.inbox, .archive, .tag, .tag, .tag, .tag, .spam, .trash])
         XCTAssertEqual(
-            MovePicker.destinations(in: section, excluding: [10]).map(\.title).first, "All Mail", "the current mailbox is not offered")
+            MovePicker.destinations(in: section, order: LabelOrder(), excluding: [10]).map(\.title).first, "All Mail",
+            "the current mailbox is not offered")
+        XCTAssertEqual(
+            MovePicker.destinations(in: section, order: LabelOrder(levels: ["": ["Receipts", "Clients"]]), excluding: [])
+                .map(\.title),
+            ["Inbox", "All Mail", "Receipts", "Clients", "Clients / Acme", "Invoices", "Spam", "Trash"], "the user's own order")
         XCTAssertEqual(MovePicker.filter(all, query: "acm").map(\.title), ["Clients / Acme"])
         XCTAssertEqual(MovePicker.filter(all, query: "").count, 8)
     }

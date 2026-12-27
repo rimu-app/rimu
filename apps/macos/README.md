@@ -23,8 +23,8 @@ Microsoft accounts.
 You can read all accounts together, or each one with its own folders or labels.
 Conversations open in the main window, in a tab or in a window of their own.
 
-Folders and labels can be created, renamed and deleted. Deleting a folder also
-deletes the mail in it, so Rimu asks first.
+Folders and labels can be created, renamed, moved, put in your own order and
+deleted. Deleting a folder also deletes the mail in it, so Rimu asks first.
 
 ### Triage
 

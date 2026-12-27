@@ -18,7 +18,7 @@ struct RuleMenuView: View {
     static var size: CGSize {
         CGSize(
             width: RowMenu.width(scale: Metrics.factor),
-            height: PopUpMenu.height(rowCount: RuleMove.allCases.count, maxVisibleRows: nil))
+            height: PopUpMenu.height(rowCount: OrderMove.allCases.count, maxVisibleRows: nil))
     }
 
     /// Where an open menu is in its window.
@@ -33,7 +33,7 @@ struct RuleMenuView: View {
 
     /// The click-outside area and the menu card.
     var body: some View {
-        let moves: [RuleMove] = model.rules.moves(for: menu.ruleID)
+        let moves: [OrderMove] = model.rules.moves(for: menu.ruleID)
         GeometryReader { proxy in
             let frame: CGRect = proxy.frame(in: .global)
             let origin: CGPoint = RowMenu.origin(
@@ -44,12 +44,12 @@ struct RuleMenuView: View {
                     .contentShape(Rectangle())
                     .onTapGesture { model.rules.closeMenu() }
                 PopUpMenu(
-                    rows: RuleMove.allCases.map { move in
+                    rows: OrderMove.allCases.map { move in
                         GeneralMenuRow(title: move.title, dotIndex: nil, isCurrent: false, isEnabled: moves.contains(move))
                     },
-                    highlighted: menu.highlighted.flatMap(RuleMove.allCases.firstIndex(of:)), width: Self.size.width,
-                    onHover: { model.rules.highlightMenu(RuleMove.allCases[$0]) },
-                    onChoose: { model.chooseRuleMenu(RuleMove.allCases[$0]) }
+                    highlighted: menu.highlighted.flatMap(OrderMove.allCases.firstIndex(of:)), width: Self.size.width,
+                    onHover: { model.rules.highlightMenu(OrderMove.allCases[$0]) },
+                    onChoose: { model.chooseRuleMenu(OrderMove.allCases[$0]) }
                 )
                 .offset(x: origin.x, y: origin.y)
             }

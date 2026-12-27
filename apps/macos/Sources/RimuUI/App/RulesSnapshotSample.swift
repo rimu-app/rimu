@@ -172,8 +172,8 @@ enum RulesSnapshotSample {
             }
             let id: UUID = editor.actions[index].id
             editor.setKind(action.0, of: id)
-            if let mailbox = editor.account?.mailboxes.first(where: { $0.title == action.1 }) {
-                editor.setMailbox(mailbox.mailboxID, of: id)
+            if let mailboxID = editor.account?.mailboxes.first(where: { $0.title == action.1 })?.mailboxID {
+                editor.setMailbox(mailboxID, of: id)
             }
         }
     }

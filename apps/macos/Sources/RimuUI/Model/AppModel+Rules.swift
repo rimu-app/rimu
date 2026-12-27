@@ -12,7 +12,8 @@ extension AppModel {
         sidebar.sections.map { section in
             RuleEditorAccount(
                 id: section.account.id, name: AccountText.name(of: section.account),
-                usesLabels: section.account.usesLabels, mailboxes: MovePicker.labels(in: section))
+                usesLabels: section.account.usesLabels,
+                mailboxes: MovePicker.labels(in: section, order: sidebar.order(of: section.id)))
         }
     }
 
@@ -22,7 +23,9 @@ extension AppModel {
         var names: [Int64: String] = [:]
         for account in ruleEditorAccounts {
             for mailbox in account.mailboxes {
-                names[mailbox.mailboxID] = mailbox.title
+                if let mailboxID = mailbox.mailboxID {
+                    names[mailboxID] = mailbox.title
+                }
             }
         }
         return rules.rows(accountOrder: sidebar.accounts.map(\.id)) { names[$0] }

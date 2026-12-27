@@ -1,9 +1,10 @@
 //! Folder management across the bridge: creating a folder inside another,
-//! renaming and deleting one with everything below it, and what a delete
-//! would take. The old `create_mailbox` (used by the Move picker) stays in
+//! renaming, moving and deleting one with everything below it, and what a
+//! delete would take. The old `create_mailbox` (used by the Move picker) stays in
 //! `lib.rs`. Refusals are their own `RimuError` cases (`MailboxProtected`,
-//! `MailboxBusy`, `MailboxNameInvalid`, `MailboxExists`), each with a
-//! message that reads after "Rename failed: ".
+//! `MailboxBusy`, `MailboxNameInvalid`, `MailboxExists`,
+//! `MailboxIntoItself`), each with a message that reads after "Rename
+//! failed: ".
 
 use rimu_store::{AccountId, MailboxId};
 
@@ -23,14 +24,45 @@ pub struct MailboxDeleteSummary {
     pub rules: u64,
 }
 
-/// A renamed folder, and the saved searches that followed it.
+/// A renamed or moved folder, and the saved searches that followed it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct RenamedMailbox {
     /// The folder under its new name, with its counts.
     pub mailbox: MailboxInfo,
-    /// Saved searches whose `in:` or `folder:` term was pointed at the new
-    /// name; the app reloads its saved searches when this is not zero.
+    /// Saved searches whose `in:`, `folder:` or `label:` term was pointed at
+    /// the new name; the app reloads its saved searches when this is not zero.
     pub saved_searches_rewritten: u32,
+}
+
+/// Where a folder is moved to ([`Rimu::move_mailbox`]).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum MoveParent {
+    /// The top level.
+    TopLevel,
+    /// Inside a folder of the same account.
+    Mailbox {
+        /// The folder.
+        id: i64,
+    },
+    /// Inside the folder of this name, which need not be a mailbox of its
+    /// own ("Alarm.com" when the server lists only "Alarm.com/Notion").
+    Named {
+        /// Its full name as people read it, as [`MailboxInfo::name`] has it.
+        name: String,
+    },
+}
+
+impl From<MoveParent> for rimu_core::MoveParent {
+    /// Carry a folder's new place across the bridge.
+    ///
+    /// Input: the bridge's place. Returns the core's.
+    fn from(parent: MoveParent) -> Self {
+        match parent {
+            MoveParent::TopLevel => rimu_core::MoveParent::TopLevel,
+            MoveParent::Mailbox { id } => rimu_core::MoveParent::Mailbox(MailboxId(id)),
+            MoveParent::Named { name } => rimu_core::MoveParent::Named(name),
+        }
+    }
 }
 
 impl Rimu {
@@ -40,6 +72,16 @@ impl Rimu {
     fn mailbox_info(&self, mailbox: rimu_store::Mailbox) -> Result<MailboxInfo> {
         let (total, unread) = self.core.store().mailbox_counts(mailbox.id)?;
         Ok(MailboxInfo::new(mailbox, total, unread))
+    }
+
+    /// A renamed or moved mailbox with its counts, for the bridge.
+    ///
+    /// Input: what the sync engine did. Returns its record.
+    fn renamed_mailbox(&self, renamed: rimu_sync::MailboxRename) -> Result<RenamedMailbox> {
+        Ok(RenamedMailbox {
+            mailbox: self.mailbox_info(renamed.mailbox)?,
+            saved_searches_rewritten: renamed.saved_searches as u32,
+        })
     }
 }
 
@@ -104,10 +146,44 @@ impl Rimu {
             MailboxId(mailbox_id),
             &name,
         ))?;
-        Ok(RenamedMailbox {
-            mailbox: self.mailbox_info(renamed.mailbox)?,
-            saved_searches_rewritten: renamed.saved_searches as u32,
-        })
+        self.renamed_mailbox(renamed)
+    }
+
+    /// Move a folder into another one, or to the top level, on an account's
+    /// server; the folders below it follow.
+    ///
+    /// Inputs: the account, its secret, the folder and where to move it
+    /// ([`MoveParent`]). It keeps its own name. A parent given by the name of
+    /// a folder is that folder; one that is no mailbox comes into being with
+    /// the move, as the server does it. Refused before
+    /// anything is sent: a special or busy folder, as `rename_mailbox`
+    /// refuses it, and on Gmail a special folder as the new parent
+    /// (`MailboxProtected`); the folder itself or one inside it as the new
+    /// parent (`MailboxIntoItself`); a place where a folder has its name
+    /// (`MailboxExists`, also when the server says so); and a name that
+    /// cannot be used there because it has the new parent's delimiter in it,
+    /// or a parent's name with an empty level or a control character in it
+    /// (`MailboxNameInvalid`). Saved searches follow as for a rename. Blocks
+    /// on the network. Returns the folder under its new full name and how
+    /// many saved searches changed; a folder that is there already is
+    /// returned as it is, and nothing is sent.
+    pub fn move_mailbox(
+        &self,
+        account_id: i64,
+        secret: String,
+        mailbox_id: i64,
+        parent: MoveParent,
+    ) -> Result<RenamedMailbox> {
+        let account = self.core.store().account(AccountId(account_id))?;
+        let credentials = self.credential_source(account.auth.into(), secret)?;
+        let moved = self.runtime.block_on(rimu_sync::move_mailbox(
+            &self.core,
+            &account,
+            credentials.as_ref(),
+            MailboxId(mailbox_id),
+            &parent.into(),
+        ))?;
+        self.renamed_mailbox(moved)
     }
 
     /// Delete a folder and every folder below it, on the server and here.
@@ -150,6 +226,7 @@ mod tests {
     use rimu_core::{FolderRefusal, MailboxNameProblem as CoreProblem};
     use rimu_store::{Flags, Location, MailboxRole};
 
+    use super::MoveParent;
     use crate::error::MailboxNameProblem;
     use crate::{Rimu, RimuError};
 
@@ -180,7 +257,7 @@ mod tests {
         assert!(matches!(rimu.mailbox_delete_summary(999), Err(RimuError::NotFound { .. })));
         let _ = old;
 
-        let cases: [(FolderRefusal, RimuError); 4] = [
+        let cases: [(FolderRefusal, RimuError); 5] = [
             (
                 FolderRefusal::Protected,
                 RimuError::MailboxProtected { message: "this is a special folder of the mail service".into() },
@@ -200,6 +277,10 @@ mod tests {
                 FolderRefusal::Exists,
                 RimuError::MailboxExists { message: "a folder with this name already exists here".into() },
             ),
+            (
+                FolderRefusal::IntoItself,
+                RimuError::MailboxIntoItself { message: "a folder cannot be moved into itself".into() },
+            ),
         ];
         for (refusal, expected) in cases {
             let crossed = RimuError::from(rimu_sync::SyncError::Core(rimu_core::CoreError::Folder(refusal)));
@@ -210,6 +291,38 @@ mod tests {
         let control =
             RimuError::from(rimu_core::CoreError::Folder(FolderRefusal::NameInvalid(CoreProblem::ControlCharacter)));
         assert_eq!(control.to_string(), "the name contains a control character");
+    }
+
+    /// A move that is refused or has nothing to do is answered without a
+    /// server: the account here has none.
+    #[test]
+    fn a_move_is_checked_before_anything_is_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let rimu = Rimu::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let store = rimu.core.store();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let up = |name: &str, role: Option<MailboxRole>| {
+            store.upsert_listed_mailbox(account, name, role, Some('/')).unwrap().0
+        };
+        let (inbox, work) = (up("INBOX", Some(MailboxRole::Inbox)), up("Work", None));
+        let (inside, plans) = (up("Work/Plans", None), up("Plans", None));
+        let moved = |mailbox: i64, parent: MoveParent| rimu.move_mailbox(account.0, "secret".into(), mailbox, parent);
+        let into = |id: i64| MoveParent::Mailbox { id };
+        let named = |name: &str| MoveParent::Named { name: name.into() };
+        assert!(matches!(moved(work, into(inside)), Err(RimuError::MailboxIntoItself { .. })));
+        assert!(matches!(moved(work, named("Work/Gone")), Err(RimuError::MailboxIntoItself { .. })));
+        assert!(matches!(moved(inbox, into(work)), Err(RimuError::MailboxProtected { .. })));
+        assert!(matches!(moved(plans, into(work)), Err(RimuError::MailboxExists { .. })));
+        assert!(matches!(moved(plans, named("Work")), Err(RimuError::MailboxExists { .. })));
+        assert!(matches!(moved(plans, named("Gone//x")), Err(RimuError::MailboxNameInvalid { .. })));
+        assert!(matches!(moved(inside, MoveParent::TopLevel), Err(RimuError::MailboxExists { .. })));
+        assert!(matches!(moved(work, into(999)), Err(RimuError::NotFound { .. })));
+        assert!(matches!(moved(999, MoveParent::TopLevel), Err(RimuError::NotFound { .. })));
+        for parent in [into(work), named("Work")] {
+            let stayed = moved(inside, parent).unwrap();
+            assert_eq!((stayed.mailbox.id, stayed.mailbox.name.as_str()), (inside, "Work/Plans"));
+            assert_eq!(stayed.saved_searches_rewritten, 0);
+        }
     }
 
     /// The bridge's `uses_labels` reads a password account as Gmail only
