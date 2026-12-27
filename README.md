@@ -6,8 +6,7 @@ MIT licensed.
 All mail is kept in a local store, so search and navigation never wait on the
 network. Search is the main way to get around, and nothing in a message loads
 from the internet unless you allow it. The interface is native (SwiftUI) over a
-Rust core, which also has a command line, `rimu`. A Linux app is planned and
-not started.
+Rust core, which also has a command line, `rimu`.
 
 Rimu is early. There is no download yet: you build it from this repository.
 
@@ -19,8 +18,8 @@ More: [the app's guide](apps/macos/README.md),
 
 ## Status
 
-Any account needs IMAP and SMTP with TLS or STARTTLS. There is no POP,
-Exchange (EWS), Gmail API or JMAP.
+Rimu needs macOS 14 or newer. Any account needs IMAP and SMTP with TLS or
+STARTTLS. There is no POP, Exchange (EWS), Gmail API or JMAP.
 
 | Account | How you sign in |
 | --- | --- |
@@ -29,19 +28,36 @@ Exchange (EWS), Gmail API or JMAP.
 | iCloud, Fastmail, Yahoo, Yandex, Mail.ru | A password for apps, made on the provider's site |
 | Any other IMAP account | Its password. The servers are looked up; you check them before signing in |
 
-| What works | Known limits |
-| --- | --- |
-| Reading, search, triage and writing in one window, by keyboard | macOS 14 or newer. Calendar invitations can be answered; there is no calendar and no address book |
-| Offline: all folders and whole messages are on disk; changes and outgoing mail wait for the connection | The first sync downloads everything, newest first. The store relies on FileVault for encryption |
-| Sending in Markdown, drafts on the server, undo, Send Later, templates | Snoozed mail, scheduled mail and rules need Rimu to be open |
-| Search as you type, with typos, filters and attachment text | Word stems in English only. Search by meaning is optional, a 487 MB download |
-| Remote images blocked, known trackers removed | The tracker list comes with the build and is not refreshed yet |
-| OpenPGP and S/MIME: signatures checked, encrypted mail read, outgoing mail signed | Rimu cannot send encrypted mail |
-| Translation on this Mac | Each language is a download of 20 to 50 MB |
-
 What you do in Rimu happens in your mailbox on the server too: archiving,
 moving, deleting, rules. While Rimu is this young, try it with an account you
 can afford to have mixed up, or keep a copy of your mail elsewhere.
+
+## Features
+
+- Reading, search, triage and writing in one window, by keyboard.
+- Offline use: all folders and whole messages are on disk; changes and outgoing
+  mail wait for the connection.
+- Writing in Markdown, with templates, undo, Send Later and drafts on the
+  server.
+- Snoozing, and [rules](#rules) that file new mail.
+- Search as you type, with typos, filters and attachment text, and optionally
+  by meaning.
+- Remote images blocked, known trackers removed.
+- OpenPGP and S/MIME: signatures checked, encrypted mail read, outgoing mail
+  signed.
+- Calendar invitations answered from the message.
+- Translation on this Mac.
+
+## Future plans
+
+- Sending encrypted mail.
+- Snoozed mail, scheduled mail and rules that work while Rimu is closed. Today
+  they wait until it is open.
+- Encryption of the local store by Rimu itself. Today it relies on FileVault.
+- A tracker list that is refreshed between releases.
+- Search that knows word forms in more languages than English.
+- A calendar and an address book.
+- A Linux app.
 
 ## What leaves your Mac
 
