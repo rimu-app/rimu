@@ -23,14 +23,15 @@ const APPLE_MAIL: &str = include_str!("fixtures/quotes/apple_mail.html");
 const APPLE_FORWARD: &str = include_str!("fixtures/quotes/apple_forward.html");
 const THUNDERBIRD: &str = include_str!("fixtures/quotes/thunderbird.html");
 
-/// Renders `html` with the given quote handling and returns the `<body>` part.
+/// Renders `html` as sent with the given quote handling and returns the `<body>` part.
 fn body_with(html: &str, quotes: Quotes) -> String {
-    let policy = ContentPolicy {
-        remote_content: RemoteContent::Block,
-        trackers: &TrackerList::bundled(),
-        quotes,
-        layout: Layout::AsSent,
-    };
+    body_in(html, quotes, Layout::AsSent)
+}
+
+/// Renders `html` with the given quote handling and layout and returns the `<body>` part.
+fn body_in(html: &str, quotes: Quotes, layout: Layout) -> String {
+    let policy =
+        ContentPolicy { remote_content: RemoteContent::Block, trackers: &TrackerList::bundled(), quotes, layout };
     let document = render_html(html, &policy).document;
     let tag = document.find("<body").expect("body");
     let start = tag + document[tag..].find('>').expect("body tag end") + 1;
@@ -257,6 +258,34 @@ fn own_text_with_header_words_is_not_folded() {
         format!("<p>Hello</p><div>From: the {links}<b>date:</b> Monday, <b>subject:</b> open</div><p>Bye</p>"),
     ] {
         assert_eq!(folded(&html), kept(&html));
+    }
+}
+
+/// The sender's own plan can have "From", "Date" and "Subject" lines. What is
+/// between them names no people, so it is no header block.
+#[test]
+fn own_lines_with_header_labels_and_other_text_between_are_not_folded() {
+    let links: Vec<String> =
+        (1..=13).map(|i| format!("<a href=\"https://transit.example/{i}\">Route {i}</a>")).collect();
+    let links = links.join(", ");
+    let ending = "<p>Date: Monday</p><p>Subject: Planning the new routes</p><p>Please bring your route map.</p>";
+    for between in
+        [format!("<p>{links}</p>"), format!("<p>To: {links}</p>"), format!("<p>To: the fair</p><p>{links}</p>")]
+    {
+        let html = format!("<p>Here is the meeting plan.</p><p>From: Central Station</p>{between}{ending}");
+        for layout in [Layout::AsSent, Layout::Simplified] {
+            let quotes = Quotes::Fold { is_forward: false };
+            assert_eq!(body_in(&html, quotes, layout), body_in(&html, Quotes::Keep, layout), "{html}");
+        }
+    }
+    for first in ["", "To: the fair\n"] {
+        let routes: String = (1..=7)
+            .map(|i| format!("For route {i}, email route{i}@transit.example with accessibility questions.\n"))
+            .collect();
+        let text = format!(
+            "Here is the meeting plan.\n\nFrom: Central Station\n{first}{routes}Date: Monday\nSubject: Planning the new routes\n\nPlease bring your route map.\n"
+        );
+        assert_eq!(plain(&text, FOLD), plain(&text, Quotes::Keep), "{text}");
     }
 }
 
