@@ -800,22 +800,36 @@ public final class MessageListModel {
             removed, from: rows.map(\.id).filter { !gone.contains($0) }, unread: unreadIDs)
     }
 
+    /// The search results whose folders a command changed.
+    ///
+    /// - Parameters:
+    ///   - done: The rows it was carried out on, as they were before.
+    ///   - scope: What each stood for: with a conversation go its other
+    ///     messages with a copy in the same mailbox, and no others.
+    ///   - label: The label it took off; `nil` for a command that went
+    ///     through the mailbox of each row.
+    /// - Returns: The rows.
+    func rowsChanged(with done: [MessageRow], of scope: RowScope, label: Int64? = nil) -> Set<UInt64> {
+        let ids: Set<UInt64> = Set(done.map(\.id))
+        switch scope {
+        case .message:
+            return ids
+        case .conversation:
+            return ids.union(
+                rows.filter { row in
+                    done.contains { changed in
+                        changed.threadId == row.threadId && (label ?? changed.mailboxId).map(row.mailboxIds.contains) ?? false
+                    }
+                }.map(\.id))
+        }
+    }
+
     /// Remember rows moved to another folder from these search results; they are to be settled (`settle`).
     ///
     /// - Parameters:
-    ///   - done: The rows a command moved.
-    ///   - scope: What each stood for: with a conversation go its other
-    ///     messages in the same mailbox.
+    ///   - moved: The rows (`rowsChanged`).
     ///   - actions: The core's actions.
-    func noteMoved(_ done: [MessageRow], of scope: RowScope, by actions: [Int64]) {
-        var moved: Set<UInt64> = Set(done.map(\.id))
-        switch scope {
-        case .message:
-            break
-        case .conversation:
-            moved.formUnion(
-                rows.filter { row in done.contains { $0.threadId == row.threadId && $0.mailboxId == row.mailboxId } }.map(\.id))
-        }
+    func noteMoved(_ moved: Set<UInt64>, by actions: [Int64]) {
         moves.note(moved, by: actions)
         unsettled.formUnion(moved)
     }
@@ -836,22 +850,14 @@ public final class MessageListModel {
     /// Like `reload`, a read that overlaps a local change or a reload is made
     /// again. Rows given meanwhile are settled by the same read.
     ///
-    /// - Parameters:
-    ///   - changed: The rows.
-    ///   - scope: What each stood for: of a conversation every loaded message is settled.
+    /// - Parameter changed: The rows (`rowsChanged`).
     /// - Returns: The row under the cursor when it left; `nil` when it did
     ///   not, or the list shows something else by then.
-    func settle(_ changed: [MessageRow], of scope: RowScope) async -> CursorLoss? {
+    func settle(_ changed: Set<UInt64>) async -> CursorLoss? {
         guard isSearch else {
             return nil
         }
-        switch scope {
-        case .message:
-            unsettled.formUnion(changed.map(\.id))
-        case .conversation:
-            let threads: Set<Int64> = Set(changed.map(\.threadId))
-            unsettled.formUnion(rows.filter { threads.contains($0.threadId) }.map(\.id))
-        }
+        unsettled.formUnion(changed)
         // A window being read now can be from before the change.
         edits += 1
         let task: Task<CursorLoss?, Never> =

@@ -100,7 +100,7 @@ extension AppModel {
         // Again when a command given before moves something meanwhile.
         repeat {
             if shown == list.generation, list.mayListMovedMail {
-                await settleInSearch([], of: .message, arrives: false)
+                await settleInSearch([], arrives: false)
             }
             guard shown == list.generation, !list.mayListMovedMail else {
                 return
@@ -373,9 +373,11 @@ extension AppModel {
                         accountID: accountIDs.count == 1 ? accountIDs.first : nil))
             }
             switch action {
-            case .addLabel where list.isSearch, .removeLabel where list.isSearch:
-                // The rows show their labels, and the search can be for that one.
-                await settleInSearch(done, of: scope, arrives: failure == nil)
+            // The rows show their labels, and the search can be for that one.
+            case .addLabel where list.isSearch:
+                await settleInSearch(list.rowsChanged(with: done, of: scope), arrives: failure == nil)
+            case .removeLabel where list.isSearch:
+                await settleInSearch(list.rowsChanged(with: done, of: scope, label: destination), arrives: failure == nil)
             case .archive, .trash, .spam, .notSpam, .move, .addLabel, .removeLabel, .markRead, .markUnread, .star, .unstar:
                 if failure == nil {
                     runningTurn?.arrive()

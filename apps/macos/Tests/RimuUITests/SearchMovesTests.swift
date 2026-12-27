@@ -360,6 +360,23 @@ final class SearchMovesTests: XCTestCase {
         XCTAssertEqual(model.list.searchTotal, 4, "with the one that stays though it is read")
     }
 
+    /// Only what moved is settled: the open message of the same conversation,
+    /// in another folder, stays though it is read and so not found any more.
+    func testMovingAnotherMessageOfTheOpenConversation() async throws {
+        let (service, model) = await makeApp(searching: "other", unread: [1, 2, 3, 4, 5])
+        service.putFirst(5, in: 16)
+        await search("mail is:unread", in: model)
+        XCTAssertEqual(model.list.rows.map(\.mailboxId), [inbox, inbox, inbox, inbox, 16])
+        await model.open(4)
+        await model.runBulk(.move(folder: "Plans"), on: [model.list.rows[4]], destination: folder)
+        XCTAssertEqual(service.ids(in: folder), [5])
+        XCTAssertTrue(service.ids(in: inbox).contains(4))
+        XCTAssertEqual(rows(model), [1, 2, 3, 4, 5])
+        XCTAssertEqual(model.list.rows.last?.mailboxId, folder)
+        XCTAssertEqual(model.list.selectedID, 4)
+        XCTAssertEqual(model.reader.state.row?.id, 4)
+    }
+
     /// The search cannot be read again: the rows stay as they are, without a word.
     func testASearchThatCannotBeReadAgain() async {
         let (service, model) = await makeApp()
