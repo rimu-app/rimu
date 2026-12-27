@@ -3,9 +3,10 @@ import SwiftUI
 
 /// The Figma "From" row of an expanded message: a 32 pt avatar (coloured, or
 /// the company logo, while sender avatars are on; else plain initials), the
-/// sender (Headline) with the address (Caption), the recipients below, the
-/// date, and the per-message actions (Figma "Message actions", icon buttons
-/// 2 apart): the shield button "Remote content" first, for a message whose
+/// sender (Headline) with the address (Caption), below them the date, "·" and
+/// the recipients (Figma "67 · Date in the message header"), then the cc
+/// line, and at the right the per-message actions (Figma "Message actions",
+/// icon buttons 2 apart): the shield button "Remote content" first, for a message whose
 /// sender is always loaded (Figma "42 · Quieter remote content note"; see
 /// `RemoteContentButton`), then the contrast button "Show Original", where the body is
 /// one that gets darkened (Figma 424:50101, pressed 424:50510), then for
@@ -17,6 +18,10 @@ import SwiftUI
 /// (`SigningMark`, Figma "45 · Signed mail"). Then, for a message that offers it: "·" and the
 /// "Unsubscribe" link with its confirmation popover, or "· Unsubscribe
 /// requested" once a request went to that sender (`UnsubscribeLink`).
+///
+/// The buttons' titles stand on the date's line. Buttons without titles, and
+/// the avatar, are centred on the sender's and the date's lines, so a cc line
+/// below moves neither.
 struct MessageFromRow: View {
     /// The main window model.
     let model: AppModel
@@ -43,102 +48,150 @@ struct MessageFromRow: View {
     /// does; empty for none. The controls keep their own tooltips.
     var rowTooltip: String = ""
 
-    /// Avatar, who, date and actions, 10 apart.
+    /// Whether the window shows titles under icons.
+    @Environment(\.showsIconTitles) private var showsIconTitles: Bool
+
+    /// Avatar, who and actions, 10 apart.
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .senderAndDate, spacing: 10) {
             avatar
                 .rowTooltip(rowTooltip)
+            HStack(alignment: showsIconTitles ? .dateBaseline : .senderAndDate, spacing: 10) {
+                who
+                Spacer(minLength: 8)
+                actions
+            }
+        }
+    }
+
+    /// The sender's line, the date's line and the cc line.
+    private var who: some View {
+        VStack(alignment: .leading, spacing: 1) {
             VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    MatchedText(
-                        text: MessageFormatting.sender(of: row), place: MessageRowView.hasSender(row) ? .sender : nil,
-                        font: Typography.headline)
-                        .foregroundStyle(Palette.textPrimary)
-                        .rowTooltip(rowTooltip)
-                    if let email = row.fromEmail, row.fromName?.isEmpty == false {
-                        Text(email)
-                            .font(Typography.caption)
-                            .tracking(Typography.captionTracking)
-                            .foregroundStyle(Palette.textTertiary)
-                            .rowTooltip(rowTooltip)
-                    }
-                    if let reader, let opened = details?.encryption.flatMap({ EncryptionNote(status: $0).details }) {
-                        EncryptionMark(
-                            details: opened, isOpen: reader.encryptionPopover == row.id,
-                            onToggle: { reader.toggleEncryption(for: row.id) },
-                            onClose: { reader.closeEncryption() })
-                    }
-                    if let reader, let status = details?.signing {
-                        SigningMark(
-                            note: SigningNote(status: status), isOpen: reader.signingPopover == row.id,
-                            onToggle: { reader.toggleSigning(for: row.id) },
-                            onClose: { reader.closeSigning() },
-                            onAddKey: { address in
-                                let id: UInt64 = row.id
-                                Task { await model.addSenderKey(for: address, signing: id, in: reader, panels: .live) }
-                            })
-                    }
-                    if let reader, let state = model.unsubscribe.state(for: row.id) {
-                        UnsubscribeLink(
-                            state: state, isOpen: reader.unsubscribePopover == row.id,
-                            phase: model.unsubscribe.popoverPhase(for: row.id, failed: reader.unsubscribeFailed),
-                            onToggle: { reader.toggleUnsubscribe(for: row.id) },
-                            onClose: { reader.closeUnsubscribe() },
-                            onConfirm: {
-                                let row: MessageRow = row
-                                model.startUnsubscribing(from: row, in: reader)
-                            })
-                    }
-                }
-                .lineLimit(1)
-                .textSelection(.enabled)
-                if let details {
-                    if !details.to.isEmpty {
-                        PeopleLine(label: "to", people: details.to)
-                    }
-                    if !details.cc.isEmpty {
-                        PeopleLine(label: "cc", people: details.cc)
-                    }
-                }
+                senderLine
+                dateLine
             }
-            Spacer(minLength: 8)
-            Text(MessageFormatting.fullDate(row.date))
-                .font(Typography.caption)
-                .tracking(Typography.captionTracking)
-                .foregroundStyle(Palette.textTertiary)
+            .alignmentGuide(.senderAndDate) { $0[VerticalAlignment.center] }
+            if let details, !details.cc.isEmpty {
+                PeopleLine(label: "cc", people: details.cc)
+            }
+        }
+    }
+
+    /// The sender and the address, then the marks and links the message has.
+    private var senderLine: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            MatchedText(
+                text: MessageFormatting.sender(of: row), place: MessageRowView.hasSender(row) ? .sender : nil,
+                font: Typography.headline)
+                .foregroundStyle(Palette.textPrimary)
                 .rowTooltip(rowTooltip)
-            HStack(spacing: 2) {
-                if let reader, let remoteContent {
-                    RemoteContentButton(
-                        note: remoteContent, isOpen: reader.remoteContentPopover == row.id,
-                        onToggle: { reader.toggleRemoteContent(for: row.id) },
-                        onClose: { reader.closeRemoteContent() },
-                        onStop: {
-                            let id: UInt64 = row.id
-                            reader.closeRemoteContent()
-                            Task { await model.remoteContent(.stop, messageID: id, in: reader) }
-                        })
-                }
-                if let showsOriginal {
-                    IconButton(
-                        icon: .contrast, title: BodyPaper.showOriginalTitle,
-                        tooltip: BodyPaper.toggleTitle(showsOriginal: showsOriginal), caption: "Original",
-                        isActive: showsOriginal
-                    ) {
-                        model.originals.toggle(row.id)
-                    }
-                }
-                if let isSimplified {
-                    IconButton(
-                        icon: .reader, title: SimplifiedChoices.simplifyTitle,
-                        tooltip: SimplifiedChoices.toggleTitle(isSimplified: isSimplified),
-                        caption: SimplifiedChoices.simplifyTitle, isActive: isSimplified
-                    ) {
-                        model.simplified.toggle(row.id)
-                    }
-                }
-                ReplyToMessageButton(model: model, reader: reader, messageID: row.id)
+            if let email = row.fromEmail, row.fromName?.isEmpty == false {
+                Text(email)
+                    .font(Typography.caption)
+                    .tracking(Typography.captionTracking)
+                    .foregroundStyle(Palette.textTertiary)
+                    .rowTooltip(rowTooltip)
             }
+            if let reader, let opened = details?.encryption.flatMap({ EncryptionNote(status: $0).details }) {
+                EncryptionMark(
+                    details: opened, isOpen: reader.encryptionPopover == row.id,
+                    onToggle: { reader.toggleEncryption(for: row.id) },
+                    onClose: { reader.closeEncryption() })
+            }
+            if let reader, let status = details?.signing {
+                SigningMark(
+                    note: SigningNote(status: status), isOpen: reader.signingPopover == row.id,
+                    onToggle: { reader.toggleSigning(for: row.id) },
+                    onClose: { reader.closeSigning() },
+                    onAddKey: { address in
+                        let id: UInt64 = row.id
+                        Task { await model.addSenderKey(for: address, signing: id, in: reader, panels: .live) }
+                    })
+            }
+            if let reader, let state = model.unsubscribe.state(for: row.id) {
+                UnsubscribeLink(
+                    state: state, isOpen: reader.unsubscribePopover == row.id,
+                    phase: model.unsubscribe.popoverPhase(for: row.id, failed: reader.unsubscribeFailed),
+                    onToggle: { reader.toggleUnsubscribe(for: row.id) },
+                    onClose: { reader.closeUnsubscribe() },
+                    onConfirm: {
+                        let row: MessageRow = row
+                        model.startUnsubscribing(from: row, in: reader)
+                    })
+            }
+        }
+        .lineLimit(1)
+        .textSelection(.enabled)
+    }
+
+    /// The date, "·" and the recipients, 6 apart; without a date only the
+    /// recipients. The date and "·" keep their width, so a long list of
+    /// recipients gives way.
+    private var dateLine: some View {
+        let date: String = MessageFormatting.fullDate(row.date)
+        let recipients: [Person] = details?.to ?? []
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if !date.isEmpty {
+                caption(date)
+                if !recipients.isEmpty {
+                    caption("·")
+                        .accessibilityHidden(true)
+                }
+            }
+            if !recipients.isEmpty {
+                PeopleLine(label: "to", people: recipients)
+            }
+        }
+        .alignmentGuide(.dateBaseline) { $0[.firstTextBaseline] }
+    }
+
+    /// A piece of the date's line that is never cut and shows the row's tooltip.
+    ///
+    /// - Parameter text: The text.
+    /// - Returns: The view.
+    private func caption(_ text: String) -> some View {
+        Text(text)
+            .font(Typography.caption)
+            .tracking(Typography.captionTracking)
+            .foregroundStyle(Palette.textTertiary)
+            .fixedSize()
+            .rowTooltip(rowTooltip)
+    }
+
+    /// The buttons for this message.
+    private var actions: some View {
+        HStack(spacing: 2) {
+            if let reader, let remoteContent {
+                RemoteContentButton(
+                    note: remoteContent, isOpen: reader.remoteContentPopover == row.id,
+                    onToggle: { reader.toggleRemoteContent(for: row.id) },
+                    onClose: { reader.closeRemoteContent() },
+                    onStop: {
+                        let id: UInt64 = row.id
+                        reader.closeRemoteContent()
+                        Task { await model.remoteContent(.stop, messageID: id, in: reader) }
+                    })
+            }
+            if let showsOriginal {
+                IconButton(
+                    icon: .contrast, title: BodyPaper.showOriginalTitle,
+                    tooltip: BodyPaper.toggleTitle(showsOriginal: showsOriginal), caption: "Original",
+                    isActive: showsOriginal
+                ) {
+                    model.originals.toggle(row.id)
+                }
+            }
+            if let isSimplified {
+                IconButton(
+                    icon: .reader, title: SimplifiedChoices.simplifyTitle,
+                    tooltip: SimplifiedChoices.toggleTitle(isSimplified: isSimplified),
+                    caption: SimplifiedChoices.simplifyTitle, isActive: isSimplified
+                ) {
+                    model.simplified.toggle(row.id)
+                }
+            }
+            ReplyToMessageButton(model: model, reader: reader, messageID: row.id)
         }
     }
 
@@ -166,4 +219,27 @@ struct MessageFromRow: View {
     nonisolated static func initials(of name: String) -> String {
         AvatarInitials.plain(of: name)
     }
+}
+
+extension VerticalAlignment {
+    /// The middle of the sender's and the date's lines together; a view that sets no guide has its own middle there.
+    private enum SenderAndDate: AlignmentID {
+        /// The view's middle.
+        static func defaultValue(in context: ViewDimensions) -> CGFloat {
+            context[VerticalAlignment.center]
+        }
+    }
+
+    /// The baseline of the date's line; a view that sets no guide has its last text's baseline there.
+    private enum DateBaseline: AlignmentID {
+        /// The baseline of the view's last text.
+        static func defaultValue(in context: ViewDimensions) -> CGFloat {
+            context[.lastTextBaseline]
+        }
+    }
+
+    /// Centres a view on the sender's and the date's lines.
+    fileprivate static let senderAndDate: VerticalAlignment = VerticalAlignment(SenderAndDate.self)
+    /// Puts a view's last text on the date's line.
+    fileprivate static let dateBaseline: VerticalAlignment = VerticalAlignment(DateBaseline.self)
 }

@@ -2,7 +2,8 @@ import RimuCore
 import SwiftUI
 
 /// A compact recipients line ("to Anna, Bob +3"): names, addresses on hover,
-/// the full list on click.
+/// the full list on click. Without room for all of it the names are cut, not
+/// the label or the count.
 struct PeopleLine: View {
     /// How many people show before "+N".
     static let collapsedLimit: Int = 3
@@ -19,6 +20,7 @@ struct PeopleLine: View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(label)
                 .foregroundStyle(Palette.textTertiary)
+                .fixedSize()
             ForEach(Array(visible.enumerated()), id: \.offset) { index, person in
                 Text(Self.name(of: person) + (index < visible.count - 1 ? "," : ""))
                     .foregroundStyle(Palette.textSecondary)
@@ -31,6 +33,7 @@ struct PeopleLine: View {
                 }
                 .buttonStyle(.link)
                 .foregroundStyle(Palette.accent)
+                .fixedSize()
                 .help(expanded ? "Show fewer" : people.map(\.email).joined(separator: ", "))
             }
         }
