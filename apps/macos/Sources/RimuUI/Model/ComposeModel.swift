@@ -291,7 +291,9 @@ public final class ComposeModel: Identifiable {
     /// The templates: the menu's list and state, and the app's part of its commands.
     public let templates: ComposeTemplates = ComposeTemplates()
     /// Vim mode of the text, while that is on. Tests give one with its own clipboard.
-    @ObservationIgnored var vim: VimState = VimState()
+    @ObservationIgnored var vim: VimState = VimState() {
+        didSet { vim.images = self }
+    }
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -432,6 +434,7 @@ public final class ComposeModel: Identifiable {
         self.service = service
         self.previewDebounce = previewDebounce
         refreshSigning()
+        vim.images = self
     }
 
     // MARK: Editing

@@ -323,6 +323,49 @@ final class VimEditorTests: XCTestCase {
         }
     }
 
+    /// An image copied with `y` is put in with its file: into its own draft
+    /// after the insertion was undone, and into another one. Undo takes both
+    /// out again, Redo puts both back.
+    func testAnImageIsPutInWithItsFile() throws {
+        let png: Data = try InlineImageSizeTests.png(width: 40)
+        for isOther in [false, true] {
+            let source: Editor = try editor("|")
+            source.model.insertInlineImage(IncomingFile(filename: "Fjord.png", mime: "image/png", data: png))
+            Self.spin()
+            let text: String = source.textView.string
+            try source.press("␛0vyu")
+            XCTAssertEqual(source.model.draft.attachments, [])
+            let target: Editor = isOther ? try editor("|", keys: "␛") : source
+            target.model.vim.register.keep(
+                try XCTUnwrap(source.model.vim.register.content), images: source.model.vim.register.images, copies: false)
+            for step in ["p", "u", "␒"] {
+                try target.press(step)
+                let name: String = "\(step), other draft: \(isOther)"
+                let isThere: Bool = step != "u"
+                XCTAssertEqual(target.textView.string, isThere ? text : "", name)
+                XCTAssertEqual(target.model.draft.markdown, isThere ? text : "", name)
+                XCTAssertEqual(target.model.draft.attachments.map(\.data), isThere ? [png] : [], name)
+                XCTAssertEqual(target.textView.imageTokenReferences().count, isThere ? 1 : 0, name)
+            }
+            try target.press("p")
+            XCTAssertEqual(target.model.draft.attachments.count, 1, "shown twice, sent once")
+            XCTAssertEqual(target.textView.imageTokenReferences().count, 2)
+        }
+    }
+
+    /// An image too large for the draft is refused with the notice, and its text is not put in.
+    func testAnImageThatIsTooLargeIsNotPutIn() throws {
+        let editor: Editor = try editor("|one", keys: "␛")
+        let image: ComposeAttachment = ComposeAttachment(
+            filename: "Fjord.png", mime: "image/png", data: Data(count: ComposeModel.maxBytes + 1), inlineCid: "fjord@example.com")
+        editor.model.vim.register.keep(
+            VimRegisterContent(text: "![Fjord](cid:fjord@example.com)", isLinewise: false), images: [image], copies: false)
+        try editor.press("p")
+        XCTAssertEqual(editor.marked, "|one")
+        XCTAssertEqual(editor.model.draft.attachments, [])
+        XCTAssertNotNil(editor.model.attachmentNotice)
+    }
+
     /// `.` repeats what was really typed, corrections included.
     func testRepeatOfTyping() throws {
         let editor: Editor = try editor("|\n", keys: "␛ihelo")

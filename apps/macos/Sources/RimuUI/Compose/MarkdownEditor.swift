@@ -625,7 +625,7 @@ struct MarkdownEditor: NSViewRepresentable {
         /// - Parameters:
         ///   - cids: The images' content ids.
         ///   - present: Whether the images belong in the draft after that step.
-        private func registerInlineImagesUndo(cids: [String], present: Bool) {
+        func registerInlineImagesUndo(cids: [String], present: Bool) {
             undoManager?.registerUndo(withTarget: self) { textView in
                 MainActor.assumeIsolated {
                     textView.onInlineImagesUndo?(cids, present)

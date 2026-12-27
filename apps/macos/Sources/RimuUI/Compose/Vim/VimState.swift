@@ -11,6 +11,8 @@ final class VimState {
     private(set) var mode: VimMode = .insert
     /// The keys of a command that is not complete yet ("2d").
     private(set) var pendingKeys: String = ""
+    /// The draft, for the images in copied text.
+    @ObservationIgnored weak var images: (any VimImages)?
     /// Where copied and deleted text is kept.
     @ObservationIgnored let register: VimRegister
     /// The text view's side, while one shows the text with Vim mode on.
@@ -58,6 +60,25 @@ final class VimState {
     }
 }
 
+/// The draft whose text Vim's keys change: it holds the files of the images in the text.
+@MainActor
+protocol VimImages: AnyObject {
+    /// The draft's inline images among some content ids.
+    ///
+    /// - Parameter cids: The content ids.
+    /// - Returns: The images.
+    func inlineImages(cids: [String]) -> [ComposeAttachment]
+
+    /// Give the draft the images of a text that is about to be put in.
+    ///
+    /// - Parameters:
+    ///   - cids: The content ids in the text.
+    ///   - copies: The images kept with the text.
+    /// - Returns: The content ids of the images it did not have before;
+    ///   `nil` when it cannot take them, so that the text is not put in either.
+    func bringInlineImages(cids: [String], copies: [ComposeAttachment]) -> [String]?
+}
+
 /// The text that `y`, `d` or `c` took last, for `p` in any message.
 @MainActor
 final class VimRegister {
@@ -66,6 +87,8 @@ final class VimRegister {
 
     /// The text.
     private(set) var content: VimRegisterContent?
+    /// The images in the text. Their draft can be gone, or without them, when the text is put in.
+    private(set) var images: [ComposeAttachment] = []
     /// Where copied text also goes.
     private let clipboard: NSPasteboard
 
@@ -80,9 +103,11 @@ final class VimRegister {
     ///
     /// - Parameters:
     ///   - content: The text.
+    ///   - images: The images in it.
     ///   - copies: Whether it also goes to the clipboard.
-    func keep(_ content: VimRegisterContent, copies: Bool) {
+    func keep(_ content: VimRegisterContent, images: [ComposeAttachment] = [], copies: Bool) {
         self.content = content
+        self.images = images
         if copies {
             clipboard.clearContents()
             clipboard.setString(content.text, forType: .string)

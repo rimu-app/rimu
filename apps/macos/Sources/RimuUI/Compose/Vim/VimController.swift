@@ -189,7 +189,9 @@ final class VimController {
                 engine.rest(at: before.mode == .insert ? textView.selectedRange().location : before.cursor, in: text)
             }
         } else if let content = response.register {
-            state.register.keep(content, copies: response.copiesToClipboard)
+            state.register.keep(
+                content, images: state.images?.inlineImages(cids: InlineImages.references(in: content.text)) ?? [],
+                copies: response.copiesToClipboard)
         }
         if engine.mode != .insert {
             closeStep()
@@ -199,7 +201,8 @@ final class VimController {
         textView.scrollRangeToVisible(NSRange(location: engine.cursor, length: 0))
     }
 
-    /// Make an edit as one the user made.
+    /// Make an edit as one the user made. The images in the new text that the
+    /// draft does not have come with it, and Undo takes them out again.
     ///
     /// - Parameters:
     ///   - edit: The edit.
@@ -212,9 +215,20 @@ final class VimController {
         guard textView.shouldChangeText(in: edit.range, replacementString: edit.replacement) else {
             return false
         }
+        var brought: [String] = []
+        let cids: [String] = InlineImages.references(in: edit.replacement)
+        if !cids.isEmpty, let images = state.images {
+            guard let added = images.bringInlineImages(cids: cids, copies: state.register.images) else {
+                return false
+            }
+            brought = added
+        }
         textView.textStorage?.replaceCharacters(
             in: edit.range, with: NSAttributedString(string: edit.replacement, attributes: textView.typingAttributes))
         textView.didChangeText()
+        if !brought.isEmpty {
+            textView.registerInlineImagesUndo(cids: brought, present: false)
+        }
         textView.breakUndoCoalescing()
         return true
     }
