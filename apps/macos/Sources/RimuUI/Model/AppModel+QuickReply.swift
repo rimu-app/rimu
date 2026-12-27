@@ -395,7 +395,9 @@ extension AppModel {
     }
 
     /// Open a quick reply being written, first switching it to another mode
-    /// or message when asked.
+    /// or message when asked, which gives it that answer's recipients. In a
+    /// window one that stays as it is gets what was typed only when it was
+    /// asked for so: its recipients may have been changed by hand.
     ///
     /// - Parameters:
     ///   - quick: The quick reply.
@@ -404,10 +406,14 @@ extension AppModel {
     ///   - knownGone: What the conversation was known not to have when this
     ///     was asked for.
     private func reopen(_ quick: QuickReplyModel, mode: QuickReplyMode?, to target: UInt64, knownGone: Set<UInt64>) async {
+        let staysAsItIs: Bool = mode == quick.mode && target == quick.targetID
         switch await retargetQuickReply(
             quick, mode: mode ?? quick.pendingRetarget?.mode ?? quick.mode, to: target, knownGone: knownGone)
         {
         case .applied where quick.targetID == target:
+            if repliesInWindow, staysAsItIs, !isAskedForAsItIs(quick.compose, by: mode) {
+                editors.opensAnother()
+            }
             present(quick)
         case .applied, .failed:
             // The box answers another message than the one asked for: it

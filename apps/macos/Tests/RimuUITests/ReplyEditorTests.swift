@@ -423,12 +423,53 @@ final class ReplyEditorTests: XCTestCase {
                         }
                         let opened: (typed: String, draft: ComposeModel) = try await typing("hi", after: way.start, in: model, name)
                         // A closed reply is made a reply to the sender first, so what was typed goes on in it.
-                        let isChanged: Bool = pane == .conversation && isClosed && way.name != "r"
+                        let isChanged: Bool =
+                            pane == .conversation && isClosed && ["menu, Reply", "the message's Reply"].contains(way.name)
                         XCTAssertEqual(opened.typed, isChanged ? "hi" : way.typed, name)
                         XCTAssertEqual(opened.draft.savedDraftID, wide.savedDraftID, name)
                         XCTAssertTrue(opened.draft.draft.markdown.hasPrefix("abc"), name)
-                        let isToSender: Bool = isChanged && way.name != "menu, Reply All"
-                        XCTAssertEqual(opened.draft.draft.info().cc, isToSender ? [] : ["carl@example.com"], name)
+                        XCTAssertEqual(opened.draft.draft.info().cc, isChanged ? [] : ["carl@example.com"], name)
+                    }
+                }
+            }
+        }
+    }
+
+    /// A saved Reply whose recipients were changed by hand, in the closed box
+    /// or not restored yet: Reply chosen by name brings it forward as it is and
+    /// types nothing into it, `r` goes on with it.
+    func testAReplyChosenByNameKeepsItsKeysFromOtherRecipients() async throws {
+        let ways: [(name: String, typed: String, start: @MainActor (AppModel) -> Task<Void, Never>)] = [
+            ("r", "hi", { $0.start(.reply) }),
+            (
+                "menu, Reply", "",
+                {
+                    $0.openRowMenu(.conversation(1), at: .zero)
+                    return $0.startRowMenu($0.rowMenuPress(.reply))
+                }
+            ),
+            ("the message's Reply", "", { $0.startReplying(to: 1, in: nil) }),
+        ]
+        for editor in Self.windows {
+            for isRestored in [false, true] {
+                for (field, address) in [(AddressField.to, "other@example.com"), (.bcc, "erin@example.com")] {
+                    for way in ways {
+                        let name: String = "\(way.name), \(editor), \(field), \(isRestored ? "in the box" : "not restored")"
+                        let model: AppModel = await makeModel(editor, QuickReplyFixtures.makeService())
+                        let saved: ComposeModel = try await begin(.reply, in: model, cc: nil)
+                        saved.setAddresses(field, address)
+                        await saved.saveNow()
+                        await model.compose.closeWindow(saved)
+                        await model.refreshDrafts()
+                        if isRestored {
+                            await model.loadSavedQuickReply(in: model.reader)
+                            XCTAssertEqual(model.reader.quickReply?.isOpen, false, name)
+                        }
+                        let opened: (typed: String, draft: ComposeModel) = try await typing("hi", after: way.start, in: model, name)
+                        XCTAssertEqual(opened.typed, way.typed, name)
+                        XCTAssertEqual(opened.draft.savedDraftID, saved.savedDraftID, name)
+                        let info: DraftInfo = opened.draft.draft.info()
+                        XCTAssertEqual(field == .to ? info.to : info.bcc, [address], name)
                     }
                 }
             }
