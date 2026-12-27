@@ -112,6 +112,20 @@ final class ZenTests: XCTestCase {
         }
     }
 
+    /// The lowest window grows with the text size, so the open original shows
+    /// some of the message at every size, under the To line too.
+    func testTheOriginalInTheLowestWindow() {
+        let size: TextSize = TextScale.shared.size
+        defer { TextScale.shared.apply(size) }
+        for size in TextSize.allCases {
+            TextScale.shared.apply(size)
+            // Under the title row.
+            let height: CGFloat = ComposeWindow.minimumHeight - Metrics.scaled(52)
+            let layout: ZenLayout = ZenLayout(height: height, hasRecipientsLine: true, hasCard: true)
+            XCTAssertGreaterThanOrEqual(layout.maxCardHeight - ComposeForwardedOriginal.chromeHeight, 40, "\(size)")
+        }
+    }
+
     /// Leaving Zen, the cursor of a forward goes to its To field while that is empty, else to the text.
     func testTheCursorAfterZen() async throws {
         let model: ComposeModel = try await answer(makeService(), .forward)

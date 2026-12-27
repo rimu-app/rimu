@@ -31,6 +31,10 @@ struct ComposeWindow: View {
     /// Whether a light-only forwarded original is darkened in a dark colour
     /// set (Settings › Appearance › "Darken light emails").
     var darkensLightEmails: Bool = true
+    /// The least height of the window. It grows with the text size, so that
+    /// what fits at Default fits at every larger size: in Zen two lines of the
+    /// text and some of the open original.
+    static var minimumHeight: CGFloat { max(420, Metrics.scaled(420)) }
     /// The field focus.
     @FocusState private var focus: ComposeFieldFocus?
     /// Changes when the text in Zen is to take the keyboard.
@@ -96,7 +100,7 @@ struct ComposeWindow: View {
                     .allowsHitTesting(false)
             }
         }
-        .frame(minWidth: 640, minHeight: 420)
+        .frame(minWidth: 640, minHeight: Self.minimumHeight)
         .navigationTitle(model.title)
         .background(WindowReader { window in
             windowHandle.window = window
