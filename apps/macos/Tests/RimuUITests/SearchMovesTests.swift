@@ -289,6 +289,33 @@ final class SearchMovesTests: XCTestCase {
         XCTAssertEqual(model.list.selectedID, 1)
     }
 
+    /// A row chosen while the open one is still being moved: that one leaves
+    /// the selection, as it leaves a mailbox, and the next command takes the others.
+    func testARowChosenRightAfterAMove() async throws {
+        let firsts: [(command: MailCommand, last: MailCommand)] = [
+            (.archive, .spam), (.spam, .spam), (.trash, .spam), (.archive, .archive), (.spam, .trash),
+        ]
+        for (command, last) in firsts {
+            for action in [RowClick.Action.toggleSelection, .selectRange] {
+                let name: String = "\(command), \(action), \(last)"
+                let (service, model) = await makeApp()
+                await model.open(1)
+                service.callHold.holdNext()
+                let moving: Task<Void, Never> = model.start(command)
+                try await QuickReplyFixtures.waitUntil { service.callHold.isHolding }
+                let click: Task<Void, Never> = model.startClick(3, action)
+                let next: Task<Void, Never> = model.start(last)
+                service.callHold.cancel()
+                for task in [moving, click, next] {
+                    await task.value
+                }
+                XCTAssertEqual(service.ids(in: inbox), action == .selectRange ? [4, 5] : [2, 4, 5], name)
+                XCTAssertNil(model.notice, name)
+                XCTAssertEqual(selected(model), [], name)
+            }
+        }
+    }
+
     /// Unread mail above takes the cursor up, but not onto or because of a row that was archived.
     func testUnreadMailAbove() async {
         let (_, model) = await makeApp(unread: [1, 2, 3])

@@ -113,6 +113,16 @@ public struct ListSelection: Equatable, Sendable {
         }
     }
 
+    /// Drop rows that a command moved, also those that stay listed as search results.
+    ///
+    /// - Parameter moved: The rows.
+    public mutating func drop(_ moved: Set<UInt64>) {
+        ids.subtract(moved)
+        if let anchor, moved.contains(anchor) {
+            self.anchor = nil
+        }
+    }
+
     /// Where the cursor goes after rows were removed. Mail is read from the
     /// bottom of the list up, so while an unread row remains above the removed
     /// ones the cursor steps up to the row just above them; otherwise it goes
