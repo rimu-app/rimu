@@ -106,6 +106,24 @@ final class ResultFolderTests: XCTestCase {
         XCTAssertEqual(ResultFolder.of([2, 5], in: section)?.title, "Archive, Starred")
     }
 
+    /// Elsewhere too a folder inside another one is named in full, whatever
+    /// its own name is; at the top it is the sidebar's "Starred".
+    func testAFolderNamedLikeAStarredView() {
+        for delimiter in ["/", "."] {
+            let work: AccountSection = account(
+                delimiter: delimiter,
+                [
+                    ("INBOX", .inbox), ("Clients\(delimiter)Flagged", .folder), ("Clients\(delimiter)Starred", .folder),
+                    ("Flagged", .folder),
+                ])
+            XCTAssertEqual(ResultFolder.of([2], in: work)?.texts, ["Flagged"], delimiter)
+            XCTAssertEqual(ResultFolder.of([2], in: work)?.title, "Clients / Flagged", delimiter)
+            XCTAssertEqual(ResultFolder.of([3], in: work)?.title, "Clients / Starred", delimiter)
+            XCTAssertEqual(ResultFolder.of([1, 2], in: work)?.title, "Inbox, Clients / Flagged", delimiter)
+            XCTAssertEqual(ResultFolder.of([4], in: work)?.title, "Starred", delimiter)
+        }
+    }
+
     /// Copies in several folders: the first in sidebar order, and the others like labels.
     func testSeveralCopiesOutsideGmail() {
         let work: AccountSection = account([("Plans", .folder), ("INBOX", .inbox), ("Archive", .archive), ("All", .all)])

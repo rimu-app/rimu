@@ -79,16 +79,20 @@ public struct ResultFolder: Equatable, Sendable {
     }
 
     /// Whether a mailbox is named after the place, as a label or an ordinary
-    /// folder. On Gmail that is every label of the user's, also one that is
-    /// called Starred or Flagged: the view of that name has Gmail's prefix.
+    /// folder, by its own path. That includes one that is called Starred or
+    /// Flagged: every one on Gmail, where the view of that name has Gmail's
+    /// prefix, and elsewhere one inside another folder.
     ///
     /// - Parameters:
     ///   - mailbox: The mailbox.
     ///   - section: Its account.
     /// - Returns: `false` for a place and for a system view.
     private static func isLabel(_ mailbox: MailboxInfo, in section: AccountSection) -> Bool {
-        section.account.usesLabels
-            ? mailbox.kind == .folder && !isSystemView(mailbox, in: section) : MailboxOrdering.isOrdinaryFolder(mailbox)
+        if section.account.usesLabels {
+            return mailbox.kind == .folder && !isSystemView(mailbox, in: section)
+        }
+        let isNested: Bool = MailboxOrdering.leafName(of: mailbox) != mailbox.name
+        return mailbox.kind == .folder && (isNested || !MailboxOrdering.isStarredLike(mailbox))
     }
 
     /// Whether a mailbox is one of Gmail's views of mail that is elsewhere
