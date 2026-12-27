@@ -195,6 +195,34 @@ final class EditorsAheadTests: XCTestCase {
         }
     }
 
+    /// A forward that opens in Zen: what follows the Tab after the address is
+    /// typed into the text, and the keyboard stays there.
+    func testARealForwardInZen() async throws {
+        let (_, model) = await CommandOrderFixtures.makeApp()
+        model.general.replyEditor = .zen
+        let keys: KeyWindow = KeyWindow(model)
+        defer { keys.close() }
+        try KeyPresses.press("f", keyCode: kVK_ANSI_F, in: keys.window)
+        try keys.type("anna@example.com")
+        try KeyPresses.press("\t", keyCode: kVK_Tab, in: keys.window)
+        try keys.type("Hi")
+        await keys.finish()
+        let id: UUID = try XCTUnwrap(model.compose.takePendingOpen().first)
+        let draft: ComposeModel = try XCTUnwrap(model.compose.models[id])
+        XCTAssertTrue(draft.isZen)
+        let window: NSWindow = KeyPresses.makeWindow()
+        window.setContentSize(NSSize(width: 800, height: 600))
+        window.contentView = NSHostingView(rootView: ComposeWindow(model: draft, center: model.compose))
+        defer { window.close() }
+        // The moment the window is there, as macOS does.
+        DispatchQueue.main.async { NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window) }
+        window.contentView?.layoutSubtreeIfNeeded()
+        try await QuickReplyFixtures.waitUntil { draft.draft.markdown.hasPrefix("Hi") }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(window.firstResponder is MarkdownEditor.MarkdownTextView)
+        XCTAssertEqual(draft.recipientCount, 1)
+    }
+
     /// The keys are for the new compose window while the reply box still has
     /// the keyboard: it gets none of them, nor what is pasted.
     func testAnotherBoxWithTheKeyboardGetsNothing() async throws {

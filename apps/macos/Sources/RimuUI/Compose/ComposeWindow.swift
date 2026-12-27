@@ -111,7 +111,8 @@ struct ComposeWindow: View {
             keyMonitor.start { key in handle(key) }
             let id: UUID = model.id
             keyMonitor.held.keepKeys(of: center.editors, in: { .compose(id) })
-            if model.isZen ? model.zenStartsInRecipients : model.initialFocus == .to {
+            // Zen sees to its own To line: asked for twice, the keyboard would come back after a Tab.
+            if !model.isZen, model.initialFocus == .to {
                 focus = .to
             }
         }
