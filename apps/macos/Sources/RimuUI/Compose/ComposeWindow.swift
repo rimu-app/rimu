@@ -103,16 +103,14 @@ struct ComposeWindow: View {
             keyMonitor.window = window
             trafficLights.attach(to: window)
             window?.isMovableByWindowBackground = true
+            // On the next turn, when the content is there and listens.
+            DispatchQueue.main.async { hadKeyboardFromTheStart() }
         })
         .onAppear {
             keyMonitor.preset = preset
             keyMonitor.start { key in handle(key) }
             let id: UUID = model.id
             keyMonitor.held.keepKeys(of: center.editors, in: { .compose(id) })
-            if windowHandle.window?.isKeyWindow == true {
-                // It got the keyboard before the notification below was listened to.
-                tookKeyboard()
-            }
             if model.isZen ? model.zenStartsInRecipients : model.initialFocus == .to {
                 focus = .to
             }
@@ -168,6 +166,14 @@ struct ComposeWindow: View {
             if discarded {
                 windowHandle.close()
             }
+        }
+    }
+
+    /// macOS gives a new window the keyboard before its content is there, which
+    /// then missed the notification: take note of it now.
+    private func hadKeyboardFromTheStart() {
+        if !wasInFront, windowHandle.window?.isKeyWindow == true {
+            tookKeyboard()
         }
     }
 

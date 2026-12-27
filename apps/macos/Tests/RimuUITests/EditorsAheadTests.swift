@@ -156,6 +156,45 @@ final class EditorsAheadTests: XCTestCase {
         XCTAssertEqual(service.ids(in: 10), [7, 8, 9])
     }
 
+    /// macOS gives a new compose window the keyboard before its content is
+    /// there to hear of it. What was typed until then is in its To field,
+    /// and the next keys are its own.
+    func testAComposeWindowThatHasTheKeyboardFromTheStart() async throws {
+        for (usesVimMode, isZen) in [(false, false), (true, false), (false, true), (true, true)] {
+            let name: String = "Vim mode \(usesVimMode), Zen \(isZen)"
+            let (service, model) = await CommandOrderFixtures.makeApp()
+            let keys: KeyWindow = KeyWindow(model)
+            defer { keys.close() }
+            try KeyPresses.press("c", keyCode: kVK_ANSI_C, in: keys.window)
+            try keys.type("ae")
+            await keys.finish()
+            let id: UUID = try XCTUnwrap(model.compose.takePendingOpen().first)
+            let draft: ComposeModel = try XCTUnwrap(model.compose.models[id])
+            if isZen {
+                _ = draft.handle(.toggleZen)
+            }
+            let window: WindowWithTheKeyboard = WindowWithTheKeyboard(
+                contentRect: NSRect(x: -3000, y: -3000, width: 800, height: 600), styleMask: [.titled], backing: .buffered,
+                defer: false)
+            window.isReleasedWhenClosed = false
+            withObservationTracking {
+                _ = model.compose.keyboardID
+            } onChange: {
+                // The application hands keys to its real key window only, so the text gets them from the window itself.
+                MainActor.assumeIsolated { window.hasTheKeyboard = false }
+            }
+            window.contentView = NSHostingView(
+                rootView: ComposeWindow(model: draft, center: model.compose, usesVimMode: usesVimMode))
+            window.contentView?.layoutSubtreeIfNeeded()
+            defer { window.close() }
+            try await QuickReplyFixtures.waitUntil { (window.firstResponder as? NSTextView)?.string == "ae" }
+            XCTAssertEqual((window.firstResponder as? NSTextView)?.string, "ae", name)
+            XCTAssertEqual(model.compose.keyboardID, id, name)
+            XCTAssertFalse(model.editors.areExpected(from: .compose(id)), "\(name): the next keys are the window's own")
+            XCTAssertEqual(service.ids(in: 10), [7, 8, 9], name)
+        }
+    }
+
     /// The keys are for the new compose window while the reply box still has
     /// the keyboard: it gets none of them, nor what is pasted.
     func testAnotherBoxWithTheKeyboardGetsNothing() async throws {
@@ -556,4 +595,12 @@ final class EditorsAheadTests: XCTestCase {
         XCTAssertFalse(model.keepsKeys(of: model.mainWindow))
         XCTAssertTrue(model.suspendsWindowShortcuts)
     }
+}
+
+/// A window that says it is the key window, which no window of a test gets to be.
+private final class WindowWithTheKeyboard: NSWindow {
+    /// Whether it says so.
+    var hasTheKeyboard: Bool = true
+    /// What it says.
+    override var isKeyWindow: Bool { hasTheKeyboard }
 }
