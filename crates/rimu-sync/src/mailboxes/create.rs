@@ -1,9 +1,10 @@
 //! Creating a folder at the top level or inside another one.
 
 use async_imap::Session;
-use rimu_core::Core;
+use rimu_core::{Core, CoreError};
 use rimu_store::{Account, AccountId, Mailbox, MailboxId};
 
+use super::listing::LiveFolders;
 use super::{as_folder_error, open_session};
 use crate::commands;
 use crate::connect::ImapStream;
@@ -59,9 +60,13 @@ async fn create_in_once(
 /// folder (`None` for the top level) and the name as typed. It waits for its
 /// turn among the account's folder changes
 /// ([`rimu_store::Store::mailbox_admin_turn`]), so the parent's name is the
-/// one the change before it left. The full name is
-/// the parent's as the server lists it, the hierarchy delimiter and the
-/// name in modified UTF-7. The server's `ALREADYEXISTS` is
+/// one the change before it left. When the store allows the folder, the
+/// server's folders are recorded first (`LiveFolders`): a parent that is gone
+/// there is `NotFound`, and its role and separator are the server's. That
+/// part runs under the account's folder guard
+/// ([`rimu_store::Store::begin_mailbox_admin`]); at the top level it is left
+/// out. The full name is the parent's as the server lists it, the hierarchy
+/// delimiter and the name in modified UTF-7. The server's `ALREADYEXISTS` is
 /// [`rimu_core::FolderRefusal::Exists`], as a name the store knows is.
 /// Returns the new mailbox as stored.
 pub async fn create_mailbox_in_on<S: ImapStream>(
@@ -72,6 +77,14 @@ pub async fn create_mailbox_in_on<S: ImapStream>(
     name: &str,
 ) -> Result<Mailbox> {
     let _turn = core.store().mailbox_admin_turn(account).await;
+    if let Some(parent) = parent {
+        let _guard = core.store().begin_mailbox_admin(account);
+        let parent = tokio::task::block_in_place(|| {
+            core.plan_create(account, Some(parent), name)?;
+            Ok::<_, CoreError>(core.store().mailbox(parent)?)
+        })?;
+        LiveFolders::refresh(core, account, session, &[&parent]).await?.require(&parent)?;
+    }
     let plan = tokio::task::block_in_place(|| core.plan_create(account, parent, name))?;
     let names = [plan.wire_name.as_str()];
     let creating = commands::mailbox_command(session, "CREATE", &names);

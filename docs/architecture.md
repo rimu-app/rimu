@@ -356,10 +356,14 @@ next pass.
 Folder changes of one account wait for each other, from working out the names
 until the store has the result. A sync never waits for them.
 
-A rename, a move and a delete first record the server's list of folders, so its
-current roles and separator count. Folders that are gone there wait for the next
-sync, which takes a folder renamed on another device for a deleted one and a new
-one.
+**The server's list decides.** A change of a folder, and creating one inside
+another, first records the server's current list. The change goes on only when
+the folder and its new parent are in it, with the separator and the roles they
+have there; also a special container below a folder keeps it where it is. Only a
+parent given as a path, which need not be a folder, may be missing. A folder
+that is gone from the server can still be deleted here, with those the server
+lists below it. Other folders that are gone wait for the next sync, which takes
+a folder renamed on another device for a deleted one and a new one.
 
 **A delete takes only what the user approved.** An empty folder goes without a
 question, any other after a confirmation of what is in it. That summary goes with

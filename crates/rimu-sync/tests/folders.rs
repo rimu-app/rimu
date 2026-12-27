@@ -1347,6 +1347,34 @@ async fn a_destination_that_is_only_a_container_by_now_is_used_with_its_new_sepa
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_folder_is_created_inside_the_parent_the_server_has_now() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let old = mailbox_named(&core, account, "Projects 2025").unwrap();
+    let projects = mailbox_named(&core, account, "Projects").unwrap();
+    let mut session = session(addr).await;
+
+    state.lock().unwrap().remove("Projects 2025");
+    let on_server = server_names(&state);
+    let created = create_mailbox_in_on(&core, account, &mut session, Some(old), "Bills").await.unwrap_err();
+    assert!(is_not_found(&created), "{created:?}");
+    assert_eq!(server_names(&state), on_server);
+    assert_eq!(mailbox_named(&core, account, "Projects 2025/Bills"), None);
+    assert!(!core.store().mailbox_admin_active(account));
+
+    // The server separates folders differently by now.
+    state.lock().unwrap().get_mut("INBOX").unwrap().delimiter = Some('.');
+    let refused = create_mailbox_in_on(&core, account, &mut session, Some(projects), "a.b").await.unwrap_err();
+    assert_eq!(refusal(&refused), Some(FolderRefusal::NameInvalid(MailboxNameProblem::ContainsDelimiter('.'))));
+    let bills = create_mailbox_in_on(&core, account, &mut session, Some(projects), "Bills").await.unwrap();
+    session.logout().await.unwrap();
+    assert_eq!((bills.name.as_str(), bills.delimiter), ("Projects.Bills", Some('.')));
+    assert!(server_names(&state).contains(&"Projects.Bills".to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_sync_passes_while_a_folder_change_waits_for_another() {
     let state = server('/');
     let addr = fake_imap::start(state.clone(), PASSWORD).await;
