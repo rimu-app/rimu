@@ -44,6 +44,18 @@ final class SearchReadTests: XCTestCase {
         XCTAssertEqual(read([1, 2]).merged(into: []).map(\.id), [1, 2])
     }
 
+    /// A row is gone when one listed after it is found, or all results were read; else it can be further down.
+    func testWhatIsGone() {
+        let listed: [MessageRow] = rows([1, 2, 3])
+        XCTAssertEqual(read([1, 3, 4]).gone(from: listed), [2])
+        XCTAssertTrue(read([1, 3, 4]).settles([2, 3, 9], in: listed))
+        XCTAssertEqual(read([7, 8, 1]).gone(from: listed), [])
+        XCTAssertFalse(read([7, 8, 1]).settles([2], in: listed))
+        XCTAssertTrue(read([7, 8, 1]).settles([1], in: listed))
+        XCTAssertEqual(read([7, 1], reachesEnd: true).gone(from: listed), [2, 3])
+        XCTAssertTrue(read([7, 1], reachesEnd: true).settles([1, 2, 3], in: listed))
+    }
+
     /// The listed rows that are not found are counted as far as the read says something about them.
     func testCountingTheKeptRows() {
         let listed: [MessageRow] = rows([1, 2, 3, 4])

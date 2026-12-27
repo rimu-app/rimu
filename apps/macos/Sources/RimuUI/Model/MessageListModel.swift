@@ -843,6 +843,7 @@ public final class MessageListModel {
 
     /// Read the search again for rows whose folders changed: one that is
     /// still found is shown as it is now, one that is not leaves the list.
+    /// It is looked for as far down as it takes, for mail that arrived may rank above it.
     /// The other rows stay as they are, also those that would leave with
     /// `reload` (under `is:unread` a message leaves by being opened). When the
     /// search cannot be read all rows stay, and the next read settles them.
@@ -878,7 +879,9 @@ public final class MessageListModel {
         }
         let result: (page: Page, read: SearchRead)?
         do {
-            result = try await readFromTheTop(of: source, generation: generation, settlesFirst: false) { _ in true }
+            result = try await readFromTheTop(of: source, generation: generation, settlesFirst: false) { [self] read in
+                read.settles(unsettled, in: rows)
+            }
         } catch {
             if generation == self.generation {
                 settling = nil
@@ -889,7 +892,7 @@ public final class MessageListModel {
             return nil
         }
         let found: [UInt64: MessageRow] = Dictionary(page.rows.map { ($0.id, $0) }) { first, _ in first }
-        let left: Set<UInt64> = unsettled.filter { found[$0] == nil }
+        let left: Set<UInt64> = unsettled.intersection(read.gone(from: rows))
         var loss: CursorLoss?
         if let selectedID, left.contains(selectedID) {
             loss = CursorLoss(row: selectedID, next: nextAfterRemoving([selectedID], leaving: left))

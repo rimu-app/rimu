@@ -377,6 +377,31 @@ final class SearchMovesTests: XCTestCase {
         XCTAssertEqual(model.reader.state.row?.id, 4)
     }
 
+    /// Mail that arrived meanwhile ranks above a moved row: it stays all the same, for the search still finds it.
+    func testAMovedRowBehindNewArrivals() async {
+        for isOpen in [false, true] {
+            let (service, model) = await makeApp(pageSize: 1)
+            await model.open(1)
+            await model.open(2)
+            XCTAssertEqual(rows(model), [1, 2, 3])
+            if isOpen {
+                await model.open(1)
+            }
+            service.addMessages([7, 8, 9, 10, 11], to: 16, read: true)
+            service.setSearchHits("mail", [7, 8, 9, 10, 11, 1, 2, 3, 4, 5], in: .plain)
+            await choose(.archive, on: 1, in: model)
+            // Opening the next one can have read on.
+            XCTAssertEqual(rows(model).filter { $0 < 6 }.prefix(3), [1, 2, 3], "open: \(isOpen)")
+            XCTAssertNil(model.list.rows.first { $0.id == 1 }?.mailboxId, "as it is now")
+            XCTAssertEqual(model.list.selectedID, 2)
+            XCTAssertEqual(model.list.searchTotal, 10)
+
+            await choose(.trash, on: 3, in: model)
+            XCTAssertFalse(rows(model).contains(3), "one that is gone leaves")
+            XCTAssertEqual(model.list.searchTotal, 9)
+        }
+    }
+
     /// The search cannot be read again: the rows stay as they are, without a word.
     func testASearchThatCannotBeReadAgain() async {
         let (service, model) = await makeApp()
