@@ -52,26 +52,74 @@ pub(super) async fn ask_server<'n, S: ImapStream>(
     Ok(on_server)
 }
 
+/// Whether a mailbox on the server is the one the user approved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Identity {
+    /// It is.
+    Approved,
+    /// No sync had opened the folder when the user was asked, so nothing in
+    /// it was shown: it may go only while it is empty.
+    Unseen,
+    /// It is another one.
+    Other,
+    /// The store got another number while the server was asked. That sync's
+    /// answer may be older or newer than the one here, so neither counts.
+    Unsettled,
+}
+
+/// Tell which mailbox a folder is, from the four numbers known of it.
+///
+/// Inputs: the UIDVALIDITY the user approved, the store's before the server
+/// was asked, the server's answer and the store's after it; `None` where a
+/// sync has not opened the folder. The store keeps what it had until a sync
+/// reads the folder, and a sync writes only over the number it started from.
+/// So a store that did not change was there before the server's answer, and
+/// the answer counts, whether or not they agree. A store that did change
+/// counts only when it agrees with the answer.
+fn identify(approved: Option<u32>, before: Option<u32>, server: u32, after: Option<u32>) -> Identity {
+    if after != before && after != Some(server) {
+        return Identity::Unsettled;
+    }
+    match approved {
+        Some(number) if number == server => Identity::Approved,
+        Some(_) => Identity::Other,
+        None => Identity::Unseen,
+    }
+}
+
+/// What came of comparing a delete with its approval.
+pub(super) enum Comparison {
+    /// It takes what was approved.
+    AsApproved,
+    /// It does not; this is what it would take.
+    Differs(MailboxDeleteSummary),
+    /// The store changed while the server was asked ([`Identity::Unsettled`]):
+    /// ask it again.
+    LookAgain,
+}
+
 /// Compare what a delete would take now with what the user approved.
 ///
 /// Inputs: the core, the folder with the stored ones below it as planned
 /// before and after the server was asked, what [`ask_server`] found, whether
 /// the server separates folders by another character than the store did before
-/// it was asked, and the summary the user approved. Reads the store only, so
-/// it can follow the server's last answer right before the first `DELETE`.
-/// Returns what the delete would take, with the mailboxes as they are now,
-/// when one of the names is not an approved folder, when there is more in
-/// them or another mailbox in the place of one
-/// ([`MailboxDeleteSummary::exceeds`]), when a folder no sync had opened has
-/// mail, or when with the new separator an approved folder is no longer among
-/// them; else `None`.
-pub(super) fn not_as_approved(
+/// it was asked, whether the server may be asked again, and the summary the
+/// user approved. Reads the store only, so it can follow the server's last
+/// answer right before the first `DELETE`. The delete differs when one of the
+/// names is not an approved folder, when there is more in them or another
+/// mailbox in the place of one ([`identify`], [`MailboxDeleteSummary::exceeds`]),
+/// when a folder no sync had opened has mail, or when with the new separator an
+/// approved folder is no longer among them. The summary returned then has the
+/// mailboxes the server named, so the next delete passes with it while they
+/// stay, also when the store is behind.
+pub(super) fn compare(
     core: &Core,
     (before, plan): (&DeletePlan, &DeletePlan),
     on_server: &[OnServer<'_>],
     separator_changed: bool,
+    may_look_again: bool,
     approved: &MailboxDeleteSummary,
-) -> Result<Option<MailboxDeleteSummary>> {
+) -> Result<Comparison> {
     let mut summary = core.store().mailbox_delete_summary(plan.mailbox().id)?;
     let mut differs = false;
     for found in on_server {
@@ -82,20 +130,28 @@ pub(super) fn not_as_approved(
         let count = found.more.unwrap_or(0);
         summary.conversations += u64::from(count.saturating_sub(copies));
 
-        let known = id.and_then(|id| approved.folder(id));
-        let has_mail = copies > 0 || count > 0;
-        differs |= known.is_none_or(|folder| folder.uidvalidity.is_none() && has_mail);
-        // A sync that recorded another mailbox since has the later answer.
-        let recorded = |plan: &DeletePlan| plan.subtree.iter().find(|m| Some(m.id) == id).map(|m| m.uidvalidity);
-        if recorded(before) == recorded(plan) {
-            if let Some(folder) = summary.folders.iter_mut().find(|folder| Some(folder.id) == id) {
-                folder.uidvalidity = Some(found.uidvalidity);
-            }
+        let Some(folder) = summary.folders.iter_mut().find(|folder| Some(folder.id) == id) else {
+            differs = true;
+            continue;
+        };
+        let stored_before = before.subtree.iter().find(|m| m.id == folder.id).and_then(|m| m.uidvalidity);
+        let Some(known) = approved.folder(folder.id) else {
+            folder.uidvalidity = Some(found.uidvalidity);
+            differs = true;
+            continue;
+        };
+        match identify(known.uidvalidity, stored_before, found.uidvalidity, folder.uidvalidity) {
+            Identity::Approved => {}
+            Identity::Unseen => differs |= copies > 0 || count > 0,
+            Identity::Other => differs = true,
+            Identity::Unsettled if may_look_again => return Ok(Comparison::LookAgain),
+            Identity::Unsettled => differs = true,
         }
+        folder.uidvalidity = Some(found.uidvalidity);
     }
     differs |= summary.exceeds(approved)
         || (separator_changed && approved.folders.iter().any(|folder| summary.folder(folder.id).is_none()));
-    Ok(differs.then_some(summary))
+    Ok(if differs { Comparison::Differs(summary) } else { Comparison::AsApproved })
 }
 
 /// The stored folder with a server name among those to delete.
@@ -152,4 +208,34 @@ async fn look_into<'n, S: ImapStream>(
         .uid_validity
         .ok_or_else(|| SyncError::Protocol("the server does not give the folder's UIDVALIDITY".into()))?;
     Ok(OnServer { name, uidvalidity, more })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{identify, Identity};
+
+    /// Every way the approval, the store before and after, and the server can
+    /// agree or not. The server says 2; 1 and 3 are others.
+    #[test]
+    fn a_mailbox_is_the_approved_one_only_when_no_later_number_can_differ() {
+        use Identity::{Approved, Other, Unseen, Unsettled};
+        let numbers = [None, Some(1), Some(2), Some(3)];
+        for before in numbers {
+            for after in numbers {
+                // By what was approved: nothing, 1, 2, 3.
+                let expected = match (before, after) {
+                    // The store is as it was: up to date, behind, or without a number.
+                    (None, None) | (Some(1), Some(1)) | (Some(2), Some(2)) | (Some(3), Some(3)) => {
+                        [Unseen, Other, Approved, Other]
+                    }
+                    // A sync brought the number the server gave here too.
+                    (None | Some(1) | Some(3), Some(2)) => [Unseen, Other, Approved, Other],
+                    // A sync brought another number, or is between two.
+                    _ => [Unsettled; 4],
+                };
+                let found = numbers.map(|approved| identify(approved, before, 2, after));
+                assert_eq!(found, expected, "store {before:?}, then {after:?}");
+            }
+        }
+    }
 }

@@ -374,7 +374,9 @@ goes for another mailbox in the place of a confirmed one: the summary has each
 folder's UIDVALIDITY, and the server is asked for it, one folder after the other
 (`STATUS`, or `EXAMINE` where that is refused). A folder no sync has opened yet
 has none in the summary, and is deleted only while it is empty. A server that
-does not tell stops the delete. More mail in a folder confirmed with mail does
+does not tell stops the delete. The server's number is the newer one while the
+store stays as it was; when a sync records another one meanwhile, neither is
+known to be, and the server is asked again. More mail in a folder confirmed with mail does
 not stop it. Undo of a new folder deletes it only while it is empty. IMAP cannot
 delete on a condition, so mail that arrives between the look and the command is
 lost with the folder. A rule made for the folder while the delete command runs

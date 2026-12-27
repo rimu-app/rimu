@@ -11,6 +11,7 @@ use fake_imap::{FakeMailbox, FakeMessage, Mailboxes};
 use rimu_core::{Core, CoreError, FolderRefusal, MailboxNameProblem, MoveParent};
 use rimu_store::{
     encode_mailbox_name, AccountId, MailboxDeleteSummary, MailboxId, MailboxRole, RuleAction, SavedSearchSort,
+    SyncCursor,
 };
 use rimu_sync::{
     create_mailbox_in_on, delete_mailbox_on, login, move_mailbox_on, rename_mailbox_on, sync_account, MailboxDeletion,
@@ -1473,6 +1474,104 @@ async fn mail_in_a_folder_never_synced_is_not_deleted_unasked() {
     let deleted = delete_mailbox_on(&core, account, &mut session, quiet, &now).await.unwrap();
     session.logout().await.unwrap();
     assert_eq!(deleted, MailboxDeletion::Deleted(vec![quiet, inside.id]));
+}
+
+/// Put a mailbox with some messages in the place of one on the server.
+fn put(state: &Mailboxes, name: &str, uidvalidity: u32, messages: &[(u32, &str, &str)]) {
+    let mut other = fake("", messages);
+    other.uidvalidity = uidvalidity;
+    state.lock().unwrap().insert(name.into(), other);
+}
+
+/// The UIDVALIDITY the store has for a folder.
+fn stored_number(core: &Core, folder: MailboxId) -> Option<u32> {
+    core.store().mailbox(folder).unwrap().uidvalidity
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_answer_to_a_sync_does_not_hide_a_newer_mailbox_from_a_delete() {
+    let (state, addr, (_dir, core, account), quiet) = synced_quiet(Some(&[])).await;
+    let core = Arc::new(core);
+    let first = core.store().mailbox_delete_summary(quiet).unwrap();
+    put(&state, "Quiet", 99, &[(1, "z1@x", "Unrelated")]);
+    let mut asking = session(addr).await;
+    let approved = more_than_approved(delete_mailbox_on(&core, account, &mut asking, quiet, &first).await.unwrap());
+    assert_eq!(approved.folders[0].uidvalidity, Some(99));
+
+    // A sync's answer for 99 is on its way while 100 takes the place.
+    let answer = Arc::new(tokio::sync::Barrier::new(2));
+    state.lock().unwrap().get_mut("Quiet").unwrap().examine_answer_pause = Some(answer.clone());
+    let syncing = tokio::spawn({
+        let core = core.clone();
+        async move { sync(&core, account, addr).await }
+    });
+    answer.wait().await;
+    put(&state, "Quiet", 100, &[(1, "n1@x", "Newer")]);
+    let pause = Arc::new(tokio::sync::Barrier::new(2));
+    {
+        let mut boxes = state.lock().unwrap();
+        let child = boxes.get_mut("Quiet/Child").unwrap();
+        (child.refuse_status, child.examine_pause) = (true, Some(pause.clone()));
+    }
+    let deleting = tokio::spawn({
+        let core = core.clone();
+        async move {
+            let mut session = session(addr).await;
+            delete_mailbox_on(&core, account, &mut session, quiet, &approved).await
+        }
+    });
+    // The server has said 100, and the store gets 99 before the delete goes on.
+    pause.wait().await;
+    state.lock().unwrap().get_mut("Quiet/Child").unwrap().examine_pause = None;
+    answer.wait().await;
+    syncing.await.unwrap();
+    assert_eq!(stored_number(&core, quiet), Some(99));
+    let on_server = server_names(&state);
+    pause.wait().await;
+
+    let now = more_than_approved(deleting.await.unwrap().unwrap());
+    assert_eq!(server_names(&state), on_server, "nothing was deleted");
+    assert_eq!((now.folders[0].uidvalidity, now.conversations), (Some(100), 1));
+    // The store stays behind, and what the server has now can be approved.
+    let deleted = delete_mailbox_on(&core, account, &mut asking, quiet, &now).await.unwrap();
+    asking.logout().await.unwrap();
+    assert_eq!(deleted, MailboxDeletion::Deleted(folder_ids(&now)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_during_which_the_store_never_settles_asks_and_can_be_approved_later() {
+    let (state, addr, (_dir, core, account), quiet) = synced_quiet(Some(&[])).await;
+    let core = Arc::new(core);
+    let approved = core.store().mailbox_delete_summary(quiet).unwrap();
+    let pause = Arc::new(tokio::sync::Barrier::new(2));
+    {
+        let mut boxes = state.lock().unwrap();
+        let child = boxes.get_mut("Quiet/Child").unwrap();
+        (child.refuse_status, child.examine_pause) = (true, Some(pause.clone()));
+    }
+    let deleting = tokio::spawn({
+        let core = core.clone();
+        async move {
+            let mut session = session(addr).await;
+            delete_mailbox_on(&core, account, &mut session, quiet, &approved).await
+        }
+    });
+    // Every time the server is asked, a sync records another mailbox.
+    for number in [50, 51, 52] {
+        pause.wait().await;
+        let cursor = SyncCursor { uidvalidity: Some(number), uidnext: Some(2), highestmodseq: None };
+        core.store().set_sync_cursor(quiet, cursor).unwrap();
+        pause.wait().await;
+    }
+    let now = more_than_approved(deleting.await.unwrap().unwrap());
+    assert_eq!(now.folders[0].uidvalidity, Some(1), "the server's");
+    assert!(server_names(&state).contains(&"Quiet".to_string()));
+
+    state.lock().unwrap().get_mut("Quiet/Child").unwrap().examine_pause = None;
+    let mut session = session(addr).await;
+    let deleted = delete_mailbox_on(&core, account, &mut session, quiet, &now).await.unwrap();
+    session.logout().await.unwrap();
+    assert_eq!(deleted, MailboxDeletion::Deleted(folder_ids(&now)));
 }
 
 #[tokio::test(flavor = "multi_thread")]
