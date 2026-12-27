@@ -139,14 +139,15 @@ struct ComposeWindow: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             // The palette's "Insert Template…" writes into the window used last, and the
-            // menus' mail commands are off while this window has the keyboard; a panel
-            // (choosing files) belongs to it and changes nothing.
+            // menus' mail commands are off while this window has the keyboard. A panel
+            // (choosing files) and a popover over it (macOS's contacts under an address
+            // field) belong to it and change nothing: it is not told when they are gone.
             guard let window = note.object as? NSWindow else {
                 return
             }
             if window === windowHandle.window {
                 tookKeyboard()
-            } else if !(window is NSPanel) {
+            } else if !(window is NSPanel), !windowHandle.owns(window) {
                 center.windowLostKeyboard(model.id)
             }
         }

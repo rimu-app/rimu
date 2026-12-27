@@ -135,6 +135,50 @@ final class ComposeWindowCommandsTests: XCTestCase {
         XCTAssertTrue(model.menuEnables(.archive))
     }
 
+    /// What macOS opens over the compose window and gives the keyboard, such
+    /// as the contacts under To, Cc and Bcc, is a window of its own, and no
+    /// panel: the menus stay off for it and for what it opens in turn. They are
+    /// on for a window that belongs to another one, and once the compose window is closed.
+    func testWhatBelongsToTheWindowKeepsTheMenusOff() async throws {
+        let (_, model, draft) = try await makeRig()
+        let enabled: [MailCommand] = MailCommand.allCases.filter(model.menuEnables)
+        let window: NSWindow = KeyPresses.makeWindow()
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: ComposeWindow(model: draft, center: model.compose))
+        window.layoutIfNeeded()
+        try await waitUntil { window.isMovableByWindowBackground }
+        becomeKey(window)
+        try await waitUntil { model.compose.hasKeyboard }
+
+        let popover: NSWindow = KeyPresses.makeWindow()
+        let inPopover: NSWindow = KeyPresses.makeWindow()
+        window.addChildWindow(popover, ordered: .above)
+        popover.addChildWindow(inPopover, ordered: .above)
+        for (name, belonging) in [("a popover", popover), ("a popover's own", inPopover)] {
+            becomeKey(belonging)
+            try await Task.sleep(for: .milliseconds(50))
+            for command in MailCommand.allCases {
+                XCTAssertEqual(
+                    model.menuEnables(command), enabled.contains(command) && Self.inCompose.contains(command),
+                    "\(command) with \(name)")
+            }
+        }
+        popover.removeChildWindow(inPopover)
+        window.removeChildWindow(popover)
+
+        let main: NSWindow = KeyPresses.makeWindow()
+        main.addChildWindow(popover, ordered: .above)
+        becomeKey(popover)
+        try await waitUntil { !model.compose.hasKeyboard }
+        XCTAssertEqual(MailCommand.allCases.filter(model.menuEnables), enabled, "a popover of another window")
+
+        becomeKey(window)
+        try await waitUntil { model.compose.hasKeyboard }
+        window.contentView = nil
+        try await waitUntil { !model.compose.hasKeyboard }
+        XCTAssertEqual(MailCommand.allCases.filter(model.menuEnables), enabled, "the compose window is gone")
+    }
+
     /// Tell the app that a window got the keyboard, as AppKit does (a test's window never gets it).
     ///
     /// - Parameter window: The window.
