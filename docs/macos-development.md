@@ -115,7 +115,8 @@ python3 scripts/gen_icons.py
 ```
 
 The app icon, the crown of a rimu tree, is `Packaging/Rimu.icon`. Open it with
-Icon Composer, which comes with Xcode.
+Icon Composer, which comes with Xcode. The main readme shows a small copy of
+it, `docs/images/rimu-icon.png`.
 
 The colours of the built-in themes are in `scripts/themes`. `theme-tokens.json`
 is exported from the design file, and `theme-tokens-local.json`, with the Mono

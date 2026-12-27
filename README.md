@@ -1,3 +1,5 @@
+<img src="docs/images/rimu-icon.png" width="96" height="96" alt="The Rimu app icon">
+
 # Rimu
 
 A fast, quiet, keyboard-first mail client for large mailboxes, for macOS.
