@@ -63,7 +63,8 @@ pub enum MailboxDeletion {
         /// The folders removed.
         folder_ids: Vec<i64>,
     },
-    /// Nothing was deleted: the delete would take more than was approved.
+    /// Nothing was deleted: the delete would take more than was approved, or
+    /// other folders because the server separates them differently now.
     MoreThanApproved {
         /// What it would take now, to ask again with.
         summary: MailboxDeleteSummary,

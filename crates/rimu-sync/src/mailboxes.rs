@@ -7,6 +7,7 @@
 mod create;
 mod delete;
 mod delete_scope;
+mod listing;
 mod rename;
 
 use async_imap::error::Error as ImapError;

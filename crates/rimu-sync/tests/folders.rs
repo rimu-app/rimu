@@ -1005,6 +1005,88 @@ async fn a_folder_that_became_special_since_the_last_sync_is_not_deleted() {
     }
 }
 
+/// A server whose folders are separated by `/`, synced, on which "Quiet"
+/// holds one message; `inside` are the messages of a "Quiet/Child", if any.
+///
+/// Returns the server, its address, the core with its directory and
+/// account, and the id of "Quiet".
+async fn synced_quiet(
+    inside: Option<&[(u32, &str, &str)]>,
+) -> (Mailboxes, std::net::SocketAddr, (tempfile::TempDir, Core, AccountId), MailboxId) {
+    let state = server('/');
+    state.lock().unwrap().insert("Quiet".into(), fake("", &[(1, "q1@x", "Quiet note")]));
+    if let Some(messages) = inside {
+        state.lock().unwrap().insert("Quiet/Child".into(), fake("", messages));
+    }
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let quiet = mailbox_named(&core, account, "Quiet").unwrap();
+    (state, addr, (dir, core, account), quiet)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_is_below_only_with_the_servers_new_separator_is_not_deleted_unasked() {
+    let (state, addr, (_dir, core, account), quiet) = synced_quiet(None).await;
+    let approved = core.store().mailbox_delete_summary(quiet).unwrap();
+    assert_eq!((approved.folders.as_slice(), approved.conversations), ([quiet].as_slice(), 1));
+    {
+        let mut boxes = state.lock().unwrap();
+        boxes.get_mut("INBOX").unwrap().delimiter = Some('.');
+        boxes.insert("Quiet.Child".into(), fake("", &[(1, "c1@x", "Child note")]));
+    }
+    let on_server = server_names(&state);
+
+    let mut session = session(addr).await;
+    let now = more_than_approved(delete_mailbox_on(&core, account, &mut session, quiet, &approved).await.unwrap());
+    let child = mailbox_named(&core, account, "Quiet.Child").unwrap();
+    assert_eq!((now.folders.as_slice(), now.conversations), ([quiet, child].as_slice(), 2));
+    assert_eq!(now.subfolders, ["Child"]);
+    assert_eq!(server_names(&state), on_server, "nothing was deleted");
+    // The store follows the server at once, for the sidebar and the next question.
+    assert_eq!(core.store().account_delimiter(account).unwrap(), Some('.'));
+    assert_eq!(core.store().mailbox_delete_summary(quiet).unwrap().subfolders, ["Child"]);
+
+    let deleted = delete_mailbox_on(&core, account, &mut session, quiet, &now).await.unwrap();
+    session.logout().await.unwrap();
+    assert_eq!(deleted, MailboxDeletion::Deleted(vec![quiet, child]));
+    assert!(!server_names(&state).iter().any(|name| name.starts_with("Quiet")));
+    assert!(!stored_names(&core, account).iter().any(|name| name.starts_with("Quiet")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_is_no_longer_below_with_the_servers_new_separator_stays() {
+    let (state, addr, (_dir, core, account), quiet) = synced_quiet(Some(&[(1, "c1@x", "Child note")])).await;
+    let child = mailbox_named(&core, account, "Quiet/Child").unwrap();
+    let approved = core.store().mailbox_delete_summary(quiet).unwrap();
+    assert_eq!((approved.folders.as_slice(), approved.conversations), ([quiet, child].as_slice(), 2));
+    state.lock().unwrap().get_mut("INBOX").unwrap().delimiter = Some('.');
+    let on_server = server_names(&state);
+
+    // The question named a subfolder that is none any more.
+    let mut session = session(addr).await;
+    let now = more_than_approved(delete_mailbox_on(&core, account, &mut session, quiet, &approved).await.unwrap());
+    assert_eq!((now.folders.as_slice(), now.conversations), ([quiet].as_slice(), 1));
+    assert_eq!(server_names(&state), on_server, "nothing was deleted");
+
+    let deleted = delete_mailbox_on(&core, account, &mut session, quiet, &now).await.unwrap();
+    session.logout().await.unwrap();
+    assert_eq!(deleted, MailboxDeletion::Deleted(vec![quiet]));
+    assert!(server_names(&state).contains(&"Quiet/Child".to_string()));
+    assert_eq!(mailbox_named(&core, account, "Quiet/Child"), Some(child));
+    assert_eq!(found(&core, "child"), ["Child note"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_separator_alone_does_not_stop_a_delete() {
+    let (state, addr, (_dir, core, account), quiet) = synced_quiet(None).await;
+    state.lock().unwrap().get_mut("INBOX").unwrap().delimiter = Some('.');
+    let mut session = session(addr).await;
+    assert_eq!(delete_as_asked(&core, account, &mut session, quiet).await.unwrap(), [quiet]);
+    session.logout().await.unwrap();
+    assert!(!server_names(&state).contains(&"Quiet".to_string()));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sync_passes_while_a_folder_change_waits_for_another() {
     let state = server('/');

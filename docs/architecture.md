@@ -360,8 +360,9 @@ folder renamed there for a deleted one and a new one.
 
 **A delete takes only what the user approved.** An empty folder goes without a
 question, any other after a confirmation of what is in it. That summary goes with
-the delete, which compares it with the store and the server right before the
-first command. If there is another folder, another rule, or mail in what was
+the delete, which first records the server's list of folders, so that its current
+roles and separator count, and then compares the summary with the store and the
+server right before the first command. If there is another folder, another rule, or mail in what was
 empty, nothing is deleted and the app asks again with the new contents. More
 mail in a folder confirmed with mail does not stop it. Undo of a new folder
 deletes it only while it is empty. IMAP cannot delete on a condition, so mail

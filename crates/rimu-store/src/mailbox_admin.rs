@@ -294,6 +294,23 @@ impl Store {
         })
     }
 
+    /// Record the mailboxes of a LIST answer that a folder change is worked
+    /// out from: add or update the ones it names, in one transaction.
+    ///
+    /// Inputs: the account and the mailboxes. For a change that has its turn
+    /// and its guard ([`Store::mailbox_admin_turn`],
+    /// [`Store::begin_mailbox_admin`]) since before it sent `LIST`, so no
+    /// other change made the answer old. Retires nothing; that is left to
+    /// the next sync pass ([`Store::apply_listing`]).
+    pub fn record_listing(&self, account: AccountId, listed: &[ListedMailbox<'_>]) -> Result<()> {
+        self.write(|tx| {
+            for mailbox in listed {
+                upsert_listed(tx, account, mailbox.name, mailbox.role, mailbox.delimiter)?;
+            }
+            Ok(())
+        })
+    }
+
     /// A mailbox and the stored mailboxes below it.
     ///
     /// Input: the mailbox. Returns it first, then its descendants in tree

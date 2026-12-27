@@ -3,68 +3,55 @@
 //! server, which may hold folders and mail the store has not seen.
 
 use async_imap::Session;
-use rimu_core::Core;
-use rimu_store::{is_below, AccountId, Mailbox, MailboxDeleteSummary};
+use rimu_core::{Core, DeletePlan};
+use rimu_store::{MailboxDeleteSummary, MailboxId};
 
 use crate::commands;
 use crate::connect::ImapStream;
 use crate::error::Result;
-use crate::roles::Listing;
 use crate::timeout::{self, within};
 
 /// Compare what a delete would take now with what the user approved.
 ///
-/// Inputs: the core, the account, the session, the folder with the stored
-/// ones below it, the server's folders with the hierarchy's delimiter, and
-/// the summary the user approved. Called under the account's folder guard,
-/// before anything is deleted. Folders at or below the one to delete that
-/// only the server knows are stored, so the next question names them and can
-/// be approved; one that turns out to be special is the refusal of
-/// [`Core::plan_delete`]. Containers (not selectable) hold no mail and are
-/// not counted. Mail the store lacks is counted on the server
-/// ([`missing_mail`]) in the folders new to the store, and in all of them
-/// when no mail was approved. Returns what the delete would take when that
-/// is more than was approved, else `None`.
-pub(super) async fn more_than_approved<S: ImapStream>(
+/// Inputs: the core, the session, the folder with the stored ones below it,
+/// the names to delete that hold mail (containers hold none and are not
+/// counted), whether the server separates folders by another character than
+/// the store did before it was asked, and the summary the user approved.
+/// Called with the server's folders just recorded, before anything is
+/// deleted. Mail the store lacks is counted on the server ([`missing_mail`])
+/// in the folders that were not approved, and in all of them when no mail
+/// was approved. Returns what the delete would take when one of the names is
+/// not an approved folder, when there is more in them
+/// ([`MailboxDeleteSummary::exceeds`]), or when with the new separator an
+/// approved folder is no longer among them; else `None`.
+pub(super) async fn not_as_approved<S: ImapStream>(
     core: &Core,
-    account: AccountId,
     session: &mut Session<S>,
-    subtree: &[Mailbox],
-    (listed, delimiter): (&[(String, Listing)], char),
+    plan: &DeletePlan,
+    holding_mail: &[&str],
+    separator_changed: bool,
     approved: &MailboxDeleteSummary,
 ) -> Result<Option<MailboxDeleteSummary>> {
-    let target = &subtree[0];
-    let holding_mail: Vec<&(String, Listing)> = listed
-        .iter()
-        .filter(|(name, listing)| {
-            listing.selectable && (*name == target.name || is_below(name, &target.name, delimiter))
-        })
-        .collect();
-    let is_new = |name: &str| !subtree.iter().any(|mailbox| mailbox.name == name);
-    if holding_mail.iter().any(|(name, _)| is_new(name)) {
-        tokio::task::block_in_place(|| -> Result<()> {
-            for (name, listing) in holding_mail.iter().filter(|(name, _)| is_new(name)) {
-                core.store().upsert_listed_mailbox(account, name, listing.role, listing.delimiter)?;
-            }
-            core.plan_delete(account, target.id)?;
-            Ok(())
-        })?;
-    }
-    let mut summary = tokio::task::block_in_place(|| core.store().mailbox_delete_summary(target.id))?;
-    for (name, _) in holding_mail {
-        if approved.conversations > 0 && !is_new(name) {
+    let id_of = |name: &str| plan.subtree.iter().find(|mailbox| mailbox.name == name).map(|mailbox| mailbox.id);
+    let is_approved = |id: Option<MailboxId>| id.is_some_and(|id| approved.folders.contains(&id));
+    let mut summary = tokio::task::block_in_place(|| core.store().mailbox_delete_summary(plan.mailbox().id))?;
+    for name in holding_mail {
+        let id = id_of(name);
+        if approved.conversations > 0 && is_approved(id) {
             continue;
         }
-        let stored = subtree.iter().find(|mailbox| mailbox.name == *name);
-        let copies = match stored {
-            Some(mailbox) => tokio::task::block_in_place(|| core.store().mailbox_counts(mailbox.id))?.0,
+        let copies = match id {
+            Some(id) => tokio::task::block_in_place(|| core.store().mailbox_counts(id))?.0,
             None => 0,
         };
         // Which conversations it belongs to is not known before it is
         // downloaded, so every message counts as one.
         summary.conversations += u64::from(missing_mail(session, name, copies).await?);
     }
-    Ok(summary.exceeds(approved).then_some(summary))
+    let differs = summary.exceeds(approved)
+        || holding_mail.iter().any(|name| !is_approved(id_of(name)))
+        || (separator_changed && approved.folders.iter().any(|folder| !summary.folders.contains(folder)));
+    Ok(differs.then_some(summary))
 }
 
 /// Count the messages of a mailbox the store does not have.

@@ -276,6 +276,25 @@ fn the_delete_summary_counts_conversations_subfolders_and_rules_below_the_folder
 }
 
 #[test]
+fn a_listing_recorded_for_a_folder_change_adds_and_updates_but_retires_nothing() {
+    let f = fixture();
+    let before = f.store.mailboxes(f.account).unwrap();
+    let _guard = f.store.begin_mailbox_admin(f.account);
+    let listed = [
+        ListedMailbox { name: "Projects", role: Some(MailboxRole::Archive), delimiter: Some('.') },
+        ListedMailbox { name: "Projects.New", role: None, delimiter: Some('.') },
+    ];
+    f.store.record_listing(f.account, &listed).unwrap();
+    let after = f.store.mailboxes(f.account).unwrap();
+    assert_eq!(after.len(), before.len() + 1);
+    assert!(before.iter().all(|old| after.iter().any(|new| (new.id, &new.name) == (old.id, &old.name))));
+    let projects = f.store.mailbox(f.projects).unwrap();
+    assert_eq!((projects.role, projects.delimiter), (Some(MailboxRole::Archive), Some('.')));
+    let tree: Vec<String> = f.store.mailbox_subtree(f.projects).unwrap().into_iter().map(|m| m.name).collect();
+    assert_eq!(tree, ["Projects", "Projects.New"]);
+}
+
+#[test]
 fn a_delete_exceeds_its_approval_by_a_folder_a_rule_or_mail_where_there_was_none() {
     let summary = |folders: &[i64], conversations: u64, rules: u64| MailboxDeleteSummary {
         folders: folders.iter().copied().map(MailboxId).collect(),
