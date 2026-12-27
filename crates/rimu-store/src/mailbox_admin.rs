@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::accounts::{delimiter_of_account, mailbox_from_row, mailbox_has_local_work, upsert_listed, MAILBOX_COLUMNS};
 use crate::db::Store;
@@ -181,6 +181,29 @@ pub struct MailboxRenamed {
     pub mailboxes: Vec<MailboxId>,
     /// Saved searches whose query was rewritten to the new name.
     pub saved_searches: usize,
+}
+
+/// Mailbox ids as the inside of an SQL `IN (…)`.
+///
+/// Input: the mailboxes. Returns their numbers, separated by commas.
+fn id_list(mailboxes: &[MailboxId]) -> String {
+    mailboxes.iter().map(|id| id.0.to_string()).collect::<Vec<_>>().join(",")
+}
+
+/// Count the conversations with a copy in any of some mailboxes.
+///
+/// Inputs: the connection and the mailboxes. Returns the number.
+fn count_conversations(conn: &Connection, mailboxes: &[MailboxId]) -> Result<u64> {
+    let list = id_list(mailboxes);
+    let count: i64 = conn.query_row(
+        &format!(
+            "SELECT COUNT(DISTINCT m.thread_id) FROM mailbox_message c JOIN message m ON m.id = c.message_id
+             WHERE c.mailbox_id IN ({list})"
+        ),
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(count as u64)
 }
 
 /// Whether a mailbox name lies below another in the hierarchy.
@@ -375,17 +398,10 @@ impl Store {
         let all = self.mailboxes(row.account)?;
         let delimiter = delimiter_for(&row, &all);
         let tree = subtree_of(&row, &all);
-        let ids: Vec<i64> = tree.iter().map(|m| m.id.0).collect();
-        let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        let ids: Vec<MailboxId> = tree.iter().map(|m| m.id).collect();
+        let list = id_list(&ids);
         let (conversations, rules) = self.read(|conn| {
-            let conversations: i64 = conn.query_row(
-                &format!(
-                    "SELECT COUNT(DISTINCT m.thread_id) FROM mailbox_message c JOIN message m ON m.id = c.message_id
-                     WHERE c.mailbox_id IN ({list})"
-                ),
-                [],
-                |r| r.get(0),
-            )?;
+            let conversations = count_conversations(conn, &ids)?;
             let rules: i64 = conn.query_row(
                 &format!("SELECT COUNT(DISTINCT rule_id) FROM rule_action WHERE mailbox_id IN ({list})"),
                 [],
@@ -396,7 +412,14 @@ impl Store {
         let prefix_len = row.name.len() + delimiter.len_utf8();
         let subfolders = tree[1..].iter().map(|m| decode_mailbox_name(&m.name[prefix_len..])).collect();
         let folders = tree.iter().map(|m| FolderToDelete { id: m.id, uidvalidity: m.uidvalidity }).collect();
-        Ok(MailboxDeleteSummary { folders, conversations: conversations as u64, subfolders, rules: rules as u64 })
+        Ok(MailboxDeleteSummary { folders, conversations, subfolders, rules: rules as u64 })
+    }
+
+    /// How many conversations have a copy in any of some mailboxes.
+    ///
+    /// Input: the mailboxes. Returns the number, 0 for none.
+    pub fn conversations_in(&self, mailboxes: &[MailboxId]) -> Result<u64> {
+        self.read(|conn| count_conversations(conn, mailboxes))
     }
 
     /// Give a folder and its subfolders their names after a rename on the

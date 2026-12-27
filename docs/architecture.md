@@ -374,11 +374,19 @@ goes for another mailbox in the place of a confirmed one: the summary has each
 folder's UIDVALIDITY, and the server is asked for it, one folder after the other
 (`STATUS`, or `EXAMINE` where that is refused). A folder no sync has opened yet
 has none in the summary, and is deleted only while it is empty. A server that
-does not tell stops the delete. More mail in a folder confirmed with mail does
-not stop it. Undo of a new folder deletes it only while it is empty. IMAP cannot
-delete on a condition, so mail that arrives between the look and the command is
-lost with the folder. A rule made for the folder while the delete command runs
-loses its target.
+does not tell stops the delete. The server's number is the newer one while the
+store stays as it was; when a sync records another one meanwhile, neither is
+known to be, and the server is asked again.
+
+The number of conversations in the confirmation is not exact. It is what the
+last sync stored. When the app asks again, each message found on the server that
+the store lacks adds one, though several can be one conversation. Of a mailbox
+that another one replaced nothing is counted.
+
+More mail in a folder confirmed with mail does not stop a delete. Undo of a new
+folder deletes it only while it is empty. IMAP cannot delete on a condition, so
+mail that arrives between the look and the command is lost with the folder. A
+rule made for the folder while the delete command runs loses its target.
 
 **The user's own order** exists on this Mac only, because IMAP has no order of
 folders. It is kept in the app's preferences by account and path, as are the

@@ -121,6 +121,10 @@ pub struct FakeMailbox {
     /// When set, EXAMINE of this mailbox waits at this barrier twice before
     /// it looks the mailbox up and answers, as `list_pause` does.
     pub examine_pause: Option<Arc<tokio::sync::Barrier>>,
+    /// When set, the next EXAMINE of this mailbox is answered as it is then,
+    /// but the answer waits at this barrier twice before it is sent; it
+    /// happens once.
+    pub examine_answer_pause: Option<Arc<tokio::sync::Barrier>>,
     /// When set, RENAME gives this mailbox (moved to its new name) this
     /// UIDVALIDITY, as servers that renumber a renamed mailbox do.
     pub uidvalidity_after_rename: Option<u32>,
@@ -800,6 +804,13 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
         }
         if ["CREATE ", "RENAME ", "DELETE "].iter().any(|command| upper.starts_with(command)) {
             let pause = mailboxes.lock().unwrap().values_mut().find_map(|m| m.folder_pause.take());
+            if let Some(pause) = pause {
+                pause.wait().await;
+                pause.wait().await;
+            }
+        }
+        if let Some(name) = rest.strip_prefix("EXAMINE ").map(|name| name.trim().trim_matches('"')) {
+            let pause = mailboxes.lock().unwrap().get_mut(name).and_then(|m| m.examine_answer_pause.take());
             if let Some(pause) = pause {
                 pause.wait().await;
                 pause.wait().await;
