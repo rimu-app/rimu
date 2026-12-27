@@ -148,7 +148,7 @@ public final class AppModel {
     /// What a quit asks about a draft that is not saved (see `AppModel+Quit`).
     let quitQuestion: QuitQuestionModel = QuitQuestionModel()
     /// Development snapshots only: whether folder menus are enabled, whatever the connection.
-    @ObservationIgnored var folderAvailabilityForSnapshot: Bool?
+    @ObservationIgnored var folderBlockForSnapshot: FolderChangeBlock??
     /// The dock badge.
     @ObservationIgnored public let badge: BadgeController
     /// New-mail notifications.
@@ -538,8 +538,10 @@ public final class AppModel {
     /// here; each account's refreshes, notification mark, outbox and live
     /// updates follow as soon as its own round ends (`accountSynced`), so a
     /// long download never holds back another account.
-    public func syncNow() async {
-        guard await sync.syncAll(accounts: sidebar.accounts) else {
+    ///
+    /// - Parameter accounts: The accounts to consider; all of them by default.
+    public func syncNow(_ accounts: [AccountInfo]? = nil) async {
+        guard await sync.syncAll(accounts: accounts ?? sidebar.accounts) else {
             return
         }
         if !sync.isSyncing {
@@ -560,6 +562,20 @@ public final class AppModel {
         await push.checkNow()
         deliverForSyncingAccounts()
         await syncNow()
+    }
+
+    /// Check one account for mail now ("Try Again" in its folder menus): its
+    /// waiting mail goes out, its live connection checks at once, and a round
+    /// starts unless one is running.
+    ///
+    /// - Parameter accountID: The account; nothing happens for one that can't sync.
+    func receiveMail(for accountID: Int64) async {
+        guard let account = sidebar.accounts.first(where: { $0.id == accountID }), account.canSync else {
+            return
+        }
+        delivery.deliver(accountID)
+        await push.checkNow([accountID])
+        await syncNow([account])
     }
 
     // MARK: Navigation

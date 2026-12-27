@@ -58,7 +58,7 @@ enum FolderSnapshotSample {
             return
         }
         model.sidebar.showUsesLabelsForSnapshot(isLabel, accountID: account.id)
-        model.folderAvailabilityForSnapshot = state != .menuOffline
+        model.folderBlockForSnapshot = .some(state == .menuOffline ? .offline : nil)
         show(state, accountID: account.id, isLabel: isLabel, in: model)
     }
 

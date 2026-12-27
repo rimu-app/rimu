@@ -6,7 +6,8 @@ import SwiftUI
 /// border; items 28 high, radius 5, padding 5/8, 6 apart: the title (Body,
 /// text/primary) and the key's keycap at the right; bg/hover on the
 /// highlighted item; a disabled item at 45%; groups parted by a 1 pt
-/// border/subtle line with 4 above and below and 8 at the sides. It opens
+/// border/subtle line with 4 above and below and 8 at the sides; the reason
+/// for disabled items in Caption, text/secondary (`RowMenuReason`). It opens
 /// at the click, leftwards or upwards where it would leave the window.
 /// Up/Down move, Return or a click chooses, Esc or a click outside closes.
 struct RowMenuView: View {
@@ -51,6 +52,8 @@ struct RowMenuView: View {
                         .padding(.vertical, 4)
                         .padding(.horizontal, 8)
                         .accessibilityHidden(true)
+                case .reason(let text):
+                    reason(text)
                 }
             }
         }
@@ -71,9 +74,27 @@ struct RowMenuView: View {
             ?? menu.entries.firstIndex { entry in
                 switch entry {
                 case .item: return true
-                case .separator: return false
+                case .separator, .reason: return false
                 }
             }
+    }
+
+    /// The words under disabled items; VoiceOver reads them as text.
+    ///
+    /// - Parameter text: The words.
+    /// - Returns: The line.
+    private func reason(_ text: String) -> some View {
+        let scale: CGFloat = Metrics.factor
+        return Text(text)
+            .font(Typography.caption)
+            .tracking(Typography.captionTracking)
+            .foregroundStyle(Palette.textSecondary)
+            .lineSpacing(RowMenuReason.lineSpacing(scale: scale))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, RowMenuReason.side)
+            .padding(.top, RowMenuReason.top)
+            .padding(.bottom, RowMenuReason.bottom)
+            .frame(height: RowMenuReason.height(of: text, scale: scale))
     }
 
     /// One item.

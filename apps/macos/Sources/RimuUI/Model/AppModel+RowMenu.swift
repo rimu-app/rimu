@@ -161,7 +161,7 @@ extension AppModel {
         switch menu.entries[index] {
         case .item(let item, _):
             return rowMenuPress(item)
-        case .separator:
+        case .separator, .reason:
             return nil
         }
     }
@@ -244,7 +244,8 @@ extension AppModel {
         case .openInNewTab, .openInWindow, .markRead, .markUnread, .star, .unstar, .archive, .trash, .deleteForGood,
             .emptyTrash, .spam, .notSpam, .snooze, .unsnooze, .move, .label, .cancelSend, .print, .saveMessage,
             .showHeaders, .showRawMessage, .renameSavedSearch, .removeSavedSearch, .markAllRead, .newLabelInside,
-            .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder, .blockSender, .unblockSender:
+            .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder, .tryAgain, .signInAgain, .blockSender,
+            .unblockSender:
             return false
         }
     }
@@ -265,7 +266,7 @@ extension AppModel {
             return rows(of: target).allSatisfy(isInTrash)
         case .reply, .replyAll, .forward, .openInNewTab, .openInWindow, .markRead, .markUnread, .star, .unstar, .archive,
             .spam, .notSpam, .unsnooze, .cancelSend, .print, .saveMessage, .showHeaders, .showRawMessage, .markAllRead,
-            .removeSavedSearch, .blockSender, .unblockSender:
+            .removeSavedSearch, .blockSender, .unblockSender, .tryAgain, .signInAgain:
             return false
         }
     }
@@ -289,7 +290,8 @@ extension AppModel {
         case .markRead, .markUnread, .star, .unstar, .markAllRead, .blockSender, .unblockSender, .removeSavedSearch:
             return .flags
         case .reply, .replyAll, .forward, .openInWindow, .emptyTrash, .print, .saveMessage, .showHeaders, .showRawMessage,
-            .renameSavedSearch, .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder:
+            .renameSavedSearch, .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder,
+            .tryAgain, .signInAgain:
             return nil
         }
     }
@@ -387,7 +389,7 @@ extension AppModel {
             if let scope = mailboxScope(of: target) {
                 await markAllRead(in: scope)
             }
-        case .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder:
+        case .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder, .tryAgain, .signInAgain:
             if case .folder(let folder) = target {
                 await chooseFolderMenu(press.item, on: folder)
             }

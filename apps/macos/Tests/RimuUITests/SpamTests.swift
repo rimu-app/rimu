@@ -52,7 +52,7 @@ final class SpamTests: XCTestCase {
         entries.map { entry in
             switch entry {
             case .item(let item, _): return item
-            case .separator: return nil
+            case .separator, .reason: return nil
             }
         }
     }
@@ -65,7 +65,7 @@ final class SpamTests: XCTestCase {
         entries.compactMap { entry in
             switch entry {
             case .item(let item, let enabled): return enabled ? nil : item
-            case .separator: return nil
+            case .separator, .reason: return nil
             }
         }
     }

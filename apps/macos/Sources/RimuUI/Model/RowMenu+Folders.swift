@@ -63,15 +63,19 @@ extension RowMenu {
     /// Inside…" (Gmail) or "New Folder Inside…", "Rename" and "Delete…"; an
     /// account's own mailbox has only "New Folder Inside…", and none on
     /// Gmail; a parent that is no folder of its own has none; the Labels / Folders header and the account row have "New
-    /// Label…" or "New Folder…". Every line is disabled while the account
-    /// cannot reach its server.
+    /// Label…" or "New Folder…". While the account's folders can't be changed
+    /// these lines are disabled, and the reason and what helps follow them
+    /// after a separator (Figma "Folder levels").
     ///
     /// - Parameters:
     ///   - kind: The row.
     ///   - usesLabels: Whether the account has labels (Gmail).
-    ///   - isAvailable: Whether the account is online and connected.
+    ///   - account: The account's name as the app shows it.
+    ///   - block: Why its folders can't be changed now, if so.
     /// - Returns: The lines; empty when the row has none of them.
-    public static func folder(_ kind: FolderRowKind, usesLabels: Bool, isAvailable: Bool) -> [RowMenuEntry] {
+    public static func folder(
+        _ kind: FolderRowKind, usesLabels: Bool, account: String, block: FolderChangeBlock?
+    ) -> [RowMenuEntry] {
         let items: [RowMenuItem]
         switch kind {
         case .ordinary:
@@ -83,6 +87,11 @@ extension RowMenu {
         case .header, .account:
             items = [usesLabels ? .newLabel : .newFolder]
         }
-        return items.map { .item($0, enabled: isAvailable) }
+        guard let block, !items.isEmpty else {
+            return items.map { .item($0, enabled: true) }
+        }
+        return items.map { .item($0, enabled: false) } + [
+            .separator, .reason(block.reason(account: account, usesLabels: usesLabels)), .item(block.remedy, enabled: true),
+        ]
     }
 }

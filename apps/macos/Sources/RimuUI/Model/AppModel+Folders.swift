@@ -10,27 +10,41 @@ import RimuCore
 extension AppModel {
     // MARK: Availability
 
-    /// Whether folders of an account can be created, renamed or deleted
-    /// now. Only this account counts, not whether others are offline: it can
-    /// sync, its last sync round and delivery pass reached the server, its
-    /// live connection is not down and its sign-in was not refused.
+    /// Whether folders of an account can be created, renamed or deleted now.
     ///
     /// - Parameter accountID: The account.
-    /// - Returns: `false` while the account is offline or not connected.
+    /// - Returns: `false` while something is in the way (`folderChangeBlock(accountID:)`), and for an account that is gone.
     public func canManageFolders(accountID: Int64) -> Bool {
-        if let folderAvailabilityForSnapshot {
-            return folderAvailabilityForSnapshot
+        sidebar.accounts.contains { $0.id == accountID } && folderChangeBlock(accountID: accountID) == nil
+    }
+
+    /// What is in the way of changing an account's folders. Only this
+    /// account counts, not whether others are offline: whether it can sync
+    /// and its sign-in was accepted, its last sync round and delivery pass
+    /// reached the server, and its live connection is not down.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: The reason, or `nil` when its folders can be changed.
+    func folderChangeBlock(accountID: Int64) -> FolderChangeBlock? {
+        if let folderBlockForSnapshot {
+            return folderBlockForSnapshot
+        }
+        guard let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
+            return nil
+        }
+        // Without servers there is nothing to reach: signing in sets them.
+        guard account.canSync else {
+            return .signIn
         }
         let deliveryOffline: Bool = outbox.snapshot?.offline ?? delivery.offlineAccounts.contains(accountID)
-        guard !deliveryOffline, let account = sidebar.accounts.first(where: { $0.id == accountID }), account.canSync else {
-            return false
-        }
         switch accountStatus(accountID) {
-        case .offline, .signInExpired:
-            return false
+        case .signInExpired:
+            return .signIn
+        case .offline:
+            return .offline
         case .syncing, .syncedJustNow, .syncedMinutes, .syncedHours, .syncedYesterday, .syncedOn, .notSyncedYet,
             .syncFailed:
-            return true
+            return deliveryOffline ? .offline : nil
         }
     }
 
@@ -60,7 +74,8 @@ extension AppModel {
         return RowMenu.sidebar(
             mailbox: mailboxMenuEntries(for: .folder(subject)),
             folder: RowMenu.folder(
-                subject.kind, usesLabels: section.account.usesLabels, isAvailable: canManageFolders(accountID: section.id)))
+                subject.kind, usesLabels: section.account.usesLabels, account: section.name,
+                block: folderChangeBlock(accountID: section.id)))
     }
 
     /// A right-click on a sidebar row with the folder menu: open it at the
@@ -86,6 +101,10 @@ extension AppModel {
             beginRenameFolder(subject)
         case .deleteFolder:
             await deleteFolder(subject)
+        case .tryAgain:
+            await receiveMail(for: subject.accountID)
+        case .signInAgain:
+            beginSignInFix(for: subject.accountID)
         case .reply, .replyAll, .forward, .openInNewTab, .openInWindow, .markRead, .markUnread, .star, .unstar,
             .archive, .trash, .spam, .notSpam, .snooze, .unsnooze, .move, .label, .cancelSend, .print,
             .saveMessage, .showHeaders, .showRawMessage, .markAllRead, .emptyTrash, .deleteForGood,

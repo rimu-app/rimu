@@ -76,6 +76,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var searchCorrections: [String: [SearchCorrection]] = [:]
     /// Errors to throw from `sync`, by account id (once).
     private var syncErrors: [Int64: Error] = [:]
+    /// The accounts `sync` was called for, in order.
+    private var syncLog: [Int64] = []
     /// Scripted progress for the next sync, by account id.
     private var syncScripts: [Int64: [SyncStep]] = [:]
     /// Seconds between scripted progress steps.
@@ -981,6 +983,24 @@ final class FakeMailService: MailService, @unchecked Sendable {
         locked { syncErrors[accountID] = error }
     }
 
+    /// The accounts synced so far, one entry per `sync`, in order.
+    var syncedAccounts: [Int64] {
+        locked { syncLog }
+    }
+
+    /// Change whether an account has a server.
+    ///
+    /// - Parameters:
+    ///   - canSync: Whether it has one.
+    ///   - accountID: The account.
+    func setCanSync(_ canSync: Bool, for accountID: Int64) {
+        locked {
+            for index in accountList.indices where accountList[index].id == accountID {
+                accountList[index].canSync = canSync
+            }
+        }
+    }
+
     /// The current state of a message.
     ///
     /// - Parameter id: The message.
@@ -1546,6 +1566,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     func sync(accountId: Int64, secret password: String) throws -> SyncSummary {
         let (steps, delay, inbox): ([SyncStep], TimeInterval, Int64?) = locked {
             callLog.append("sync")
+            syncLog.append(accountId)
             if Thread.isMainThread {
                 mainThreadCalls += 1
             }

@@ -31,33 +31,68 @@ final class FolderTextTests: XCTestCase {
         }
     }
 
-    /// Every row kind × account kind × connection: the lines of the states
-    /// board, all disabled while the account cannot reach its server.
+    /// Every row kind × account kind × what is in the way: the lines of the
+    /// states board; when something is in the way they are all disabled, and
+    /// the reason and what helps follow.
     func testFolderMenuForEveryRowKind() {
         for kind in FolderRowKind.allCases {
             for usesLabels in [true, false] {
-                for available in [true, false] {
-                    let entries: [RowMenuEntry] = RowMenu.folder(kind, usesLabels: usesLabels, isAvailable: available)
+                for block: FolderChangeBlock? in [nil] + FolderChangeBlock.allCases {
+                    let context: String = "\(kind) labels=\(usesLabels) block=\(String(describing: block))"
+                    var entries: [RowMenuEntry] = RowMenu.folder(kind, usesLabels: usesLabels, account: "Work", block: block)
+                    if let block, !entries.isEmpty {
+                        XCTAssertEqual(
+                            entries.suffix(3),
+                            [
+                                .separator, .reason(block.reason(account: "Work", usesLabels: usesLabels)),
+                                .item(block.remedy, enabled: true),
+                            ], context)
+                        entries.removeLast(3)
+                    }
                     let titles: [String] = entries.compactMap { entry in
                         if case .item(let item, _) = entry {
                             return item.title
                         }
                         return nil
                     }
-                    XCTAssertEqual(titles, expectedTitles(kind, usesLabels: usesLabels), "\(kind) labels=\(usesLabels)")
-                    XCTAssertTrue(
-                        entries.allSatisfy { $0 == .item(itemOf($0), enabled: available) },
-                        "\(kind) labels=\(usesLabels) available=\(available)")
-                    XCTAssertFalse(entries.contains(.separator))
+                    XCTAssertEqual(titles, expectedTitles(kind, usesLabels: usesLabels), context)
+                    XCTAssertTrue(entries.allSatisfy { $0 == .item(itemOf($0), enabled: block == nil) }, context)
                 }
             }
         }
     }
 
+    /// The words and the item for each reason.
+    func testReasons() {
+        XCTAssertEqual(
+            FolderChangeBlock.offline.reason(account: "Work", usesLabels: true), "Labels can’t be changed while Work is offline.")
+        XCTAssertEqual(
+            FolderChangeBlock.signIn.reason(account: "Home", usesLabels: false),
+            "Folders can’t be changed until you sign in to Home again.")
+        XCTAssertEqual(FolderChangeBlock.offline.remedy.title, "Try Again")
+        XCTAssertEqual(FolderChangeBlock.signIn.remedy.title, "Sign In Again…")
+    }
+
+    /// The reason counts in the menu's height, by the lines its words take
+    /// at every text size, and the arrow keys pass over it.
+    func testReasonRow() {
+        let entries: [RowMenuEntry] = RowMenu.folder(.header, usesLabels: true, account: "Work", block: .offline)
+        XCTAssertEqual(RowMenu.size(of: entries).height, 10 + 28 + 9 + 34 + 28)
+        XCTAssertEqual(RowMenuReason.height(of: "Offline.", scale: 1), 20)
+        let long: String = FolderChangeBlock.offline.reason(account: "a.very.long.address@some.example", usesLabels: false)
+        XCTAssertGreaterThan(RowMenuReason.height(of: long, scale: 1), 34)
+        for size in TextSize.allCases {
+            XCTAssertGreaterThanOrEqual(RowMenuReason.lines(of: long, scale: size.scale), 2, "\(size)")
+        }
+        XCTAssertEqual(RowMenu.highlight(after: nil, by: 1, in: entries), 3)
+        XCTAssertEqual(RowMenu.highlight(after: nil, by: -1, in: entries), 3)
+        XCTAssertFalse(RowMenu.canChoose(.reason("x")))
+    }
+
     /// The item of a line.
     ///
     /// - Parameter entry: The line.
-    /// - Returns: Its item (`.reply` for a separator, which the menus never have).
+    /// - Returns: Its item (`.reply` for a separator or a reason).
     private func itemOf(_ entry: RowMenuEntry) -> RowMenuItem {
         if case .item(let item, _) = entry {
             return item
@@ -67,7 +102,7 @@ final class FolderTextTests: XCTestCase {
 
     /// The new items have no keycap in any preset and read as their titles.
     func testFolderItemsHaveNoKeys() {
-        let items: [RowMenuItem] = [.newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder]
+        let items: [RowMenuItem] = [.newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder, .tryAgain, .signInAgain]
         for item in items {
             XCTAssertNil(item.key)
             for preset in KeymapPreset.allCases {
@@ -79,9 +114,11 @@ final class FolderTextTests: XCTestCase {
     /// A folder row offers every enabled line of its menu as an accessibility action, in order.
     func testEnabledItemsOfAMenu() {
         XCTAssertEqual(
-            RowAccessibility.enabledItems(of: RowMenu.folder(.ordinary, usesLabels: true, isAvailable: true)),
+            RowAccessibility.enabledItems(of: RowMenu.folder(.ordinary, usesLabels: true, account: "Work", block: nil)),
             [.newLabelInside, .renameFolder, .deleteFolder])
-        XCTAssertEqual(RowAccessibility.enabledItems(of: RowMenu.folder(.ordinary, usesLabels: false, isAvailable: false)), [])
+        XCTAssertEqual(
+            RowAccessibility.enabledItems(of: RowMenu.folder(.ordinary, usesLabels: false, account: "Work", block: .offline)),
+            [.tryAgain])
     }
 
     // MARK: Delete confirmation

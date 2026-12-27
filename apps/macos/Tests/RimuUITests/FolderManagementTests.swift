@@ -86,7 +86,8 @@ final class FolderManagementTests: XCTestCase {
     }
 
     /// Every folder line is disabled while the account's live connection is
-    /// down, and a disabled line does nothing; marking read needs no server.
+    /// down, with the reason and "Try Again" after them, and a disabled line
+    /// does nothing; marking read needs no server.
     func testMenusAreDisabledOffline() async {
         let (service, model) = await makeApp()
         model.push.record(.pushDisconnected(accountId: 2, error: "timed out", retryIn: 40))
@@ -97,12 +98,51 @@ final class FolderManagementTests: XCTestCase {
             model.rowMenu?.entries,
             [
                 .item(.markAllRead, enabled: true), .separator, .item(.newFolderInside, enabled: false),
-                .item(.renameFolder, enabled: false), .item(.deleteFolder, enabled: false),
+                .item(.renameFolder, enabled: false), .item(.deleteFolder, enabled: false), .separator,
+                .reason("Folders can’t be changed while Personal is offline."), .item(.tryAgain, enabled: true),
             ])
         await model.chooseRowMenu(.deleteFolder)
         XCTAssertNotNil(model.rowMenu, "a disabled line does not close the menu")
         XCTAssertEqual(service.folderCalls, [])
-        XCTAssertEqual(model.rowAccessibilityActions(for: .folder(.folder(accountID: 2, mailboxID: 21))), [.markAllRead])
+        XCTAssertEqual(model.rowAccessibilityActions(for: .folder(.folder(accountID: 2, mailboxID: 21))), [.markAllRead, .tryAgain])
+    }
+
+    /// "Try Again" checks that account only, and its lines come back once its server answers.
+    func testTryAgainChecksTheAccount() async {
+        let (service, model) = await makeApp()
+        service.failSync(with: RimuError.Network(message: "down"), for: 2)
+        await model.syncNow()
+        let before: [Int64] = service.syncedAccounts
+        model.openFolderMenu(.folderList(accountID: 2), at: .zero)
+        await model.chooseRowMenu(.tryAgain)
+        XCTAssertNil(model.rowMenu)
+        XCTAssertEqual(Array(service.syncedAccounts.dropFirst(before.count)), [2])
+        XCTAssertTrue(model.canManageFolders(accountID: 2))
+    }
+
+    /// A refused sign-in says so and opens the account's sign-in; so does an
+    /// account whose servers were never set on this Mac.
+    func testRefusedSignInOffersToSignInAgain() async {
+        for isRefused: Bool in [true, false] {
+            let (service, model) = await makeApp()
+            if isRefused {
+                service.failSync(with: RimuError.Login(message: "no"), for: 1)
+                await model.syncNow()
+            } else {
+                service.setCanSync(false, for: 1)
+                await model.sidebar.load()
+            }
+            model.openFolderMenu(.folderList(accountID: 1), at: .zero)
+            XCTAssertEqual(
+                model.rowMenu?.entries,
+                [
+                    .item(.newLabel, enabled: false), .separator,
+                    .reason("Labels can’t be changed until you sign in to Work again."), .item(.signInAgain, enabled: true),
+                ])
+            await model.chooseRowMenu(.signInAgain)
+            XCTAssertTrue(model.wantsOnboardingWindow)
+            XCTAssertNotNil(model.onboarding)
+        }
     }
 
     /// A sync round that could not reach one account's server disables that
