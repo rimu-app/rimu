@@ -1,9 +1,9 @@
 import Foundation
 import RimuCore
 
-/// Folder management (create inside, rename, delete, what a delete takes):
+/// Folder management (create inside, rename, move, delete, what a delete takes):
 /// each call forwards to the method of the same name on `Rimu`. The first
-/// three talk to the mail server and block until it answers.
+/// four talk to the mail server and block until it answers.
 extension RimuMailService {
     /// Forwards to `Rimu.createMailboxIn(accountId:secret:parentId:name:)`.
     ///
@@ -32,6 +32,21 @@ extension RimuMailService {
     public func renameMailbox(accountId: Int64, secret: String, mailboxId: Int64, name: String) throws -> MailboxInfo {
         try checkNetworkIsAllowed()
         return try core.renameMailbox(accountId: accountId, secret: secret, mailboxId: mailboxId, name: name).mailbox
+    }
+
+    /// Forwards to `Rimu.moveMailbox(accountId:secret:mailboxId:parent:)`,
+    /// which also rewrites saved searches that name the folder.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - secret: Its password or refresh token.
+    ///   - mailboxId: The folder.
+    ///   - parent: Where it goes.
+    /// - Returns: The moved mailbox.
+    /// - Throws: `RimuError` when the folder or the place is refused, or the server fails.
+    public func moveMailbox(accountId: Int64, secret: String, mailboxId: Int64, parent: MoveParent) throws -> MailboxInfo {
+        try checkNetworkIsAllowed()
+        return try core.moveMailbox(accountId: accountId, secret: secret, mailboxId: mailboxId, parent: parent).mailbox
     }
 
     /// Forwards to `Rimu.deleteMailbox(accountId:secret:mailboxId:)`, which

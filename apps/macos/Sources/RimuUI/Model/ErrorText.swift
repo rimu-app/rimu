@@ -33,6 +33,8 @@ public enum ErrorText {
             return message
         case .MailboxExists(let message):
             return message
+        case .MailboxIntoItself(let message):
+            return message
         }
     }
 }

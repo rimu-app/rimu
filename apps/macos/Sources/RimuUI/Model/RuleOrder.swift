@@ -1,9 +1,10 @@
 import CoreGraphics
 import Foundation
 
-/// A step of a rule in its account's running order: the items of the
-/// right-click menu in Settings › Rules (Figma "57 · Reorder rules" 692:98850).
-public enum RuleMove: CaseIterable, Equatable, Sendable {
+/// A step in an order the user keeps: of a rule in its account's running
+/// order (the items of the right-click menu in Settings › Rules, Figma "57 ·
+/// Reorder rules" 692:98850), and of a label within its level.
+public enum OrderMove: CaseIterable, Equatable, Sendable {
     /// One place earlier.
     case up
     /// One place later.
@@ -17,7 +18,7 @@ public enum RuleMove: CaseIterable, Equatable, Sendable {
         }
     }
 
-    /// How the rule's place changes.
+    /// How the place changes.
     var step: Int {
         switch self {
         case .up: return -1
@@ -94,7 +95,7 @@ public struct RuleMenuState: Equatable, Sendable {
     /// Where the click was, in the window's coordinates (top-left origin).
     public let point: CGPoint
     /// The highlighted item (the pointer's, or the arrow keys'), if any.
-    public var highlighted: RuleMove?
+    public var highlighted: OrderMove?
 }
 
 /// The order of an account's rules, as lists of their ids. Pure.

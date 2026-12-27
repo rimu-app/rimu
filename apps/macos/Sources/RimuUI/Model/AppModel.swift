@@ -137,6 +137,8 @@ public final class AppModel {
     public internal(set) var sidebarRevealRequest: Int = 0
     /// The sidebar's name field for a new or renamed folder or label.
     public let folderEdit: FolderEditModel = FolderEditModel()
+    /// A label or folder being dragged in the sidebar (see `AppModel+LabelDrag`).
+    public let labelDrag: LabelDragModel = LabelDragModel()
     /// The open "Delete the folder …?" confirmation, if any (see `AppModel+Folders`).
     public internal(set) var folderDelete: FolderDeleteRequest?
     /// How often the main window was closed (`MailWindow`).
@@ -148,7 +150,7 @@ public final class AppModel {
     /// What a quit asks about a draft that is not saved (see `AppModel+Quit`).
     let quitQuestion: QuitQuestionModel = QuitQuestionModel()
     /// Development snapshots only: whether folder menus are enabled, whatever the connection.
-    @ObservationIgnored var folderAvailabilityForSnapshot: Bool?
+    @ObservationIgnored var folderBlockForSnapshot: FolderChangeBlock??
     /// The dock badge.
     @ObservationIgnored public let badge: BadgeController
     /// New-mail notifications.
@@ -538,8 +540,10 @@ public final class AppModel {
     /// here; each account's refreshes, notification mark, outbox and live
     /// updates follow as soon as its own round ends (`accountSynced`), so a
     /// long download never holds back another account.
-    public func syncNow() async {
-        guard await sync.syncAll(accounts: sidebar.accounts) else {
+    ///
+    /// - Parameter accounts: The accounts to consider; all of them by default.
+    public func syncNow(_ accounts: [AccountInfo]? = nil) async {
+        guard await sync.syncAll(accounts: accounts ?? sidebar.accounts) else {
             return
         }
         if !sync.isSyncing {
@@ -560,6 +564,20 @@ public final class AppModel {
         await push.checkNow()
         deliverForSyncingAccounts()
         await syncNow()
+    }
+
+    /// Check one account for mail now ("Try Again" in its folder menus): its
+    /// waiting mail goes out, its live connection checks at once, and a round
+    /// starts unless one is running.
+    ///
+    /// - Parameter accountID: The account; nothing happens for one that can't sync.
+    func receiveMail(for accountID: Int64) async {
+        guard let account = sidebar.accounts.first(where: { $0.id == accountID }), account.canSync else {
+            return
+        }
+        delivery.deliver(accountID)
+        await push.checkNow([accountID])
+        await syncNow([account])
     }
 
     // MARK: Navigation
@@ -1489,7 +1507,7 @@ public final class AppModel {
         case .folderCreated(_, let mailboxID, _, _):
             return sidebar.selection == .mailbox(id: mailboxID)
         case .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .templateRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .folderRenamed, .folderDeleted, .done,
+            .templateRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted, .done,
             .savedFiles:
             return false
         }
@@ -1566,9 +1584,9 @@ public final class AppModel {
         switch offer.kind {
         case .folderCreated:
             return !movesCursorBack(offer)
-        case .folderRenamed, .folderDeleted:
+        case .folderRenamed, .folderMoved, .folderDeleted:
             return true
-        case .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress,
+        case .labelsSorted, .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress,
             .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved,
             .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles:
             return false
@@ -1625,6 +1643,12 @@ public final class AppModel {
             return .of(await undoFolderCreated(accountID: accountID, mailboxID: mailboxID, name: name, isLabel: isLabel))
         case .folderRenamed(let accountID, let mailboxID, let path, let from, let to):
             await undoFolderRenamed(accountID: accountID, mailboxID: mailboxID, path: path, from: from, to: to)
+            return .takenBack
+        case .folderMoved(let moved):
+            await undoFolderMoved(moved)
+            return .takenBack
+        case .labelsSorted(let accountID, let order):
+            undoLabelsSorted(accountID: accountID, order: order)
             return .takenBack
         case .folderDeleted(let deleted):
             await undoFolderDeleted(deleted)

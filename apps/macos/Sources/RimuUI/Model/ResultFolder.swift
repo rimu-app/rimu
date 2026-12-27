@@ -63,7 +63,7 @@ public struct ResultFolder: Equatable, Sendable {
                 let title: String = mailbox.kind == .all ? "Archive" : MailboxOrdering.sidebarTitle(of: mailbox)
                 return (Name(short: title, full: title), section.icon(of: mailbox))
             }
-            + MovePicker.labels(labels, in: section).map { label in
+            + MovePicker.labels(labels, in: section, order: LabelOrder()).map { label in
                 let short: String? = labels.first { $0.id == label.mailboxID }.map(MailboxOrdering.leafName(of:))
                 return (Name(short: short ?? label.title, full: label.title), label.icon)
             }

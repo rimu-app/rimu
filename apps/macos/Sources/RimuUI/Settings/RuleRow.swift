@@ -18,11 +18,11 @@ enum RuleRowLook: CaseIterable, Equatable {
 /// What a rule's row offers for its place in the order.
 struct RuleRowOrder {
     /// The moves it can make.
-    let moves: [RuleMove]
+    let moves: [OrderMove]
     /// Whether its menu is open.
     let isMenuOpen: Bool
     /// Moves the rule one place.
-    let onMove: (RuleMove) -> Void
+    let onMove: (OrderMove) -> Void
     /// Opens its menu at a point of the window (top-left origin).
     let onShowMenu: (CGPoint) -> Void
 }

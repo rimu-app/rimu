@@ -127,7 +127,7 @@ public enum RowAccessibility {
             switch entry {
             case .item(let item, let enabled):
                 return enabled ? item : nil
-            case .separator:
+            case .separator, .reason:
                 return nil
             }
         }

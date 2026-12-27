@@ -10,25 +10,41 @@ import RimuCore
 extension AppModel {
     // MARK: Availability
 
-    /// Whether folders of an account can be created, renamed or deleted
-    /// now: the app is online, and the account can sync, has not lost its
-    /// connection and has not had its sign-in refused.
+    /// Whether folders of an account can be created, renamed or deleted now.
     ///
     /// - Parameter accountID: The account.
-    /// - Returns: `false` while offline or not connected.
+    /// - Returns: `false` while something is in the way (`folderChangeBlock(accountID:)`), and for an account that is gone.
     public func canManageFolders(accountID: Int64) -> Bool {
-        if let folderAvailabilityForSnapshot {
-            return folderAvailabilityForSnapshot
+        sidebar.accounts.contains { $0.id == accountID } && folderChangeBlock(accountID: accountID) == nil
+    }
+
+    /// What is in the way of changing an account's folders. Only this
+    /// account counts, not whether others are offline: whether it can sync
+    /// and its sign-in was accepted, its last sync round and delivery pass
+    /// reached the server, and its live connection is not down.
+    ///
+    /// - Parameter accountID: The account.
+    /// - Returns: The reason, or `nil` when its folders can be changed.
+    func folderChangeBlock(accountID: Int64) -> FolderChangeBlock? {
+        if let folderBlockForSnapshot {
+            return folderBlockForSnapshot
         }
-        guard !isOffline, let account = sidebar.accounts.first(where: { $0.id == accountID }), account.canSync else {
-            return false
+        guard let account = sidebar.accounts.first(where: { $0.id == accountID }) else {
+            return nil
         }
+        // Without servers there is nothing to reach: signing in sets them.
+        guard account.canSync else {
+            return .signIn
+        }
+        let deliveryOffline: Bool = outbox.snapshot?.offline ?? delivery.offlineAccounts.contains(accountID)
         switch accountStatus(accountID) {
-        case .offline, .signInExpired:
-            return false
+        case .signInExpired:
+            return .signIn
+        case .offline:
+            return .offline
         case .syncing, .syncedJustNow, .syncedMinutes, .syncedHours, .syncedYesterday, .syncedOn, .notSyncedYet,
             .syncFailed:
-            return true
+            return deliveryOffline ? .offline : nil
         }
     }
 
@@ -58,7 +74,8 @@ extension AppModel {
         return RowMenu.sidebar(
             mailbox: mailboxMenuEntries(for: .folder(subject)),
             folder: RowMenu.folder(
-                subject.kind, usesLabels: section.account.usesLabels, isAvailable: canManageFolders(accountID: section.id)))
+                subject.kind, usesLabels: section.account.usesLabels, account: section.name,
+                block: folderChangeBlock(accountID: section.id), hasOwnOrder: !sidebar.order(of: section.id).isEmpty))
     }
 
     /// A right-click on a sidebar row with the folder menu: open it at the
@@ -82,8 +99,16 @@ extension AppModel {
             beginNewFolder(in: subject)
         case .renameFolder:
             beginRenameFolder(subject)
+        case .moveFolder:
+            openFolderMovePicker(for: subject)
+        case .sortLabels:
+            sortLabels(accountID: subject.accountID)
         case .deleteFolder:
             await deleteFolder(subject)
+        case .tryAgain:
+            await receiveMail(for: subject.accountID)
+        case .signInAgain:
+            beginSignInFix(for: subject.accountID)
         case .reply, .replyAll, .forward, .openInNewTab, .openInWindow, .markRead, .markUnread, .star, .unstar,
             .archive, .trash, .spam, .notSpam, .snooze, .unsnooze, .move, .label, .cancelSend, .print,
             .saveMessage, .showHeaders, .showRawMessage, .markAllRead, .emptyTrash, .deleteForGood,
@@ -127,6 +152,28 @@ extension AppModel {
         savedSearches.cancelEdit()
         folderEdit.beginNew(accountID: section.id, parent: parent, isLabel: section.account.usesLabels)
         sidebarRevealRequest += 1
+    }
+
+    /// The + of an account's "Labels" or "Folders" header: name a new folder
+    /// at the top level; while the account's folders can't be changed, open
+    /// the header's menu instead, or close it when it is open. Behind a
+    /// question nothing happens.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - menuPoint: Where the menu goes, in the window's coordinates (top-left origin).
+    public func pressNewFolder(accountID: Int64, menuPoint: CGPoint) {
+        guard acceptsClick(in: mainWindow) else {
+            return
+        }
+        let header: FolderMenuSubject = .folderList(accountID: accountID)
+        if canManageFolders(accountID: accountID) {
+            beginNewFolder(in: header)
+        } else if rowMenuRing == .folder(header) {
+            rowMenu = nil
+        } else {
+            openFolderMenu(header, at: menuPoint)
+        }
     }
 
     /// Open the name field on a folder's own row, holding its own name.
@@ -205,7 +252,7 @@ extension AppModel {
         }
     }
 
-    /// Rename a folder, carrying its open state, its subfolders' and the
+    /// Rename a folder, carrying its closed state, its subfolders' and the
     /// selection of a parent that is not a folder of its own to the new
     /// path, and offer to take it back. Saved searches are read again: the
     /// core rewrites those that name it. A folder no longer listed at its
@@ -228,6 +275,7 @@ extension AppModel {
             let newPath: String = MailboxOrdering.folderTitle(of: renamed.name)
             followRename(from: path, to: newPath, accountID: accountID, delimiter: renamed.hierarchyDelimiter)
             await sidebar.load()
+            sidebar.settleLabelOrder(leaving: path, account: accountID, delimiter: renamed.hierarchyDelimiter)
             await savedSearches.load()
             let shown: String = MailboxOrdering.leafName(of: renamed)
             undo.present(
@@ -239,17 +287,22 @@ extension AppModel {
         }
     }
 
-    /// Carry what the sidebar remembers by path across a rename: the open
-    /// parents, and a selected parent that is not a folder of its own (a
-    /// selected folder keeps its id and stays selected).
+    /// Carry what the sidebar remembers by path across a rename or a move:
+    /// the closed parents, the labels' order (`settleLabelOrder` ends that
+    /// after the next load), and a selected parent that is not a folder of
+    /// its own (a selected folder keeps its id and stays selected).
     ///
     /// - Parameters:
     ///   - oldPath: The folder's path before.
     ///   - newPath: Its path after.
+    ///   - place: Its place in the new level; `nil` leaves it to the level's order.
     ///   - accountID: The account.
     ///   - delimiter: What joins the paths' parts.
-    private func followRename(from oldPath: String, to newPath: String, accountID: Int64, delimiter: Character) {
-        sidebar.moveExpandedLabels(from: oldPath, to: newPath, account: accountID, delimiter: delimiter)
+    func followRename(
+        from oldPath: String, to newPath: String, at place: LabelPlace? = nil, accountID: Int64, delimiter: Character
+    ) {
+        sidebar.moveCollapsedLabels(from: oldPath, to: newPath, account: accountID, delimiter: delimiter)
+        sidebar.followLabelOrder(from: oldPath, to: newPath, at: place, account: accountID, delimiter: delimiter)
         guard case .labelGroup(let account, let path) = sidebar.selection, account == accountID,
             SidebarFolderPaths.isSelfOrDescendant(path, of: oldPath, delimiter: delimiter)
         else {
@@ -436,6 +489,7 @@ extension AppModel {
                 from: path, to: MailboxOrdering.folderTitle(of: renamed.name), accountID: accountID,
                 delimiter: renamed.hierarchyDelimiter)
             await sidebar.load()
+            sidebar.settleLabelOrder(leaving: path, account: accountID, delimiter: renamed.hierarchyDelimiter)
             await savedSearches.load()
         } catch {
             showFailure(FolderDeleteText.failed(.rename, reason: ErrorText.describe(error)))
@@ -531,7 +585,7 @@ extension AppModel {
     ///   - work: The call, given the service and the secret.
     /// - Returns: What the call returned.
     /// - Throws: The call's error, or `RimuError.Login` "no saved sign-in for <email>" without a secret.
-    private func withFolderSecret<T: Sendable>(
+    func withFolderSecret<T: Sendable>(
         _ accountID: Int64, _ work: @escaping @Sendable (MailService, String) throws -> T
     ) async throws -> T {
         guard let email = sidebar.accounts.first(where: { $0.id == accountID })?.email else {

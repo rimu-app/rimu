@@ -2,10 +2,13 @@ import SwiftUI
 
 /// The Figma "Sidebar item": 28 high, radius 6, padding 5/8, a 16 pt leading
 /// slot, 8 pt gap, the label (Regular 13, Medium when selected) and a
-/// right-aligned unread count (Caption, hidden at zero). With "Has
-/// children", a 12 pt chevron (text/tertiary; down when the children show,
-/// right when hidden) ends the row, right of the count; clicking it shows or
-/// hides the children, clicking the rest of the row selects it.
+/// right-aligned unread count (Caption, hidden at zero).
+///
+/// A row of the label tree (Figma "Folder levels") starts with a 12 pt arrow
+/// 4 pt in (text/tertiary; down when the children show, right when hidden),
+/// 4 before the icon, and its label is 10 after the icon; without children
+/// the arrow's place stays empty. Clicking the arrow shows or hides the
+/// children, clicking the rest of the row selects it.
 struct SidebarItem<Leading: View>: View {
     /// The label.
     let title: String
@@ -17,9 +20,10 @@ struct SidebarItem<Leading: View>: View {
     var tooltip: String?
     /// What selecting the row does.
     let action: () -> Void
-    /// Whether the row has children and whether they show (no chevron without children).
-    var disclosure: LabelRow.Disclosure = .none
-    /// Shows or hides the children (a click on the chevron).
+    /// For a row of the label tree, whether it has children and whether they
+    /// show; `nil` for a row outside it, which has no place for an arrow.
+    var disclosure: LabelRow.Disclosure?
+    /// Shows or hides the children (a click on the arrow).
     var onDisclosure: (() -> Void)?
     /// The 16 pt leading icon or dot.
     @ViewBuilder let leading: () -> Leading
@@ -30,17 +34,22 @@ struct SidebarItem<Leading: View>: View {
     /// The row as a plain button.
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
+                if isInTree {
+                    // The arrow's place; the arrow itself is its own button on top.
+                    SidebarArrowPlace()
+                }
                 leading()
                     .scaleEffect(Metrics.factor)
                     .frame(width: Metrics.scaled(16), height: Metrics.scaled(16))
+                    .padding(.trailing, isInTree ? SidebarArrowPlace.titleGap : 8)
                 Text(title)
                     .font(isSelected ? Typography.bodyMedium : Typography.body)
                     .foregroundStyle(Palette.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(height: Metrics.scaled(18))
-                Spacer(minLength: 4)
+                Spacer(minLength: isInTree ? 4 : 20)
                 if count > 0 {
                     Text("\(count)")
                         .font(Typography.caption)
@@ -49,20 +58,17 @@ struct SidebarItem<Leading: View>: View {
                         .foregroundStyle(Palette.faintText(isSelected: isSelected))
                         .frame(height: Metrics.scaled(14))
                 }
-                if hasChevron {
-                    // The chevron's place; the chevron itself is its own button on top.
-                    Color.clear.frame(width: 12, height: 12)
-                }
             }
-            .padding(.horizontal, 8)
+            .padding(.leading, isInTree ? SidebarArrowPlace.leading : 8)
+            .padding(.trailing, 8)
             .padding(.vertical, 5)
             .frame(height: Metrics.scaled(28))
             .background(background, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .trailing) {
-            if hasChevron {
+        .overlay(alignment: .leading) {
+            if let disclosure, hasArrow {
                 Button {
                     onDisclosure?()
                 } label: {
@@ -73,7 +79,6 @@ struct SidebarItem<Leading: View>: View {
                         .contentShape(Rectangle().inset(by: -2))
                 }
                 .buttonStyle(.plain)
-                .padding(.trailing, 4)
                 .accessibilityLabel(disclosure.isExpanded ? "Hide \(title)'s labels" : "Show \(title)'s labels")
             }
         }
@@ -81,15 +86,20 @@ struct SidebarItem<Leading: View>: View {
         .help(tooltip ?? title)
         .accessibilityLabel(count > 0 ? "\(title), \(count) unread" : title)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-        .modifier(DisclosureAccessibility(disclosure: disclosure, title: title, onDisclosure: onDisclosure))
+        .modifier(DisclosureAccessibility(disclosure: disclosure ?? .none, title: title, onDisclosure: onDisclosure))
     }
 
-    /// Whether the row ends with a chevron ("Has children").
-    private var hasChevron: Bool {
+    /// Whether the row belongs to the label tree.
+    private var isInTree: Bool {
+        disclosure != nil
+    }
+
+    /// Whether the row starts with an arrow: it has children.
+    private var hasArrow: Bool {
         switch disclosure {
-        case .none:
+        case nil, .some(.none):
             return false
-        case .collapsed, .expanded:
+        case .some(.collapsed), .some(.expanded):
             return true
         }
     }
@@ -100,6 +110,22 @@ struct SidebarItem<Leading: View>: View {
             return Palette.selected
         }
         return hovering ? Palette.hover : Color.clear
+    }
+}
+
+/// The empty place of a label tree row's arrow, 12 wide with 4 after it, and
+/// the row's other distances, shared with the name field that replaces a row.
+struct SidebarArrowPlace: View {
+    /// The space before the arrow.
+    static let leading: CGFloat = 4
+    /// The space between the icon and the title.
+    static let titleGap: CGFloat = 10
+
+    /// The empty place.
+    var body: some View {
+        Color.clear
+            .frame(width: Metrics.scaled(12), height: Metrics.scaled(12))
+            .padding(.trailing, 4)
     }
 }
 

@@ -60,24 +60,25 @@ final class LabelTreeTests: XCTestCase {
         XCTAssertTrue(nodes.allSatisfy(\.children.isEmpty))
     }
 
-    /// Visible rows: children of collapsed parents are hidden; rows know depth and disclosure.
+    /// Visible rows: everything shows but the children of closed parents; rows know depth and disclosure.
     func testVisibleRows() {
         let nodes: [LabelNode] = LabelTree.build([
             folder(2, "Clients"), folder(3, "Clients/Acme"), folder(4, "Invoices"), folder(5, "Clients/Acme/Old"),
         ])
-        let collapsed: [LabelRow] = LabelTree.visibleRows(nodes, expanded: [], accountID: 1)
+        let collapsed: [LabelRow] = LabelTree.visibleRows(nodes, collapsed: ["Clients"], accountID: 1)
         XCTAssertEqual(collapsed.map(\.title), ["Clients", "Invoices"])
         XCTAssertEqual(collapsed.map(\.disclosure), [.collapsed, .none])
 
-        let open: [LabelRow] = LabelTree.visibleRows(nodes, expanded: ["Clients"], accountID: 1)
+        let open: [LabelRow] = LabelTree.visibleRows(nodes, collapsed: ["Clients/Acme"], accountID: 1)
         XCTAssertEqual(open.map(\.title), ["Clients", "Acme", "Invoices"])
         XCTAssertEqual(open.map(\.depth), [0, 1, 0])
         XCTAssertEqual(open.map(\.disclosure), [.expanded, .collapsed, .none])
 
-        let deep: [LabelRow] = LabelTree.visibleRows(nodes, expanded: ["Clients", "Clients/Acme"], accountID: 1)
+        let deep: [LabelRow] = LabelTree.visibleRows(nodes, collapsed: [], accountID: 1)
         XCTAssertEqual(deep.map(\.title), ["Clients", "Acme", "Old", "Invoices"])
+        XCTAssertEqual(deep.map(\.disclosure), [.expanded, .expanded, .none, .none])
         XCTAssertEqual(
-            LabelTree.visibleRows(nodes, expanded: ["Clients/Acme"], accountID: 1).map(\.title), ["Clients", "Invoices"],
+            LabelTree.visibleRows(nodes, collapsed: ["Clients"], accountID: 1).map(\.title), ["Clients", "Invoices"],
             "an open child under a closed parent stays hidden")
         for disclosure in [LabelRow.Disclosure.none, .collapsed, .expanded] {
             _ = disclosure.isExpanded
@@ -105,24 +106,35 @@ final class LabelTreeTests: XCTestCase {
         return (service, sidebar)
     }
 
-    /// The list starts collapsed and its header counts every label; opened, it lists the top level.
-    func testCollapsedListShowsTheCount() async {
+    /// The list and every parent in it start open, in an account that starts
+    /// closed; a closed list has no rows and its header counts every label.
+    func testTheListAndItsParentsStartOpen() async {
         let (_, sidebar) = await makeSidebar()
         let section: AccountSection = sidebar.sections[0]
+        XCTAssertFalse(sidebar.isExpanded(1))
+        XCTAssertTrue(sidebar.isFolderListExpanded(1))
+        XCTAssertTrue(sidebar.isLabelExpanded("Clients", account: 1))
+        XCTAssertEqual(sidebar.folderRows(section).map(\.title), ["Clients", "Acme", "Invoices", "Receipts"])
+        sidebar.toggleFolderList(1)
         XCTAssertFalse(sidebar.isFolderListExpanded(1))
         XCTAssertEqual(sidebar.folderCount(section), 4)
         XCTAssertTrue(sidebar.folderRows(section).isEmpty)
-        sidebar.toggleFolderList(1)
-        XCTAssertEqual(sidebar.folderRows(section).map(\.title), ["Clients", "Invoices", "Receipts"])
+    }
+
+    /// What older versions stored as open is not taken for closed.
+    func testStoredOpenSetsAreNotReadAsClosed() async {
+        let preferences: MemoryPreferences = MemoryPreferences()
+        preferences.set([NSNumber(value: 1)], forKey: "sidebar.expandedFolderLists")
+        preferences.set(["1": ["Clients"]], forKey: "sidebar.expandedLabels")
+        let (_, sidebar) = await makeSidebar(preferences)
+        XCTAssertTrue(sidebar.isFolderListExpanded(1))
+        XCTAssertTrue(sidebar.isLabelExpanded("Clients", account: 1))
     }
 
     /// Collapsing a parent (or the list) hides the selected label but keeps it selected.
     func testCollapseKeepsTheSelection() async {
         let (_, sidebar) = await makeSidebar()
         let section: AccountSection = sidebar.sections[0]
-        sidebar.toggleFolderList(1)
-        sidebar.toggleLabel("Clients", account: 1)
-        XCTAssertEqual(sidebar.folderRows(section).map(\.title), ["Clients", "Acme", "Invoices", "Receipts"])
         sidebar.select(.mailbox(id: 21))
         sidebar.toggleLabel("Clients", account: 1)
         XCTAssertEqual(sidebar.folderRows(section).map(\.title), ["Clients", "Invoices", "Receipts"])
@@ -141,10 +153,10 @@ final class LabelTreeTests: XCTestCase {
         first.toggleFolderList(1)
         first.toggleLabel("Clients", account: 1)
         let (_, second) = await makeSidebar(preferences)
-        XCTAssertTrue(second.isFolderListExpanded(1))
-        XCTAssertTrue(second.isLabelExpanded("Clients", account: 1))
-        XCTAssertFalse(second.isLabelExpanded("Clients", account: 2), "per account")
-        XCTAssertFalse(second.isFolderListExpanded(2))
+        XCTAssertFalse(second.isFolderListExpanded(1))
+        XCTAssertFalse(second.isLabelExpanded("Clients", account: 1))
+        XCTAssertTrue(second.isLabelExpanded("Clients", account: 2), "per account")
+        XCTAssertTrue(second.isFolderListExpanded(2))
 
         let store: SidebarFolderStore = SidebarFolderStore(preferences: preferences)
         XCTAssertEqual(store.loadLists(), [1])
@@ -189,7 +201,6 @@ final class LabelGroupTests: XCTestCase {
     func testSelectingAVirtualParent() async {
         let (service, model) = await makeApp()
         let section: AccountSection = model.sidebar.sections[0]
-        model.sidebar.toggleFolderList(1)
         let row: LabelRow? = model.sidebar.folderRows(section).first { $0.title == "Alarm.com" }
         XCTAssertNil(row?.mailbox)
         XCTAssertEqual(row?.selection, .labelGroup(accountID: 1, path: "Alarm.com"))

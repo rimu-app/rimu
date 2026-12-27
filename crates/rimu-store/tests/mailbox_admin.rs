@@ -173,6 +173,42 @@ fn a_rename_moves_the_folder_and_its_subfolders_and_keeps_their_mail_rules_and_c
 }
 
 #[test]
+fn a_folder_with_wildcards_in_its_name_takes_only_its_own_subfolders_to_another_parent() {
+    let f = fixture();
+    let up = |name: &str| f.store.upsert_listed_mailbox(f.account, name, None, Some('/')).unwrap();
+    let folder = up("Projects/50%_a");
+    let child = up("Projects/50%_a/50%_a");
+    let deep = up("Projects/50%_a/50%_a/_%");
+    // Names the wildcards would match, and one that only starts the same.
+    let others = ["Projects/50%_a b", "Projects/50%_ab/x", "Projects/50xya/x", "Projects/50xya"];
+    for name in others {
+        up(name);
+    }
+    let renamed = f.store.rename_mailbox_tree(folder, "Projects/50%_a", "Projects 2025/50%_a", &|_| None).unwrap();
+    assert_eq!(renamed.mailboxes, [folder, child, deep]);
+    let name = |id: MailboxId| f.store.mailbox(id).unwrap().name;
+    assert_eq!(name(folder), "Projects 2025/50%_a");
+    assert_eq!(name(child), "Projects 2025/50%_a/50%_a");
+    assert_eq!(name(deep), "Projects 2025/50%_a/50%_a/_%");
+    for name in others {
+        assert!(names(&f.store, f.account).contains(&name.to_string()), "{name}");
+    }
+}
+
+/// "A" is only a container on the server and not stored. Once "A/A" is at
+/// the top level, "A/A/A/z" has the name "A/A/z" had before.
+#[test]
+fn a_folder_moved_up_can_take_names_its_own_subfolders_had() {
+    let f = fixture();
+    let before = ["A/A", "A/A/A", "A/A/A/z", "A/A/z"];
+    let ids = before.map(|name| f.store.upsert_listed_mailbox(f.account, name, None, Some('/')).unwrap());
+    let renamed = f.store.rename_mailbox_tree(ids[0], "A/A", "A", &|_| None).unwrap();
+    assert_eq!(renamed.mailboxes, ids, "in tree order");
+    let after = ids.map(|id| f.store.mailbox(id).unwrap().name);
+    assert_eq!(after, ["A", "A/A", "A/A/z", "A/z"]);
+}
+
+#[test]
 fn a_rewritten_saved_search_that_would_repeat_another_is_left_as_it_was() {
     let f = fixture();
     f.store.save_search("Old", "in:Projects", SavedSearchSort::Relevance).unwrap();

@@ -20,7 +20,7 @@ extension AppModel {
     /// - Parameter move: The item; `nil` (nothing highlighted) and one that cannot be chosen do nothing.
     /// - Returns: The save.
     @discardableResult
-    func chooseRuleMenu(_ move: RuleMove?) -> Task<Void, Never> {
+    func chooseRuleMenu(_ move: OrderMove?) -> Task<Void, Never> {
         guard let move, let menu = rules.menu, rules.moves(for: menu.ruleID).contains(move) else {
             return Task {}
         }
@@ -35,7 +35,7 @@ extension AppModel {
     ///   - move: The direction.
     /// - Returns: The save.
     @discardableResult
-    func startMovingRule(_ ruleID: Int64, by move: RuleMove) -> Task<Void, Never> {
+    func startMovingRule(_ ruleID: Int64, by move: OrderMove) -> Task<Void, Never> {
         guard let place = rules.place(of: ruleID) else {
             return Task {}
         }

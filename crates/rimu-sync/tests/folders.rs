@@ -1,5 +1,5 @@
 //! Folder management against the scripted fake IMAP server: the stored
-//! delimiter, creating inside a folder, renaming and deleting with
+//! delimiter, creating inside a folder, renaming, moving and deleting with
 //! subfolders, the refusals, and sync passes that overlap a change.
 
 mod fake_imap;
@@ -8,10 +8,11 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use fake_imap::{FakeMailbox, FakeMessage, Mailboxes};
-use rimu_core::{Core, CoreError, FolderRefusal, MailboxNameProblem};
+use rimu_core::{Core, CoreError, FolderRefusal, MailboxNameProblem, MoveParent};
 use rimu_store::{encode_mailbox_name, AccountId, MailboxId, MailboxRole, RuleAction, SavedSearchSort};
 use rimu_sync::{
-    create_mailbox_in_on, delete_mailbox_on, login, rename_mailbox_on, sync_account, SyncError, SyncReport,
+    create_mailbox_in_on, delete_mailbox_on, login, move_mailbox_on, rename_mailbox_on, sync_account, SyncError,
+    SyncReport,
 };
 use tokio::net::TcpStream;
 
@@ -436,6 +437,235 @@ async fn a_sync_opening_a_folder_that_is_renamed_meanwhile_leaves_it_and_goes_on
     assert_eq!(mailbox_named(&core, account, "Archive 2025"), Some(projects));
     assert_eq!(mailbox_named(&core, account, "Projects 2025"), None);
     assert_eq!(core.store().mailbox_counts(projects).unwrap().0, 1);
+    assert_eq!(sync(&core, account, addr).await, quiet(6));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_takes_the_subfolders_along_and_downloads_nothing_again() {
+    for d in ['/', '.'] {
+        let state = server(d);
+        let addr = fake_imap::start(state.clone(), PASSWORD).await;
+        let (_dir, core, account) = core();
+        sync(&core, account, addr).await;
+        let year = mailbox_named(&core, account, &format!("Projects{d}2026")).unwrap();
+        let quarter = mailbox_named(&core, account, &format!("Projects{d}2026{d}Q1")).unwrap();
+        let target = mailbox_named(&core, account, "Projects 2025").unwrap();
+        let rule = rule_into(&core, account, quarter);
+        let mail = |core: &Core| -> Vec<(u64, u32, u32)> {
+            let (total, unread) = core.store().mailbox_counts(year).unwrap();
+            core.store().list_mailbox(year, 0, 10).unwrap().iter().map(|m| (m.doc_id, total, unread)).collect()
+        };
+        let before = mail(&core);
+        assert_eq!(before.len(), 1);
+        core.store().save_search("Year", &format!("in:Projects{d}2026"), SavedSearchSort::NewestFirst).unwrap();
+
+        // Into another folder, then to the top level.
+        let places =
+            [(MoveParent::Mailbox(target), format!("Projects 2025{d}")), (MoveParent::TopLevel, String::new())];
+        for (parent, place) in places {
+            let mut session = session(addr).await;
+            let moved = move_mailbox_on(&core, account, &mut session, year, &parent).await.unwrap();
+            session.logout().await.unwrap();
+
+            assert_eq!((moved.mailbox.id, moved.mailbox.name), (year, format!("{place}2026")));
+            assert_eq!(moved.saved_searches, 1, "{place}");
+            assert_eq!(mailbox_named(&core, account, &format!("{place}2026{d}Q1")), Some(quarter));
+            let mut expected = ["INBOX", "Projects", "Projects 2025", "Trash"].map(String::from).to_vec();
+            expected.extend([format!("{place}2026"), format!("{place}2026{d}Q1")]);
+            expected.sort();
+            assert_eq!(server_names(&state), expected);
+            assert_eq!(stored_names(&core, account), expected);
+            assert_eq!(mail(&core), before, "{place}");
+            assert_eq!(core.store().recount_counts().unwrap(), 0);
+            let rules = core.store().rules(Some(account)).unwrap();
+            assert_eq!((rules[0].id, &rules[0].actions), (rule, &vec![RuleAction::MoveTo(Some(quarter))]));
+            let query = core.store().saved_searches().unwrap()[0].query.clone();
+            assert!(query.contains(&format!("{place}2026")), "{query}");
+            assert_eq!(found(&core, &query), ["Yearly report"], "{query}");
+            // The next pass finds everything where it is.
+            assert_eq!(sync(&core, account, addr).await, quiet(6), "{place}");
+            assert_eq!(mail(&core), before, "{place}");
+        }
+    }
+}
+
+/// Folders whose parent the server does not list go to the top level, which
+/// leaves nothing of that parent, and back to it by its name.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_goes_back_under_a_parent_that_is_no_mailbox() {
+    for d in ['/', '.'] {
+        let state = server(d);
+        let parent = format!("Счета{d}Old Services");
+        let wire = |leaf: &str| format!("{}{d}Old Services{d}{leaf}", encode_mailbox_name("Счета"));
+        {
+            let mut boxes = state.lock().unwrap();
+            boxes.insert(wire("Notion"), fake("", &[(1, "n1@x", "Alarm notice")]));
+            boxes.insert(wire(&format!("Notion{d}2026")), fake("", &[]));
+        }
+        let addr = fake_imap::start(state.clone(), PASSWORD).await;
+        let (_dir, core, account) = core();
+        sync(&core, account, addr).await;
+        let notion = mailbox_named(&core, account, &wire("Notion")).unwrap();
+        let below = mailbox_named(&core, account, &wire(&format!("Notion{d}2026"))).unwrap();
+        let before = (stored_names(&core, account), server_names(&state));
+        let query = format!("in:\"{parent}{d}Notion\"");
+        core.store().save_search("Notion", &query, SavedSearchSort::NewestFirst).unwrap();
+        let named = MoveParent::Named(parent.clone());
+
+        let mut session = session(addr).await;
+        let inside = MoveParent::Named(format!("{parent}{d}Notion{d}Gone"));
+        let refused = move_mailbox_on(&core, account, &mut session, notion, &inside).await.unwrap_err();
+        assert_eq!(refusal(&refused), Some(FolderRefusal::IntoItself), "{d}");
+        let top = move_mailbox_on(&core, account, &mut session, notion, &MoveParent::TopLevel).await.unwrap();
+        assert_eq!((top.mailbox.id, top.mailbox.name.as_str()), (notion, "Notion"));
+        assert!(!server_names(&state).iter().any(|name| name.contains("Old Services")), "{d}");
+        assert_eq!(sync(&core, account, addr).await, quiet(8), "{d}");
+
+        let back = move_mailbox_on(&core, account, &mut session, notion, &named).await.unwrap();
+        session.logout().await.unwrap();
+        assert_eq!((back.mailbox.id, back.mailbox.name), (notion, wire("Notion")));
+        assert_eq!(mailbox_named(&core, account, &wire(&format!("Notion{d}2026"))), Some(below));
+        assert_eq!((stored_names(&core, account), server_names(&state)), before, "{d}");
+        assert_eq!(core.store().saved_searches().unwrap()[0].query, query);
+        assert_eq!(found(&core, &query), ["Alarm notice"], "{d}");
+        assert_eq!(sync(&core, account, addr).await, quiet(8), "{d}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moves_that_cannot_be_are_refused_before_anything_is_sent() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let named = |name: &str| mailbox_named(&core, account, name).unwrap();
+    let (inbox, trash, projects) = (named("INBOX"), named("Trash"), named("Projects"));
+    let (year, quarter, old) = (named("Projects/2026"), named("Projects/2026/Q1"), named("Projects 2025"));
+    let mut session = session(addr).await;
+    let taken = create_mailbox_in_on(&core, account, &mut session, Some(old), "2026").await.unwrap();
+    // A RENAME that is sent all the same is answered with another error.
+    state.lock().unwrap().get_mut("INBOX").unwrap().refuse_rename = Some("NO it was sent");
+
+    let cases = [
+        (trash, Some(projects), FolderRefusal::Protected),
+        (inbox, Some(projects), FolderRefusal::Protected),
+        (projects, Some(projects), FolderRefusal::IntoItself),
+        (projects, Some(quarter), FolderRefusal::IntoItself),
+        (year, Some(old), FolderRefusal::Exists),
+        (taken.id, Some(projects), FolderRefusal::Exists),
+    ];
+    for (folder, parent, expected) in cases {
+        let parent = parent.map_or(MoveParent::TopLevel, MoveParent::Mailbox);
+        let refused = move_mailbox_on(&core, account, &mut session, folder, &parent).await.unwrap_err();
+        assert_eq!(refusal(&refused), Some(expected), "{folder:?} into {parent:?}");
+    }
+    // Already there: nothing to do, and nothing is sent.
+    for (folder, parent) in [(projects, MoveParent::TopLevel), (year, MoveParent::Mailbox(projects))] {
+        let name = core.store().mailbox(folder).unwrap().name;
+        let stayed = move_mailbox_on(&core, account, &mut session, folder, &parent).await.unwrap();
+        assert_eq!((stayed.mailbox.id, stayed.mailbox.name, stayed.saved_searches), (folder, name, 0));
+    }
+    // A move of a message into a subfolder is still waiting.
+    let lunch = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Lunch").unwrap();
+    core.store().enqueue_move(inbox, lunch.doc_id, quarter, i64::MAX / 4, 0).unwrap();
+    let busy = move_mailbox_on(&core, account, &mut session, projects, &MoveParent::Mailbox(old)).await.unwrap_err();
+    assert_eq!(refusal(&busy), Some(FolderRefusal::Busy));
+    // Another account's folder is not a parent.
+    let other = core.store().add_account("other@example.com", "Other").unwrap();
+    let theirs = core.store().upsert_listed_mailbox(other, "Theirs", None, Some('/')).unwrap();
+    let foreign = move_mailbox_on(&core, account, &mut session, old, &MoveParent::Mailbox(theirs)).await.unwrap_err();
+    assert!(matches!(foreign, SyncError::Core(CoreError::Store(rimu_store::StoreError::NotFound(_)))), "{foreign:?}");
+    assert!(!core.store().mailbox_admin_active(account), "every change let its guard go");
+    session.logout().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_the_server_refuses_changes_nothing_here() {
+    let state = server('.');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let year = mailbox_named(&core, account, "Projects.2026").unwrap();
+    let old = mailbox_named(&core, account, "Projects 2025").unwrap();
+    core.store().save_search("Year", "in:Projects.2026", SavedSearchSort::NewestFirst).unwrap();
+    let before = stored_names(&core, account);
+    let mut session = session(addr).await;
+    let answers = [
+        ("NO Invalid mailbox name", None),
+        ("NO [NOPERM] not allowed", Some(FolderRefusal::Protected)),
+        ("NO [ALREADYEXISTS] exists", Some(FolderRefusal::Exists)),
+    ];
+    for (answer, expected) in answers {
+        state.lock().unwrap().get_mut("INBOX").unwrap().refuse_rename = Some(answer);
+        for parent in [MoveParent::Mailbox(old), MoveParent::TopLevel] {
+            let refused = move_mailbox_on(&core, account, &mut session, year, &parent).await.unwrap_err();
+            assert_eq!(refusal(&refused), expected, "{answer}: {refused:?}");
+        }
+    }
+    assert_eq!(stored_names(&core, account), before);
+    assert_eq!(core.store().saved_searches().unwrap()[0].query, "in:Projects.2026");
+    assert!(!core.store().mailbox_admin_active(account));
+    session.logout().await.unwrap();
+    assert_eq!(sync(&core, account, addr).await, quiet(6));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn on_gmail_a_label_moves_into_a_label_but_not_into_a_special_one() {
+    let state = gmail_server();
+    state.lock().unwrap().insert("Clients/projects".to_string(), fake("", &[]));
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let named = |name: &str| mailbox_named(&core, account, name).unwrap();
+    let (inbox, projects, clients) = (named("INBOX"), named("Projects"), named("Clients"));
+    let (alpha, bills) = (named("Projects/Alpha"), named(&encode_mailbox_name("Счета")));
+    let before = server_names(&state);
+    let mut session = session(addr).await;
+    let special =
+        move_mailbox_on(&core, account, &mut session, projects, &MoveParent::Mailbox(inbox)).await.unwrap_err();
+    assert_eq!(refusal(&special), Some(FolderRefusal::Protected));
+    let taken =
+        move_mailbox_on(&core, account, &mut session, projects, &MoveParent::Mailbox(clients)).await.unwrap_err();
+    assert_eq!(refusal(&taken), Some(FolderRefusal::Exists), "letter case does not count");
+    assert_eq!(server_names(&state), before);
+
+    let moved = move_mailbox_on(&core, account, &mut session, bills, &MoveParent::Mailbox(alpha)).await.unwrap();
+    let wire = format!("Projects/Alpha/{}", encode_mailbox_name("Счета"));
+    assert_eq!((moved.mailbox.id, moved.mailbox.name), (bills, wire.clone()));
+    assert!(server_names(&state).contains(&wire));
+    session.logout().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sync_that_listed_before_a_move_keeps_the_moved_folders() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let year = mailbox_named(&core, account, "Projects/2026").unwrap();
+    let old = mailbox_named(&core, account, "Projects 2025").unwrap();
+
+    let pause = Arc::new(tokio::sync::Barrier::new(2));
+    state.lock().unwrap().get_mut("INBOX").unwrap().list_pause = Some(pause.clone());
+    let core = Arc::new(core);
+    let syncing = {
+        let core = core.clone();
+        tokio::spawn(async move { sync(&core, account, addr).await })
+    };
+    // The pass has the server's names from before the move.
+    pause.wait().await;
+    let mut session = session(addr).await;
+    move_mailbox_on(&core, account, &mut session, year, &MoveParent::Mailbox(old)).await.unwrap();
+    session.logout().await.unwrap();
+    state.lock().unwrap().get_mut("INBOX").unwrap().list_pause = None;
+    pause.wait().await;
+    let report = syncing.await.unwrap();
+
+    assert_eq!((report.mailboxes_retired, report.deleted_messages), (0, 0), "{report:?}");
+    let expected = ["INBOX", "Projects", "Projects 2025", "Projects 2025/2026", "Projects 2025/2026/Q1", "Trash"];
+    assert_eq!(stored_names(&core, account), expected);
+    assert_eq!(mailbox_named(&core, account, "Projects 2025/2026"), Some(year));
+    assert_eq!(core.store().recount_counts().unwrap(), 0);
     assert_eq!(sync(&core, account, addr).await, quiet(6));
 }
 

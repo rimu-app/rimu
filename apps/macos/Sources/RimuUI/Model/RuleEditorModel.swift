@@ -475,7 +475,7 @@ public final class RuleEditorModel {
     ///
     /// - Parameter ids: The mailboxes that went.
     public func dropMailboxes(_ ids: Set<Int64>) {
-        let listed: Bool = accounts.contains { account in account.mailboxes.contains { ids.contains($0.mailboxID) } }
+        let listed: Bool = accounts.contains { account in account.mailboxes.contains { $0.mailboxID.map(ids.contains) == true } }
         let chosen: Bool = actions.contains { $0.mailboxID.map(ids.contains) == true }
         guard listed || chosen else {
             return
@@ -483,7 +483,7 @@ public final class RuleEditorModel {
         accounts = accounts.map { account in
             RuleEditorAccount(
                 id: account.id, name: account.name, usesLabels: account.usesLabels,
-                mailboxes: account.mailboxes.filter { !ids.contains($0.mailboxID) })
+                mailboxes: account.mailboxes.filter { $0.mailboxID.map(ids.contains) != true })
         }
         for index in actions.indices where actions[index].mailboxID.map(ids.contains) == true {
             actions[index].mailboxID = nil
@@ -639,8 +639,8 @@ public final class RuleEditorModel {
             }
         case .mailbox(let id):
             let mailboxes: [MoveDestination] = account?.mailboxes ?? []
-            if mailboxes.indices.contains(index) {
-                setMailbox(mailboxes[index].mailboxID, of: id)
+            if mailboxes.indices.contains(index), let mailboxID = mailboxes[index].mailboxID {
+                setMailbox(mailboxID, of: id)
             }
         }
         openMenu = nil

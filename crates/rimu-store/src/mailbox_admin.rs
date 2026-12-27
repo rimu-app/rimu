@@ -1,9 +1,9 @@
 //! Folder management on the store's side: the hierarchy of an account's
-//! mailboxes, the guard that keeps a sync pass from undoing a rename or a
-//! delete, and the local half of renaming and deleting.
+//! mailboxes, the guard that keeps a sync pass from undoing a rename, a move
+//! or a delete, and the local half of renaming, moving and deleting.
 //!
-//! A folder the user renames or deletes changes on the server first, then in
-//! the store. A sync pass of the same account may be running meanwhile: it
+//! A folder the user renames, moves or deletes changes on the server first,
+//! then in the store. A sync pass of the same account may be running meanwhile: it
 //! reads the stored mailboxes, sends `LIST`, and then retires the stored
 //! mailboxes the answer lacks and records the ones it names. A pass whose
 //! reading and listing straddle the change would take the renamed folder for
@@ -181,7 +181,7 @@ impl Store {
         self.admin().accounts.get(&account.0).is_some_and(|state| state.in_flight > 0)
     }
 
-    /// Start a folder change (rename, delete) of an account.
+    /// Start a folder change (rename, move, delete) of an account.
     ///
     /// Input: the account. Take it before the first command goes to the
     /// server and hold it until the store has the result. Returns the guard.
@@ -306,7 +306,8 @@ impl Store {
     }
 
     /// Give a folder and its subfolders their names after a rename on the
-    /// server, and point saved searches at the new name, in one transaction.
+    /// server (also one that moved the folder to another parent), and point
+    /// saved searches at the new name, in one transaction.
     ///
     /// Inputs: the folder, its name as the caller read it (the rename is
     /// refused with [`StoreError::NotFound`] when the row has another name
@@ -334,11 +335,16 @@ impl Store {
             }
             let all = mailboxes_in(tx, row.account)?;
             let tree = subtree_of(&row, &all);
-            let mut renamed = Vec::with_capacity(tree.len());
-            for member in &tree {
+            let renamed = tree.iter().map(|member| member.id).collect();
+            // A folder that moves up can get the name of another one in the
+            // tree ("A/A/A/z" that of "A/A/z" when "A/A" becomes "A"). That
+            // name is shorter than its own, so with the shortest names first
+            // it is free by then.
+            let mut order: Vec<&Mailbox> = tree.iter().collect();
+            order.sort_by_key(|member| member.name.len());
+            for member in order {
                 let name = format!("{new_name}{}", &member.name[old_name.len()..]);
                 tx.execute("UPDATE mailbox SET name = ?2 WHERE id = ?1", params![member.id.0, name])?;
-                renamed.push(member.id);
             }
             let searches: Vec<(i64, String)> = {
                 let mut stmt = tx.prepare("SELECT id, query FROM saved_search ORDER BY id")?;

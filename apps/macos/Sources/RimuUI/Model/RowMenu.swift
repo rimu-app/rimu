@@ -73,8 +73,16 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
     case newFolder
     /// Rename a sidebar label or folder in place.
     case renameFolder
+    /// Open the picker of where a sidebar label or folder can go.
+    case moveFolder
     /// Delete a sidebar label or folder (asking first when it holds anything).
     case deleteFolder
+    /// Forget the user's own order of an account's labels or folders.
+    case sortLabels
+    /// Check an account whose server could not be reached for mail now.
+    case tryAgain
+    /// Sign an account in again.
+    case signInAgain
 
     /// The item's text.
     public var title: String {
@@ -113,7 +121,11 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .newLabel: return "New Label…"
         case .newFolder: return "New Folder…"
         case .renameFolder: return "Rename"
+        case .moveFolder: return "Move…"
         case .deleteFolder: return "Delete…"
+        case .sortLabels: return "Sort A to Z"
+        case .tryAgain: return "Try Again"
+        case .signInAgain: return "Sign In Again…"
         }
     }
 
@@ -151,7 +163,7 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .label: label = MailCommand.label.shortcutLabel(in: preset)
         case .print, .saveMessage, .showHeaders, .showRawMessage: return key
         case .cancelSend, .renameSavedSearch, .removeSavedSearch, .blockSender, .unblockSender, .markAllRead, .emptyTrash, .newLabelInside,
-            .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder:
+            .newFolderInside, .newLabel, .newFolder, .renameFolder, .moveFolder, .deleteFolder, .sortLabels, .tryAgain, .signInAgain:
             return nil
         }
         return label.isEmpty ? nil : label
@@ -178,7 +190,8 @@ public enum RowMenuItem: CaseIterable, Equatable, Hashable, Sendable {
         case .showHeaders: return "⇧⌘H"
         case .showRawMessage: return "⌥⌘U"
         case .openInWindow, .cancelSend, .renameSavedSearch, .removeSavedSearch, .blockSender, .unblockSender,
-            .markAllRead, .emptyTrash, .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder:
+            .markAllRead, .emptyTrash, .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .moveFolder, .deleteFolder,
+            .sortLabels, .tryAgain, .signInAgain:
             return nil
         }
     }
@@ -200,12 +213,14 @@ public enum DeleteLine: Equatable, Sendable {
     case forGood
 }
 
-/// A line of the menu: an item, or the hairline between two groups.
+/// A line of the menu: an item, the hairline between two groups, or words.
 public enum RowMenuEntry: Equatable, Sendable {
     /// An item; a disabled one is drawn at 45% and cannot be chosen.
     case item(RowMenuItem, enabled: Bool)
     /// The hairline between groups.
     case separator
+    /// Why the disabled items above it can't be chosen; it cannot be chosen itself.
+    case reason(String)
 }
 
 /// A list row that can be right-clicked.
@@ -459,6 +474,8 @@ public enum RowMenu {
                 return sum + item
             case .separator:
                 return sum + separatorHeight
+            case .reason(let text):
+                return sum + RowMenuReason.height(of: text, scale: scale)
             }
         }
         return CGSize(width: width(scale: scale), height: height)
@@ -505,7 +522,7 @@ public enum RowMenu {
         switch entry {
         case .item(_, let enabled):
             return enabled
-        case .separator:
+        case .separator, .reason:
             return false
         }
     }

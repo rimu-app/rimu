@@ -12,7 +12,7 @@ public struct LabelNode: Equatable, Identifiable, Sendable {
     public let mailbox: MailboxInfo?
     /// Nesting level: 0 at the top.
     public let depth: Int
-    /// The children, sorted by title.
+    /// The children, in the order they show.
     public let children: [LabelNode]
 
     /// Identifies the node by its path.
@@ -25,7 +25,7 @@ public struct LabelNode: Equatable, Identifiable, Sendable {
 public struct LabelRow: Equatable, Identifiable, Sendable {
     /// Whether a row has children and whether they show.
     public enum Disclosure: Equatable, Sendable {
-        /// No children: no chevron.
+        /// No children: no arrow.
         case none
         /// Children hidden: chevron-right.
         case collapsed
@@ -55,6 +55,8 @@ public struct LabelRow: Equatable, Identifiable, Sendable {
     public let depth: Int
     /// The chevron state.
     public let disclosure: Disclosure
+    /// The places it can go to within its level, one step each.
+    public let moves: [OrderMove]
 
     /// Identifies the row by its path.
     public var id: String {
@@ -91,14 +93,17 @@ public enum LabelTree {
 
     /// Build the tree from an account's ordinary folders or labels. Each name
     /// (with "[Gmail]/" removed) is split on the delimiter; a missing parent
-    /// becomes a node without a mailbox. Siblings are sorted by title,
-    /// case-insensitively.
+    /// becomes a node without a mailbox. Siblings are in the order given, by
+    /// title where it has none.
     ///
     /// - Parameters:
     ///   - mailboxes: The folders or labels.
     ///   - delimiter: The hierarchy delimiter; `nil` takes the folders' own (`delimiter(of:)`).
+    ///   - order: The user's own order of them.
     /// - Returns: The top-level nodes.
-    public static func build(_ mailboxes: [MailboxInfo], delimiter: Character? = nil) -> [LabelNode] {
+    public static func build(
+        _ mailboxes: [MailboxInfo], delimiter: Character? = nil, order: LabelOrder = LabelOrder()
+    ) -> [LabelNode] {
         let delimiter: Character = delimiter ?? self.delimiter(of: mailboxes)
         let root: Builder = Builder()
         for mailbox in mailboxes {
@@ -113,32 +118,31 @@ public enum LabelTree {
             }
             node.mailbox = mailbox
         }
-        return root.nodes(prefix: nil, depth: 0, delimiter: delimiter)
+        return root.nodes(prefix: nil, depth: 0, delimiter: delimiter, order: order)
     }
 
-    /// The rows to draw: every top-level node, and the children of each
-    /// expanded node whose ancestors are all expanded too.
+    /// The rows to draw: every node except those under a closed one.
     ///
     /// - Parameters:
     ///   - nodes: The top-level nodes.
-    ///   - expanded: Paths of the parents that show their children.
+    ///   - collapsed: Paths of the parents that hide their children.
     ///   - accountID: The account the labels belong to.
     /// - Returns: The rows, top to bottom.
-    public static func visibleRows(_ nodes: [LabelNode], expanded: Set<String>, accountID: Int64) -> [LabelRow] {
+    public static func visibleRows(_ nodes: [LabelNode], collapsed: Set<String>, accountID: Int64) -> [LabelRow] {
         var rows: [LabelRow] = []
-        for node in nodes {
+        for (index, node) in nodes.enumerated() {
             let disclosure: LabelRow.Disclosure
             if node.children.isEmpty {
                 disclosure = .none
             } else {
-                disclosure = expanded.contains(node.path) ? .expanded : .collapsed
+                disclosure = collapsed.contains(node.path) ? .collapsed : .expanded
             }
             rows.append(
                 LabelRow(
                     accountID: accountID, path: node.path, title: node.title, mailbox: node.mailbox, depth: node.depth,
-                    disclosure: disclosure))
+                    disclosure: disclosure, moves: OrderMove.allCases.filter { nodes.indices.contains(index + $0.step) }))
             if disclosure.isExpanded {
-                rows.append(contentsOf: visibleRows(node.children, expanded: expanded, accountID: accountID))
+                rows.append(contentsOf: visibleRows(node.children, collapsed: collapsed, accountID: accountID))
             }
         }
         return rows
@@ -191,22 +195,23 @@ public enum LabelTree {
             return made
         }
 
-        /// The immutable, sorted children.
+        /// The immutable children, in order.
         ///
         /// - Parameters:
         ///   - prefix: The path of this node (`nil` at the root).
         ///   - depth: The depth of the children.
         ///   - delimiter: What joins a path's parts.
+        ///   - order: The user's own order.
         /// - Returns: The nodes.
-        func nodes(prefix: String?, depth: Int, delimiter: Character) -> [LabelNode] {
-            children.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.compactMap { part in
+        func nodes(prefix: String?, depth: Int, delimiter: Character, order: LabelOrder) -> [LabelNode] {
+            order.sorted(Array(children.keys), under: prefix).compactMap { part in
                 guard let child = children[part] else {
                     return nil
                 }
                 let path: String = prefix.map { "\($0)\(delimiter)\(part)" } ?? part
                 return LabelNode(
                     path: path, title: part, mailbox: child.mailbox, depth: depth,
-                    children: child.nodes(prefix: path, depth: depth + 1, delimiter: delimiter))
+                    children: child.nodes(prefix: path, depth: depth + 1, delimiter: delimiter, order: order))
             }
         }
     }

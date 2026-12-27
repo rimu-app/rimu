@@ -4,7 +4,9 @@ import SwiftUI
 /// field. 28 high, radius 6, padding 5/8, bg/surface, a 2 pt inside stroke
 /// of accent/default and the search field's 3 pt ring of accent/default at
 /// 30 % outside; the 16 pt icon, 8 apart, then the name (Body,
-/// text/primary), all of it selected when the field opens.
+/// text/primary), all of it selected when the field opens. In the label
+/// tree the icon and the name are where that tree's rows have them
+/// (`SidebarArrowPlace`).
 ///
 /// Return keeps the name, Esc gives it up, and the field losing the
 /// keyboard keeps it too.
@@ -15,6 +17,8 @@ struct SidebarNameField<Leading: View>: View {
     let token: Int
     /// What the field is called for assistive technology.
     let label: String
+    /// Whether the field stands for a row of the label tree.
+    var isInTree: Bool = false
     /// Return, or the field lost the keyboard.
     let onCommit: () -> Void
     /// Esc.
@@ -29,10 +33,14 @@ struct SidebarNameField<Leading: View>: View {
 
     /// The row.
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 0) {
+            if isInTree {
+                SidebarArrowPlace()
+            }
             leading()
                 .scaleEffect(Metrics.factor)
                 .frame(width: Metrics.scaled(16), height: Metrics.scaled(16))
+                .padding(.trailing, isInTree ? SidebarArrowPlace.titleGap : 8)
             TextField("", text: $text)
                 .textFieldStyle(.plain)
                 .font(Typography.body)
@@ -52,7 +60,8 @@ struct SidebarNameField<Leading: View>: View {
                 })
                 .accessibilityLabel(label)
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, isInTree ? SidebarArrowPlace.leading : 8)
+        .padding(.trailing, 8)
         .padding(.vertical, 5)
         .frame(height: Metrics.scaled(28))
         .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))

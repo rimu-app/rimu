@@ -63,13 +63,13 @@ final class FolderManagementTests: XCTestCase {
     func testMenusPerRow() async {
         let (_, model) = await makeApp()
         model.openFolderMenu(.folder(accountID: 1, mailboxID: 14), at: CGPoint(x: 86, y: 690))
-        XCTAssertEqual(menuTitles(model), ["Mark All as Read", "New Label Inside…", "Rename", "Delete…"])
+        XCTAssertEqual(menuTitles(model), ["Mark All as Read", "New Label Inside…", "Rename", "Move…", "Delete…"])
         XCTAssertEqual(model.rowMenuRing, .folder(.folder(accountID: 1, mailboxID: 14)))
         XCTAssertEqual(model.rowMenu?.point, CGPoint(x: 86, y: 690))
         XCTAssertTrue(model.suspendsWindowShortcuts)
 
         model.openFolderMenu(.folder(accountID: 2, mailboxID: 21), at: .zero)
-        XCTAssertEqual(menuTitles(model), ["Mark All as Read", "New Folder Inside…", "Rename", "Delete…"])
+        XCTAssertEqual(menuTitles(model), ["Mark All as Read", "New Folder Inside…", "Rename", "Move…", "Delete…"])
         model.openFolderMenu(.role(accountID: 2, mailboxID: 22), at: .zero)
         XCTAssertEqual(menuTitles(model), ["Mark All as Read", "New Folder Inside…"])
         model.openFolderMenu(.folderList(accountID: 1), at: .zero)
@@ -86,7 +86,8 @@ final class FolderManagementTests: XCTestCase {
     }
 
     /// Every folder line is disabled while the account's live connection is
-    /// down, and a disabled line does nothing; marking read needs no server.
+    /// down, with the reason and "Try Again" after them, and a disabled line
+    /// does nothing; marking read needs no server.
     func testMenusAreDisabledOffline() async {
         let (service, model) = await makeApp()
         model.push.record(.pushDisconnected(accountId: 2, error: "timed out", retryIn: 40))
@@ -97,19 +98,108 @@ final class FolderManagementTests: XCTestCase {
             model.rowMenu?.entries,
             [
                 .item(.markAllRead, enabled: true), .separator, .item(.newFolderInside, enabled: false),
-                .item(.renameFolder, enabled: false), .item(.deleteFolder, enabled: false),
+                .item(.renameFolder, enabled: false), .item(.moveFolder, enabled: false), .item(.deleteFolder, enabled: false),
+                .separator,
+                .reason("Folders can’t be changed while Personal is offline."), .item(.tryAgain, enabled: true),
             ])
         await model.chooseRowMenu(.deleteFolder)
         XCTAssertNotNil(model.rowMenu, "a disabled line does not close the menu")
         XCTAssertEqual(service.folderCalls, [])
-        XCTAssertEqual(model.rowAccessibilityActions(for: .folder(.folder(accountID: 2, mailboxID: 21))), [.markAllRead])
+        XCTAssertEqual(model.rowAccessibilityActions(for: .folder(.folder(accountID: 2, mailboxID: 21))), [.markAllRead, .tryAgain])
+    }
+
+    /// "Try Again" checks that account only, and its lines come back once its server answers.
+    func testTryAgainChecksTheAccount() async {
+        let (service, model) = await makeApp()
+        service.failSync(with: RimuError.Network(message: "down"), for: 2)
+        await model.syncNow()
+        let before: [Int64] = service.syncedAccounts
+        model.openFolderMenu(.folderList(accountID: 2), at: .zero)
+        await model.chooseRowMenu(.tryAgain)
+        XCTAssertNil(model.rowMenu)
+        XCTAssertEqual(Array(service.syncedAccounts.dropFirst(before.count)), [2])
+        XCTAssertTrue(model.canManageFolders(accountID: 2))
+    }
+
+    /// A refused sign-in says so and opens the account's sign-in; so does an
+    /// account whose servers were never set on this Mac.
+    func testRefusedSignInOffersToSignInAgain() async {
+        for isRefused: Bool in [true, false] {
+            let (service, model) = await makeApp()
+            if isRefused {
+                service.failSync(with: RimuError.Login(message: "no"), for: 1)
+                await model.syncNow()
+            } else {
+                service.setCanSync(false, for: 1)
+                await model.sidebar.load()
+            }
+            model.openFolderMenu(.folderList(accountID: 1), at: .zero)
+            XCTAssertEqual(
+                model.rowMenu?.entries,
+                [
+                    .item(.newLabel, enabled: false), .separator,
+                    .reason("Labels can’t be changed until you sign in to Work again."), .item(.signInAgain, enabled: true),
+                ])
+            await model.chooseRowMenu(.signInAgain)
+            XCTAssertTrue(model.wantsOnboardingWindow)
+            XCTAssertNotNil(model.onboarding)
+        }
+    }
+
+    /// A sync round that could not reach one account's server disables that
+    /// account's folder lines only, wherever the account is in the sidebar.
+    func testOfflineSyncOfOneAccountLeavesTheOtherManageable() async {
+        for (offline, online): (Int64, Int64) in [(1, 2), (2, 1)] {
+            let (service, model) = await makeApp()
+            service.failSync(with: RimuError.Network(message: "down"), for: offline)
+            await model.syncNow()
+            XCTAssertEqual(model.sync.failures, [offline: .offline])
+            XCTAssertTrue(model.canManageFolders(accountID: online), "account \(offline) is offline, not \(online)")
+            XCTAssertFalse(model.canManageFolders(accountID: offline))
+        }
+    }
+
+    /// So does a delivery pass that could not reach one account's server.
+    func testOfflineDeliveryOfOneAccountLeavesTheOtherManageable() async {
+        for (offline, online): (Int64, Int64) in [(1, 2), (2, 1)] {
+            let (service, model) = await makeApp()
+            service.failDelivery(with: RimuError.Network(message: "down"), for: offline)
+            await model.delivery.deliverAndWait([1, 2])
+            XCTAssertEqual(model.delivery.offlineAccounts, [offline])
+            XCTAssertTrue(model.canManageFolders(accountID: online), "account \(offline) is offline, not \(online)")
+            XCTAssertFalse(model.canManageFolders(accountID: offline))
+        }
+    }
+
+    /// With every account offline, no account's folders can be managed.
+    func testNoAccountIsManageableWhenAllAreOffline() async {
+        let (service, model) = await makeApp()
+        for accountID: Int64 in [1, 2] {
+            service.failSync(with: RimuError.Network(message: "down"), for: accountID)
+        }
+        await model.syncNow()
+        XCTAssertFalse(model.canManageFolders(accountID: 1))
+        XCTAssertFalse(model.canManageFolders(accountID: 2))
+    }
+
+    /// A picture's Outbox state stands for the connection of every account,
+    /// in place of what delivery passes found.
+    func testSnapshotOutboxStateDecidesForEveryAccount() async {
+        let (service, model) = await makeApp()
+        model.outbox.snapshot = (phases: [:], offline: true, messages: [:])
+        XCTAssertFalse(model.canManageFolders(accountID: 1))
+        XCTAssertFalse(model.canManageFolders(accountID: 2))
+        service.failDelivery(with: RimuError.Network(message: "down"), for: 1)
+        await model.delivery.deliverAndWait([1])
+        model.outbox.snapshot = (phases: [:], offline: false, messages: [:])
+        XCTAssertTrue(model.canManageFolders(accountID: 1))
     }
 
     /// The accessibility actions mirror the menu's enabled lines and act on the row.
     func testAccessibilityActions() async {
         let (_, model) = await makeApp()
         let row: RowMenuSubject = .folder(.folder(accountID: 1, mailboxID: 14))
-        XCTAssertEqual(model.rowAccessibilityActions(for: row), [.markAllRead, .newLabelInside, .renameFolder, .deleteFolder])
+        XCTAssertEqual(model.rowAccessibilityActions(for: row), [.markAllRead, .newLabelInside, .renameFolder, .moveFolder, .deleteFolder])
         XCTAssertEqual(model.rowAccessibilityActions(for: .folder(.role(accountID: 1, mailboxID: 10))), [.markAllRead])
         XCTAssertEqual(model.rowAccessibilityActions(for: .folder(.folderList(accountID: 2))), [.newFolder])
         await model.performRowAccessibilityAction(.renameFolder, on: row, at: .zero)
@@ -123,6 +213,8 @@ final class FolderManagementTests: XCTestCase {
     /// with the account and its list; Return creates it inside, with Undo.
     func testCreatingInsideALabel() async throws {
         let (service, model) = await makeApp()
+        model.sidebar.toggleFolderList(1)
+        model.sidebar.toggleLabel("Clients", account: 1)
         model.openFolderMenu(.folder(accountID: 1, mailboxID: 12), at: .zero)
         await model.chooseRowMenu(.newLabelInside)
         XCTAssertNil(model.rowMenu)
@@ -193,11 +285,12 @@ final class FolderManagementTests: XCTestCase {
 
     // MARK: Renaming
 
-    /// Rename keeps the id and the selection, moves the open state of the
+    /// Rename keeps the id and the selection, moves the closed state of the
     /// label and its sublabels, reads saved searches again, and Undo renames back.
     func testRenaming() async throws {
         let (service, model) = await makeApp()
-        model.sidebar.reveal(labelPath: "Clients/Acme", account: 1, delimiter: "/")
+        model.sidebar.toggleLabel("Clients", account: 1)
+        model.sidebar.toggleLabel("Clients/Acme", account: 1)
         await model.selectMailbox(12)
         model.openFolderMenu(.folder(accountID: 1, mailboxID: 12), at: .zero)
         await model.chooseRowMenu(.renameFolder)
@@ -211,17 +304,17 @@ final class FolderManagementTests: XCTestCase {
         XCTAssertEqual(model.sidebar.mailbox(id: 12)?.name, "Customers")
         XCTAssertEqual(model.sidebar.mailbox(id: 13)?.name, "Customers/Acme")
         XCTAssertEqual(model.sidebar.selection, .mailbox(id: 12))
-        XCTAssertTrue(model.sidebar.isLabelExpanded("Customers", account: 1))
-        XCTAssertTrue(model.sidebar.isLabelExpanded("Customers/Acme", account: 1))
-        XCTAssertFalse(model.sidebar.isLabelExpanded("Clients", account: 1))
+        XCTAssertFalse(model.sidebar.isLabelExpanded("Customers", account: 1))
+        XCTAssertFalse(model.sidebar.isLabelExpanded("Customers/Acme", account: 1))
+        XCTAssertTrue(model.sidebar.isLabelExpanded("Clients", account: 1))
         XCTAssertEqual(model.undo.offer?.label, "Renamed to “Customers”")
         XCTAssertEqual(model.savedSearches.items.map(\.query), ["in:Customers"], "saved searches are read again")
 
         await model.undoFromBar()
         XCTAssertEqual(service.folderCalls.last, "rename 12 Clients")
         XCTAssertEqual(model.sidebar.mailbox(id: 13)?.name, "Clients/Acme")
-        XCTAssertTrue(model.sidebar.isLabelExpanded("Clients", account: 1))
-        XCTAssertFalse(model.sidebar.isLabelExpanded("Customers", account: 1))
+        XCTAssertFalse(model.sidebar.isLabelExpanded("Clients", account: 1))
+        XCTAssertTrue(model.sidebar.isLabelExpanded("Customers", account: 1))
     }
 
     /// An unchanged name does nothing; a refusal keeps the old name and says why.
@@ -310,18 +403,17 @@ final class FolderManagementTests: XCTestCase {
     }
 
     /// Deleting the selected folder's parent goes to the account's Inbox,
-    /// drops the remembered open state and closes tabs on it.
+    /// drops the remembered closed state and closes tabs on it.
     func testDeletingTheSelectedFolderGoesToTheInbox() async throws {
         let (service, model) = await makeApp()
-        model.sidebar.reveal(labelPath: "Projects/Old", account: 2, delimiter: "/")
-        model.sidebar.reveal(labelPath: "Projects", account: 2, delimiter: "/")
+        model.sidebar.toggleLabel("Projects", account: 2)
         await model.selectMailbox(23)
         await model.deleteFolder(.folder(accountID: 2, mailboxID: 21))
         XCTAssertNotNil(model.folderDelete, "it has a subfolder")
         await model.confirmFolderDelete()
         XCTAssertEqual(service.folderCalls, ["delete 21"])
         XCTAssertEqual(model.sidebar.selection, .mailbox(id: 20))
-        XCTAssertFalse(model.sidebar.isLabelExpanded("Projects", account: 2))
+        XCTAssertTrue(model.sidebar.isLabelExpanded("Projects", account: 2))
         XCTAssertNil(model.sidebar.mailbox(id: 23))
     }
 
@@ -346,16 +438,50 @@ final class FolderManagementTests: XCTestCase {
 
     // MARK: Remembered state
 
-    /// Moving and forgetting the open parents by path.
-    func testExpandedStateMoves() async {
+    /// Moving, revealing and forgetting the closed parents by path.
+    func testClosedStateMoves() async {
         let (_, model) = await makeApp()
-        model.sidebar.reveal(labelPath: "Clients/Acme/Q1", account: 1, delimiter: "/")
-        XCTAssertEqual(model.sidebar.expandedLabels[1], ["Clients", "Clients/Acme", "Clients/Acme/Q1"])
-        model.sidebar.moveExpandedLabels(from: "Clients/Acme", to: "Clients/Acme Co", account: 1, delimiter: "/")
-        XCTAssertEqual(model.sidebar.expandedLabels[1], ["Clients", "Clients/Acme Co", "Clients/Acme Co/Q1"])
-        model.sidebar.forgetExpandedLabels(under: "Clients/Acme Co", account: 1, delimiter: "/")
-        XCTAssertEqual(model.sidebar.expandedLabels[1], ["Clients"])
-        model.sidebar.forgetExpandedLabels(under: "Clients", account: 1, delimiter: "/")
-        XCTAssertNil(model.sidebar.expandedLabels[1])
+        for path: String in ["Clients", "Clients/Acme", "Clients/Acme/Q1"] {
+            model.sidebar.toggleLabel(path, account: 1)
+        }
+        XCTAssertEqual(model.sidebar.collapsedLabels[1], ["Clients", "Clients/Acme", "Clients/Acme/Q1"])
+        model.sidebar.moveCollapsedLabels(from: "Clients/Acme", to: "Clients/Acme Co", account: 1, delimiter: "/")
+        XCTAssertEqual(model.sidebar.collapsedLabels[1], ["Clients", "Clients/Acme Co", "Clients/Acme Co/Q1"])
+        model.sidebar.reveal(labelPath: "Clients/Acme Co", account: 1, delimiter: "/")
+        XCTAssertEqual(model.sidebar.collapsedLabels[1], ["Clients/Acme Co/Q1"], "the parents open, what is under them stays")
+        model.sidebar.forgetCollapsedLabels(under: "Clients/Acme Co", account: 1, delimiter: "/")
+        XCTAssertNil(model.sidebar.collapsedLabels[1])
+    }
+
+    // MARK: The + button
+
+    /// The + names a new folder at the top of the list; offline it opens
+    /// the header's menu at its point, and closes it again.
+    func testPlusButton() async {
+        let (service, model) = await makeApp()
+        model.pressNewFolder(accountID: 1, menuPoint: .zero)
+        XCTAssertNil(model.rowMenu)
+        XCTAssertEqual(model.folderEdit.newRow?.accountID, 1)
+        XCTAssertNil(model.folderEdit.newRow?.parent)
+        model.folderEdit.text = "Taxes"
+        await model.commitFolderEdit()
+        XCTAssertEqual(service.folderCalls, ["create top Taxes"])
+
+        model.push.record(.pushDisconnected(accountId: 2, error: "timed out", retryIn: 40))
+        model.pressNewFolder(accountID: 2, menuPoint: CGPoint(x: 200, y: 300))
+        XCTAssertNil(model.folderEdit.edit)
+        XCTAssertEqual(model.rowMenuRing, .folder(.folderList(accountID: 2)))
+        XCTAssertEqual(model.rowMenu?.point, CGPoint(x: 200, y: 300))
+        XCTAssertEqual(menuTitles(model).first, "New Folder…")
+        model.pressNewFolder(accountID: 2, menuPoint: .zero)
+        XCTAssertNil(model.rowMenu)
+    }
+
+    /// The wording of the + and of a list without labels or folders.
+    func testEmptyListAndPlusWording() {
+        XCTAssertEqual(SidebarNewFolderButton.title(isLabel: true), "New Label")
+        XCTAssertEqual(SidebarNewFolderButton.title(isLabel: false), "New Folder")
+        XCTAssertEqual(SidebarNoFoldersRow.text(isLabel: true), "No labels yet")
+        XCTAssertEqual(SidebarNoFoldersRow.text(isLabel: false), "No folders yet")
     }
 }

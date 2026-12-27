@@ -1,9 +1,9 @@
-//! Folder management: what may be created, renamed or deleted, worked out
-//! from the store before anything goes to the server, and the local half of
-//! a rename.
+//! Folder management: what may be created, renamed, moved or deleted, worked
+//! out from the store before anything goes to the server, and the local half
+//! of a rename or a move.
 //!
 //! The sync engine (`rimu_sync::create_mailbox_in`, `rename_mailbox`,
-//! `delete_mailbox`) asks for a plan here, sends the command, and comes
+//! `move_mailbox`, `delete_mailbox`) asks for a plan here, sends the command, and comes
 //! back to record the result. See "Folder management" in
 //! `docs/architecture.md`.
 
@@ -31,12 +31,13 @@ pub enum MailboxNameProblem {
 }
 
 /// Why a folder change was refused. Each reads well after "Rename failed: ",
-/// "Delete failed: " or "Create failed: ".
+/// "Move failed: ", "Delete failed: " or "Create failed: ".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum FolderRefusal {
     /// The folder (or one below it) is a special folder of the account
     /// (Inbox, Sent, Drafts, Trash, Spam, Archive, All Mail) or one of
-    /// Gmail's own; on Gmail, also creating inside a special folder.
+    /// Gmail's own; on Gmail, also creating inside a special folder or
+    /// moving into one.
     #[error("this is a special folder of the mail service")]
     Protected,
     /// A queued change (a move, a flag, a label) or a message waiting for
@@ -49,6 +50,9 @@ pub enum FolderRefusal {
     /// A folder of that name already exists in the same place.
     #[error("a folder with this name already exists here")]
     Exists,
+    /// The folder would be moved into itself or a folder inside it.
+    #[error("a folder cannot be moved into itself")]
+    IntoItself,
 }
 
 /// The words for a refused name.
@@ -72,7 +76,22 @@ pub struct CreatePlan {
     pub delimiter: Option<char>,
 }
 
-/// A folder to rename, as worked out by [`Core::plan_rename`].
+/// Where a folder is moved to ([`Core::plan_move`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MoveParent {
+    /// The top level, where [`Core::plan_create`] puts a folder without a
+    /// parent.
+    TopLevel,
+    /// Inside a stored folder.
+    Mailbox(MailboxId),
+    /// Inside the folder of this full name, as people read it (decoded, with
+    /// the server's delimiter between its levels). It need not be a mailbox:
+    /// a server can have "Alarm.com/Notion" and list no "Alarm.com".
+    Named(String),
+}
+
+/// A folder to rename or to move, as worked out by [`Core::plan_rename`] or
+/// [`Core::plan_move`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenamePlan {
     /// The folder as stored now.
@@ -84,7 +103,7 @@ pub struct RenamePlan {
 }
 
 impl RenamePlan {
-    /// Whether the new name is the one it has: nothing to do.
+    /// Whether the new full name is the one it has: nothing to do.
     ///
     /// Returns true when the names are equal.
     pub fn unchanged(&self) -> bool {
@@ -127,13 +146,17 @@ fn is_gmail(account: &Account, mailboxes: &[Mailbox]) -> bool {
 /// Whether a folder belongs to the mail service rather than the user.
 ///
 /// Inputs: the folder and its delimiter. Returns true for a folder with a
-/// role, Gmail's container and the folders directly in it (its system
-/// labels: Important, Starred and the like).
+/// role and for Gmail's own ([`is_gmails_own`]).
 fn is_protected(mailbox: &Mailbox, delimiter: char) -> bool {
-    if mailbox.role.is_some() {
-        return true;
-    }
-    let name = decode_mailbox_name(&mailbox.name);
+    mailbox.role.is_some() || is_gmails_own(&decode_mailbox_name(&mailbox.name), delimiter)
+}
+
+/// Whether a full name is one Gmail keeps for itself.
+///
+/// Inputs: the name as people read it and the delimiter in it. Returns true
+/// for Gmail's container and the folders directly in it (its system labels:
+/// Important, Starred and the like).
+fn is_gmails_own(name: &str, delimiter: char) -> bool {
     GMAIL_CONTAINERS.iter().any(|container| {
         name == *container
             || name
@@ -149,8 +172,15 @@ fn is_protected(mailbox: &Mailbox, delimiter: char) -> bool {
 /// the hierarchy it goes into. Returns the name in modified UTF-7, or the
 /// problem.
 fn checked_leaf(name: &str, delimiter: char) -> std::result::Result<String, MailboxNameProblem> {
-    let name = name.trim();
-    if name.is_empty() {
+    checked_level(name.trim(), delimiter)
+}
+
+/// Check one level of a folder's full name and write it for the server.
+///
+/// Inputs: the level's name, taken as it is, and the delimiter of the
+/// hierarchy. Returns the name in modified UTF-7, or the problem.
+fn checked_level(name: &str, delimiter: char) -> std::result::Result<String, MailboxNameProblem> {
+    if name.trim().is_empty() {
         return Err(MailboxNameProblem::Empty);
     }
     if name.chars().any(char::is_control) {
@@ -201,14 +231,87 @@ impl NameComparison {
     }
 }
 
+/// Where a folder is created or moved to.
+#[derive(Debug)]
+struct Place {
+    /// The full name, in modified UTF-7, of the folder it goes into, or
+    /// `None` for the top level.
+    parent: Option<String>,
+    /// Whether that folder belongs to the mail service ([`is_protected`]).
+    protected: bool,
+    /// The server's delimiter there, when known.
+    known_delimiter: Option<char>,
+}
+
+impl Place {
+    /// The delimiter names are built with there.
+    ///
+    /// Returns the server's, or `/` while it is unknown.
+    fn delimiter(&self) -> char {
+        self.known_delimiter.unwrap_or(rimu_store::FALLBACK_DELIMITER)
+    }
+
+    /// Refuse a place that takes no folders.
+    ///
+    /// Input: whether the account is on Gmail ([`is_gmail`]). Returns
+    /// [`FolderRefusal::Protected`] for a special folder on Gmail; elsewhere
+    /// the server decides.
+    fn check(&self, gmail: bool) -> std::result::Result<(), FolderRefusal> {
+        if gmail && self.protected {
+            return Err(FolderRefusal::Protected);
+        }
+        Ok(())
+    }
+
+    /// Whether it is a folder or lies inside it.
+    ///
+    /// Inputs: the folder's full name in modified UTF-7, its delimiter and
+    /// how names are compared. Returns true when it does.
+    fn is_within(&self, folder: &str, delimiter: char, comparison: NameComparison) -> bool {
+        let folder = comparison.key(folder);
+        self.parent
+            .as_ref()
+            .map(|parent| comparison.key(parent))
+            .is_some_and(|parent| parent == folder || is_below(&parent, &folder, delimiter))
+    }
+
+    /// The full name of a folder there.
+    ///
+    /// Input: the folder's own name in modified UTF-7. Returns the full name:
+    /// the parent's, the delimiter and `leaf`, or `leaf` alone at the top
+    /// level (a personal namespace such as `INBOX.` is not added).
+    fn full_name(&self, leaf: &str) -> String {
+        match &self.parent {
+            Some(parent) => format!("{parent}{}{leaf}", self.delimiter()),
+            None => leaf.to_string(),
+        }
+    }
+}
+
+/// A folder with those below it, unless it has to stay as it is.
+///
+/// Inputs: the account's mailboxes, the account and the folder. Returns the
+/// folder first, then its stored subfolders in tree order, with the
+/// delimiter of its hierarchy; [`FolderRefusal::Protected`] when one of them
+/// is a special folder, `NotFound` when the folder is not the account's.
+fn changeable_tree(mailboxes: &[Mailbox], account: AccountId, mailbox: MailboxId) -> Result<(Vec<Mailbox>, char)> {
+    let row = mailbox_of(mailboxes, account, mailbox)?;
+    let delimiter = delimiter_for(&row, mailboxes);
+    let subtree = subtree_of(&row, mailboxes);
+    if subtree.iter().any(|m| is_protected(m, delimiter)) {
+        return Err(FolderRefusal::Protected.into());
+    }
+    Ok((subtree, delimiter))
+}
+
 /// Whether a full name is taken: it is the Inbox's (`INBOX` in any letter
 /// case at the top level, on every account, since IMAP reads that name
 /// without case), a stored folder has it, or a stored folder lies below it
 /// (a container the server lists as not selectable).
 ///
 /// Inputs: the account's mailboxes, the name in modified UTF-7, the
-/// delimiter, the folders to leave out (the one being renamed and those
-/// below it, which move with it) and how names are compared. Returns true
+/// delimiter, the folders to leave out (the one being renamed or moved and
+/// those below it, which move with it) and how names are compared. Returns true
 /// when taken.
 fn name_taken(
     mailboxes: &[Mailbox],
@@ -240,6 +343,68 @@ fn mailbox_of(mailboxes: &[Mailbox], account: AccountId, id: MailboxId) -> Resul
 }
 
 impl Core {
+    /// Look up where a folder is to be created or moved to.
+    ///
+    /// Inputs: the account's mailboxes, the account and the parent. The
+    /// delimiter is the parent's, else the account's
+    /// ([`rimu_store::Store::account_delimiter`]). A parent given by the
+    /// exact name of a mailbox is that mailbox; for another name every level
+    /// is checked and encoded as a new folder's name is ([`checked_level`]).
+    /// Returns the place, `NotFound` for a mailbox that is not the
+    /// account's, or [`FolderRefusal::NameInvalid`].
+    fn place(&self, mailboxes: &[Mailbox], account: AccountId, parent: &MoveParent) -> Result<Place> {
+        let of_account = self.store().account_delimiter(account)?;
+        let inside = |mailbox: &Mailbox| {
+            let known_delimiter = mailbox.delimiter.or(of_account);
+            let protected = is_protected(mailbox, known_delimiter.unwrap_or(rimu_store::FALLBACK_DELIMITER));
+            Place { parent: Some(mailbox.name.clone()), protected, known_delimiter }
+        };
+        match parent {
+            MoveParent::TopLevel => Ok(Place { parent: None, protected: false, known_delimiter: of_account }),
+            MoveParent::Mailbox(id) => Ok(inside(&mailbox_of(mailboxes, account, *id)?)),
+            MoveParent::Named(name) => {
+                if let Some(mailbox) = mailboxes.iter().find(|m| decode_mailbox_name(&m.name) == *name) {
+                    return Ok(inside(mailbox));
+                }
+                let delimiter = of_account.unwrap_or(rimu_store::FALLBACK_DELIMITER);
+                let levels: std::result::Result<Vec<String>, MailboxNameProblem> =
+                    name.split(delimiter).map(|level| checked_level(level, delimiter)).collect();
+                Ok(Place {
+                    parent: Some(levels.map_err(FolderRefusal::NameInvalid)?.join(&delimiter.to_string())),
+                    protected: is_gmails_own(name, delimiter),
+                    known_delimiter: of_account,
+                })
+            }
+        }
+    }
+
+    /// Refuse a change of a folder's full name that cannot be made yet or
+    /// whose new name is taken.
+    ///
+    /// Inputs: the account's mailboxes, the folder and those below it, the
+    /// new full name in modified UTF-7, the delimiter in it and whether the
+    /// account is on Gmail ([`is_gmail`]). Returns [`FolderRefusal::Busy`]
+    /// when local work waits on one of the folders, and
+    /// [`FolderRefusal::Exists`] when a folder outside them has the name
+    /// ([`name_taken`]).
+    fn check_new_name(
+        &self,
+        mailboxes: &[Mailbox],
+        subtree: &[Mailbox],
+        new_wire_name: &str,
+        delimiter: char,
+        gmail: bool,
+    ) -> Result<()> {
+        let ids: Vec<MailboxId> = subtree.iter().map(|m| m.id).collect();
+        if self.store().mailboxes_have_local_work(&ids)? {
+            return Err(FolderRefusal::Busy.into());
+        }
+        if name_taken(mailboxes, new_wire_name, delimiter, &ids, NameComparison::for_account(gmail)) {
+            return Err(FolderRefusal::Exists.into());
+        }
+        Ok(())
+    }
+
     /// Work out a new folder's full name, refusing what cannot be created.
     ///
     /// Inputs: the account, the folder to create it in (`None` for the top
@@ -254,30 +419,15 @@ impl Core {
     pub fn plan_create(&self, account: AccountId, parent: Option<MailboxId>, name: &str) -> Result<CreatePlan> {
         let row = self.store().account(account)?;
         let mailboxes = self.store().mailboxes(account)?;
-        let parent = parent.map(|id| mailbox_of(&mailboxes, account, id)).transpose()?;
-        let known = match &parent {
-            Some(parent) => parent.delimiter.or_else(|| self.store().account_delimiter(account).ok().flatten()),
-            None => self.store().account_delimiter(account)?,
-        };
-        let delimiter = match &parent {
-            Some(parent) => delimiter_for(parent, &mailboxes),
-            None => known.unwrap_or(rimu_store::FALLBACK_DELIMITER),
-        };
-        let leaf = checked_leaf(name, delimiter).map_err(FolderRefusal::NameInvalid)?;
+        let place = self.place(&mailboxes, account, &parent.map_or(MoveParent::TopLevel, MoveParent::Mailbox))?;
+        let leaf = checked_leaf(name, place.delimiter()).map_err(FolderRefusal::NameInvalid)?;
         let gmail = is_gmail(&row, &mailboxes);
-        if let Some(parent) = &parent {
-            if gmail && is_protected(parent, delimiter) {
-                return Err(FolderRefusal::Protected.into());
-            }
-        }
-        let wire_name = match &parent {
-            Some(parent) => format!("{}{delimiter}{leaf}", parent.name),
-            None => leaf,
-        };
-        if name_taken(&mailboxes, &wire_name, delimiter, &[], NameComparison::for_account(gmail)) {
+        place.check(gmail)?;
+        let wire_name = place.full_name(&leaf);
+        if name_taken(&mailboxes, &wire_name, place.delimiter(), &[], NameComparison::for_account(gmail)) {
             return Err(FolderRefusal::Exists.into());
         }
-        Ok(CreatePlan { wire_name, delimiter: known })
+        Ok(CreatePlan { wire_name, delimiter: place.known_delimiter })
     }
 
     /// Work out a folder's new full name, refusing what cannot be renamed.
@@ -296,12 +446,8 @@ impl Core {
     pub fn plan_rename(&self, account: AccountId, mailbox: MailboxId, name: &str) -> Result<RenamePlan> {
         let account_row = self.store().account(account)?;
         let mailboxes = self.store().mailboxes(account)?;
-        let row = mailbox_of(&mailboxes, account, mailbox)?;
-        let delimiter = delimiter_for(&row, &mailboxes);
-        let subtree = subtree_of(&row, &mailboxes);
-        if subtree.iter().any(|m| is_protected(m, delimiter)) {
-            return Err(FolderRefusal::Protected.into());
-        }
+        let (subtree, delimiter) = changeable_tree(&mailboxes, account, mailbox)?;
+        let row = subtree[0].clone();
         let leaf = checked_leaf(name, delimiter).map_err(FolderRefusal::NameInvalid)?;
         let new_wire_name = match row.name.rsplit_once(delimiter) {
             Some((parent, _)) => format!("{parent}{delimiter}{leaf}"),
@@ -311,14 +457,51 @@ impl Core {
         if plan.unchanged() {
             return Ok(plan);
         }
-        let ids: Vec<MailboxId> = subtree.iter().map(|m| m.id).collect();
-        if self.store().mailboxes_have_local_work(&ids)? {
-            return Err(FolderRefusal::Busy.into());
+        let gmail = is_gmail(&account_row, &mailboxes);
+        self.check_new_name(&mailboxes, &subtree, &plan.new_wire_name, delimiter, gmail)?;
+        Ok(plan)
+    }
+
+    /// Work out a folder's full name inside another parent, refusing what
+    /// cannot be moved there.
+    ///
+    /// Inputs: the account, the folder and where to move it
+    /// ([`MoveParent`]). Looks at the store only. The folder's own name stays
+    /// as the server lists it. Refused: a special or busy folder, as
+    /// [`Core::plan_rename`] refuses it; the folder itself or one below it as
+    /// the parent, also one that is no mailbox
+    /// ([`FolderRefusal::IntoItself`]); on Gmail a special folder as the
+    /// parent; a parent's name with a level that is empty or has a control
+    /// character in it; a name that is taken there, compared as for a rename;
+    /// and a name with the new parent's delimiter in it, when that
+    /// is another one than the folder's. Changes that wait in the new parent
+    /// do not matter, since its name stays. Returns the plan, for
+    /// [`Core::record_rename`] ([`RenamePlan::unchanged`] when the folder is
+    /// there already), or [`CoreError::Folder`] (`NotFound` for a folder or
+    /// a parent that is not the account's).
+    pub fn plan_move(&self, account: AccountId, mailbox: MailboxId, parent: &MoveParent) -> Result<RenamePlan> {
+        let account_row = self.store().account(account)?;
+        let mailboxes = self.store().mailboxes(account)?;
+        let (subtree, delimiter) = changeable_tree(&mailboxes, account, mailbox)?;
+        let place = self.place(&mailboxes, account, parent)?;
+        let gmail = is_gmail(&account_row, &mailboxes);
+        if place.is_within(&subtree[0].name, delimiter, NameComparison::for_account(gmail)) {
+            return Err(FolderRefusal::IntoItself.into());
         }
-        let comparison = NameComparison::for_account(is_gmail(&account_row, &mailboxes));
-        if name_taken(&mailboxes, &plan.new_wire_name, delimiter, &ids, comparison) {
-            return Err(FolderRefusal::Exists.into());
+        let row = subtree[0].clone();
+        let leaf = row.name.rsplit_once(delimiter).map_or(row.name.as_str(), |(_, leaf)| leaf);
+        let new_wire_name = place.full_name(leaf);
+        let splits = leaf.contains(place.delimiter());
+        let plan = RenamePlan { mailbox: row, new_wire_name, delimiter };
+        if plan.unchanged() {
+            return Ok(plan);
         }
+        place.check(gmail)?;
+        if splits {
+            let problem = MailboxNameProblem::ContainsDelimiter(place.delimiter());
+            return Err(FolderRefusal::NameInvalid(problem).into());
+        }
+        self.check_new_name(&mailboxes, &subtree, &plan.new_wire_name, place.delimiter(), gmail)?;
         Ok(plan)
     }
 
@@ -329,12 +512,7 @@ impl Core {
     /// the folder with the stored folders below it.
     pub fn plan_delete(&self, account: AccountId, mailbox: MailboxId) -> Result<DeletePlan> {
         let mailboxes = self.store().mailboxes(account)?;
-        let row = mailbox_of(&mailboxes, account, mailbox)?;
-        let delimiter = delimiter_for(&row, &mailboxes);
-        let subtree = subtree_of(&row, &mailboxes);
-        if subtree.iter().any(|m| is_protected(m, delimiter)) {
-            return Err(FolderRefusal::Protected.into());
-        }
+        let (subtree, delimiter) = changeable_tree(&mailboxes, account, mailbox)?;
         let ids: Vec<MailboxId> = subtree.iter().map(|m| m.id).collect();
         if self.store().mailboxes_have_local_work(&ids)? {
             return Err(FolderRefusal::Busy.into());
@@ -342,9 +520,9 @@ impl Core {
         Ok(DeletePlan { subtree, delimiter })
     }
 
-    /// Record a rename the server carried out.
+    /// Record a rename or a move the server carried out.
     ///
-    /// Input: the plan the rename was sent with. Renames the folder and the
+    /// Input: the plan its `RENAME` was sent with. Renames the folder and the
     /// stored folders below it, and rewrites every saved search whose `in:`
     /// or `folder:` term names the folder or one below it (by its full
     /// name as people read it, or as the server lists it; letter case
@@ -376,7 +554,8 @@ impl Core {
     }
 }
 
-/// What a `label:` that names a renamed folder, or one below it, says now.
+/// What a `label:` that names a renamed or moved folder, or one below it,
+/// says after the change.
 ///
 /// Inputs: the label as typed, the folder's full name before and after, as
 /// people read them, and the delimiter in them. The label can be written in
@@ -433,6 +612,275 @@ mod tests {
             highestmodseq: None,
             delimiter: Some('/'),
         }
+    }
+
+    /// A core with one account whose mailboxes have the given names and
+    /// roles, all listed with `delimiter`.
+    fn core_with(
+        delimiter: Option<char>,
+        mailboxes: &[(&str, Option<rimu_store::MailboxRole>)],
+    ) -> (tempfile::TempDir, Core, AccountId) {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path()).unwrap();
+        let account = core.store().add_account("me@example.com", "Me").unwrap();
+        for (name, role) in mailboxes {
+            core.store().upsert_listed_mailbox(account, name, *role, delimiter).unwrap();
+        }
+        (dir, core, account)
+    }
+
+    /// The id of the mailbox with the given server name.
+    fn id_of(core: &Core, account: AccountId, name: &str) -> MailboxId {
+        core.store().mailboxes(account).unwrap().into_iter().find(|m| m.name == name).unwrap().id
+    }
+
+    /// The full name a move into a mailbox (by its server name, `None` for
+    /// the top level) is planned to give a folder, or its refusal.
+    fn moved(
+        core: &Core,
+        account: AccountId,
+        folder: &str,
+        parent: Option<&str>,
+    ) -> std::result::Result<String, FolderRefusal> {
+        let parent = parent.map_or(MoveParent::TopLevel, |name| MoveParent::Mailbox(id_of(core, account, name)));
+        moved_to(core, account, folder, &parent)
+    }
+
+    /// The full name a move is planned to give a folder, or its refusal.
+    fn moved_to(
+        core: &Core,
+        account: AccountId,
+        folder: &str,
+        parent: &MoveParent,
+    ) -> std::result::Result<String, FolderRefusal> {
+        match core.plan_move(account, id_of(core, account, folder), parent) {
+            Ok(plan) => {
+                assert_eq!(plan.mailbox.name, folder);
+                assert_eq!(plan.unchanged(), plan.new_wire_name == folder);
+                Ok(plan.new_wire_name)
+            }
+            Err(CoreError::Folder(refusal)) => Err(refusal),
+            Err(other) => panic!("{folder} into {parent:?}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_move_keeps_the_folders_own_name_and_changes_its_parent() {
+        for d in ['/', '.'] {
+            let path = |parts: &[&str]| parts.join(&d.to_string());
+            // "&AGE-" is "a" in a form nobody writes: decoding it and
+            // encoding it again would change it.
+            let (deep, odd) = (path(&["Work", "2026", "Q1"]), path(&["Work", "&AGE-"]));
+            let (_dir, core, account) = core_with(
+                Some(d),
+                &[("INBOX", Some(rimu_store::MailboxRole::Inbox)), ("Work", None), (&path(&["Work", "2026"]), None)],
+            );
+            for name in [&deep, &odd, "Clients", &path(&["Clients", "Acme"]), "Work 2025"] {
+                core.store().upsert_listed_mailbox(account, name, None, Some(d)).unwrap();
+            }
+            let to = |folder: &str, parent: Option<&str>| moved(&core, account, folder, parent);
+            assert_eq!(to("Work", Some("Clients")), Ok(path(&["Clients", "Work"])));
+            assert_eq!(to(&deep, Some(&path(&["Clients", "Acme"]))), Ok(path(&["Clients", "Acme", "Q1"])));
+            assert_eq!(to(&deep, Some("Work")), Ok(path(&["Work", "Q1"])), "up, past its parent");
+            assert_eq!(to(&deep, None), Ok("Q1".to_string()));
+            assert_eq!(to(&odd, None), Ok("&AGE-".to_string()));
+            assert_eq!(to(&odd, Some("Clients")), Ok(path(&["Clients", "&AGE-"])));
+            // The start of the name is the same, but it is another folder.
+            assert_eq!(to("Work", Some("Work 2025")), Ok(path(&["Work 2025", "Work"])));
+            // Outside Gmail the server decides about its special folders.
+            assert_eq!(to("Work", Some("INBOX")), Ok(path(&["INBOX", "Work"])));
+            // Already there.
+            assert_eq!(to("Work", None), Ok("Work".to_string()));
+            assert_eq!(to(&deep, Some(&path(&["Work", "2026"]))), Ok(deep.clone()));
+        }
+    }
+
+    #[test]
+    fn a_folder_is_not_moved_into_itself_or_a_folder_inside_it() {
+        let (_dir, core, account) = core_with(Some('/'), &[("A", None), ("A/b", None), ("A/b/c", None)]);
+        for parent in ["A", "A/b", "A/b/c"] {
+            assert_eq!(moved(&core, account, "A", Some(parent)), Err(FolderRefusal::IntoItself), "{parent}");
+        }
+        assert_eq!(moved(&core, account, "A/b", Some("A/b/c")), Err(FolderRefusal::IntoItself));
+        assert_eq!(FolderRefusal::IntoItself.to_string(), "a folder cannot be moved into itself");
+    }
+
+    #[test]
+    fn special_folders_stay_where_they_are() {
+        use rimu_store::MailboxRole;
+        let boxes = [
+            ("INBOX", Some(MailboxRole::Inbox)),
+            ("Mail", None),
+            ("Mail/Old", None),
+            ("Mail/Old/Sent", Some(MailboxRole::Sent)),
+            ("Work", None),
+        ];
+        let (_dir, core, account) = core_with(Some('/'), &boxes);
+        for folder in ["INBOX", "Mail", "Mail/Old", "Mail/Old/Sent"] {
+            assert_eq!(moved(&core, account, folder, Some("Work")), Err(FolderRefusal::Protected), "{folder}");
+        }
+        assert_eq!(moved(&core, account, "Mail/Old", None), Err(FolderRefusal::Protected));
+        assert_eq!(moved(&core, account, "Work", Some("Mail/Old/Sent")), Ok("Mail/Old/Sent/Work".to_string()));
+    }
+
+    #[test]
+    fn on_gmail_a_label_is_not_moved_into_a_special_one() {
+        use rimu_store::MailboxRole;
+        let boxes = [
+            ("INBOX", Some(MailboxRole::Inbox)),
+            ("[Gmail]/All Mail", Some(MailboxRole::All)),
+            ("[Gmail]/Important", None),
+            ("[Gmail]/Important/Mine", None),
+            ("Work", None),
+        ];
+        let (_dir, core, account) = core_with(Some('/'), &boxes);
+        for parent in ["INBOX", "[Gmail]/All Mail", "[Gmail]/Important"] {
+            assert_eq!(moved(&core, account, "Work", Some(parent)), Err(FolderRefusal::Protected), "{parent}");
+        }
+        assert_eq!(moved(&core, account, "[Gmail]/Important", Some("Work")), Err(FolderRefusal::Protected));
+        let mine = "[Gmail]/Important/Mine";
+        assert_eq!(moved(&core, account, mine, Some("Work")), Ok("Work/Mine".to_string()));
+        assert_eq!(moved(&core, account, mine, Some("[Gmail]/Important")), Ok(mine.to_string()), "already there");
+    }
+
+    #[test]
+    fn a_name_taken_in_the_new_place_is_refused() {
+        let boxes = [
+            ("A", None),
+            ("A/x", None),
+            ("B", None),
+            ("B/X", None),
+            ("B/inbox", None),
+            ("C/x/deep", None),
+            ("x", None),
+        ];
+        let (_dir, core, account) = core_with(Some('/'), &boxes);
+        assert_eq!(moved(&core, account, "A/x", None), Err(FolderRefusal::Exists));
+        assert_eq!(moved(&core, account, "x", Some("A")), Err(FolderRefusal::Exists));
+        assert_eq!(moved(&core, account, "B/inbox", None), Err(FolderRefusal::Exists), "the Inbox has that name");
+        assert_eq!(moved(&core, account, "A/x", Some("B")), Ok("B/x".to_string()), "letter case counts");
+        core.store().set_imap_server(account, "imap.gmail.com", 993).unwrap();
+        assert_eq!(moved(&core, account, "A/x", Some("B")), Err(FolderRefusal::Exists), "not on Gmail");
+        // The store knows "C/x" only from the folder inside it.
+        core.store().upsert_listed_mailbox(account, "C", None, Some('/')).unwrap();
+        assert_eq!(moved(&core, account, "x", Some("C")), Err(FolderRefusal::Exists));
+    }
+
+    #[test]
+    fn a_moved_folders_own_subfolders_do_not_take_its_new_name() {
+        // "A" is a container the store does not have.
+        let (_dir, core, account) = core_with(Some('/'), &[("A/A", None), ("A/A/A", None)]);
+        assert_eq!(moved(&core, account, "A/A", None), Ok("A".to_string()));
+        core.store().upsert_listed_mailbox(account, "A", None, Some('/')).unwrap();
+        assert_eq!(moved(&core, account, "A/A", None), Err(FolderRefusal::Exists));
+    }
+
+    #[test]
+    fn a_folder_with_waiting_changes_is_not_moved_but_can_take_others() {
+        let (_dir, core, account) = core_with(Some('/'), &[("A", None), ("A/b", None), ("B", None), ("C", None)]);
+        let (from, to) = (id_of(&core, account, "C"), id_of(&core, account, "A/b"));
+        let location = rimu_store::Location { mailbox: from, uid: 1, flags: Default::default(), modseq: None };
+        let doc = core.ingest(&location, b"Message-ID: <1@x>\r\nSubject: Hi\r\n\r\nHello.\r\n").unwrap().doc_id;
+        core.store().enqueue_move(from, doc, to, i64::MAX / 4, 0).unwrap();
+        for folder in ["A", "A/b", "C"] {
+            assert_eq!(moved(&core, account, folder, Some("B")), Err(FolderRefusal::Busy), "{folder}");
+        }
+        assert_eq!(moved(&core, account, "A", None), Ok("A".to_string()), "already there");
+        assert_eq!(moved(&core, account, "B", Some("A/b")), Ok("A/b/B".to_string()));
+    }
+
+    #[test]
+    fn a_folder_and_its_new_parent_are_the_accounts_own() {
+        let (_dir, core, account) = core_with(Some('/'), &[("A", None)]);
+        let other = core.store().add_account("other@example.com", "Other").unwrap();
+        let theirs = core.store().upsert_listed_mailbox(other, "B", None, Some('/')).unwrap();
+        let ours = id_of(&core, account, "A");
+        let cases = [
+            (ours, MoveParent::Mailbox(theirs)),
+            (ours, MoveParent::Mailbox(MailboxId(999))),
+            (theirs, MoveParent::TopLevel),
+            (theirs, MoveParent::Mailbox(ours)),
+            (theirs, MoveParent::Named("A".into())),
+        ];
+        for (folder, parent) in cases {
+            let refused = core.plan_move(account, folder, &parent).unwrap_err();
+            assert!(matches!(refused, CoreError::Store(rimu_store::StoreError::NotFound(_))), "{refused:?}");
+        }
+    }
+
+    /// A move to a parent given by its name.
+    fn named(
+        core: &Core,
+        account: AccountId,
+        folder: &str,
+        parent: &str,
+    ) -> std::result::Result<String, FolderRefusal> {
+        moved_to(core, account, folder, &MoveParent::Named(parent.into()))
+    }
+
+    #[test]
+    fn a_parent_that_is_no_mailbox_is_given_by_its_name() {
+        let boxes = [("Alarm.com/Notion", None), ("Notes", None), ("Work", None), ("Work/a", None)];
+        let (_dir, core, account) = core_with(Some('/'), &boxes);
+        assert_eq!(named(&core, account, "Notes", "Alarm.com"), Ok("Alarm.com/Notes".to_string()));
+        assert_eq!(named(&core, account, "Alarm.com/Notion", "Alarm.com"), Ok("Alarm.com/Notion".to_string()));
+        assert_eq!(named(&core, account, "Notes", "Gone/Счета"), Ok("Gone/&BCEERwQ1BEIEMA-/Notes".to_string()));
+        // Kept as it is, spaces too: it is a name the server gave.
+        assert_eq!(named(&core, account, "Notes", "R&D "), Ok("R&-D /Notes".to_string()));
+        // Every level is checked as a typed name is.
+        for (parent, problem) in [
+            ("", MailboxNameProblem::Empty),
+            ("Gone//x", MailboxNameProblem::Empty),
+            ("Gone/", MailboxNameProblem::Empty),
+            ("Gone/ /x", MailboxNameProblem::Empty),
+            ("Gone/a\tb", MailboxNameProblem::ControlCharacter),
+        ] {
+            assert_eq!(named(&core, account, "Notes", parent), Err(FolderRefusal::NameInvalid(problem)), "{parent:?}");
+        }
+        // Into itself, also when that folder is no mailbox.
+        for parent in ["Work", "Work/a", "Work/gone", "Work/gone/deeper"] {
+            assert_eq!(named(&core, account, "Work", parent), Err(FolderRefusal::IntoItself), "{parent}");
+        }
+        assert_eq!(named(&core, account, "Work", "Work gone"), Ok("Work gone/Work".to_string()));
+        // The name is taken by a folder the store has below that parent.
+        core.store().upsert_listed_mailbox(account, "Notion", None, Some('/')).unwrap();
+        assert_eq!(named(&core, account, "Notion", "Alarm.com"), Err(FolderRefusal::Exists));
+    }
+
+    #[test]
+    fn a_parent_named_as_a_mailbox_is_that_mailbox() {
+        use rimu_store::MailboxRole;
+        // "&AGE-" reads as "a", which would be written "a".
+        let boxes = [("INBOX", Some(MailboxRole::Inbox)), ("&AGE-", None), ("Work", None), ("[Gmail]/Starred", None)];
+        let (_dir, core, account) = core_with(Some('/'), &boxes);
+        assert_eq!(named(&core, account, "Work", "a"), Ok("&AGE-/Work".to_string()));
+        // The account is on Gmail by its container, which is no mailbox.
+        for parent in ["INBOX", "[Gmail]/Starred", "[Gmail]", "[Gmail]/Gone"] {
+            assert_eq!(named(&core, account, "Work", parent), Err(FolderRefusal::Protected), "{parent}");
+        }
+    }
+
+    #[test]
+    fn on_gmail_letter_case_does_not_hide_that_a_parent_is_the_label_itself() {
+        let (_dir, core, account) = core_with(Some('/'), &[("Work", None), ("[Gmail]/Starred", None)]);
+        assert_eq!(named(&core, account, "Work", "work/gone"), Err(FolderRefusal::IntoItself));
+        let (_dir, core, account) = core_with(Some('/'), &[("Work", None)]);
+        assert_eq!(named(&core, account, "Work", "work/gone"), Ok("work/gone/Work".to_string()));
+    }
+
+    #[test]
+    fn a_move_uses_the_delimiter_a_folder_created_there_would_get() {
+        // No delimiter known: the same name as creating inside gives.
+        let (_dir, core, account) = core_with(None, &[("A", None), ("B", None)]);
+        let created = core.plan_create(account, Some(id_of(&core, account, "B")), "A").unwrap();
+        assert_eq!(moved(&core, account, "A", Some("B")), Ok(created.wire_name));
+        // Two hierarchies with delimiters of their own.
+        core.store().upsert_listed_mailbox(account, "Shared", None, Some('.')).unwrap();
+        core.store().upsert_listed_mailbox(account, "C/v1.2", None, Some('/')).unwrap();
+        core.store().upsert_listed_mailbox(account, "C/plain", None, Some('/')).unwrap();
+        assert_eq!(moved(&core, account, "C/plain", Some("Shared")), Ok("Shared.plain".to_string()));
+        let split = FolderRefusal::NameInvalid(MailboxNameProblem::ContainsDelimiter('.'));
+        assert_eq!(moved(&core, account, "C/v1.2", Some("Shared")), Err(split));
     }
 
     #[test]
