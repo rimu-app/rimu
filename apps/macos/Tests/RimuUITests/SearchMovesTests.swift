@@ -890,6 +890,23 @@ final class SearchMovesTests: XCTestCase {
         XCTAssertEqual(selected(model), [1, 2, 3, 4, 5])
     }
 
+    /// Rows that stay without being found show what they are now too: Star on
+    /// messages that are all starred by then takes the stars away.
+    func testStarAfterAllWereStarredElsewhere() async {
+        let (service, model) = await makeApp(searching: "mail is:unread", unread: [1, 2, 3, 4, 5], pageSize: 2)
+        await model.open(1)
+        await model.open(2)
+        for id: UInt64 in 1...5 {
+            service.updateMessage(id) { $0.isStarred = true }
+        }
+        await model.perform(.selectAll)
+        XCTAssertEqual(selected(model), [1, 2, 3, 4, 5])
+        XCTAssertEqual(model.list.rows.filter { !$0.isStarred }.map(\.id), [])
+        XCTAssertEqual(model.list.rows.filter(\.isRead).map(\.id), [1, 2])
+        await model.perform(.toggleStar)
+        XCTAssertEqual((1...5).filter { service.message($0)?.isStarred == true }, [])
+    }
+
     /// Mail that went to another folder and is still found: Select All takes
     /// it as it is now, so that the next command reaches it there.
     func testSelectAllAfterAMoveToAnotherFolder() async {

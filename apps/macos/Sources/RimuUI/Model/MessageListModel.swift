@@ -506,10 +506,15 @@ public final class MessageListModel {
         ///   - read: The same, as it is held against the rows.
         ///   - listed: The rows listed.
         ///   - left: Those of them that leave.
-        init(_ page: Page, read: SearchRead, into listed: [MessageRow], without left: Set<UInt64> = []) {
+        ///   - kept: Those that stay without being found, as they are now.
+        init(
+            _ page: Page, read: SearchRead, into listed: [MessageRow], without left: Set<UInt64> = [],
+            keeping kept: [UInt64: MessageRow] = [:]
+        ) {
             self.page = page
             offset = read.offset
-            rows = read.merged(into: listed.filter { !left.contains($0.id) })
+            rows = read.merged(
+                into: listed.filter { !left.contains($0.id) }.map { row in kept[row.id].map(row.updated(to:)) ?? row })
             reachesEnd = read.reachesEnd
             keptCount = read.keptCount(in: rows)
         }
@@ -584,7 +589,9 @@ public final class MessageListModel {
                 return nil
             }
             let (edits, reload): (Int, Int) = (self.edits, shownReload)
-            var left: Set<UInt64> = try await leaving(read.gone(from: rows), from: source)
+            let missing: Set<UInt64> = read.gone(from: rows)
+            let staying: [UInt64: MessageRow] = try await stayingMarked(missing, in: source)
+            var left: Set<UInt64> = missing.subtracting(staying.keys)
             guard generation == self.generation else {
                 return nil
             }
@@ -597,35 +604,32 @@ public final class MessageListModel {
                 unsettled.insert(selectedID)
             }
             unsettled.subtract(left)
-            return NextPage(page, read: read, into: rows, without: left)
+            return NextPage(page, read: read, into: rows, without: left, keeping: staying)
         }
     }
 
-    /// Of the rows the search does not find any more, those to take off the
-    /// list. One that was marked here stays when that is why it is missing:
+    /// Of the rows the search does not find any more, those that stay on the
+    /// list. One that was marked here does when that is why it is missing:
     /// the search finds it with the flags it had before (`SearchMarks`), it
     /// has those it was given here, and it is in the mailboxes the row says.
     ///
     /// - Parameters:
     ///   - missing: The rows (`SearchRead.gone`).
     ///   - source: The search.
-    /// - Returns: All others of them.
+    /// - Returns: Those that stay, as they are now; all others leave.
     /// - Throws: The core's error.
-    private func leaving(_ missing: Set<UInt64>, from source: ListSource) async throws -> Set<UInt64> {
+    private func stayingMarked(_ missing: Set<UInt64>, in source: ListSource) async throws -> [UInt64: MessageRow] {
         guard case .search(let query, _) = source else {
-            return missing
+            return [:]
         }
         let marks: SearchMarks = self.marks
         let marked: [MessageRow] = rows.filter { missing.contains($0.id) && !unsettled.contains($0.id) && marks.before($0.id) != nil }
         let current: [UInt64: MessageRow] = try await stillFound(
             marked.map(\.id), by: query, assuming: marked.compactMap { marks.before($0.id) })
-        let staying: [MessageRow] = marked.filter { row in
-            guard let now = current[row.id], !row.mailboxIds.isEmpty else {
-                return false
-            }
-            return marks.hold(for: now) && Set(now.mailboxIds) == Set(row.mailboxIds)
+        let mailboxes: [UInt64: Set<Int64>] = Dictionary(marked.map { ($0.id, Set($0.mailboxIds)) }) { first, _ in first }
+        return current.filter { id, now in
+            marks.hold(for: now) && !now.mailboxIds.isEmpty && Set(now.mailboxIds) == mailboxes[id]
         }
-        return missing.subtracting(staying.map(\.id))
     }
 
     /// Read a search from the first result on: the listed rows and a window
@@ -761,7 +765,7 @@ public final class MessageListModel {
     /// never taken for all of it.
     ///
     /// Of a search that is every result, and a row that is not found any
-    /// more only because it was marked here (`leaving`). Nothing is
+    /// more only because it was marked here (`stayingMarked`). Nothing is
     /// selected while the list may still have mail that was moved away
     /// (`mayListMovedMail`, `isOutdated`).
     ///
