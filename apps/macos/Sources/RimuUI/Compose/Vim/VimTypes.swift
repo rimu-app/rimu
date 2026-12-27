@@ -125,6 +125,8 @@ struct VimExtent: Equatable {
     let characters: Int
     /// Whether it was of whole lines.
     let isLinewise: Bool
+    /// Whether nothing was selected, as in an empty pair of quotes.
+    var isEmpty: Bool = false
 }
 
 /// A change of the text that `.` can repeat.

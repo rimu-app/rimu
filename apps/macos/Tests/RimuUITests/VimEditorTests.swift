@@ -366,6 +366,27 @@ final class VimEditorTests: XCTestCase {
         XCTAssertNotNil(editor.model.attachmentNotice)
     }
 
+    /// Nothing between two quotes or brackets is selected as nothing, so what follows leaves the pair whole.
+    func testAnEmptyPairStaysWhole() throws {
+        for (pair, object) in [("\"\"", "\""), ("()", "(")] {
+            let start: String = "say \(pair.prefix(1))|\(pair.suffix(1)) x"
+            let register: VimRegisterContent = VimRegisterContent(text: "kept", isLinewise: false)
+            for (keys, result) in [("d", pair), ("y", pair), ("cab␛", "\(pair.prefix(1))ab\(pair.suffix(1))"), ("p", "\(pair.prefix(1))kept\(pair.suffix(1))")] {
+                let editor: Editor = try editor(start, keys: "␛vi\(object)")
+                editor.model.vim.register.keep(register, copies: false)
+                XCTAssertEqual(editor.mode, .visual)
+                XCTAssertEqual(editor.textView.selectedRange(), NSRange(location: 5, length: 0))
+                try editor.press(keys)
+                XCTAssertEqual(editor.textView.string, "say \(result) x", keys)
+                XCTAssertEqual(editor.mode, .normal, keys)
+                XCTAssertEqual(editor.model.vim.register.content, register, keys)
+            }
+            // A motion goes on from there as an ordinary selection.
+            let editor: Editor = try editor(start, keys: "␛vi\(object)l")
+            XCTAssertEqual(editor.textView.selectedRange().length, 2)
+        }
+    }
+
     /// `.` repeats what was really typed, corrections included.
     func testRepeatOfTyping() throws {
         let editor: Editor = try editor("|\n", keys: "␛ihelo")

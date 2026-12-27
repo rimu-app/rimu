@@ -51,6 +51,9 @@ extension VimEngine {
     ///   - text: The text.
     /// - Returns: The extent.
     func selectionExtent(byLines: Bool, in text: VimText) -> VimExtent {
+        if isSelectionEmpty {
+            return VimExtent(lines: 1, characters: 0, isLinewise: byLines, isEmpty: true)
+        }
         let start: Int = min(anchor, cursor)
         let end: Int = max(anchor, cursor)
         let first: Int = text.lineNumber(at: start)
@@ -153,7 +156,9 @@ extension VimEngine {
             (start, end) = (min(start, end), max(start, end))
         }
         guard extent.isLinewise || byLines else {
-            return VimRange(start: start, end: text.next(end), isLinewise: false, origin: start)
+            return VimRange(
+                start: start, end: extent.isEmpty ? start : text.next(end), isLinewise: false,
+                origin: start)
         }
         // Copying from below leaves the cursor in its column, as in Vim.
         let endsAbove: Bool = mode.isVisual && cursor < anchor && text.lineNumber(at: cursor) != text.lineNumber(at: anchor)
@@ -404,7 +409,7 @@ extension VimEngine {
         }
         return VimResponse(
             edit: VimEdit(range: NSRange(location: range.start, length: range.end - range.start), replacement: added),
-            register: keepsRegister ? nil : replaced)
+            register: keepsRegister || range.start == range.end ? nil : replaced)
     }
 
     // MARK: Altering

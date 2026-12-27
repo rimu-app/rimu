@@ -23,6 +23,8 @@ struct VimTarget: Equatable {
     var start: Int?
     /// The column to keep from here on, if the motion sets one.
     var column: CGFloat?
+    /// Whether it is an object without content: nothing is between `start` and `index`.
+    var isEmpty: Bool = false
 }
 
 /// A part of the text for an operator.
@@ -57,6 +59,10 @@ extension VimEngine {
         }
         column = target.column
         if mode.isVisual, case .object = motion {
+            if target.isEmpty {
+                selectNothing(at: target.index)
+                return VimResponse()
+            }
             if let start = target.start {
                 moveAnchor(to: start)
             }
@@ -144,7 +150,9 @@ extension VimEngine {
             return text.range(
                 of: object, cursor: cursor, anchor: mode.isVisual ? anchor : nil, selectsLines: mode == .visualLine, count: times
             ).map { range in
-                target(of: range, in: text)
+                var target: VimTarget = target(of: range, in: text)
+                target.isEmpty = object.hasDelimiters && !range.isInclusive && range.start == range.end
+                return target
             }
         }
     }

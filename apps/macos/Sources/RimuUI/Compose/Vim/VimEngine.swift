@@ -20,6 +20,8 @@ struct VimEngine {
     private(set) var cursor: Int = 0
     /// Where the selection starts in the visual modes.
     private(set) var anchor: Int = 0
+    /// Whether Visual selects nothing at the cursor: an object without content, as `i"` between two quotes.
+    private(set) var isSelectionEmpty: Bool = false
     /// The command typed so far.
     var pending: VimPending = VimPending()
     /// The column that `j` and `k` keep.
@@ -97,7 +99,8 @@ struct VimEngine {
     }
 
     /// The selection to show: none in Normal, the characters or lines from
-    /// `anchor` to `cursor`, both included, in the visual modes.
+    /// `anchor` to `cursor`, both included, in the visual modes; none there
+    /// either for an object without content.
     ///
     /// - Parameter text: The text.
     /// - Returns: The range.
@@ -107,7 +110,7 @@ struct VimEngine {
             return NSRange(location: cursor, length: 0)
         case .visual:
             let start: Int = min(anchor, cursor)
-            return NSRange(location: start, length: text.next(max(anchor, cursor)) - start)
+            return NSRange(location: start, length: isSelectionEmpty ? 0 : text.next(max(anchor, cursor)) - start)
         case .visualLine:
             let start: Int = text.line(at: min(anchor, cursor)).start
             let last: VimLine = text.line(at: max(anchor, cursor))
@@ -130,6 +133,7 @@ struct VimEngine {
             return
         }
         pending = VimPending()
+        isSelectionEmpty = false
         if range.length > 0 {
             mode = .visual
             let last: Int = text.previous(NSMaxRange(range))
@@ -189,6 +193,7 @@ struct VimEngine {
     /// - Parameter index: Where to.
     mutating func move(to index: Int) {
         cursor = index
+        isSelectionEmpty = false
     }
 
     /// Set where the selection starts.
@@ -203,6 +208,17 @@ struct VimEngine {
     /// - Parameter mode: The new mode.
     mutating func enter(_ mode: VimMode) {
         self.mode = mode
+        isSelectionEmpty = false
+    }
+
+    /// Select nothing in Visual, at a place between two characters.
+    ///
+    /// - Parameter index: The place.
+    mutating func selectNothing(at index: Int) {
+        mode = .visual
+        anchor = index
+        cursor = index
+        isSelectionEmpty = true
     }
 }
 

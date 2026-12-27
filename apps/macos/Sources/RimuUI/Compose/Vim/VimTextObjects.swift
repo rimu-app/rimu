@@ -21,6 +21,16 @@ struct VimObject: Equatable {
     /// Whether the white space, the quotes or the brackets around it belong to it (`a` instead of `i`).
     let isAround: Bool
 
+    /// Whether quotes or brackets mark its ends, so that there can be nothing in it.
+    var hasDelimiters: Bool {
+        switch kind {
+        case .word, .sentence, .paragraph:
+            return false
+        case .quotes, .brackets:
+            return true
+        }
+    }
+
     /// The object a key stands for after `i` or `a`.
     ///
     /// - Parameters:
@@ -622,7 +632,7 @@ extension VimText {
                     break
                 }
             }
-            if isVisual, start.index >= oldStart, end.index <= oldEnd, start.index != end.index {
+            if isVisual, start.index >= oldStart, end.index <= oldEnd, start.index < end.index {
                 // No more than was selected: take the pair around it.
                 guard let outer = unclosed(open, close, before: pair.open), let outerEnd = closing(open, close, after: outer) else {
                     return nil
@@ -632,7 +642,7 @@ extension VimText {
             }
             if isVisual {
                 guard start.index <= end.index else {
-                    return nil
+                    return VimObjectRange(start: start.index, end: start.index, isInclusive: false)
                 }
                 if takesBreak, !isLineEnd(end.index) {
                     end.stepForward()
