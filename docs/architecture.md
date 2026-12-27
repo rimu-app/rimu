@@ -7,7 +7,8 @@ Spotlight, text recognition, notifications).
 
 This page explains how the parts fit together and the decisions that are not
 obvious from the code. Details live next to the code: each crate has its own
-documentation, and the Mac app has a [README](../apps/macos/README.md).
+documentation, and the Mac app has a [guide](../apps/macos/README.md) and a page
+on [developing it](macos-development.md).
 
 - **Overview**: [Shape](#shape), [Main choices](#main-choices),
   [Rules for dependencies](#rules-for-dependencies)

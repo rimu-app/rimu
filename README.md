@@ -11,7 +11,7 @@ Rust core, which also has a command line, `rimu`.
 Rimu is early. There is no download yet: you build it from this repository.
 
 More: [the app's guide](apps/macos/README.md),
-[shortcuts](apps/macos/README.md#shortcuts),
+[shortcuts](docs/shortcuts.md),
 [search syntax](crates/rimu-search/README.md#query-syntax),
 [architecture](docs/architecture.md), [contributing](CONTRIBUTING.md),
 [the name](NAME.md).
@@ -24,7 +24,7 @@ STARTTLS. There is no POP, Exchange (EWS), Gmail API or JMAP.
 | Account | How you sign in |
 | --- | --- |
 | Gmail, Google Workspace | An app password, which needs 2-Step Verification. A Workspace administrator can switch app passwords or IMAP off |
-| Outlook.com, Microsoft 365 | On Microsoft's page in the browser. A build from this repository needs [a client id of your own](apps/macos/README.md#adding-an-account) |
+| Outlook.com, Microsoft 365 | On Microsoft's page in the browser. A build from this repository needs [a client id of your own](docs/macos-development.md#sign-in-clients) |
 | iCloud, Fastmail, Yahoo, Yandex, Mail.ru | A password for apps, made on the provider's site |
 | Any other IMAP account | Its password. The servers are looked up; you check them before signing in |
 
@@ -75,7 +75,7 @@ connects to:
 | A sender's domain and DNS, for its logo | Per company domain; the answer is kept for a month, "no logo" for a week. Personal providers such as Gmail are never looked up ([more](docs/architecture.md#sender-logos)). Settings › Appearance turns it off | on |
 | The servers of a message's images | After "Load once" or "Always for this sender" ([more](#trackers-and-remote-images)) | off |
 | A mailing list's server | When you press Unsubscribe | off |
-| `rimu.email` and GitHub, for updates | Daily, in a packaged app only; they install themselves ([more](apps/macos/README.md#updates)) | on |
+| `rimu.email` and GitHub, for updates | Daily, in a packaged app only; they install themselves ([more](docs/macos-development.md#updates)) | on |
 | Hugging Face, for the search model | Once, when you turn on search by meaning ([more](docs/architecture.md#search-model)) | off |
 | GitHub, for a translation model | Once per language, when you ask ([more](docs/architecture.md#translation)) | off |
 
@@ -122,7 +122,7 @@ Builds are made and tested on Apple silicon only. You need:
 
 4. Or make the app itself: `./package.sh` runs step 2 and leaves
    `apps/macos/build/Rimu.app`, signed for this Mac only. For a build other
-   people can open, see [Releasing](apps/macos/README.md#releasing).
+   people can open, see [Releasing](docs/macos-development.md#releasing).
 
 ## Command line
 
