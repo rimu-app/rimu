@@ -476,6 +476,52 @@ final class ReplyEditorTests: XCTestCase {
         }
     }
 
+    /// The same in the box under the conversation, which any window's draft can be restored into.
+    func testAReplyChosenByNameKeepsItsKeysFromOtherRecipientsInTheBox() async throws {
+        let ways: [(name: String, typed: String, start: @MainActor (AppModel) -> Task<Void, Never>)] = [
+            ("r", "hi", { $0.start(.reply) }),
+            (
+                "menu, Reply", "",
+                {
+                    $0.openRowMenu(.conversation(1), at: .zero)
+                    return $0.startRowMenu($0.rowMenuPress(.reply))
+                }
+            ),
+            ("the message's Reply", "", { $0.startReplying(to: 1, in: nil) }),
+        ]
+        for isRestored in [false, true] {
+            for (field, address) in [(AddressField.to, "other@example.com"), (.bcc, "erin@example.com")] {
+                for way in ways {
+                    let name: String = "\(way.name), \(field), \(isRestored ? "in the box" : "not restored")"
+                    let model: AppModel = await makeModel(.fullEditor, QuickReplyFixtures.makeService())
+                    let saved: ComposeModel = try await begin(.reply, in: model, cc: nil)
+                    saved.setAddresses(field, address)
+                    await saved.saveNow()
+                    await model.compose.closeWindow(saved)
+                    await model.refreshDrafts()
+                    model.general.replyEditor = .quickReply
+                    if isRestored {
+                        await model.loadSavedQuickReply(in: model.reader)
+                    }
+                    let main: KeyWindow = KeyWindow(model)
+                    defer { main.close() }
+                    let task: Task<Void, Never> = way.start(model)
+                    try main.type("h")
+                    await task.value
+                    try main.type("i")
+                    try main.focusBox()
+                    try await Task.sleep(for: .milliseconds(30))
+                    XCTAssertEqual(main.text.string, way.typed, name)
+                    let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply, name)
+                    XCTAssertTrue(quick.isOpen, name)
+                    XCTAssertEqual(quick.compose.savedDraftID, saved.savedDraftID, name)
+                    let info: DraftInfo = quick.compose.draft.info()
+                    XCTAssertEqual(field == .to ? info.to : info.bcc, [address], name)
+                }
+            }
+        }
+    }
+
     /// Begin an answer with the text "abc" and save it.
     ///
     /// - Parameters:

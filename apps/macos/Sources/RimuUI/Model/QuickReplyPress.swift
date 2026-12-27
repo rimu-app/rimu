@@ -60,8 +60,9 @@ public struct QuickReplyPlace {
     /// Whether the idle row showed no reply at all: a saved one that
     /// appears later is not what the click was on.
     var showedNothing: Bool = false
-    /// Whether Reply was chosen by its name in a row's menu. A compose window
-    /// then does not resume a begun reply as `r` does: it may be to other people.
+    /// Whether Reply was chosen by its name in a row's menu. A begun reply
+    /// that comes back then gets nothing that was typed: it may be to other
+    /// people. In a window it is made a reply to the sender too.
     var isNamed: Bool = false
 
     /// Whether the reply that was being written is still the reader's:

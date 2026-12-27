@@ -97,6 +97,8 @@ extension AppModel {
         let goneID: UInt64? = if let place { place.reply?.goneTargetID } else { reader.quickReply?.goneTargetID }
         let knownGone: Set<UInt64> = Set([absentID, goneID].compactMap { $0 })
         let isForward: Bool = mode == .forward
+        // By its name Reply is not a request for the begun reply, which the box still resumes as it is.
+        let asked: QuickReplyMode? = mode ?? (place?.isNamed == true ? .reply : nil)
         // The saved reply asked for: the one the idle row showed, or in a
         // window the one that goes on with what was asked for.
         let askedDraft: Int64? = place?.savedDraftID.flatMap { shown in
@@ -133,7 +135,7 @@ extension AppModel {
         /// for a new reply it can be to other people, for another message or a forward it is.
         func show(_ editor: ComposeModel) {
             let asksForOther: Bool = asksForMessage && editor.answeredMessage != target
-            if asksForOther || !isAskedForAsItIs(editor, by: mode) {
+            if asksForOther || !isAskedForAsItIs(editor, by: asked) {
                 editors.opensAnother()
             }
             showAnswerInWindow(editor)
@@ -153,7 +155,7 @@ extension AppModel {
                 return true
             }
             if !appeared.isOpen, isAskedFor(appeared) {
-                await reopen(appeared, mode: mode, to: wantedTarget(appeared), knownGone: knownGone)
+                await reopen(appeared, mode: mode, to: wantedTarget(appeared), knownGone: knownGone, asked: asked)
             }
             return false
         }
@@ -172,7 +174,7 @@ extension AppModel {
                 (box.mode == .forward) != isForward
             {
                 let answered: UInt64? = saved.forwardOf ?? saved.inReplyTo
-                if asksForMessage && answered != target || !isAskedForAsItIs(saved, by: mode) {
+                if asksForMessage && answered != target || !isAskedForAsItIs(saved, by: asked) {
                     editors.opensAnother()
                 }
                 await openBegunAnswer(saved.id)
@@ -180,7 +182,7 @@ extension AppModel {
             }
         }
         if let existing = reader.quickReply, existing.threadID == row.threadId, existing.isEditing, !existing.isBlank {
-            await reopen(existing, mode: mode, to: wantedTarget(existing), knownGone: knownGone)
+            await reopen(existing, mode: mode, to: wantedTarget(existing), knownGone: knownGone, asked: asked)
             return
         }
         while let entry = nextEntry(), tried.insert(entry.id).inserted {
@@ -202,7 +204,7 @@ extension AppModel {
             switch outcome {
             case .restored(let restored):
                 reader.quickReply = restored
-                await reopen(restored, mode: mode, to: wantedTarget(restored), knownGone: knownGone)
+                await reopen(restored, mode: mode, to: wantedTarget(restored), knownGone: knownGone, asked: asked)
                 return
             case .unavailable:
                 // Opened elsewhere, or began to be queued, meanwhile.
@@ -395,9 +397,9 @@ extension AppModel {
     }
 
     /// Open a quick reply being written, first switching it to another mode
-    /// or message when asked, which gives it that answer's recipients. In a
-    /// window one that stays as it is gets what was typed only when it was
-    /// asked for so: its recipients may have been changed by hand.
+    /// or message when asked, which gives it that answer's recipients. One that
+    /// stays as it is gets what was typed only when it was asked for so: its
+    /// recipients may have been changed by hand.
     ///
     /// - Parameters:
     ///   - quick: The quick reply.
@@ -405,13 +407,17 @@ extension AppModel {
     ///   - target: The message to answer.
     ///   - knownGone: What the conversation was known not to have when this
     ///     was asked for.
-    private func reopen(_ quick: QuickReplyModel, mode: QuickReplyMode?, to target: UInt64, knownGone: Set<UInt64>) async {
-        let staysAsItIs: Bool = mode == quick.mode && target == quick.targetID
+    ///   - asked: The mode that was chosen by its name, also when the reply
+    ///     keeps its own; `nil` to resume it (`r`, a click on the idle field).
+    private func reopen(
+        _ quick: QuickReplyModel, mode: QuickReplyMode?, to target: UInt64, knownGone: Set<UInt64>, asked: QuickReplyMode?
+    ) async {
+        let staysAsItIs: Bool = mode.map { $0 == quick.mode && target == quick.targetID } ?? true
         switch await retargetQuickReply(
             quick, mode: mode ?? quick.pendingRetarget?.mode ?? quick.mode, to: target, knownGone: knownGone)
         {
         case .applied where quick.targetID == target:
-            if repliesInWindow, staysAsItIs, !isAskedForAsItIs(quick.compose, by: mode) {
+            if staysAsItIs, !isAskedForAsItIs(quick.compose, by: asked) {
                 editors.opensAnother()
             }
             present(quick)
