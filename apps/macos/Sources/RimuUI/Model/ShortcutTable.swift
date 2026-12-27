@@ -31,6 +31,10 @@ public enum ShortcutCheck: Sendable {
     case listShiftKey(KeyEquivalent, command: MailCommand)
     /// The Send key of the compose window in a preset (`ComposeKey.from`).
     case send(preset: KeymapPreset)
+    /// Keys of Vim mode and what they do to a text with the cursor as `|` (`VimEngine`).
+    case vim(keys: String, before: String, after: String, mode: VimMode = .normal)
+    /// Vim mode's undo or redo, which the text view carries out.
+    case vimHistory(keys: String, isRedo: Bool)
 }
 
 /// A row of the shortcut table: the action and its key caps.
@@ -277,6 +281,10 @@ public enum ShortcutTable {
             return inWindow || (chord.menuShortcut != nil && command.menuShortcut(in: preset) == chord.menuShortcut)
         case .listShiftKey(let key, let command):
             return MessageListKeys.command(for: key, shift: true) == command
+        case .vim(let keys, let before, let after, let mode):
+            return vimHolds(keys: keys, before: before, after: after, mode: mode)
+        case .vimHistory(let keys, let isRedo):
+            return vimHistoryHolds(keys: keys, isRedo: isRedo)
         case .send(let preset):
             switch preset {
             case .gmail, .outlook:

@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The Shortcuts pane (Figma 383:45538): the Preset control (Gmail, Apple
-/// Mail, Outlook), then the chosen preset's shortcut table, built from
+/// Mail, Outlook), Vim mode for the text of a message, then the chosen
+/// preset's shortcut table with Vim's keys while they are on, built from
 /// `ShortcutTable` (the app's real keys).
 struct ShortcutsPane: View {
     /// The window model (the shortcut preset).
@@ -20,8 +21,9 @@ struct ShortcutsPane: View {
                     model.keymap.preset = chosen
                 }
             }
+            writing
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(ShortcutTable.groups(for: preset), id: \.title) { group in
+                ForEach(ShortcutTable.groups(for: preset, vim: model.keymap.usesVimMode), id: \.title) { group in
                     Text(group.title)
                         .font(Typography.section)
                         .tracking(Typography.sectionTracking)
@@ -34,6 +36,25 @@ struct ShortcutsPane: View {
                     }
                 }
             }
+        }
+    }
+
+    /// Vim mode: the label, the checkbox and, under its title, what it covers.
+    private var writing: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Writing")
+                .font(Typography.body)
+                .foregroundStyle(Palette.textPrimary)
+                .frame(height: Metrics.scaled(18))
+            RimuCheckbox(
+                "Vim mode in the text of a message",
+                isOn: Binding(get: { model.keymap.usesVimMode }, set: { model.keymap.usesVimMode = $0 }))
+            Text("For quick reply, the full editor and Zen, with every preset. Addresses and the subject stay as they are.")
+                .font(Typography.caption)
+                .tracking(Typography.captionTracking)
+                .foregroundStyle(Palette.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 24)
         }
     }
 }

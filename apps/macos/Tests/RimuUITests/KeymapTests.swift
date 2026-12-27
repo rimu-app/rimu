@@ -230,6 +230,30 @@ final class KeymapTests: XCTestCase {
         }
     }
 
+    /// Vim mode is off at first, is kept, and ends the table of every preset with its keys, all of which the engine has.
+    func testVimMode() throws {
+        let store: MemoryPreferences = MemoryPreferences()
+        XCTAssertFalse(KeymapSettings(store: store).usesVimMode)
+        KeymapSettings(store: store).usesVimMode = true
+        XCTAssertTrue(KeymapSettings(store: store).usesVimMode)
+
+        for preset in KeymapPreset.allCases {
+            XCTAssertEqual(ShortcutTable.groups(for: preset, vim: false).map(\.title), ShortcutTable.groups(for: preset).map(\.title))
+            let groups: [ShortcutGroup] = ShortcutTable.groups(for: preset, vim: true)
+            XCTAssertEqual(groups.count, ShortcutTable.groups(for: preset).count + 1)
+            XCTAssertEqual(groups.last?.title, "Vim, in the text of a message")
+        }
+        let rows: [ShortcutRow] = ShortcutTable.vimGroup.rows
+        XCTAssertEqual(rows.count, 16)
+        XCTAssertEqual(Set(rows.map(\.label)).count, rows.count, "the rows are told apart by their labels")
+        for row in rows {
+            XCTAssertTrue(ShortcutTable.isBound(row), row.label)
+            XCTAssertEqual(Set(row.keys).count, row.keys.count, row.label)
+        }
+        XCTAssertFalse(ShortcutTable.isBound(ShortcutRow(label: "", keys: [], checks: [.vim(keys: "x", before: "|ab", after: "|ab")])))
+        XCTAssertFalse(ShortcutTable.isBound(ShortcutRow(label: "", keys: [], checks: [.vimHistory(keys: "u", isRedo: true)])))
+    }
+
     /// The row menu, the bulk buttons, the undo toast and the search field show the preset's keys.
     func testKeycapsFollowThePreset() {
         XCTAssertEqual(RowMenuItem.reply.key(in: .gmail), "R")
