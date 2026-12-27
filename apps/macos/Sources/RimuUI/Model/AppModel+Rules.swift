@@ -22,7 +22,9 @@ extension AppModel {
         var names: [Int64: String] = [:]
         for account in ruleEditorAccounts {
             for mailbox in account.mailboxes {
-                names[mailbox.mailboxID] = mailbox.title
+                if let mailboxID = mailbox.mailboxID {
+                    names[mailboxID] = mailbox.title
+                }
             }
         }
         return rules.rows(accountOrder: sidebar.accounts.map(\.id)) { names[$0] }

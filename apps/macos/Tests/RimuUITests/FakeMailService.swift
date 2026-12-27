@@ -519,10 +519,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///   - accountID: Owning account.
     ///   - name: Server name.
     ///   - kind: Special purpose.
-    func addMailbox(id: Int64, accountID: Int64, name: String, kind: MailboxKind) {
+    ///   - delimiter: Its server's hierarchy delimiter, if it reports one.
+    func addMailbox(id: Int64, accountID: Int64, name: String, kind: MailboxKind, delimiter: String? = nil) {
         locked {
             mailboxList[accountID, default: []]
-                .append(MailboxInfo(id: id, accountId: accountID, name: name, kind: kind, total: 0, unread: 0))
+                .append(
+                    MailboxInfo(
+                        id: id, accountId: accountID, name: name, kind: kind, total: 0, unread: 0, delimiter: delimiter))
             contents[id] = []
         }
     }
@@ -2899,6 +2902,47 @@ final class FakeMailService: MailService, @unchecked Sendable {
                 } else if mailbox.name.hasPrefix(old.name + "/") {
                     mailbox.name = renamed + mailbox.name.dropFirst(old.name.count)
                 }
+                return mailbox
+            }
+            return mailboxList[accountId]?.first { $0.id == mailboxId } ?? old
+        }
+    }
+
+    /// See `MailService.moveMailbox(accountId:secret:mailboxId:parent:)`:
+    /// moves the folder and the folders under it, or throws `folderError`,
+    /// or `MailboxExists` for a name that is taken there.
+    ///
+    /// - Returns: The moved mailbox.
+    func moveMailbox(accountId: Int64, secret: String, mailboxId: Int64, parent: MoveParent) throws -> MailboxInfo {
+        try recordThrowing("moveMailbox") {
+            let parentName: String?
+            switch parent {
+            case .topLevel:
+                folderCalls.append("move \(mailboxId) to the top")
+                parentName = nil
+            case .mailbox(let id):
+                folderCalls.append("move \(mailboxId) into \(id)")
+                parentName = mailboxList[accountId]?.first { $0.id == id }?.name
+            case .named(let name):
+                folderCalls.append("move \(mailboxId) into \(name)")
+                parentName = name
+            }
+            if let folderError {
+                throw folderError
+            }
+            guard let old = mailboxList[accountId]?.first(where: { $0.id == mailboxId }) else {
+                throw RimuError.NotFound(message: "no such folder")
+            }
+            let delimiter: String = String(old.hierarchyDelimiter)
+            let leaf: String = MailboxOrdering.leafName(of: old)
+            let moved: String = parentName.map { $0 + delimiter + leaf } ?? leaf
+            guard mailboxList[accountId]?.contains(where: { $0.name == moved }) != true else {
+                throw RimuError.MailboxExists(message: "a folder with this name already exists here")
+            }
+            mailboxList[accountId] = mailboxList[accountId]?.map { mailbox in
+                var mailbox: MailboxInfo = mailbox
+                mailbox.name = SidebarFolderPaths.moved(
+                    mailbox.name, from: old.name, to: moved, delimiter: old.hierarchyDelimiter)
                 return mailbox
             }
             return mailboxList[accountId]?.first { $0.id == mailboxId } ?? old

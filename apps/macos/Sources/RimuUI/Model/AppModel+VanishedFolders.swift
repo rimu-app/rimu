@@ -48,8 +48,8 @@ extension AppModel {
 
     /// Close or trim what is open on vanished folders: the sidebar row menu
     /// of one (or of an account that is gone), the name field renaming one
-    /// or naming a folder inside one, the delete confirmation of one or of mail in one, the
-    /// Move or Label picker of conversations in one (other pickers drop
+    /// or naming a folder inside one, the drag of one, the delete confirmation of one or of mail in one, the
+    /// Move or Label picker of conversations in one or of a folder that went (other pickers drop
     /// them as destinations), and the palette's "Go to" entries for them.
     ///
     /// - Parameter vanished: The folders.
@@ -67,11 +67,16 @@ extension AppModel {
         if let request = folderDelete, vanished.contains(request.mailboxID) {
             folderDelete = nil
         }
+        if let dragged = labelDrag.dragged, dragged.mailboxID.map(vanished.contains) == true {
+            labelDrag.cancel()
+        }
         for request in deletion.requests.values where request.plan.parts.contains(where: { vanished.contains($0.mailboxId) }) {
             deletion.end(request)
         }
         if let picker = movePicker {
-            if picker.rows.contains(where: { $0.mailboxId.map(vanished.contains) == true }) {
+            if picker.rows.contains(where: { $0.mailboxId.map(vanished.contains) == true })
+                || picker.folder.map({ vanished.contains($0.mailboxID) }) == true
+            {
                 movePicker = nil
             } else {
                 picker.removeDestinations(vanished.ids)
@@ -183,7 +188,8 @@ extension AppModel {
 extension UndoOffer {
     /// Whether undoing this offer would act on a vanished folder, so it can
     /// no longer be taken back: a folder created or renamed that went (undo
-    /// would delete or rename whatever has its id now), a deleted folder
+    /// would delete or rename whatever has its id now), a folder moved that
+    /// went or whose earlier parent did, a deleted folder
     /// whose parent went (it would be made inside another folder), a
     /// removed rule that files mail into one that went (it would file into
     /// another folder). Moves, flags and batches are kept: the core drops a done
@@ -196,6 +202,8 @@ extension UndoOffer {
         switch kind {
         case .folderCreated(_, let mailboxID, _, _), .folderRenamed(_, let mailboxID, _, _, _):
             return vanished.contains(mailboxID)
+        case .folderMoved(let moved):
+            return vanished.contains(moved.mailboxID) || moved.parentID.map(vanished.contains) ?? false
         case .folderDeleted(let deleted):
             return deleted.parentID.map(vanished.contains) ?? false
         case .ruleRemoved(let removed):

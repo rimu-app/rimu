@@ -190,7 +190,7 @@ extension AppModel {
             // No mail that is listed.
             return []
         case .move(.group, _), .flag(.group, _), .markedAllRead, .deletedForGood, .remoteSender, .senderBlock,
-            .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .folderCreated, .folderRenamed, .folderDeleted:
+            .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
             return nil
         }
     }
@@ -286,7 +286,7 @@ extension AppModel {
             return Self.answer { try Self.takeBackAsDraft(outboxID, from: service) }
         case .move, .flag, .markedAllRead, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled,
             .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .snooze, .unsnooze, .done,
-            .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
+            .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
             return nil
         }
     }

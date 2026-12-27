@@ -21,7 +21,7 @@ final class FolderTextTests: XCTestCase {
     private func expectedTitles(_ kind: FolderRowKind, usesLabels: Bool) -> [String] {
         switch kind {
         case .ordinary:
-            return [usesLabels ? "New Label Inside…" : "New Folder Inside…", "Rename", "Delete…"]
+            return [usesLabels ? "New Label Inside…" : "New Folder Inside…", "Rename", "Move…", "Delete…"]
         case .role:
             return usesLabels ? [] : ["New Folder Inside…"]
         case .group:
@@ -102,7 +102,7 @@ final class FolderTextTests: XCTestCase {
 
     /// The new items have no keycap in any preset and read as their titles.
     func testFolderItemsHaveNoKeys() {
-        let items: [RowMenuItem] = [.newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder, .tryAgain, .signInAgain]
+        let items: [RowMenuItem] = [.newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .moveFolder, .deleteFolder, .tryAgain, .signInAgain]
         for item in items {
             XCTAssertNil(item.key)
             for preset in KeymapPreset.allCases {
@@ -115,7 +115,7 @@ final class FolderTextTests: XCTestCase {
     func testEnabledItemsOfAMenu() {
         XCTAssertEqual(
             RowAccessibility.enabledItems(of: RowMenu.folder(.ordinary, usesLabels: true, account: "Work", block: nil)),
-            [.newLabelInside, .renameFolder, .deleteFolder])
+            [.newLabelInside, .renameFolder, .moveFolder, .deleteFolder])
         XCTAssertEqual(
             RowAccessibility.enabledItems(of: RowMenu.folder(.ordinary, usesLabels: false, account: "Work", block: .offline)),
             [.tryAgain])

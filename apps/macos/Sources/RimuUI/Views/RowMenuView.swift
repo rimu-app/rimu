@@ -90,6 +90,8 @@ struct RowMenuView: View {
             .tracking(Typography.captionTracking)
             .foregroundStyle(Palette.textSecondary)
             .lineSpacing(RowMenuReason.lineSpacing(scale: scale))
+            // The lines are drawn a fraction of a point higher than counted: never cut the last one.
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, RowMenuReason.side)
             .padding(.top, RowMenuReason.top)

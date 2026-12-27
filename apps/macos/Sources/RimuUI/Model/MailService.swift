@@ -598,6 +598,19 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Throws: `RimuError` when the server refuses or cannot be reached.
     func renameMailbox(accountId: Int64, secret: String, mailboxId: Int64, name: String) throws -> MailboxInfo
 
+    /// Move a folder or label into another one or to the top level on the
+    /// account's server; its subfolders move with it, its id and own name
+    /// stay, and saved searches that name it follow. Blocks on the network.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - secret: Its password or refresh token.
+    ///   - mailboxId: The folder.
+    ///   - parent: Where it goes.
+    /// - Returns: The moved mailbox (as it was when it is there already).
+    /// - Throws: `RimuError` when the place is refused, or the server refuses or cannot be reached.
+    func moveMailbox(accountId: Int64, secret: String, mailboxId: Int64, parent: MoveParent) throws -> MailboxInfo
+
     /// Delete a folder or label and every folder under it on the account's
     /// server, and locally. Blocks on the network.
     ///

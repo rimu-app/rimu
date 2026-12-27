@@ -1,3 +1,4 @@
+import AppKit
 import RimuCore
 import SwiftUI
 
@@ -7,6 +8,9 @@ import SwiftUI
 /// Every row answers a right-click with its menu: what acts on its mail,
 /// then the folder lines (Figma "35 · Folder management"); a
 /// folder being named or renamed shows as the name field in its place.
+/// A label row can be dragged into another one or onto the header (Figma
+/// "Folder levels"): it and the rows under it dim, a ring shows where it
+/// lands, and Esc ends the drag.
 struct SidebarAccountItems: View {
     /// The main window model.
     let model: AppModel
@@ -16,6 +20,15 @@ struct SidebarAccountItems: View {
     let rightClicks: RowRightClicks<RowMenuSubject>
     /// Selects a row.
     let choose: (SidebarSelection) -> Void
+
+    /// Esc while a row is dragged.
+    @State private var keys: PaletteKeyMonitor = PaletteKeyMonitor()
+    /// Whether Esc ended the drag while the button is still down.
+    @State private var isCancelled: Bool = false
+    /// The view behind the items, to scroll the sidebar when a row is dragged past its edge.
+    @State private var anchor: RowAnchor = RowAnchor()
+    /// Whether the pointer is dragging a row; it also ends when the system takes the drag away.
+    @GestureState private var isDragging: Bool = false
 
     /// One line of the label list: a label row, or the new folder's name field.
     private enum Line: Identifiable {
@@ -61,6 +74,33 @@ struct SidebarAccountItems: View {
             }
         }
         .padding(.leading, 14)
+        .background(RowAnchorView(anchor: anchor))
+        .background(WindowReader { keys.window = $0 })
+        .onDisappear {
+            keys.stop()
+            if isDragged {
+                model.labelDrag.cancel()
+            }
+        }
+        .onChange(of: isDragged) { _, dragged in
+            if dragged {
+                keys.start { key in handle(key) }
+            } else {
+                keys.stop()
+            }
+        }
+        .onChange(of: isDragging) { _, dragging in
+            if !dragging {
+                // Already dropped, unless the system took the drag away.
+                model.labelDrag.cancel()
+                isCancelled = false
+            }
+        }
+    }
+
+    /// Whether one of this account's rows is being dragged.
+    private var isDragged: Bool {
+        model.labelDrag.dragged?.accountID == section.id
     }
 
     /// The "Labels" or "Folders" header with its + button.
@@ -82,7 +122,9 @@ struct SidebarAccountItems: View {
                 model.pressNewFolder(accountID: section.id, menuPoint: point)
             }
         }
-        .rowMenu(.folder(subject), clicks: rightClicks, ringed: isRinged, cornerRadius: 6)
+        .rowMenu(
+            .folder(subject), clicks: rightClicks,
+            ringed: isRinged || model.labelDrag.drop(in: section.id) == .into(nil), cornerRadius: 6)
         // Figma: 6 below the last item, 2 above the list (plus the stack's 1).
         .padding(.top, 6)
         .padding(.bottom, 2)
@@ -174,23 +216,22 @@ struct SidebarAccountItems: View {
                 icon: section.icon(of: mailbox), isInTree: true)
         } else if let mailbox = row.mailbox {
             let subject: FolderMenuSubject = .folder(accountID: section.id, mailboxID: mailbox.id)
-            labelButton(row)
-                .rowMenu(.folder(subject), clicks: rightClicks, ringed: model.rowMenuRing == .folder(subject), cornerRadius: 6)
-                .sidebarFolderAccessibility(model: model, subject: subject)
+            labelButton(row, subject: subject)
         } else {
             let subject: FolderMenuSubject = .labelGroup(accountID: section.id, path: row.path)
-            labelButton(row)
-                .rowMenu(.folder(subject), clicks: rightClicks, ringed: model.rowMenuRing == .folder(subject), cornerRadius: 6)
-                .sidebarFolderAccessibility(model: model, subject: subject)
+            labelButton(row, subject: subject)
         }
     }
 
-    /// The row's button.
+    /// The row's button with its menu; dragging it moves the label.
     ///
-    /// - Parameter row: The row.
+    /// - Parameters:
+    ///   - row: The row.
+    ///   - subject: What its menu acts on.
     /// - Returns: The sidebar item.
-    private func labelButton(_ row: LabelRow) -> some View {
+    private func labelButton(_ row: LabelRow, subject: FolderMenuSubject) -> some View {
         let selection: SidebarSelection = row.selection
+        let icon: Icon = row.mailbox.map(section.icon(of:)) ?? folderIcon
         return SidebarItem(
             title: row.title,
             count: row.mailbox?.unread ?? 0,
@@ -199,8 +240,74 @@ struct SidebarAccountItems: View {
             action: { choose(selection) },
             disclosure: row.disclosure,
             onDisclosure: { model.sidebar.toggleLabel(row.path, account: section.id) },
-            leading: { IconView(row.mailbox.map(section.icon(of:)) ?? folderIcon) }
+            leading: { IconView(icon) }
         )
+        .opacity(model.labelDrag.carries(row.path, accountID: section.id) ? 0.45 : 1)
+        .highPriorityGesture(drag(of: row, icon: icon))
+        .rowMenu(
+            .folder(subject), clicks: rightClicks,
+            ringed: model.rowMenuRing == .folder(subject) || model.labelDrag.drop(in: section.id) == .into(row.path),
+            cornerRadius: 6)
+        .sidebarFolderAccessibility(model: model, subject: subject)
+    }
+
+    /// The drag that moves a label.
+    ///
+    /// - Parameters:
+    ///   - row: Its row.
+    ///   - icon: The row's icon.
+    /// - Returns: The gesture.
+    private func drag(of row: LabelRow, icon: Icon) -> some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .global)
+            .updating($isDragging) { _, state, _ in state = true }
+            .onChanged { value in
+                guard !isCancelled else {
+                    return
+                }
+                model.dragLabel(row, icon: icon, to: value.location, in: dropArea)
+                if isDragged, let event = NSApp.currentEvent, event.type == .leftMouseDragged {
+                    anchor.view?.autoscroll(with: event)
+                }
+            }
+            .onEnded { _ in
+                if !isCancelled {
+                    model.dropLabel()
+                }
+            }
+    }
+
+    /// The label rows and the header where they are on screen now.
+    private var dropArea: LabelDropArea {
+        let accountID: Int64 = section.id
+        let (frames, visible): ([FolderMenuSubject: CGRect], CGRect) = rightClicks.frames { subject in
+            if case .folder(let folder) = subject, folder.accountID == accountID {
+                return folder
+            }
+            return nil
+        }
+        return LabelDropArea(
+            rows: model.sidebar.folderRows(section).compactMap { row in
+                let subject: FolderMenuSubject =
+                    row.mailbox.map { .folder(accountID: accountID, mailboxID: $0.id) }
+                    ?? .labelGroup(accountID: accountID, path: row.path)
+                return frames[subject].map { LabelDropArea.Row(row: row, frame: $0) }
+            },
+            header: frames[.folderList(accountID: accountID)], visible: visible)
+    }
+
+    /// Take the keys while a row is dragged: Esc ends the drag.
+    ///
+    /// - Parameter key: The key.
+    /// - Returns: `true`: the others do nothing meanwhile.
+    private func handle(_ key: PaletteKey) -> Bool {
+        switch key {
+        case .close:
+            isCancelled = true
+            model.labelDrag.cancel()
+        case .up, .down, .run:
+            break
+        }
+        return true
     }
 
     /// One of the account's own mailboxes; outside Gmail its menu has "New

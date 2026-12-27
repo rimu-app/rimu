@@ -244,7 +244,7 @@ extension AppModel {
         case .openInNewTab, .openInWindow, .markRead, .markUnread, .star, .unstar, .archive, .trash, .deleteForGood,
             .emptyTrash, .spam, .notSpam, .snooze, .unsnooze, .move, .label, .cancelSend, .print, .saveMessage,
             .showHeaders, .showRawMessage, .renameSavedSearch, .removeSavedSearch, .markAllRead, .newLabelInside,
-            .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder, .tryAgain, .signInAgain, .blockSender,
+            .newFolderInside, .newLabel, .newFolder, .renameFolder, .moveFolder, .deleteFolder, .tryAgain, .signInAgain, .blockSender,
             .unblockSender:
             return false
         }
@@ -260,7 +260,7 @@ extension AppModel {
     private func opensQuestion(_ item: RowMenuItem, on target: RowMenuTarget) -> Bool {
         switch item {
         case .emptyTrash, .deleteFolder, .label, .move, .snooze, .renameSavedSearch, .newLabelInside, .newFolderInside,
-            .newLabel, .newFolder, .renameFolder:
+            .newLabel, .newFolder, .renameFolder, .moveFolder:
             return true
         case .trash, .deleteForGood:
             return rows(of: target).allSatisfy(isInTrash)
@@ -290,7 +290,7 @@ extension AppModel {
         case .markRead, .markUnread, .star, .unstar, .markAllRead, .blockSender, .unblockSender, .removeSavedSearch:
             return .flags
         case .reply, .replyAll, .forward, .openInWindow, .emptyTrash, .print, .saveMessage, .showHeaders, .showRawMessage,
-            .renameSavedSearch, .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder,
+            .renameSavedSearch, .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .moveFolder, .deleteFolder,
             .tryAgain, .signInAgain:
             return nil
         }
@@ -389,7 +389,7 @@ extension AppModel {
             if let scope = mailboxScope(of: target) {
                 await markAllRead(in: scope)
             }
-        case .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .deleteFolder, .tryAgain, .signInAgain:
+        case .newLabelInside, .newFolderInside, .newLabel, .newFolder, .renameFolder, .moveFolder, .deleteFolder, .tryAgain, .signInAgain:
             if case .folder(let folder) = target {
                 await chooseFolderMenu(press.item, on: folder)
             }

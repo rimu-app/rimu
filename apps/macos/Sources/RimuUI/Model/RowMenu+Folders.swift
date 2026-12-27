@@ -60,7 +60,7 @@ public enum FolderRowKind: CaseIterable, Sendable {
 extension RowMenu {
     /// The lines about folders in a sidebar row's menu (Figma "Folder management ·
     /// states", "Right-click menus"): a label or folder has "New Label
-    /// Inside…" (Gmail) or "New Folder Inside…", "Rename" and "Delete…"; an
+    /// Inside…" (Gmail) or "New Folder Inside…", "Rename", "Move…" and "Delete…"; an
     /// account's own mailbox has only "New Folder Inside…", and none on
     /// Gmail; a parent that is no folder of its own has none; the Labels / Folders header and the account row have "New
     /// Label…" or "New Folder…". While the account's folders can't be changed
@@ -79,7 +79,7 @@ extension RowMenu {
         let items: [RowMenuItem]
         switch kind {
         case .ordinary:
-            items = [usesLabels ? .newLabelInside : .newFolderInside, .renameFolder, .deleteFolder]
+            items = [usesLabels ? .newLabelInside : .newFolderInside, .renameFolder, .moveFolder, .deleteFolder]
         case .role:
             items = usesLabels ? [] : [.newFolderInside]
         case .group:

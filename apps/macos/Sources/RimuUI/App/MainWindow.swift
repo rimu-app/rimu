@@ -102,6 +102,9 @@ public struct MainWindow: View {
             }
         }
         .overlay {
+            LabelDragCard(drag: model.labelDrag)
+        }
+        .overlay {
             if model.tabs.isMenuOpen && model.tabs.showsTabBar {
                 TabsMenuView(model: model)
             }

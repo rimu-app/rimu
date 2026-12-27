@@ -137,6 +137,8 @@ public final class AppModel {
     public internal(set) var sidebarRevealRequest: Int = 0
     /// The sidebar's name field for a new or renamed folder or label.
     public let folderEdit: FolderEditModel = FolderEditModel()
+    /// A label or folder being dragged in the sidebar (see `AppModel+LabelDrag`).
+    public let labelDrag: LabelDragModel = LabelDragModel()
     /// The open "Delete the folder …?" confirmation, if any (see `AppModel+Folders`).
     public internal(set) var folderDelete: FolderDeleteRequest?
     /// How often the main window was closed (`MailWindow`).
@@ -1497,7 +1499,7 @@ public final class AppModel {
         case .folderCreated(_, let mailboxID, _, _):
             return sidebar.selection == .mailbox(id: mailboxID)
         case .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
-            .templateRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .folderRenamed, .folderDeleted, .done,
+            .templateRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .folderRenamed, .folderMoved, .folderDeleted, .done,
             .savedFiles:
             return false
         }
@@ -1574,7 +1576,7 @@ public final class AppModel {
         switch offer.kind {
         case .folderCreated:
             return !movesCursorBack(offer)
-        case .folderRenamed, .folderDeleted:
+        case .folderRenamed, .folderMoved, .folderDeleted:
             return true
         case .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress,
             .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved,
@@ -1633,6 +1635,9 @@ public final class AppModel {
             return .of(await undoFolderCreated(accountID: accountID, mailboxID: mailboxID, name: name, isLabel: isLabel))
         case .folderRenamed(let accountID, let mailboxID, let path, let from, let to):
             await undoFolderRenamed(accountID: accountID, mailboxID: mailboxID, path: path, from: from, to: to)
+            return .takenBack
+        case .folderMoved(let moved):
+            await undoFolderMoved(moved)
             return .takenBack
         case .folderDeleted(let deleted):
             await undoFolderDeleted(deleted)

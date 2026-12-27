@@ -19,6 +19,12 @@ enum FolderSnapshotSample {
         case menuHeader = "menu-header"
         /// As `menu`, every line disabled (offline).
         case menuOffline = "menu-offline"
+        /// The labels of Figma "Folder levels", all can be changed.
+        case levels
+        /// As `levels`, while the account is offline.
+        case levelsOffline = "levels-offline"
+        /// As `levels`, with the picker of where "Acme" can go.
+        case move
         /// A new row inside "Clients", its name selected.
         case naming
         /// "Receipts" being renamed in place.
@@ -39,6 +45,28 @@ enum FolderSnapshotSample {
         case toastDeletedMail = "toast-deleted-mail"
         /// "Rename failed: a folder with this name exists".
         case failed
+
+        /// Whether it shows the labels of Figma "Folder levels".
+        var showsLevels: Bool {
+            switch self {
+            case .levels, .levelsOffline, .move:
+                return true
+            case .menu, .menuRole, .menuHeader, .menuOffline, .naming, .renaming, .confirm, .confirmSubfolders, .confirmRules,
+                .toastCreated, .toastRenamed, .toastDeleted, .toastDeletedMail, .failed:
+                return false
+            }
+        }
+
+        /// Whether the account is offline in it.
+        var isOffline: Bool {
+            switch self {
+            case .menuOffline, .levelsOffline:
+                return true
+            case .menu, .menuRole, .menuHeader, .levels, .move, .naming, .renaming, .confirm, .confirmSubfolders,
+                .confirmRules, .toastCreated, .toastRenamed, .toastDeleted, .toastDeletedMail, .failed:
+                return false
+            }
+        }
     }
 
     /// Show the state `RIMU_SNAPSHOT_FOLDERS` asks for, if any, with the
@@ -52,13 +80,13 @@ enum FolderSnapshotSample {
             return
         }
         let isLabel: Bool = isLabel(environment["RIMU_SNAPSHOT_FOLDERS_KIND"], state: state)
-        await DevSnapshot.showSampleLabels("open", in: model)
+        await DevSnapshot.showSampleLabels(state.showsLevels ? "levels" : "open", in: model)
         let accounts: [AccountInfo] = model.sidebar.accounts
         guard let account = accounts.dropFirst().first ?? accounts.first else {
             return
         }
         model.sidebar.showUsesLabelsForSnapshot(isLabel, accountID: account.id)
-        model.folderBlockForSnapshot = .some(state == .menuOffline ? .offline : nil)
+        model.folderBlockForSnapshot = .some(state.isOffline ? .offline : nil)
         show(state, accountID: account.id, isLabel: isLabel, in: model)
     }
 
@@ -90,10 +118,13 @@ enum FolderSnapshotSample {
     private static func show(_ state: State, accountID: Int64, isLabel: Bool, in model: AppModel) {
         // The sample labels' ids (`DevSnapshot.showSampleLabels`).
         let clients: Int64 = -1
+        let acme: Int64 = -2
         let receipts: Int64 = -4
         switch state {
-        case .menu, .menuRole, .menuHeader, .menuOffline:
+        case .menu, .menuRole, .menuHeader, .menuOffline, .levels, .levelsOffline:
             break
+        case .move:
+            model.openFolderMovePicker(for: .folder(accountID: accountID, mailboxID: acme))
         case .naming:
             model.beginNewFolder(in: .folder(accountID: accountID, mailboxID: clients))
         case .renaming:

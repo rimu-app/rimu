@@ -170,7 +170,12 @@ import WebKit
 /// over the sample labels above (open, Invoices selected), in memory only:
 /// nothing is created, renamed or deleted; `RIMU_SNAPSHOT_FOLDERS_KIND=label`
 /// (Gmail wording, the default) or `folder` (other accounts; the default for
-/// `menu-role`) picks the wording (see `FolderSnapshotSample`).
+/// `menu-role`) picks the wording. `levels`, `levels-offline` and `move`
+/// (the picker for "Acme") show the labels of Figma "Folder levels" instead
+/// (see `FolderSnapshotSample`).
+/// `RIMU_SNAPSHOT_CLICK_AT=<x>,<y>` clicks and `RIMU_SNAPSHOT_DRAG=<x>,<y>,<x>,<y>`
+/// drags in the main window, held at its end unless `RIMU_SNAPSHOT_DROP=1`
+/// (points from the top-left corner; see `MouseSnapshotSample`).
 /// `RIMU_SNAPSHOT_QUICK_REPLY=<state>` puts the open conversation's quick
 /// reply into a Figma "Quick reply · states" state after the keys (see
 /// `QuickReplySnapshotSample.State`: `no-recipients`, `save-failed`, `discard`, …).
@@ -551,6 +556,7 @@ public enum DevSnapshot {
                 await MailboxActionSnapshotSample.apply(environment: environment, to: model)
             }
             await RowMenuSnapshotSample.apply(environment: environment, to: topLevelWindows.first)
+            await MouseSnapshotSample.apply(environment: environment, to: topLevelWindows.first)
             // `RIMU_SNAPSHOT_SETTLE` shortens the last wait, for example to catch
             // the undo bar before its 5 s window closes.
             try? await Task.sleep(for: .seconds(Double(environment["RIMU_SNAPSHOT_SETTLE"] ?? "") ?? settleSeconds))
@@ -613,11 +619,15 @@ public enum DevSnapshot {
     /// Show the Figma sample labels under an account (in memory only).
     ///
     /// - Parameters:
-    ///   - state: "collapsed", "open" or "parent-collapsed".
+    ///   - state: "collapsed", "open", "parent-collapsed", "virtual" or "levels".
     ///   - model: The window model.
     static func showSampleLabels(_ state: String, in model: AppModel) async {
         let accounts: [AccountInfo] = model.sidebar.accounts
         guard let account = accounts.dropFirst().first ?? accounts.first else {
+            return
+        }
+        if state == "levels" {
+            showLevels(accountID: account.id, in: model)
             return
         }
         var names: [(Int64, String)] = [(-1, "Clients"), (-2, "Clients/Acme"), (-3, "Invoices"), (-4, "Receipts")]
@@ -636,6 +646,23 @@ public enum DevSnapshot {
         if virtual {
             await model.select(parent)
         }
+    }
+
+    /// Show the labels of Figma "Folder levels" under an account, "Suppliers" closed (in memory only).
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - model: The window model.
+    private static func showLevels(accountID: Int64, in model: AppModel) {
+        let labels: [(Int64, String, UInt32)] = [
+            (-1, "Clients", 9), (-2, "Clients/Acme", 4), (-6, "Clients/Acme/Contracts", 0), (-4, "Receipts", 0),
+            (-7, "Suppliers", 2), (-8, "Suppliers/Paid", 0),
+        ]
+        model.sidebar.showForSnapshot(
+            folders: labels.map { id, name, unread in
+                MailboxInfo(id: id, accountId: accountID, name: name, kind: .folder, total: 0, unread: unread)
+            },
+            accountID: accountID, listOpen: true, closedLabels: ["Suppliers"], selection: model.sidebar.selection)
     }
 
     /// The sample state `RIMU_SNAPSHOT_ACTIVITY_SAMPLE` asks for, if any.

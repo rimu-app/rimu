@@ -99,6 +99,8 @@ extension AppModel {
             beginNewFolder(in: subject)
         case .renameFolder:
             beginRenameFolder(subject)
+        case .moveFolder:
+            openFolderMovePicker(for: subject)
         case .deleteFolder:
             await deleteFolder(subject)
         case .tryAgain:
@@ -287,7 +289,7 @@ extension AppModel {
     ///   - newPath: Its path after.
     ///   - accountID: The account.
     ///   - delimiter: What joins the paths' parts.
-    private func followRename(from oldPath: String, to newPath: String, accountID: Int64, delimiter: Character) {
+    func followRename(from oldPath: String, to newPath: String, accountID: Int64, delimiter: Character) {
         sidebar.moveCollapsedLabels(from: oldPath, to: newPath, account: accountID, delimiter: delimiter)
         guard case .labelGroup(let account, let path) = sidebar.selection, account == accountID,
             SidebarFolderPaths.isSelfOrDescendant(path, of: oldPath, delimiter: delimiter)
@@ -570,7 +572,7 @@ extension AppModel {
     ///   - work: The call, given the service and the secret.
     /// - Returns: What the call returned.
     /// - Throws: The call's error, or `RimuError.Login` "no saved sign-in for <email>" without a secret.
-    private func withFolderSecret<T: Sendable>(
+    func withFolderSecret<T: Sendable>(
         _ accountID: Int64, _ work: @escaping @Sendable (MailService, String) throws -> T
     ) async throws -> T {
         guard let email = sidebar.accounts.first(where: { $0.id == accountID })?.email else {

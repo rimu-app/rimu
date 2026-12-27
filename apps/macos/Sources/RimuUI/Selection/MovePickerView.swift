@@ -11,7 +11,9 @@ import SwiftUI
 /// destinations, and a footer ("↑↓" move, "Enter" move here). Typing
 /// filters; Up/Down move, Enter or a click moves, Esc or a click outside closes.
 /// Text that matches nothing offers one row, icon/plus and Create “name”
-/// ("Enter" create; Figma "Label picker, new label" 332:40815).
+/// ("Enter" create; Figma "Label picker, new label" 332:40815). Moving a
+/// folder of the sidebar (Figma "Folder levels") has "Top level of Work"
+/// with the account's icon first, and creates nothing.
 struct MovePickerView: View {
     /// The main window model.
     let model: AppModel
@@ -96,13 +98,15 @@ struct MovePickerView: View {
         .menuAccessibility(label: inputLabel)
     }
 
-    /// The input row's icon: a folder for Move, a tag for Label.
+    /// The input row's icon: a folder for Move, a tag for Label and for moving a label.
     private var inputIcon: Icon {
         switch picker.purpose {
         case .move:
             return .folder
         case .label:
             return .tag
+        case .folder(let folder):
+            return folder.isLabel ? .tag : .folder
         }
     }
 
@@ -113,6 +117,8 @@ struct MovePickerView: View {
             return "Move to"
         case .label:
             return "Label"
+        case .folder(let folder):
+            return "Move \(folder.name) into"
         }
     }
 
@@ -140,14 +146,15 @@ struct MovePickerView: View {
                             PaletteRowView(
                                 icon: destination.icon, title: destination.title,
                                 state: index == picker.highlighted ? .selected : .normal,
-                                checked: picker.checked.contains(destination.mailboxID))
+                                checked: picker.isChecked(destination),
+                                accountIndex: destination.mailboxID == nil ? picker.accountIndex : nil)
                         }
                         .buttonStyle(.plain)
                         .onHover { inside in
                             if inside { picker.highlight(index) }
                         }
                         .accessibilityLabel(destination.title)
-                        .accessibilityValue(picker.checked.contains(destination.mailboxID) ? "checked" : "")
+                        .accessibilityValue(picker.isChecked(destination) ? "checked" : "")
                         .accessibilityAddTraits(index == picker.highlighted ? [.isSelected] : [])
                         .id(destination.id)
                     }
@@ -179,7 +186,7 @@ struct MovePickerView: View {
     /// Key hints on bg/window with a top hairline (padding 8/16, 14 apart).
     private var footer: some View {
         HStack(spacing: 14) {
-            hint("↑↓", "move")
+            hint("↑↓", picker.arrowsHint)
             hint("Enter", picker.enterHint)
             Spacer(minLength: 0)
         }

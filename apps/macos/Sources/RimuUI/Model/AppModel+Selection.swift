@@ -566,7 +566,7 @@ extension AppModel {
             destinations: MovePicker.labels(in: section), checked: checked, place: place)
     }
 
-    /// Carry out what the open picker's Enter or click picked: move there,
+    /// Carry out what the open picker's Enter or click picked: move there (conversations or a folder),
     /// add the label (or take it off when every conversation has it), or
     /// create the folder or label first and then do the same with it.
     ///
@@ -578,6 +578,10 @@ extension AppModel {
             return Task {}
         }
         movePicker = nil
+        if picker.folder != nil {
+            // No mail that is listed changes: nothing waits for the server.
+            return Task { await self.carryOut(choice, in: picker) }
+        }
         let ids: Set<UInt64> = Set(picker.rows.map(\.id))
         return startChanging(movesCursor(removing: ids) ? .rows(ids) : .flags) { await self.carryOut(choice, in: picker) }
     }
@@ -602,10 +606,15 @@ extension AppModel {
             case .move:
                 await move(picker, to: destination)
             case .label:
-                await setLabel(
-                    destination, on: picker.rows, remove: picker.checked.contains(destination.mailboxID), in: place)
+                await setLabel(destination, on: picker.rows, remove: picker.isChecked(destination), in: place)
+            case .folder(let folder):
+                await moveFolder(folder, into: destination.mailboxID)
             }
         case .create(let name):
+            guard picker.folder == nil else {
+                // Nothing is created for a folder that is moved.
+                return
+            }
             guard let mailboxID = await createMailbox(named: name, accountID: picker.accountID) else {
                 return
             }
@@ -615,6 +624,8 @@ extension AppModel {
                 await runBulk(.move(folder: name), on: picker.rows, destination: mailboxID, in: place)
             case .label:
                 await setLabel(created, on: picker.rows, remove: false, in: place)
+            case .folder:
+                return
             }
         }
     }
@@ -700,6 +711,6 @@ extension AppModel {
             return []
         }
         let shown: Set<Int64> = Set(labels).subtracting([mailboxID])
-        return MovePicker.labels(in: section).filter { shown.contains($0.mailboxID) }.map(\.title)
+        return MovePicker.labels(in: section).filter { $0.mailboxID.map(shown.contains) ?? false }.map(\.title)
     }
 }

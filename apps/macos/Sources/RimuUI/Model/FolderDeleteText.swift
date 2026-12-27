@@ -1,4 +1,5 @@
 import Foundation
+import RimuCore
 
 /// The wording of folder management (Figma "35 · Folder management"): the
 /// delete confirmation, the toasts, the failure notices and the name field.
@@ -173,6 +174,41 @@ public enum FolderDeleteText {
         "Renamed to “\(name)”"
     }
 
+    /// The toast after a move: '“Acme” moved into “Suppliers”', or '“Acme” moved to the top level'.
+    ///
+    /// - Parameters:
+    ///   - name: The folder's own name.
+    ///   - parent: Its new parent's own name, or `nil` for the top level.
+    /// - Returns: The toast text.
+    public static func moved(_ name: String, into parent: String?) -> String {
+        guard let parent else {
+            return "“\(name)” moved to the top level"
+        }
+        return "“\(name)” moved into “\(parent)”"
+    }
+
+    /// The notice after a move failed: "Move failed: <reason>", for a taken
+    /// name "Move failed: a label with this name already exists here".
+    ///
+    /// - Parameters:
+    ///   - error: Why it failed.
+    ///   - isLabel: Whether the account has labels (Gmail).
+    /// - Returns: The notice.
+    static func moveFailed(_ error: Error, isLabel: Bool) -> String {
+        if case RimuError.MailboxExists = error {
+            return failed(.move, reason: "a \(noun(isLabel: isLabel)) with this name already exists here")
+        }
+        return failed(.move, reason: ErrorText.describe(error))
+    }
+
+    /// The first row of the picker for a move: "Top level of Work".
+    ///
+    /// - Parameter account: The account's name as the app shows it.
+    /// - Returns: The title.
+    static func topLevel(of account: String) -> String {
+        "Top level of \(account)"
+    }
+
     /// The toast after a delete: 'Folder “Receipts” deleted'.
     ///
     /// - Parameters:
@@ -200,6 +236,8 @@ public enum FolderOperation: CaseIterable, Sendable {
     case create
     /// Renaming one.
     case rename
+    /// Moving one into another or to the top level.
+    case move
     /// Deleting one.
     case delete
 
@@ -210,6 +248,8 @@ public enum FolderOperation: CaseIterable, Sendable {
             return "Create"
         case .rename:
             return "Rename"
+        case .move:
+            return "Move"
         case .delete:
             return "Delete"
         }

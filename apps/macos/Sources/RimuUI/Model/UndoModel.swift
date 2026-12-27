@@ -81,6 +81,8 @@ public struct UndoOffer: Equatable, Sendable {
         /// A folder or label was renamed (`path` is its path after the
         /// rename); undo gives it its old own name back.
         case folderRenamed(accountID: Int64, mailboxID: Int64, path: String, from: String, to: String)
+        /// A folder or label was moved into another one or to the top level; undo moves it back.
+        case folderMoved(MovedFolder)
         /// An empty folder or label was deleted; undo creates it again in the same place.
         case folderDeleted(DeletedFolder)
     }
@@ -113,7 +115,7 @@ public struct UndoOffer: Equatable, Sendable {
         case .send, .unsubscribeEmail, .inviteAnswer, .deletedForGood:
             return true
         case .move, .flag, .markedAllRead, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
-            .savedSearchRemoved, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
+            .savedSearchRemoved, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
             return false
         }
     }
@@ -125,7 +127,7 @@ public struct UndoOffer: Equatable, Sendable {
             return id
         case .move, .flag, .markedAllRead, .deletedForGood, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled,
             .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .snooze, .unsnooze, .done,
-            .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
+            .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
             return nil
         }
     }
@@ -138,7 +140,7 @@ public struct UndoOffer: Equatable, Sendable {
             return true
         case .move, .flag, .markedAllRead, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled,
             .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .snooze, .unsnooze, .done,
-            .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
+            .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
             return false
         }
     }
@@ -150,7 +152,7 @@ public struct UndoOffer: Equatable, Sendable {
             return true
         case .unsubscribeEmail, .inviteAnswer, .deletedForGood, .move, .flag, .markedAllRead, .remoteSender, .senderBlock,
             .senderAddress, .outgoingCancelled, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved,
-            .snooze, .unsnooze, .done, .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
+            .snooze, .unsnooze, .done, .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
             return false
         }
     }
@@ -162,7 +164,7 @@ public struct UndoOffer: Equatable, Sendable {
             return messageID
         case .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
             .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles,
-            .folderCreated, .folderRenamed, .folderDeleted:
+            .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
             return nil
         }
     }
@@ -473,7 +475,7 @@ public final class UndoModel {
                 return template.files.map(\.key)
             case .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded,
                 .themeRemoved, .ruleRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze,
-                .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderDeleted:
+                .scheduledSend, .done, .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .folderDeleted:
                 return []
             }
         }

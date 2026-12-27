@@ -30,6 +30,28 @@ final class RowRightClicks<Subject> {
         markers.add(marker)
     }
 
+    /// Where the rows are now, in the window's coordinates (top-left origin).
+    ///
+    /// - Parameter key: Names a row to include by its subject; `nil` leaves it out.
+    /// - Returns: The frames by name, and the part of the window their scroll view shows.
+    func frames<Key: Hashable>(_ key: (Subject) -> Key?) -> (rows: [Key: CGRect], visible: CGRect) {
+        var rows: [Key: CGRect] = [:]
+        var visible: CGRect = .zero
+        for marker in markers.allObjects {
+            guard let subject = marker.subject, let name = key(subject), let content = marker.window?.contentView else {
+                continue
+            }
+            /// A view's frame, measured from the window's top.
+            func frame(of view: NSView) -> CGRect {
+                let frame: CGRect = view.convert(view.bounds, to: nil)
+                return CGRect(x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height)
+            }
+            rows[name] = frame(of: marker)
+            visible = frame(of: marker.enclosingScrollView?.contentView ?? content)
+        }
+        return (rows, visible)
+    }
+
     /// Start watching the window's mouse-downs.
     func start() {
         stop()
