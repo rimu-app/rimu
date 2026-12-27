@@ -94,7 +94,7 @@ Only when you ask, it connects to:
 
 Builds are made and tested on Apple silicon only. You need Xcode 16 or newer,
 Rust 1.98 or newer from [rustup](https://rustup.rs), and `cmake`
-(`brew install cmake`).
+(`brew install cmake`), which builds the translation engine.
 
 Clone with Git. A downloaded source ZIP does not build, because the translation
 engine's sources are Git submodules.
