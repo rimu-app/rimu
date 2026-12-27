@@ -663,6 +663,45 @@ final class SearchMovesTests: XCTestCase {
         XCTAssertEqual(selected(model), [2, 3, 4, 5])
     }
 
+    /// Mail that went elsewhere, and the list was not told yet: what the
+    /// search does not find any more is not selected, and the cursor goes on from it.
+    func testSelectAllAfterAMoveElsewhere() async {
+        for pageSize in [2, MessageListModel.defaultPageSize] {
+            let (service, model) = await makeApp(pageSize: pageSize)
+            await model.open(1)
+            _ = try? service.trash(mailboxId: inbox, messageId: 1)
+            await model.perform(.selectAll)
+            XCTAssertEqual(selected(model), [2, 3, 4, 5], "\(pageSize)")
+            XCTAssertEqual(rows(model), [2, 3, 4, 5], "\(pageSize)")
+            XCTAssertEqual(model.list.searchTotal, 4, "\(pageSize)")
+            XCTAssertEqual(model.list.selectedID, 2, "\(pageSize)")
+            await model.perform(.archive)
+            XCTAssertEqual(service.ids(in: inbox), [], "\(pageSize)")
+            XCTAssertNil(model.notice, "\(pageSize)")
+        }
+    }
+
+    /// Opened under `is:unread` and then moved elsewhere: it is not where it was, so it is not selected.
+    func testSelectAllAfterAnOpenedRowMovedElsewhere() async {
+        let (service, model) = await makeApp(searching: "mail is:unread", unread: [1, 2, 3, 4, 5], pageSize: 2)
+        await model.open(1)
+        await model.open(2)
+        _ = try? service.archive(mailboxId: inbox, messageId: 1)
+        await model.perform(.selectAll)
+        XCTAssertEqual(selected(model), [2, 3, 4, 5])
+        XCTAssertEqual(model.list.searchTotal, 4)
+        XCTAssertEqual(model.list.selectedID, 2)
+    }
+
+    /// Read elsewhere, not here: only what was opened in this list stays without being found.
+    func testSelectAllAfterReadingElsewhere() async {
+        let (service, model) = await makeApp(searching: "mail is:unread", unread: [1, 2, 3, 4, 5], pageSize: 2)
+        await model.open(2)
+        service.updateMessage(1) { $0.isRead = true }
+        await model.perform(.selectAll)
+        XCTAssertEqual(selected(model), [2, 3, 4, 5])
+    }
+
     // MARK: Meanwhile
 
     /// Another list is chosen before the search is read again: it stays as it is.
