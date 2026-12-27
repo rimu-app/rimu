@@ -341,7 +341,8 @@ impl Store {
     ///
     /// Inputs: the folder, its name as the caller read it (the rename is
     /// refused with [`StoreError::NotFound`] when the row has another name
-    /// by now), the new name as the server lists it, and a function that
+    /// by now), the new name as the server lists it with the delimiter of its
+    /// hierarchy (`None` keeps the stored one), and a function that
     /// rewrites a saved search's query for the new name (`None` when the
     /// query does not name the folder). Every stored mailbox below the old
     /// name (with the folder's delimiter, [`delimiter_for`]) has the old
@@ -355,7 +356,7 @@ impl Store {
         &self,
         mailbox: MailboxId,
         old_name: &str,
-        new_name: &str,
+        (new_name, delimiter): (&str, Option<char>),
         rewrite_query: &dyn Fn(&str) -> Option<String>,
     ) -> Result<MailboxRenamed> {
         self.write(|tx| {
@@ -374,7 +375,10 @@ impl Store {
             order.sort_by_key(|member| member.name.len());
             for member in order {
                 let name = format!("{new_name}{}", &member.name[old_name.len()..]);
-                tx.execute("UPDATE mailbox SET name = ?2 WHERE id = ?1", params![member.id.0, name])?;
+                tx.execute(
+                    "UPDATE mailbox SET name = ?2, delimiter = COALESCE(?3, delimiter) WHERE id = ?1",
+                    params![member.id.0, name, delimiter.map(String::from)],
+                )?;
             }
             let searches: Vec<(i64, String)> = {
                 let mut stmt = tx.prepare("SELECT id, query FROM saved_search ORDER BY id")?;

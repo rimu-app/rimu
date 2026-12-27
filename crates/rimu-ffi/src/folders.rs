@@ -157,7 +157,8 @@ impl Rimu {
     /// a folder is that folder; one that is no mailbox comes into being with
     /// the move, as the server does it. Refused before
     /// anything is sent: a special or busy folder, as `rename_mailbox`
-    /// refuses it, and on Gmail a special folder as the new parent
+    /// refuses it, on Gmail a special folder as the new parent, and a folder
+    /// with folders below it when the new parent's delimiter is another one
     /// (`MailboxProtected`); the folder itself or one inside it as the new
     /// parent (`MailboxIntoItself`); a place where a folder has its name
     /// (`MailboxExists`, also when the server says so); and a name that

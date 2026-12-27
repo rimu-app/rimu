@@ -580,6 +580,25 @@ async fn moves_that_cannot_be_are_refused_before_anything_is_sent() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_tree_is_not_moved_to_a_hierarchy_with_another_delimiter() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let year = mailbox_named(&core, account, "Projects/2026").unwrap();
+    // The fake server has one delimiter for all; the store has this one's.
+    let shared = core.store().upsert_listed_mailbox(account, "Shared", None, Some('.')).unwrap();
+    let (on_server, stored) = (server_names(&state), stored_names(&core, account));
+
+    let mut session = session(addr).await;
+    let refused = move_mailbox_on(&core, account, &mut session, year, &MoveParent::Mailbox(shared)).await.unwrap_err();
+    session.logout().await.unwrap();
+    assert_eq!(refusal(&refused), Some(FolderRefusal::Protected));
+    assert_eq!(server_names(&state), on_server, "nothing reached the server");
+    assert_eq!(stored_names(&core, account), stored);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_move_the_server_refuses_changes_nothing_here() {
     let state = server('.');
     let addr = fake_imap::start(state.clone(), PASSWORD).await;

@@ -340,7 +340,9 @@ cannot be renamed, moved or deleted. Neither can a folder with changes that are
 still being sent.
 
 **A move is a rename** to a full name under another parent, so both share one
-path in the code. On Gmail nothing moves into a special folder. The ids of the
+path in the code. On Gmail nothing moves into a special folder. A server can
+have several hierarchies, each with its own separator; a folder with subfolders
+is not moved from one to another with a different separator. The ids of the
 folder and those below it stay the same. So rules keep working, nothing is
 downloaded again, and saved searches with `in:`, `folder:` or `label:` are
 rewritten.
