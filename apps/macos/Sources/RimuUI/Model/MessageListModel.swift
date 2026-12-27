@@ -18,6 +18,14 @@ public enum ListSource: Equatable, Sendable {
     case search(query: String, sort: SearchResultsSort = .relevance)
 }
 
+/// The row under the cursor left the search results (`MessageListModel.settle`).
+struct CursorLoss: Sendable {
+    /// The row.
+    let row: UInt64
+    /// The row to go on to; `nil` when there is none.
+    let next: UInt64?
+}
+
 /// The rows of the message list, loaded in windows, the expanded
 /// conversations with their messages, and the selected row.
 ///
@@ -81,6 +89,12 @@ public final class MessageListModel {
     @ObservationIgnored private var reloadsStarted: Int = 0
     /// The number of the latest-started reload whose rows are shown.
     @ObservationIgnored private var shownReload: Int = 0
+    /// Search only: the rows moved to another folder since the source was shown.
+    @ObservationIgnored private var moves: SearchMoves = SearchMoves()
+    /// Search only: the rows of which it is not known yet whether they are still found.
+    @ObservationIgnored private var unsettled: Set<UInt64> = []
+    /// The read that settles them, while there is one.
+    @ObservationIgnored private var settling: Task<CursorLoss?, Never>?
 
     /// Create a model.
     ///
@@ -300,12 +314,16 @@ public final class MessageListModel {
         loadError = nil
         isLoading = false
         pageLoad = nil
+        moves.clear()
+        unsettled = []
+        settling = nil
         await loadMore()
     }
 
     /// Fetch the next window and append it. Does nothing at the end or while
     /// loading. A window read while the rows changed locally (a row removed
-    /// or changed) is dropped and read again from the new end.
+    /// or changed) is dropped and read again from the new end. It waits for
+    /// moved rows to be settled, because rows that left the search shift the end.
     public func loadMore() async {
         guard !isLoading, !reachedEnd else {
             return
@@ -365,6 +383,9 @@ public final class MessageListModel {
             var page: Page
             var edits: Int
             repeat {
+                while let settling {
+                    _ = await settling.value
+                }
                 edits = self.edits
                 offset = UInt32(rows.count)
                 page = try await fetch(source: source, offset: offset, limit: pageSize)
@@ -561,7 +582,7 @@ public final class MessageListModel {
             return nil
         }
         let wasSelected: Bool = selectedID == id
-        let next: UInt64? = ListSelection.cursorAfterRemoving([id], from: rows.map(\.id), unread: unreadIDs)
+        let next: UInt64? = nextAfterRemoving([id])
         rows.remove(at: index)
         edits += 1
         multi.prune(rows.map(\.id))
@@ -570,6 +591,128 @@ public final class MessageListModel {
         }
         selection = nil
         return next
+    }
+
+    /// Where the cursor goes after rows were removed or moved
+    /// (`ListSelection.cursorAfterRemoving`). Rows moved before in this
+    /// search count as gone, though they are listed.
+    ///
+    /// - Parameters:
+    ///   - removed: The rows, still listed.
+    ///   - leaving: Other rows that leave at the same time.
+    /// - Returns: The row; `nil` when there is none to go to.
+    func nextAfterRemoving(_ removed: Set<UInt64>, leaving: Set<UInt64> = []) -> UInt64? {
+        let gone: Set<UInt64> = moves.rows.union(leaving).subtracting(removed)
+        return ListSelection.cursorAfterRemoving(
+            removed, from: rows.map(\.id).filter { !gone.contains($0) }, unread: unreadIDs)
+    }
+
+    /// Remember rows moved to another folder from these search results.
+    ///
+    /// - Parameters:
+    ///   - done: The rows a command moved.
+    ///   - scope: What each stood for: with a conversation go its other
+    ///     messages in the same mailbox.
+    ///   - actions: The core's actions.
+    func noteMoved(_ done: [MessageRow], of scope: RowScope, by actions: [Int64]) {
+        var moved: Set<UInt64> = Set(done.map(\.id))
+        switch scope {
+        case .message:
+            break
+        case .conversation:
+            moved.formUnion(
+                rows.filter { row in done.contains { $0.threadId == row.threadId && $0.mailboxId == row.mailboxId } }.map(\.id))
+        }
+        moves.note(moved, by: actions)
+    }
+
+    /// Undo took a move back: the cursor may go to its rows again.
+    ///
+    /// - Parameter actions: The core's actions.
+    func forgetMoves(by actions: [Int64]) {
+        moves.forget(actions)
+    }
+
+    /// Read the search again for rows whose folders changed: one that is
+    /// still found is shown as it is now, one that is not leaves the list.
+    /// The other rows stay as they are, also those that would leave with
+    /// `reload` (under `is:unread` a message leaves by being opened). When the
+    /// search cannot be read all rows stay.
+    ///
+    /// Like `reload`, a read that overlaps a local change or a reload is made
+    /// again. Rows given meanwhile are settled by the same read.
+    ///
+    /// - Parameters:
+    ///   - changed: The rows.
+    ///   - scope: What each stood for: of a conversation every loaded message is settled.
+    /// - Returns: The row under the cursor when it left; `nil` when it did
+    ///   not, or the list shows something else by then.
+    func settle(_ changed: [MessageRow], of scope: RowScope) async -> CursorLoss? {
+        guard isSearch else {
+            return nil
+        }
+        switch scope {
+        case .message:
+            unsettled.formUnion(changed.map(\.id))
+        case .conversation:
+            let threads: Set<Int64> = Set(changed.map(\.threadId))
+            unsettled.formUnion(rows.filter { threads.contains($0.threadId) }.map(\.id))
+        }
+        // A window being read now can be from before the change.
+        edits += 1
+        let task: Task<CursorLoss?, Never> =
+            settling ?? Task { [generation, source] in await readUnsettled(in: source, generation: generation) }
+        settling = task
+        return await task.value
+    }
+
+    /// Carry out `settle` for all rows that wait for it.
+    ///
+    /// - Parameters:
+    ///   - source: The search.
+    ///   - generation: `generation` when it was asked for.
+    /// - Returns: See `settle`.
+    private func readUnsettled(in source: ListSource, generation: Int) async -> CursorLoss? {
+        guard generation == self.generation else {
+            return nil
+        }
+        var page: Page
+        do {
+            var edits: Int
+            var reload: Int
+            repeat {
+                edits = self.edits
+                reload = shownReload
+                // A window more: mail that arrived moves the rows down.
+                page = try await fetch(source: source, offset: 0, limit: UInt32(rows.count) + pageSize)
+                guard generation == self.generation else {
+                    return nil
+                }
+            } while edits != self.edits || reload != shownReload
+        } catch {
+            if generation == self.generation {
+                unsettled = []
+                settling = nil
+            }
+            return nil
+        }
+        let found: [UInt64: MessageRow] = Dictionary(page.rows.map { ($0.id, $0) }) { first, _ in first }
+        let left: Set<UInt64> = unsettled.filter { found[$0] == nil }
+        var loss: CursorLoss?
+        if let selectedID, left.contains(selectedID) {
+            loss = CursorLoss(row: selectedID, next: nextAfterRemoving([selectedID], leaving: left))
+            selection = nil
+        }
+        rows = rows.filter { !left.contains($0.id) }.map { unsettled.contains($0.id) ? found[$0.id] ?? $0 : $0 }
+        multi.prune(rows.map(\.id))
+        if let total = page.total {
+            // With the rows that stay listed though they are not found any more.
+            searchTotal = total + UInt64(rows.count(where: { found[$0.id] == nil }))
+        }
+        unsettled = []
+        settling = nil
+        edits += 1
+        return loss
     }
 
     /// The loaded rows that are unread.

@@ -316,7 +316,7 @@ final class AppModelTests: XCTestCase {
     }
 
     /// Search hits carry their mailbox: opening marks read, flags and archive
-    /// go through it. Archive removes the hit; a star keeps it.
+    /// go through it. Archive and a star keep the hit.
     func testActionsFromSearchUseTheRowsMailbox() async {
         let service: FakeMailService = makeService()
         service.setSearchHits("x", [3, 4])
@@ -336,7 +336,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.canPerform(.archive))
         await model.perform(.archive)
         XCTAssertEqual(service.ids(in: inbox), [1, 2, 4, 5])
-        XCTAssertEqual(model.list.rows.map(\.id), [4], "archive removes the hit from the results")
+        XCTAssertEqual(model.list.rows.map(\.id), [3, 4], "the search still finds it")
         XCTAssertEqual(model.list.selectedID, 4)
         XCTAssertNil(model.notice)
         XCTAssertEqual(service.mainThreadCalls, 0)

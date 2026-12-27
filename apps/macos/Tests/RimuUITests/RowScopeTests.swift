@@ -105,14 +105,16 @@ final class RowScopeTests: XCTestCase {
         XCTAssertEqual(service.ids(in: 15).sorted(), [1, 2, 3, 4, 5])
     }
 
-    /// Archive, Trash and Spam on an unopened hit move its message only; one undo brings it back.
+    /// Archive, Trash and Spam on an unopened hit move its message only; one
+    /// undo brings it back. An archived hit stays listed: the search still finds it.
     func testMovesOfAnUnopenedHit() async {
-        for item in [RowMenuItem.archive, .trash, .spam] {
+        for (item, listed) in [(RowMenuItem.archive, [UInt64(12), 14]), (.trash, [14]), (.spam, [14])] {
             let (service, model) = await makeApp()
+            service.setSearchHits("inbox", [12, 14], in: .plain)
             await model.applySearch("inbox")
             await choose(item, on: 12, in: model)
             XCTAssertEqual(service.ids(in: 10), [11, 13, 14], "\(item)")
-            XCTAssertEqual(model.list.rows.map(\.id), [14], "\(item)")
+            XCTAssertEqual(model.list.rows.map(\.id), listed, "\(item)")
             await model.perform(.undo)
             XCTAssertEqual(service.ids(in: 10).sorted(), [11, 12, 13, 14], "\(item)")
         }

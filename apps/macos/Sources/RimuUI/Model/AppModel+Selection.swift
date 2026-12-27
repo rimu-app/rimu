@@ -208,6 +208,7 @@ extension AppModel {
     /// folder is no longer listed, fails with `noMailboxForActions`). Archive, Delete and Move clear
     /// the selection and put the cursor on the row above the removed ones
     /// while unread mail remains above, else on the row after the last one.
+    /// From search results only the rows leave that are not found any more (`goOnInSearch`).
     ///
     /// - Parameters:
     ///   - action: The action.
@@ -294,9 +295,8 @@ extension AppModel {
             return
         }
         if action.removesRows {
-            let before: [UInt64] = list.rows.map(\.id)
             let removed: Set<UInt64> = Set(done.map(\.id))
-            let next: UInt64? = ListSelection.cursorAfterRemoving(removed, from: before, unread: list.unreadIDs)
+            let next: UInt64? = list.nextAfterRemoving(removed)
             // Rows acted on from the right-click menu that are neither the
             // selection nor the cursor row: the open conversation and the
             // selection stay as they are.
@@ -304,20 +304,24 @@ extension AppModel {
             if !staysPut {
                 list.multi.clear()
             }
-            for row in done {
-                list.remove(row.id)
-            }
             if !ids.isEmpty {
                 undo.present(
                     UndoOffer(
                         kind: .move(.group(ids), messageID: done[0].id), label: label,
                         accountID: accountIDs.count == 1 ? accountIDs.first : nil))
             }
-            let opening: CursorMove = staysPut ? .nothing : beginShow(next, markRead: true, isChoice: false)
-            if failure == nil {
-                runningTurn?.arrive()
+            if list.isSearch {
+                await goOnInSearch(after: done, of: scope, by: ids, movesCursor: !staysPut, arrives: failure == nil)
+            } else {
+                for row in done {
+                    list.remove(row.id)
+                }
+                let opening: CursorMove = staysPut ? .nothing : beginShow(next, markRead: true, isChoice: false)
+                if failure == nil {
+                    runningTurn?.arrive()
+                }
+                await finish(opening)
             }
-            await finish(opening)
         } else {
             for row in done {
                 list.update(row.id) { changed in
@@ -353,8 +357,14 @@ extension AppModel {
                         kind: .flag(.group(ids), messageID: done[0].id), label: label,
                         accountID: accountIDs.count == 1 ? accountIDs.first : nil))
             }
-            if failure == nil {
-                runningTurn?.arrive()
+            switch action {
+            case .removeLabel where list.isSearch:
+                // The search can be for that label.
+                await settleInSearch(done, of: scope, arrives: failure == nil)
+            case .archive, .trash, .spam, .notSpam, .move, .addLabel, .removeLabel, .markRead, .markUnread, .star, .unstar:
+                if failure == nil {
+                    runningTurn?.arrive()
+                }
             }
         }
         for accountID in accountIDs {
