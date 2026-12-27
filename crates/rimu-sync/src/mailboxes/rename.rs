@@ -175,8 +175,9 @@ async fn change_name_once(
 /// folder guard ([`rimu_store::Store::begin_mailbox_admin`]), so a sync pass
 /// whose listing it overlaps neither retires the renamed rows nor brings the
 /// old names back. A change the store allows is planned again once the
-/// server's folders are recorded (`LiveFolders`), so a folder that is
-/// special by now is refused and the server's separator and names count. `RENAME` goes to the server with both full names in modified
+/// server's folders are recorded (`LiveFolders`), so the server's separator
+/// and names count, and a folder that is special by now, or has a folder or
+/// a container below it that is, is refused. `RENAME` goes to the server with both full names in modified
 /// UTF-7; servers rename the folders below with it. Once it is answered OK
 /// the store renames the folder and the stored folders below it and
 /// rewrites the saved searches that name them, in one transaction
@@ -198,8 +199,9 @@ async fn change_name_on<S: ImapStream>(
     if known.unchanged() {
         return Ok(MailboxRename { mailbox: known.mailbox, saved_searches: 0 });
     }
-    LiveFolders::refresh(core, account, session, &known.mailbox.name).await?;
+    let live = LiveFolders::refresh(core, account, session, &known.mailbox.name).await?;
     let plan = change.plan(core, account, mailbox)?;
+    live.check_roles(&live.tree(&plan.mailbox.name, plan.delimiter))?;
     if plan.unchanged() {
         return Ok(MailboxRename { mailbox: plan.mailbox, saved_searches: 0 });
     }

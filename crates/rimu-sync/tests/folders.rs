@@ -1248,6 +1248,32 @@ async fn folders_below_one_that_is_gone_from_the_server_are_deleted_with_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_special_container_keeps_the_folder_around_it_where_it_is() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let projects = mailbox_named(&core, account, "Projects").unwrap();
+    let old = mailbox_named(&core, account, "Projects 2025").unwrap();
+    {
+        let mut boxes = state.lock().unwrap();
+        boxes.insert("Projects/Box".into(), fake("\\Noselect \\Sent", &[]));
+        boxes.insert("Projects/Box/Mail".into(), fake("", &[(1, "s1@x", "Sent note")]));
+    }
+    let on_server = server_names(&state);
+    let mut session = session(addr).await;
+    let renamed = rename_mailbox_on(&core, account, &mut session, projects, "Clients").await.unwrap_err();
+    assert_eq!(refusal(&renamed), Some(FolderRefusal::Protected));
+    let moved = move_mailbox_on(&core, account, &mut session, projects, &MoveParent::Mailbox(old)).await.unwrap_err();
+    assert_eq!(refusal(&moved), Some(FolderRefusal::Protected));
+    let deleted = delete_as_asked(&core, account, &mut session, projects).await.unwrap_err();
+    assert_eq!(refusal(&deleted), Some(FolderRefusal::Protected));
+    session.logout().await.unwrap();
+    assert_eq!(server_names(&state), on_server);
+    assert_eq!(mailbox_named(&core, account, "Projects"), Some(projects));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_sync_passes_while_a_folder_change_waits_for_another() {
     let state = server('/');
     let addr = fake_imap::start(state.clone(), PASSWORD).await;
