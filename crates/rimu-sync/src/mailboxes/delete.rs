@@ -2,18 +2,16 @@
 
 use async_imap::error::Error as ImapError;
 use async_imap::Session;
-use rimu_core::{Core, CoreError, FolderRefusal};
-use rimu_store::{is_below, Account, AccountId, MailboxDeleteSummary, MailboxId};
+use rimu_core::Core;
+use rimu_store::{Account, AccountId, MailboxDeleteSummary, MailboxId};
 
-use super::delete_scope::{count_mail, not_as_approved};
-use super::listing::refresh_folders;
+use super::delete_scope::{ask_server, not_as_approved};
+use super::listing::LiveFolders;
 use super::{as_folder_error, open_session, says_nonexistent};
 use crate::commands;
 use crate::connect::ImapStream;
 use crate::credential::{with_credential, Credential, CredentialSource};
 use crate::error::{Result, SyncError};
-use crate::roles::Listing;
-use crate::sync::listed_roles;
 use crate::timeout::{self, within};
 
 /// What came of [`delete_mailbox`].
@@ -82,23 +80,6 @@ fn deepest_first(mut names: Vec<String>, delimiter: char) -> Vec<String> {
     names
 }
 
-/// Refuse to delete a folder that is special by now.
-///
-/// Inputs: the server's folders as just listed and the names to delete. The
-/// roles a sync would give now count ([`listed_roles`]), whatever a sync
-/// pass with an older list wrote to the store meanwhile, and any role a
-/// container is marked with. Returns [`FolderRefusal::Protected`] when one of
-/// the names has a role.
-fn check_roles(listed: &[(String, Listing)], names: &[String]) -> Result<()> {
-    let by_a_sync = listed_roles(listed);
-    let declared = listed.iter().map(|(name, listing)| (name.as_str(), listing.role));
-    let special = |(name, role): (&str, Option<_>)| role.is_some() && names.iter().any(|deleted| deleted == name);
-    if by_a_sync.into_iter().chain(declared).any(special) {
-        return Err(CoreError::Folder(FolderRefusal::Protected).into());
-    }
-    Ok(())
-}
-
 /// [`delete_mailbox`] over an open session.
 ///
 /// Inputs: the core, the account, an authenticated session, the folder and
@@ -107,12 +88,15 @@ fn check_roles(listed: &[(String, Listing)], names: &[String]) -> Result<()> {
 /// is planned then. The whole change runs under the account's folder guard
 /// ([`rimu_store::Store::begin_mailbox_admin`]), so a sync pass whose
 /// listing it overlaps does not bring the folders back. The server's folders
-/// are recorded first (`refresh_folders`) and the delete is planned from
-/// them, with the server's separator: a folder that is special by now is
-/// refused ([`Core::plan_delete`]). After the server's last answer the store
-/// is read once more: a folder with queued work by now is refused, and when
-/// the delete would not take what was approved (`not_as_approved`), nothing
-/// is deleted and what it would take is returned. Containers the store does
+/// are recorded first (`LiveFolders`) and the delete is planned from them,
+/// with the server's separator: only what is listed there, and listed below
+/// the folder, is deleted there, and a folder that is special by now is
+/// refused ([`Core::plan_delete`]). The server is then asked which mailbox
+/// each of them is and what is in it (`ask_server`), and after its last answer
+/// the store is read once more: a folder with queued work by now is refused,
+/// and when the delete would not take what was approved, or another mailbox
+/// in the place of an approved one (`not_as_approved`), nothing is deleted and
+/// what it would take is returned. Containers the store does
 /// not keep (listed as not selectable) are deleted too, and every folder below
 /// the one asked for is deleted before its parent, the deepest first (`DELETE`
 /// leaves the folders below in place, and some servers refuse to delete a
@@ -136,32 +120,24 @@ pub async fn delete_mailbox_on<S: ImapStream>(
     let guard = core.store().begin_mailbox_admin(account);
     let known = tokio::task::block_in_place(|| core.plan_delete(account, mailbox))?;
     let target = known.mailbox().name.clone();
-    let listed = refresh_folders(core, account, session, &target).await?;
-    let plan = tokio::task::block_in_place(|| core.plan_delete(account, mailbox))?;
-    let below: Vec<String> = listed
-        .iter()
-        .filter(|(name, _)| is_below(name, &target, plan.delimiter))
-        .map(|(name, _)| name.clone())
-        .collect();
-    let mut order = deepest_first(below, plan.delimiter);
-    order.push(target);
-    check_roles(&listed, &order)?;
-    let holding_mail: Vec<&str> = listed
-        .iter()
-        .filter(|(name, listing)| listing.selectable && order.contains(name))
-        .map(|(name, _)| name.as_str())
-        .collect();
-    let separator_changed = plan.delimiter != known.delimiter;
-    let on_server = as_folder_error(count_mail(core, session, &plan, &holding_mail, approved).await)?;
+    let live = LiveFolders::refresh(core, account, session, &[known.mailbox()]).await?;
+    let before = tokio::task::block_in_place(|| core.plan_delete(account, mailbox))?;
+    let tree = live.tree(&target, before.delimiter);
+    live.check_roles(&tree)?;
+    let holding_mail: Vec<&str> =
+        tree.iter().filter(|(_, listing)| listing.selectable).map(|(name, _)| name.as_str()).collect();
+    let order = deepest_first(tree.iter().map(|(name, _)| name.clone()).collect(), before.delimiter);
+    let separator_changed = before.delimiter != known.delimiter;
+    let on_server = as_folder_error(ask_server(core, session, &before, &holding_mail, approved).await)?;
     // Changes made here while the server answered count too: a rule, or mail
     // that is being moved in. Nothing is awaited from here to the first DELETE.
     let (plan, differs) = tokio::task::block_in_place(|| -> Result<_> {
         let plan = core.plan_delete(account, mailbox)?;
-        let differs = not_as_approved(core, &plan, &holding_mail, &on_server, separator_changed, approved)?;
+        let differs = not_as_approved(core, (&before, &plan), &on_server, separator_changed, approved)?;
         Ok((plan, differs))
     })?;
     if let Some(now) = differs {
-        tracing::info!(folders = now.folders.len(), "not what was approved in the folder; nothing deleted");
+        tracing::info!(folders = now.folders.len(), "not what was approved to delete; nothing deleted");
         return Ok(MailboxDeletion::MoreThanApproved(now));
     }
 
@@ -180,12 +156,8 @@ pub async fn delete_mailbox_on<S: ImapStream>(
         }
     }
     // A stored folder the server no longer lists is gone as well.
-    let retire: Vec<MailboxId> = plan
-        .subtree
-        .iter()
-        .filter(|m| gone.contains(&m.name) || !listed.iter().any(|(name, _)| *name == m.name))
-        .map(|m| m.id)
-        .collect();
+    let retire: Vec<MailboxId> =
+        plan.subtree.iter().filter(|m| gone.contains(&m.name) || !live.has(&m.name)).map(|m| m.id).collect();
     let retired = tokio::task::block_in_place(|| core.store().retire_mailboxes(&retire))?;
     drop(guard);
     tracing::info!(deleted = gone.len(), retired = retired.len(), "folder deleted");

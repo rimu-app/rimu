@@ -6,7 +6,7 @@ use async_imap::Session;
 use rimu_core::{Core, MoveParent, RenamePlan};
 use rimu_store::{Account, AccountId, Mailbox, MailboxId};
 
-use super::listing::refresh_folders;
+use super::listing::LiveFolders;
 use super::{as_folder_error, open_session};
 use crate::commands;
 use crate::connect::ImapStream;
@@ -44,6 +44,20 @@ impl NameChange<'_> {
             NameChange::Move(parent) => core.plan_move(account, mailbox, parent),
         });
         Ok(plan?)
+    }
+
+    /// The folder the change needs as the new parent.
+    ///
+    /// Input: the core. Returns the stored folder a move goes into; `None`
+    /// for a rename, the top level and a parent given by its name, which
+    /// need not be a folder.
+    fn parent(self, core: &Core) -> Result<Option<Mailbox>> {
+        match self {
+            NameChange::Move(MoveParent::Mailbox(id)) => {
+                Ok(Some(tokio::task::block_in_place(|| core.store().mailbox(*id))?))
+            }
+            NameChange::Rename(_) | NameChange::Move(MoveParent::TopLevel | MoveParent::Named(_)) => Ok(None),
+        }
     }
 
     /// What is being done, for a timeout's message.
@@ -175,8 +189,11 @@ async fn change_name_once(
 /// folder guard ([`rimu_store::Store::begin_mailbox_admin`]), so a sync pass
 /// whose listing it overlaps neither retires the renamed rows nor brings the
 /// old names back. A change the store allows is planned again once the
-/// server's folders are recorded (`refresh_folders`), so a folder that is
-/// special by now is refused and the server's separator and names count. `RENAME` goes to the server with both full names in modified
+/// server's folders are recorded (`LiveFolders`), so the server's separator
+/// and names count. The folder, and the one it moves into, must still be
+/// there (`NotFound`; a parent given by its name need not be). A folder that
+/// is special by now, or has a folder or a container below it that is, is
+/// refused. `RENAME` goes to the server with both full names in modified
 /// UTF-7; servers rename the folders below with it. Once it is answered OK
 /// the store renames the folder and the stored folders below it and
 /// rewrites the saved searches that name them, in one transaction
@@ -198,8 +215,12 @@ async fn change_name_on<S: ImapStream>(
     if known.unchanged() {
         return Ok(MailboxRename { mailbox: known.mailbox, saved_searches: 0 });
     }
-    refresh_folders(core, account, session, &known.mailbox.name).await?;
+    let parent = change.parent(core)?;
+    let about: Vec<&Mailbox> = std::iter::once(&known.mailbox).chain(&parent).collect();
+    let live = LiveFolders::refresh(core, account, session, &about).await?;
+    about.into_iter().try_for_each(|folder| live.require(folder))?;
     let plan = change.plan(core, account, mailbox)?;
+    live.check_roles(&live.tree(&plan.mailbox.name, plan.delimiter))?;
     if plan.unchanged() {
         return Ok(MailboxRename { mailbox: plan.mailbox, saved_searches: 0 });
     }

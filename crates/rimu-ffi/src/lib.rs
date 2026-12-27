@@ -65,7 +65,7 @@ pub use batches::{BatchAction, BatchInfo, BatchProgress, BatchUndoResult};
 pub use deletions::{DeletionPartInfo, DeletionPlanInfo, ListedConversation, ListedMessage};
 pub use encrypted_mail::{EncryptionKind, EncryptionStatus, NewPgpKey, OwnSmimeCertificate, PgpImport, PgpKeyInfo};
 pub use error::{MailboxNameProblem, RimuError};
-pub use folders::{MailboxDeleteSummary, MailboxDeletion, RenamedMailbox};
+pub use folders::{FolderToDelete, MailboxDeleteSummary, MailboxDeletion, RenamedMailbox};
 pub use invite::{InviteAnswer, InviteCard, InviteReply, InviteState, InviteTime, StoredInviteAnswer};
 pub use logos::{sender_logo_domain, SenderLogo, SenderLogoSource, SenderLogoState};
 pub use lost_undos::{LostUndoAction, LostUndoInfo};

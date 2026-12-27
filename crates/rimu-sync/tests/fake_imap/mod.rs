@@ -683,11 +683,16 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
                 Some(mailbox) if mailbox.refuse_status => "NO [NOPERM] no access".to_string(),
                 Some(mailbox) => {
                     let next = mailbox.messages.keys().next_back().map_or(1, |last| last + 1);
-                    let items = if upper.contains("UIDNEXT") {
-                        format!("UIDNEXT {next} UIDVALIDITY {}", mailbox.uidvalidity)
-                    } else {
-                        format!("MESSAGES {}", mailbox.messages.len())
-                    };
+                    let items: Vec<String> = [
+                        ("MESSAGES", mailbox.messages.len().to_string()),
+                        ("UIDNEXT", next.to_string()),
+                        ("UIDVALIDITY", mailbox.uidvalidity.to_string()),
+                    ]
+                    .into_iter()
+                    .filter(|(item, _)| upper.contains(item))
+                    .map(|(item, value)| format!("{item} {value}"))
+                    .collect();
+                    let items = items.join(" ");
                     out.extend(format!("* STATUS \"{name}\" ({items})\r\n").as_bytes());
                     "OK STATUS done".to_string()
                 }
