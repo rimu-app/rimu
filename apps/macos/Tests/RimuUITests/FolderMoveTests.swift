@@ -113,6 +113,24 @@ final class FolderMoveTests: XCTestCase {
         XCTAssertEqual(model.sidebar.mailbox(id: 22)?.name, "Projects.Old")
     }
 
+    /// Hierarchies with different delimiters in one account: a folder's own
+    /// one says where it is and what is inside it, whichever folder is listed first.
+    func testPickerRowsInTwoHierarchies() async throws {
+        let (service, model) = await makeApp()
+        for (id, name) in [(24, "Shared"), (25, "Shared/Q1"), (26, "Shared/Q1/May")] {
+            service.addMailbox(id: Int64(id), accountID: 2, name: name, kind: .folder, delimiter: "/")
+        }
+        await model.sidebar.load()
+        let picker: MovePickerModel = try await openPicker(for: 25, in: 2, model)
+        XCTAssertEqual(
+            picker.results.map(\.title), ["Top level of Personal", "Inbox", "Projects", "Projects / Old", "Taxes"])
+        model.closeMovePicker()
+        let old: MovePickerModel = try await openPicker(for: 22, in: 2, model)
+        XCTAssertEqual(
+            old.results.map(\.title),
+            ["Top level of Personal", "Inbox", "Shared", "Shared / Q1", "Shared / Q1 / May", "Taxes"])
+    }
+
     /// The picker goes with the folder it is for, and drops a parent that went.
     func testPickerFollowsVanishedFolders() async throws {
         let (service, model) = await makeApp()

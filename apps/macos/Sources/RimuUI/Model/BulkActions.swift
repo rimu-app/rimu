@@ -234,7 +234,9 @@ public enum MovePicker {
     ///   - order: The user's own order of its labels.
     /// - Returns: The places, in order.
     static func parents(for folder: MovableFolder, in section: AccountSection, order: LabelOrder) -> [MoveDestination] {
-        let delimiter: Character = LabelTree.delimiter(of: section.folders)
+        // An account can have hierarchies with different delimiters.
+        let delimiter: Character =
+            section.folders.first { $0.id == folder.mailboxID }?.hierarchyDelimiter ?? LabelTree.delimiter(of: section.folders)
         let parent: String? = SidebarFolderPaths.parent(of: folder.path, delimiter: delimiter)
         let top: [MoveDestination] =
             parent == nil
