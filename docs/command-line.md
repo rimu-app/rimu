@@ -9,7 +9,8 @@ they also send whatever waits in the data directory: queued mail, flags, moves,
 drafts and what rules do. In a new data directory nothing waits.
 
 `RIMU_DATA` names another data directory, and `--data` does so for one command.
-On Linux the default is `~/.local/share/rimu`.
+On Linux the default is `$XDG_DATA_HOME/rimu`, or `~/.local/share/rimu` without
+that variable.
 
 ## Set up an account
 
@@ -35,13 +36,13 @@ directory.
 ```
 
 The typo is on purpose: it still finds "invoice". The first column is a message
-id, which the other commands take. They show locally at once and reach the
-server with the next sync.
+id, which the other commands take; put it in place of 42 and 43. What they do
+shows locally at once and reaches the server with the next sync.
 
 ```bash
-./target/release/rimu mark read <id>
-./target/release/rimu move <id> archive
-./target/release/rimu move <id> inbox --in Projects   # a message outside the Inbox: say where it is
+./target/release/rimu mark read 42
+./target/release/rimu move 42 archive
+./target/release/rimu move 43 inbox --in Projects   # a message outside the Inbox: say where it is
 ./target/release/rimu send --to someone@example.com --subject "Hello" --body "Hi **there**."
 ```
 

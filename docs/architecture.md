@@ -89,7 +89,8 @@ Take one library per job, and keep heavy ones in crates of their own
 
 `rimu-store` keeps metadata in a SQLite database and each raw message in a file
 named by its hash. Passwords and private keys are in neither: the app keeps them
-in the Keychain.
+in the Keychain. In development OpenPGP keys and passwords can be
+[files beside them](macos-development.md#where-secrets-are).
 
 A message is stored once, with one `mailbox_message` row for each copy on the
 server. That is how a Gmail message with five labels is shown once. A file is
@@ -210,8 +211,8 @@ later, the next start runs a full one.
 ## Search
 
 A search combines keyword matches (Tantivy) with matches by meaning (vectors).
-Every keyword match comes before the messages found by meaning alone. The query
-language is described [with `rimu-search`](../crates/rimu-search/README.md).
+By relevance every keyword match comes before the messages found by meaning
+alone; by date they are mixed. The query language is described [with `rimu-search`](../crates/rimu-search/README.md).
 
 **The index holds only what never changes**: text, people, attachments, date.
 Folders, labels and flags are filters that the store turns into sets of message
@@ -617,7 +618,8 @@ quickly. Every row names the mailbox to act on, so actions also work from search
 and from combined mailboxes. Message bodies cross as complete, sanitized
 documents.
 
-Events say that something changed, not what. The app reads again what is on
+Events say what kind of thing changed, such as new mail and how much of it, or a
+sign-in that failed. They carry no messages: the app reads again what is on
 screen.
 
 Errors are cases the app can tell apart, not just texts. Enums are converted

@@ -46,7 +46,7 @@ It uses single keys, which are off while you type:
 
 | Key | Action |
 | --- | --- |
-| `Cmd+Return` | Send |
+| `Cmd+Return`, with Apple Mail's keys `Shift+Cmd+D` | Send |
 | Esc | Close and keep the draft; [Vim mode](#vim-mode) has it first |
 | `Cmd+O` | Turn a quick reply into a compose window |
 | `Cmd+P` | Preview, in a compose window |
@@ -103,4 +103,4 @@ The other keys with Command are the same in every preset.
   shortcuts go by the key's position. So do Vim's keys, but `f`, `t` and `r`
   take the letter really typed.
 - Holding a key repeats only what moves about. Archiving and the like act once
-  for each press.
+  for each press. Vim's keys all repeat, as in Vim: a held `d` deletes lines.

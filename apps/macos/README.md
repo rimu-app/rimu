@@ -28,7 +28,9 @@ deleted. Deleting a folder also deletes the mail in it, so Rimu asks first.
 
 ### Triage
 
-Every common action has a key, and Undo takes back up to 20 recent ones.
+Every common action has a key, and Undo takes back up to 20 recent ones. With
+some servers a move or an added label cannot be undone
+[once it was sent](../../docs/architecture.md#offline-actions).
 [Rules](../../README.md#rules) file new mail as it arrives. You can unsubscribe
 from a mailing list or answer a calendar invitation right from the message.
 
@@ -124,7 +126,9 @@ There are presets for Apple Mail and Outlook too. See
 
 Mail itself is on the server. Rimu backs up what exists only on this Mac, such
 as rules, templates and drafts, about once a day. If the database is damaged,
-Rimu offers to restore it at launch.
+Rimu offers to restore it at launch. Look for unsent mail in Drafts too
+afterwards: a message whose account or addresses were lost is there, and needs a
+sender before you send it.
 
 You can export a backup in Settings › General and import it on another Mac. The
 file holds no passwords and no downloaded mail, but it is **not encrypted**. See

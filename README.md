@@ -107,7 +107,8 @@ git submodule update --init --filter=blob:none
 ```
 
 Build the Rust core, now and after every change to it. The first time takes
-several minutes and downloads libraries.
+several minutes and downloads two libraries, ONNX Runtime and PCRE2. The models
+for search and translation come later, when you turn those on in the app.
 
 ```bash
 cd apps/macos

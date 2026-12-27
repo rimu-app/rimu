@@ -37,7 +37,7 @@ unknown names are ignored.
 
 `border/control` is for buttons, fields and switches, `accent/button` for
 primary buttons, and `marker/` for the shapes of accounts. If all six markers
-are equal, Settings offers no shape colours.
+are equal in light and equal in dark, Settings offers no shape colours.
 
 ## Missing colours
 
@@ -49,4 +49,5 @@ Three kinds of colour are taken from another one in the same mode:
 | `accent/button` | `accent/default` |
 | `marker/<colour>` | `avatar/<colour>-fg` |
 
-Any other missing colour comes from the Arctic theme.
+If the file lacks that one too, or any other colour, it comes from the Arctic
+theme.

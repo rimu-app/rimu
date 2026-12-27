@@ -8,8 +8,9 @@ matches by word with matches by meaning (`rimu-embed`).
 are parsed into `ParsedQuery::state_filters`, the store turns them into a
 `DocSet`, and the search returns only messages in that set.
 
-**Order.** Every message that matches the words comes before every message found
-by meaning alone. Of about equally good matches the newer comes first.
+**Order.** By relevance, every message that matches the words comes before every
+message found by meaning alone, and of about equally good matches the newer comes
+first. By date both kinds are mixed.
 
 **Results explain themselves.** They name the words actually searched, for
 highlighting, and which typed word was corrected to what.
@@ -28,10 +29,9 @@ let results = index.search(&q, allow.as_ref(), Some((&embedder, &vectors)), 50, 
 
 A query without text lists the matching messages, newest first.
 
-`search` returns an error for a state filter inside a group, as in
-`(budget OR is:starred)`. For such a query, resolve each of
-`ParsedQuery::group_states()` to a `DocSet` of its own and call
-`SearchIndex::search_grouped`.
+`search` returns an error for a state filter that belongs to a group, as in
+`(budget OR is:starred)`. When `ParsedQuery::group_states()` is not empty, resolve
+each of them to a `DocSet` of its own and call `SearchIndex::search_grouped`.
 
 ## Query syntax
 
@@ -40,13 +40,13 @@ A query without text lists the matching messages, newest first.
 | Syntax | Finds |
 |--------|---------|
 | `invoice anna` | Messages with all the words, in any field |
-| `"exact phrase"` | The words in this order |
+| `"exact phrase"` | The words in this order. In names, addresses and file names the order does not count |
 | `invoice OR receipt` | Either word |
 | `-draft`, `NOT draft` | Messages without the word |
 
-The last word also matches as the start of a longer one. Words of 4 or more
-characters tolerate one typo, and those of 8 or more two. Words with a digit,
-email addresses and domains tolerate none.
+The last word also matches as the start of a longer one, from two letters on.
+Words of 4 or more characters tolerate one typo, and those of 8 or more two.
+Words with a digit, email addresses and domains tolerate none.
 
 English words also match in their other forms, such as "invoices" for "invoice".
 Words of other languages match as written. Chinese, Japanese, Korean, Thai and
