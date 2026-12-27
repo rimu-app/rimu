@@ -10,7 +10,7 @@ before changing it. To build and run it first, see the
   [Sign-in clients](#sign-in-clients)
 - **Ship it**: [Packaging](#packaging),
   [The build for the App Store](#the-build-for-the-app-store),
-  [Installing a build on this Mac](#installing-a-build-on-this-mac),
+  [Installing a build on your Mac](#installing-a-build-on-your-mac),
   [Updates](#updates), [Releasing](#releasing)
 
 ## Before you start
@@ -170,7 +170,7 @@ Git ignores all of these files.
 
 This builds the core and the app and writes `build/Rimu.app`, for the kind of
 processor it was built on. It needs the full Xcode 26 or newer, whose `actool`
-compiles the icon. The ad-hoc signature runs on this Mac only, unless you set:
+compiles the icon. The ad-hoc signature runs on your Mac only, unless you set:
 
 | Variable | Effect |
 | --- | --- |
@@ -215,7 +215,7 @@ RIMU_APP_STORE=1 swift test --scratch-path .build/app-store
 In the sandbox only the file chosen in a save panel can be written, nothing
 beside it. Write such a file with `ChosenFile` or `AttachmentSession`.
 
-## Installing a build on this Mac
+## Installing a build on your Mac
 
 ```bash
 ./install.sh

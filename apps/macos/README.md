@@ -34,7 +34,7 @@ some servers a move or an added label cannot be undone
 [Rules](../../README.md#rules) file new mail as it arrives. You can unsubscribe
 from a mailing list or answer a calendar invitation right from the message.
 
-Snooze brings a conversation back later. It works on this Mac only, so other
+Snooze brings a conversation back later. It works on your Mac only, so other
 devices still show the mail in the Inbox.
 
 ### Reading
@@ -43,7 +43,7 @@ Remote images are blocked until you allow them, and known trackers always are.
 In dark mode, mail made for a white page is darkened too. Simplify shows a
 message in your own font, without the sender's layout.
 
-Rimu can translate a message on this Mac, with a language model you download
+Rimu can translate a message on your Mac, with a language model you download
 once. Attachments open in Quick Look, except files that can run code: those can
 only be saved.
 
@@ -94,7 +94,7 @@ and the signer is trusted, grey that nobody vouches for the key, and red that
 the signature does not fit.
 
 You can make encrypted mail searchable. Its words are then stored unencrypted on
-this Mac.
+your Mac.
 
 ### Appearance and accessibility
 
@@ -124,7 +124,7 @@ There are presets for Apple Mail and Outlook too. See
 
 ## Backup and recovery
 
-Mail itself is on the server. Rimu backs up what exists only on this Mac, such
+Mail itself is on the server. Rimu backs up what exists only on your Mac, such
 as rules, templates and drafts, about once a day. If the database is damaged,
 Rimu offers to restore it at launch. Look for unsent mail in Drafts too
 afterwards: a message whose account or addresses were lost is there, and needs a

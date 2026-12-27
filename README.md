@@ -50,7 +50,7 @@ can afford to have mixed up, or keep a copy of your mail elsewhere.
 - OpenPGP and S/MIME: signatures checked, encrypted mail read, outgoing mail
   signed.
 - Calendar invitations answered from the message.
-- Translation on this Mac.
+- Translation on your Mac: no text is sent to a translation service.
 
 ## Future plans
 
@@ -124,7 +124,7 @@ This opens the mail of an installed Rimu too. Set
 [`RIMU_DATA`](#where-data-lives) to use another folder.
 
 To make the app itself, run `./package.sh`, which needs the full Xcode 26 or
-newer. It leaves `Rimu.app` in `apps/macos/build`, signed for this Mac only. For
+newer. It leaves `Rimu.app` in `apps/macos/build`, signed for your Mac only. For
 a build that other people can open, see
 [Releasing](docs/macos-development.md#releasing).
 
@@ -141,7 +141,7 @@ another folder.
 
 `store/` has the messages as compressed files and a database about them.
 `index/` and `vectors/` serve search and can be rebuilt. `backups/` holds a
-daily copy of what exists only on this Mac, such as rules and drafts
+daily copy of what exists only on your Mac, such as rules and drafts
 ([more](apps/macos/README.md#backup-and-recovery)). Mail is not in a backup,
 since it is on the server.
 
