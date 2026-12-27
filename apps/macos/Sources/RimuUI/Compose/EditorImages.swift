@@ -19,23 +19,40 @@ protocol EditorImages: AnyObject {
     func bringInlineImages(cids: [String], copies: [ComposeAttachment]) -> [String]?
 }
 
-/// The images in the text that was copied or dragged last, for a paste into any
-/// message. The clipboard has only their references.
+/// The images in the texts that were copied or dragged last, for a paste into
+/// any message. A pasteboard has only their references.
 @MainActor
 final class CopiedImages {
     /// The one the app's editors share.
     static let shared: CopiedImages = CopiedImages()
 
-    /// The images. Their draft can be gone, or without them, when the text is pasted.
-    private(set) var images: [ComposeAttachment] = []
+    /// How many pasteboards are remembered: the clipboard, the one of drags,
+    /// and those of a service or two, which get a new name each time.
+    private static let limit: Int = 4
 
-    /// Keep the images of a copied text; one without images leaves the ones kept before.
+    /// The images by pasteboard, the one written last at the end. Their draft
+    /// can be gone, or without them, when the text is pasted.
+    private var kept: [(pasteboard: NSPasteboard.Name, images: [ComposeAttachment])] = []
+
+    /// Keep the images of a text that was written to a pasteboard, in place
+    /// of those of the text before.
     ///
-    /// - Parameter images: The images.
-    func keep(_ images: [ComposeAttachment]) {
+    /// - Parameters:
+    ///   - images: The images; empty for a text without any.
+    ///   - pasteboard: The pasteboard.
+    func keep(_ images: [ComposeAttachment], of pasteboard: NSPasteboard) {
+        kept.removeAll { $0.pasteboard == pasteboard.name }
         if !images.isEmpty {
-            self.images = images
+            kept = kept.suffix(Self.limit - 1) + [(pasteboard.name, images)]
         }
+    }
+
+    /// The images of the text the app wrote to a pasteboard last.
+    ///
+    /// - Parameter pasteboard: The pasteboard.
+    /// - Returns: The images; empty when it had none.
+    func images(of pasteboard: NSPasteboard) -> [ComposeAttachment] {
+        kept.first { $0.pasteboard == pasteboard.name }?.images ?? []
     }
 }
 
@@ -53,7 +70,7 @@ extension MarkdownEditor.MarkdownTextView {
             return false
         }
         let cids: [String] = InlineImages.references(in: (string as NSString).substring(with: selectedRange()))
-        CopiedImages.shared.keep(images?.inlineImages(cids: cids) ?? [])
+        CopiedImages.shared.keep(images?.inlineImages(cids: cids) ?? [], of: pboard)
         return true
     }
 
@@ -70,7 +87,7 @@ extension MarkdownEditor.MarkdownTextView {
         guard !cids.isEmpty, let images else {
             return super.readSelection(from: pboard, type: type)
         }
-        guard let brought = images.bringInlineImages(cids: cids, copies: CopiedImages.shared.images) else {
+        guard let brought = images.bringInlineImages(cids: cids, copies: CopiedImages.shared.images(of: pboard)) else {
             return false
         }
         guard !brought.isEmpty else {

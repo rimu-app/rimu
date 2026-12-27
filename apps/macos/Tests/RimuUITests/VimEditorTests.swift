@@ -392,14 +392,30 @@ final class VimEditorTests: XCTestCase {
         }
     }
 
+    /// What is dragged, or copied elsewhere, leaves the images of the clipboard as they are.
+    func testEachPasteboardHasItsOwnImages() throws {
+        let sources: [(editor: Editor, png: Data)] = try [40, 50].map { width in
+            let png: Data = try InlineImageSizeTests.png(width: width)
+            let source: Editor = try editor("|", vim: false)
+            source.model.insertInlineImage(IncomingFile(filename: "Fjord.png", mime: "image/png", data: png))
+            Self.spin()
+            source.textView.selectAll(nil)
+            XCTAssertTrue(source.textView.writeSelection(to: source.clipboard, types: source.textView.writablePasteboardTypes))
+            return (source, png)
+        }
+        for (source, png) in sources {
+            let target: Editor = try editor("|", vim: false)
+            XCTAssertTrue(target.textView.readSelection(from: source.clipboard, type: .string))
+            XCTAssertEqual(target.model.draft.attachments.map(\.data), [png])
+        }
+    }
+
     /// A pasted image too large for the draft is refused with the notice, with its text.
     func testAPastedImageThatIsTooLargeIsNotPutIn() throws {
         let editor: Editor = try editor("one|", vim: false)
-        CopiedImages.shared.keep([
-            ComposeAttachment(
-                filename: "Fjord.png", mime: "image/png", data: Data(count: ComposeModel.maxBytes + 1),
-                inlineCid: "large@example.com")
-        ])
+        let image: ComposeAttachment = ComposeAttachment(
+            filename: "Fjord.png", mime: "image/png", data: Data(count: ComposeModel.maxBytes + 1), inlineCid: "large@example.com")
+        CopiedImages.shared.keep([image], of: editor.clipboard)
         editor.clipboard.clearContents()
         editor.clipboard.setString("![Fjord](cid:large@example.com)", forType: .string)
         XCTAssertFalse(editor.textView.readSelection(from: editor.clipboard, type: .string))

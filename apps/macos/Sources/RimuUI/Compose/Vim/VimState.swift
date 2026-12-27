@@ -92,7 +92,7 @@ final class VimRegister {
         if copies {
             clipboard.clearContents()
             clipboard.setString(content.text, forType: .string)
-            CopiedImages.shared.keep(images)
+            CopiedImages.shared.keep(images, of: clipboard)
         }
     }
 }
