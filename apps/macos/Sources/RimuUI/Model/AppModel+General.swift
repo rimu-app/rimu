@@ -16,7 +16,7 @@ public struct GeneralMenuRow: Equatable, Sendable {
 }
 
 /// Settings › General: the account for new mail, the undo-send delay, the
-/// quoted messages shown and their pop-up menus.
+/// quoted messages shown, the editor for replies and their pop-up menus.
 extension AppModel {
     /// The "New mail from" account: the chosen one while it exists, else
     /// the first account. New messages started in a view that spans
@@ -35,7 +35,7 @@ extension AppModel {
     ///
     /// - Parameter menu: Which menu.
     /// - Returns: The accounts in sidebar order, Off and the delays, the
-    ///   levels of quoted messages, the two places of a signature, the
+    ///   levels of quoted messages, the editors for replies, the two places of a signature, the
     ///   reading fonts or text sizes, or languages.
     public func generalMenuRows(_ menu: GeneralMenu) -> [GeneralMenuRow] {
         switch menu {
@@ -53,6 +53,10 @@ extension AppModel {
         case .quotedMessages:
             return ShownQuotes.allCases.map { shown in
                 GeneralMenuRow(title: shown.title, dotIndex: nil, isCurrent: shown == general.shownQuotes)
+            }
+        case .replyEditor:
+            return ReplyEditor.allCases.map { editor in
+                GeneralMenuRow(title: editor.title, dotIndex: nil, isCurrent: editor == general.replyEditor)
             }
         case .signaturePosition(let accountID):
             let current: SignaturePosition? = sidebar.accounts.first { $0.id == accountID }?.signatureChoices.position
@@ -122,7 +126,8 @@ extension AppModel {
 
     /// Choose a row of the open menu (a click, Return): store the value and
     /// close the menu. The undo-send delay applies to the next send, the
-    /// quoted messages shown to the next message opened.
+    /// quoted messages shown to the next message opened, the reply editor to
+    /// the next reply or forward.
     ///
     /// - Parameter index: The row.
     public func chooseGeneralMenuRow(_ index: Int) {
@@ -142,6 +147,10 @@ extension AppModel {
         case .quotedMessages:
             if ShownQuotes.allCases.indices.contains(index) {
                 general.shownQuotes = ShownQuotes.allCases[index]
+            }
+        case .replyEditor:
+            if ReplyEditor.allCases.indices.contains(index) {
+                general.replyEditor = ReplyEditor.allCases[index]
             }
         case .signaturePosition(let accountID):
             if SignatureText.positions.indices.contains(index) {

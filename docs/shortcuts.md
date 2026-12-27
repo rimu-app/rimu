@@ -50,7 +50,7 @@ It uses single keys, which are off while you type:
 | Esc | Close and keep the draft |
 | `Cmd+O` | Turn a quick reply into a compose window |
 | `Cmd+P` | Preview, in a compose window |
-| `Cmd+.` | Zen, in a compose window: only the subject and the text |
+| `Cmd+.` | Zen, in a compose window: the text, with little around it |
 | `Cmd+B`, `Cmd+I`, `Cmd+K` | Bold, italic, link |
 
 ## Apple Mail and Outlook

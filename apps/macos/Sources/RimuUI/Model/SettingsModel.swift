@@ -78,6 +78,8 @@ public enum GeneralMenu: Hashable, Sendable {
     case undoSend
     /// "Show quoted messages": None, 1 level, 2 levels, All.
     case quotedMessages
+    /// "Reply and forward in": Quick reply, Full editor, Full editor in Zen.
+    case replyEditor
     /// "In replies and forwards": where an account's signature goes.
     case signaturePosition(accountID: Int64)
     /// "Sign outgoing mail": Off, With PGP key, With S/MIME certificate.

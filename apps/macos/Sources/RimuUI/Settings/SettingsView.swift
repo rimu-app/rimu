@@ -93,8 +93,8 @@ public struct SettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.surface)
         .ignoresSafeArea(.container, edges: .top)
-        // 592 below the hidden title bar's 28 pt safe area: a 900x620 window.
-        .frame(width: 900, height: 592)
+        // 632 below the hidden title bar's 28 pt safe area: a 900x660 window.
+        .frame(width: 900, height: 632)
         .background(WindowReader { window in trafficLights.attach(to: window) })
         .tint(Palette.accent)
     }

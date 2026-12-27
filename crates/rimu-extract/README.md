@@ -10,8 +10,10 @@ if is_supported(mime, Some(filename)) {
 }
 ```
 
-`extract_text` returns `None` for unsupported, oversized (over 30 MiB),
-encrypted, corrupt or empty input, and cuts text at 200,000 characters.
+`extract_text` returns `None` when it can read nothing: the format is not
+supported, or the file is encrypted, corrupt, empty or over 30 MiB. It cuts text
+at 200,000 characters.
+
 `extract_attachment` also says why a PDF gave no text: `Locked` (needs a
 password), `TimedOut`, or `Busy` (try again later).
 
@@ -19,15 +21,18 @@ password), `TimedOut`, or `Busy` (try again later).
 
 | Format | What is read |
 |--------|-----------|
-| PDF | Text, with `pdf-extract` |
+| PDF | Text |
 | DOCX, XLSX, PPTX | Paragraphs, cell strings, slides and notes |
 | ODT, ODS, ODP | Text |
-| DOC, XLS, PPT (Office 97-2003) | Text, cell strings and sheet names, slides and notes. Not: numbers and dates in cells, comments, charts, Word 95 and older |
-| Pages, Numbers, Keynote | Text and table strings. Not: numbers and dates in tables, sheet names, chart labels, comments |
-| ZIP | The names of the files inside, and the text of those in a format above except PDF, one level deep |
+| DOC, XLS, PPT (Office 97-2003) | Text, cell strings, sheet names, slides and notes |
+| Pages, Numbers, Keynote | Text and table strings |
+| ZIP | The names of the files inside, and the text of those in a format above except PDF |
 | RTF, HTML | Text |
 | iCalendar (.ics) | Summary, description, location, comment, attendee names |
 | txt, csv, tsv, md, json | Text |
+
+Numbers and dates in cells, comments and charts are not read from old Office
+files and iWork files. Archives are read one level deep.
 
 The legacy Office and iWork readers are written here. Apple does not document
 the iWork format, so a change to it can lose text without an error.
@@ -42,11 +47,12 @@ windows-1251 if mostly Cyrillic, else windows-1252.
 ## PDFs
 
 A PDF parse cannot be interrupted. One that runs over 30 seconds is abandoned
-but keeps its thread, so there is at most one parser thread: while an
-abandoned parse is still running, every further PDF gets `Busy` at once. The
-core indexes such a message without the PDF's text and tries again later. This
-is also why PDFs inside an archive are only named: one archive could hold the
-parser for hours.
+but keeps its thread, so there is at most one parser thread. While an abandoned
+parse is still running, every further PDF gets `Busy` at once. The core then
+indexes the message without the PDF's text and tries again later.
+
+This is also why PDFs inside an archive are only named: one archive could hold
+the parser for hours.
 
 ## Scans
 

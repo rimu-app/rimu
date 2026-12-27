@@ -63,23 +63,25 @@ Change the source and run the generator; never edit the result.
 
 ## Tests and samples
 
-- Add a test that fails without your change.
-- Tests reach no real server and need no account. Use the scripted servers in
-  `crates/rimu-sync/tests` and `FakeMailService` in the app's tests.
-- Everything in a test, sample or picture is made up: invented names, and
-  addresses at `example.com`, `example.org`, `example.net` or a `.example`
-  domain, unless the provider's own domain is what is tested. Never reduce a
-  real message to a fixture.
-- A test that needs a key makes a throwaway one, or uses those in
-  `crates/rimu-crypto/tests/fixtures`, which its `make.sh` made for this.
+Add a test that fails without your change. Tests reach no real server and need
+no account: use the scripted servers in `crates/rimu-sync/tests`, and
+`FakeMailService` in the app's tests.
+
+Everything in a test, sample or picture is made up. Use invented names, and
+addresses at `example.com`, `example.org`, `example.net` or a `.example` domain,
+unless the provider's own domain is what is tested. Never reduce a real message
+to a fixture.
+
+A test that needs a key makes a throwaway one, or uses those in
+`crates/rimu-crypto/tests/fixtures`, which `make.sh` there made for this.
 
 ## Style
 
 - Document every function: what it does, its inputs, what it returns.
 - Match over every case of an enum; no catch-all that hides a new one.
-- Say what works today in the README of the part you change, in the same pull
-  request.
-- Rust code follows `rustfmt.toml` as rustfmt 1.10.0 (Rust 1.99) reads it. Many
-  files do not match it, so do not run `cargo fmt` over the workspace or a
-  whole file: format the lines you write. CI does not check the format.
+- Keep the docs true, in the same pull request. Write for a reader who is new to
+  Rimu: short sentences, short paragraphs, and no detail that only the code needs.
 - Commit subjects say what changes, in about 72 characters.
+- Format only the Rust lines you write, not a whole file: many files do not match
+  `rustfmt.toml` yet. It is read as rustfmt 1.10.0 (Rust 1.99) does, and CI does
+  not check the format.

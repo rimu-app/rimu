@@ -5,41 +5,40 @@ Pure functions, no I/O.
 
 ## Received mail
 
-- `render_html(html, &ContentPolicy)` sanitizes HTML mail and wraps it in a
-  document with a Content-Security-Policy. The policy says whether remote
-  content may load and holds the list of known trackers, which are removed
-  either way. The result also reports remote content and removed trackers.
-- `Layout::Simplified` in the policy keeps what the sender wrote (text, links,
-  lists, tables of figures, pictures) and drops how it was dressed: styles,
-  fonts, layout tables, spacer images and hidden text. The mail then shows in
-  the reader's own font and colours.
-- `render_plain_text` does the same for a plain body.
-- The `_marked` variants also highlight search matches and fold quoted earlier
-  messages. The caller finds the matches, so this crate knows nothing about
-  how words are searched.
-- `render_html_translated` and `translate_plain_text` pass the text through a
-  translator and leave the markup alone.
-- `clean_link` removes known tracking parameters from a link the user opens.
+`render_html` sanitizes HTML mail and wraps it in a document with a
+Content-Security-Policy. Its `ContentPolicy` says whether remote content may
+load. Known trackers are removed either way. `render_plain_text` does the same
+for a plain body.
+
+`Layout::Simplified` keeps what the sender wrote, such as text, links, lists and
+pictures. It drops the design: styles, fonts, layout tables, spacer images and
+hidden text.
+
+The `_marked` variants highlight search matches and fold quoted earlier
+messages. The caller finds the matches, so this crate knows nothing about how
+words are searched. `render_html_translated` and `translate_plain_text` pass the
+text through a translator and leave the markup alone.
 
 ## Outgoing mail
 
-- `markdown_to_email` renders Markdown to HTML and a plain-text part, which is
-  the Markdown source. Raw HTML is escaped, except `<br>` inside a table cell.
-- `markdown_preview` is the document of the compose preview.
-- `pasted_tables_markdown` turns pasted HTML that holds a data table into
-  Markdown, and returns `None` when there is none.
-- `html_to_markdown` turns the HTML of a draft another mail client wrote into
-  Markdown to edit. Colours and fonts are lost, words never.
-- `sanitize_for_sending` makes received HTML safe to forward.
+`markdown_to_email` renders Markdown to HTML and a plain-text part, which is the
+Markdown source. Raw HTML is escaped, except `<br>` inside a table cell.
+`sanitize_for_sending` makes received HTML safe to forward.
+
+`html_to_markdown` turns a draft that another mail client wrote into Markdown to
+edit. Colours and fonts are lost, words never. `pasted_tables_markdown` does
+this for a pasted data table.
 
 ## Security model
 
 There are two layers. The sanitizer (an `ammonia` allow-list) removes active
 markup. The CSP (`default-src 'none'`, images only, remote ones only when
 allowed) stops what the sanitizer does not parse, notably `url()` and
-`@import` in CSS. An address written with CSS escapes is therefore not
-recognized as remote content or as a tracker: it stays blocked with the rest,
-but a tracker written so loads once remote content is allowed.
+`@import` in CSS.
+
+An address written with CSS escapes is not recognized as remote content or as a
+tracker. It stays blocked with the rest, but a tracker written so loads once
+remote content is allowed.
 
 `cid:` image sources become `rimu-cid:<percent-encoded id>`, which the app
 serves. `data:` URLs survive only as images.

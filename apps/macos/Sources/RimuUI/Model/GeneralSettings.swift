@@ -4,7 +4,8 @@ import Observation
 /// General preferences kept in the preference store. Shown in Settings ›
 /// General ("New mail from", "Undo send", "Warn about missing attachments",
 /// "Reduce file size of new images",
-/// "Show quoted messages", "Show mail in Spotlight", "Search by meaning").
+/// "Show quoted messages", "Reply and forward in", "Show mail in Spotlight",
+/// "Search by meaning").
 @MainActor
 @Observable
 public final class GeneralSettings {
@@ -30,6 +31,11 @@ public final class GeneralSettings {
     /// opened; the rest stay folded. Applies to the next message opened.
     public var shownQuotes: ShownQuotes {
         didSet { store.set(shownQuotes.rawValue, forKey: Keys.shownQuotes) }
+    }
+
+    /// Where a reply, reply all or forward is written. Applies to the next one opened.
+    public var replyEditor: ReplyEditor {
+        didSet { store.set(replyEditor.rawValue, forKey: Keys.replyEditor) }
     }
 
     /// Whether mail is listed in Spotlight. On by default.
@@ -69,6 +75,8 @@ public final class GeneralSettings {
         static let undoSendSeconds: String = "general.undoSendSeconds"
         /// How many levels of quoted messages start shown (`ShownQuotes.rawValue`).
         static let shownQuotes: String = "general.shownQuotes"
+        /// Where replies and forwards are written (`ReplyEditor.rawValue`).
+        static let replyEditor: String = "general.replyEditor"
         /// Whether mail is listed in Spotlight.
         static let showsMailInSpotlight: String = "general.showsMailInSpotlight"
         /// Whether the user wants search by meaning.
@@ -80,10 +88,10 @@ public final class GeneralSettings {
     }
 
     /// Read the preferences (no chosen account, 5 seconds of undo send,
-    /// no quoted messages shown, the missing attachment warning on,
+    /// no quoted messages shown, replies in the quick reply, the missing attachment warning on,
     /// new images not reduced,
     /// mail in Spotlight and no choice about search by meaning when unset; a
-    /// stored delay that is not on offer counts as unset).
+    /// stored delay or reply editor that is not on offer counts as unset).
     ///
     /// - Parameter store: Where they live.
     public init(store: PreferenceStore) {
@@ -93,6 +101,8 @@ public final class GeneralSettings {
         self.undoSendSeconds = seconds.flatMap { Self.undoSendChoices.contains($0) ? $0 : nil } ?? Self.defaultUndoSendSeconds
         self.shownQuotes =
             (store.object(forKey: Keys.shownQuotes) as? NSNumber).flatMap { ShownQuotes(rawValue: $0.intValue) } ?? .none
+        self.replyEditor =
+            (store.object(forKey: Keys.replyEditor) as? String).flatMap(ReplyEditor.init(rawValue:)) ?? .quickReply
         self.showsMailInSpotlight = store.object(forKey: Keys.showsMailInSpotlight) as? Bool ?? true
         self.searchByMeaning = store.object(forKey: Keys.searchByMeaning) as? Bool
         self.warnsAboutMissingAttachments = store.object(forKey: Keys.warnsAboutMissingAttachments) as? Bool ?? true
