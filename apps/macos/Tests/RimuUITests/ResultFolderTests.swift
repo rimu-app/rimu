@@ -78,6 +78,19 @@ final class ResultFolderTests: XCTestCase {
         XCTAssertEqual(ResultFolder.of([2], in: without)?.title, "Archive")
     }
 
+    /// A Gmail label of the user's named like a system view is a label all the same.
+    func testALabelNamedLikeASystemView() {
+        let section: AccountSection = account(
+            usesLabels: true,
+            [("INBOX", .inbox), ("[Gmail]/All Mail", .all), ("[Gmail]/Starred", .folder), ("Clients/Flagged", .folder), ("Starred", .folder)])
+        let folder: ResultFolder? = ResultFolder.of([1, 2, 3, 4], in: section)
+        XCTAssertEqual(folder?.texts, ["Inbox, Flagged", "Inbox +1"])
+        XCTAssertEqual(folder?.title, "Inbox, Clients / Flagged")
+        XCTAssertEqual(ResultFolder.of([4], in: section)?.title, "Clients / Flagged")
+        XCTAssertEqual(ResultFolder.of([4], in: section)?.icon, .tag)
+        XCTAssertEqual(ResultFolder.of([2, 5], in: section)?.title, "Archive, Starred")
+    }
+
     /// Copies in several folders: the first in sidebar order, and the others like labels.
     func testSeveralCopiesOutsideGmail() {
         let work: AccountSection = account([("Plans", .folder), ("INBOX", .inbox), ("Archive", .archive), ("All", .all)])

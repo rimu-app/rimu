@@ -57,8 +57,8 @@ public struct ResultFolder: Equatable, Sendable {
         _ mailboxIDs: [Int64], in section: AccountSection, order: LabelOrder = LabelOrder()
     ) -> ResultFolder? {
         let holding: [MailboxInfo] = section.mailboxes.filter { mailboxIDs.contains($0.id) }
-        let labels: [MailboxInfo] = holding.filter { MailboxOrdering.isOrdinaryFolder($0) && !isSystemView($0, in: section) }
-        var places: [MailboxInfo] = holding.filter { !MailboxOrdering.isOrdinaryFolder($0) && !isSystemView($0, in: section) }
+        let labels: [MailboxInfo] = holding.filter { isLabel($0, in: section) }
+        var places: [MailboxInfo] = holding.filter { !isLabel($0, in: section) && !isSystemView($0, in: section) }
         if section.account.usesLabels {
             places = places.min { gmailRank(of: $0.kind) < gmailRank(of: $1.kind) }.map { [$0] } ?? []
         } else if holding.count > 1 {
@@ -73,9 +73,22 @@ public struct ResultFolder: Equatable, Sendable {
             }
             + MovePicker.labels(labels, in: section, order: order).map { label in
                 let short: String? = labels.first { $0.id == label.mailboxID }.map(MailboxOrdering.leafName(of:))
-                return (Name(short: short ?? label.title, full: label.title), label.icon)
+                return (Name(short: short ?? label.title, full: label.title), section.account.usesLabels ? .tag : label.icon)
             }
         return names.first.map { ResultFolder(icon: $0.icon, names: names.map(\.name)) }
+    }
+
+    /// Whether a mailbox is named after the place, as a label or an ordinary
+    /// folder. On Gmail that is every label of the user's, also one that is
+    /// called Starred or Flagged: the view of that name has Gmail's prefix.
+    ///
+    /// - Parameters:
+    ///   - mailbox: The mailbox.
+    ///   - section: Its account.
+    /// - Returns: `false` for a place and for a system view.
+    private static func isLabel(_ mailbox: MailboxInfo, in section: AccountSection) -> Bool {
+        section.account.usesLabels
+            ? mailbox.kind == .folder && !isSystemView(mailbox, in: section) : MailboxOrdering.isOrdinaryFolder(mailbox)
     }
 
     /// Whether a mailbox is one of Gmail's views of mail that is elsewhere
