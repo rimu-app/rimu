@@ -10,6 +10,8 @@ Report a security problem privately, not in an issue or a pull request: see
 
 Follow [Building the app](README.md#building-the-app) for the tools and the
 order. For the Rust core alone you need only Rust, not the submodules.
+[Developing the macOS app](docs/macos-development.md) has more on the app, its
+packaging and its releases.
 
 Never try changes on your own mail first: set `RIMU_DATA` to an empty folder
 ([where data lives](README.md#where-data-lives)).

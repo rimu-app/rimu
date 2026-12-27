@@ -1,0 +1,85 @@
+# Shortcuts
+
+Settings › Shortcuts has three presets: Gmail, Apple Mail and Outlook.
+
+## Gmail, the default
+
+It uses single keys, which are off while you type:
+
+| Key | Action |
+| --- | --- |
+| `j` / `k`, Down / Up | Next / previous row |
+| Right / Left | Expand / collapse the conversation |
+| `n` / `p`, `Shift+N` / `Shift+P` | Next / previous, last / first message in the conversation |
+| `o` | Open the selected conversation |
+| `Shift+O`, Option-click | Open it in a new tab |
+| Double-click | Open it in a window of its own |
+| `g` then `i` | Go to All inboxes |
+| `x`, `Cmd`-click | Select or deselect |
+| `Shift+J` / `Shift+K`, Shift+Down / Up | Extend the selection (also Shift-click) |
+| `Cmd+A` | Select all conversations |
+| `e` | Archive |
+| `#` | Move to Trash; in Trash, delete for good; in the Outbox, cancel |
+| `!` | Move to Spam; in Spam, back to the Inbox |
+| `b` | Snooze; in Snoozed, back to the Inbox |
+| `s` | Star or unstar |
+| `Shift+U` / `Shift+I` | Mark unread / read |
+| `v` / `l` | Move / add or remove a label (Gmail accounts) |
+| `r` / `a` / `f` | Reply / reply all / forward |
+| `c`, `Cmd+N` | New message |
+| `z`, `Cmd+Z` | Undo; press again to go further back |
+| `/` | Search |
+| Down | From the search field to the results |
+| `Cmd+Return` | On a search result, open it in a new tab |
+| `Cmd+S` | Save the search |
+| `Cmd+F`, `Cmd+G` / `Shift+Cmd+G` | Find in the open messages, next / previous match |
+| `Cmd+1` … `Cmd+8`, `Cmd+9` | The mailbox tab and the mail tabs, the last tab |
+| `Cmd+W` | Close the mail tab, or the window |
+| `Cmd+P` / `Option+Cmd+P` | Print the message / the conversation |
+| `Shift+Cmd+S`, `Shift+Cmd+H`, `Option+Cmd+U` | Save the message as a file, show its headers, its raw text |
+| `Cmd+R` | Receive mail |
+| `Cmd+K` | Command palette |
+| `Option+Cmd+0` | Activity window |
+| Esc | Close the find bar, clear the selection or the search |
+
+## While writing
+
+| Key | Action |
+| --- | --- |
+| `Cmd+Return` | Send |
+| Esc | Close and keep the draft |
+| `Cmd+O` | Turn a quick reply into a compose window |
+| `Cmd+P` | Preview, in a compose window |
+| `Cmd+.` | Zen, in a compose window: the text, with little around it |
+| `Cmd+B`, `Cmd+I`, `Cmd+K` | Bold, italic, link |
+
+## Apple Mail and Outlook
+
+These presets follow the keys of those apps and have no single keys:
+
+| Action | Apple Mail | Outlook |
+| --- | --- | --- |
+| Next / previous conversation | Down / Up | Down / Up, `Ctrl+]` / `Ctrl+[` |
+| Reply / reply all / forward | `Cmd+R` / `Shift+Cmd+R` / `Shift+Cmd+F` | `Cmd+R` / `Shift+Cmd+R` / `Cmd+J` |
+| Archive | `Ctrl+Cmd+A` | `Ctrl+E` |
+| Move to Trash | Delete, `Cmd+Delete` | Delete, `Cmd+Delete` |
+| Move to Spam / Not Spam | `Shift+Cmd+J` | `Shift+Cmd+J` |
+| Snooze / Unsnooze | `Ctrl+B` | `Ctrl+B` |
+| Star or unstar | `Shift+Cmd+L` | `Ctrl+5` |
+| Mark read / unread | `Shift+Cmd+U` (toggles) | `Cmd+T` / `Shift+Cmd+T` |
+| Move | `Ctrl+Cmd+M` | `Shift+Cmd+M` |
+| Search | `Option+Cmd+F` | `Option+Cmd+F` |
+| Receive mail | `Shift+Cmd+N` | `Ctrl+Cmd+K` |
+| Open in a window of its own | `Cmd+O` | `Cmd+O` |
+| Send | `Shift+Cmd+D` | `Cmd+Return` |
+
+The other keys with Command are the same in every preset.
+
+## Good to know
+
+- Most commands that have only a single key are also in the menus or the command
+  palette.
+- With a keyboard layout without Latin letters, such as Russian or Greek,
+  shortcuts go by the key's position.
+- Holding a key repeats only what moves about. Archiving and the like act once
+  for each press.

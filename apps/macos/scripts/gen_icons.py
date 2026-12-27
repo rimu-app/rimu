@@ -1,6 +1,6 @@
 """Generate Sources/RimuUI/Design/Icons/Icon.swift from scripts/icons.json.
 
-icons.json is the read-only dump of the Figma icon components (see README).
+icons.json is the read-only dump of the Figma icon components (see docs/macos-development.md).
 
 Usage, from apps/macos: python3 scripts/gen_icons.py [<icons.json> [<Icon.swift>]]
 
@@ -23,7 +23,7 @@ APP: Path = Path(__file__).resolve().parent.parent
 HEADER: list[str] = [
     '// Generated from scripts/icons.json, the geometry of the Figma components',
     '// `icon/<name>` (Facet and Lines vectors). Do not edit by hand; regenerate with',
-    '// `python3 scripts/gen_icons.py` in apps/macos (see its README.md).',
+    '// `python3 scripts/gen_icons.py` in apps/macos (see docs/macos-development.md).',
 ]
 """The first lines of the generated file."""
 
