@@ -29,6 +29,9 @@ struct MarkdownEditor: NSViewRepresentable {
     let text: String
     /// Whether to take the keyboard with the cursor at the start when shown.
     let focusAtStart: Bool
+    /// Whether the cursor is at the start when the keyboard comes later (Tab
+    /// from a field), before the signature; else it is at the end.
+    var startsAtStart: Bool = false
     /// Take the keyboard each time this value changes (the cursor stays
     /// where it is).
     var focusToken: Int = 0
@@ -144,6 +147,9 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.textStorage?.delegate = context.coordinator
         textView.layoutManager?.delegate = textView.imageTokenLayout
         context.coordinator.restyle(textView, everything: true)
+        if startsAtStart {
+            textView.setSelectedRange(NSRange(location: 0, length: 0))
+        }
         if focusAtStart {
             DispatchQueue.main.async { [weak textView] in
                 guard let textView else {

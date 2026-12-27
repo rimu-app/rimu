@@ -72,7 +72,10 @@ public final class ComposeModel: Identifiable {
     /// Accounts that can send, for the From menu (development snapshots replace them with samples).
     public internal(set) var accounts: [AccountInfo]
     /// Where the cursor starts.
-    public let initialFocus: ComposeFocus
+    public internal(set) var initialFocus: ComposeFocus
+    /// How the message is answered, when the app opened this as a reply or
+    /// forward; `nil` for everything else, a saved draft opened again included.
+    @ObservationIgnored var answerMode: QuickReplyMode?
     /// The draft as the window opened, to tell whether anything was typed
     /// (its signature choice made, as the draft's own is).
     /// A quick reply replaces it when its mode or message changes
@@ -262,6 +265,11 @@ public final class ComposeModel: Identifiable {
     public private(set) var formatRequest: MarkdownFormatRequest?
     /// Whether Zen mode is on: only the draft text, chrome hidden.
     public private(set) var isZen: Bool = false
+    /// Whether Zen has a To line: the draft had no recipient when Zen
+    /// opened. It stays while the window is in Zen.
+    public private(set) var showsRecipientsInZen: Bool = false
+    /// Whether Zen shows the original's card, not only its line; it starts closed.
+    public internal(set) var isZenOriginalOpen: Bool = false
     /// How the message will be signed when it is sent, which the mark
     /// after the From address shows; `nil` when it goes unsigned (see
     /// `ComposeModel+Signing`).
@@ -744,9 +752,24 @@ public final class ComposeModel: Identifiable {
     /// Turn Zen mode on or off (`⌘.`).
     public func toggleZen() {
         isZen.toggle()
+        showsRecipientsInZen = isZen && recipientCount == 0
+        if !isZen, initialFocus == .to, recipientCount > 0 {
+            // The full editor that takes Zen's place starts in the text.
+            initialFocus = .body
+        }
+        isZenOriginalOpen = false
         suggester.dismiss()
         // The preview moves to a new web view: give it the current text at once.
         schedulePreview(immediately: true)
+    }
+
+    /// Turn Zen mode on or off, unless it is so already.
+    ///
+    /// - Parameter isOn: Whether it is to be on.
+    func setZen(_ isOn: Bool) {
+        if isZen != isOn {
+            toggleZen()
+        }
     }
 
     /// Handle a compose key.

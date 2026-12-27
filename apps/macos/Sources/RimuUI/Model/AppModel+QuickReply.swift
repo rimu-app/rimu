@@ -23,7 +23,8 @@ private enum RetargetOutcome {
     case superseded
 }
 
-/// The quick-reply box under a conversation: opening it (`r`, `a`, `f`, the
+/// The quick-reply box under a conversation, or the compose window that is
+/// chosen in its place (`ReplyEditor`): opening it (`r`, `a`, `f`, the
 /// idle row, a message's reply button), changing its mode or target, its
 /// keys, Esc (keep as a draft), `⌘O` (full editor) and sending. The draft,
 /// saving, sending and undo are the compose code (`ComposeModel`).
@@ -44,7 +45,8 @@ extension AppModel {
         return startOpeningEditor { Task { await openQuickReply(.reply, to: id, in: place) } }
     }
 
-    /// Open the shown conversation's quick reply.
+    /// Open the shown conversation's reply: in the quick reply's box, or in a
+    /// compose window when that is chosen (`ReplyEditor`, `present`).
     ///
     /// An open or closed reply of this conversation that is still being
     /// written comes back (in the requested mode and to the requested message
@@ -94,22 +96,31 @@ extension AppModel {
         let absentID: UInt64? = if let place { place.absentID } else { reader.absentID }
         let goneID: UInt64? = if let place { place.reply?.goneTargetID } else { reader.quickReply?.goneTargetID }
         let knownGone: Set<UInt64> = Set([absentID, goneID].compactMap { $0 })
+        let isForward: Bool = mode == .forward
+        // The saved reply asked for: the one the idle row showed, or in a
+        // window the one that goes on with what was asked for.
+        let askedDraft: Int64? = place?.savedDraftID.flatMap { shown in
+            repliesInWindow && drafts.contains { $0.id == shown }
+                ? savedAnswerEntry(threadID: row.threadId, isForward: isForward)?.id : shown
+        }
         /// Whether a box holds the reply asked for, when that was a saved one.
         func isAskedFor(_ quick: QuickReplyModel) -> Bool {
-            guard let wanted = place?.savedDraftID else {
+            guard let wanted = askedDraft else {
                 return place?.showedNothing != true
             }
             return quick.compose.savedDraftID == wanted
         }
         /// The next saved reply to try; only the one asked for, when there was one.
         func nextEntry() -> DraftEntry? {
-            if let wanted = place?.savedDraftID {
+            if let wanted = askedDraft {
                 return drafts.first { $0.id == wanted }
             }
             if place?.showedNothing == true {
                 return nil
             }
-            return savedQuickReplyEntry(threadID: row.threadId)
+            return repliesInWindow
+                ? savedAnswerEntry(threadID: row.threadId, isForward: isForward)
+                : savedQuickReplyEntry(threadID: row.threadId)
         }
         /// The message a box is to answer: the one asked for, else its own.
         func wantedTarget(_ quick: QuickReplyModel) -> UInt64 {
@@ -119,19 +130,18 @@ extension AppModel {
         /// only when that reply was asked for as it is, or a forward of its message:
         /// for a new reply it can be to other people, for another message or a forward it is.
         func show(_ editor: ComposeModel) {
-            let forwarded: UInt64? = editor.forwardOf ?? editor.draft.forwardOf
             let asksForMessage: Bool = messageID != nil || mode != nil || showsFocus
-            let asksForOther: Bool = asksForMessage && (forwarded ?? editor.draft.inReplyTo) != target
+            let asksForOther: Bool = asksForMessage && editor.answeredMessage != target
             let isAskedForAsItIs: Bool =
                 switch mode {
                 case nil: true
-                case .forward: forwarded != nil
-                case .reply, .replyAll: false
+                case .forward: editor.isForward
+                case .reply, .replyAll: editor.isUntouched && editor.savedDraftID == nil
                 }
             if asksForOther || !isAskedForAsItIs {
                 editors.opensAnother()
             }
-            showInWindow(editor)
+            showAnswerInWindow(editor)
         }
         /// Whether this request may still put a box into the reader after
         /// a wait. A closed box that automatic restoration put there
@@ -151,6 +161,24 @@ extension AppModel {
                 await reopen(appeared, mode: mode, to: wantedTarget(appeared), knownGone: knownGone)
             }
             return false
+        }
+        if repliesInWindow {
+            let saved: DraftEntry? = savedAnswer(threadID: row.threadId, isForward: isForward)
+            // One in a window may not be saved, or not listed, yet.
+            let shown: Set<UInt64> = Set(reader.state.messages.map(\.id) + [row.id, target])
+            if askedDraft == nil || askedDraft != saved?.id,
+                let editor = answerInWindow(among: shown, mode: mode ?? .reply, target: target)
+            {
+                show(editor)
+                return
+            }
+            // The box holds the conversation's reply, or its forward; the saved other one goes on by itself.
+            if let saved, let box = reader.quickReply, box.threadID == row.threadId, box.isEditing, !box.isBlank,
+                (box.mode == .forward) != isForward
+            {
+                await openBegunAnswer(saved.id)
+                return
+            }
         }
         if let existing = reader.quickReply, existing.threadID == row.threadId, existing.isEditing, !existing.isBlank {
             await reopen(existing, mode: mode, to: wantedTarget(existing), knownGone: knownGone)
@@ -203,7 +231,7 @@ extension AppModel {
             }
         }
         // The saved reply asked for is gone: nothing else opens in its place.
-        guard place?.savedDraftID == nil else {
+        guard askedDraft == nil else {
             return
         }
         let newMode: QuickReplyMode = mode ?? .reply
@@ -230,6 +258,12 @@ extension AppModel {
         let quick: QuickReplyModel = QuickReplyModel(
             compose: model, threadID: row.threadId, mode: newMode, targetID: target, newestID: reader.newestMessageID,
             original: info.markdown, userText: "", isOpen: true)
+        guard !repliesInWindow else {
+            // As a new box would, the window takes the place of a blank one.
+            reader.quickReply = nil
+            present(quick)
+            return
+        }
         reader.quickReply = quick
         expectKeyboard(of: quick)
     }
@@ -375,7 +409,7 @@ extension AppModel {
             quick, mode: mode ?? quick.pendingRetarget?.mode ?? quick.mode, to: target, knownGone: knownGone)
         {
         case .applied where quick.targetID == target:
-            showBox(quick)
+            present(quick)
         case .applied, .failed:
             // The box answers another message than the one asked for: it
             // stays as it is, and gets nothing of what was typed.
@@ -437,11 +471,15 @@ extension AppModel {
 
     /// The saved draft that belongs to a conversation's quick reply: a reply
     /// to one of its messages, or a forward started from its quick reply.
+    /// When they are written in windows there can be both: the reply is the one.
     ///
     /// - Parameter threadID: The conversation.
     /// - Returns: The newest such draft, or `nil`.
     func savedQuickReplyEntry(threadID: Int64) -> DraftEntry? {
-        drafts.first { $0.replyThreadId == threadID || $0.forwardThreadId == threadID }
+        if repliesInWindow, let reply = savedAnswer(threadID: threadID, isForward: false) {
+            return reply
+        }
+        return drafts.first { $0.replyThreadId == threadID || $0.forwardThreadId == threadID }
     }
 
     /// Switch the open quick reply's mode (the mode menu): recipients and

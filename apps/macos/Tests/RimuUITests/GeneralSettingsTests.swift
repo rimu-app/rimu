@@ -87,6 +87,37 @@ final class GeneralSettingsTests: XCTestCase {
         XCTAssertEqual(GeneralSettings(store: preferences).undoSendSeconds, 5)
     }
 
+    /// Replies start in the quick reply; the choice is remembered, and a
+    /// stored one that is not on offer counts as the default.
+    func testReplyEditor() {
+        let preferences: MemoryPreferences = MemoryPreferences()
+        XCTAssertEqual(GeneralSettings(store: preferences).replyEditor, .quickReply)
+        for editor in ReplyEditor.allCases {
+            GeneralSettings(store: preferences).replyEditor = editor
+            XCTAssertEqual(GeneralSettings(store: preferences).replyEditor, editor)
+        }
+        preferences.set("side", forKey: "general.replyEditor")
+        XCTAssertEqual(GeneralSettings(store: preferences).replyEditor, .quickReply)
+        preferences.set(1, forKey: "general.replyEditor")
+        XCTAssertEqual(GeneralSettings(store: preferences).replyEditor, .quickReply)
+    }
+
+    /// The menu of "Reply and forward in": the three editors, the current one checked.
+    func testReplyEditorMenu() async {
+        let (_, model) = await makeApp()
+        for (index, editor) in ReplyEditor.allCases.enumerated() {
+            model.toggleGeneralMenu(.replyEditor)
+            model.chooseGeneralMenuRow(index)
+            XCTAssertNil(model.settings.generalMenu)
+            XCTAssertEqual(model.general.replyEditor, editor)
+            XCTAssertEqual(
+                model.generalMenuRows(.replyEditor),
+                ["Quick reply", "Full editor", "Full editor in Zen"].map {
+                    GeneralMenuRow(title: $0, dotIndex: nil, isCurrent: $0 == editor.title)
+                })
+        }
+    }
+
     /// "Off" and "N seconds".
     func testUndoSendTitles() {
         XCTAssertEqual(GeneralSettings.undoSendChoices.map(GeneralSettings.undoSendTitle), ["Off", "5 seconds", "10 seconds", "20 seconds", "30 seconds"])

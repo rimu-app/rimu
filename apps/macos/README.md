@@ -70,6 +70,10 @@ You write in Markdown, and Rimu sends formatted mail. The message you answer or
 forward keeps its layout. Drafts are saved as you write and copied to the
 server. Templates hold text, a subject and files.
 
+Replies start under the conversation. Settings › General can open them in a
+window of their own instead, or in Zen, which shows the text with little around
+it.
+
 Undo send holds a message for 5 seconds, or as long as you choose. Send Later
 needs Rimu to be open at that time. Otherwise the message goes out at the next
 launch.

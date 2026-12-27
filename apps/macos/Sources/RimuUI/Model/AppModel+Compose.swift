@@ -178,9 +178,10 @@ extension AppModel {
         return task
     }
 
-    /// Reply to the open message (in the shown tab) in the quick-reply box
-    /// under the conversation (`r` reopens a draft of it in its own mode);
-    /// without an open conversation, in a compose window.
+    /// Reply to the open message (in the shown tab) in the chosen editor
+    /// (`ReplyEditor`): the quick-reply box under the conversation or a
+    /// compose window (`r` reopens a draft of it in its own mode); without an
+    /// open conversation, in a compose window.
     ///
     /// - Parameters:
     ///   - all: Whether to reply to everyone.
@@ -197,19 +198,21 @@ extension AppModel {
         }
     }
 
-    /// Open a compose window replying to one message of the conversation.
+    /// Open a compose window replying to one message, or with the reply
+    /// already begun when replies are written in windows (`continueAnswer`).
     ///
     /// - Parameters:
     ///   - id: The message (its own reply button, or the newest expanded one).
     ///   - all: Whether to reply to everyone.
     public func reply(to id: UInt64, all: Bool) async {
+        let mode: QuickReplyMode = all ? .replyAll : .reply
+        guard await !continueAnswer(to: id, mode: mode) else {
+            return
+        }
         let service: MailService = self.service
         do {
             let info: DraftInfo = try await Background.run { try service.replyDraft(messageId: id, replyAll: all) }
-            openCompose(
-                ComposeDraft.answering(
-                    info, signature: signature(of: info.accountId, for: .reply, originalApart: info.quoted != nil)),
-                focus: .body)
+            openAnswer(info, mode: mode, of: id)
         } catch {
             notice = "Could not start the reply: \(ErrorText.describe(error))"
         }
@@ -271,7 +274,15 @@ extension AppModel {
     ///   under way.
     @discardableResult
     public func openSavedDraft(_ id: Int64) async -> Bool {
-        await openingEditor { await readSavedDraft(id) }
+        await openingEditor { await readSavedDraft(id) { showInWindow($0) } }
+    }
+
+    /// Open the saved draft of a reply or forward as `openSavedDraft` does,
+    /// in the editor chosen for them (`showAnswerInWindow`).
+    ///
+    /// - Parameter id: The draft id.
+    func openBegunAnswer(_ id: Int64) async {
+        _ = await openingEditor { await readSavedDraft(id) { showAnswerInWindow($0) } }
     }
 
     /// Carry out `openSavedDraft` from a click on its row.
@@ -285,9 +296,13 @@ extension AppModel {
 
     /// Carry out `openSavedDraft`.
     ///
-    /// - Parameter id: The draft id.
+    /// - Parameters:
+    ///   - id: The draft id.
+    ///   - show: Shows its editor in a window.
     /// - Returns: What `openSavedDraft` returns.
-    private func readSavedDraft(_ id: Int64) async -> Bool {
+    private func readSavedDraft(
+        _ id: Int64, show: @MainActor (ComposeModel) -> Void
+    ) async -> Bool {
         let reading: UUID = workUnderWay.begin(drafts.first { $0.id == id }?.accountId)
         defer { workUnderWay.end(reading) }
         // An editor whose first save made this draft may not have its
@@ -297,7 +312,7 @@ extension AppModel {
             return true
         }
         if let editor = editor(ofDraft: id) {
-            showInWindow(editor)
+            show(editor)
             return true
         }
         // A quick reply that is closing writes its last text first.
@@ -306,7 +321,7 @@ extension AppModel {
             return true
         }
         if let editor = editor(ofDraft: id) {
-            showInWindow(editor)
+            show(editor)
             return true
         }
         let service: MailService = self.service
@@ -331,12 +346,12 @@ extension AppModel {
                 return compose.isQueueing(id)
             }
             if let editor = editor(ofDraft: id) {
-                showInWindow(editor)
+                show(editor)
                 return true
             }
             let model: ComposeModel = makeComposeModel(ComposeDraft(info: info), focus: .body, savedDraftID: id)
             model.isCancelledMessage = cancelled
-            compose.open(model)
+            show(model)
             return true
         } catch {
             notice = "Could not open the draft: \(ErrorText.describe(error))"
@@ -596,8 +611,9 @@ extension AppModel {
 
 /// Forwarding and the keyboard's "open" and "go to" commands.
 extension AppModel {
-    /// Forward the open message (`f`, the Forward button) in the quick-reply
-    /// box under the conversation; without an open conversation, open the
+    /// Forward the open message (`f`, the Forward button) in the chosen
+    /// editor (`ReplyEditor`): the quick-reply box under the conversation or
+    /// a compose window; without an open conversation, open the
     /// core's forward draft (no recipients, "Fwd:" subject, the forwarded text
     /// and the original's attachments) in a compose window; see `forward(_:)`.
     ///
@@ -614,22 +630,19 @@ extension AppModel {
         }
     }
 
-    /// Open the forward draft of a message; a failure shows the error toast
+    /// Open the forward draft of a message, or the forward already begun when
+    /// they are written in windows (`continueAnswer`); a failure shows the error toast
     /// "Couldn't start forwarding", whose Retry tries the same message again.
     ///
     /// - Parameter id: The message.
     func forward(_ id: UInt64) async {
+        guard await !continueAnswer(to: id, mode: .forward) else {
+            return
+        }
         let service: MailService = self.service
         do {
             let info: DraftInfo = try await Background.run { try service.forwardDraft(messageId: id) }
-            let draft: ComposeDraft = ComposeDraft.answering(
-                info, signature: signature(of: info.accountId, for: .forward, originalApart: info.quoted != nil))
-            let model: ComposeModel = makeComposeModel(draft, focus: .to)
-            if info.answersEncrypted {
-                // Saved with its link, the draft is still known to answer encrypted mail.
-                model.forwardOf = id
-            }
-            compose.open(model)
+            openAnswer(info, mode: .forward, of: id)
         } catch {
             showErrorToast(.forwardNotStarted) { [weak self] in await self?.forward(id) }
         }

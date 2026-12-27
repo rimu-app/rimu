@@ -108,10 +108,7 @@ struct ComposeRow<Content: View>: View {
     }
 }
 
-/// An address row: chips for finished recipients, a plain field for the one
-/// being typed (Return, Tab, a comma and leaving the field finish a valid
-/// address: `ComposeModel.handle(_:typingIn:)`, `leaveAddressField`), the "Recipient suggestions" popover under that field (in a
-/// child window, so a small window does not cut it off), and (on To) the Cc
+/// An address row: the address field (`RecipientField`) and (on To) the Cc
 /// and Bcc toggles.
 struct RecipientRow: View {
     /// The draft.
@@ -123,34 +120,10 @@ struct RecipientRow: View {
     /// The window's field focus.
     var focus: FocusState<ComposeFieldFocus?>.Binding
 
-    /// Label, chips, input, toggles; the suggestions hang under the input.
+    /// Label, address field, toggles.
     var body: some View {
         ComposeRow(label: label, verticalPadding: 8) {
-            ChipFlow(spacing: 6) {
-                ForEach(Array(model.chips(in: field).enumerated()), id: \.offset) { index, chip in
-                    RecipientChipView(chip: chip) {
-                        model.removeChip(at: index, in: field)
-                    }
-                }
-                TextField("", text: typingBinding)
-                    .textFieldStyle(.plain)
-                    .font(Typography.body)
-                    .foregroundStyle(Palette.textPrimary)
-                    .frame(minWidth: 120)
-                    .focused(focus, equals: ComposeFieldFocus(field))
-                    .onSubmit { model.commitTyping(in: field) }
-                    .background(
-                        RecipientSuggestionsAnchor(
-                            suggester: model.suggester,
-                            isShowing: model.suggester.field == field && model.suggester.isShowing,
-                            rowCount: model.suggester.suggestions.count
-                        ) { index in
-                            model.suggester.highlight(index)
-                            _ = model.acceptSuggestion()
-                        }
-                    )
-                    .accessibilityLabel(label)
-            }
+            RecipientField(model: model, field: field, label: label, focus: focus)
             if field == .to {
                 toggles
             }
@@ -186,6 +159,51 @@ struct RecipientRow: View {
         .buttonStyle(.plain)
         .font(Typography.body)
         .foregroundStyle(Palette.textTertiary)
+    }
+}
+
+/// An address field: chips for finished recipients, a plain field for the one
+/// being typed (Return, Tab, a comma and leaving the field finish a valid
+/// address: `ComposeModel.handle(_:typingIn:)`, `leaveAddressField`), and the
+/// "Recipient suggestions" popover under that field (in a child window, so a
+/// small window does not cut it off).
+struct RecipientField: View {
+    /// The draft.
+    let model: ComposeModel
+    /// Which field.
+    let field: AddressField
+    /// What VoiceOver calls it.
+    let label: String
+    /// The window's field focus.
+    var focus: FocusState<ComposeFieldFocus?>.Binding
+
+    /// Chips and input; the suggestions hang under the input.
+    var body: some View {
+        ChipFlow(spacing: 6) {
+            ForEach(Array(model.chips(in: field).enumerated()), id: \.offset) { index, chip in
+                RecipientChipView(chip: chip) {
+                    model.removeChip(at: index, in: field)
+                }
+            }
+            TextField("", text: typingBinding)
+                .textFieldStyle(.plain)
+                .font(Typography.body)
+                .foregroundStyle(Palette.textPrimary)
+                .frame(minWidth: 120)
+                .focused(focus, equals: ComposeFieldFocus(field))
+                .onSubmit { model.commitTyping(in: field) }
+                .background(
+                    RecipientSuggestionsAnchor(
+                        suggester: model.suggester,
+                        isShowing: model.suggester.field == field && model.suggester.isShowing,
+                        rowCount: model.suggester.suggestions.count
+                    ) { index in
+                        model.suggester.highlight(index)
+                        _ = model.acceptSuggestion()
+                    }
+                )
+                .accessibilityLabel(label)
+        }
     }
 
     /// The text being typed; a separator in it finishes the entry.
