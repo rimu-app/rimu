@@ -80,7 +80,7 @@ pub use rimu_crypto::{KeyWrap, PgpImportError, SmimeIdentity};
 pub use file_messages::{file_thread_id, FileMessage, FILE_MESSAGE_BASE};
 pub use garbled_text_repair::GarbledTextStep;
 pub use invite::{InviteAnswer, InviteCard, InviteReply, InviteState, InviteTime, StoredInviteAnswer};
-pub use mailbox_admin::{CreatePlan, DeletePlan, FolderRefusal, MailboxNameProblem, RenamePlan};
+pub use mailbox_admin::{CreatePlan, DeletePlan, FolderRefusal, MailboxNameProblem, MoveParent, RenamePlan};
 pub use outbox::OutgoingView;
 pub use outgoing_signing::{SignedForSending, SigningFailure, COULD_NOT_SIGN};
 pub use rimu_store::OutgoingSigning;

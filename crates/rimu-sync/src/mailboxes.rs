@@ -1,6 +1,6 @@
 //! Folder management on the server: creating a mailbox (a folder, or a
-//! label on Gmail), and creating one inside another, renaming and deleting
-//! one ([`create`], [`rename`], [`delete`]). Each opens a short connection
+//! label on Gmail), and creating one inside another, renaming, moving and
+//! deleting one ([`create`], [`rename`], [`delete`]). Each opens a short connection
 //! of its own; nothing is queued for later. See "Folder management" in
 //! `docs/architecture.md`.
 
@@ -21,7 +21,7 @@ use crate::timeout::{self, within};
 
 pub use create::{create_mailbox_in, create_mailbox_in_on};
 pub use delete::{delete_mailbox, delete_mailbox_on};
-pub use rename::{rename_mailbox, rename_mailbox_on, MailboxRename};
+pub use rename::{move_mailbox, move_mailbox_on, rename_mailbox, rename_mailbox_on, MailboxRename};
 
 /// Create a mailbox on an account's server and in the local store.
 ///

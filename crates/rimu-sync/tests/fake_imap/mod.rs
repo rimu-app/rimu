@@ -124,6 +124,9 @@ pub struct FakeMailbox {
     /// When set, RENAME gives this mailbox (moved to its new name) this
     /// UIDVALIDITY, as servers that renumber a renamed mailbox do.
     pub uidvalidity_after_rename: Option<u32>,
+    /// When set on any mailbox, RENAME is given this tagged answer, such as
+    /// `NO [NOPERM] not allowed`, and changes nothing.
+    pub refuse_rename: Option<&'static str>,
     /// When set on any mailbox, CREATE and RENAME treat names that differ
     /// only in letter case as the same name, as Gmail does with labels
     /// (ASCII and Unicode lowercase of the names as sent); a RENAME to a
@@ -465,7 +468,9 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             let (from, to) = (names[0].clone(), names[1].clone());
             let mut state = mailboxes.lock().unwrap();
             let delimiter = delimiter_of(&state);
-            if from.eq_ignore_ascii_case("INBOX") {
+            if let Some(answer) = state.values().find_map(|m| m.refuse_rename) {
+                answer.to_string()
+            } else if from.eq_ignore_ascii_case("INBOX") {
                 "NO [CANNOT] the inbox is not renamed here".to_string()
             } else if !state.contains_key(&from) {
                 "NO [NONEXISTENT] no such mailbox".to_string()

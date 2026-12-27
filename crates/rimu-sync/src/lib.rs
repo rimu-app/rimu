@@ -41,7 +41,7 @@ pub use error::{ConnectProblem, Result, SyncError};
 pub use hosting::{mail_hosted_by_google, mail_hosted_by_microsoft};
 pub use mailboxes::{
     create_mailbox, create_mailbox_in, create_mailbox_in_on, create_mailbox_on, delete_mailbox, delete_mailbox_on,
-    rename_mailbox, rename_mailbox_on, MailboxRename,
+    move_mailbox, move_mailbox_on, rename_mailbox, rename_mailbox_on, MailboxRename,
 };
 pub use oauth::{sign_in, OAuthClient, OAuthCredentials, OAuthProvider, OAuthTokens};
 pub use push::{push_inbox, PushEvent};

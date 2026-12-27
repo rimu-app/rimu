@@ -48,8 +48,8 @@ pub enum RimuError {
     },
     /// The folder is a special folder of the mail service (Inbox, Sent,
     /// Drafts, Trash, Spam, Archive, All Mail, Gmail's own labels), or has
-    /// one below it, and is not renamed or deleted; on Gmail nothing is
-    /// created inside one. Nothing was sent.
+    /// one below it, and is not renamed, moved or deleted; on Gmail nothing is
+    /// created inside one or moved into one. Nothing was sent.
     #[error("{message}")]
     MailboxProtected {
         /// "this is a special folder of the mail service".
@@ -76,6 +76,13 @@ pub enum RimuError {
     #[error("{message}")]
     MailboxExists {
         /// "a folder with this name already exists here".
+        message: String,
+    },
+    /// The folder would be moved into itself or a folder inside it. Nothing
+    /// was sent.
+    #[error("{message}")]
+    MailboxIntoItself {
+        /// "a folder cannot be moved into itself".
         message: String,
     },
 }
@@ -122,6 +129,7 @@ impl From<rimu_core::FolderRefusal> for RimuError {
                 RimuError::MailboxNameInvalid { reason: problem.into(), message }
             }
             rimu_core::FolderRefusal::Exists => RimuError::MailboxExists { message },
+            rimu_core::FolderRefusal::IntoItself => RimuError::MailboxIntoItself { message },
         }
     }
 }

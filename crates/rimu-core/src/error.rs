@@ -52,7 +52,7 @@ pub enum CoreError {
     /// shown at Send, or without the signature shown; nothing was queued.
     #[error("the sender changed since Send was pressed")]
     SenderChanged,
-    /// A folder cannot be created, renamed or deleted as asked; nothing was
+    /// A folder cannot be created, renamed, moved or deleted as asked; nothing was
     /// sent to the server (or the server refused it for this reason).
     #[error(transparent)]
     Folder(#[from] crate::mailbox_admin::FolderRefusal),
