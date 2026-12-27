@@ -41,8 +41,8 @@ can afford to have mixed up, or keep a copy of your mail elsewhere.
 - Reading, search, triage and writing in one window, by keyboard.
 - Offline use: all folders and whole messages are on disk; changes and outgoing
   mail wait for the connection.
-- Writing in Markdown, with templates, undo, Send Later and drafts on the
-  server.
+- Writing in Markdown, with templates, undo, Send Later, drafts on the server
+  and an optional Vim mode.
 - Snoozing, and [rules](#rules) that file new mail.
 - Search as you type, with typos, filters and attachment text, and optionally
   by meaning.

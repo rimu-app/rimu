@@ -47,11 +47,31 @@ It uses single keys, which are off while you type:
 | Key | Action |
 | --- | --- |
 | `Cmd+Return` | Send |
-| Esc | Close and keep the draft |
+| Esc | Close and keep the draft; [Vim mode](#vim-mode) has it first |
 | `Cmd+O` | Turn a quick reply into a compose window |
 | `Cmd+P` | Preview, in a compose window |
 | `Cmd+.` | Zen, in a compose window: the text, with little around it |
 | `Cmd+B`, `Cmd+I`, `Cmd+K` | Bold, italic, link |
+
+### Vim mode
+
+Settings › Shortcuts turns on Vim's keys for the text of a message, with every
+preset. It is off by default. Addresses, the subject, templates and signatures
+stay as they are. The settings list the main keys.
+
+Every text opens in Insert. Esc goes to Normal and never closes anything on the
+way. In Normal, Esc closes a quick reply, but not a compose window: `Cmd+W` does
+that. Keys with Command work in every mode.
+
+`j` and `k` move by the lines on screen, while `dd`, `cc` and `Shift+V` take the
+whole paragraph up to its line break. An image counts as one character.
+
+`y` also copies to the clipboard, `d` and `c` do not. `p` pastes what any of the
+three took last, `Cmd+V` pastes the clipboard. One stay in Insert is one undo
+step, also for `Cmd+Z`.
+
+There are no `:` commands, `/` search, macros, named registers, marks, block
+selections or key mappings.
 
 ## Apple Mail and Outlook
 

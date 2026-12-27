@@ -75,7 +75,8 @@ server. Templates hold text, a subject and files.
 
 Replies start under the conversation. Settings › General can open them in a
 window of their own instead, or in Zen, which shows the text with little around
-it.
+it. Settings › Shortcuts has a
+[Vim mode](../../docs/shortcuts.md#vim-mode) for the text of a message.
 
 Undo send holds a message for 5 seconds, or as long as you choose. Send Later
 needs Rimu to be open at that time. Otherwise the message goes out at the next

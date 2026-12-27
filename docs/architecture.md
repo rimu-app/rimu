@@ -539,6 +539,12 @@ The core works out who a reply goes to (`reply/recipients.rs`), so every way to
 reply agrees. Before sending, it looks for words such as "attached" when there
 is no attachment. Only the user's own text counts, not quotes or the signature.
 
+**Vim mode** has an engine of its own (`Compose/Vim` in the Mac app), so the
+text stays in the Mac's own text view, with its input methods, image chips and
+Markdown styling. The engine takes a key, the text and the cursor and answers
+with edits. It knows nothing of the view, so its tests run without one and
+another editor can use it.
+
 ## Answered and forwarded marks
 
 A message is marked when the reply or forward was really sent, not when it was
