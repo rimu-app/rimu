@@ -104,14 +104,16 @@ extension AppModel {
     /// list, whose conversation is not open. A reply goes on with the
     /// conversation's reply, a forward with a forward of that message. It
     /// opens as it is, so what was typed goes into it only when that is what
-    /// was asked for: Reply all may have been meant for more people.
+    /// was asked for (`isAskedForAsItIs`): it may be to other people than the
+    /// Reply or Reply All chosen now.
     ///
     /// - Parameters:
     ///   - id: The message.
     ///   - mode: How it is to be answered.
+    ///   - resumes: Whether a reply is asked for as it is (`r`).
     /// - Returns: `false` when none was begun, or replies are written in the
     ///   quick reply: a new one is to be opened.
-    func continueAnswer(to id: UInt64, mode: QuickReplyMode) async -> Bool {
+    func continueAnswer(to id: UInt64, mode: QuickReplyMode, resumes: Bool = false) async -> Bool {
         guard repliesInWindow else {
             return false
         }
@@ -123,7 +125,7 @@ extension AppModel {
             }
         // One in a window may not be saved, or not listed, yet.
         if let editor = answerInWindow(among: messages, mode: mode, target: id) {
-            if editor.answeredMessage != id || (mode == .replyAll && editor.answerMode != .replyAll) {
+            if editor.answeredMessage != id || !isAskedForAsItIs(editor, by: resumes ? nil : mode) {
                 editors.opensAnother()
             }
             showAnswerInWindow(editor)
@@ -144,17 +146,55 @@ extension AppModel {
         guard let begun else {
             return false
         }
-        let isAskedForAsItIs: Bool =
+        let isAskedFor: Bool =
             switch mode {
-            case .reply: begun.inReplyTo == id || list.rows.contains { $0.id == id }
-            case .replyAll: false
+            case .reply, .replyAll:
+                isAskedForAsItIs(begun, by: resumes ? nil : mode)
+                    && (begun.inReplyTo == id || list.rows.contains { $0.id == id })
             case .forward: true
             }
-        if !isAskedForAsItIs {
+        if !isAskedFor {
             editors.opensAnother()
         }
         await openBegunAnswer(begun.id)
         return true
+    }
+
+    /// Whether a reply or forward in a window is what a command asked for, so
+    /// that it gets what was typed. One begun can be to other people than a
+    /// Reply or Reply All given now, and does not say so.
+    ///
+    /// - Parameters:
+    ///   - editor: The draft's editor.
+    ///   - mode: How the message is to be answered; `nil` to resume the reply as it is (`r`).
+    /// - Returns: For a reply, whether nothing was done in it yet.
+    func isAskedForAsItIs(_ editor: ComposeModel, by mode: QuickReplyMode?) -> Bool {
+        switch mode {
+        case nil:
+            return true
+        case .forward:
+            return editor.isForward
+        case .reply, .replyAll:
+            return editor.isUntouched && editor.savedDraftID == nil
+        }
+    }
+
+    /// The same for one that is saved and has no window: a saved reply is
+    /// never what Reply or Reply All asks for.
+    ///
+    /// - Parameters:
+    ///   - entry: The saved draft.
+    ///   - mode: How the message is to be answered; `nil` to resume the reply as it is (`r`).
+    /// - Returns: Whether it gets what was typed.
+    func isAskedForAsItIs(_ entry: DraftEntry, by mode: QuickReplyMode?) -> Bool {
+        switch mode {
+        case nil:
+            return true
+        case .forward:
+            return entry.forwardOf != nil
+        case .reply, .replyAll:
+            return false
+        }
     }
 
     /// Open a new reply or forward of a message of the list in a compose window.

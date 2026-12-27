@@ -412,6 +412,203 @@ final class ReplyEditorTests: XCTestCase {
         }
     }
 
+    /// A conversation has a Reply All with Carl in Cc, in its window or saved
+    /// and closed. It comes forward with its text and recipients. `r` resumes
+    /// it with the keys; Reply and Reply All chosen by name, in the row's menu
+    /// or at the message, may be meant for other people, so nothing typed for
+    /// them goes into it as long as it goes to Carl too.
+    func testAReplyChosenByNameKeepsItsKeysFromAWiderDraft() async throws {
+        /// Choose an item of the row's menu.
+        func choose(_ item: RowMenuItem, in model: AppModel) -> Task<Void, Never> {
+            model.openRowMenu(.conversation(1), at: .zero)
+            return model.startRowMenu(model.rowMenuPress(item))
+        }
+        let ways: [(name: String, typed: String, start: @MainActor (AppModel) -> Task<Void, Never>)] = [
+            ("r", "hi", { $0.start(.reply) }),
+            ("menu, Reply", "", { choose(.reply, in: $0) }),
+            ("menu, Reply All", "", { choose(.replyAll, in: $0) }),
+            ("the message's Reply", "", { $0.startReplying(to: 1, in: nil) }),
+        ]
+        /// What the reading pane shows: nothing, the conversation, or that with its saved forward in the closed box.
+        enum Pane: CaseIterable {
+            case empty, conversation, forward
+        }
+        for editor in Self.windows {
+            for pane in Pane.allCases {
+                for isClosed in [false, true] {
+                    for way in ways where pane != .empty || way.name != "the message's Reply" {
+                        let name: String = "\(way.name), \(editor), \(pane), \(isClosed ? "closed" : "open")"
+                        let model: AppModel = await makeModel(editor, QuickReplyFixtures.makeService())
+                        let wide: ComposeModel = try await begin(.replyAll, in: model, cc: "carl@example.com")
+                        if pane == .forward {
+                            // While the reply has a window: a closed one would become the forward.
+                            let forward: ComposeModel = try await begin(.forward, in: model, cc: nil)
+                            await model.compose.closeWindow(forward)
+                        }
+                        if isClosed {
+                            await model.compose.closeWindow(wide)
+                        }
+                        await model.refreshDrafts()
+                        switch pane {
+                        case .empty:
+                            // The row stays selected, its conversation is not open.
+                            model.reader.clear()
+                        case .conversation:
+                            break
+                        case .forward:
+                            model.general.replyEditor = .quickReply
+                            await model.loadSavedQuickReply(in: model.reader)
+                            model.general.replyEditor = editor
+                            XCTAssertEqual(model.reader.quickReply?.mode, .forward, name)
+                        }
+                        let opened: (typed: String, draft: ComposeModel) = try await typing("hi", after: way.start, in: model, name)
+                        // A closed reply is made a reply to the sender first, so what was typed goes on in it.
+                        let isChanged: Bool =
+                            pane == .conversation && isClosed && ["menu, Reply", "the message's Reply"].contains(way.name)
+                        XCTAssertEqual(opened.typed, isChanged ? "hi" : way.typed, name)
+                        XCTAssertEqual(opened.draft.savedDraftID, wide.savedDraftID, name)
+                        XCTAssertTrue(opened.draft.draft.markdown.hasPrefix("abc"), name)
+                        XCTAssertEqual(opened.draft.draft.info().cc, isChanged ? [] : ["carl@example.com"], name)
+                    }
+                }
+            }
+        }
+    }
+
+    /// A saved Reply whose recipients were changed by hand, in the closed box
+    /// or not restored yet: Reply chosen by name brings it forward as it is and
+    /// types nothing into it, `r` goes on with it.
+    func testAReplyChosenByNameKeepsItsKeysFromOtherRecipients() async throws {
+        let ways: [(name: String, typed: String, start: @MainActor (AppModel) -> Task<Void, Never>)] = [
+            ("r", "hi", { $0.start(.reply) }),
+            (
+                "menu, Reply", "",
+                {
+                    $0.openRowMenu(.conversation(1), at: .zero)
+                    return $0.startRowMenu($0.rowMenuPress(.reply))
+                }
+            ),
+            ("the message's Reply", "", { $0.startReplying(to: 1, in: nil) }),
+        ]
+        for editor in Self.windows {
+            for isRestored in [false, true] {
+                for (field, address) in [(AddressField.to, "other@example.com"), (.bcc, "erin@example.com")] {
+                    for way in ways {
+                        let name: String = "\(way.name), \(editor), \(field), \(isRestored ? "in the box" : "not restored")"
+                        let model: AppModel = await makeModel(editor, QuickReplyFixtures.makeService())
+                        let saved: ComposeModel = try await begin(.reply, in: model, cc: nil)
+                        saved.setAddresses(field, address)
+                        await saved.saveNow()
+                        await model.compose.closeWindow(saved)
+                        await model.refreshDrafts()
+                        if isRestored {
+                            await model.loadSavedQuickReply(in: model.reader)
+                            XCTAssertEqual(model.reader.quickReply?.isOpen, false, name)
+                        }
+                        let opened: (typed: String, draft: ComposeModel) = try await typing("hi", after: way.start, in: model, name)
+                        XCTAssertEqual(opened.typed, way.typed, name)
+                        XCTAssertEqual(opened.draft.savedDraftID, saved.savedDraftID, name)
+                        let info: DraftInfo = opened.draft.draft.info()
+                        XCTAssertEqual(field == .to ? info.to : info.bcc, [address], name)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The same in the box under the conversation, which any window's draft can be restored into.
+    func testAReplyChosenByNameKeepsItsKeysFromOtherRecipientsInTheBox() async throws {
+        let ways: [(name: String, typed: String, start: @MainActor (AppModel) -> Task<Void, Never>)] = [
+            ("r", "hi", { $0.start(.reply) }),
+            (
+                "menu, Reply", "",
+                {
+                    $0.openRowMenu(.conversation(1), at: .zero)
+                    return $0.startRowMenu($0.rowMenuPress(.reply))
+                }
+            ),
+            ("the message's Reply", "", { $0.startReplying(to: 1, in: nil) }),
+        ]
+        for isRestored in [false, true] {
+            for (field, address) in [(AddressField.to, "other@example.com"), (.bcc, "erin@example.com")] {
+                for way in ways {
+                    let name: String = "\(way.name), \(field), \(isRestored ? "in the box" : "not restored")"
+                    let model: AppModel = await makeModel(.fullEditor, QuickReplyFixtures.makeService())
+                    let saved: ComposeModel = try await begin(.reply, in: model, cc: nil)
+                    saved.setAddresses(field, address)
+                    await saved.saveNow()
+                    await model.compose.closeWindow(saved)
+                    await model.refreshDrafts()
+                    model.general.replyEditor = .quickReply
+                    if isRestored {
+                        await model.loadSavedQuickReply(in: model.reader)
+                    }
+                    let main: KeyWindow = KeyWindow(model)
+                    defer { main.close() }
+                    let task: Task<Void, Never> = way.start(model)
+                    try main.type("h")
+                    await task.value
+                    try main.type("i")
+                    try main.focusBox()
+                    try await Task.sleep(for: .milliseconds(30))
+                    XCTAssertEqual(main.text.string, way.typed, name)
+                    let quick: QuickReplyModel = try XCTUnwrap(model.reader.quickReply, name)
+                    XCTAssertTrue(quick.isOpen, name)
+                    XCTAssertEqual(quick.compose.savedDraftID, saved.savedDraftID, name)
+                    let info: DraftInfo = quick.compose.draft.info()
+                    XCTAssertEqual(field == .to ? info.to : info.bcc, [address], name)
+                }
+            }
+        }
+    }
+
+    /// Begin an answer with the text "abc" and save it.
+    ///
+    /// - Parameters:
+    ///   - command: `.reply`, `.replyAll` or `.forward`.
+    ///   - model: The app, with the conversation open.
+    ///   - cc: Its Cc address, if any.
+    /// - Returns: Its editor, in a window.
+    private func begin(_ command: MailCommand, in model: AppModel, cc: String?) async throws -> ComposeModel {
+        await model.start(command).value
+        let draft: ComposeModel = try openedWindow(model)
+        draft.setMarkdown("abc" + draft.draft.markdown)
+        if let cc {
+            draft.setAddresses(.cc, cc)
+        }
+        await draft.saveNow()
+        return draft
+    }
+
+    /// Give a command and type before its window has the keyboard.
+    ///
+    /// - Parameters:
+    ///   - keys: Two letters: one while the command runs, one after it.
+    ///   - start: The command.
+    ///   - model: The app.
+    ///   - name: What the test was doing.
+    /// - Returns: What the window's text got, and its draft.
+    private func typing(
+        _ keys: String, after start: @MainActor (AppModel) -> Task<Void, Never>, in model: AppModel, _ name: String
+    ) async throws -> (typed: String, draft: ComposeModel) {
+        let main: KeyWindow = KeyWindow(model)
+        defer { main.close() }
+        let task: Task<Void, Never> = start(model)
+        try main.type(String(keys.prefix(1)))
+        await task.value
+        try main.type(String(keys.suffix(1)))
+        XCTAssertTrue(model.keepsKeys(of: model.mainWindow), "they do not act on the mail: \(name)")
+        let ids: [UUID] = model.compose.takePendingOpen()
+        XCTAssertEqual(ids.count, 1, name)
+        let id: UUID = try XCTUnwrap(ids.first, name)
+        let own: ComposeKeyWindow = ComposeKeyWindow(model, draft: id)
+        defer { own.close() }
+        model.compose.windowBecameKey(id)
+        own.window.makeFirstResponder(own.text)
+        try await Task.sleep(for: .milliseconds(30))
+        return (own.text.string, try XCTUnwrap(model.compose.model(for: id), name))
+    }
+
     /// A failure opens nothing and says what it says for the quick reply.
     func testFailuresSayTheSame() async throws {
         for editor in Self.windows {
