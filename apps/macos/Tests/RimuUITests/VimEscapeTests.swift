@@ -165,6 +165,17 @@ final class VimEscapeTests: XCTestCase {
         }
     }
 
+    /// The pictures' Vim mode acts only in a snapshot run, and `⎋` is Esc there.
+    func testSnapshotHooks() {
+        XCTAssertNil(DevSnapshot.vimKeys(environment: [:]))
+        XCTAssertEqual(DevSnapshot.vimKeys(environment: ["RIMU_SNAPSHOT_VIM": "on"]), "")
+        XCTAssertFalse(DevSnapshot.fillsVimCursor(environment: ["RIMU_SNAPSHOT_VIM": "on"]))
+        let run: [String: String] = ["RIMU_SNAPSHOT_VIM": "⎋x", "RIMU_SNAPSHOT_DIR": "/tmp/x"]
+        XCTAssertTrue(DevSnapshot.fillsVimCursor(environment: run))
+        XCTAssertFalse(DevSnapshot.fillsVimCursor(environment: run.merging(["RIMU_SNAPSHOT_VIM_FOCUS": "0"]) { $1 }))
+        XCTAssertEqual(DevSnapshot.keyPresses(from: "⎋x").map(\.keyCode), [UInt16(kVK_Escape), 0])
+    }
+
     /// A letter typed without modifiers.
     ///
     /// - Parameter letter: The letter.

@@ -437,6 +437,6 @@ final class VimController {
         let layout: VimTextLayout = VimTextLayout(textView: textView, text: text(of: textView))
         cursorView.show(
             layout.cursor(at: engine.cursor, height: cursorHeight),
-            isFilled: hasKeyboard && textView.window?.isKeyWindow == true)
+            isFilled: hasKeyboard && (textView.window?.isKeyWindow == true || DevSnapshot.fillsVimCursor()))
     }
 }

@@ -16,7 +16,7 @@ import WebKit
 /// permission is involved. Used to check layout without a person at the Mac.
 /// `RIMU_SNAPSHOT_APPEARANCE=dark` (or `light`) forces the appearance first,
 /// so both modes can be photographed. In the keys, `↓`, `↑`, `→` and `←`
-/// type the arrow keys and `⌘` holds Command for the next key (`⌘2`, `⌘w`).
+/// type the arrow keys, `⎋` Esc, and `⌘` holds Command for the next key (`⌘2`, `⌘w`).
 /// `RIMU_SNAPSHOT_KEYMAP=appleMail` (or `outlook`, `gmail`) switches the
 /// shortcut preset for the pictures and puts the stored one back after them.
 /// Every run also writes `5-menu-keys.txt`: the menu bar's key equivalents.
@@ -182,6 +182,9 @@ import WebKit
 /// `RIMU_SNAPSHOT_QUICK_REPLY=<state>` puts the open conversation's quick
 /// reply into a Figma "Quick reply · states" state after the keys (see
 /// `QuickReplySnapshotSample.State`: `no-recipients`, `save-failed`, `discard`, …).
+/// `RIMU_SNAPSHOT_VIM=<keys>` turns Vim mode on and types the keys into the
+/// text the other variables opened (`⎋` is Esc: `⎋gg2d`); `on` types nothing.
+/// `RIMU_SNAPSHOT_VIM_FOCUS=0` draws its cursor as without the keyboard.
 /// `RIMU_SNAPSHOT_OUTGOING=undo` (or `sending`, `waiting`, `failed`,
 /// `delivered`) shows a reply to the open conversation as its "Outgoing
 /// message" row in that state after the keys, in memory only (`undo` also
@@ -332,6 +335,9 @@ public enum DevSnapshot {
                 model.keymap.preset = preset
                 restoreKeymap = { model.keymap.preset = stored }
             }
+            if vimKeys(environment: environment) != nil {
+                model?.keymap.usesVimMode = true
+            }
             if let model {
                 DialogSnapshotSample.applyQuit(environment: environment, to: model)
             }
@@ -462,6 +468,9 @@ public enum DevSnapshot {
                 let state = QuickReplySnapshotSample.State(name: name)
             {
                 await QuickReplySnapshotSample.show(state, in: model)
+            }
+            if let typed = vimKeys(environment: environment), !typed.isEmpty {
+                await typeIntoText(typed)
             }
             if let model, let name = environment["RIMU_SNAPSHOT_OUTGOING"],
                 let state = OutgoingSnapshotSample.State(name: name)
@@ -894,6 +903,8 @@ public enum DevSnapshot {
                 presses.append(KeyPress(characters: "\u{F700}", modifiers: [.function, .numericPad], keyCode: 126))
             case "→":
                 presses.append(KeyPress(characters: "\u{F703}", modifiers: [.function, .numericPad], keyCode: 124))
+            case "⎋":
+                presses.append(KeyPress(characters: "\u{1B}", modifiers: [], keyCode: 53))
             case "←":
                 presses.append(KeyPress(characters: "\u{F702}", modifiers: [.function, .numericPad], keyCode: 123))
             default:
@@ -907,12 +918,14 @@ public enum DevSnapshot {
         return presses
     }
 
-    /// Deliver one key press to the key window (a compose window once `c`
-    /// opened one), else the main window, as if typed.
+    /// Deliver one key press to a window, as if typed.
     ///
-    /// - Parameter press: The key press.
-    private static func send(_ press: KeyPress) {
-        guard let window: NSWindow = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible }) else { return }
+    /// - Parameters:
+    ///   - press: The key press.
+    ///   - window: The window; `nil` for the key window (a compose window
+    ///     once `c` opened one), else the main window.
+    static func send(_ press: KeyPress, to window: NSWindow? = nil) {
+        guard let window: NSWindow = window ?? NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible }) else { return }
         for type: NSEvent.EventType in [.keyDown, .keyUp] {
             if let event: NSEvent = NSEvent.keyEvent(
                 with: type, location: .zero, modifierFlags: press.modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
