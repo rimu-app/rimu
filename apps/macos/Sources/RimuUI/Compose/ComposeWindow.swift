@@ -6,8 +6,8 @@ import SwiftUI
 /// fields, the formatting toolbar, the Markdown source (beside the live
 /// preview while Preview is on), and the bottom bar with the "Add signature"
 /// checkbox and the Preview, Zen and Send buttons. In Zen mode
-/// only a centred column with the subject and the text remains, with a faint
-/// footer of shortcuts.
+/// only a centred column with the subject and the text remains, with the
+/// original's line and a faint footer of shortcuts (`ZenComposeView`).
 ///
 /// Keys (handled whatever has focus): `⌘Return` sends, `⌘.` toggles Zen,
 /// `⌘P` toggles the preview, Esc hides suggestions or closes the window,
@@ -31,6 +31,8 @@ struct ComposeWindow: View {
     var darkensLightEmails: Bool = true
     /// The field focus.
     @FocusState private var focus: ComposeFieldFocus?
+    /// Changes when the text in Zen is to take the keyboard.
+    @State private var zenTextFocusToken: Int = 0
     /// The window, to close it.
     @State private var windowHandle: WindowHandle = WindowHandle()
     /// Compose keys.
@@ -47,7 +49,9 @@ struct ComposeWindow: View {
         VStack(spacing: 0) {
             ComposeTitleBar(model: model)
             if model.isZen {
-                ZenComposeView(model: model, preset: preset, onFileDragChange: { isFileDragOver = $0 })
+                ZenComposeView(
+                    model: model, focus: $focus, textFocusToken: zenTextFocusToken, preset: preset,
+                    darkensLightEmails: darkensLightEmails, onFileDragChange: { isFileDragOver = $0 })
             } else {
                 ComposeFields(model: model, focus: $focus)
                     .zIndex(1)
@@ -78,6 +82,10 @@ struct ComposeWindow: View {
             }
         }
         .modifier(ComposeTemplatesMenuHost(model: model))
+        // Render the quoted original for its card, and for its line in Zen, again whenever it changes.
+        .task(id: model.draft.quoted?.html) {
+            await model.renderQuoted()
+        }
         .overlay {
             // Zen: the drop highlight covers the whole window, inset 24.
             if model.isZen && isFileDragOver {
@@ -103,8 +111,14 @@ struct ComposeWindow: View {
                 // It got the keyboard before the notification below was listened to.
                 tookKeyboard()
             }
-            if model.initialFocus == .to {
+            if model.isZen ? model.zenStartsInRecipients : model.initialFocus == .to {
                 focus = .to
+            }
+        }
+        .onChange(of: model.isZen) { _, isZen in
+            if !isZen, model.initialFocus == .to {
+                // On the next turn: the field is not there yet.
+                DispatchQueue.main.async { focus = .to }
             }
         }
         .onChange(of: preset) { _, chosen in
@@ -182,10 +196,6 @@ struct ComposeWindow: View {
             editorPanes(height: geometry.size.height)
         }
         .frame(maxHeight: .infinity)
-        // Render the quoted original for the card, again whenever it changes.
-        .task(id: model.draft.quoted?.html) {
-            await model.renderQuoted()
-        }
         .overlay {
             if isFileDragOver {
                 ComposeDropHighlight()
@@ -208,6 +218,7 @@ struct ComposeWindow: View {
                 MarkdownEditor(
                     text: model.draft.markdown,
                     focusAtStart: model.initialFocus == .body,
+                    startsAtStart: true,
                     insertion: model.nextInsertion,
                     onInsertionHandled: { model.insertionHandled($0) },
                     stylesMarkdown: true,
@@ -267,10 +278,16 @@ struct ComposeWindow: View {
     /// - Parameter key: The key.
     /// - Returns: Whether it was used.
     private func handle(_ key: ComposeKey) -> Bool {
-        switch model.handle(key, typingIn: typingField) {
+        let field: AddressField? = typingField
+        switch model.handle(key, typingIn: field) {
         case .handled:
             return true
         case .ignored:
+            if key == .tab, model.isZen, field != nil {
+                // The To line is followed by the text.
+                zenTextFocusToken += 1
+                return true
+            }
             return false
         case .close:
             windowHandle.close()
@@ -442,96 +459,6 @@ struct ComposeBottomBar: View {
     /// - Returns: The text to show, or `nil` when nothing went wrong.
     static func errorText(sendError: String?, saveError: String?) -> String? {
         sendError ?? saveError
-    }
-}
-
-/// Zen compose: a 640 pt column with the subject (15, tertiary) above the text
-/// (SF Pro 18 on a 30 pt line), and a faint footer of shortcuts at 55% opacity.
-struct ZenComposeView: View {
-    /// The draft.
-    let model: ComposeModel
-    /// The shortcut preset in use (the Send key).
-    var preset: KeymapPreset = .gmail
-    /// Told whether a file drag is over the text (the window shows the drop highlight).
-    var onFileDragChange: (@MainActor (Bool) -> Void)?
-
-    /// Column and footer.
-    var body: some View {
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 28) {
-                Text(model.draft.subject.isEmpty ? "No subject" : model.draft.subject)
-                    .font(.system(size: Typography.size(15)))
-                    .foregroundStyle(Palette.textTertiary)
-                    .frame(height: Metrics.scaled(20))
-                MarkdownEditor(
-                    text: model.draft.markdown,
-                    focusAtStart: true,
-                    font: Typography.zenEditorFont(),
-                    lineHeight: Metrics.scaled(30),
-                    insertion: model.nextInsertion,
-                    onInsertionHandled: { model.insertionHandled($0) },
-                    stylesMarkdown: true,
-                    formatRequest: model.formatRequest,
-                    imageSizeRequest: model.imageSizeRequest,
-                    inlineImage: { model.inlineImageChip(cid: $0) },
-                    onToggleImageReduction: { model.toggleReducesFileSize(cid: $0) },
-                    imageChipRevision: model.imageReductionRevision,
-                    onPasteImage: { model.addInlineImage($0) },
-                    onPasteHTML: { model.pastedTablesMarkdown(html: $0) },
-                    onInlineImagesUndo: { cids, present in model.setInlineImages(cids: cids, present: present) },
-                    onDropFiles: { inline, attach in model.takeDrop(inline: inline, attach: attach) },
-                    onFileDragChange: onFileDragChange,
-                    acceptsEdits: { model.acceptsEdits }
-                ) { model.setMarkdown($0) }
-            }
-            .frame(maxWidth: 640)
-            .padding(.top, 98)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            footer
-                .padding(.bottom, 32)
-        }
-        .background(Palette.surface)
-    }
-
-    /// "To …", the word count, "Signed" when the message will be signed,
-    /// and the send, leave Zen and preview keys.
-    private var footer: some View {
-        HStack(spacing: 16) {
-            Text(recipients)
-            Text(model.wordCount == 1 ? "1 word" : "\(model.wordCount) words")
-            if model.signing != nil {
-                Text(OutgoingSigningText.signed)
-            }
-            hint(ComposeKey.sendLabel(in: preset), "send")
-            hint("⌘ .", "leave Zen")
-            hint("⌘ P", "preview")
-        }
-        .font(Typography.caption)
-        .tracking(Typography.captionTracking)
-        .foregroundStyle(Palette.textTertiary)
-        .opacity(0.55)
-    }
-
-    /// "To Anna Petrova" from the first chip, or "No recipients".
-    private var recipients: String {
-        guard let first = model.chips(in: .to).first else {
-            return "No recipients"
-        }
-        let more: Int = model.chips(in: .to).count - 1
-        return more > 0 ? "To \(first.label) +\(more)" : "To \(first.label)"
-    }
-
-    /// A keycap and its action.
-    ///
-    /// - Parameters:
-    ///   - key: The keys.
-    ///   - action: What they do.
-    /// - Returns: The hint.
-    private func hint(_ key: String, _ action: String) -> some View {
-        HStack(spacing: 5) {
-            Keycap(text: key)
-            Text(action)
-        }
     }
 }
 

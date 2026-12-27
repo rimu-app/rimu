@@ -18,6 +18,8 @@ struct ComposeForwardedOriginal: View {
     var darkensLightEmails: Bool = true
     /// The most height the card may take (the editor keeps the rest).
     let maxHeight: CGFloat
+    /// Closes the card to a line (Zen); `nil` for a card that is always open.
+    var onClose: (@MainActor () -> Void)?
     /// The appearance the window is drawn in (decides darkening and the paper card).
     @Environment(\.colorScheme) private var colorScheme: ColorScheme
 
@@ -49,7 +51,7 @@ struct ComposeForwardedOriginal: View {
                     darkening: BodyPaper.darkening(setting: darkensLightEmails))
                 ForwardedOriginalCard(
                     caption: model.quotedCaption ?? rendering.caption, style: ForwardedOriginalStyle.compose(treatment: treatment),
-                    onRemove: { remove() }
+                    onRemove: { remove() }, onClose: onClose
                 ) {
                     ScrollingOriginal(
                         document: rendering.rendered.document, treatment: treatment, loader: imageLoader,

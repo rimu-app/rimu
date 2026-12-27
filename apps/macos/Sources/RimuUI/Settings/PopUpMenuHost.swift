@@ -137,7 +137,7 @@ struct PopUpMenuPlacement: Equatable {
     /// - Parameter menu: Which menu.
     init(menu: GeneralMenu) {
         switch menu {
-        case .newMailAccount, .undoSend, .quotedMessages, .signaturePosition, .textSize:
+        case .newMailAccount, .undoSend, .quotedMessages, .replyEditor, .signaturePosition, .textSize:
             // Anchored on the pop-up button: left edges aligned, 3 under it
             // (where the 36 pt row around a 30 pt button used to end).
             self.leadingInset = 0

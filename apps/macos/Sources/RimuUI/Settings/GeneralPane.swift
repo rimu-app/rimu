@@ -6,6 +6,8 @@ import SwiftUI
 /// (`DefaultMailAppRow`), "New mail from:" (a pop-up of the accounts; only
 /// with two or more), "Undo send:" (a pop-up: Off, 5, 10, 20, 30 seconds),
 /// "Show quoted messages:" (a pop-up: None, 1 level, 2 levels, All),
+/// "Reply and forward in:" (a pop-up: Quick reply, Full editor, Full editor
+/// in Zen; Figma 731:4),
 /// "Compose:" with the checkbox "Warn about missing attachments" and under
 /// it "Reduce file size of new images" (Figma "Settings · General, reduce
 /// new images": a row without a label),
@@ -59,6 +61,13 @@ struct GeneralPane: View {
                         accessibilityName: GeneralMenu.quotedMessages.accessibilityName
                     ) { model.toggleGeneralMenu(.quotedMessages) }
                     .popUpMenuAnchor(.quotedMessages)
+                }
+                FormRow(title: "Reply and forward in") {
+                    PopUpButton(
+                        title: model.general.replyEditor.title, dotIndex: nil, isOpen: isOpen(.replyEditor),
+                        accessibilityName: GeneralMenu.replyEditor.accessibilityName
+                    ) { model.toggleGeneralMenu(.replyEditor) }
+                    .popUpMenuAnchor(.replyEditor)
                 }
                 FormRow(title: "Compose", controlHeight: CheckboxLook.lineHeight) {
                     RimuCheckbox(

@@ -8,6 +8,7 @@ extension GeneralMenu {
         case .newMailAccount: return "New mail from"
         case .undoSend: return "Undo send"
         case .quotedMessages: return "Show quoted messages"
+        case .replyEditor: return "Reply and forward in"
         case .signaturePosition: return SignatureText.positionRow
         case .signOutgoing: return OutgoingSigningText.row
         case .emailFont: return "Email font"

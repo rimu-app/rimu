@@ -203,11 +203,18 @@ final class EditorOpenersTests: XCTestCase {
         }
     }
 
+    /// Every opener with every editor for replies.
+    private static let openersAndEditors: [(Opener, ReplyEditor)] = Opener.allCases.flatMap { opener in
+        ReplyEditor.allCases.map { (opener, $0) }
+    }
+
     /// A key right after the click acts on no mail and is kept, also before
-    /// the click's task has run, and the editor that opens still has the keys.
+    /// the click's task has run, and the editor that opens still has the keys,
+    /// whichever is chosen for replies.
     func testEveryOpenerHasTheKeysAtOnce() async throws {
-        for opener in Opener.allCases {
+        for (opener, editor) in Self.openersAndEditors {
             let (service, model, draft) = try await Self.makeApp(for: opener)
+            model.general.replyEditor = editor
             let inbox: [UInt64] = service.ids(in: 10)
             let task: Task<Void, Never> = Self.start(opener, in: model, draft: draft)
             XCTAssertTrue(model.keepsKeys(of: model.mainWindow), "\(opener)")
@@ -222,11 +229,12 @@ final class EditorOpenersTests: XCTestCase {
 
     /// When the core refuses, nothing opens and the keys are the window's again.
     func testEveryOpenerThatFailsGivesTheKeysBack() async throws {
-        for opener in Opener.allCases {
+        for (opener, editor) in Self.openersAndEditors {
             guard let call = opener.call else {
                 continue
             }
             let (service, model, draft) = try await Self.makeApp(for: opener)
+            model.general.replyEditor = editor
             service.failReads(of: [call], with: RimuError.Invalid(message: "refused"))
             let task: Task<Void, Never> = Self.start(opener, in: model, draft: draft)
             XCTAssertTrue(model.keepsKeys(of: model.mainWindow), "\(opener)")
@@ -253,7 +261,8 @@ final class EditorOpenersTests: XCTestCase {
     private static let opening: Set<String> = [
         "openQuickReply", "openSavedDraft", "reply", "forward", "reopenDraft", "reopenIfDraft", "editOutgoing", "composeNew",
         "openCompose", "showInWindow", "showBox", "showRestoredBox", "restoreDiscardedDraft", "showSendUndone", "takeBack", "retryErrorToast",
-        "finishDraft", "undoFromBar",
+        "finishDraft", "undoFromBar", "readSavedDraft", "openBegunAnswer", "continueAnswer", "openAnswer", "present",
+        "showAnswerInWindow",
     ]
 
     /// The same names of something else.
@@ -268,7 +277,8 @@ final class EditorOpenersTests: XCTestCase {
             "startRetryingError", "compose", "startUndo",
         ],
         "goes on with what a click or key began": [
-            "openQuickReply", "reopen", "reply", "forward", "answer", "readSavedDraft",
+            "openQuickReply", "reopen", "reply", "forward", "answer", "openSavedDraft",
+            "openBegunAnswer", "continueAnswer", "openAnswer", "present", "showAnswerInWindow",
             "composeNew", "readDraft", "reopenIfDraft", "finishDraft", "finish",
             "openTakenBack", "outcome", "carryOut", "showSendUndone", "restoreDiscardedDraft", "showRestoredBox",
         ],

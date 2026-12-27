@@ -442,8 +442,9 @@ Turning it off keeps the model and the index on disk.
 ## Writing and sending
 
 `r`, `a` and `f` open a quick reply under the conversation, and `Cmd+O` moves
-it into a compose window. Text is Markdown, sent as HTML with the source as the
-plain-text part.
+it into a compose window ("Reply and forward in" in Settings › General opens
+that at once, also in Zen). Text is Markdown, sent as HTML with the source as
+the plain-text part.
 
 - **Originals stay whole.** The message you answer or forward is not turned
   into Markdown. It is a card under the text and is sent as HTML, so its tables
@@ -569,7 +570,7 @@ which are off while you type:
 
 While writing, `Cmd+Return` sends, Esc closes and keeps the draft, and `Cmd+O`
 turns a quick reply into a compose window. There, `Cmd+P` is the preview,
-`Cmd+.` is Zen (only the subject and the text), and `Cmd+B`, `Cmd+I` and
+`Cmd+.` is Zen, and `Cmd+B`, `Cmd+I` and
 `Cmd+K` are bold, italic and link.
 
 ### Shortcut presets

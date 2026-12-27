@@ -21,6 +21,8 @@ public final class ComposeCenter {
     private(set) var keyboardID: UUID?
     /// How often a window was asked for.
     @ObservationIgnored private(set) var windowRequests: Int = 0
+    /// The latest close of each window whose editor is still being written.
+    @ObservationIgnored private var closings: [UUID: UUID] = [:]
     /// The editors a command is opening, these windows among them.
     @ObservationIgnored let editors: EditorsAhead = EditorsAhead()
 
@@ -294,6 +296,14 @@ public final class ComposeCenter {
         kept.contains(id)
     }
 
+    /// Whether an editor's window is closed and what it holds is still being written.
+    ///
+    /// - Parameter id: The window id.
+    /// - Returns: `true` until that is done or the window is asked for again.
+    func isClosing(_ id: UUID) -> Bool {
+        closings[id] != nil
+    }
+
     /// A compose window closed: its editor leaves the screen, writes
     /// what it holds, and is forgotten or kept (`windowClosed`). One that
     /// something is still being added to, or was while it was written, is
@@ -308,10 +318,16 @@ public final class ComposeCenter {
         model.noteLeft()
         model.failuresWhenLeft = model.failedAdditions
         model.beginWork(.saving)
+        let close: UUID = UUID()
+        closings[model.id] = close
         let closing: Task<Void, Never> = Task { @MainActor in
             await model.windowDidClose()
-            if !awaitAdditions(of: model) {
-                windowClosed(model.id)
+            // Asked for again meanwhile, the window is there, and its editor stays.
+            if closings[model.id] == close {
+                closings[model.id] = nil
+                if !awaitAdditions(of: model) {
+                    windowClosed(model.id)
+                }
             }
             model.endWork(.saving)
         }
@@ -431,6 +447,7 @@ public final class ComposeCenter {
             return
         }
         kept.remove(id)
+        closings[id] = nil
         windowRequests += 1
         if id != keyboardID {
             editors.opens(.window(id))

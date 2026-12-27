@@ -13,10 +13,10 @@ final class TextFieldsWindow {
     /// - Parameter dialog: The dialog.
     init(_ dialog: some View) async throws {
         window = NSWindow(
-            contentRect: NSRect(x: -20000, y: -20000, width: 900, height: 592), styleMask: [.borderless], backing: .buffered,
+            contentRect: NSRect(x: -20000, y: -20000, width: 900, height: 632), styleMask: [.borderless], backing: .buffered,
             defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: dialog.frame(width: 900, height: 592))
+        window.contentView = NSHostingView(rootView: dialog.frame(width: 900, height: 632))
         window.orderFrontRegardless()
         try await Self.settle()
     }
