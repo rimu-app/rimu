@@ -413,12 +413,9 @@ impl Stage {
     /// Whether an attempt before this one left the message in doubt.
     fn was_in_doubt(self) -> bool {
         match self {
-            Stage::Queued
-            | Stage::Claimed
-            | Stage::BodyUnderWay
-            | Stage::EndSent
-            | Stage::Refused
-            | Stage::InDoubt => false,
+            Stage::Queued | Stage::Claimed | Stage::BodyUnderWay | Stage::EndSent | Stage::Refused | Stage::InDoubt => {
+                false
+            }
             Stage::RetriedInDoubt | Stage::ClaimedInDoubt => true,
             Stage::Answered { at: _, for_good: _, doubted } | Stage::Stalled { for_good: _, doubted } => doubted,
         }
@@ -428,11 +425,9 @@ impl Stage {
     fn goes_by_itself(self) -> bool {
         match self {
             Stage::EndSent | Stage::Refused | Stage::InDoubt => false,
-            Stage::Queued
-            | Stage::Claimed
-            | Stage::BodyUnderWay
-            | Stage::RetriedInDoubt
-            | Stage::ClaimedInDoubt => true,
+            Stage::Queued | Stage::Claimed | Stage::BodyUnderWay | Stage::RetriedInDoubt | Stage::ClaimedInDoubt => {
+                true
+            }
             Stage::Answered { at: _, for_good, doubted: _ } | Stage::Stalled { for_good, doubted: _ } => !for_good,
         }
     }
@@ -465,16 +460,10 @@ impl Stage {
     /// Whether a pass waits for the server at this stage.
     fn is_under_way(self) -> bool {
         match self {
-            Stage::Claimed
-            | Stage::BodyUnderWay
-            | Stage::EndSent
-            | Stage::ClaimedInDoubt
-            | Stage::Answered { .. } => true,
-            Stage::Queued
-            | Stage::Refused
-            | Stage::Stalled { .. }
-            | Stage::InDoubt
-            | Stage::RetriedInDoubt => false,
+            Stage::Claimed | Stage::BodyUnderWay | Stage::EndSent | Stage::ClaimedInDoubt | Stage::Answered { .. } => {
+                true
+            }
+            Stage::Queued | Stage::Refused | Stage::Stalled { .. } | Stage::InDoubt | Stage::RetriedInDoubt => false,
         }
     }
 

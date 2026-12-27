@@ -240,7 +240,9 @@ async fn a_forwarded_mark_the_server_does_not_keep_stays_here() {
 async fn marks_of_other_mail_programs_are_read_back() {
     let f = fixture(None).await;
     for spelling in ["$Forwarded", "$forwarded", "Forwarded"] {
-        let set = |flags: String| f.server.lock().unwrap().get_mut("INBOX").unwrap().messages.get_mut(&1).unwrap().flags = flags;
+        let set = |flags: String| {
+            f.server.lock().unwrap().get_mut("INBOX").unwrap().messages.get_mut(&1).unwrap().flags = flags
+        };
         set(format!("\\Answered {spelling} $Other"));
         f.sync().await;
         assert_eq!(f.marks(), (true, true), "{spelling}");

@@ -22,8 +22,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rimu_crypto::{
-    certificate_info, decrypt_pgp, decrypt_smime, is_smime_encrypted, keychain_identities, KeychainUnread, PgpDecryption,
-    PgpImportError, PgpKey, PgpOutcome, PgpSecretKey, SmimeDecryption, SmimeIdentity,
+    certificate_info, decrypt_pgp, decrypt_smime, is_smime_encrypted, keychain_identities, KeychainUnread,
+    PgpDecryption, PgpImportError, PgpKey, PgpOutcome, PgpSecretKey, SmimeDecryption, SmimeIdentity,
 };
 use rimu_mime::{encrypted_message, parse_message, with_body_entity, with_decrypted_entity, EncryptedMessage};
 use rimu_model::{DocId, ParsedMessage};
@@ -895,9 +895,9 @@ impl Core {
                     PgpDecryption::Opened(opened) => Opening {
                         status: EncryptionStatus::OpenedPgp { key_id: opened.key_id },
                         message: with_decrypted_entity(raw, &opened.content),
-                        inner_signature: opened
-                            .signature
-                            .map(|outcome| (outcome, consulted.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner()))),
+                        inner_signature: opened.signature.map(|outcome| {
+                            (outcome, consulted.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner()))
+                        }),
                         signature_expires: opened.signature_expires,
                         key_news,
                         integrity: true,
@@ -993,7 +993,9 @@ impl Core {
                 (EncryptionStatus::OpenedPgp { .. } | EncryptionStatus::OpenedSmime { .. }, true) => {
                     RemoteLimit::OnRequest
                 }
-                (EncryptionStatus::OpenedPgp { .. } | EncryptionStatus::OpenedSmime { .. }, false) => RemoteLimit::Never,
+                (EncryptionStatus::OpenedPgp { .. } | EncryptionStatus::OpenedSmime { .. }, false) => {
+                    RemoteLimit::Never
+                }
                 (EncryptionStatus::NoKey { .. } | EncryptionStatus::Damaged, _) => RemoteLimit::None,
             },
         })

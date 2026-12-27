@@ -65,15 +65,15 @@ impl Core {
     pub fn remove_account_keeping(&self, account: AccountId, going: Option<&GoingDrafts>) -> Result<RemovedAccount> {
         let owner = self.store().account(account)?;
         let mut undelivered = Vec::new();
-        let removed = self.store().remove_account_with_outgoing(account, going, &mut |message| {
-            match returned(message, &owner) {
-                Returned::Sent => None,
-                Returned::Unsent(draft) => Some(*draft),
-                Returned::Undelivered(error) => {
-                    let (id, subject) = (message.item.id, message.item.subject.clone());
-                    undelivered.push(UndeliveredMessage { id, subject, error });
-                    None
-                }
+        let removed = self.store().remove_account_with_outgoing(account, going, &mut |message| match returned(
+            message, &owner,
+        ) {
+            Returned::Sent => None,
+            Returned::Unsent(draft) => Some(*draft),
+            Returned::Undelivered(error) => {
+                let (id, subject) = (message.item.id, message.item.subject.clone());
+                undelivered.push(UndeliveredMessage { id, subject, error });
+                None
             }
         })?;
         // Its key signs and opens nothing from now on (the app keeps the

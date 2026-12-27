@@ -57,9 +57,9 @@ pub(crate) fn message_files<'m>(msg: &'m Message<'_>) -> Vec<MessageFile<'m>> {
 /// part.
 fn is_media_in_body(part: &MessagePart<'_>) -> bool {
     match part.kind() {
-        PartKind::Binary | PartKind::InlineBinary => part.content_type().is_some_and(|ct| {
-            ["image", "audio", "video"].iter().any(|media| ct.ctype().eq_ignore_ascii_case(media))
-        }),
+        PartKind::Binary | PartKind::InlineBinary => part
+            .content_type()
+            .is_some_and(|ct| ["image", "audio", "video"].iter().any(|media| ct.ctype().eq_ignore_ascii_case(media))),
         PartKind::Text | PartKind::Html | PartKind::Message(_) | PartKind::Multipart => false,
     }
 }
@@ -240,8 +240,10 @@ mod tests {
     /// The files of an attached message stay inside it.
     #[test]
     fn an_attached_message_is_one_file() {
-        let inner = String::from_utf8(mixed(&[HELLO, PHOTO])).unwrap().replace("=b\r\n", "=c\r\n").replace("--b", "--c");
-        let attached = format!("Content-Type: message/rfc822; name=m.eml\r\nContent-Disposition: inline\r\n\r\n{inner}");
+        let inner =
+            String::from_utf8(mixed(&[HELLO, PHOTO])).unwrap().replace("=b\r\n", "=c\r\n").replace("--b", "--c");
+        let attached =
+            format!("Content-Type: message/rfc822; name=m.eml\r\nContent-Disposition: inline\r\n\r\n{inner}");
         assert_eq!(files(&mixed(&[HELLO, &attached])).0, ["m.eml"]);
     }
 
@@ -261,6 +263,9 @@ mod tests {
         assert!(first.find("Intro") < first.find("After") && first.contains("After"), "{first}");
         // A blank second text changes nothing.
         let one = "Content-Type: text/html\r\n\r\n<p>Only</p>";
-        assert_eq!(shown(&[one, PHOTO, "Content-Type: text/html\r\n\r\n<html><body><br></body></html>"]), "<p>Only</p>");
+        assert_eq!(
+            shown(&[one, PHOTO, "Content-Type: text/html\r\n\r\n<html><body><br></body></html>"]),
+            "<p>Only</p>"
+        );
     }
 }

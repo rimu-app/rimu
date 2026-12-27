@@ -31,10 +31,8 @@ pub(crate) fn write_private<E>(
         write(&mut out)?;
         out.into_inner().map_err(|e| e.into_error())?.sync_all()
     };
-    let result = written()
-        .map_err(&wrap)
-        .and_then(|()| check(&tmp))
-        .and_then(|()| std::fs::rename(&tmp, path).map_err(&wrap));
+    let result =
+        written().map_err(&wrap).and_then(|()| check(&tmp)).and_then(|()| std::fs::rename(&tmp, path).map_err(&wrap));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
         return result;

@@ -542,7 +542,9 @@ async fn serve(socket: TcpStream, mailboxes: Mailboxes, password: &'static str) 
             }
             let unknown_keyword = mailbox.permanent_flags.is_some_and(|kept| {
                 !kept.contains("\\*")
-                    && names.split_whitespace().any(|n| !n.starts_with('\\') && !kept.split_whitespace().any(|k| k == n))
+                    && names
+                        .split_whitespace()
+                        .any(|n| !n.starts_with('\\') && !kept.split_whitespace().any(|k| k == n))
             });
             // Refused: nothing is touched.
             let busy = mailbox.busy_for.is_some_and(|change| mode.starts_with(change));

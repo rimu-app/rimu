@@ -27,7 +27,11 @@ pub(super) fn save(store: &Store, id: Option<TemplateId>, name: &str, text: &str
 ///
 /// Inputs: the store, which is closed, the places and the table. Returns the
 /// report and the templates: name, text and file names.
-fn recovered(store: Store, places: &RecoveryPlaces, table: &str) -> (RecoveryReport, Vec<(String, String, Vec<String>)>) {
+fn recovered(
+    store: Store,
+    places: &RecoveryPlaces,
+    table: &str,
+) -> (RecoveryReport, Vec<(String, String, Vec<String>)>) {
     spoil_table(store, &places.store, table);
     let report = recover(places, NOW).unwrap();
     let store = Store::open(&places.store).unwrap();
@@ -173,7 +177,8 @@ fn a_list_that_is_out_of_date_gives_a_template_no_file_back() {
             let case = format!("whole: {is_whole}, backup: {has_backup}");
             let expected = [of_a, vec!["many.txt".to_string(); 300], vec!["old.txt".to_string()]];
             assert!(files == expected, "{case}: {files:?}");
-            let lost = lost.iter().map(|name| LostFile::TemplateFile { template: "A".into(), filename: name.to_string() });
+            let lost =
+                lost.iter().map(|name| LostFile::TemplateFile { template: "A".into(), filename: name.to_string() });
             assert_eq!(report.lost, LostFiles::from_iter(lost), "{case}");
             assert_eq!(report.salvaged_all, is_whole, "{case}");
         }
@@ -415,7 +420,8 @@ fn without_keys(store: &Store) -> Vec<(i64, String)> {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     };
     let keys = store.read(read).unwrap();
-    let clear = "UPDATE template SET key = ''; UPDATE template_file SET template_key = ''; DELETE FROM template_removed;";
+    let clear =
+        "UPDATE template SET key = ''; UPDATE template_file SET template_key = ''; DELETE FROM template_removed;";
     store.write(|tx| Ok(tx.execute_batch(clear)?)).unwrap();
     keys
 }
@@ -425,7 +431,10 @@ fn with_keys(store: &Store, keys: &[(i64, String)]) {
     let write = |tx: &rusqlite::Transaction<'_>| {
         for (id, key) in keys {
             tx.execute("UPDATE template SET key = ?2 WHERE id = ?1", rusqlite::params![id, key])?;
-            tx.execute("UPDATE template_file SET template_key = ?2 WHERE template_id = ?1", rusqlite::params![id, key])?;
+            tx.execute(
+                "UPDATE template_file SET template_key = ?2 WHERE template_id = ?1",
+                rusqlite::params![id, key],
+            )?;
         }
         Ok(())
     };
@@ -579,7 +588,9 @@ fn wrongs(case: &Case) -> (Vec<String>, usize) {
     if told < untold.len() || (is_certain && told != untold.len()) {
         wrong.push(format!("lost {untold:?}, told {names}"));
     }
-    wrong.extend(untold.iter().filter(|name| !names.contains(&format!("{name:?}"))).map(|name| format!("{name} untold")));
+    wrong.extend(
+        untold.iter().filter(|name| !names.contains(&format!("{name:?}"))).map(|name| format!("{name} untold")),
+    );
     if report.salvaged_all || report.from_backup.is_none() {
         wrong.push("the report does not say that something came from a backup".into());
     }

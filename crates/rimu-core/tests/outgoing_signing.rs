@@ -226,7 +226,8 @@ fn mail_is_signed_with_the_senders_certificate_when_it_goes() {
     let SignedForSending::Signed(signed) = core.sign_for_sending(id, &raw, &from, NOW).unwrap() else {
         panic!("not signed")
     };
-    let Some(SignedMessage::Detached { kind: SignatureKind::Smime, content, signature }) = signed_message(&signed) else {
+    let Some(SignedMessage::Detached { kind: SignatureKind::Smime, content, signature }) = signed_message(&signed)
+    else {
         panic!("not S/MIME")
     };
     assert_eq!(signature, b"a cms object");
@@ -263,7 +264,10 @@ fn a_message_that_cannot_be_signed_is_stopped_with_the_reason() {
 
     // Turning signing off afterwards does not let a queued message go unsigned.
     core.set_sign_outgoing(account, None).unwrap();
-    assert_eq!(core.sign_for_sending(id, &raw, &from, NOW).unwrap(), SignedForSending::Failed(SigningFailure::NoCertificate));
+    assert_eq!(
+        core.sign_for_sending(id, &raw, &from, NOW).unwrap(),
+        SignedForSending::Failed(SigningFailure::NoCertificate)
+    );
 }
 
 #[test]
@@ -602,11 +606,7 @@ fn p384_key() -> (Vec<u8>, String) {
     use pgp::crypto::ecc_curve::ECCCurve;
     use pgp::ser::Serialize;
     let mut params = SecretKeyParamsBuilder::default();
-    params
-        .key_type(KeyType::ECDSA(ECCCurve::P384))
-        .can_certify(true)
-        .can_sign(true)
-        .primary_user_id(format!("<{ME}>"));
+    params.key_type(KeyType::ECDSA(ECCCurve::P384)).can_certify(true).can_sign(true).primary_user_id(format!("<{ME}>"));
     let key = params.build().unwrap().generate(rand::thread_rng()).unwrap();
     let public = key.to_public_key().to_armored_string(Default::default()).unwrap();
     (key.to_bytes().unwrap(), public)

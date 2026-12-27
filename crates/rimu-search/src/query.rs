@@ -544,19 +544,35 @@ fn read_filter(prefix: &str, value: &str, negated: bool, clock: DayClock) -> Opt
         }
         "after" | "since" | "newer" => {
             let (start, _) = parse_date_value(value, clock)?;
-            if negated { until(start) } else { from(start) }
+            if negated {
+                until(start)
+            } else {
+                from(start)
+            }
         }
         "before" | "until" | "older" => {
             let (start, _) = parse_date_value(value, clock)?;
-            if negated { from(start) } else { until(start) }
+            if negated {
+                from(start)
+            } else {
+                until(start)
+            }
         }
         "newer_than" => {
             let start = parse_age(value, clock)?;
-            if negated { until(start) } else { from(start) }
+            if negated {
+                until(start)
+            } else {
+                from(start)
+            }
         }
         "older_than" => {
             let start = parse_age(value, clock)?;
-            if negated { from(start) } else { until(start) }
+            if negated {
+                from(start)
+            } else {
+                until(start)
+            }
         }
         "date" | "on" => {
             let (start, end) = parse_date_value(value, clock)?;
@@ -568,11 +584,19 @@ fn read_filter(prefix: &str, value: &str, negated: bool, clock: DayClock) -> Opt
         }
         "larger" | "size" => {
             let above = parse_size(value)?.checked_add(1)?;
-            if negated { below(above) } else { at_least(above) }
+            if negated {
+                below(above)
+            } else {
+                at_least(above)
+            }
         }
         "smaller" => {
             let bytes = parse_size(value)?;
-            if negated { at_least(bytes) } else { below(bytes) }
+            if negated {
+                at_least(bytes)
+            } else {
+                below(bytes)
+            }
         }
         "account" if negated => Filters { not_accounts: vec![lower], ..none },
         "account" => Filters { accounts: vec![lower], ..none },

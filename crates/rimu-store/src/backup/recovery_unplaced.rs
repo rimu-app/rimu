@@ -70,9 +70,9 @@ pub(super) fn add(salvaged: &mut LocalData, unread: Vec<AccountData>, backup: Op
                 let is_it = |old: &super::data::RuleData| !rule.key.is_empty() && old.key == rule.key;
                 !others().flat_map(|other| &other.rules).any(is_it)
             });
-            account.aliases.retain(|alias| {
-                !others().flat_map(|other| &other.aliases).any(|old| old.email == alias.email)
-            });
+            account
+                .aliases
+                .retain(|alias| !others().flat_map(|other| &other.aliases).any(|old| old.email == alias.email));
             account.invite_answers.retain(|answer| {
                 let event = (&answer.uid, &answer.recurrence_id);
                 !others().flat_map(|other| &other.invite_answers).any(|old| (&old.uid, &old.recurrence_id) == event)

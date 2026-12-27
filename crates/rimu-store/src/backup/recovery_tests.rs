@@ -62,7 +62,8 @@ pub(in super::super) fn spoil_middle(store: Store, dir: &Path, table: &str) {
         .read(|conn| {
             let sql = "SELECT pageno, pgsize FROM dbstat WHERE name = ?1 AND pagetype = 'leaf' ORDER BY path";
             let mut stmt = conn.prepare(sql)?;
-            let pages = stmt.query_map([table], |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)))?;
+            let pages =
+                stmt.query_map([table], |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)))?;
             let pages = pages.collect::<rusqlite::Result<Vec<_>>>()?;
             assert!(pages.len() > 2, "{table}: {pages:?}");
             Ok(pages[pages.len() / 2])
@@ -436,10 +437,9 @@ fn list(expected: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
 
 /// The losses of templates' files, each a template and a file.
 fn lost_files(expected: &[(&str, &str)]) -> LostFiles {
-    let lost = expected.iter().map(|(template, file)| LostFile::TemplateFile {
-        template: template.to_string(),
-        filename: file.to_string(),
-    });
+    let lost = expected
+        .iter()
+        .map(|(template, file)| LostFile::TemplateFile { template: template.to_string(), filename: file.to_string() });
     LostFiles::from_iter(lost)
 }
 
@@ -646,9 +646,12 @@ fn a_recovery_an_earlier_version_began_puts_the_templates_together() {
                 let report = recover(&places, NOW).unwrap();
                 let found = templates(&Store::open(&places.store).unwrap());
                 // Without keys nobody knows whether one was removed.
-                let expected: &[(&str, &[&str])] = &[("Offer", &["price.pdf"]), ("Old", &[]), ("Quote", &["rates.txt"])];
-                let expected = list(expected).into_iter().filter(|(name, _)| !keys || name != "Old").collect::<Vec<_>>();
-                if found != expected || report.lost != lost_files(&[("", "new.txt")]) || report.damaged_files != folder {
+                let expected: &[(&str, &[&str])] =
+                    &[("Offer", &["price.pdf"]), ("Old", &[]), ("Quote", &["rates.txt"])];
+                let expected =
+                    list(expected).into_iter().filter(|(name, _)| !keys || name != "Old").collect::<Vec<_>>();
+                if found != expected || report.lost != lost_files(&[("", "new.txt")]) || report.damaged_files != folder
+                {
                     wrong.push(format!(
                         "keys: {keys}, lists files: {lists_files}, moved: {is_moved}: {found:?}, lost {:?}",
                         report.lost
@@ -751,8 +754,7 @@ fn files_only_an_earlier_plan_lists_are_given_back_or_told() {
             let (work, plan) = salvaged(&places);
             let files: Vec<_> = plan.unread_templates.iter().map(|template| &template.files).collect();
             assert_eq!(files.len(), 3);
-            let json =
-                serde_json::json!({ "folder": plan.folder, "incomplete": plan.incomplete, "stray_template_files": files });
+            let json = serde_json::json!({ "folder": plan.folder, "incomplete": plan.incomplete, "stray_template_files": files });
             std::fs::write(work.join(PLAN), json.to_string()).unwrap();
             spoil_copy(&work, how);
             let report = recover(&places, NOW).unwrap();

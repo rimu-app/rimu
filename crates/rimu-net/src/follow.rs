@@ -77,10 +77,8 @@ mod tests {
 
     #[test]
     fn redirects_are_followed_up_to_the_limit() {
-        let two = vec![
-            ("https://a.example/", Some("/x?y=1")),
-            ("https://a.example/x?y=1", Some("https://b.example/z")),
-        ];
+        let two =
+            vec![("https://a.example/", Some("/x?y=1")), ("https://a.example/x?y=1", Some("https://b.example/z"))];
         assert_eq!(follow(two.clone(), 9).0.unwrap().body, b"https://b.example/z");
         let mut three = two;
         three.push(("https://b.example/z", Some("/end")));

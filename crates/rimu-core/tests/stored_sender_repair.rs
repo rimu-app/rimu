@@ -17,11 +17,11 @@ use rusqlite::{params, Connection};
 const PGP_AUTOCRYPT: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-autocrypt.eml");
 const SMIME_ROOT: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-ca.der");
 const SMIME_OPAQUE: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-opaque.eml");
-const SMIME_OPAQUE_INNER_FROM: &[u8] =
-    include_bytes!("../../rimu-crypto/tests/fixtures/smime-opaque-inner-from.eml");
+const SMIME_OPAQUE_INNER_FROM: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-opaque-inner-from.eml");
 
 /// Gmail's word that a message came from petrova.example.
-const VOUCHED: &str = "Authentication-Results: mx.google.com;\r\n       dkim=pass header.i=@petrova.example;\r\n       \
+const VOUCHED: &str =
+    "Authentication-Results: mx.google.com;\r\n       dkim=pass header.i=@petrova.example;\r\n       \
      dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=petrova.example\r\n";
 
 /// The account every store here belongs to.

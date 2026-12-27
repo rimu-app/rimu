@@ -276,7 +276,9 @@ fn indexing_again_keeps_the_text_without_reading_again() {
 #[test]
 fn a_corrected_preview_keeps_what_was_read_in_the_files() {
     const LISTED: &str = include_str!("../../rimu-store/migrations/0086_tags_in_previews.sql");
-    for (file_was, tables, again) in [("scan.png", (2, 2), vec![]), ("old.png", (0, 0), vec!["zebra", "damaged", "damaged"])] {
+    for (file_was, tables, again) in
+        [("scan.png", (2, 2), vec![]), ("old.png", (0, 0), vec!["zebra", "damaged", "damaged"])]
+    {
         let f = Fixture::new();
         let raw = format!(
             "Message-ID: <1@x>\r\nFrom: a@example.com\r\nSubject: Papers\r\nDate: 1 Jan 2026 10:00:00 +0000\r\n\
@@ -294,7 +296,10 @@ fn a_corrected_preview_keeps_what_was_read_in_the_files() {
         });
         assert_eq!(f.step(&recognizer).remaining, 0);
         f.index();
-        assert_eq!((f.found("zebra").len(), given.take()), (1, vec!["zebra".into(), "damaged".into(), "damaged".into()]));
+        assert_eq!(
+            (f.found("zebra").len(), given.take()),
+            (1, vec!["zebra".into(), "damaged".into(), "damaged".into()])
+        );
 
         // As an earlier version listed it.
         let conn = rusqlite::Connection::open(f.dir.path().join("store").join("rimu.db")).unwrap();
@@ -535,9 +540,27 @@ fn search_turned_off_while_an_encrypted_scan_is_read_leaves_nothing() {
 #[test]
 fn the_migration_agrees_with_the_rules() {
     let mimes = [
-        "image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/x-png", "image/gif", "image/webp", "image/tiff",
-        "image/tif", "image/x-tiff", "image/heic", "image/heif", "image/bmp", "image/x-bmp", "image/x-ms-bmp",
-        "image/svg+xml", "application/pdf", "application/x-pdf", "application/octet-stream", "text/plain", "",
+        "image/jpeg",
+        "image/jpg",
+        "image/pjpeg",
+        "image/png",
+        "image/x-png",
+        "image/gif",
+        "image/webp",
+        "image/tiff",
+        "image/tif",
+        "image/x-tiff",
+        "image/heic",
+        "image/heif",
+        "image/bmp",
+        "image/x-bmp",
+        "image/x-ms-bmp",
+        "image/svg+xml",
+        "application/pdf",
+        "application/x-pdf",
+        "application/octet-stream",
+        "text/plain",
+        "",
     ];
     let names = [
         "", "a.JPG", "a.jpeg", "a.png", "a.gif", "a.webp", "a.tif", "a.tiff", "a.heic", "a.heif", "a.bmp", "a.PDF",

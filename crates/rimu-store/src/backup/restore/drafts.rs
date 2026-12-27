@@ -181,7 +181,8 @@ impl Restore<'_> {
         let stored = stmt
             .query_map([draft], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
             .collect::<rusqlite::Result<Vec<(String, Vec<u8>, Option<String>)>>>()?;
-        let mut stored = stored.into_iter().map(|(name, hash, cid)| (clean_name(&name), hex::encode(&hash), cid)).peekable();
+        let mut stored =
+            stored.into_iter().map(|(name, hash, cid)| (clean_name(&name), hex::encode(&hash), cid)).peekable();
         for file in &source.attachments {
             let is_it = |(name, hash, cid): &(String, String, Option<String>)| {
                 (name, hash, cid) == (&file.filename, &file.file, &file.inline_cid)

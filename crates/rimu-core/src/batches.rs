@@ -4,9 +4,7 @@
 
 use std::time::Duration;
 
-use rimu_store::{
-    BatchId, BatchStatus, BatchUndo, DeletionPart, DeletionPlan, DeletionScope, QueuedBatch, Scope,
-};
+use rimu_store::{BatchId, BatchStatus, BatchUndo, DeletionPart, DeletionPlan, DeletionScope, QueuedBatch, Scope};
 
 use crate::actions::unix_now;
 use crate::error::Result;

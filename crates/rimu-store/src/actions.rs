@@ -40,8 +40,8 @@ use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::lost_undos::{self, Outcome};
 use crate::made_copies::{self, KnownUids};
-use crate::reading_order::{next_tick, read_since};
 use crate::query::{copy_elsewhere_in, OtherCopy};
+use crate::reading_order::{next_tick, read_since};
 use crate::types::{AccountId, Flags, MailboxId};
 
 /// Row id of a queued action.
@@ -404,13 +404,16 @@ impl Store {
     /// due actions are read and at the end of a sync; see `settle`. Returns how
     /// many can be sent now that could not before, and how many were given up.
     pub fn settle_undone_actions(&self, account: AccountId) -> Result<UndoneActions> {
-        const WAITING: &str = "SELECT id FROM action WHERE account_id = ?1 AND state = 'pending' AND uid = 0 ORDER BY id";
+        const WAITING: &str =
+            "SELECT id FROM action WHERE account_id = ?1 AND state = 'pending' AND uid = 0 ORDER BY id";
         if !self.read(|conn| Ok(conn.prepare_cached(WAITING)?.exists([account.0])?))? {
             return Ok(UndoneActions::default());
         }
         self.write(|tx| {
-            let waiting: Vec<i64> =
-                tx.prepare_cached(WAITING)?.query_map([account.0], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+            let waiting: Vec<i64> = tx
+                .prepare_cached(WAITING)?
+                .query_map([account.0], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
             let mut settled = UndoneActions::default();
             for id in waiting {
                 match settle(tx, ActionId(id))? {
@@ -500,10 +503,9 @@ impl Store {
         self.write(|tx| {
             let Queued { action, prev_flags, .. } = load_action(tx, id)?.ok_or(StoreError::NotFound("action"))?;
             let (named, new_uid) = match action.kind.copies_to() {
-                Some(dest) => (
-                    Some((uid, Some(uidvalidity))),
-                    begin_generation(tx, dest, uidvalidity, false)?.then_some(uid),
-                ),
+                Some(dest) => {
+                    (Some((uid, Some(uidvalidity))), begin_generation(tx, dest, uidvalidity, false)?.then_some(uid))
+                }
                 None => (None, None),
             };
             complete(tx, &action, prev_flags, named, new_uid)?;
@@ -658,7 +660,9 @@ impl Store {
     pub fn postpone_action(&self, id: ActionId, reason: &str, tried: bool, now: i64) -> Result<bool> {
         self.write(|tx| {
             let since: Option<i64> = tx
-                .query_row("SELECT refused_since FROM action WHERE id = ?1 AND state = 'pending'", [id.0], |row| row.get(0))
+                .query_row("SELECT refused_since FROM action WHERE id = ?1 AND state = 'pending'", [id.0], |row| {
+                    row.get(0)
+                })
                 .optional()?
                 .ok_or(StoreError::NotFound("action"))?;
             let refused_for = now - since.unwrap_or(now);
@@ -780,12 +784,7 @@ fn complete(
         "UPDATE action SET state = 'done', claimed = 0, done_at = unixepoch(), answered_at = ?2,
                            new_uid = ?3, new_uidvalidity = ?4
          WHERE id = ?1",
-        params![
-            action.id.0,
-            answered_at,
-            named.map(|(uid, _)| uid),
-            named.and_then(|(_, uidvalidity)| uidvalidity)
-        ],
+        params![action.id.0, answered_at, named.map(|(uid, _)| uid), named.and_then(|(_, uidvalidity)| uidvalidity)],
     )?;
     lost_undos::note_answer(tx, action)?;
     lost_undos::note_done(tx, action)?;
@@ -1147,9 +1146,8 @@ fn take_back_flags(tx: &Transaction<'_>, action: &Action, add: Flags, remove: Fl
     let before = Flags(prev_flags);
     let (mut restored, mut taken) = (Flags(remove.0 & before.0), add.without(before));
     let mut remember = tx.prepare_cached("UPDATE action SET prev_flags = (prev_flags | ?2) & ~?3 WHERE id = ?1")?;
-    let mut show = tx.prepare_cached(
-        "UPDATE mailbox_message SET flags = (flags | ?3) & ~?4 WHERE mailbox_id = ?1 AND uid = ?2",
-    )?;
+    let mut show =
+        tx.prepare_cached("UPDATE mailbox_message SET flags = (flags | ?3) & ~?4 WHERE mailbox_id = ?1 AND uid = ?2")?;
     for (later, sets) in later_actions(tx, action)? {
         remember.execute(params![later.id.0, restored.0, taken.0])?;
         (restored, taken) = (restored.without(sets), taken.without(sets));
@@ -1191,8 +1189,9 @@ fn drop_paused_flags(tx: &Transaction<'_>, action: &Action) -> Result<()> {
 /// Inputs: the transaction, the action id and the current time in Unix
 /// seconds. Returns as [`Store::reverse_action`]; `None` with nothing changed.
 fn reverse_done(tx: &Transaction<'_>, id: ActionId, now: i64) -> Result<Option<ActionId>> {
-    let sql =
-        format!("SELECT {ACTION_COLUMNS}, prev_flags FROM action WHERE id = ?1 AND state = 'done' AND batch_id IS NULL");
+    let sql = format!(
+        "SELECT {ACTION_COLUMNS}, prev_flags FROM action WHERE id = ?1 AND state = 'done' AND batch_id IS NULL"
+    );
     let row = tx.query_row(&sql, [id.0], |row| Ok((action_from_row(row)?, row.get(13)?))).optional()?;
     let Some((action, prev_flags)) = row else { return Ok(None) };
     let action = action?;
@@ -1598,12 +1597,9 @@ struct Queued {
 /// Inputs: the transaction and the action id. Returns `None` when the action
 /// is not queued.
 fn load_action(tx: &Transaction<'_>, id: ActionId) -> Result<Option<Queued>> {
-    let sql = format!(
-        "SELECT {ACTION_COLUMNS}, prev_flags, claimed > 0 FROM action WHERE id = ?1 AND state = 'pending'"
-    );
-    let row = tx
-        .query_row(&sql, [id.0], |row| Ok((action_from_row(row)?, row.get(13)?, row.get(14)?)))
-        .optional()?;
+    let sql =
+        format!("SELECT {ACTION_COLUMNS}, prev_flags, claimed > 0 FROM action WHERE id = ?1 AND state = 'pending'");
+    let row = tx.query_row(&sql, [id.0], |row| Ok((action_from_row(row)?, row.get(13)?, row.get(14)?))).optional()?;
     match row {
         Some((action, prev_flags, claimed)) => Ok(Some(Queued { action: action?, prev_flags, claimed })),
         None => Ok(None),
@@ -1637,13 +1633,12 @@ fn drop_queued(tx: &Transaction<'_>, id: ActionId) -> Result<()> {
 /// ([`lost_undos::note`]). Returns the number of actions dropped.
 pub(crate) fn drop_pending_actions_in(tx: &Transaction<'_>, mailbox: MailboxId) -> Result<usize> {
     let ids: Vec<i64> = {
-        let mut stmt =
-            tx.prepare_cached(
-                "SELECT id FROM action WHERE mailbox_id = ?1 AND state = 'pending' AND uid > 0
+        let mut stmt = tx.prepare_cached(
+            "SELECT id FROM action WHERE mailbox_id = ?1 AND state = 'pending' AND uid > 0
                    AND NOT EXISTS (SELECT 1 FROM mailbox m
                                    WHERE m.id = action.mailbox_id AND m.uidvalidity <> action.uidvalidity)
                  ORDER BY id DESC",
-            )?;
+        )?;
         let rows = stmt.query_map([mailbox.0], |row| row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         rows
     };

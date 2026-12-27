@@ -260,7 +260,10 @@ mod tests {
         );
         // Without a subject inside, the outer one stays.
         let plain = String::from_utf8(with_decrypted_entity(raw, b"Content-Type: text/plain\r\n\r\nHi\r\n")).unwrap();
-        assert_eq!(plain, "From: Anna <anna@petrova.example>\r\nSubject: ...\r\nContent-Type: text/plain\r\n\r\nHi\r\n");
+        assert_eq!(
+            plain,
+            "From: Anna <anna@petrova.example>\r\nSubject: ...\r\nContent-Type: text/plain\r\n\r\nHi\r\n"
+        );
         // A field that only starts like it is not it.
         assert!(!is_subject_field(b"Subject-Tag: x"));
         assert!(is_subject_field(b"SUBJECT : x"));
@@ -374,7 +377,8 @@ Content-Type: text/plain\r\n\r\nList footer\r\n--outer--\r\n"
  name=\"smime.p7m\"\r\nContent-Transfer-Encoding: base64\r\n\r\nAQID\r\n";
         assert!(is_opaque_signed(raw));
         assert_eq!(signed_message(raw), Some(SignedMessage::Opaque { cms: vec![1, 2, 3] }));
-        let quoted = b"Content-Type: APPLICATION/X-PKCS7-MIME; name=\"smime.p7m\"; smime-type=\"signed-data\"\r\n\r\nAQID";
+        let quoted =
+            b"Content-Type: APPLICATION/X-PKCS7-MIME; name=\"smime.p7m\"; smime-type=\"signed-data\"\r\n\r\nAQID";
         assert!(is_opaque_signed(quoted));
         // Encrypted mail has the same type and another smime-type.
         let enveloped = b"Content-Type: application/pkcs7-mime; smime-type=enveloped-data\r\n\r\nAQID";

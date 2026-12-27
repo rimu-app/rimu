@@ -34,7 +34,8 @@ fn fixture() -> Fixture {
     store.upsert_mailbox(account, "Trash", Some(MailboxRole::Trash)).unwrap();
     let folder = store.upsert_mailbox(account, "Projects", None).unwrap();
     let at = |uid| Location { mailbox: inbox, uid, flags: Flags::default(), modseq: None };
-    let thread = core.ingest(&at(1), b"Message-ID: <a@x>\r\nFrom: a@x.org\r\nSubject: Plan\r\n\r\nOne.\r\n").unwrap().thread;
+    let thread =
+        core.ingest(&at(1), b"Message-ID: <a@x>\r\nFrom: a@x.org\r\nSubject: Plan\r\n\r\nOne.\r\n").unwrap().thread;
     let reply = b"Message-ID: <b@x>\r\nIn-Reply-To: <a@x>\r\nFrom: b@x.org\r\nSubject: Re: Plan\r\n\r\nTwo.\r\n";
     assert_eq!(core.ingest(&at(2), reply).unwrap().thread, thread);
     Fixture { dir, core, account, inbox, folder, thread }

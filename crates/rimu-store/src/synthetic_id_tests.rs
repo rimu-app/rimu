@@ -90,8 +90,7 @@ fn stored_mail_is_recognised_after_the_upgrade() {
     store.reset_mailbox(MailboxId(1)).unwrap();
     assert_eq!(store.ingest(&at(1, 103), raw, &parsed).unwrap().doc_id, 9);
     assert_eq!(texts(&store, "SELECT message_id FROM message"), [current(HASH)]);
-    let reply =
-        ParsedMessage { message_id: "reply@x".into(), references: vec![current(HASH)], ..Default::default() };
+    let reply = ParsedMessage { message_id: "reply@x".into(), references: vec![current(HASH)], ..Default::default() };
     let reply = store.ingest(&at(1, 104), b"Subject: Re: Report\r\n\r\nThanks\r\n", &reply).unwrap();
     assert_eq!(reply.thread, ThreadId(4));
 }
@@ -159,7 +158,8 @@ fn check_what_waited(change: &str, former: fn(&str) -> String) {
     assert_eq!(texts(&store, snoozed), ["1 11 - one", "2 12 7 two", "3 99 - newer", "6 15 - five"]);
     assert_eq!(texts(&store, "SELECT key FROM waiting_snooze"), ["four"], "another account has that message");
     assert_eq!(texts(&store, "SELECT message_id FROM waiting_snooze_message"), [current(&hash('4'))]);
-    let links = "SELECT id || ' ' || coalesce(in_reply_to, '-') || ' ' || coalesce(forward_of, '-') FROM draft ORDER BY id";
+    let links =
+        "SELECT id || ' ' || coalesce(in_reply_to, '-') || ' ' || coalesce(forward_of, '-') FROM draft ORDER BY id";
     assert_eq!(texts(&store, links), ["1 1 -", "2 - 2", "3 - -", "4 2 -"]);
 }
 

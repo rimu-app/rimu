@@ -558,16 +558,16 @@ fn settles(
 /// Whether a mailbox is a Trash or Spam. On Gmail a message in one of them is
 /// in no other mailbox.
 fn is_trash_or_junk(tx: &Transaction<'_>, mailbox: MailboxId) -> Result<bool> {
-    Ok(tx
-        .prepare_cached("SELECT 1 FROM mailbox WHERE id = ?1 AND role IN (?2, ?3)")?
-        .exists(params![mailbox.0, MailboxRole::Trash.as_str(), MailboxRole::Junk.as_str()])?)
+    Ok(tx.prepare_cached("SELECT 1 FROM mailbox WHERE id = ?1 AND role IN (?2, ?3)")?.exists(params![
+        mailbox.0,
+        MailboxRole::Trash.as_str(),
+        MailboxRole::Junk.as_str()
+    ])?)
 }
 
 /// Whether a message is on Gmail.
 fn is_on_gmail(tx: &Transaction<'_>, message: DocId) -> Result<bool> {
-    Ok(tx
-        .prepare_cached("SELECT 1 FROM message WHERE id = ?1 AND gm_msgid IS NOT NULL")?
-        .exists([message as i64])?)
+    Ok(tx.prepare_cached("SELECT 1 FROM message WHERE id = ?1 AND gm_msgid IS NOT NULL")?.exists([message as i64])?)
 }
 
 /// Whether a message is listed in a mailbox; false for a deleted one.

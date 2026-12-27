@@ -415,7 +415,8 @@ fn find_words(text: &str, tags: &mut [Tag]) -> bool {
     for n in 0..tags.len() {
         let is_markup = tags[n].is_plain_markup();
         has_markup |= is_markup;
-        tags[n].is_word = !is_markup && stands_as_a_word(text, &tags[n], n.checked_sub(1).map(|previous| &tags[previous]));
+        tags[n].is_word =
+            !is_markup && stands_as_a_word(text, &tags[n], n.checked_sub(1).map(|previous| &tags[previous]));
         match tags[n].kind {
             Kind::Opening { .. } => open.entry(tags[n].name).or_default().push(n),
             Kind::Closing => {
@@ -578,10 +579,40 @@ mod tests {
     fn hostile_text_takes_linear_time() {
         const LENGTH: usize = 200_000;
         let pieces = [
-            "<", "\"", "`", "<\"`", "<a ", "<a b=\"", "<a \" =\"", "<a b='<3\" =\"'", "<a b=\"<x",
-            "<a \" b=\"", "<a ' b='", "<a \" b='<b ' c=\"", "<a b=\"<b\" ", "<a b='\" c=\"' d='", "<a b=\"<a\" c='<a' ", "\" b=\"",
-            "<a b='<b' hidden ", "' hidden ", "<a b='<b' c=d ", "<a b='<b' c='' ", "<a b='\" c=\"<b' hidden d='", "<!--", "<style>",
-            "<style a=b>", "``` ` ", "` `` ", "`\n", "``\n\n", "`\n \t", "<p>`", "</p>", "\n>", " <b>", "x <b> y </b> ",
+            "<",
+            "\"",
+            "`",
+            "<\"`",
+            "<a ",
+            "<a b=\"",
+            "<a \" =\"",
+            "<a b='<3\" =\"'",
+            "<a b=\"<x",
+            "<a \" b=\"",
+            "<a ' b='",
+            "<a \" b='<b ' c=\"",
+            "<a b=\"<b\" ",
+            "<a b='\" c=\"' d='",
+            "<a b=\"<a\" c='<a' ",
+            "\" b=\"",
+            "<a b='<b' hidden ",
+            "' hidden ",
+            "<a b='<b' c=d ",
+            "<a b='<b' c='' ",
+            "<a b='\" c=\"<b' hidden d='",
+            "<!--",
+            "<style>",
+            "<style a=b>",
+            "``` ` ",
+            "` `` ",
+            "`\n",
+            "``\n\n",
+            "`\n \t",
+            "<p>`",
+            "</p>",
+            "\n>",
+            " <b>",
+            "x <b> y </b> ",
         ];
         let mut texts: Vec<String> = pieces.iter().map(|piece| piece.repeat(LENGTH / piece.len())).collect();
         // Runs of backquotes of ever new lengths, and one of each sign without any order.

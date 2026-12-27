@@ -488,7 +488,8 @@ fn check_every_way(kind: Kind) {
             expected.sort_by(|a, b| a.0.cmp(&b.0));
             let told = LostParts::of(&report.lost).draft_attachments;
             if (&found, told) != (&expected, lost) {
-                wrong.push(format!("{way:?}:\n  found    {told} lost, {found:?}\n  expected {lost} lost, {expected:?}"));
+                wrong
+                    .push(format!("{way:?}:\n  found    {told} lost, {found:?}\n  expected {lost} lost, {expected:?}"));
             }
         }
     }

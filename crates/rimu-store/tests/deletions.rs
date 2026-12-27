@@ -241,10 +241,7 @@ fn a_message_being_deleted_is_hidden_and_then_purged() {
 /// How many files are under a directory.
 fn walk(dir: &std::path::Path) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
-    entries
-        .map(|entry| entry.unwrap().path())
-        .map(|path| if path.is_dir() { walk(&path) } else { 1 })
-        .sum()
+    entries.map(|entry| entry.unwrap().path()).map(|path| if path.is_dir() { walk(&path) } else { 1 }).sum()
 }
 
 /// A Gmail message that is being labelled or moved may be about to be

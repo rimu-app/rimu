@@ -235,7 +235,11 @@ pub(crate) fn reply_subject(subject: &str) -> String {
 /// original as it is carried along, whose HTML names the images as `cid:`.
 /// Returns one inline attachment for each content id the message has a part
 /// for, named as the original names it (else by its content id).
-fn inline_images(raw: &[u8], parsed: &rimu_model::ParsedMessage, original: &CarriedOriginal) -> Vec<OutgoingAttachment> {
+fn inline_images(
+    raw: &[u8],
+    parsed: &rimu_model::ParsedMessage,
+    original: &CarriedOriginal,
+) -> Vec<OutgoingAttachment> {
     let mut images = Vec::new();
     for content_id in &original.content_ids {
         if let Some(part) = inline_part(raw, content_id) {

@@ -5,8 +5,8 @@ use std::path::Path;
 
 use rimu_model::ParsedMessage;
 use rimu_store::{
-    AccountId, ActionId, BatchId, DeletionScope, Flags, Location, LostUndo, LostUndoKind, MailboxId, MailboxRole, Refused,
-    Store, SyncCursor,
+    AccountId, ActionId, BatchId, DeletionScope, Flags, Location, LostUndo, LostUndoKind, MailboxId, MailboxRole,
+    Refused, Store, SyncCursor,
 };
 
 /// An account with message 1 in the Inbox (UID 5), read to its end like the
@@ -536,138 +536,238 @@ fn a_move_does_not_count_if_another_folder_may_be_the_renamed_source() {
     // What happens, and whether it is told where the old copy is the only one, and
     // where only its numbers tell it.
     let cases: [(&str, Then, [bool; 2]); 26] = [
-        ("two alike", |r| {
-            r.folder("Renamed", 7);
-            r.move_on(r.folder("Second", 7), r.other);
-        }, [true, true]),
-        ("the other is found after the move", |r| {
-            r.move_on(r.folder("Second", 7), r.other);
-            r.folder("Renamed", 7);
-        }, [true, true]),
-        ("and the folder it went to is gone", |r| {
-            r.move_on(r.folder("Second", 7), r.other);
-            r.retire(r.other);
-            r.folder("Renamed", 7);
-        }, [true, true]),
-        ("and the folder it came from is gone", |r| {
-            let second = r.folder("Second", 7);
-            r.move_on(second, r.other);
-            r.retire(second);
-            r.folder("Renamed", 7);
-        }, [true, true]),
-        ("the other is gone, both were read", |r| {
-            let (renamed, second) = (r.folder("Renamed", 7), r.folder("Second", 7));
-            r.f.read();
-            r.retire(renamed);
-            r.move_on(second, r.other);
-        }, [true, true]),
-        ("the other is gone before the end of a reading", |r| {
-            let (renamed, second) = (r.folder("Renamed", 7), r.folder("Second", 7));
-            r.retire(renamed);
-            r.move_on(second, r.other);
-        }, [true, true]),
-        ("the other is numbered anew", |r| {
-            let (renamed, second) = (r.folder("Renamed", 7), r.folder("Second", 7));
-            r.f.store.reset_mailbox(renamed).unwrap();
-            assert!(r.f.store.begin_mailbox_generation(renamed, 9, true).unwrap());
-            r.move_on(second, r.other);
-        }, [true, true]),
-        ("the other lost its copy", |r| {
-            let (renamed, second) = (r.folder("Renamed", 7), r.folder("Second", 7));
-            r.f.read();
-            r.f.store.remove_copy(renamed, 8).unwrap();
-            r.move_on(second, r.other);
-        }, [true, true]),
-        ("the other has other numbers", |r| {
-            r.folder("Second", 9);
-            r.move_on(r.folder("Renamed", 7), r.other);
-        }, [false, false]),
-        ("the one with other numbers is moved", |r| {
-            r.folder("Renamed", 7);
-            r.move_on(r.folder("Second", 9), r.other);
-        }, [true, true]),
-        ("it is moved to the other", |r| {
-            let renamed = r.folder("Renamed", 6);
-            r.move_on(r.folder("Second", 9), renamed);
-        }, [true, true]),
-        ("both are moved, numbered anew", |r| {
-            let (renamed, second) = (r.folder("Renamed", 6), r.folder("Second", 9));
-            r.move_on(renamed, r.f.trash);
-            r.move_on(second, r.other);
-        }, [true, true]),
-        ("renamed twice", |r| {
-            r.retire(r.folder("Renamed", 7));
-            r.f.read();
-            r.move_on(r.folder("Again", 7), r.other);
-        }, [false, false]),
-        ("it is moved to a new folder, the server names no copy", |r| {
-            let renamed = r.folder("Renamed", 7);
-            let new = r.f.store.upsert_listed_mailbox(r.f.account, "New", None, None).unwrap();
-            r.number(new, 7);
-            let action = r.f.store.enqueue_move(renamed, 1, new, 0, 0).unwrap();
-            r.f.store.complete_action(action, None).unwrap();
-            r.f.store.link_copy(&at(new, 8), 1).unwrap();
-        }, [false, false]),
-        ("it is moved to the other, which is read later", |r| {
-            let new = r.f.store.upsert_listed_mailbox(r.f.account, "Renamed", None, None).unwrap();
-            r.number(new, 7);
-            let action = r.f.store.enqueue_move(r.folder("Second", 7), 1, new, 0, 0).unwrap();
-            r.f.store.complete_copied_action(action, 7, 20).unwrap();
-            r.f.store.link_copy(&at(new, 8), 1).unwrap();
-        }, [true, true]),
-        ("it is to be moved to the other, which is read before", |r| {
-            let new = r.f.store.upsert_listed_mailbox(r.f.account, "Renamed", None, None).unwrap();
-            r.number(new, 7);
-            let action = r.f.store.enqueue_move(r.folder("Second", 7), 1, new, 0, 0).unwrap();
-            r.f.store.link_copy(&at(new, 8), 1).unwrap();
-            r.f.store.complete_copied_action(action, 7, 20).unwrap();
-        }, [true, true]),
-        ("it is moved to the other, which is read while that is sent", |r| {
-            let (action, new) = r.send_to("Renamed");
-            r.f.store.link_copy(&at(new, 8), 1).unwrap();
-            r.f.store.complete_copied_action(action, 7, 20).unwrap();
-        }, [true, true]),
-        ("the same, and the server names no copy", |r| {
-            let (action, new) = r.send_to("New");
-            r.f.store.link_copy(&at(new, 8), 1).unwrap();
-            r.f.store.complete_action(action, None).unwrap();
-        }, [false, false]),
-        ("the same, and the server names that copy", |r| {
-            let (action, new) = r.send_to("New");
-            r.f.store.link_copy(&at(new, 8), 1).unwrap();
-            r.f.store.complete_copied_action(action, 7, 8).unwrap();
-        }, [false, false]),
-        ("the same, and the server refuses it", |r| {
-            let (action, new) = r.send_to("Renamed");
-            r.f.store.link_copy(&at(new, 8), 1).unwrap();
-            r.f.store.reject_action(action).unwrap();
-            r.move_on(r.mailbox("Second"), r.other);
-        }, [true, true]),
-        ("the same, and the server refuses it for now", |r| {
-            let (action, new) = r.send_to("Renamed");
-            r.f.store.link_copy(&at(new, 8), 1).unwrap();
-            assert!(r.f.store.postpone_action(action, "busy", true, 0).unwrap());
-            assert!(r.f.store.claim_action(action).unwrap());
-            r.f.store.complete_action(action, None).unwrap();
-        }, [true, true]),
-        ("copied to the other, but not deleted, the other read before", |r| {
-            let new = r.mailbox("Renamed");
-            r.number(new, 7);
-            r.f.store.link_copy(&at(new, 8), 1).unwrap();
-            r.copy_only("Renamed", |_| {}, |_| {});
-        }, [true, true]),
-        ("the same, the other read while that is sent", |r| {
-            r.copy_only("Renamed", |r| r.f.store.link_copy(&at(r.mailbox("Renamed"), 8), 1).unwrap(), |_| {});
-        }, [true, true]),
-        ("the same, the other read after it", |r| {
-            r.copy_only("Renamed", |_| {}, |r| r.f.store.link_copy(&at(r.mailbox("Renamed"), 8), 1).unwrap());
-        }, [true, true]),
+        (
+            "two alike",
+            |r| {
+                r.folder("Renamed", 7);
+                r.move_on(r.folder("Second", 7), r.other);
+            },
+            [true, true],
+        ),
+        (
+            "the other is found after the move",
+            |r| {
+                r.move_on(r.folder("Second", 7), r.other);
+                r.folder("Renamed", 7);
+            },
+            [true, true],
+        ),
+        (
+            "and the folder it went to is gone",
+            |r| {
+                r.move_on(r.folder("Second", 7), r.other);
+                r.retire(r.other);
+                r.folder("Renamed", 7);
+            },
+            [true, true],
+        ),
+        (
+            "and the folder it came from is gone",
+            |r| {
+                let second = r.folder("Second", 7);
+                r.move_on(second, r.other);
+                r.retire(second);
+                r.folder("Renamed", 7);
+            },
+            [true, true],
+        ),
+        (
+            "the other is gone, both were read",
+            |r| {
+                let (renamed, second) = (r.folder("Renamed", 7), r.folder("Second", 7));
+                r.f.read();
+                r.retire(renamed);
+                r.move_on(second, r.other);
+            },
+            [true, true],
+        ),
+        (
+            "the other is gone before the end of a reading",
+            |r| {
+                let (renamed, second) = (r.folder("Renamed", 7), r.folder("Second", 7));
+                r.retire(renamed);
+                r.move_on(second, r.other);
+            },
+            [true, true],
+        ),
+        (
+            "the other is numbered anew",
+            |r| {
+                let (renamed, second) = (r.folder("Renamed", 7), r.folder("Second", 7));
+                r.f.store.reset_mailbox(renamed).unwrap();
+                assert!(r.f.store.begin_mailbox_generation(renamed, 9, true).unwrap());
+                r.move_on(second, r.other);
+            },
+            [true, true],
+        ),
+        (
+            "the other lost its copy",
+            |r| {
+                let (renamed, second) = (r.folder("Renamed", 7), r.folder("Second", 7));
+                r.f.read();
+                r.f.store.remove_copy(renamed, 8).unwrap();
+                r.move_on(second, r.other);
+            },
+            [true, true],
+        ),
+        (
+            "the other has other numbers",
+            |r| {
+                r.folder("Second", 9);
+                r.move_on(r.folder("Renamed", 7), r.other);
+            },
+            [false, false],
+        ),
+        (
+            "the one with other numbers is moved",
+            |r| {
+                r.folder("Renamed", 7);
+                r.move_on(r.folder("Second", 9), r.other);
+            },
+            [true, true],
+        ),
+        (
+            "it is moved to the other",
+            |r| {
+                let renamed = r.folder("Renamed", 6);
+                r.move_on(r.folder("Second", 9), renamed);
+            },
+            [true, true],
+        ),
+        (
+            "both are moved, numbered anew",
+            |r| {
+                let (renamed, second) = (r.folder("Renamed", 6), r.folder("Second", 9));
+                r.move_on(renamed, r.f.trash);
+                r.move_on(second, r.other);
+            },
+            [true, true],
+        ),
+        (
+            "renamed twice",
+            |r| {
+                r.retire(r.folder("Renamed", 7));
+                r.f.read();
+                r.move_on(r.folder("Again", 7), r.other);
+            },
+            [false, false],
+        ),
+        (
+            "it is moved to a new folder, the server names no copy",
+            |r| {
+                let renamed = r.folder("Renamed", 7);
+                let new = r.f.store.upsert_listed_mailbox(r.f.account, "New", None, None).unwrap();
+                r.number(new, 7);
+                let action = r.f.store.enqueue_move(renamed, 1, new, 0, 0).unwrap();
+                r.f.store.complete_action(action, None).unwrap();
+                r.f.store.link_copy(&at(new, 8), 1).unwrap();
+            },
+            [false, false],
+        ),
+        (
+            "it is moved to the other, which is read later",
+            |r| {
+                let new = r.f.store.upsert_listed_mailbox(r.f.account, "Renamed", None, None).unwrap();
+                r.number(new, 7);
+                let action = r.f.store.enqueue_move(r.folder("Second", 7), 1, new, 0, 0).unwrap();
+                r.f.store.complete_copied_action(action, 7, 20).unwrap();
+                r.f.store.link_copy(&at(new, 8), 1).unwrap();
+            },
+            [true, true],
+        ),
+        (
+            "it is to be moved to the other, which is read before",
+            |r| {
+                let new = r.f.store.upsert_listed_mailbox(r.f.account, "Renamed", None, None).unwrap();
+                r.number(new, 7);
+                let action = r.f.store.enqueue_move(r.folder("Second", 7), 1, new, 0, 0).unwrap();
+                r.f.store.link_copy(&at(new, 8), 1).unwrap();
+                r.f.store.complete_copied_action(action, 7, 20).unwrap();
+            },
+            [true, true],
+        ),
+        (
+            "it is moved to the other, which is read while that is sent",
+            |r| {
+                let (action, new) = r.send_to("Renamed");
+                r.f.store.link_copy(&at(new, 8), 1).unwrap();
+                r.f.store.complete_copied_action(action, 7, 20).unwrap();
+            },
+            [true, true],
+        ),
+        (
+            "the same, and the server names no copy",
+            |r| {
+                let (action, new) = r.send_to("New");
+                r.f.store.link_copy(&at(new, 8), 1).unwrap();
+                r.f.store.complete_action(action, None).unwrap();
+            },
+            [false, false],
+        ),
+        (
+            "the same, and the server names that copy",
+            |r| {
+                let (action, new) = r.send_to("New");
+                r.f.store.link_copy(&at(new, 8), 1).unwrap();
+                r.f.store.complete_copied_action(action, 7, 8).unwrap();
+            },
+            [false, false],
+        ),
+        (
+            "the same, and the server refuses it",
+            |r| {
+                let (action, new) = r.send_to("Renamed");
+                r.f.store.link_copy(&at(new, 8), 1).unwrap();
+                r.f.store.reject_action(action).unwrap();
+                r.move_on(r.mailbox("Second"), r.other);
+            },
+            [true, true],
+        ),
+        (
+            "the same, and the server refuses it for now",
+            |r| {
+                let (action, new) = r.send_to("Renamed");
+                r.f.store.link_copy(&at(new, 8), 1).unwrap();
+                assert!(r.f.store.postpone_action(action, "busy", true, 0).unwrap());
+                assert!(r.f.store.claim_action(action).unwrap());
+                r.f.store.complete_action(action, None).unwrap();
+            },
+            [true, true],
+        ),
+        (
+            "copied to the other, but not deleted, the other read before",
+            |r| {
+                let new = r.mailbox("Renamed");
+                r.number(new, 7);
+                r.f.store.link_copy(&at(new, 8), 1).unwrap();
+                r.copy_only("Renamed", |_| {}, |_| {});
+            },
+            [true, true],
+        ),
+        (
+            "the same, the other read while that is sent",
+            |r| {
+                r.copy_only("Renamed", |r| r.f.store.link_copy(&at(r.mailbox("Renamed"), 8), 1).unwrap(), |_| {});
+            },
+            [true, true],
+        ),
+        (
+            "the same, the other read after it",
+            |r| {
+                r.copy_only("Renamed", |_| {}, |r| r.f.store.link_copy(&at(r.mailbox("Renamed"), 8), 1).unwrap());
+            },
+            [true, true],
+        ),
         ("copied to a new folder, but not deleted", |r| r.copy_only("New", |_| {}, |_| {}), [false, false]),
-        ("copied by another client later", |r| {
-            r.move_on(r.folder("Renamed", 7), r.other);
-            r.f.read();
-            r.folder("New", 9);
-        }, [false, false]),
+        (
+            "copied by another client later",
+            |r| {
+                r.move_on(r.folder("Renamed", 7), r.other);
+                r.f.read();
+                r.folder("New", 9);
+            },
+            [false, false],
+        ),
     ];
     let mut wrong = Vec::new();
     for (name, then, told) in &cases {
@@ -750,8 +850,7 @@ fn a_deleted_target_is_told_by_its_name() {
     let opposite = f.store.reverse_action(archived, 0).unwrap().unwrap();
     f.store.reject_action(opposite).unwrap();
     assert_eq!(f.store.retire_mailboxes(&[work]).unwrap(), [work]);
-    let expected =
-        LostUndo { found_in: Some(f.trash), target: None, target_name: "Work/Offers".into(), ..f.lost() };
+    let expected = LostUndo { found_in: Some(f.trash), target: None, target_name: "Work/Offers".into(), ..f.lost() };
     assert_eq!(f.take(), [expected]);
 }
 
@@ -886,8 +985,7 @@ enum Fate {
 
 impl Fate {
     /// Every fate.
-    const ALL: [Fate; 5] =
-        [Fate::Done, Fate::Refused, Fate::UndoneInTime, Fate::UndoneWhileSent, Fate::UndoneLater];
+    const ALL: [Fate; 5] = [Fate::Done, Fate::Refused, Fate::UndoneInTime, Fate::UndoneWhileSent, Fate::UndoneLater];
 }
 
 /// An undo of one kind that is lost and not told yet.

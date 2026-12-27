@@ -14,8 +14,8 @@ use rimu_core::Core;
 use rimu_store::{may_delete_for_good, Action, ActionId, ActionKind, Flags, PassFence, Refused};
 
 use crate::actions::{
-    blocking, flag_names, open_to_change, refusal, store, under_fence, FlushReport, Opened, Sent, Server, NUMBERING_UNKNOWN,
-    RENUMBERED,
+    blocking, flag_names, open_to_change, refusal, store, under_fence, FlushReport, Opened, Sent, Server,
+    NUMBERING_UNKNOWN, RENUMBERED,
 };
 use crate::connect::ImapStream;
 use crate::deletions;
@@ -131,8 +131,9 @@ impl Flush<'_> {
             }
             Sent::Postponed { reason, refused } => {
                 let now = self.now;
-                let waits =
-                    under_fence(core, fence, || core.store().postpone_batch(ids, &reason, refused == Refused::First, now).map(Some))?;
+                let waits = under_fence(core, fence, || {
+                    core.store().postpone_batch(ids, &reason, refused == Refused::First, now).map(Some)
+                })?;
                 if waits == Some(false) {
                     return self.record(group, ids, Sent::Rejected { reason, refused });
                 }
@@ -230,12 +231,7 @@ async fn send<S: ImapStream>(
 ///
 /// Inputs: the session, the UIDs and the flags. A UID the server no longer
 /// has is passed over by it (RFC 3501). Returns the outcome.
-async fn set_flags<S: ImapStream>(
-    session: &mut Session<S>,
-    uids: &[u32],
-    add: Flags,
-    remove: Flags,
-) -> Result<Sent> {
+async fn set_flags<S: ImapStream>(session: &mut Session<S>, uids: &[u32], add: Flags, remove: Flags) -> Result<Sent> {
     let set = uid_ranges(uids);
     let mut changed = false;
     for (sign, flags) in [('+', add), ('-', remove)] {

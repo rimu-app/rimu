@@ -29,8 +29,7 @@ pub(super) fn keep_default_senders(salvaged: &LocalData, backup: &mut LocalData)
 /// its id, which is never given to another. One whose address another account
 /// has by now is left as it is.
 pub(super) fn mend_addresses(salvaged: &mut LocalData, backup: &LocalData) {
-    let mut taken: HashSet<String> =
-        salvaged.accounts.iter().map(|one| rimu_model::mailbox_key(&one.email)).collect();
+    let mut taken: HashSet<String> = salvaged.accounts.iter().map(|one| rimu_model::mailbox_key(&one.email)).collect();
     for account in salvaged.accounts.iter_mut().filter(|one| !validate::has_usable_address(one)) {
         let known = backup.accounts.iter().find(|one| one.id == account.id && validate::has_usable_address(one));
         if let Some(known) = known.filter(|known| taken.insert(rimu_model::mailbox_key(&known.email))) {
@@ -104,11 +103,7 @@ pub(super) fn mend_snoozes(salvaged: &mut LocalData, backup: &LocalData, unread:
 /// gets the messages the backup has for it, where some may be missing. One that was not read was
 /// ended since, if they could all be read; without keys that is also said
 /// of one that only may have been: its mail is in the Inbox then, not hidden.
-pub(super) fn settle_snoozes(
-    salvaged: &mut LocalData,
-    backup: &mut LocalData,
-    incomplete: &BTreeSet<String>,
-) {
+pub(super) fn settle_snoozes(salvaged: &mut LocalData, backup: &mut LocalData, incomplete: &BTreeSet<String>) {
     let missing = [tables::SNOOZE, tables::WAITING_SNOOZE].iter().any(|table| incomplete.contains(table.name));
     let mail = ["message", "thread", tables::WAITING_SNOOZE_MESSAGE.name];
     let mail_missing = mail.iter().any(|table| incomplete.contains(*table));

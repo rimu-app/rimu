@@ -347,9 +347,7 @@ mod tests {
             let rows = stmt.query_map([], |row| row.get::<_, String>(0)).unwrap();
             rows.map(|list| serde_json::from_str(&list.unwrap()).unwrap()).collect()
         };
-        let file = |id: i64, filename: &str, key: &str| {
-            serde_json::json!({ "id": id, "filename": filename, "mime": "m", "key": key })
-        };
+        let file = |id: i64, filename: &str, key: &str| serde_json::json!({ "id": id, "filename": filename, "mime": "m", "key": key });
         let (first, last, again) = (file(2, "first", "k2"), file(1, "last", "k1"), file(3, "last", "k1"));
         assert_eq!(listed(&conn), [vec![first.clone(), last.clone(), again.clone()], vec![]]);
         let new = file(4, "new", "k4");
@@ -657,7 +655,13 @@ mod tests {
             ("application/octet-stream", Some("Prices.XLS"), 900, None, true),
             ("application/zip", Some("all.zip"), 900, None, true),
             ("application/octet-stream", Some("Plan.key"), 900, None, true),
-            ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", Some("a.docx"), 900, None, false),
+            (
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                Some("a.docx"),
+                900,
+                None,
+                false,
+            ),
             ("text/plain", Some("a.txt"), 50_000, None, false),
         ];
         let message = |id: i64| {
@@ -1359,7 +1363,8 @@ mod tests {
         migrate(&mut conn).unwrap();
         let count = |sql: &str| conn.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
         assert_eq!(count("SELECT count(DISTINCT key) FROM template WHERE length(key) = 32"), 2);
-        let named = "SELECT count(*) FROM template_file f JOIN template t ON t.id = f.template_id AND t.key = f.template_key";
+        let named =
+            "SELECT count(*) FROM template_file f JOIN template t ON t.id = f.template_id AND t.key = f.template_key";
         assert_eq!(count(named), 3);
     }
 
@@ -1785,7 +1790,8 @@ mod tests {
                 let account = crate::AccountId(1);
                 let settled = store.settle_undone_actions(account).unwrap();
                 assert_eq!((settled.ready, settled.given_up), (0, 2), "{case}");
-                let left: Vec<_> = store.due_actions(account, i64::MAX).unwrap().iter().map(|action| action.id.0).collect();
+                let left: Vec<_> =
+                    store.due_actions(account, i64::MAX).unwrap().iter().map(|action| action.id.0).collect();
                 assert_eq!(left, [13, 14, 15], "{case}");
                 let told: Vec<u64> = store.take_lost_undos(account).unwrap().iter().map(|undo| undo.message).collect();
                 assert_eq!(told, [1, 2], "{case}: lost undos");
@@ -1796,7 +1802,11 @@ mod tests {
                 };
                 assert_eq!((copies(1), copies(2)), (vec![(9, 0)], vec![(3, 1), (4, 0), (6, 0)]), "{case}");
                 let listed = "SELECT count(*) FROM mailbox_message WHERE uid < 0 AND message_id = 1";
-                assert_eq!(store.read(|conn| Ok(conn.query_row(listed, [], |row| row.get::<_, i64>(0))?)).unwrap(), 0, "{case}");
+                assert_eq!(
+                    store.read(|conn| Ok(conn.query_row(listed, [], |row| row.get::<_, i64>(0))?)).unwrap(),
+                    0,
+                    "{case}"
+                );
             }
         }
     }

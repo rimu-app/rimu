@@ -156,9 +156,8 @@ impl Expr {
 
     /// The query as typed, with parentheses around everything joined.
     fn text(&self) -> String {
-        let join = |parts: &[Expr], by: &str| {
-            format!("({})", parts.iter().map(Expr::text).collect::<Vec<_>>().join(by))
-        };
+        let join =
+            |parts: &[Expr], by: &str| format!("({})", parts.iter().map(Expr::text).collect::<Vec<_>>().join(by));
         match self {
             Expr::Leaf(text, _, _) => text.to_string(),
             Expr::Not(inner) => match **inner {

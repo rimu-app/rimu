@@ -409,8 +409,12 @@ impl VectorStore {
         };
         let heap = match allow {
             Some(set) => {
-                let ids: Vec<&Entry> =
-                    set.iter().filter(|d| is_searched(d)).filter_map(|d| self.index.get(d)).map(|&i| &self.entries[i]).collect();
+                let ids: Vec<&Entry> = set
+                    .iter()
+                    .filter(|d| is_searched(d))
+                    .filter_map(|d| self.index.get(d))
+                    .map(|&i| &self.entries[i])
+                    .collect();
                 ids.par_chunks(SCAN_BLOCK)
                     .map(|blk| {
                         let mut h = BinaryHeap::new();
@@ -424,7 +428,9 @@ impl VectorStore {
                 .par_chunks(SCAN_BLOCK)
                 .map(|blk| {
                     let mut h = BinaryHeap::new();
-                    blk.iter().filter(|e| e.alive && is_searched(&e.doc)).for_each(|e| push_top(&mut h, score_entry(e), k));
+                    blk.iter()
+                        .filter(|e| e.alive && is_searched(&e.doc))
+                        .for_each(|e| push_top(&mut h, score_entry(e), k));
                     h
                 })
                 .reduce(BinaryHeap::new, merge),

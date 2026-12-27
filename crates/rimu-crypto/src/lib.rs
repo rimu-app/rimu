@@ -36,5 +36,5 @@ pub use pgp_secret::{PgpImportError, PgpSecretKey};
 pub use pgp_sign::{sign_pgp, PgpSignError, PgpSignature};
 pub use pgp_verify::{pgp_signature_issuers, verify_pgp, verify_pgp_at, PgpOutcome, PgpSigner, PgpUnchecked};
 pub use smime::{smime_content, verify_smime, SmimeOutcome, SmimeSigner};
-pub use smime_identity::{keychain_identities, KeychainIdentity, KeychainSearch, KeychainUnread};
 pub use smime_decrypt::{decrypt_smime, is_smime_encrypted, KeyWrap, SmimeDecryption, SmimeIdentity, SmimeOpened};
+pub use smime_identity::{keychain_identities, KeychainIdentity, KeychainSearch, KeychainUnread};

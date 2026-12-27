@@ -7,13 +7,13 @@
 
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
+use crate::attached_files::{drop_attached, keep_attached, keep_sent_copies, AttachedFile, SentCopy};
 use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::drafts::{delete_draft_rows, set_forward_target, set_reply_target, write_draft, DraftContent, DraftId};
 use crate::error::{Result, StoreError};
 use crate::outgoing_signing::OutgoingSigning;
 use crate::sent_marks::{OriginalMark, SentMark};
-use crate::attached_files::{drop_attached, keep_attached, keep_sent_copies, AttachedFile, SentCopy};
 use crate::types::AccountId;
 use rimu_model::DocId;
 
@@ -263,7 +263,8 @@ impl Store {
         now: i64,
         delay: i64,
     ) -> Result<OutboxId> {
-        self.enqueue(message, draft.map(|draft| (draft, None)), now, now + delay, false)?.ok_or(StoreError::NotFound("draft"))
+        self.enqueue(message, draft.map(|draft| (draft, None)), now, now + delay, false)?
+            .ok_or(StoreError::NotFound("draft"))
     }
 
     /// Queue the message built from one version of a saved draft and
@@ -304,7 +305,8 @@ impl Store {
         now: i64,
         send_at: i64,
     ) -> Result<OutboxId> {
-        self.enqueue(message, draft.map(|draft| (draft, None)), now, send_at, true)?.ok_or(StoreError::NotFound("draft"))
+        self.enqueue(message, draft.map(|draft| (draft, None)), now, send_at, true)?
+            .ok_or(StoreError::NotFound("draft"))
     }
 
     /// The body of [`Store::enqueue_outgoing_replacing`] and
@@ -344,8 +346,19 @@ impl Store {
         scheduled: bool,
         also: impl FnOnce(&Transaction<'_>) -> Result<T>,
     ) -> Result<Option<(OutboxId, T)>> {
-        let NewOutgoing { account, raw, mail_from, rcpt_to, subject, thread_anchor, preview, sign, footer, marks, files } =
-            *message;
+        let NewOutgoing {
+            account,
+            raw,
+            mail_from,
+            rcpt_to,
+            subject,
+            thread_anchor,
+            preview,
+            sign,
+            footer,
+            marks,
+            files,
+        } = *message;
         if rcpt_to.is_empty() {
             return Err(StoreError::NotFound("recipient"));
         }
@@ -430,7 +443,10 @@ impl Store {
     /// a message queued before this was kept or one that is gone.
     pub fn outgoing_footer(&self, id: OutboxId) -> Result<Option<String>> {
         self.read(|conn| {
-            Ok(conn.query_row("SELECT footer FROM outbox WHERE id = ?1", [id.0], |row| row.get(0)).optional()?.flatten())
+            Ok(conn
+                .query_row("SELECT footer FROM outbox WHERE id = ?1", [id.0], |row| row.get(0))
+                .optional()?
+                .flatten())
         })
     }
 
@@ -463,12 +479,7 @@ impl Store {
     /// sent or gone), in which case nothing is changed and no draft is left.
     /// Files left unused afterwards are deleted; a failure there is logged,
     /// not returned, as the outcome is committed by then.
-    pub fn take_outgoing_as_draft(
-        &self,
-        id: OutboxId,
-        taken: &TakenDraft<'_>,
-        now: i64,
-    ) -> Result<Option<DraftId>> {
+    pub fn take_outgoing_as_draft(&self, id: OutboxId, taken: &TakenDraft<'_>, now: i64) -> Result<Option<DraftId>> {
         let TakenDraft { content, answers, signed, footer, sent_copies } = *taken;
         let files = content.attachments.iter().map(|file| &file.data);
         let files: Vec<&Vec<u8>> = files.chain(sent_copies.iter().map(|copy| &copy.data)).collect();
@@ -734,7 +745,9 @@ impl Store {
         let old: Option<Vec<u8>> = self.write(|tx| {
             self.blobs.put_hashed(&hash, raw)?;
             let old: Option<Vec<u8>> = tx
-                .query_row("SELECT content_hash FROM outbox WHERE id = ?1 AND state = 'sending'", [id.0], |row| row.get(0))
+                .query_row("SELECT content_hash FROM outbox WHERE id = ?1 AND state = 'sending'", [id.0], |row| {
+                    row.get(0)
+                })
                 .optional()?;
             if old.is_some() {
                 tx.execute("UPDATE outbox SET content_hash = ?2 WHERE id = ?1", params![id.0, &hash.0[..]])?;
@@ -910,10 +923,7 @@ impl Store {
         account: AccountId,
     ) -> Result<Vec<RemovedOutgoing>> {
         let sql = format!("SELECT {ITEM_COLUMNS} FROM outbox WHERE account_id = ?1 ORDER BY id");
-        let items = tx
-            .prepare(&sql)?
-            .query_map([account.0], item_from_row)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let items = tx.prepare(&sql)?.query_map([account.0], item_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut stmt = tx.prepare("SELECT content_hash, footer FROM outbox WHERE id = ?1")?;
         items
             .into_iter()
@@ -989,9 +999,7 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<Result<OutboxItem>> {
     };
     let marks = match row.get::<_, Option<String>>(15)?.map(|name| SentMark::parse(&name)).transpose() {
         Ok(None) => None,
-        Ok(Some(mark)) => {
-            Some(OriginalMark { original: row.get::<_, Option<i64>>(14)?.map(|id| id as DocId), mark })
-        }
+        Ok(Some(mark)) => Some(OriginalMark { original: row.get::<_, Option<i64>>(14)?.map(|id| id as DocId), mark }),
         Err(e) => return Ok(Err(e)),
     };
     Ok(Ok(OutboxItem {

@@ -57,7 +57,12 @@ enum Held {
 ///
 /// Inputs: the account, the mailbox, the answer and what to do meanwhile.
 /// Returns what the flush reported and what `meanwhile` returned.
-async fn flush_and_meanwhile<T>(f: &Fixture, name: &str, held: Held, meanwhile: impl FnOnce(&Core) -> T) -> (FlushReport, T) {
+async fn flush_and_meanwhile<T>(
+    f: &Fixture,
+    name: &str,
+    held: Held,
+    meanwhile: impl FnOnce(&Core) -> T,
+) -> (FlushReport, T) {
     let pause = Arc::new(Barrier::new(2));
     f.on_server(name, |m| match held {
         Held::Select => m.select_pause = Some(pause.clone()),
@@ -137,7 +142,11 @@ fn archive(f: &Fixture) -> ActionId {
 
 /// Check that message 1 is in the Inbox and only there, on both sides.
 fn assert_back_in_inbox(f: &Fixture, case: &str) {
-    assert_eq!((on_server(f, "INBOX"), on_server(f, "Archive")), (vec!["Note 1".into()], vec!["Note 2".into()]), "{case}");
+    assert_eq!(
+        (on_server(f, "INBOX"), on_server(f, "Archive")),
+        (vec!["Note 1".into()], vec!["Note 2".into()]),
+        "{case}"
+    );
     assert_eq!((here(f, "INBOX"), here(f, "Archive")), (vec!["Note 1".into()], vec!["Note 2".into()]), "{case}");
     assert_nothing_queued(f, case);
 }
@@ -488,7 +497,11 @@ async fn an_undo_takes_the_copy_its_move_made() {
             f.sync().await;
         }
         assert_eq!((uids(&f, "INBOX"), uids(&f, "Archive")), (vec![7, 8], vec![2, 4]), "{way}");
-        assert_eq!((flags_of(&f, "INBOX", 8), flags_of(&f, "Archive", 4)), ("\\Flagged".into(), "\\Seen".into()), "{way}");
+        assert_eq!(
+            (flags_of(&f, "INBOX", 8), flags_of(&f, "Archive", 4)),
+            ("\\Flagged".into(), "\\Seen".into()),
+            "{way}"
+        );
         assert_eq!((here(&f, "INBOX"), here(&f, "Archive")), (own(&["Note 1", "Note 7"]), own(&["Note 1", "Note 2"])));
         assert_nothing_queued(&f, way);
     }
@@ -564,7 +577,8 @@ async fn a_copy_without_a_name_is_never_moved_back() {
         for others in ["none", "beside it", "in its place"] {
             for renumbered in [false, true] {
                 for undone in ["meanwhile", "after the answer", "after a sync"] {
-                    let case = format!("{arrives:?}, another copy: {others}, renumbered: {renumbered}, undone {undone}");
+                    let case =
+                        format!("{arrives:?}, another copy: {others}, renumbered: {renumbered}, undone {undone}");
                     let run = tokio::spawn(async move {
                         let _turn = TURNS.acquire().await.unwrap();
                         wrongs_without_a_name(arrives, others, renumbered, undone).await
@@ -652,7 +666,8 @@ async fn wrongs_without_a_name(arrives: Arrives, others: &str, renumbered: bool,
         f.sync().await;
     }
     if (uids(&f, "INBOX"), uids(&f, "Archive")) != (vec![7], there.clone()) {
-        let moved = f.on_server("INBOX", |m| m.messages.iter().map(|(uid, m)| (*uid, m.flags.clone())).collect::<Vec<_>>());
+        let moved =
+            f.on_server("INBOX", |m| m.messages.iter().map(|(uid, m)| (*uid, m.flags.clone())).collect::<Vec<_>>());
         wrong.push(format!("Archive had {there:?} and has {:?}, the Inbox {moved:?}", uids(&f, "Archive")));
     }
     for name in ["INBOX", "Work", "Archive"] {
@@ -816,7 +831,9 @@ async fn a_repeated_undo_of_a_label_leaves_a_newer_one() {
             // one may send what the server did not answer.
             let is_told = seen && ["renumbered", "unanswered"].contains(&change);
             let here: Vec<u32> = f.core.store().mailbox_copies(work).unwrap().iter().map(|(uid, _)| *uid).collect();
-            if (uids(&f, "Work"), &here) != (left.clone(), &left) || (!is_told && sent.rejected != usize::from(is_refused)) {
+            if (uids(&f, "Work"), &here) != (left.clone(), &left)
+                || (!is_told && sent.rejected != usize::from(is_refused))
+            {
                 wrong.push(format!("{case}: {:?} on the server, {here:?} here, {sent:?}", uids(&f, "Work")));
             }
             assert_nothing_queued(&f, &case);
@@ -1460,11 +1477,8 @@ async fn a_flag_change_refused_halfway_leaves_later_changes_alone() {
         }
         f.flush_at(now() + 100).await.unwrap();
         f.sync().await;
-        let (text, flags) = if undo {
-            ("\\Flagged", Flags::FLAGGED)
-        } else {
-            ("\\Flagged \\Seen", Flags::FLAGGED.with(Flags::SEEN))
-        };
+        let (text, flags) =
+            if undo { ("\\Flagged", Flags::FLAGGED) } else { ("\\Flagged \\Seen", Flags::FLAGGED.with(Flags::SEEN)) };
         assert_eq!(f.on_server("INBOX", |m| m.messages[&1].flags.clone()), text, "undone: {undo}");
         assert_eq!(f.core.store().mailbox_copies(inbox).unwrap(), [(1, flags)], "undone: {undo}");
         assert_nothing_queued(&f, "later changes");

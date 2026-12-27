@@ -150,7 +150,8 @@ impl Restore<'_> {
             if let Some(default) = crate::senders::stored_alias(self.tx, account, default)? {
                 let is_new = self.report.accounts_to_sign_in.iter().any(|added| added.id == account);
                 if is_new || self.origin == Origin::Own {
-                    self.tx.execute("UPDATE account SET default_from = ?2 WHERE id = ?1", params![account.0, default])?;
+                    self.tx
+                        .execute("UPDATE account SET default_from = ?2 WHERE id = ?1", params![account.0, default])?;
                 }
             }
         }

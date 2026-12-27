@@ -36,9 +36,24 @@ pub(super) mod tables {
     pub const ACCOUNT: Table = Table {
         name: "account",
         columns: &[
-            "id", "email", "display_name", "label", "username", "auth", "imap_host", "imap_port", "smtp_host",
-            "smtp_port", "signature", "signature_on_new", "signature_on_replies", "signature_on_forwards",
-            "signature_at_end", "default_from", "sign_outgoing", "imap_security",
+            "id",
+            "email",
+            "display_name",
+            "label",
+            "username",
+            "auth",
+            "imap_host",
+            "imap_port",
+            "smtp_host",
+            "smtp_port",
+            "signature",
+            "signature_on_new",
+            "signature_on_replies",
+            "signature_on_forwards",
+            "signature_at_end",
+            "default_from",
+            "sign_outgoing",
+            "imap_security",
         ],
         key: &["id"],
     };
@@ -47,11 +62,8 @@ pub(super) mod tables {
         columns: &["account_id", "email", "display_name"],
         key: &["account_id", "email"],
     };
-    pub const MAILBOX: Table = Table {
-        name: "mailbox",
-        columns: &["id", "account_id", "name", "role", "delimiter"],
-        key: &["id"],
-    };
+    pub const MAILBOX: Table =
+        Table { name: "mailbox", columns: &["id", "account_id", "name", "role", "delimiter"], key: &["id"] };
     pub const RULE: Table = Table {
         name: "rule",
         columns: &["id", "account_id", "name", "enabled", "match_mode", "position", "key", "revision"],
@@ -62,21 +74,12 @@ pub(super) mod tables {
         columns: &["rule_id", "ord", "field", "test", "text"],
         key: &["rule_id", "ord"],
     };
-    pub const RULE_ACTION: Table = Table {
-        name: "rule_action",
-        columns: &["rule_id", "ord", "kind", "mailbox_id"],
-        key: &["rule_id", "ord"],
-    };
-    pub const SNOOZE: Table = Table {
-        name: "snooze",
-        columns: &["thread_id", "until", "returned_at", "key"],
-        key: &["thread_id"],
-    };
-    pub const WAITING_SNOOZE: Table = Table {
-        name: "waiting_snooze",
-        columns: &["id", "account_id", "until", "returned_at", "key"],
-        key: &["id"],
-    };
+    pub const RULE_ACTION: Table =
+        Table { name: "rule_action", columns: &["rule_id", "ord", "kind", "mailbox_id"], key: &["rule_id", "ord"] };
+    pub const SNOOZE: Table =
+        Table { name: "snooze", columns: &["thread_id", "until", "returned_at", "key"], key: &["thread_id"] };
+    pub const WAITING_SNOOZE: Table =
+        Table { name: "waiting_snooze", columns: &["id", "account_id", "until", "returned_at", "key"], key: &["id"] };
     pub const WAITING_SNOOZE_MESSAGE: Table = Table {
         name: "waiting_snooze_message",
         columns: &["message_id", "snooze_id"],
@@ -90,8 +93,23 @@ pub(super) mod tables {
     pub const DRAFT: Table = Table {
         name: "draft",
         columns: &[
-            "id", "account_id", "to_list", "cc_list", "bcc_list", "subject", "markdown", "in_reply_to", "updated_at",
-            "message_id", "dirty", "from_address", "forward_of", "quoted_html", "quoted_text", "adds_signature", "key",
+            "id",
+            "account_id",
+            "to_list",
+            "cc_list",
+            "bcc_list",
+            "subject",
+            "markdown",
+            "in_reply_to",
+            "updated_at",
+            "message_id",
+            "dirty",
+            "from_address",
+            "forward_of",
+            "quoted_html",
+            "quoted_text",
+            "adds_signature",
+            "key",
             "files",
         ],
         key: &["id"],
@@ -104,8 +122,20 @@ pub(super) mod tables {
     pub const LEFT_DRAFT: Table = Table {
         name: "left_draft",
         columns: &[
-            "id", "to_list", "cc_list", "bcc_list", "subject", "markdown", "quoted_html", "quoted_text",
-            "adds_signature", "in_reply_to", "forward_of", "updated_at", "key", "files",
+            "id",
+            "to_list",
+            "cc_list",
+            "bcc_list",
+            "subject",
+            "markdown",
+            "quoted_html",
+            "quoted_text",
+            "adds_signature",
+            "in_reply_to",
+            "forward_of",
+            "updated_at",
+            "key",
+            "files",
         ],
         key: &["id"],
     };
@@ -119,17 +149,30 @@ pub(super) mod tables {
         columns: &["id", "account_id", "message_id", "content_hash", "added_at"],
         key: &["id"],
     };
-    pub const WAITING_DRAFT_LINK: Table = Table {
-        name: "waiting_draft_link",
-        columns: &["draft_id", "kind", "message_id"],
-        key: &["draft_id", "kind"],
-    };
+    pub const WAITING_DRAFT_LINK: Table =
+        Table { name: "waiting_draft_link", columns: &["draft_id", "kind", "message_id"], key: &["draft_id", "kind"] };
     pub const OUTBOX: Table = Table {
         name: "outbox",
         columns: &[
-            "id", "account_id", "content_hash", "mail_from", "rcpt_to", "subject", "state", "attempts", "last_error",
-            "queued_at", "thread_anchor", "preview", "date_on_send", "sign", "signed_as", "footer", "delivery_doubt",
-            "handed_over", "key",
+            "id",
+            "account_id",
+            "content_hash",
+            "mail_from",
+            "rcpt_to",
+            "subject",
+            "state",
+            "attempts",
+            "last_error",
+            "queued_at",
+            "thread_anchor",
+            "preview",
+            "date_on_send",
+            "sign",
+            "signed_as",
+            "footer",
+            "delivery_doubt",
+            "handed_over",
+            "key",
         ],
         key: &["id"],
     };
@@ -138,11 +181,8 @@ pub(super) mod tables {
         columns: &["outbox_id", "ord", "inline_cid", "place", "filename", "mime", "reduce_file_size", "content_hash"],
         key: &["outbox_id", "ord"],
     };
-    pub const TEMPLATE: Table = Table {
-        name: "template",
-        columns: &["id", "name", "subject", "markdown", "key", "files"],
-        key: &["id"],
-    };
+    pub const TEMPLATE: Table =
+        Table { name: "template", columns: &["id", "name", "subject", "markdown", "key", "files"], key: &["id"] };
     pub const TEMPLATE_FILE: Table = Table {
         name: "template_file",
         columns: &["id", "template_id", "position", "filename", "mime", "key", "template_key"],
@@ -151,15 +191,11 @@ pub(super) mod tables {
     /// Not among the local tables: no backup has it, and one that cannot be
     /// read only means that nobody knows what was removed.
     pub const TEMPLATE_REMOVED: Table = Table { name: "template_removed", columns: &["id", "key"], key: &["id"] };
-    pub const SAVED_SEARCH: Table = Table {
-        name: "saved_search",
-        columns: &["id", "name", "query", "sort", "position"],
-        key: &["id"],
-    };
+    pub const SAVED_SEARCH: Table =
+        Table { name: "saved_search", columns: &["id", "name", "query", "sort", "position"], key: &["id"] };
     pub const BLOCKED_SENDER: Table =
         Table { name: "blocked_sender", columns: &["email", "added_at"], key: &["email"] };
-    pub const REMOTE_SENDER: Table =
-        Table { name: "remote_sender", columns: &["email", "added_at"], key: &["email"] };
+    pub const REMOTE_SENDER: Table = Table { name: "remote_sender", columns: &["email", "added_at"], key: &["email"] };
     pub const UNSUBSCRIBE_REQUEST: Table =
         Table { name: "unsubscribe_request", columns: &["email", "added_at"], key: &["email"] };
     pub const SETTING: Table = Table { name: "setting", columns: &["name", "value"], key: &["name"] };
@@ -167,11 +203,8 @@ pub(super) mod tables {
         Table { name: "pgp_key", columns: &["fingerprint", "key", "first_seen"], key: &["fingerprint"] };
     pub const PGP_KEY_ID: Table =
         Table { name: "pgp_key_id", columns: &["key_id", "fingerprint"], key: &["key_id", "fingerprint"] };
-    pub const PGP_KEY_ADDRESS: Table = Table {
-        name: "pgp_key_address",
-        columns: &["fingerprint", "email", "source"],
-        key: &["fingerprint", "email"],
-    };
+    pub const PGP_KEY_ADDRESS: Table =
+        Table { name: "pgp_key_address", columns: &["fingerprint", "email", "source"], key: &["fingerprint", "email"] };
 }
 
 /// Every table a backup is read from.
@@ -530,9 +563,7 @@ impl Snapshot {
     pub fn file(&self, hash: &str, messages: &BlobStore, template_files: &Path) -> Option<Vec<u8>> {
         match self.sources.get(hash)? {
             FileSource::Message(hash) => messages.get(hash).ok(),
-            FileSource::Template(key) => {
-                std::fs::read(crate::templates::file_path(template_files, key)?).ok()
-            }
+            FileSource::Template(key) => std::fs::read(crate::templates::file_path(template_files, key)?).ok(),
         }
     }
 }
@@ -744,11 +775,9 @@ fn snoozes(reader: &mut Reader<'_>) -> (HashMap<i64, Vec<SnoozeData>>, Vec<Snooz
 fn conversation(reader: &mut Reader<'_>, thread: i64) -> Vec<String> {
     let mut messages = Vec::new();
     let mut read = || -> rusqlite::Result<()> {
-        let mut stmt = reader
-            .conn
-            .prepare_cached(
-                "SELECT message_id FROM message WHERE thread_id = ?1 ORDER BY date DESC, id DESC LIMIT ?2",
-            )?;
+        let mut stmt = reader.conn.prepare_cached(
+            "SELECT message_id FROM message WHERE thread_id = ?1 ORDER BY date DESC, id DESC LIMIT ?2",
+        )?;
         let mut rows = stmt.query([thread, SNOOZE_MESSAGES as i64])?;
         while let Some(row) = rows.next()? {
             messages.push(row.get(0)?);
@@ -780,9 +809,11 @@ fn drafts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource>) ->
             links.iter().find(of_kind).and_then(|link| link.text("message_id"))
         };
         let message_id = row.text("message_id");
-        let own_copies = copies.get(&account).into_iter().flatten().filter(|copy| {
-            message_id.is_some() && copy.text("message_id") == message_id
-        });
+        let own_copies = copies
+            .get(&account)
+            .into_iter()
+            .flatten()
+            .filter(|copy| message_id.is_some() && copy.text("message_id") == message_id);
         let files = attachments.remove(&id).unwrap_or_default();
         let written = written_draft(reader, &row, (files, &missing), sources);
         by_account.entry(account).or_default().push(DraftData {
@@ -822,12 +853,7 @@ fn left_drafts(reader: &mut Reader<'_>, sources: &mut HashMap<String, FileSource
 /// Inputs: the reader, where they are noted, the table of the drafts, the rows
 /// of the files without one and the files so far. Those of a draft that could
 /// not be read are not among them: they are missing with it.
-fn note_strays(
-    reader: &mut Reader<'_>,
-    drafts: &Table,
-    strays: &[RawRow],
-    sources: &mut HashMap<String, FileSource>,
-) {
+fn note_strays(reader: &mut Reader<'_>, drafts: &Table, strays: &[RawRow], sources: &mut HashMap<String, FileSource>) {
     let has_all_drafts = !reader.incomplete.contains(drafts.name);
     let strays = strays.iter().filter(|row| has_all_drafts || row.int("draft_id").is_none());
     reader.stray_attachments.extend(strays.map(|row| attachment(row, sources)));

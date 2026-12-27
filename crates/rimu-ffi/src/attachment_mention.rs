@@ -53,9 +53,6 @@ mod tests {
         assert_eq!(check("Re: pièce jointe", "Ok", None), None);
         assert_eq!(check("Pièce jointe", "Ok", None).as_deref(), Some("Pièce jointe"));
         assert_eq!(check("", "", None), None);
-        assert_eq!(
-            rimu.own_markdown("Hi\n\n-- \nGleb\n\n> quoted".into(), Some("Gleb".into())),
-            "Hi"
-        );
+        assert_eq!(rimu.own_markdown("Hi\n\n-- \nGleb\n\n> quoted".into(), Some("Gleb".into())), "Hi");
     }
 }

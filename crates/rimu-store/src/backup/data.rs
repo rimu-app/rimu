@@ -547,9 +547,10 @@ impl LocalData {
         let outbox = self.accounts.iter().flat_map(|account| &account.outbox);
         let outbox = outbox.flat_map(|message| {
             let owner = &*message.subject;
-            let attached = message.files.iter().filter_map(move |file| {
-                Some(NamedFile { hash: file.file.as_deref()?, name: &file.filename, owner })
-            });
+            let attached = message
+                .files
+                .iter()
+                .filter_map(move |file| Some(NamedFile { hash: file.file.as_deref()?, name: &file.filename, owner }));
             std::iter::once(NamedFile { hash: &message.file, name: owner, owner: "" }).chain(attached)
         });
         let templates = self.templates.iter().flat_map(|template| {

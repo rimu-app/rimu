@@ -109,7 +109,8 @@ impl Restore<'_> {
             Origin::ChosenFile => {}
         }
         let hash = message_file(&source.file).map(|hash| hash.0.to_vec());
-        let sql = "SELECT id FROM outbox WHERE account_id = ?1 AND content_hash = ?2 AND mail_from = ?3 AND rcpt_to = ?4
+        let sql =
+            "SELECT id FROM outbox WHERE account_id = ?1 AND content_hash = ?2 AND mail_from = ?3 AND rcpt_to = ?4
                    ORDER BY id";
         let equal = self.ids(sql, params![account.0, hash, source.mail_from, source.rcpt_to.join("\n")])?;
         let found = equal.into_iter().find(|message| !self.taken_messages.contains(message));

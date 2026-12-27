@@ -105,9 +105,8 @@ pub(crate) fn verdict_from_rows(
     facts: &MessageFacts,
     is_unknown: bool,
 ) -> Option<bool> {
-    let in_row = |condition: &&RuleCondition| {
-        !needs_raw(condition.field) && !(is_unknown && is_of_content(condition.field))
-    };
+    let in_row =
+        |condition: &&RuleCondition| !needs_raw(condition.field) && !(is_unknown && is_of_content(condition.field));
     let mut in_rows = conditions.iter().filter(in_row);
     let all_in_rows = conditions.iter().all(|condition| in_row(&condition));
     match mode {

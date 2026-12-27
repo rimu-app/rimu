@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rimu_core::{
-    generate_pgp_key, Core, CoreError, CredentialLookup, Draft, ExpectedSender, KeyWrap, OutgoingSigning, SharedSmimeIdentity,
-    SignedForSending, SmimeIdentity,
+    generate_pgp_key, Core, CoreError, CredentialLookup, Draft, ExpectedSender, KeyWrap, OutgoingSigning,
+    SharedSmimeIdentity, SignedForSending, SmimeIdentity,
 };
 use rimu_mime::{parse_message, signed_message, SignatureKind, SignedMessage};
 use rimu_model::Address;
@@ -53,7 +53,6 @@ fn acct(core: &Core, email: &str) -> AccountId {
     let accounts = core.store().accounts().unwrap();
     accounts.iter().find(|account| account.email == email).unwrap_or_else(|| panic!("no account {email}")).id
 }
-
 
 /// The sample certificate as an identity.
 fn certificate() -> SharedSmimeIdentity {
@@ -472,8 +471,12 @@ Subject: Breakdown\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nPlease send i
         let key = generate_pgp_key("Reader", ME).unwrap();
         assert!(core.set_pgp_secret_keys(&[(account, key.secret)], true));
         core.store().set_signature(account, FOOTER).unwrap();
-        let at_end =
-            SignatureOptions { on_new: false, on_replies: false, on_forwards: true, placement: SignaturePlacement::AtEnd };
+        let at_end = SignatureOptions {
+            on_new: false,
+            on_replies: false,
+            on_forwards: true,
+            placement: SignaturePlacement::AtEnd,
+        };
         // Cancelled while the footer was kept in the text, so the draft
         // has no choice stored; see the forward's test above.
         let in_text = SignatureOptions { placement: SignaturePlacement::AfterText, ..at_end };
@@ -553,7 +556,8 @@ Subject: Breakdown\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nPlease send i
             let location = Location { mailbox: inbox, uid: 1, flags: Flags::default(), modseq: None };
             let doc = core.ingest(&location, REQUEST).unwrap().doc_id;
 
-            let started = if is_reply { core.reply_draft(doc, false).unwrap() } else { core.forward_draft(doc).unwrap() };
+            let started =
+                if is_reply { core.reply_draft(doc, false).unwrap() } else { core.forward_draft(doc).unwrap() };
             let message = Draft {
                 to: vec![Address { name: None, email: Some("anna@studio.example".into()) }],
                 markdown: "Here it is.".into(),
@@ -606,15 +610,20 @@ Subject: Breakdown\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nPlease send i
     }
     for (is_reply, lines, footer_changed, saved_unchanged) in cases {
         let what = format!("reply {is_reply}, footer {lines:?}, changed {footer_changed}, saved {saved_unchanged}");
-        let footer = if lines[0] == lines[1] { lines[0].to_string() } else { format!("{}\n\n-- \n{}", lines[0], lines[1]) };
+        let footer =
+            if lines[0] == lines[1] { lines[0].to_string() } else { format!("{}\n\n-- \n{}", lines[0], lines[1]) };
         let (_dir, core, account) = fixture();
         core.set_smime_identities(Vec::new());
         let key = generate_pgp_key("Reader", ME).unwrap();
         assert!(core.set_pgp_secret_keys(&[(account, key.secret)], true));
         core.set_sign_outgoing(account, Some(OutgoingSigning::Pgp)).unwrap();
         core.store().set_signature(account, &footer).unwrap();
-        let options =
-            SignatureOptions { on_new: false, on_replies: false, on_forwards: false, placement: SignaturePlacement::AtEnd };
+        let options = SignatureOptions {
+            on_new: false,
+            on_replies: false,
+            on_forwards: false,
+            placement: SignaturePlacement::AtEnd,
+        };
         core.store().set_signature_options(account, &options).unwrap();
         let inbox = core.store().upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
         let location = Location { mailbox: inbox, uid: 1, flags: Flags::default(), modseq: None };
@@ -627,14 +636,16 @@ Subject: Breakdown\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\n\r\nPlease send i
         };
 
         // The message without the footer, to compare with.
-        let unsigned = core.send(&Draft { adds_signature: Some(false), ..message.clone() }, Duration::from_secs(600)).unwrap();
+        let unsigned =
+            core.send(&Draft { adds_signature: Some(false), ..message.clone() }, Duration::from_secs(600)).unwrap();
         let bare = both_parts(&core, unsigned);
         assert!(bare.0.contains("Anna, Studio") && !bare.0.contains(lines[0]), "{what}: {}", bare.0);
         let left = core.outgoing_to_draft(unsigned).unwrap().expect("moved to Drafts");
         core.store().delete_draft(left).unwrap();
 
         // Queued with the box ticked.
-        let queued = core.send(&Draft { adds_signature: Some(true), ..message.clone() }, Duration::from_secs(600)).unwrap();
+        let queued =
+            core.send(&Draft { adds_signature: Some(true), ..message.clone() }, Duration::from_secs(600)).unwrap();
         let original = both_parts(&core, queued);
         for line in lines {
             let expected = if lines[0] == lines[1] { 1 } else { count(&footer, line) };
@@ -748,7 +759,12 @@ fn the_header_the_envelope_and_the_signing_decision_agree_while_the_default_chan
         let id = core.send(&draft(account, None), Duration::ZERO).unwrap();
         let item = core.store().outgoing(id).unwrap().unwrap();
         let raw = core.store().outgoing_raw(id).unwrap();
-        let from = parse_message(&raw, &rimu_mime::no_extract).unwrap().from.first().and_then(|address| address.email.clone()).unwrap();
+        let from = parse_message(&raw, &rimu_mime::no_extract)
+            .unwrap()
+            .from
+            .first()
+            .and_then(|address| address.email.clone())
+            .unwrap();
         assert_eq!(from, item.mail_from, "From and the envelope sender are one address");
         let expected = (item.mail_from == ME).then_some(OutgoingSigning::Smime);
         assert_eq!(core.store().outgoing_signing(id).unwrap(), expected, "decided for {}", item.mail_from);
@@ -907,8 +923,7 @@ fn an_address_only_the_system_could_read_selects_its_identity() {
     assert_eq!(core.signs_from(account, Some(KNOWN)).unwrap(), None);
     // As the Keychain search hands it over: the address the system
     // recovered, and a lookup that is not complete.
-    let identity: SharedSmimeIdentity =
-        Arc::new(NamedIdentity { certificate, addresses: vec![KNOWN.to_string()] });
+    let identity: SharedSmimeIdentity = Arc::new(NamedIdentity { certificate, addresses: vec![KNOWN.to_string()] });
     core.set_smime_identities_read(vec![identity], false);
 
     // The known address: decided at queueing, and signed at the handoff.
@@ -1058,7 +1073,10 @@ fn the_key_of_a_removed_account_signs_nothing() {
     let (_dir, core, first, second) = two_accounts_sharing_an_address();
     assert_eq!(core.signs_from(first, Some(ALIAS)).unwrap(), Some(OutgoingSigning::Pgp));
     let before = core.send(&draft(first, Some(ALIAS)), Duration::ZERO).unwrap();
-    assert!(matches!(handed_over(&core, before), SignedForSending::Signed(_)), "fallback between accounts that are here");
+    assert!(
+        matches!(handed_over(&core, before), SignedForSending::Signed(_)),
+        "fallback between accounts that are here"
+    );
 
     // Removed between queueing and the handoff: the message that was to
     // be signed is not signed with the removed account's key, and is not

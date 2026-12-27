@@ -15,7 +15,19 @@ fn fixture() -> (tempfile::TempDir, Store, AccountId) {
 
 /// An outgoing message from the test account.
 fn mail<'a>(account: AccountId, raw: &'a [u8], rcpt_to: &'a [String], subject: &'a str) -> NewOutgoing<'a> {
-    NewOutgoing { account, raw, mail_from: "me@example.com", rcpt_to, subject, thread_anchor: None, preview: "", sign: None, footer: None, marks: None, files: &[] }
+    NewOutgoing {
+        account,
+        raw,
+        mail_from: "me@example.com",
+        rcpt_to,
+        subject,
+        thread_anchor: None,
+        preview: "",
+        sign: None,
+        footer: None,
+        marks: None,
+        files: &[],
+    }
 }
 
 /// Recipients as owned strings.
@@ -175,7 +187,10 @@ fn a_message_in_doubt_stays_so_until_the_server_accepts_it() {
     assert!(store.claim_outgoing(id).unwrap());
     assert!(store.doubt_outgoing(id, "No answer.").unwrap());
     let doubt = Some(format!("{MAY_HAVE_BEEN_DELIVERED} No answer."));
-    assert_eq!((item().state, item().last_error, item().delivery_doubt()), (OutboxState::Failed, doubt.clone(), doubt.clone()));
+    assert_eq!(
+        (item().state, item().last_error, item().delivery_doubt()),
+        (OutboxState::Failed, doubt.clone(), doubt.clone())
+    );
 
     assert!(store.retry_outgoing(id).unwrap());
     assert_eq!((item().state, item().delivery_doubt()), (OutboxState::Queued, doubt));
@@ -257,7 +272,8 @@ fn a_waiting_message_becomes_a_draft_in_one_step_but_not_while_it_is_sent() {
     assert_eq!(store.outgoing(id).unwrap().unwrap().state, OutboxState::Sending);
 
     let waiting = store.enqueue_outgoing(&mail(account, b"raw2", &to(&["a@x.io"]), "Hi"), 0, 0).unwrap();
-    let draft = store.take_outgoing_as_draft(waiting, &taken(&draft_content(account), None), 1).unwrap().expect("taken");
+    let draft =
+        store.take_outgoing_as_draft(waiting, &taken(&draft_content(account), None), 1).unwrap().expect("taken");
     assert_eq!(store.draft(draft).unwrap().attachments[0].data, b"attached bytes");
     assert_eq!(store.outgoing(waiting).unwrap(), None);
     assert_eq!(store.take_outgoing_as_draft(waiting, &taken(&draft_content(account), None), 1).unwrap(), None);
@@ -473,7 +489,10 @@ fn a_message_is_queued_from_the_version_of_the_draft_it_was_built_from() {
     // At the version it was read at: queued, and the draft is gone.
     let current = store.draft_version(draft).unwrap().expect("the draft");
     let fresh = mail(account, b"built from the last version", &rcpt, "Hi");
-    let id = store.enqueue_outgoing_replacing_version(&fresh, draft, (current.revision, None), 6, 0).unwrap().expect("queued");
+    let id = store
+        .enqueue_outgoing_replacing_version(&fresh, draft, (current.revision, None), 6, 0)
+        .unwrap()
+        .expect("queued");
     assert_eq!(store.outgoing_raw(id).unwrap(), b"built from the last version");
     assert_eq!(store.draft_version(draft).unwrap(), None);
     // A draft that is gone holds no version to queue from.

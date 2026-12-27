@@ -273,7 +273,12 @@ impl Forge {
     ///
     /// Inputs: the key's revocations, then as [`Forge::public`]. Returns
     /// the key in binary form.
-    pub fn public_with(&self, revocations: Vec<Signature>, users: Vec<SignedUser>, on_subkey: Vec<Signature>) -> Vec<u8> {
+    pub fn public_with(
+        &self,
+        revocations: Vec<Signature>,
+        users: Vec<SignedUser>,
+        on_subkey: Vec<Signature>,
+    ) -> Vec<u8> {
         let details = SignedKeyDetails::new(revocations, Vec::new(), users, Vec::new());
         let sub = SignedPublicSubKey::new(self.secret.secret_subkeys[0].key.public_key().clone(), on_subkey);
         SignedPublicKey::new(self.secret.primary_key.public_key().clone(), details, vec![sub])

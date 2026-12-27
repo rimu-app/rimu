@@ -223,11 +223,10 @@ impl Core {
                 .map(|cms| signed_multipart(raw, &entity, SignatureKind::Smime, SMIME_MICALG, &cms)),
             OutgoingSigning::Pgp => {
                 let owner = self.store().outgoing(id)?.map(|item| item.account);
-                self.pgp_signature(owner, &sender, &entity, now)
-                    .map(|signature| {
-                        let armored = signature.armored.as_bytes();
-                        signed_multipart(raw, &entity, SignatureKind::Pgp, signature.micalg, armored)
-                    })
+                self.pgp_signature(owner, &sender, &entity, now).map(|signature| {
+                    let armored = signature.armored.as_bytes();
+                    signed_multipart(raw, &entity, SignatureKind::Pgp, signature.micalg, armored)
+                })
             }
         };
         match signed {

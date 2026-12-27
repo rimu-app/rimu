@@ -112,7 +112,8 @@ fn without_signature_after(
         return whole(SentSignature::None);
     };
     let html = html.strip_suffix('\n').unwrap_or(html);
-    let cut = |at: usize, block: String| (html.to_string(), format!("{}\n", &quoted_text[..at]), SentSignature::Cut(block));
+    let cut =
+        |at: usize, block: String| (html.to_string(), format!("{}\n", &quoted_text[..at]), SentSignature::Cut(block));
     if let Some(block) = recorded {
         // The text here has `\n` line endings, whatever the signature was written with.
         let written = block.replace("\r\n", "\n");

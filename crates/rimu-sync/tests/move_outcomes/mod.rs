@@ -228,7 +228,15 @@ async fn run(case: Case) -> End {
         });
     };
     set_up(case.can, case.named);
-    let mut end = End { own: [Vec::new(), Vec::new()], other: Vec::new(), undone: false, marked: false, rejected: 0, told: 0, lost: Vec::new() };
+    let mut end = End {
+        own: [Vec::new(), Vec::new()],
+        other: Vec::new(),
+        undone: false,
+        marked: false,
+        rejected: 0,
+        told: 0,
+        lost: Vec::new(),
+    };
 
     // The first attempt.
     let mut archived = None;
@@ -335,9 +343,8 @@ async fn run(case: Case) -> End {
     end.other = others("Archive");
     let expected = usize::from(case.other != Other::None);
     assert_eq!((others("INBOX").len(), end.other.len()), (0, expected), "{text}: another client's copy");
-    end.own = ["INBOX", "Archive"].map(|name| {
-        copies(&f, name).into_iter().map(|(_, flags)| flags).filter(|flags| !is_other(flags)).collect()
-    });
+    end.own = ["INBOX", "Archive"]
+        .map(|name| copies(&f, name).into_iter().map(|(_, flags)| flags).filter(|flags| !is_other(flags)).collect());
     assert!(!end.own.concat().is_empty(), "{text}: the message is lost");
     // An accepted undo is told once if the message is not back, else never.
     let expected = (end.undone && end.own[0].is_empty()).then(|| LostUndo {
@@ -377,7 +384,9 @@ impl Case {
             None | Some((_, FaultKind::Refused)) => !self.named,
             Some(("UID MOVE", FaultKind::NoAnswer)) => true,
             // The next attempt makes the copy.
-            Some(("UID MOVE" | "UID COPY", FaultKind::NotArrived)) | Some(("UID COPY", FaultKind::NoAnswer)) => !self.then.1,
+            Some(("UID MOVE" | "UID COPY", FaultKind::NotArrived)) | Some(("UID COPY", FaultKind::NoAnswer)) => {
+                !self.then.1
+            }
             // It goes on from the first one's, or makes another one.
             Some((_, FaultKind::NotArrived | FaultKind::NoAnswer)) => !self.named,
         }

@@ -53,7 +53,8 @@ impl Fixture {
 
     /// Check that exactly the files of these drafts are on the disk.
     fn assert_files(&self, subjects: &[&str]) {
-        let mut stored: Vec<String> = self.store.blobs.stored_hashes().unwrap().iter().map(ContentHash::to_hex).collect();
+        let mut stored: Vec<String> =
+            self.store.blobs.stored_hashes().unwrap().iter().map(ContentHash::to_hex).collect();
         let mut wanted: Vec<String> = subjects.iter().map(|s| ContentHash::of(file(s).as_bytes()).to_hex()).collect();
         stored.sort();
         wanted.sort();
@@ -228,7 +229,11 @@ fn the_outbox_is_kept_with_the_removal_or_not_at_all() {
     let going = f.store.drafts_going_with(f.gone, &[], &[]).unwrap();
     let mut back = |message: &crate::RemovedOutgoing| (message.item.id == entry).then(|| content(f.gone, "Unsent"));
 
-    f.store.write(|tx| Ok(tx.execute_batch("CREATE TRIGGER no BEFORE DELETE ON account BEGIN SELECT raise(ABORT, 'no'); END")?)).unwrap();
+    f.store
+        .write(|tx| {
+            Ok(tx.execute_batch("CREATE TRIGGER no BEFORE DELETE ON account BEGIN SELECT raise(ABORT, 'no'); END")?)
+        })
+        .unwrap();
     assert!(f.store.remove_account_with_outgoing(f.gone, Some(&going), &mut back).is_err());
     assert_eq!(f.subjects(), (vec!["Saved".into()], vec![]));
     assert!(f.store.outgoing(entry).unwrap().is_some() && f.store.outgoing(refused).unwrap().is_some());

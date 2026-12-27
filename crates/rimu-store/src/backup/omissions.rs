@@ -206,7 +206,11 @@ impl LostParts {
         let outbox = data.accounts.iter().flat_map(|account| &account.outbox);
         let templates = data.templates.iter().flat_map(|template| &template.files);
         Self {
-            draft_attachments: data.all_drafts().flat_map(|draft| &draft.attachments).filter(|file| !has(&file.file)).count(),
+            draft_attachments: data
+                .all_drafts()
+                .flat_map(|draft| &draft.attachments)
+                .filter(|file| !has(&file.file))
+                .count(),
             outgoing_messages: outbox.filter(|message| !has(&message.file)).count(),
             template_files: templates.filter(|file| !has(&file.file)).count(),
         }

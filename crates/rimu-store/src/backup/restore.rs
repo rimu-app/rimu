@@ -270,8 +270,10 @@ impl Restore<'_> {
     ///
     /// Input: the cleaned data.
     fn run(&mut self, data: &LocalData) -> std::result::Result<(), BackupError> {
-        let had_accounts: bool =
-            self.tx.query_row("SELECT EXISTS (SELECT 1 FROM account)", [], |row| row.get(0)).map_err(StoreError::from)?;
+        let had_accounts: bool = self
+            .tx
+            .query_row("SELECT EXISTS (SELECT 1 FROM account)", [], |row| row.get(0))
+            .map_err(StoreError::from)?;
         self.lists(data)?;
         let wants_settings = match self.origin {
             Origin::Own => true,
@@ -304,8 +306,7 @@ impl Restore<'_> {
     fn lists(&mut self, data: &LocalData) -> Result<()> {
         let tx = self.tx;
         let add = |table: &str, senders: &[SenderData], added: &mut usize, there: &mut usize| -> Result<()> {
-            let mut insert =
-                tx.prepare(&format!("INSERT OR IGNORE INTO {table} (email, added_at) VALUES (?1, ?2)"))?;
+            let mut insert = tx.prepare(&format!("INSERT OR IGNORE INTO {table} (email, added_at) VALUES (?1, ?2)"))?;
             for sender in senders {
                 count(insert.execute(params![sender.email, sender.added_at])? > 0, added, there);
             }

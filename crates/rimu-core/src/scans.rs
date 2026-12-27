@@ -419,7 +419,7 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use rimu_model::ParsedAttachment;
     use rimu_store::{Flags, Location, MailboxRole};

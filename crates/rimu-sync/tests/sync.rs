@@ -910,7 +910,11 @@ async fn a_sent_copy_that_cannot_be_read_holds_up_nothing_else() {
 
         let report = sync(&core, account, addr).await;
         let copied = usize::from(!damaged);
-        assert_eq!((report.sent_copies, &report.sent_copies_unreadable), (copied, &vec![first_id]), "{text}: {report:?}");
+        assert_eq!(
+            (report.sent_copies, &report.sent_copies_unreadable),
+            (copied, &vec![first_id]),
+            "{text}: {report:?}"
+        );
         assert_eq!(report.new_messages, 1, "{text}: {report:?}");
         assert_eq!(state.lock().unwrap()["Sent"].messages.values().map(|m| &m.raw).collect::<Vec<_>>(), [&second]);
         let outbox = core.store().outbox(account).unwrap();

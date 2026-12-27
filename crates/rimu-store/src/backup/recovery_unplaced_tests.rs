@@ -9,7 +9,8 @@ use super::recovery_row_tests::recovered;
 use super::summary::Counts;
 use crate::{
     AccountId, DraftAttachment, DraftContent, DraftId, InviteAnswer, InviteKey, MailboxRole, MatchMode, NewOutgoing,
-    OutboxId, RemovedOutgoing, RuleActionKind, RuleCondition, RuleDraft, RuleField, RuleTest, Store, StoredInviteAnswer,
+    OutboxId, RemovedOutgoing, RuleActionKind, RuleCondition, RuleDraft, RuleField, RuleTest, Store,
+    StoredInviteAnswer,
 };
 
 /// The saved reply of [`full_store`], moved to an account made just now, with
@@ -179,7 +180,8 @@ fn the_report_says_what_an_unknown_account_had() {
         let without = Counts { accounts: 1, aliases: 1, rules: 1, snoozes: 1, invite_answers: 1, ..Counts::default() };
         assert_eq!(report.without_account, without, "backup: {has_backup}");
         let file = crate::ContentHash::of(&raw("doubtful")).to_hex();
-        let lost = [LostFile::OutgoingMessage { account, queued_at: NOW - 10, file }].into_iter().collect::<LostFiles>();
+        let lost =
+            [LostFile::OutgoingMessage { account, queued_at: NOW - 10, file }].into_iter().collect::<LostFiles>();
         assert_eq!(report.lost, lost);
         let store = Store::open(&places.store).unwrap();
         assert!(left(&store).contains(&("Unsent".to_string(), vec![])));

@@ -16,7 +16,8 @@ const READER_KEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-r
 /// An encrypted message about euros.
 const ENCRYPTED: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-encrypted.eml");
 /// A message that is not encrypted.
-const PLAIN: &[u8] = b"Message-ID: <plain@x>\r\nFrom: Bob <bob@example.com>\r\nDate: Tue, 1 Dec 2026 10:00:00 +0000\r\n\
+const PLAIN: &[u8] =
+    b"Message-ID: <plain@x>\r\nFrom: Bob <bob@example.com>\r\nDate: Tue, 1 Dec 2026 10:00:00 +0000\r\n\
     Subject: Lunch plans\r\n\r\nSoup on Friday.\r\n";
 /// The name of a file the row of the encrypted message lists.
 const FILE_INSIDE: &str = "studio-offer.pdf";
@@ -213,7 +214,8 @@ fn shown(core: &Core, encrypted: DocId) -> Vec<(&'static str, String)> {
     let thread = store.summaries(&[encrypted]).unwrap()[0].thread;
     let all = ConversationFilter::default();
     let with_files = ConversationFilter { attachments: true, ..all };
-    let conversations = |filter| format!("{:?}", store.list_conversations_filtered(Scope::Mailbox(inbox), filter, &[], 0, 10).unwrap());
+    let conversations =
+        |filter| format!("{:?}", store.list_conversations_filtered(Scope::Mailbox(inbox), filter, &[], 0, 10).unwrap());
     let mut shown = vec![
         ("row", format!("{:?}", store.summaries(&[encrypted]).unwrap())),
         ("mailbox", format!("{:?}", store.list_mailbox(inbox, 0, 10).unwrap())),
@@ -330,7 +332,11 @@ fn nothing_from_inside_shows_while_search_is_off() {
                 }
                 assert_withheld(&core, doc, &format!("{case}, {moment}"));
                 let plain = core.store().summaries(&[mail.plain]).unwrap().remove(0);
-                assert_eq!((plain.subject.as_str(), plain.preview.as_str()), ("Lunch plans", "Soup on Friday."), "{case}");
+                assert_eq!(
+                    (plain.subject.as_str(), plain.preview.as_str()),
+                    ("Lunch plans", "Soup on Friday."),
+                    "{case}"
+                );
                 settle(&core);
                 assert_eq!(core.search("soup", 10, 0).unwrap().total, 1, "{case}, {moment}: the plain one is found");
                 assert_withheld(&core, doc, &format!("{case}, {moment}, indexed"));
@@ -461,7 +467,8 @@ fn withheld_mail_waits_for_the_rules() {
         actions: vec![RuleAction::Star],
     })
     .unwrap();
-    let matched = |core: &Core| core.run_pending_rules(account).unwrap().rules.iter().map(|rule| rule.matched).sum::<usize>();
+    let matched =
+        |core: &Core| core.run_pending_rules(account).unwrap().rules.iter().map(|rule| rule.matched).sum::<usize>();
     assert_eq!(matched(&core), 0);
     let waiting = core.store().rules_pending(account).unwrap();
     assert_eq!(waiting.iter().map(|row| row.doc_id).collect::<Vec<_>>(), [mail.plain]);

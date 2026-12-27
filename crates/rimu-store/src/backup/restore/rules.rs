@@ -111,7 +111,8 @@ impl Restore<'_> {
             .collect::<rusqlite::Result<Vec<(i64, String, String)>>>()?;
         let mut conditions =
             self.tx.prepare("SELECT field, test, text FROM rule_condition WHERE rule_id = ?1 ORDER BY ord")?;
-        let mut actions = self.tx.prepare("SELECT kind, mailbox_id FROM rule_action WHERE rule_id = ?1 ORDER BY ord")?;
+        let mut actions =
+            self.tx.prepare("SELECT kind, mailbox_id FROM rule_action WHERE rule_id = ?1 ORDER BY ord")?;
         let mut known = Vec::with_capacity(rules.len());
         for (id, name, mode) in rules {
             let conditions = conditions

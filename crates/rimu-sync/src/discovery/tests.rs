@@ -260,15 +260,19 @@ async fn the_exchanges_domain_is_asked_for_only_when_needed() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn redirects_stay_encrypted() {
-    let moved = Internet::default()
-        .with_redirect(OWN, "https://www.hoster.example/conf.xml")
-        .with_file("https://www.hoster.example/conf.xml", "imap.hoster.example", "");
+    let moved = Internet::default().with_redirect(OWN, "https://www.hoster.example/conf.xml").with_file(
+        "https://www.hoster.example/conf.xml",
+        "imap.hoster.example",
+        "",
+    );
     let found = moved.find().await;
     assert_eq!(summary(&found), ("imap.hoster.example", ServersSource::MailDomain));
     assert!(found.outside_domain);
-    let clear = Internet::default()
-        .with_redirect(OWN, "http://www.hoster.example/conf.xml")
-        .with_file("http://www.hoster.example/conf.xml", "imap.hoster.example", "");
+    let clear = Internet::default().with_redirect(OWN, "http://www.hoster.example/conf.xml").with_file(
+        "http://www.hoster.example/conf.xml",
+        "imap.hoster.example",
+        "",
+    );
     assert_eq!(clear.find().await.source, ServersSource::Guess);
 }
 

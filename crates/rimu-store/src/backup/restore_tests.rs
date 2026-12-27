@@ -74,7 +74,11 @@ fn everything_comes_back_in_an_empty_store() {
     assert_eq!(again.already_there, all_ones);
     assert_eq!(comparable(&store), comparable(&source));
     let import = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
-    assert_eq!((import.added.settings, import.already_there.settings), (0, 0), "a file brings none into a store in use");
+    assert_eq!(
+        (import.added.settings, import.already_there.settings),
+        (0, 0),
+        "a file brings none into a store in use"
+    );
 }
 
 /// The mail comes back under other row ids; snoozes, drafts and rules find
@@ -406,7 +410,8 @@ fn a_templates_permanent_key_is_kept_from_a_backup_of_rimus_own() {
     source.save_template(None, "Terms", "", "Our terms", &[]).unwrap();
     let backup = Backup::read(&export(&source, dir.path())).unwrap();
     let key = backup.data.templates[0].key.clone();
-    let with_key = |store: &Store, table: &str| number(store, &format!("SELECT count(*) FROM {table} WHERE key = '{key}'"));
+    let with_key =
+        |store: &Store, table: &str| number(store, &format!("SELECT count(*) FROM {table} WHERE key = '{key}'"));
     assert_eq!((key.len(), with_key(&source, "template")), (32, 1));
 
     let other = Store::open(&dir.path().join("other")).unwrap();
@@ -545,10 +550,19 @@ fn a_template_with_another_file_is_not_taken_for_the_backups() {
         for time in ["first", "second"] {
             let report = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
             assert_eq!(store.templates().unwrap().len(), templates, "{case}: {time}");
-            assert_eq!((report.missing_files, LostParts::of(&report.lost).template_files), (missing, missing), "{case}: {time}");
+            assert_eq!(
+                (report.missing_files, LostParts::of(&report.lost).template_files),
+                (missing, missing),
+                "{case}: {time}"
+            );
         }
-        let names: Vec<String> =
-            store.templates().unwrap().iter().flat_map(|template| &template.files).map(|file| file.filename.clone()).collect();
+        let names: Vec<String> = store
+            .templates()
+            .unwrap()
+            .iter()
+            .flat_map(|template| &template.files)
+            .map(|file| file.filename.clone())
+            .collect();
         let both = has_bytes && templates == 2;
         assert_eq!(names, if both { vec![name, "rates.txt"] } else { vec![name] }, "{case}");
     }
@@ -591,7 +605,8 @@ fn a_numbered_template_with_the_bytes_comes_before_one_without() {
 fn a_missing_file_of_another_name_makes_another_template() {
     let dir = tempfile::tempdir().unwrap();
     let source = Store::open(&dir.path().join("source")).unwrap();
-    let files = ["rates.txt", "terms.txt"].map(|name| source.store_template_file(name, "text/plain", name.as_bytes()).unwrap());
+    let files =
+        ["rates.txt", "terms.txt"].map(|name| source.store_template_file(name, "text/plain", name.as_bytes()).unwrap());
     source.save_template(None, "Quote", "", "Our rates", &files).unwrap();
     let whole = Backup::read(&export(&source, dir.path())).unwrap().data;
     let mut unknown = whole.clone();
@@ -896,7 +911,8 @@ fn equal_entries_of_one_file_are_not_merged() {
                 let report = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();
                 let (drafts, messages) = (known.drafts + report.added.drafts, known.outbox + report.added.outbox);
                 assert_eq!((drafts, messages), (4, 2), "{case}, there: {is_there}");
-                let files = "SELECT (SELECT count(*) FROM draft_attachment) + (SELECT count(*) FROM left_draft_attachment)";
+                let files =
+                    "SELECT (SELECT count(*) FROM draft_attachment) + (SELECT count(*) FROM left_draft_attachment)";
                 let expected = if changed == "the files" { 2 } else { 4 };
                 assert_eq!(number(&store, files), expected, "{case}, there: {is_there}");
                 let again = store.restore_backup(&backup, Origin::ChosenFile, NOW).unwrap();

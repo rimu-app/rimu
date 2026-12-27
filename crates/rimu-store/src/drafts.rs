@@ -3,12 +3,12 @@
 use rimu_model::{DocId, QuotedOriginal};
 use rusqlite::{params, OptionalExtension, Transaction};
 
+use crate::attached_files::{drop_sent_copies, sent_copy_rows, CopyRow, SentCopy};
 use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::draft_copies::{adopt_copy, copies_of, DraftCopy};
 use crate::error::{Result, StoreError};
 use crate::left_drafts::take_left_draft;
-use crate::attached_files::{drop_sent_copies, sent_copy_rows, CopyRow, SentCopy};
 use crate::types::AccountId;
 
 /// Row id of a saved draft.
@@ -942,7 +942,12 @@ pub(crate) fn set_reply_target(tx: &Transaction<'_>, draft: DraftId, account: Ac
 /// Inputs: the transaction, the draft, its account and the `Message-ID`
 /// of the forwarded message. Does nothing when no such message is
 /// stored. Returns an error only when the update fails.
-pub(crate) fn set_forward_target(tx: &Transaction<'_>, draft: DraftId, account: AccountId, forwarded: &str) -> Result<()> {
+pub(crate) fn set_forward_target(
+    tx: &Transaction<'_>,
+    draft: DraftId,
+    account: AccountId,
+    forwarded: &str,
+) -> Result<()> {
     tx.execute(
         "UPDATE draft SET forward_of = (SELECT id FROM message WHERE account_id = ?2 AND message_id = ?3 ORDER BY id LIMIT 1)
          WHERE id = ?1 AND EXISTS (SELECT 1 FROM message WHERE account_id = ?2 AND message_id = ?3)",

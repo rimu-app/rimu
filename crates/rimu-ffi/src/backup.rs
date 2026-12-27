@@ -765,10 +765,9 @@ mod tests {
         let read = backup_summary(file("partial.rimubackup")).unwrap();
         assert_eq!(read, BackupContents { omitted_files: Vec::new(), ..partial }, "the file does not list names");
 
-        for (name, omitted, lost) in [
-            ("partial", omitted, lost),
-            ("whole", BackupOmissions::default(), BackupLosses::default()),
-        ] {
+        for (name, omitted, lost) in
+            [("partial", omitted, lost), ("whole", BackupOmissions::default(), BackupLosses::default())]
+        {
             let rimu = Rimu::open_checked(file(&format!("into-{name}")), false).unwrap();
             let result = rimu.import_backup(file(&format!("{name}.rimubackup"))).unwrap();
             assert_eq!((result.omitted, result.lost), (omitted, lost), "{name}");

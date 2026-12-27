@@ -54,14 +54,18 @@ impl Store {
         let email = sender.and_then(|address| address.email.clone());
         self.write(|tx| {
             let Some((account, subject, old_name, old_email)) = tx
-                .query_row("SELECT account_id, subject, from_name, from_email FROM message WHERE id = ?1", [id], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                    ))
-                })
+                .query_row(
+                    "SELECT account_id, subject, from_name, from_email FROM message WHERE id = ?1",
+                    [id],
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                            row.get::<_, Option<String>>(3)?,
+                        ))
+                    },
+                )
                 .optional()?
             else {
                 return Ok(false);

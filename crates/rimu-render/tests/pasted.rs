@@ -7,10 +7,7 @@ use rimu_render::{markdown_to_email, pasted_tables_markdown};
 #[test]
 fn a_table_becomes_an_aligned_pipe_table() {
     let html = "<table><tr><td>Name</td><td>Qty</td></tr><tr><td>Apples</td><td>12</td></tr></table>";
-    assert_eq!(
-        pasted_tables_markdown(html).as_deref(),
-        Some("| Name   | Qty |\n| ------ | --- |\n| Apples | 12  |\n")
-    );
+    assert_eq!(pasted_tables_markdown(html).as_deref(), Some("| Name   | Qty |\n| ------ | --- |\n| Apples | 12  |\n"));
 }
 
 /// Without a table there is nothing to convert: the caller pastes plain text.

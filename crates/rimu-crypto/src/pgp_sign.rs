@@ -405,10 +405,7 @@ mod tests {
             other => panic!("not valid: {other:?}"),
         }
         let changed = b"Content-Type: text/plain\r\n\r\nThe contract is ready to burn.\r\n";
-        assert!(matches!(
-            verify_pgp_at(changed, armored.as_bytes(), &keys, u64::from(now) + 60),
-            PgpOutcome::Invalid
-        ));
+        assert!(matches!(verify_pgp_at(changed, armored.as_bytes(), &keys, u64::from(now) + 60), PgpOutcome::Invalid));
     }
 
     /// The hash a signature was made with, as its packet names it.

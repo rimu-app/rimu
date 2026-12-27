@@ -99,10 +99,7 @@ async fn a_batch_is_not_sent_to_a_renumbered_mailbox() {
 #[tokio::test(flavor = "multi_thread")]
 async fn sync_inside_the_undo_window_leaves_the_batch_alone() {
     let f = Fixture::new(vec![("INBOX", mailbox("", [1, 2].map(|n| (n, message(n, "")))))]).await;
-    let queued = f
-        .core
-        .mark_all_read(Scope::Mailbox(f.id("INBOX")), std::time::Duration::from_secs(3_600))
-        .unwrap();
+    let queued = f.core.mark_all_read(Scope::Mailbox(f.id("INBOX")), std::time::Duration::from_secs(3_600)).unwrap();
     assert_eq!(f.sync().await.flag_changes, 0);
     assert_eq!((unread(&f, "INBOX"), unread_on_server(&f, "INBOX").len()), (0, 2));
     f.core.undo_batch(queued.batch.unwrap()).unwrap();

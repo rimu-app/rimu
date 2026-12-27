@@ -79,8 +79,9 @@ impl OAuthProvider {
         Self {
             auth_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize".into(),
             token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token".into(),
-            scope: "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access"
-                .into(),
+            scope:
+                "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access"
+                    .into(),
             redirect_host: "localhost".into(),
             authorize_params: Vec::new(),
         }
@@ -517,9 +518,9 @@ fn token_request(url: &str, form: &[(&str, String)]) -> Result<TokenReply> {
                 Err(SyncError::Login(text))
             }
         }
-        Err(_) if provider_is_down(status, "") => Err(SyncError::Io(std::io::Error::other(format!(
-            "token endpoint is unavailable: status {status}"
-        )))),
+        Err(_) if provider_is_down(status, "") => {
+            Err(SyncError::Io(std::io::Error::other(format!("token endpoint is unavailable: status {status}"))))
+        }
         Err(_) => Err(SyncError::Protocol(format!("the token endpoint answered with status {status}"))),
     }
 }

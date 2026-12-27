@@ -80,8 +80,7 @@ pub(crate) fn reconcile_equivalent_aliases(conn: &mut rusqlite::Connection) -> r
              FROM account_address JOIN account ON account.id = account_address.account_id
              ORDER BY account.id, account_address.email",
         )?;
-        let rows =
-            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
     // For each account and mailbox, the alias that stays.

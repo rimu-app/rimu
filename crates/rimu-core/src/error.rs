@@ -96,9 +96,7 @@ fn signing_unavailable(way: &rimu_store::OutgoingSigning) -> &'static str {
         rimu_store::OutgoingSigning::Smime => {
             "The S/MIME certificates could not be read, so the message cannot be signed"
         }
-        rimu_store::OutgoingSigning::Pgp => {
-            "The PGP keys could not be read, so the message cannot be signed"
-        }
+        rimu_store::OutgoingSigning::Pgp => "The PGP keys could not be read, so the message cannot be signed",
     }
 }
 

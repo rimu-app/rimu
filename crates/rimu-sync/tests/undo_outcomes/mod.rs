@@ -103,7 +103,9 @@ fn cases() -> Vec<Case> {
     }
     // Without UIDPLUS no copy has a name, and there is nothing to undo of no
     // change.
-    all.retain(|case| (case.can.1 || case.named == [false, false]) && !(case.changes[1] == Change::Nothing && case.undone[1]));
+    all.retain(|case| {
+        (case.can.1 || case.named == [false, false]) && !(case.changes[1] == Change::Nothing && case.undone[1])
+    });
     all
 }
 
@@ -179,7 +181,9 @@ fn make(f: &Fixture, change: Change, name: &str) -> Queued {
     match change {
         Change::Nothing => Queued::Nothing,
         Change::Move => Queued::One(f.core.move_to(mailbox, note, f.id("Archive"), now).unwrap()),
-        Change::Marks => Queued::One(f.core.set_flags(mailbox, note, Flags::SEEN, Flags::FLAGGED, now).unwrap().unwrap()),
+        Change::Marks => {
+            Queued::One(f.core.set_flags(mailbox, note, Flags::SEEN, Flags::FLAGGED, now).unwrap().unwrap())
+        }
         Change::MarkAll => batch(f.core.mark_all_read(Scope::Mailbox(mailbox), now).unwrap()),
         Change::Delete => {
             let plan = f.core.deletion_plan(DeletionScope::Messages(&[(mailbox, note)])).unwrap();
@@ -310,7 +314,8 @@ async fn wrongs(case: Case) -> Vec<String> {
         there.sort();
         let words = [(Flags::ANSWERED, "\\Answered"), (Flags::FLAGGED, "\\Flagged"), (Flags::SEEN, "\\Seen")];
         let listed = f.core.store().mailbox_copies(f.id(name)).unwrap().into_iter().map(|(uid, flags)| {
-            let set: Vec<&str> = words.iter().filter(|(flag, _)| flags.contains(*flag)).map(|(_, word)| *word).collect();
+            let set: Vec<&str> =
+                words.iter().filter(|(flag, _)| flags.contains(*flag)).map(|(_, word)| *word).collect();
             (uid, set.join(" "))
         });
         let mut listed: Vec<_> = listed.collect();

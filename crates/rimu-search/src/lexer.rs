@@ -437,9 +437,7 @@ fn spell_out(items: Vec<Item>, prefix: Option<&str>, negated: bool, beside_or: b
 ///
 /// Returns true when the parts can stand without parentheses.
 fn alternatives_are_words(items: &[Item]) -> bool {
-    chains(items.to_vec()).iter().all(|chain| {
-        chain.len() == 1
-            || chain.iter().any(Item::is_real_group)
-            || positive_words(chain).is_some()
-    })
+    chains(items.to_vec())
+        .iter()
+        .all(|chain| chain.len() == 1 || chain.iter().any(Item::is_real_group) || positive_words(chain).is_some())
 }

@@ -125,9 +125,11 @@ impl Tnef {
     /// A stream with its signature, version and code page (Cyrillic, 1251).
     pub fn new() -> Self {
         let bytes = [&0x223E_9F78u32.to_le_bytes()[..], &[1, 0]].concat();
-        Self { bytes }
-            .attribute(1, 0x0008_9006, &0x0001_0000u32.to_le_bytes())
-            .attribute(1, 0x0006_9007, &[1251u32.to_le_bytes(), [0; 4]].concat())
+        Self { bytes }.attribute(1, 0x0008_9006, &0x0001_0000u32.to_le_bytes()).attribute(
+            1,
+            0x0006_9007,
+            &[1251u32.to_le_bytes(), [0; 4]].concat(),
+        )
     }
 
     /// Add an attribute. Inputs: 1 for the message or 2 for an attachment,
@@ -162,10 +164,11 @@ impl Tnef {
     /// Add an attachment as Outlook does. Inputs: its old-style name in
     /// code page 1251, its bytes and its properties. Returns the stream.
     pub fn file(self, title: &[u8], data: &[u8], props: Props) -> Self {
-        self.start_file()
-            .attribute(2, 0x0001_8010, &[title, b"\0"].concat())
-            .attribute(2, 0x0006_800F, data)
-            .attribute(2, 0x0006_9005, &props.finish())
+        self.start_file().attribute(2, 0x0001_8010, &[title, b"\0"].concat()).attribute(2, 0x0006_800F, data).attribute(
+            2,
+            0x0006_9005,
+            &props.finish(),
+        )
     }
 
     /// Add an attached message. Inputs: its name and its own stream.

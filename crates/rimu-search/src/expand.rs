@@ -116,7 +116,11 @@ impl<'a> Expander<'a> {
     /// returns true.
     ///
     /// Returns whether it did.
-    fn any_index(&self, fields: &[Field], mut f: impl FnMut(usize, &SegmentReader, &InvertedIndexReader) -> bool) -> bool {
+    fn any_index(
+        &self,
+        fields: &[Field],
+        mut f: impl FnMut(usize, &SegmentReader, &InvertedIndexReader) -> bool,
+    ) -> bool {
         self.searcher.segment_readers().iter().enumerate().any(|(ord, segment)| {
             fields.iter().any(|&field| segment.inverted_index(field).is_ok_and(|index| f(ord, segment, &index)))
         })
@@ -192,9 +196,10 @@ impl<'a> Expander<'a> {
     /// Whether a message that may be used has `term` in one of `fields`.
     fn occurs(&self, fields: &[Field], term: &str) -> bool {
         self.any_index(fields, |ord, segment, index| {
-            index.terms().get(term.as_bytes()).is_ok_and(|info| {
-                info.is_some_and(|info| self.usable(ord, segment, index, &info, 1) > 0)
-            })
+            index
+                .terms()
+                .get(term.as_bytes())
+                .is_ok_and(|info| info.is_some_and(|info| self.usable(ord, segment, index, &info, 1) > 0))
         })
     }
 

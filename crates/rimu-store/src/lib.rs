@@ -119,14 +119,14 @@ pub use rules::{
     MatchMode, RemovedRule, Rule, RuleAction, RuleActionKind, RuleCondition, RuleDraft, RuleError, RuleField, RuleId,
     RuleProblem, RuleTest,
 };
-pub use stale_index::{IndexKind, StaleEntry};
 pub use saved_searches::{SavedSearch, SavedSearchId, SavedSearchSort};
 pub use scans::{QueuedScan, ScanStart, WaitingScan, MAX_ATTEMPTS};
-pub use templates::{SaveTemplate, Template, TemplateFile, TemplateId, TEMPLATE_FILES_LIMIT};
 pub use sender_logos::{CachedLogo, LogoSource};
 pub use senders::SenderAddress;
 pub use sent_marks::{OriginalMark, SentMark};
 pub use signing_keys::{MergedPgpKey, NewPgpKey, PgpKeyAddress, PgpKeySource, StoredPgpKey};
+pub use stale_index::{IndexKind, StaleEntry};
+pub use templates::{SaveTemplate, Template, TemplateFile, TemplateId, TEMPLATE_FILES_LIMIT};
 pub use tracker_list::{CachedTrackerList, TrackerListCheck};
 pub use types::{
     Account, AccountId, AuthKind, CopyIdentity, Flags, Ingested, Location, MailKind, Mailbox, MailboxId, MailboxRole,

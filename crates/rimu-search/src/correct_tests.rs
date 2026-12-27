@@ -74,9 +74,12 @@ fn words_of_messages_that_may_not_be_used_do_not_count() {
         }
         index.commit().unwrap();
     };
-    for (case, stale, is_used) in
-        [("none", HashSet::new(), true), ("all but two", but_two, true), ("all", all, false), ("deleted", HashSet::new(), false)]
-    {
+    for (case, stale, is_used) in [
+        ("none", HashSet::new(), true),
+        ("all but two", but_two, true),
+        ("all", all, false),
+        ("deleted", HashSet::new(), false),
+    ] {
         if case == "deleted" {
             deletes(&index);
         }
@@ -87,7 +90,11 @@ fn words_of_messages_that_may_not_be_used_do_not_count() {
             expanded.terms.into_iter().skip(1).map(|e| e.term).collect::<Vec<_>>()
         };
         let names = |terms: Vec<String>| terms.iter().any(|term| term.starts_with("tablet"));
-        assert_eq!(expander.correction(&fields, "tablez", false).as_deref(), Some(if is_used { "tablet" } else { "tables" }), "{case}");
+        assert_eq!(
+            expander.correction(&fields, "tablez", false).as_deref(),
+            Some(if is_used { "tablet" } else { "tables" }),
+            "{case}"
+        );
         assert_eq!(expander.correction(&fields, "tablet", false).is_none(), is_used, "{case}");
         assert_eq!(expander.correction(&fields, "tablet", true).is_none(), is_used, "{case}");
         for (word, is_prefix) in [("tablez", false), ("tab", true), ("tablet", false), ("tablett", false)] {
@@ -114,7 +121,8 @@ fn messages_that_may_not_be_used_break_no_ties() {
     let answers = |index: &SearchIndex, stale: &HashSet<u64>| {
         let searcher = index.searcher();
         let expander = Expander::new(&searcher, stale);
-        let words = [("studii", false), ("invoica", false), ("invoicr", false), ("quo", true), ("quoz", true), ("stu", true)];
+        let words =
+            [("studii", false), ("invoica", false), ("invoicr", false), ("quo", true), ("quoz", true), ("stu", true)];
         words.map(|(word, is_prefix)| {
             (expander.correction(&fields, word, is_prefix), expander.expand(&fields, word, is_prefix, true))
         })

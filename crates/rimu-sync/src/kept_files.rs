@@ -73,8 +73,7 @@ pub(crate) async fn take<S: ImapStream>(
         let Some(size) = sizes.get(&uid).filter(|_| likely.contains(&uid)) else { continue };
         let message_id = String::from_utf8_lossy(message_id);
         let Some(raw) = blocking(|| core.store().kept_message(place.account, *size, &message_id))? else { continue };
-        let location =
-            Location { mailbox: place.mailbox, uid, flags: flags_of(fetch), modseq: fetch.modseq };
+        let location = Location { mailbox: place.mailbox, uid, flags: flags_of(fetch), modseq: fetch.modseq };
         let ingest = || core.ingest_as(&location, &raw, place.arrival);
         let ingested = match blocking(|| core.store().fenced(place.fence, ingest)) {
             Ok(Fenced::Done(ingested)) => ingested,

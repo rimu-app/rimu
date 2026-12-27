@@ -153,11 +153,8 @@ pub(crate) fn draft_of_outgoing(
     };
     // What the message was built with, when it was queued by a
     // version that kept that; else the message itself is asked.
-    let (markdown, quoted, signature) = split_sent_with_signature(
-        html.as_deref(),
-        &parsed.body_text.replace("\r\n", "\n"),
-        recorded,
-    );
+    let (markdown, quoted, signature) =
+        split_sent_with_signature(html.as_deref(), &parsed.body_text.replace("\r\n", "\n"), recorded);
     let adds_signature = footer_choice_of_sent(account, quoted.is_some(), &signature, &markdown);
     // What Undo of Cancel puts after the original again: the
     // signature as it was written; none (also for one left in the
@@ -343,11 +340,7 @@ impl Core {
     /// The body of [`Core::take_back_outgoing`] and
     /// [`Core::outgoing_to_draft_observed`], with the inputs of the second
     /// and the result of the first.
-    fn take_back_observed(
-        &self,
-        id: OutboxId,
-        checked: &mut dyn FnMut(),
-    ) -> Result<Option<(DraftId, DraftContent)>> {
+    fn take_back_observed(&self, id: OutboxId, checked: &mut dyn FnMut()) -> Result<Option<(DraftId, DraftContent)>> {
         let Some(item) = self.store().outgoing(id)? else {
             return Ok(None);
         };

@@ -818,10 +818,12 @@ mod tests {
     /// The permanent keys: of each template by name, and those its files name.
     fn permanent_keys(store: &Store) -> Vec<(String, String, Vec<String>)> {
         let read = |conn: &Connection| {
-            let mut files = conn.prepare("SELECT template_key FROM template_file WHERE template_id = ?1 ORDER BY id")?;
+            let mut files =
+                conn.prepare("SELECT template_key FROM template_file WHERE template_id = ?1 ORDER BY id")?;
             let mut stmt = conn.prepare("SELECT id, name, key FROM template ORDER BY name_key")?;
             let rows = stmt.query_map([], |row| {
-                let of_files = files.query_map([row.get::<_, i64>(0)?], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+                let of_files =
+                    files.query_map([row.get::<_, i64>(0)?], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
                 Ok((row.get(1)?, row.get(2)?, of_files))
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

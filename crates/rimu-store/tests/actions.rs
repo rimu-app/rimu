@@ -1,7 +1,10 @@
 //! Integration tests for the offline action queue.
 
 use rimu_model::ParsedMessage;
-use rimu_store::{ActionKind, Arrival, Claim, Flags, Location, MailboxId, MailboxRole, Refused, Store, StoreError, SyncCursor, ToSend, UndoneActions};
+use rimu_store::{
+    ActionKind, Arrival, Claim, Flags, Location, MailboxId, MailboxRole, Refused, Store, StoreError, SyncCursor,
+    ToSend, UndoneActions,
+};
 
 /// A store with an inbox holding message 1 (uid 5, unread) and an empty archive.
 fn fixture() -> (tempfile::TempDir, Store, MailboxId, MailboxId) {
@@ -166,7 +169,11 @@ fn a_way_back_without_a_named_copy_is_given_up_with_the_answer() {
         let copy = Location { mailbox: archive, uid: 42, flags: Flags::default(), modseq: None };
         store.link_copy(&copy, 1).unwrap();
         let given_up = usize::from(!refused);
-        assert_eq!(store.settle_undone_actions(account).unwrap(), UndoneActions { ready: 0, given_up }, "refused: {refused}");
+        assert_eq!(
+            store.settle_undone_actions(account).unwrap(),
+            UndoneActions { ready: 0, given_up },
+            "refused: {refused}"
+        );
         assert_eq!(flags_in(&store, inbox).len(), usize::from(refused), "refused: {refused}");
         assert_eq!(store.mailbox_copies(archive).unwrap().len(), 1, "refused: {refused}");
         assert!(store.pending_uids(archive).unwrap().is_empty(), "refused: {refused}");
@@ -208,7 +215,8 @@ fn a_label_is_undone_through_the_copy_it_was_changed_through() {
                 store.link_copy(&copy(mailbox, uid), 1).unwrap();
             }
             let removed = store.enqueue_remove_label(label, 1, 0, 0).unwrap();
-            let ToSend::Ready(target) = store.action_to_send(&store.due_actions(account, 0).unwrap()[0]).unwrap() else {
+            let ToSend::Ready(target) = store.action_to_send(&store.due_actions(account, 0).unwrap()[0]).unwrap()
+            else {
                 panic!("{case}: not ready")
             };
             assert_eq!((target.mailbox, target.uid), (all, 90), "{case}");

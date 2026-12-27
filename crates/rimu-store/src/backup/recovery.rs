@@ -38,11 +38,11 @@ use super::data::{AccountData, LocalData, TemplateData, TemplateFileData};
 use super::error::BackupError;
 use super::format::Backup;
 use super::omissions::LostFiles;
-use super::{recovery_drafts, recovery_outbox, recovery_parts, recovery_rules, recovery_templates, recovery_unplaced};
-use super::{recovery_unplaced::UnsentAsDraft, validate};
 use super::restore::{message_file, Origin, RestoreReport};
 use super::snapshot::{tables, Snapshot, UnreadRows};
 use super::summary::Counts;
+use super::{recovery_drafts, recovery_outbox, recovery_parts, recovery_rules, recovery_templates, recovery_unplaced};
+use super::{recovery_unplaced::UnsentAsDraft, validate};
 use crate::blobs::{BlobStore, ContentHash};
 use crate::db::{Store, BLOBS_DIR, DB_NAME, TEMPLATE_FILES_DIR};
 use crate::error::StoreError;
@@ -226,9 +226,7 @@ fn lock(work: &Path) -> Result<File, BackupError> {
     let file = File::create(&path).map_err(|e| BackupError::io(&path, e))?;
     match file.try_lock() {
         Ok(()) => Ok(file),
-        Err(std::fs::TryLockError::WouldBlock) => {
-            Err(StoreError::in_use("another recovery is running").into())
-        }
+        Err(std::fs::TryLockError::WouldBlock) => Err(StoreError::in_use("another recovery is running").into()),
         Err(std::fs::TryLockError::Error(e)) => Err(BackupError::io(&path, e)),
     }
 }
@@ -568,11 +566,7 @@ fn has_gaps(data: &LocalData) -> bool {
 ///
 /// Inputs: the backup, the message files, where they go, and that directory.
 /// Returns what [`fetch_files`] does.
-fn files_on_disk(
-    backup: &mut Backup,
-    messages: &BlobStore,
-    directory: &Path,
-) -> Result<Vec<ContentHash>, BackupError> {
+fn files_on_disk(backup: &mut Backup, messages: &BlobStore, directory: &Path) -> Result<Vec<ContentHash>, BackupError> {
     let mut fetched = Vec::new();
     for file in backup.data.templates.iter_mut().flat_map(|template| &mut template.files) {
         if backup.files.contains_key(&file.file) {
@@ -792,8 +786,7 @@ fn keep_message_files(store: &Store, work: &Path, messages: &BlobStore, now: i64
             store.write(|tx| list_kept_files(tx, &mut files, now))?;
         }
     }
-    let count: i64 =
-        store.read(|conn| Ok(conn.query_row("SELECT count(*) FROM kept_file", [], |row| row.get(0))?))?;
+    let count: i64 = store.read(|conn| Ok(conn.query_row("SELECT count(*) FROM kept_file", [], |row| row.get(0))?))?;
     Ok(count as usize)
 }
 

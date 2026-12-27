@@ -106,7 +106,10 @@ Content-Transfer-Encoding: 7bit\r\n\r\nThe invoice looks right.\r\n";
 The invoice looks right.\r\n"
         );
         // Bare line feeds become CRLF: the form signatures are made over.
-        assert_eq!(signable_entity(b"Subject: x\nContent-Type: text/plain\n\nhi\n"), b"Content-Type: text/plain\r\n\r\nhi\r\n");
+        assert_eq!(
+            signable_entity(b"Subject: x\nContent-Type: text/plain\n\nhi\n"),
+            b"Content-Type: text/plain\r\n\r\nhi\r\n"
+        );
     }
 
     #[test]

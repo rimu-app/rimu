@@ -324,9 +324,8 @@ pub(super) fn clean_name(name: &str) -> String {
 /// [`PLAIN_BYTES`].
 fn clean_file(name: &mut String, mime: &mut String) {
     *name = clean_name(name);
-    let token = |part: &str| {
-        !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&b))
-    };
+    let token =
+        |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&b));
     if !mime.split_once('/').is_some_and(|(kind, sub)| token(kind) && token(sub)) {
         *mime = PLAIN_BYTES.into();
     }
@@ -482,10 +481,7 @@ mod tests {
 
     #[test]
     fn lists_no_backup_has_are_refused() {
-        let mut data = LocalData {
-            blocked_senders: vec![SenderData::default(); MAX_ITEMS + 1],
-            ..Default::default()
-        };
+        let mut data = LocalData { blocked_senders: vec![SenderData::default(); MAX_ITEMS + 1], ..Default::default() };
         assert!(matches!(clean(&mut data), Err(BackupError::TooLarge)));
         let mut data = LocalData { accounts: vec![AccountData::default(); MAX_ACCOUNTS + 1], ..Default::default() };
         assert!(matches!(clean(&mut data), Err(BackupError::TooLarge)));
