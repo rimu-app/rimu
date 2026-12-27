@@ -65,6 +65,21 @@ final class ResultFolderTests: XCTestCase {
         XCTAssertEqual(ResultFolder.of([2], in: work)?.title, "Clients / A/B")
     }
 
+    /// Folders of one account with different delimiters: each is split at its own, also in full.
+    func testFoldersWithDifferentDelimiters() {
+        let account: AccountInfo = account([]).account
+        let infos: [MailboxInfo] = [("A/B", "/"), ("Shared.A/B", ".")].enumerated().map { index, folder in
+            MailboxInfo(
+                id: Int64(index + 1), accountId: 1, name: folder.0, kind: .folder, total: 0, unread: 0, delimiter: folder.1)
+        }
+        for mailboxes in [infos, infos.reversed()] {
+            let work: AccountSection = AccountSection(account: account, mailboxes: mailboxes)
+            XCTAssertEqual(ResultFolder.of([2], in: work)?.texts, ["A/B"])
+            XCTAssertEqual(ResultFolder.of([2], in: work)?.title, "Shared / A/B")
+            XCTAssertEqual(ResultFolder.of([1], in: work)?.title, "A / B")
+        }
+    }
+
     /// With an archive folder in the account, mail that only All Mail has is not archived: `in:archive` does not find it.
     func testAllMailBesideAnArchive() {
         for usesLabels in [false, true] {
