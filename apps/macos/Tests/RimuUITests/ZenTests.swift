@@ -197,4 +197,19 @@ final class ZenTests: XCTestCase {
             XCTAssertEqual(model.zenAttachments, text)
         }
     }
+
+    /// The samples of a snapshot run are never saved, whatever their state.
+    func testSnapshotSamplesAreNotSaved() async throws {
+        for state in ZenSnapshotSample.State.allCases {
+            let service: FakeMailService = QuickReplyFixtures.makeService()
+            let app: AppModel = await QuickReplyFixtures.makeModel(service, autosaveDelay: .zero)
+            await ZenSnapshotSample.show(state, in: app)
+            let compose: ComposeModel = try XCTUnwrap(app.compose.models.values.first, state.rawValue)
+            XCTAssertTrue(compose.isZen, state.rawValue)
+            XCTAssertFalse(compose.isUntouched, state.rawValue)
+            await compose.saveNow()
+            await app.compose.closeWindow(compose)
+            XCTAssertEqual(try service.drafts().count, 0, state.rawValue)
+        }
+    }
 }

@@ -9,7 +9,7 @@ extension ComposeModel {
     /// window opened, or it is already a saved draft (keep it in sync). Not
     /// one without an account that the user emptied.
     public var shouldSave: Bool {
-        guard !isDiscarded else {
+        guard !isDiscarded, !isSample else {
             return false
         }
         switch phase {

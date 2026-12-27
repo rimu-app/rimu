@@ -49,6 +49,7 @@ enum ZenSnapshotSample {
         guard let compose = model.compose.models.first(where: { !before.contains($0.key) })?.value else {
             return
         }
+        compose.isSample = true
         var draft: ComposeDraft = compose.draft
         switch state {
         case .reply, .replyOpen:

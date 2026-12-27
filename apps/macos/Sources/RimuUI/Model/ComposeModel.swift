@@ -290,6 +290,8 @@ public final class ComposeModel: Identifiable {
     public let attachmentWarning: AttachmentWarning = AttachmentWarning()
     /// The templates: the menu's list and state, and the app's part of its commands.
     public let templates: ComposeTemplates = ComposeTemplates()
+    /// Development snapshots only: a sample, which is never saved.
+    @ObservationIgnored var isSample: Bool = false
     /// Vim mode of the text, while that is on. Tests give one with its own clipboard.
     @ObservationIgnored var vim: VimState = VimState() {
         didSet { vim.images = self }
