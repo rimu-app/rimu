@@ -14,6 +14,7 @@ use rimu_render::{
 const OUTLOOK_MAC: &str = include_str!("fixtures/quotes/outlook_mac.html");
 const OUTLOOK_WINDOWS: &str = include_str!("fixtures/quotes/outlook_windows.html");
 const OUTLOOK_WEB: &str = include_str!("fixtures/quotes/outlook_web.html");
+const OUTLOOK_WEB_MANY_RECIPIENTS: &str = include_str!("fixtures/quotes/outlook_web_many_recipients.html");
 const GMAIL: &str = include_str!("fixtures/quotes/gmail.html");
 const GMAIL_FORWARD: &str = include_str!("fixtures/quotes/gmail_forward.html");
 const GMAIL_REUSED_MESSAGE: &str = include_str!("fixtures/quotes/gmail_reused_message.html");
@@ -22,14 +23,15 @@ const APPLE_MAIL: &str = include_str!("fixtures/quotes/apple_mail.html");
 const APPLE_FORWARD: &str = include_str!("fixtures/quotes/apple_forward.html");
 const THUNDERBIRD: &str = include_str!("fixtures/quotes/thunderbird.html");
 
-/// Renders `html` with the given quote handling and returns the `<body>` part.
+/// Renders `html` as sent with the given quote handling and returns the `<body>` part.
 fn body_with(html: &str, quotes: Quotes) -> String {
-    let policy = ContentPolicy {
-        remote_content: RemoteContent::Block,
-        trackers: &TrackerList::bundled(),
-        quotes,
-        layout: Layout::AsSent,
-    };
+    body_in(html, quotes, Layout::AsSent)
+}
+
+/// Renders `html` with the given quote handling and layout and returns the `<body>` part.
+fn body_in(html: &str, quotes: Quotes, layout: Layout) -> String {
+    let policy =
+        ContentPolicy { remote_content: RemoteContent::Block, trackers: &TrackerList::bundled(), quotes, layout };
     let document = render_html(html, &policy).document;
     let tag = document.find("<body").expect("body");
     let start = tag + document[tag..].find('>').expect("body tag end") + 1;
@@ -165,6 +167,7 @@ fn folding_only_adds_the_wrappers() {
         OUTLOOK_MAC,
         OUTLOOK_WINDOWS,
         OUTLOOK_WEB,
+        OUTLOOK_WEB_MANY_RECIPIENTS,
         GMAIL,
         GMAIL_FORWARD,
         GMAIL_INLINE_REPLY,
@@ -222,6 +225,68 @@ fn outlook_on_the_web_folds_the_rule_with_the_header() {
     assert_quotes(&body, &[(1, "From: Kofi Mensah <kofi@harborlegal.example> Sent: Monday, December 7, 2026")]);
     assert!(body.contains(&format!("{QUOTE_OPEN_PREFIX}1{QUOTE_OPEN_SUFFIX}<hr")), "{body}");
     assert_eq!(visible_text(&body), "The contract draft is attached, comments are welcome until Friday.");
+}
+
+/// Outlook links every address, so a long Cc line puts dozens of pieces of
+/// text between `From:` and `Subject:`. The header block is known by its
+/// lines, however many people they name.
+#[test]
+fn outlook_header_with_many_linked_recipients_is_folded() {
+    let body = folded(OUTLOOK_WEB_MANY_RECIPIENTS);
+    assert_quotes(&body, &[(1, "From: Kofi Mensah < kofi@harborlegal.example > Sent: Monday, December 7, 2026")]);
+    assert!(body.contains(&format!("{QUOTE_OPEN_PREFIX}1{QUOTE_OPEN_SUFFIX}<hr")), "{body}");
+    assert_eq!(visible_text(&body), "The samples left our warehouse this morning. Best regards, Aiko Tanaka");
+}
+
+/// The forwarded message itself stays open when its header names many people.
+#[test]
+fn a_forward_with_many_linked_recipients_is_not_folded() {
+    let body = body_with(OUTLOOK_WEB_MANY_RECIPIENTS, Quotes::Fold { is_forward: true });
+    assert_eq!(body, kept(OUTLOOK_WEB_MANY_RECIPIENTS));
+    let named = OUTLOOK_WEB_MANY_RECIPIENTS.replace("<b>From:</b>", "Forwarded message<br><b>From:</b>");
+    assert_eq!(folded(&named), kept(&named));
+}
+
+/// The sender's own text may use the words of a header block: labels lines
+/// apart, or in the middle of a line, do not make one.
+#[test]
+fn own_text_with_header_words_is_not_folded() {
+    let links = "<a href=\"https://fair.example\">stand</a> and ".repeat(20);
+    let lines = "<div>One more line about the stand.</div>".repeat(24);
+    for html in [
+        format!("<p>Hello</p><div>From: the station, walk past {links}</div>{lines}<div>Date: Monday</div><div>Subject: open</div>"),
+        format!("<p>Hello</p><div>From: the {links}<b>date:</b> Monday, <b>subject:</b> open</div><p>Bye</p>"),
+    ] {
+        assert_eq!(folded(&html), kept(&html));
+    }
+}
+
+/// The sender's own plan can have "From", "Date" and "Subject" lines. What is
+/// between them names no people, so it is no header block.
+#[test]
+fn own_lines_with_header_labels_and_other_text_between_are_not_folded() {
+    let links: Vec<String> =
+        (1..=13).map(|i| format!("<a href=\"https://transit.example/{i}\">Route {i}</a>")).collect();
+    let links = links.join(", ");
+    let ending = "<p>Date: Monday</p><p>Subject: Planning the new routes</p><p>Please bring your route map.</p>";
+    for between in
+        [format!("<p>{links}</p>"), format!("<p>To: {links}</p>"), format!("<p>To: the fair</p><p>{links}</p>")]
+    {
+        let html = format!("<p>Here is the meeting plan.</p><p>From: Central Station</p>{between}{ending}");
+        for layout in [Layout::AsSent, Layout::Simplified] {
+            let quotes = Quotes::Fold { is_forward: false };
+            assert_eq!(body_in(&html, quotes, layout), body_in(&html, Quotes::Keep, layout), "{html}");
+        }
+    }
+    for first in ["", "To: the fair\n"] {
+        let routes: String = (1..=7)
+            .map(|i| format!("For route {i}, email route{i}@transit.example with accessibility questions.\n"))
+            .collect();
+        let text = format!(
+            "Here is the meeting plan.\n\nFrom: Central Station\n{first}{routes}Date: Monday\nSubject: Planning the new routes\n\nPlease bring your route map.\n"
+        );
+        assert_eq!(plain(&text, FOLD), plain(&text, Quotes::Keep), "{text}");
+    }
 }
 
 #[test]
@@ -383,6 +448,21 @@ fn plain_text_folds_from_an_outlook_header() {
     assert!(quotes[1].text.starts_with("From: Ingrid Olsen"));
     assert_eq!(visible_text(&body), "Thursday at ten.");
     assert_eq!(unfolded(&body), plain(text, Quotes::Keep));
+}
+
+/// A long Cc list is wrapped over many lines of a plain-text header block.
+#[test]
+fn plain_text_folds_a_header_with_a_wrapped_recipient_list() {
+    let cc: Vec<String> = (1..=12).map(|i| format!("Guest {i} <guest{i}@fair.example>")).collect();
+    let header = format!(
+        "From: Kofi Mensah <kofi@harborlegal.example>\nSent: Monday\nTo: Aiko Tanaka\nCc: {}\nSubject: Samples",
+        cc.join(";\n ")
+    );
+    let text = format!("They left today.\n\n{header}\n\nWhen will they ship?\n");
+    let body = plain(&text, FOLD);
+    assert_eq!(quotes_in(&body).iter().map(|q| q.level).collect::<Vec<_>>(), [1]);
+    assert_eq!(visible_text(&body), "They left today.");
+    assert_eq!(plain(&text, Quotes::Fold { is_forward: true }), plain(&text, Quotes::Keep));
 }
 
 #[test]

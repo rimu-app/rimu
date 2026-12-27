@@ -24,6 +24,8 @@
 //!   Portuguese, Italian, Dutch, Russian and the Scandinavian languages),
 //!   from the block's first line (and the rule above it) to the end of the
 //!   element that holds it, because Outlook does not wrap the quoted text.
+//!   It may name any number of people; other text between its lines makes
+//!   it the sender's own.
 //! * Yahoo (`div.yahoo_quoted`), Proton (`.protonmail_quote`) and Outlook
 //!   mobile (`#mail-editor-reference-message-container`).
 //!
@@ -117,6 +119,33 @@ pub const DATE_LABELS: &[&str] = &[
 pub const SUBJECT_LABELS: &[&str] =
     &["subject", "betreff", "objet", "asunto", "assunto", "oggetto", "onderwerp", "тема", "emne", "ämne"];
 
+/// "To" and "Cc" labels, lower-case, without the colon.
+const RECIPIENT_LABELS: &[&str] = &[
+    "to",
+    "an",
+    "à",
+    "a",
+    "para",
+    "aan",
+    "кому",
+    "til",
+    "till",
+    "do",
+    "cc",
+    "bcc",
+    "cci",
+    "cco",
+    "ccn",
+    "kopie",
+    "copie",
+    "copia",
+    "cópia",
+    "kopi",
+    "kopia",
+    "копия",
+    "dw",
+];
+
 /// Phrases that introduce a forwarded message, lower-case.
 pub const FORWARD_PHRASES: &[&str] = &[
     "forwarded message",
@@ -130,8 +159,45 @@ pub const FORWARD_PHRASES: &[&str] = &[
     "пересланное сообщение",
 ];
 
-/// How many pieces of text after a "From" label may hold the other labels.
+/// How many pieces of text after a "From" label may hold the other labels,
+/// however they are laid out.
 const HEADER_LOOKAHEAD: usize = 24;
+
+/// How many lines after a plain-text "From" line may hold the other labels,
+/// whatever the lines between them say.
+const PLAIN_HEADER_LINES: usize = 6;
+
+/// The most words of a name in a list of people.
+const MAX_NAME_WORDS: usize = 6;
+
+/// Elements that start a new line of text and end it.
+const LINE_ELEMENTS: &[&str] = &[
+    "address",
+    "article",
+    "blockquote",
+    "center",
+    "dd",
+    "div",
+    "dl",
+    "dt",
+    "footer",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "li",
+    "main",
+    "ol",
+    "p",
+    "pre",
+    "section",
+    "table",
+    "tr",
+    "ul",
+];
 
 /// One node of the scanned body.
 #[derive(Debug)]
@@ -489,6 +555,151 @@ fn element_quotes(tree: &Tree<'_>) -> (Vec<Span>, Vec<usize>) {
     (spans, holders)
 }
 
+/// For each piece of text, the line it is on and whether it is the first of
+/// that line.
+///
+/// Inputs: the tree and the indexes of its visible text nodes, in order. A
+/// line ends at a `<br>`, a rule and the edges of a block element
+/// ([`LINE_ELEMENTS`]). Returns one entry per text node; lines without text
+/// are not counted.
+fn text_lines(tree: &Tree<'_>, texts: &[usize]) -> Vec<(usize, bool)> {
+    let mut breaks: Vec<usize> = Vec::new();
+    for node in tree.nodes.iter().skip(1).filter(|n| !n.is_text) {
+        if matches!(node.name.as_str(), "br" | "hr") {
+            breaks.push(node.start);
+        } else if LINE_ELEMENTS.contains(&node.name.as_str()) {
+            breaks.extend([node.start, node.close_start]);
+        }
+    }
+    breaks.sort_unstable();
+    let mut breaks = breaks.into_iter().peekable();
+    let mut line = 0;
+    texts
+        .iter()
+        .enumerate()
+        .map(|(position, &text)| {
+            let mut is_first = position == 0;
+            while breaks.next_if(|&at| at <= tree.nodes[text].start).is_some() {
+                is_first = true;
+            }
+            if is_first {
+                line += 1;
+            }
+            (line, is_first)
+        })
+        .collect()
+}
+
+/// Whether lines are an Outlook header block, however many people it names.
+///
+/// Input: the lines from the "From" line on, normalized. A block has a "Date"
+/// and a "Subject" line, and up to the later of the two nothing but them and
+/// "From", "To" and "Cc" fields that name people ([`names_people`]). These
+/// can be wrapped over any number of lines. Returns `false` for any other
+/// text in between: it is the sender's own.
+fn is_header_block(lines: impl Iterator<Item = impl AsRef<str>>) -> bool {
+    let mut people: Option<String> = None;
+    let (mut has_date, mut has_subject) = (false, false);
+    for (index, line) in lines.enumerate() {
+        let line = line.as_ref();
+        if line.is_empty() {
+            continue;
+        }
+        if index > 0 && starts_with_label(line, FROM_LABELS) {
+            return false;
+        }
+        let is_date = starts_with_label(line, DATE_LABELS);
+        let is_subject = starts_with_label(line, SUBJECT_LABELS);
+        if index == 0 || is_date || is_subject || starts_with_label(line, RECIPIENT_LABELS) {
+            if people.take().is_some_and(|field| !names_people(&field)) {
+                return false;
+            }
+            has_date |= is_date;
+            has_subject |= is_subject;
+            if has_date && has_subject {
+                return true;
+            }
+            if !is_date && !is_subject {
+                people = line.split_once(':').map(|(_, field)| field.to_string());
+            }
+        } else if let Some(field) = &mut people {
+            field.push(' ');
+            field.push_str(line);
+        } else {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether the text of a "From", "To" or "Cc" field is a list of people.
+///
+/// Input: the text after the label, its lines joined. Every entry is a name
+/// of a few words, an address, or a name with the address in brackets.
+/// Without any address a list is known by its semicolons; otherwise it is one
+/// name, which can be written with a comma ("Berg, Anna").
+fn names_people(field: &str) -> bool {
+    let entries: Vec<&str> = field.split([',', ';']).filter(|entry| !entry.trim().is_empty()).collect();
+    entries.iter().all(|entry| is_person(entry)) && (field.contains(['@', ';']) || entries.len() <= 2)
+}
+
+/// Whether an entry of a list of people is a name, an address or both.
+///
+/// Input: the entry. What is in `<…>`, `[…]` or `(…)` goes with the name. An
+/// address outside of them is the whole entry, so a sentence with an address
+/// is none.
+fn is_person(entry: &str) -> bool {
+    let mut depth = 0_usize;
+    let name: String = entry
+        .chars()
+        .filter(|c| {
+            match c {
+                '<' | '[' | '(' => depth += 1,
+                '>' | ']' | ')' => {
+                    depth = depth.saturating_sub(1);
+                    return false;
+                }
+                _ => {}
+            }
+            depth == 0
+        })
+        .collect();
+    let words = name.split_whitespace().count();
+    words <= if name.contains('@') { 1 } else { MAX_NAME_WORDS }
+}
+
+/// The pieces of text that start an Outlook header block.
+///
+/// Inputs: the tree and the indexes of its visible text nodes, in order. A
+/// block is a "From" label with a "Date" and a "Subject" label within
+/// [`HEADER_LOOKAHEAD`] pieces of text after it, or lines that are nothing
+/// but such a block ([`is_header_block`]). Returns positions in `texts`, in
+/// order.
+fn header_starts(tree: &Tree<'_>, texts: &[usize]) -> Vec<usize> {
+    let places = text_lines(tree, texts);
+    let mut raw: Vec<String> = Vec::new();
+    for (&text, &(_, is_first)) in texts.iter().zip(&places) {
+        if is_first {
+            raw.push(String::new());
+        }
+        if let Some(line) = raw.last_mut() {
+            line.push_str(&tree.body[tree.nodes[text].start..tree.nodes[text].end]);
+        }
+    }
+    let lines: Vec<String> = raw.iter().map(|line| normalize(line)).collect();
+    let labels: Vec<String> = texts.iter().map(|&text| tree.label_text(text)).collect();
+    let starts_block = |position: usize| {
+        if !starts_with_label(&labels[position], FROM_LABELS) {
+            return false;
+        }
+        let following = &labels[position + 1..texts.len().min(position + 1 + HEADER_LOOKAHEAD)];
+        let has = |wanted: &[&str]| following.iter().any(|text| starts_with_label(text, wanted));
+        let (line, is_first) = places[position];
+        (has(DATE_LABELS) && has(SUBJECT_LABELS)) || (is_first && is_header_block(lines[line - 1..].iter()))
+    };
+    (0..texts.len()).filter(|&position| starts_block(position)).collect()
+}
+
 /// The quoted messages that start with an Outlook header block.
 ///
 /// Inputs: the tree and the elements that already hold a quote. Each block
@@ -499,17 +710,8 @@ fn header_quotes(tree: &Tree<'_>, holders: &[usize]) -> Vec<Span> {
     let texts: Vec<usize> =
         tree.nodes.iter().enumerate().filter(|(_, n)| n.is_text && n.has_text).map(|(i, _)| i).collect();
     let mut spans = Vec::new();
-    for (position, &text) in texts.iter().enumerate() {
-        if !starts_with_label(&tree.label_text(text), FROM_LABELS) {
-            continue;
-        }
-        let following: Vec<String> =
-            texts[position + 1..].iter().take(HEADER_LOOKAHEAD).map(|&i| tree.label_text(i)).collect();
-        let has_date = following.iter().any(|t| starts_with_label(t, DATE_LABELS));
-        let has_subject = following.iter().any(|t| starts_with_label(t, SUBJECT_LABELS));
-        if !has_date || !has_subject {
-            continue;
-        }
+    for position in header_starts(tree, &texts) {
+        let text = texts[position];
         if position > 0 && is_forward_phrase(&tree.label_text(texts[position - 1])) {
             continue;
         }
@@ -655,7 +857,8 @@ fn plain_lines(text: &str) -> Vec<Line<'_>> {
 
 /// Whether a plain-text line starts an Outlook quote: an "Original
 /// Message" rule, or a `From:` line with `Sent:`/`Date:` and `Subject:`
-/// lines close below it.
+/// lines in the next [`PLAIN_HEADER_LINES`] lines or in one header block with
+/// it ([`is_header_block`]).
 ///
 /// Inputs: the lines and the line's index. Returns `true` for a start that
 /// is not a forward.
@@ -668,9 +871,11 @@ fn plain_header_at(lines: &[Line<'_>], index: usize) -> bool {
     if !starts_with_label(&text, FROM_LABELS) {
         return false;
     }
-    let below: Vec<String> = lines[index + 1..].iter().take(6).map(|l| l.text.to_lowercase()).collect();
-    let complete = below.iter().any(|t| starts_with_label(t, DATE_LABELS))
-        && below.iter().any(|t| starts_with_label(t, SUBJECT_LABELS));
+    let below: Vec<String> =
+        lines[index + 1..].iter().take(PLAIN_HEADER_LINES).map(|l| l.text.to_lowercase()).collect();
+    let has = |wanted: &[&str]| below.iter().any(|text| starts_with_label(text, wanted));
+    let complete = (has(DATE_LABELS) && has(SUBJECT_LABELS))
+        || is_header_block(lines[index..].iter().map(|l| l.text.to_lowercase()));
     let forwarded = lines[..index]
         .iter()
         .rev()
@@ -840,6 +1045,46 @@ mod tests {
     fn a_header_block_inside_a_paragraph_is_left_alone() {
         let body = "<p>new<br>From: a<br>Sent: b<br>Subject: c<br>old</p>";
         assert_eq!(fold_html(body, false), body);
+    }
+
+    #[test]
+    fn text_lines_break_at_blocks_and_br_only() {
+        let body = "<div>a <b>b</b><br>c</div>d<p>e<a href=\"x\">f</a></p>";
+        let tree = Tree::parse(body);
+        let texts: Vec<usize> = (1..tree.nodes.len()).filter(|&i| tree.nodes[i].has_text).collect();
+        let lines = text_lines(&tree, &texts);
+        assert_eq!(lines, [(1, true), (1, false), (2, true), (3, true), (4, true), (4, false)]);
+    }
+
+    #[test]
+    fn a_list_of_people_is_told_from_a_sentence() {
+        for people in [
+            "",
+            " kofi@fair.example",
+            " berg, anna",
+            " anna berg (harbor legal, sales); 'bob smith'",
+            " \"berg, anna\" <anna@fair.example<mailto:anna@fair.example>>, bob [mailto:bob@fair.example]",
+            " anna@fair.example <anna@fair.example>; bob@fair.example;",
+        ] {
+            assert!(names_people(people), "{people}");
+        }
+        for text in [
+            " route 1, route 2, route 3",
+            " for route 1, email one@fair.example with questions.",
+            " bob@fair.example; please bring your route map to the meeting",
+        ] {
+            assert!(!names_people(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_header_block_ends_at_text_of_another_kind() {
+        let block = ["from: kofi", "sent: monday", "to: anna <a@fair.example>;", "bob <b@fair.example>", "subject: x"];
+        assert!(is_header_block(block.iter()));
+        assert!(is_header_block(["from: kofi", "", "subject: x", "date: monday"].iter()));
+        assert!(!is_header_block(block[..4].iter()), "no subject");
+        assert!(!is_header_block(["from: kofi", "sent: monday", "see you there", "subject: x"].iter()));
+        assert!(!is_header_block(["from: kofi", "sent: monday", "from: anna", "subject: x"].iter()));
     }
 
     #[test]
