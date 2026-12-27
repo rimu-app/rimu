@@ -15,25 +15,35 @@ before changing it. To build and run it first, see the
 
 ## Before you start
 
-- `swift` does not notice changes to the core. Run `./build-core.sh` after each.
-- Only one process can open a data directory at a time.
-- `swift run` has no app bundle. Such a run has no icon, no notifications and no
-  updates, is not in Spotlight, and cannot be the default mail app.
-- Only the packaged app on its own data feeds Spotlight, unless
-  `RIMU_SPOTLIGHT=1` is set. So a test run cannot replace your entries.
-- Every call into the core blocks, so models make them off the main thread
-  (`Background.run`).
-- Each command is a case of `MailCommand`, which holds its title, icon,
-  shortcuts and menu. The menus, the keyboard and the command palette read it,
-  so a new command goes there first.
-- The app keeps two web views ready and empties them between messages, because
-  building one is slow. One that was allowed remote content is never reused:
-  WebKit cannot remove everything it remembers about a server.
+`swift` does not notice changes to the core, so run `./build-core.sh` after
+each. Only one process can open a data directory at a time.
 
-**Where secrets are.** Passwords and refresh tokens are in the login Keychain
-(service `app.rimu.mail`, one item for each address), whichever data directory
-is used. When the Keychain has none, the app reads
-`<data dir>/dev-secrets/<address>`, which is meant for development only.
+`swift run` has no app bundle. Such a run has no icon, no notifications and no
+updates, is not in Spotlight, and cannot be the default mail app.
+
+Only the packaged app on its own data adds mail to Spotlight, so a test run
+cannot replace your entries. `RIMU_SPOTLIGHT=1` changes that.
+
+### In the code
+
+Every call into the core blocks, so models make them off the main thread
+(`Background.run`).
+
+Each command is a case of `MailCommand`, which holds its title, icon, shortcuts
+and menu. The menus, the keyboard and the command palette read it, so a new
+command goes there first.
+
+The app keeps two web views ready and empties them between messages, because
+building one is slow. One that was allowed remote content is never reused:
+WebKit cannot remove everything it remembers about a server.
+
+### Where secrets are
+
+Passwords and refresh tokens are in the login Keychain (service `app.rimu.mail`,
+one item for each address), whichever data directory is used. When the Keychain
+has none, the app reads `<data dir>/dev-secrets/<address>`, which is meant for
+development only.
+
 OpenPGP keys are in the Keychain too (service `app.rimu.mail.pgp`). With
 `RIMU_DATA` set they are files in `dev-secrets`, and no S/MIME certificates are
 read.
@@ -44,11 +54,13 @@ read.
 swift test
 ```
 
-Most tests run against `FakeMailService`; a few open the real core on a
+Most tests run against `FakeMailService`. A few open the real core on a
 temporary directory or load mail into a real `WKWebView`. None reaches a mail
-server or uses the system Keychain. The `CommandPair` tests check that two
-commands given at once do the same as one after the other. They take one of
-each kind; `RIMU_ALL_PAIRS=1 swift test --filter CommandPair` takes them all.
+server or uses the system Keychain.
+
+The `CommandPair` tests check that two commands given at once do the same as one
+after the other. They take one of each kind. To run every pair, use
+`RIMU_ALL_PAIRS=1 swift test --filter CommandPair`.
 
 The packaging and release scripts have tests too:
 
@@ -65,26 +77,33 @@ clicking and without the screen recording permission:
 RIMU_DATA="$(mktemp -d)" RIMU_SNAPSHOT_DIR=/tmp/shots RIMU_SNAPSHOT_KEYS=c swift run Rimu
 ```
 
-It photographs the main window, types the keys, photographs every window and
-web view, and quits. An empty data directory shows the empty states. To show
-mail, use a copy of a data directory, since some sample states write to it.
-Such a run refuses the app's own data, keeps its preferences in memory, reads
-no passwords or keys, and starts no sync or other background work. It can still
-use the network in two cases: images load in mail from a sender the copied data
-always allows, or after "Load once", and `RIMU_SNAPSHOT_TRANSLATION=translate`
+It photographs the main window, types the keys, photographs every window and web
+view, and quits.
+
+An empty data directory shows the empty states. To show mail, use a copy of a
+data directory, since some sample states write to it. The app's own data is
+refused.
+
+Such a run reads no passwords or keys and starts no sync. It can still use the
+network in two cases. Images load in mail from a sender the copied data always
+allows, or after "Load once". And `RIMU_SNAPSHOT_TRANSLATION=translate`
 downloads a missing language model.
 
 | Variable | Effect |
 | --- | --- |
-| `RIMU_SNAPSHOT_DIR` | The folder for the pictures; this turns the mode on |
+| `RIMU_SNAPSHOT_DIR` | The folder for the pictures. Setting it turns the mode on |
 | `RIMU_SNAPSHOT_KEYS` | Keys to type: `j` opens the first message, `↓` `↑` `→` `←` are the arrows, `⌘` holds Command for the next key |
-| `RIMU_SNAPSHOT_SETTLE` | Seconds to wait after the keys; a short wait catches the undo bar |
-| `RIMU_SNAPSHOT_APPEARANCE`, `RIMU_SNAPSHOT_THEME`, `RIMU_SNAPSHOT_TEXT_SIZE` | `light` or `dark`; a theme by name; `small`, `default`, `large` or `larger` |
-| `RIMU_SNAPSHOT_WINDOW_SIZE`, `RIMU_SNAPSHOT_SETTINGS` | The main window's size, such as `1440x900`; a pane of Settings to open, such as `accounts` |
+| `RIMU_SNAPSHOT_SETTLE` | Seconds to wait after the keys. A short wait catches the undo bar |
+| `RIMU_SNAPSHOT_APPEARANCE` | `light` or `dark` |
+| `RIMU_SNAPSHOT_THEME` | A theme by name |
+| `RIMU_SNAPSHOT_TEXT_SIZE` | `small`, `default`, `large` or `larger` |
+| `RIMU_SNAPSHOT_WINDOW_SIZE` | The main window's size, such as `1440x900` |
+| `RIMU_SNAPSHOT_SETTINGS` | A pane of Settings to open, such as `accounts` |
 
-Many more show one feature in a sample state, such as a failed send. The
-comment at the top of [DevSnapshot.swift](../apps/macos/Sources/RimuUI/App/DevSnapshot.swift)
-lists them.
+Many more show one feature in a sample state, such as a failed send. The comment
+at the top of
+[DevSnapshot.swift](../apps/macos/Sources/RimuUI/App/DevSnapshot.swift) lists
+them.
 
 ## Icons and themes
 
@@ -95,7 +114,7 @@ export of the design file. A test compares the two. After changing the JSON:
 python3 scripts/gen_icons.py
 ```
 
-The app icon, the crown of a rimu tree, is `Packaging/Rimu.icon`; open it with
+The app icon, the crown of a rimu tree, is `Packaging/Rimu.icon`. Open it with
 Icon Composer, which comes with Xcode.
 
 The colours of the built-in themes are in `scripts/themes`. `theme-tokens.json`
@@ -119,8 +138,8 @@ on their usual backgrounds. Tests check it.
 
 ### Microsoft
 
-A build from this repository has no Microsoft client id, so its Outlook button is
-disabled. To get one, register an application in Microsoft Entra:
+A build from this repository has no Microsoft client id, so its Outlook button
+is disabled. To get one, register an application in Microsoft Entra:
 
 1. Allow accounts in any organisation and personal Microsoft accounts.
 2. Add the platform "Mobile and desktop applications" with the redirect URI
@@ -185,7 +204,7 @@ macOS does not let a sandboxed app make itself the default mail app, so Settings
 › General links to Mail's settings instead. Apple does not document that link;
 if it fails, Rimu opens Mail.
 
-What the builds do differently is in `Distribution`; code that only one of them
+What the builds do differently is in `Distribution`. Code that only one of them
 can compile goes in `#if APP_STORE`. To test the build for the App Store:
 
 ```bash
@@ -204,7 +223,7 @@ beside it. Write such a file with `ChosenFile` or `AttachmentSession`.
 This packages the app with the first "Developer ID Application" certificate in
 the Keychain and the notary profile `rimu`, and replaces
 `~/Applications/Rimu.app`. The old copy goes to the Trash. The variables above
-work here too; `RIMU_INSTALL_DIR` changes the folder, and `RIMU_INSTALL_OPEN=0`
+work here too. `RIMU_INSTALL_DIR` changes the folder, and `RIMU_INSTALL_OPEN=0`
 leaves the app closed.
 
 ## Updates
@@ -212,29 +231,26 @@ leaves the app closed.
 The packaged app updates itself with [Sparkle](https://sparkle-project.org).
 The App Store updates its own build.
 
-Once a day it reads `https://rimu.email/appcast.xml` and installs a newer build
-without asking; it runs from the next start. An update must be signed with the
-EdDSA key whose public half is in the installed build. "Update automatically"
-in Settings › General turns this off, and Rimu › Check for Updates… looks at
-once. A build packaged without a public key never looks for updates. To
-distribute a build of your own, use your own key and change `SUFeedURL` in
+Once a day the app reads `https://rimu.email/appcast.xml` and installs a newer
+build without asking. It runs from the next start. "Update automatically" in
+Settings › General turns this off, and Rimu › Check for Updates… looks at once.
+
+An update must be signed with the EdDSA key whose public half is in the
+installed build. A build packaged without a public key never looks for updates.
+To distribute a build of your own, use your own key and change `SUFeedURL` in
 `Packaging/Info.plist`.
 
 ## Releasing
 
 The version is `version` in the root `Cargo.toml`, and the build number is the
-number of commits. Sparkle compares build numbers, so a release must come from
-a later commit than the last one, and a signed build refuses a shallow checkout
-(`git fetch --unshallow` gets the rest).
+number of commits. Sparkle compares build numbers, so a release must come from a
+later commit than the last one. A signed build refuses a shallow checkout.
+`git fetch --unshallow` gets the rest.
 
-Needed once:
+### Needed once
 
 1. The update signing key. `Packaging/sparkle-public-key.txt` holds the public
-   half; the private half must be in the login Keychain. To make a new pair,
-   run `.build/artifacts/sparkle/Sparkle/bin/generate_keys` after a
-   `swift build` and save the public key it prints in that file. Keep a copy of
-   the private key (`generate_keys -x <file>`): without it no installed copy
-   accepts another update.
+   half, and the private half must be in the login Keychain.
 2. A "Developer ID Application" certificate in the Keychain and a notary
    profile (`xcrun notarytool store-credentials <profile>`).
 3. The website's repository,
@@ -244,7 +260,13 @@ Needed once:
 4. A public `rimu-app/rimu` repository, since the updates are downloaded from
    its releases without signing in.
 
-For each release:
+To make a new pair of keys, run
+`.build/artifacts/sparkle/Sparkle/bin/generate_keys` after a `swift build`, and
+save the public key it prints in that file. **Keep a copy of the private key**
+(`generate_keys -x <file>`): without it no installed copy accepts another
+update.
+
+### For each release
 
 ```bash
 RIMU_SIGN_IDENTITY="Developer ID Application: Name (TEAMID)" RIMU_NOTARY_PROFILE=profile ./release.sh
@@ -253,8 +275,9 @@ RIMU_SIGN_IDENTITY="Developer ID Application: Name (TEAMID)" RIMU_NOTARY_PROFILE
 It packages and notarizes the app, writes
 `build/updates/Rimu-<version>-<build>.zip`, and adds the release to
 `public/appcast.xml` in the website's checkout, after checking the new entry
-against the archive. `RIMU_RELEASE_NOTES=notes.md` adds release notes. It
-uploads nothing. Then:
+against the archive. `RIMU_RELEASE_NOTES=notes.md` adds release notes.
+
+The script uploads nothing. Then:
 
 1. Push the commit and create the release `v<version>-<build>` in
    `rimu-app/rimu`, a tag on that commit, with the zip as its asset. The feed

@@ -89,7 +89,7 @@ this Mac.
 ### Appearance and accessibility
 
 There are six themes, light and dark, and you can
-[make your own](../../README.md#themes). The app and the mail in it have separate
+[make your own](../../docs/themes.md). The app and the mail in it have separate
 text sizes. VoiceOver, Increase Contrast and Reduce Motion are supported.
 
 ## Shortcuts

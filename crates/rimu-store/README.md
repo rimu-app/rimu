@@ -10,23 +10,26 @@ Rimu's local store: a SQLite database for metadata and one file per message.
 ```
 
 A message file is named by the BLAKE3 hash of the uncompressed message, and
-`zstd -d` gives the message back. Plain `.eml` files, which older versions wrote,
-are read too and compressed in the background.
+`zstd -d` gives the message back. Plain `.eml` files are read too, and
+compressed in the background.
 
-- **One message, many copies.** A message is one row and one file, however many
-  mailboxes or labels hold it. Each copy on the server is a `mailbox_message`
-  row with its mailbox, UID and flags. `remove_copy` forgets a copy only;
-  `purge_orphans` deletes messages with no copies left, at the end of a sync.
-- **Row ids are the search indexes' `DocId`s**: dense and never reused.
-  `mailbox_docs`, `flagged_docs` and the like return sets of them, which is how
-  `in:`, `label:` and `is:` filters reach the search.
-- **Threads** are built from `Message-ID`, `References` and `In-Reply-To`, and
-  merge when a late message links them.
-- **User actions** wait in the `action` table until the server has them.
-  Actions on many messages are queued, sent and undone as one batch. Deleting
-  for good takes only the copies the user confirmed, from Trash and Spam.
-- **Reads never wait for sync**: writes go through one connection, reads use
-  pooled read-only ones (WAL).
+**One message, many copies.** A message is one row and one file, however many
+mailboxes or labels hold it. Each copy on the server is a `mailbox_message` row
+with its mailbox, UID and flags. `remove_copy` forgets a copy only.
+`purge_orphans` deletes messages with no copies left, at the end of a sync.
+
+**Row ids are the search indexes' `DocId`s**, and are never reused.
+`mailbox_docs`, `flagged_docs` and the like return sets of them, which is how
+`in:`, `label:` and `is:` filters reach the search.
+
+**Threads** are built from `Message-ID`, `References` and `In-Reply-To`, and
+merge when a late message links them.
+
+**User actions** wait in the `action` table until the server has them. Actions
+on many messages are queued, sent and undone as one batch.
+
+**Reads never wait for sync.** Writes go through one connection, and reads use
+pooled read-only ones (WAL).
 
 ```rust
 let store = Store::open(dir)?;

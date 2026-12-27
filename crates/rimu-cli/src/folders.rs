@@ -115,7 +115,7 @@ mod tests {
         }
     }
 
-    /// The walkthrough of the README: search, then act on the id printed.
+    /// The walkthrough of `docs/command-line.md`: search, then act on the id printed.
     #[test]
     fn a_hit_in_the_second_account_is_changed_there() {
         let f = Fixture::new();
