@@ -266,6 +266,46 @@ final class ReplyEditorTests: XCTestCase {
         XCTAssertEqual(model.drafts.count, 2)
     }
 
+    /// The saved forward is still read when the user goes to another
+    /// conversation: it opens over that one neither with nor without the
+    /// saved reply in the box, and both stay saved.
+    func testASavedForwardOfAConversationThatIsLeft() async throws {
+        for editor in Self.windows {
+            for hasBox in [false, true] {
+                let name: String = "\(editor), box: \(hasBox)"
+                let service: FakeMailService = QuickReplyFixtures.makeService()
+                service.addMessages([9], to: 10, read: true)
+                let model: AppModel = await makeModel(editor, service)
+                var begun: [ComposeModel] = []
+                for command in [MailCommand.reply, .forward] {
+                    await model.start(command).value
+                    let draft: ComposeModel = try openedWindow(model, name)
+                    draft.setMarkdown("Text" + draft.draft.markdown)
+                    begun.append(draft)
+                }
+                for draft in begun {
+                    await model.compose.closeWindow(draft)
+                }
+                await model.refreshDrafts()
+                if hasBox {
+                    await model.loadSavedQuickReply(in: model.reader)
+                    XCTAssertEqual(model.reader.quickReply?.isOpen, false, name)
+                }
+                let read: Int = service.calls.filter { $0 == "loadDraft" }.count
+                service.loadDelay = 0.3
+                let forward: Task<Void, Never> = model.start(.forward)
+                try await QuickReplyFixtures.waitUntil { service.calls.filter { $0 == "loadDraft" }.count > read }
+                await model.open(9)
+                await forward.value
+                XCTAssertEqual(model.compose.takePendingOpen(), [], name)
+                XCTAssertTrue(model.compose.models.isEmpty, name)
+                XCTAssertFalse(model.suspendsWindowShortcuts, name)
+                await model.refreshDrafts()
+                XCTAssertEqual(model.drafts.count, 2, name)
+            }
+        }
+    }
+
     /// A window closed and asked for again while its text is still being
     /// written stays, with one draft.
     func testAWindowAskedForWhileItCloses() async throws {

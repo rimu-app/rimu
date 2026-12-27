@@ -280,9 +280,19 @@ extension AppModel {
     /// Open the saved draft of a reply or forward as `openSavedDraft` does,
     /// in the editor chosen for them (`showAnswerInWindow`).
     ///
+    /// - Parameters:
+    ///   - id: The draft id.
+    ///   - isWanted: Whether it is still to be shown, asked once it is read;
+    ///     when not, nothing opens and the draft stays saved.
     /// - Parameter id: The draft id.
-    func openBegunAnswer(_ id: Int64) async {
-        _ = await openingEditor { await readSavedDraft(id) { showAnswerInWindow($0) } }
+    func openBegunAnswer(_ id: Int64, while isWanted: @MainActor () -> Bool = { true }) async {
+        _ = await openingEditor {
+            await readSavedDraft(id) { editor in
+                if isWanted() {
+                    showAnswerInWindow(editor)
+                }
+            }
+        }
     }
 
     /// Carry out `openSavedDraft` from a click on its row.

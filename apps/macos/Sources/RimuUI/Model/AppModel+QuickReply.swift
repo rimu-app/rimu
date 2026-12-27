@@ -143,13 +143,18 @@ extension AppModel {
             }
             showAnswerInWindow(editor)
         }
+        /// Whether this is still the reader's latest request and its
+        /// conversation is still shown there.
+        func isStillAsked() -> Bool {
+            reader.quickReplyRequests == request && isShown(reader) && reader.state.row?.threadId == row.threadId
+        }
         /// Whether this request may still put a box into the reader after
         /// a wait. A closed box that automatic restoration put there
         /// meanwhile is opened instead; an open one is being written. A
         /// closed box that holds nothing is not a reply: the idle field
         /// shows none, so its old mode and message are not taken up again.
         func mayInstall() async -> Bool {
-            guard reader.quickReplyRequests == request, isShown(reader), reader.state.row?.threadId == row.threadId else {
+            guard isStillAsked() else {
                 return false
             }
             guard let appeared = reader.quickReply, appeared.threadID == row.threadId, appeared.isEditing,
@@ -176,7 +181,7 @@ extension AppModel {
             if let saved, let box = reader.quickReply, box.threadID == row.threadId, box.isEditing, !box.isBlank,
                 (box.mode == .forward) != isForward
             {
-                await openBegunAnswer(saved.id)
+                await openBegunAnswer(saved.id) { isStillAsked() }
                 return
             }
         }
