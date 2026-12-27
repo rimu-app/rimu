@@ -119,7 +119,9 @@ pub(crate) fn as_folder_error(result: Result<()>) -> Result<()> {
 ///
 /// Inputs: the core, the account, an authenticated session and the name as
 /// the user typed it (surrounding spaces are dropped). The store keeps the
-/// name the way the server lists it, in modified UTF-7. Returns the new
+/// name the way the server lists it, in modified UTF-7. Waits for its turn
+/// among the account's folder changes
+/// ([`rimu_store::Store::mailbox_admin_turn`]). Returns the new
 /// mailbox's id; an empty name or a server refusal is an error.
 pub async fn create_mailbox_on<S: ImapStream>(
     core: &Core,
@@ -132,6 +134,7 @@ pub async fn create_mailbox_on<S: ImapStream>(
         return Err(SyncError::Protocol("a mailbox needs a name".into()));
     }
     let wire = encode_mailbox_name(name);
+    let _turn = core.store().mailbox_admin_turn(account).await;
     within("creating a mailbox", timeout::COMMAND, session.create(&wire)).await?;
     Ok(tokio::task::block_in_place(|| core.store().upsert_mailbox(account, &wire, None))?)
 }

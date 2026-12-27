@@ -1,6 +1,8 @@
 //! Folder management in the store: delimiters, the listing guard, the
 //! local half of a rename and what a delete would take.
 
+use std::future::Future;
+
 use rimu_model::ParsedMessage;
 use rimu_store::{
     AccountId, Flags, ListedMailbox, Location, MailboxId, MailboxRole, RuleAction, RuleCondition, RuleDraft, RuleField,
@@ -149,10 +151,10 @@ fn a_rename_moves_the_folder_and_its_subfolders_and_keeps_their_mail_rules_and_c
     // The caller's rewrite: here any query naming Projects.
     let rewrite = |query: &str| query.contains("Projects").then(|| query.replace("Projects", "Clients"));
     assert!(matches!(
-        f.store.rename_mailbox_tree(f.projects, "Stale", "Clients", &rewrite),
+        f.store.rename_mailbox_tree(f.projects, "Stale", ("Clients", None), &rewrite),
         Err(rimu_store::StoreError::NotFound(_))
     ));
-    let renamed = f.store.rename_mailbox_tree(f.projects, "Projects", "Clients", &rewrite).unwrap();
+    let renamed = f.store.rename_mailbox_tree(f.projects, "Projects", ("Clients", None), &rewrite).unwrap();
     assert_eq!(renamed.mailboxes, [f.projects, f.year, f.quarter]);
     assert_eq!(renamed.saved_searches, 1);
     assert_eq!(
@@ -184,7 +186,8 @@ fn a_folder_with_wildcards_in_its_name_takes_only_its_own_subfolders_to_another_
     for name in others {
         up(name);
     }
-    let renamed = f.store.rename_mailbox_tree(folder, "Projects/50%_a", "Projects 2025/50%_a", &|_| None).unwrap();
+    let renamed =
+        f.store.rename_mailbox_tree(folder, "Projects/50%_a", ("Projects 2025/50%_a", None), &|_| None).unwrap();
     assert_eq!(renamed.mailboxes, [folder, child, deep]);
     let name = |id: MailboxId| f.store.mailbox(id).unwrap().name;
     assert_eq!(name(folder), "Projects 2025/50%_a");
@@ -202,10 +205,34 @@ fn a_folder_moved_up_can_take_names_its_own_subfolders_had() {
     let f = fixture();
     let before = ["A/A", "A/A/A", "A/A/A/z", "A/A/z"];
     let ids = before.map(|name| f.store.upsert_listed_mailbox(f.account, name, None, Some('/')).unwrap());
-    let renamed = f.store.rename_mailbox_tree(ids[0], "A/A", "A", &|_| None).unwrap();
+    let renamed = f.store.rename_mailbox_tree(ids[0], "A/A", ("A", None), &|_| None).unwrap();
     assert_eq!(renamed.mailboxes, ids, "in tree order");
     let after = ids.map(|id| f.store.mailbox(id).unwrap().name);
     assert_eq!(after, ["A", "A/A", "A/A/z", "A/z"]);
+}
+
+/// Ask for something once, without waiting for it.
+///
+/// Input: the future. Returns whether it was ready.
+fn is_ready<F: Future>(future: std::pin::Pin<&mut F>) -> bool {
+    future.poll(&mut std::task::Context::from_waker(std::task::Waker::noop())).is_ready()
+}
+
+#[test]
+fn folder_changes_of_an_account_take_turns_and_other_accounts_do_not_wait() {
+    let f = fixture();
+    let other = f.store.add_account("other@example.com", "Other").unwrap();
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    let std::task::Poll::Ready(first) = std::pin::pin!(f.store.mailbox_admin_turn(f.account)).poll(&mut context) else {
+        panic!("nothing is under way")
+    };
+    let mut second = std::pin::pin!(f.store.mailbox_admin_turn(f.account));
+    assert!(!is_ready(second.as_mut()));
+    assert!(is_ready(std::pin::pin!(f.store.mailbox_admin_turn(other))));
+    // Waiting for a turn is no change yet: sync passes go on as usual.
+    assert!(!f.store.mailbox_admin_active(f.account));
+    drop(first);
+    assert!(is_ready(second.as_mut()));
 }
 
 #[test]
@@ -214,7 +241,7 @@ fn a_rewritten_saved_search_that_would_repeat_another_is_left_as_it_was() {
     f.store.save_search("Old", "in:Projects", SavedSearchSort::Relevance).unwrap();
     f.store.save_search("New", "in:Clients", SavedSearchSort::Relevance).unwrap();
     let rewrite = |query: &str| Some(query.replace("Projects", "Clients"));
-    let renamed = f.store.rename_mailbox_tree(f.projects, "Projects", "Clients", &rewrite).unwrap();
+    let renamed = f.store.rename_mailbox_tree(f.projects, "Projects", ("Clients", None), &rewrite).unwrap();
     assert_eq!(renamed.saved_searches, 0);
     let queries: Vec<String> = f.store.saved_searches().unwrap().into_iter().map(|s| s.query).collect();
     assert_eq!(queries, ["in:Projects", "in:Clients"]);

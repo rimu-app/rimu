@@ -105,7 +105,7 @@ pub use lost_undos::{LostUndo, LostUndoKind};
 pub use made_copies::KnownUids;
 pub use mailbox_admin::{
     delimiter_for, is_below, subtree_of, AppliedListing, ListedMailbox, MailboxAdminEpoch, MailboxAdminGuard,
-    MailboxDeleteSummary, MailboxRenamed, FALLBACK_DELIMITER,
+    MailboxAdminTurn, MailboxDeleteSummary, MailboxRenamed, FALLBACK_DELIMITER,
 };
 pub use mailbox_name::{decode_mailbox_name, encode_mailbox_name};
 pub use outbox::{

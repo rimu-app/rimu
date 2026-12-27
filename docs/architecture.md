@@ -341,7 +341,9 @@ cannot be renamed, moved or deleted. Neither can a folder with changes that are
 still being sent.
 
 **A move is a rename** to a full name under another parent, so both share one
-path in the code. On Gmail nothing moves into a special folder. The ids of the
+path in the code. On Gmail nothing moves into a special folder. A server can
+have several hierarchies, each with its own separator; a folder with subfolders
+is not moved from one to another with a different separator. The ids of the
 folder and those below it stay the same. So rules keep working, nothing is
 downloaded again, and saved searches with `in:`, `folder:` or `label:` are
 rewritten.
@@ -349,6 +351,11 @@ rewritten.
 A sync that overlaps a rename would see the old names in the store and the new
 ones on the server. It notices the change and leaves the list of folders to the
 next pass.
+
+Folder changes of one account wait for each other, from working out the names
+until the store has the result. A sync never waits for them. A change made on
+another device is only seen by the next sync, which takes a folder renamed there
+for a deleted one and a new one.
 
 **The user's own order** exists on this Mac only, because IMAP has no order of
 folders. It is kept in the app's preferences by account and path, as are the

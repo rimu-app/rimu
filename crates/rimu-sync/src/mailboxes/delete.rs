@@ -63,7 +63,8 @@ fn deepest_first(mut names: Vec<String>, delimiter: char) -> Vec<String> {
 /// [`delete_mailbox`] over an open session.
 ///
 /// Inputs: the core, the account, an authenticated session and the folder.
-/// The whole change runs under the account's folder guard
+/// It waits for its turn among the account's folder changes
+/// ([`rimu_store::Store::mailbox_admin_turn`]) and is planned then. The whole change runs under the account's folder guard
 /// ([`rimu_store::Store::begin_mailbox_admin`]), so a sync pass whose
 /// listing it overlaps does not bring the folders back. The server is asked
 /// for its folders (`LIST "" "*"`), so containers the store does not keep
@@ -84,6 +85,7 @@ pub async fn delete_mailbox_on<S: ImapStream>(
     session: &mut Session<S>,
     mailbox: MailboxId,
 ) -> Result<Vec<MailboxId>> {
+    let _turn = core.store().mailbox_admin_turn(account).await;
     let guard = core.store().begin_mailbox_admin(account);
     let plan = tokio::task::block_in_place(|| core.plan_delete(account, mailbox))?;
     let target = plan.mailbox().name.clone();

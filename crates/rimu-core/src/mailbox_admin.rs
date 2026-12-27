@@ -100,6 +100,9 @@ pub struct RenamePlan {
     pub new_wire_name: String,
     /// The delimiter of its hierarchy.
     pub delimiter: char,
+    /// The delimiter of the hierarchy its new name is in, when known. It is
+    /// another one only for a folder without stored subfolders.
+    pub new_delimiter: Option<char>,
 }
 
 impl RenamePlan {
@@ -453,7 +456,8 @@ impl Core {
             Some((parent, _)) => format!("{parent}{delimiter}{leaf}"),
             None => leaf,
         };
-        let plan = RenamePlan { mailbox: row, new_wire_name, delimiter };
+        let new_delimiter = row.delimiter;
+        let plan = RenamePlan { mailbox: row, new_wire_name, delimiter, new_delimiter };
         if plan.unchanged() {
             return Ok(plan);
         }
@@ -473,9 +477,10 @@ impl Core {
     /// ([`FolderRefusal::IntoItself`]); on Gmail a special folder as the
     /// parent; a parent's name with a level that is empty or has a control
     /// character in it; a name that is taken there, compared as for a rename;
-    /// and a name with the new parent's delimiter in it, when that
-    /// is another one than the folder's. Changes that wait in the new parent
-    /// do not matter, since its name stays. Returns the plan, for
+    /// and, when the new parent's delimiter is another one than the folder's,
+    /// a name with that delimiter in it and a folder with stored folders
+    /// below it ([`FolderRefusal::Protected`]). Changes that wait in the new
+    /// parent do not matter, since its name stays. Returns the plan, for
     /// [`Core::record_rename`] ([`RenamePlan::unchanged`] when the folder is
     /// there already), or [`CoreError::Folder`] (`NotFound` for a folder or
     /// a parent that is not the account's).
@@ -492,7 +497,7 @@ impl Core {
         let leaf = row.name.rsplit_once(delimiter).map_or(row.name.as_str(), |(_, leaf)| leaf);
         let new_wire_name = place.full_name(leaf);
         let splits = leaf.contains(place.delimiter());
-        let plan = RenamePlan { mailbox: row, new_wire_name, delimiter };
+        let plan = RenamePlan { mailbox: row, new_wire_name, delimiter, new_delimiter: place.known_delimiter };
         if plan.unchanged() {
             return Ok(plan);
         }
@@ -500,6 +505,12 @@ impl Core {
         if splits {
             let problem = MailboxNameProblem::ContainsDelimiter(place.delimiter());
             return Err(FolderRefusal::NameInvalid(problem).into());
+        }
+        // How a server names the folders below after such a RENAME is not
+        // defined, and a wrong guess would lose their ids. The refusal reads
+        // as a server's own `CANNOT` does.
+        if subtree.len() > 1 && place.delimiter() != delimiter {
+            return Err(FolderRefusal::Protected.into());
         }
         self.check_new_name(&mailboxes, &subtree, &plan.new_wire_name, place.delimiter(), gmail)?;
         Ok(plan)
@@ -527,13 +538,15 @@ impl Core {
     /// or `folder:` term names the folder or one below it (by its full
     /// name as people read it, or as the server lists it; letter case
     /// ignored), or whose `label:` term does (`renamed_label`), to the new
-    /// name, in one transaction
+    /// name; a folder moved to another hierarchy gets its delimiter. All in
+    /// one transaction
     /// ([`rimu_store::Store::rename_mailbox_tree`]). Returns what changed.
     pub fn record_rename(&self, plan: &RenamePlan) -> Result<MailboxRenamed> {
         let old_wire = plan.mailbox.name.clone();
         let old_read = decode_mailbox_name(&old_wire);
         let new_read = decode_mailbox_name(&plan.new_wire_name);
         let delimiter = plan.delimiter;
+        let new_delimiter = plan.new_delimiter.unwrap_or(delimiter);
         let rename = |value: &str| -> Option<String> {
             [(&old_read, false), (&old_wire, true)].into_iter().find_map(|(old, wire)| {
                 let rest = strip_prefix_ignoring_case(value, old)?;
@@ -542,32 +555,33 @@ impl Core {
                 }
                 let below = rest.strip_prefix(delimiter)?;
                 let below = if wire { decode_mailbox_name(below) } else { below.to_string() };
-                Some(format!("{new_read}{delimiter}{below}"))
+                Some(format!("{new_read}{new_delimiter}{below}"))
             })
         };
-        let rename_label = |label: &str| renamed_label(label, &old_read, &new_read, delimiter);
+        let rename_label = |label: &str| renamed_label(label, (&old_read, delimiter), (&new_read, new_delimiter));
         let rewrite = |query: &str| {
             let folders = rewrite_mailbox_terms(query, &rename);
             rewrite_label_terms(folders.as_deref().unwrap_or(query), &rename_label).or(folders)
         };
-        Ok(self.store().rename_mailbox_tree(plan.mailbox.id, &old_wire, &plan.new_wire_name, &rewrite)?)
+        let new_name = (plan.new_wire_name.as_str(), plan.new_delimiter);
+        Ok(self.store().rename_mailbox_tree(plan.mailbox.id, &old_wire, new_name, &rewrite)?)
     }
 }
 
 /// What a `label:` that names a renamed or moved folder, or one below it,
 /// says after the change.
 ///
-/// Inputs: the label as typed, the folder's full name before and after, as
-/// people read them, and the delimiter in them. The label can be written in
-/// any way [`label_spelling`] knows. Returns the new full name, with `/`
+/// Inputs: the label as typed, and the folder's full name before and after,
+/// as people read them, each with the delimiter in it. The label can be
+/// written in any way [`label_spelling`] knows. Returns the new full name, with `/`
 /// between folders, and what the label had below it, or `None` when the
 /// label is another one.
-fn renamed_label(label: &str, old: &str, new: &str, delimiter: char) -> Option<String> {
+fn renamed_label(label: &str, (old, delimiter): (&str, char), (new, new_delimiter): (&str, char)) -> Option<String> {
     let end = label.char_indices().map(|(at, _)| at).chain([label.len()]).nth(old.chars().count())?;
     let (name, below) = label.split_at(end);
     let is_it = label_spelling(name, Some(delimiter)) == label_spelling(old, Some(delimiter));
     let is_whole = below.is_empty() || below.starts_with(['/', delimiter]);
-    (is_it && is_whole).then(|| format!("{}{below}", new.replace(delimiter, "/")))
+    (is_it && is_whole).then(|| format!("{}{below}", new.replace(new_delimiter, "/")))
 }
 
 /// `value` without a leading `prefix`, letter case ignored.
@@ -586,7 +600,7 @@ mod tests {
     /// A label follows its folder's new name, however it is written.
     #[test]
     fn a_label_is_renamed_with_its_folder() {
-        let renamed = |label: &str| renamed_label(label, "Work.Old Plans", "Jobs.2026", '.');
+        let renamed = |label: &str| renamed_label(label, ("Work.Old Plans", '.'), ("Jobs.2026", '.'));
         for (label, expected) in [
             ("Work/Old Plans", Some("Jobs/2026")),
             ("work/old-plans", Some("Jobs/2026")),
@@ -881,6 +895,45 @@ mod tests {
         assert_eq!(moved(&core, account, "C/plain", Some("Shared")), Ok("Shared.plain".to_string()));
         let split = FolderRefusal::NameInvalid(MailboxNameProblem::ContainsDelimiter('.'));
         assert_eq!(moved(&core, account, "C/v1.2", Some("Shared")), Err(split));
+    }
+
+    #[test]
+    fn a_folder_with_subfolders_stays_in_the_hierarchy_of_its_delimiter() {
+        let inbox = ("INBOX", Some(rimu_store::MailboxRole::Inbox));
+        let (_dir, core, account) =
+            core_with(Some('/'), &[inbox, ("Work", None), ("Work/2026", None), ("Work/2026/Q1", None)]);
+        for name in ["Shared", "Shared.Team", "Shared.Team.Plans"] {
+            core.store().upsert_listed_mailbox(account, name, None, Some('.')).unwrap();
+        }
+        assert_eq!(moved(&core, account, "Work/2026", Some("Shared")), Err(FolderRefusal::Protected));
+        assert_eq!(named(&core, account, "Work/2026", "Shared"), Err(FolderRefusal::Protected));
+        assert_eq!(moved(&core, account, "Shared.Team", Some("Work")), Err(FolderRefusal::Protected));
+        assert_eq!(moved(&core, account, "Shared.Team", None), Err(FolderRefusal::Protected));
+        // Within a hierarchy, and without subfolders, a move is one full name for another.
+        assert_eq!(moved(&core, account, "Work/2026", None), Ok("2026".to_string()));
+        let there = "Shared.Team";
+        assert_eq!(moved(&core, account, there, Some("Shared")), Ok(there.to_string()), "already there");
+        assert_eq!(moved(&core, account, "Work/2026/Q1", Some("Shared")), Ok("Shared.Q1".to_string()));
+    }
+
+    #[test]
+    fn a_folder_moved_to_another_hierarchy_gets_its_delimiter_and_keeps_its_searches() {
+        let (_dir, core, account) = core_with(Some('/'), &[("Work", None), ("Work/Q1", None)]);
+        let shared = core.store().upsert_listed_mailbox(account, "Shared", None, Some('.')).unwrap();
+        let q1 = id_of(&core, account, "Work/Q1");
+        for query in ["in:Work/Q1", "label:work/q1"] {
+            core.store().save_search(query, query, rimu_store::SavedSearchSort::Relevance).unwrap();
+        }
+        let plan = core.plan_move(account, q1, &MoveParent::Mailbox(shared)).unwrap();
+        assert_eq!(core.record_rename(&plan).unwrap().mailboxes, [q1]);
+        let row = core.store().mailbox(q1).unwrap();
+        assert_eq!((row.name.as_str(), row.delimiter), ("Shared.Q1", Some('.')));
+        let queries: Vec<String> = core.store().saved_searches().unwrap().into_iter().map(|s| s.query).collect();
+        assert_eq!(queries, ["in:Shared.Q1", "label:Shared/Q1"]);
+        // A folder made inside it follows the new hierarchy, and one renamed keeps it.
+        assert_eq!(core.plan_create(account, Some(q1), "Week").unwrap().wire_name, "Shared.Q1.Week");
+        core.record_rename(&core.plan_rename(account, q1, "Q2").unwrap()).unwrap();
+        assert_eq!(core.store().mailbox(q1).unwrap().delimiter, Some('.'));
     }
 
     #[test]
