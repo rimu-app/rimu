@@ -6,7 +6,7 @@ use async_imap::Session;
 use rimu_core::{Core, MoveParent, RenamePlan};
 use rimu_store::{Account, AccountId, Mailbox, MailboxId};
 
-use super::listing::refresh_folders;
+use super::listing::LiveFolders;
 use super::{as_folder_error, open_session};
 use crate::commands;
 use crate::connect::ImapStream;
@@ -175,7 +175,7 @@ async fn change_name_once(
 /// folder guard ([`rimu_store::Store::begin_mailbox_admin`]), so a sync pass
 /// whose listing it overlaps neither retires the renamed rows nor brings the
 /// old names back. A change the store allows is planned again once the
-/// server's folders are recorded (`refresh_folders`), so a folder that is
+/// server's folders are recorded (`LiveFolders`), so a folder that is
 /// special by now is refused and the server's separator and names count. `RENAME` goes to the server with both full names in modified
 /// UTF-7; servers rename the folders below with it. Once it is answered OK
 /// the store renames the folder and the stored folders below it and
@@ -198,7 +198,7 @@ async fn change_name_on<S: ImapStream>(
     if known.unchanged() {
         return Ok(MailboxRename { mailbox: known.mailbox, saved_searches: 0 });
     }
-    refresh_folders(core, account, session, &known.mailbox.name).await?;
+    LiveFolders::refresh(core, account, session, &known.mailbox.name).await?;
     let plan = change.plan(core, account, mailbox)?;
     if plan.unchanged() {
         return Ok(MailboxRename { mailbox: plan.mailbox, saved_searches: 0 });

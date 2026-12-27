@@ -1206,6 +1206,48 @@ async fn a_rename_takes_the_folders_along_that_are_below_with_the_servers_new_se
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_folder_gone_from_the_server_takes_none_that_is_no_longer_below_it() {
+    let (state, addr, (_dir, core, account), quiet) = synced_quiet(Some(&[(1, "c1@x", "Child note")])).await;
+    let child = mailbox_named(&core, account, "Quiet/Child").unwrap();
+    let approved = core.store().mailbox_delete_summary(quiet).unwrap();
+    {
+        let mut boxes = state.lock().unwrap();
+        boxes.get_mut("INBOX").unwrap().delimiter = Some('.');
+        boxes.remove("Quiet");
+    }
+    let on_server = server_names(&state);
+
+    // "Quiet/Child" is a folder at the top level now, and the question named it as a subfolder.
+    let mut session = session(addr).await;
+    let now = more_than_approved(delete_mailbox_on(&core, account, &mut session, quiet, &approved).await.unwrap());
+    assert_eq!(now.subfolders, Vec::<String>::new());
+    assert_eq!(server_names(&state), on_server, "nothing was deleted");
+
+    let deleted = delete_mailbox_on(&core, account, &mut session, quiet, &now).await.unwrap();
+    session.logout().await.unwrap();
+    assert_eq!(deleted, MailboxDeletion::Deleted(vec![quiet]));
+    assert_eq!(server_names(&state), on_server, "it was gone there already");
+    assert_eq!(mailbox_named(&core, account, "Quiet"), None);
+    assert_eq!(mailbox_named(&core, account, "Quiet/Child"), Some(child));
+    assert_eq!(found(&core, "child"), ["Child note"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folders_below_one_that_is_gone_from_the_server_are_deleted_with_it() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let projects = mailbox_named(&core, account, "Projects").unwrap();
+    state.lock().unwrap().remove("Projects");
+    let mut session = session(addr).await;
+    assert_eq!(delete_as_asked(&core, account, &mut session, projects).await.unwrap().len(), 3);
+    session.logout().await.unwrap();
+    assert_eq!(server_names(&state), ["INBOX", "Projects 2025", "Trash"]);
+    assert_eq!(stored_names(&core, account), ["INBOX", "Projects 2025", "Trash"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_sync_passes_while_a_folder_change_waits_for_another() {
     let state = server('/');
     let addr = fake_imap::start(state.clone(), PASSWORD).await;
