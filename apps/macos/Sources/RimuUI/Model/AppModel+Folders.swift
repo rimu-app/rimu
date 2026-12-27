@@ -389,10 +389,9 @@ extension AppModel {
     private func deleteRequest(
         for mailbox: MailboxInfo, in section: AccountSection, summary: FolderDeleteSummary
     ) -> FolderDeleteRequest {
-        let delimiter: Character = LabelTree.delimiter(of: section.folders)
         let path: String = MailboxOrdering.folderTitle(of: mailbox.name)
         let name: String = MailboxOrdering.leafName(of: mailbox)
-        let parentPath: String? = SidebarFolderPaths.parent(of: path, delimiter: delimiter)
+        let parentPath: String? = SidebarFolderPaths.parent(of: path, delimiter: mailbox.hierarchyDelimiter)
         let parentID: Int64? = parentPath.flatMap { LabelTree.node(at: $0, in: LabelTree.build(section.folders))?.mailbox?.id }
         let restore: DeletedFolder = DeletedFolder(
             accountID: section.id, parentID: parentID, isTopLevel: parentPath == nil, serverName: mailbox.name,

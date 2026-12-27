@@ -358,6 +358,18 @@ final class FolderManagementTests: XCTestCase {
         XCTAssertTrue(model.sidebar.sections[0].folders.contains { $0.name == "Clients/Acme" })
     }
 
+    /// Undo makes a folder again inside its parent also when its hierarchy
+    /// has another delimiter than the account's first folder.
+    func testUndoOfADeleteInAnotherHierarchy() async throws {
+        let (service, model) = await makeApp()
+        service.addMailbox(id: 24, accountID: 2, name: "Shared", kind: .folder, delimiter: ".")
+        service.addMailbox(id: 25, accountID: 2, name: "Shared.Q1", kind: .folder, delimiter: ".")
+        await model.sidebar.load()
+        await model.deleteFolder(.folder(accountID: 2, mailboxID: 25))
+        await model.undoFromBar()
+        XCTAssertEqual(service.folderCalls, ["delete 25", "create 24 Q1"])
+    }
+
     /// A label with mail asks first; Cancel and Esc keep it, Return never
     /// deletes, Delete does, and the toast has no Undo.
     func testDeletingALabelWithMailAsksFirst() async throws {
