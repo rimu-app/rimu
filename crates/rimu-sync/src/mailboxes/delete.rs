@@ -118,7 +118,7 @@ pub async fn delete_mailbox_on<S: ImapStream>(
     let guard = core.store().begin_mailbox_admin(account);
     let known = tokio::task::block_in_place(|| core.plan_delete(account, mailbox))?;
     let target = known.mailbox().name.clone();
-    let live = LiveFolders::refresh(core, account, session, &target).await?;
+    let live = LiveFolders::refresh(core, account, session, &[known.mailbox()]).await?;
     let plan = tokio::task::block_in_place(|| core.plan_delete(account, mailbox))?;
     let tree = live.tree(&target, plan.delimiter);
     live.check_roles(&tree)?;

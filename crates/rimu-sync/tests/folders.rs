@@ -1273,6 +1273,79 @@ async fn a_special_container_keeps_the_folder_around_it_where_it_is() {
     assert_eq!(mailbox_named(&core, account, "Projects"), Some(projects));
 }
 
+/// Whether an error says that a folder is not there.
+fn is_not_found(error: &SyncError) -> bool {
+    matches!(error, SyncError::Core(CoreError::Store(rimu_store::StoreError::NotFound(_))))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_moves_into_a_folder_or_is_one_that_the_server_no_longer_has() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let projects = mailbox_named(&core, account, "Projects").unwrap();
+    let year = mailbox_named(&core, account, "Projects/2026").unwrap();
+    let old = mailbox_named(&core, account, "Projects 2025").unwrap();
+    // Another device renames the destination.
+    {
+        let mut boxes = state.lock().unwrap();
+        let plans = boxes.remove("Projects 2025").unwrap();
+        boxes.insert("Clients".into(), plans);
+    }
+    let on_server = server_names(&state);
+    let mut session = session(addr).await;
+    let moved = move_mailbox_on(&core, account, &mut session, year, &MoveParent::Mailbox(old)).await.unwrap_err();
+    assert!(is_not_found(&moved), "{moved:?}");
+    assert_eq!(server_names(&state), on_server);
+    assert_eq!(mailbox_named(&core, account, "Projects/2026"), Some(year));
+
+    // The folder itself went, with others still below its name.
+    state.lock().unwrap().remove("Projects");
+    let on_server = server_names(&state);
+    let renamed = rename_mailbox_on(&core, account, &mut session, projects, "Suppliers").await.unwrap_err();
+    assert!(is_not_found(&renamed), "{renamed:?}");
+    let moved = move_mailbox_on(&core, account, &mut session, projects, &MoveParent::Named("Clients".into())).await;
+    assert!(is_not_found(&moved.unwrap_err()));
+    assert_eq!(server_names(&state), on_server);
+
+    // A place that is no folder is fine when it is meant as a path.
+    let into = MoveParent::Named("Projects 2025".into());
+    let moved = move_mailbox_on(&core, account, &mut session, year, &into).await.unwrap();
+    session.logout().await.unwrap();
+    assert_eq!((moved.mailbox.id, moved.mailbox.name.as_str()), (year, "Projects 2025/2026"));
+    assert!(server_names(&state).contains(&"Projects 2025/2026/Q1".to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_destination_that_is_only_a_container_by_now_is_used_with_its_new_separator() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let old = mailbox_named(&core, account, "Projects 2025").unwrap();
+    let trash = mailbox_named(&core, account, "Trash").unwrap();
+    let quarter = mailbox_named(&core, account, "Projects/2026/Q1").unwrap();
+    {
+        let mut boxes = state.lock().unwrap();
+        boxes.get_mut("INBOX").unwrap().delimiter = Some('.');
+        boxes.insert("Projects 2025".into(), fake("\\Noselect", &[]));
+        boxes.insert("Trash".into(), fake("\\Noselect", &[]));
+        boxes.remove("Projects/2026/Q1");
+        boxes.insert("Notes".into(), fake("", &[]));
+    }
+    let mut session = session(addr).await;
+    let refused = move_mailbox_on(&core, account, &mut session, quarter, &MoveParent::Mailbox(trash)).await;
+    assert!(is_not_found(&refused.unwrap_err()));
+    let kept = core.store().mailbox(trash).unwrap();
+    assert_eq!((kept.role, kept.delimiter), (Some(MailboxRole::Trash), Some('.')), "only its separator is new");
+    let notes = mailbox_named(&core, account, "Notes").unwrap();
+    let moved = move_mailbox_on(&core, account, &mut session, notes, &MoveParent::Mailbox(old)).await.unwrap();
+    session.logout().await.unwrap();
+    assert_eq!(moved.mailbox.name, "Projects 2025.Notes");
+    assert!(server_names(&state).contains(&"Projects 2025.Notes".to_string()));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sync_passes_while_a_folder_change_waits_for_another() {
     let state = server('/');

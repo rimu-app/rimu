@@ -46,6 +46,20 @@ impl NameChange<'_> {
         Ok(plan?)
     }
 
+    /// The folder the change needs as the new parent.
+    ///
+    /// Input: the core. Returns the stored folder a move goes into; `None`
+    /// for a rename, the top level and a parent given by its name, which
+    /// need not be a folder.
+    fn parent(self, core: &Core) -> Result<Option<Mailbox>> {
+        match self {
+            NameChange::Move(MoveParent::Mailbox(id)) => {
+                Ok(Some(tokio::task::block_in_place(|| core.store().mailbox(*id))?))
+            }
+            NameChange::Rename(_) | NameChange::Move(MoveParent::TopLevel | MoveParent::Named(_)) => Ok(None),
+        }
+    }
+
     /// What is being done, for a timeout's message.
     ///
     /// Returns a phrase such as "renaming a folder".
@@ -176,8 +190,10 @@ async fn change_name_once(
 /// whose listing it overlaps neither retires the renamed rows nor brings the
 /// old names back. A change the store allows is planned again once the
 /// server's folders are recorded (`LiveFolders`), so the server's separator
-/// and names count, and a folder that is special by now, or has a folder or
-/// a container below it that is, is refused. `RENAME` goes to the server with both full names in modified
+/// and names count. The folder, and the one it moves into, must still be
+/// there (`NotFound`; a parent given by its name need not be). A folder that
+/// is special by now, or has a folder or a container below it that is, is
+/// refused. `RENAME` goes to the server with both full names in modified
 /// UTF-7; servers rename the folders below with it. Once it is answered OK
 /// the store renames the folder and the stored folders below it and
 /// rewrites the saved searches that name them, in one transaction
@@ -199,7 +215,10 @@ async fn change_name_on<S: ImapStream>(
     if known.unchanged() {
         return Ok(MailboxRename { mailbox: known.mailbox, saved_searches: 0 });
     }
-    let live = LiveFolders::refresh(core, account, session, &known.mailbox.name).await?;
+    let parent = change.parent(core)?;
+    let about: Vec<&Mailbox> = std::iter::once(&known.mailbox).chain(&parent).collect();
+    let live = LiveFolders::refresh(core, account, session, &about).await?;
+    about.into_iter().try_for_each(|folder| live.require(folder))?;
     let plan = change.plan(core, account, mailbox)?;
     live.check_roles(&live.tree(&plan.mailbox.name, plan.delimiter))?;
     if plan.unchanged() {

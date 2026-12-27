@@ -4,7 +4,7 @@
 
 use async_imap::Session;
 use rimu_core::{Core, CoreError, FolderRefusal};
-use rimu_store::{is_below, AccountId, ListedMailbox};
+use rimu_store::{is_below, AccountId, ListedMailbox, Mailbox, StoreError};
 
 use crate::connect::ImapStream;
 use crate::error::Result;
@@ -21,19 +21,20 @@ pub(super) struct LiveFolders(Vec<Listed>);
 impl LiveFolders {
     /// Ask the server for its folders (`LIST "" "*"`) and record them.
     ///
-    /// Inputs: the core, the account, the session and the server name of the
-    /// stored folder to change. Called with the change's turn and guard
-    /// held, before the change is worked out from the store. Every folder
-    /// that holds mail is stored with the role a sync gives it
-    /// ([`listed_roles`]) and its separator; the folder to change also when
-    /// it is only a container by now, or not listed ([`Self::separator`]).
-    /// Other stored folders the server does not list stay as they are for the
-    /// next sync. Returns the server's folders.
+    /// Inputs: the core, the account, the session and the stored folders the
+    /// change is about. Called with the account's folder guard held, before
+    /// the change is worked out from the store. Every folder that holds mail
+    /// is stored with the role a sync gives it ([`listed_roles`]) and its
+    /// separator. One the change is about that is only a container by now, or
+    /// not listed, gets its separator ([`Self::separator`]) and keeps its
+    /// role, unless the server gives the container another. Other stored
+    /// folders the server does not list stay as they are for the next sync.
+    /// Returns the server's folders.
     pub(super) async fn refresh<S: ImapStream>(
         core: &Core,
         account: AccountId,
         session: &mut Session<S>,
-        folder: &str,
+        about: &[&Mailbox],
     ) -> Result<Self> {
         let live = Self(within("listing mailboxes", timeout::COMMAND, list_mailboxes(session)).await?);
         let mut listed: Vec<ListedMailbox<'_>> = listed_roles(&live.0)
@@ -41,10 +42,12 @@ impl LiveFolders {
             .zip(live.0.iter().filter(|(_, listing)| listing.selectable))
             .map(|((name, role), (_, listing))| ListedMailbox { name, role, delimiter: listing.delimiter })
             .collect();
-        let listing = live.listing(folder);
-        if !listing.is_some_and(|listing| listing.selectable) {
-            let role = listing.and_then(|listing| listing.role);
-            listed.push(ListedMailbox { name: folder, role, delimiter: live.separator(folder) });
+        for folder in about {
+            let listing = live.listing(&folder.name);
+            if !listing.is_some_and(|listing| listing.selectable) {
+                let role = listing.and_then(|listing| listing.role).or(folder.role);
+                listed.push(ListedMailbox { name: &folder.name, role, delimiter: live.separator(&folder.name) });
+            }
         }
         tokio::task::block_in_place(|| core.store().record_listing(account, &listed))?;
         Ok(live)
@@ -62,6 +65,17 @@ impl LiveFolders {
     /// Input: its server name.
     pub(super) fn has(&self, folder: &str) -> bool {
         self.listing(folder).is_some()
+    }
+
+    /// Refuse a change that needs a folder the server no longer has.
+    ///
+    /// Input: the stored folder. Returns [`StoreError::NotFound`], as after
+    /// the sync that finds it gone.
+    pub(super) fn require(&self, folder: &Mailbox) -> Result<()> {
+        if !self.has(&folder.name) {
+            return Err(StoreError::NotFound("mailbox").into());
+        }
+        Ok(())
     }
 
     /// The separator below a folder.
