@@ -100,7 +100,7 @@ pub async fn move_mailbox(
 /// [`rename_mailbox`] over an open session.
 ///
 /// Inputs: the core, the account, an authenticated session, the folder and
-/// its new name as typed. See [`change_name_on`] for what is done. Returns
+/// its new name as typed. See `change_name_on` for what is done. Returns
 /// as [`rename_mailbox`].
 pub async fn rename_mailbox_on<S: ImapStream>(
     core: &Core,
@@ -115,7 +115,7 @@ pub async fn rename_mailbox_on<S: ImapStream>(
 /// [`move_mailbox`] over an open session.
 ///
 /// Inputs: the core, the account, an authenticated session, the folder and
-/// where to move it. See [`change_name_on`] for what is done. Returns as [`move_mailbox`].
+/// where to move it. See `change_name_on` for what is done. Returns as [`move_mailbox`].
 pub async fn move_mailbox_on<S: ImapStream>(
     core: &Core,
     account: AccountId,

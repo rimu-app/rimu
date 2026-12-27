@@ -153,7 +153,7 @@ impl Rimu {
     /// server; the folders below it follow.
     ///
     /// Inputs: the account, its secret, the folder and where to move it
-    /// ([`MoveParent`]). It keeps its own name. A parent given by the name of
+    /// (`MoveParent`). It keeps its own name. A parent given by the name of
     /// a folder is that folder; one that is no mailbox comes into being with
     /// the move, as the server does it. Refused before
     /// anything is sent: a special or busy folder, as `rename_mailbox`
