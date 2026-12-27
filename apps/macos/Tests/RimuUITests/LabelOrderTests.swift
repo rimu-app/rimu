@@ -327,6 +327,32 @@ final class LabelOrderTests: XCTestCase {
         XCTAssertEqual(model.sidebar.order(of: 1).levels, ["": ordered])
     }
 
+    /// A read of the folders that began before a move, and in which another
+    /// folder went, still shows the old path: the moved folder keeps its order
+    /// and stays closed. What went for good is forgotten by the next read.
+    func testAReadFromBeforeAMoveKeepsTheOrder() async throws {
+        let (service, model) = await makeApp()
+        service.addMailbox(id: 31, accountID: 1, name: "Clients/Acme/Zulu", kind: .folder)
+        await model.sidebar.load()
+        model.sidebar.setLabelOrder(
+            LabelOrder(levels: ["Clients/Acme": ["Zulu", "Contracts"], "Receipts": ["Old"]]), account: 1)
+        model.sidebar.toggleLabel("Clients/Acme", account: 1)
+        service.removeMailbox(id: 15)
+        service.mailboxesHold.holdNext()
+        let refresh: Task<Void, Never> = Task { await model.sidebar.load() }
+        try await QuickReplyFixtures.waitUntil { service.mailboxesHold.isHolding }
+        let folder: MovableFolder = MovableFolder(
+            try XCTUnwrap(model.sidebar.mailbox(id: 13)), in: try XCTUnwrap(model.sidebar.sections.first))
+        let move: Task<Void, Never> = Task { await model.moveFolder(folder, into: 16) }
+        try await QuickReplyFixtures.waitUntil { model.sidebar.collapsedLabels[1]?.contains("Suppliers/Acme") == true }
+        service.mailboxesHold.release()
+        await refresh.value
+        await move.value
+        await model.sidebar.load()
+        XCTAssertEqual(model.sidebar.collapsedLabels[1], ["Suppliers/Acme"])
+        XCTAssertEqual(model.sidebar.order(of: 1).levels, ["Suppliers/Acme": ["Zulu", "Contracts"]])
+    }
+
     /// A move that fails leaves the order as it was.
     func testFailedMoveKeepsTheOrder() async throws {
         let (service, model) = await makeApp()

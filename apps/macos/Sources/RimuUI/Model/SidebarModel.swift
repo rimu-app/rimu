@@ -109,6 +109,8 @@ public final class SidebarModel {
     @ObservationIgnored private var expectedRenames: [PendingRename] = []
     /// Store reads started so far; tells which reads came after a rename.
     @ObservationIgnored private var readsStarted: Int = 0
+    /// Accounts that lost folders and whose labels are not pruned yet (`pruneLabels`).
+    @ObservationIgnored private var unpruned: Set<Int64> = []
     /// Mailboxes found vanished by reads whose load has not handed them on yet.
     @ObservationIgnored private var pendingVanished: VanishedMailboxes = VanishedMailboxes()
     /// Where the expanded accounts are remembered.
@@ -689,9 +691,14 @@ public final class SidebarModel {
             let vanished: VanishedMailboxes = vanished(in: shown, read: read)
             sections = shown
             if !vanished.isEmpty {
-                pruneLabels(accounts: vanished.accounts)
+                unpruned.formUnion(vanished.accounts)
                 pendingVanished.formUnion(vanished)
             }
+            // A read that may still show a renamed folder's old name says
+            // nothing about its new one: the next read decides.
+            let settled: Set<Int64> = unpruned.subtracting(expectedRenames.map(\.rename.accountID))
+            pruneLabels(accounts: settled)
+            unpruned.subtract(settled)
             loadError = nil
             onLoaded?(smart)
         } catch {

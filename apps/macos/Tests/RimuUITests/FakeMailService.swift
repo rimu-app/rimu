@@ -62,6 +62,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     let listHold: FakeListHold = FakeListHold()
     /// Holds the next call, whichever it is, before it does anything.
     let callHold: FakeListHold = FakeListHold()
+    /// Holds a read of an account's folders after they were taken.
+    let mailboxesHold: FakeListHold = FakeListHold()
     /// Undo closures by action id.
     private var undoActions: [Int64: () -> Void] = [:]
     /// The next action id.
@@ -1375,7 +1377,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Returns: Mailboxes with live counts.
     func mailboxes(accountId: Int64) throws -> [MailboxInfo] {
-        record("mailboxes") {
+        defer { mailboxesHold.passThrough() }
+        return record("mailboxes") {
             (mailboxList[accountId] ?? []).map { mailbox in
                 var counted: MailboxInfo = mailbox
                 let ids: [UInt64] = contents[mailbox.id] ?? []
