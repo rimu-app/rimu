@@ -21,6 +21,7 @@ Never try changes on your own mail first: set `RIMU_DATA` to an empty folder
 Run what your change touches. From the root of the repository:
 
 ```bash
+cargo fmt --all
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
@@ -82,6 +83,3 @@ A test that needs a key makes a throwaway one, or uses those in
 - Keep the docs true, in the same pull request. Write for a reader who is new to
   Rimu: short sentences, short paragraphs, and no detail that only the code needs.
 - Commit subjects say what changes, in about 72 characters.
-- Format only the Rust lines you write, not a whole file: many files do not match
-  `rustfmt.toml` yet. It is read as rustfmt 1.10.0 (Rust 1.99) does, and CI does
-  not check the format.
