@@ -135,11 +135,11 @@ final class FolderMoveTests: XCTestCase {
     func testPickerFollowsVanishedFolders() async throws {
         let (service, model) = await makeApp()
         let picker: MovePickerModel = try await openPicker(for: 13, model)
-        try service.deleteMailbox(accountId: 1, secret: "pw", mailboxId: 15)
+        try service.deleteElsewhere(accountId: 1, mailboxId: 15)
         await model.sidebar.load()
         XCTAssertEqual(picker.results.map(\.title), ["Top level of Work", "Alarm / Notion", "Suppliers", "Suppliers / Paid"])
         XCTAssertNotNil(model.movePicker)
-        try service.deleteMailbox(accountId: 1, secret: "pw", mailboxId: 13)
+        try service.deleteElsewhere(accountId: 1, mailboxId: 13)
         await model.sidebar.load()
         XCTAssertNil(model.movePicker)
     }
@@ -243,7 +243,7 @@ final class FolderMoveTests: XCTestCase {
             let picker: MovePickerModel = try await openPicker(for: 13, model)
             await model.choose(.destination(try XCTUnwrap(picker.results.first { $0.mailboxID == 16 })))
             XCTAssertNotNil(model.undo.offer)
-            try service.deleteMailbox(accountId: 1, secret: "pw", mailboxId: gone)
+            try service.deleteElsewhere(accountId: 1, mailboxId: gone)
             await model.sidebar.load()
             XCTAssertNil(model.undo.offer, "\(gone)")
         }
@@ -350,7 +350,7 @@ final class FolderMoveTests: XCTestCase {
         model.closeRowMenu()
         try drag("Receipts", to: try middle(of: "Suppliers", model), model)
         XCTAssertNotNil(model.labelDrag.dragged)
-        try service.deleteMailbox(accountId: 1, secret: "pw", mailboxId: 15)
+        try service.deleteElsewhere(accountId: 1, mailboxId: 15)
         await model.sidebar.load()
         XCTAssertNil(model.labelDrag.dragged)
 

@@ -116,8 +116,9 @@ opposite action is queued. It touches only the copy that the first action made,
 which the server names in its answer (`COPYUID`). If the server does not name
 it, a move or an added label cannot be undone: a guess could hit another copy.
 
-An accepted Undo that fails later is noted in `lost_undo`, and the app tells the
-user. Stars and read marks are not noted.
+An Undo is accepted at once, so while it waits for the server it can still fail.
+One that fails is noted in `lost_undo`, and the app tells the user. Stars and
+read marks are not noted.
 
 **A moved message** shows in its new folder at once, through a placeholder copy
 with a negative UID. An action also remembers the mailbox's UIDVALIDITY. If the
@@ -353,9 +354,18 @@ ones on the server. It notices the change and leaves the list of folders to the
 next pass.
 
 Folder changes of one account wait for each other, from working out the names
-until the store has the result. A sync never waits for them. A change made on
-another device is only seen by the next sync, which takes a folder renamed there
-for a deleted one and a new one.
+until the store has the result. A sync never waits for them. Except by a delete,
+a change made on another device is only seen by the next sync, which takes a
+folder renamed there for a deleted one and a new one.
+
+**A delete takes only what the user approved.** An empty folder goes without a
+question, any other after a confirmation of what is in it. That summary goes with
+the delete, which compares it with the store and the server right before the
+first command. If there is another folder, another rule, or mail in what was
+empty, nothing is deleted and the app asks again with the new contents. More
+mail in a folder confirmed with mail does not stop it. Undo of a new folder
+deletes it only while it is empty. IMAP cannot delete on a condition, so mail
+that arrives between the look and the command is lost with the folder.
 
 **The user's own order** exists on this Mac only, because IMAP has no order of
 folders. It is kept in the app's preferences by account and path, as are the

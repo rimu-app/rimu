@@ -330,7 +330,8 @@ extension AppModel {
         let service: MailService = self.service
         let summary: FolderDeleteSummary
         let isWanted: Bool
-        let question: UUID = questions.begin(in: mainWindow)
+        let window: MailWindow = mainWindow
+        let question: UUID = questions.begin(in: window)
         do {
             summary = try await Background.run { try service.mailboxDeleteSummary(mailboxId: mailboxID) }
             isWanted = questions.end(question)
@@ -341,7 +342,7 @@ extension AppModel {
         }
         let request: FolderDeleteRequest = deleteRequest(for: mailbox, in: section, summary: summary)
         if summary.deletesWithoutAsking {
-            await performFolderDelete(request)
+            await performFolderDelete(request, askedIn: window)
         } else if isWanted, folderDelete == nil {
             folderDelete = request
         }
@@ -353,7 +354,7 @@ extension AppModel {
             return
         }
         folderDelete = nil
-        await performFolderDelete(request)
+        await performFolderDelete(request, askedIn: mainWindow)
     }
 
     /// The confirmation's "Cancel", Esc, or a click on the dimmed window: nothing is deleted.
@@ -402,17 +403,28 @@ extension AppModel {
     }
 
     /// Delete a folder with everything under it, leave it if it was shown,
-    /// and say so: with Undo when it held nothing, else without. A folder
-    /// that is no longer listed as the request remembers it (it went
-    /// meanwhile) is not touched: the error toast says "Delete failed:
-    /// mailbox not found".
+    /// and say so: with Undo when it held nothing, else without. When there
+    /// is more in it by now than the request says, nothing is deleted and the
+    /// confirmation asks with what is in it now. A folder that is no longer
+    /// listed as the request remembers it (it went meanwhile) is not touched:
+    /// the error toast says "Delete failed: mailbox not found".
     ///
-    /// - Parameter request: The folder.
-    private func performFolderDelete(_ request: FolderDeleteRequest) async {
+    /// - Parameters:
+    ///   - request: The folder.
+    ///   - window: The main window as it was when the delete was asked for.
+    private func performFolderDelete(_ request: FolderDeleteRequest, askedIn window: MailWindow) async {
         do {
             try requireFolder(request.mailboxID, accountID: request.accountID, path: request.path)
-            try await withFolderSecret(request.accountID) { service, secret in
-                try service.deleteMailbox(accountId: request.accountID, secret: secret, mailboxId: request.mailboxID)
+            let deletion: FolderDeletion = try await withFolderSecret(request.accountID) { service, secret in
+                try service.deleteMailbox(
+                    accountId: request.accountID, secret: secret, mailboxId: request.mailboxID, approved: request.summary)
+            }
+            switch deletion {
+            case .deleted:
+                break
+            case .moreThanApproved(let summary):
+                try await askAgain(toDelete: request, summary: summary, in: window)
+                return
             }
         } catch {
             showFailure(FolderDeleteText.failed(.delete, reason: ErrorText.describe(error)))
@@ -425,6 +437,33 @@ extension AppModel {
         } else {
             undo.announce(UndoOffer(kind: .done, label: label, accountID: request.accountID))
         }
+    }
+
+    /// Open the confirmation for a folder that holds more than was approved.
+    /// The sidebar is read again first: the folder can have another name or
+    /// place by now. Not while another question is open, nor once the window
+    /// closed; the folder stays then.
+    ///
+    /// - Parameters:
+    ///   - request: What was approved.
+    ///   - summary: What the delete would take now.
+    ///   - window: The main window as it was when the delete was asked for.
+    /// - Throws: `RimuError.NotFound` when the folder is no longer listed.
+    private func askAgain(
+        toDelete request: FolderDeleteRequest, summary: FolderDeleteSummary, in window: MailWindow
+    ) async throws {
+        // A question of its own: the one the click was for is over.
+        let asking: UUID = QuestionsAhead.$asked.withValue(nil) { questions.begin(in: window) }
+        await sidebar.load()
+        let isWanted: Bool = questions.end(asking) && window == mainWindow
+        try requireFolder(request.mailboxID, accountID: request.accountID)
+        guard isWanted, question(in: window) == nil,
+            let section = sidebar.sections.first(where: { $0.id == request.accountID }),
+            let mailbox = section.folders.first(where: { $0.id == request.mailboxID })
+        else {
+            return
+        }
+        folderDelete = deleteRequest(for: mailbox, in: section, summary: summary)
     }
 
     /// After folders were deleted: reload the sidebar, which hands the
@@ -443,7 +482,8 @@ extension AppModel {
     // MARK: Undo
 
     /// Undo a create: delete the folder again; refused ("Delete failed:
-    /// mailbox not found") when the account no longer lists it.
+    /// mailbox not found") when the account no longer lists it, and
+    /// (`tooLateToUndo`) when there is something in it by now.
     ///
     /// - Parameters:
     ///   - accountID: The account.
@@ -454,8 +494,18 @@ extension AppModel {
     func undoFolderCreated(accountID: Int64, mailboxID: Int64, name: String, isLabel: Bool) async -> Bool {
         do {
             try requireFolder(mailboxID, accountID: accountID)
-            try await withFolderSecret(accountID) { service, secret in
-                try service.deleteMailbox(accountId: accountID, secret: secret, mailboxId: mailboxID)
+            let asCreated: FolderDeleteSummary = FolderDeleteSummary(
+                folderIDs: [mailboxID], conversations: 0, subfolders: [], rules: 0)
+            let deletion: FolderDeletion = try await withFolderSecret(accountID) { service, secret in
+                try service.deleteMailbox(accountId: accountID, secret: secret, mailboxId: mailboxID, approved: asCreated)
+            }
+            switch deletion {
+            case .deleted:
+                break
+            case .moreThanApproved:
+                notice = AppModel.tooLateToUndo
+                await sidebar.load()
+                return false
             }
         } catch {
             showFailure(FolderDeleteText.failed(.delete, reason: ErrorText.describe(error)))

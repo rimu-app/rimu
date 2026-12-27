@@ -11,9 +11,12 @@ use rimu_store::{AccountId, MailboxId};
 use crate::types::MailboxInfo;
 use crate::{Result, Rimu};
 
-/// What deleting a folder would take with it, for the confirmation.
+/// What deleting a folder would take with it, for the confirmation; what the
+/// user approved is handed back to [`Rimu::delete_mailbox`].
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MailboxDeleteSummary {
+    /// The folder, then the folders below it in the order of `subfolders`.
+    pub folder_ids: Vec<i64>,
     /// Conversations with a message in the folder or a folder below it.
     pub conversations: u64,
     /// The folders below it, as paths under it with their names decoded
@@ -22,6 +25,65 @@ pub struct MailboxDeleteSummary {
     /// Rules that move or label into the folder or one below it; their
     /// target is cleared by the delete.
     pub rules: u64,
+}
+
+impl From<rimu_store::MailboxDeleteSummary> for MailboxDeleteSummary {
+    /// Carry what a delete would take across the bridge.
+    ///
+    /// Input: the store's summary. Returns the bridge's.
+    fn from(summary: rimu_store::MailboxDeleteSummary) -> Self {
+        MailboxDeleteSummary {
+            folder_ids: summary.folders.into_iter().map(|id| id.0).collect(),
+            conversations: summary.conversations,
+            subfolders: summary.subfolders,
+            rules: summary.rules,
+        }
+    }
+}
+
+impl From<MailboxDeleteSummary> for rimu_store::MailboxDeleteSummary {
+    /// Carry what the user approved back across the bridge.
+    ///
+    /// Input: the bridge's summary. Returns the store's.
+    fn from(summary: MailboxDeleteSummary) -> Self {
+        rimu_store::MailboxDeleteSummary {
+            folders: summary.folder_ids.into_iter().map(MailboxId).collect(),
+            conversations: summary.conversations,
+            subfolders: summary.subfolders,
+            rules: summary.rules,
+        }
+    }
+}
+
+/// What came of [`Rimu::delete_mailbox`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum MailboxDeletion {
+    /// The folder and those below it are gone.
+    Deleted {
+        /// The folders removed.
+        folder_ids: Vec<i64>,
+    },
+    /// Nothing was deleted: the delete would take more than was approved.
+    MoreThanApproved {
+        /// What it would take now, to ask again with.
+        summary: MailboxDeleteSummary,
+    },
+}
+
+impl From<rimu_sync::MailboxDeletion> for MailboxDeletion {
+    /// Carry what came of a delete across the bridge.
+    ///
+    /// Input: the sync engine's result. Returns the bridge's.
+    fn from(deletion: rimu_sync::MailboxDeletion) -> Self {
+        match deletion {
+            rimu_sync::MailboxDeletion::Deleted(folders) => {
+                MailboxDeletion::Deleted { folder_ids: folders.into_iter().map(|id| id.0).collect() }
+            }
+            rimu_sync::MailboxDeletion::MoreThanApproved(summary) => {
+                MailboxDeletion::MoreThanApproved { summary: summary.into() }
+            }
+        }
+    }
 }
 
 /// A renamed or moved folder, and the saved searches that followed it.
@@ -189,13 +251,22 @@ impl Rimu {
 
     /// Delete a folder and every folder below it, on the server and here.
     ///
-    /// Inputs: the account, its secret and the folder. Refused before
-    /// anything is sent as `rename_mailbox` refuses a special or busy
+    /// Inputs: the account, its secret, the folder and what the user approved
+    /// to lose with it ([`Rimu::mailbox_delete_summary`]). When there is more
+    /// by now, here or on the server (a folder, a rule, or mail where there
+    /// was none), nothing is deleted and what there is comes back. Refused
+    /// before anything is sent as `rename_mailbox` refuses a special or busy
     /// folder. Their messages leave the folder lists and counts at once;
     /// a message that was only there leaves search with the next sync.
     /// Rules that filed into them keep their place with no target. Blocks
-    /// on the network. Returns the ids of the folders removed.
-    pub fn delete_mailbox(&self, account_id: i64, secret: String, mailbox_id: i64) -> Result<Vec<i64>> {
+    /// on the network. Returns what came of it.
+    pub fn delete_mailbox(
+        &self,
+        account_id: i64,
+        secret: String,
+        mailbox_id: i64,
+        approved: MailboxDeleteSummary,
+    ) -> Result<MailboxDeletion> {
         let account = self.core.store().account(AccountId(account_id))?;
         let credentials = self.credential_source(account.auth.into(), secret)?;
         let deleted = self.runtime.block_on(rimu_sync::delete_mailbox(
@@ -203,8 +274,9 @@ impl Rimu {
             &account,
             credentials.as_ref(),
             MailboxId(mailbox_id),
+            &approved.into(),
         ))?;
-        Ok(deleted.into_iter().map(|id| id.0).collect())
+        Ok(deleted.into())
     }
 
     /// What deleting a folder would take with it, for the confirmation.
@@ -213,12 +285,7 @@ impl Rimu {
     /// conversations in it and below it, its subfolders and the rules that
     /// file into any of them; `NotFound` for an unknown folder.
     pub fn mailbox_delete_summary(&self, mailbox_id: i64) -> Result<MailboxDeleteSummary> {
-        let summary = self.core.store().mailbox_delete_summary(MailboxId(mailbox_id))?;
-        Ok(MailboxDeleteSummary {
-            conversations: summary.conversations,
-            subfolders: summary.subfolders,
-            rules: summary.rules,
-        })
+        Ok(self.core.store().mailbox_delete_summary(MailboxId(mailbox_id))?.into())
     }
 }
 
@@ -254,7 +321,13 @@ mod tests {
         assert!(delimiters.contains(&("Old".to_string(), None)));
 
         let summary = rimu.mailbox_delete_summary(work.0).unwrap();
-        assert_eq!((summary.conversations, summary.subfolders, summary.rules), (1, vec!["Счета".to_string()], 0));
+        assert_eq!((summary.conversations, summary.rules), (1, 0));
+        assert_eq!(summary.subfolders, ["Счета"]);
+        assert_eq!(summary.folder_ids[0], work.0);
+        let approved: rimu_store::MailboxDeleteSummary = summary.clone().into();
+        assert_eq!(approved, store.mailbox_delete_summary(work).unwrap(), "handed back as it came");
+        let grown = rimu_sync::MailboxDeletion::MoreThanApproved(approved);
+        assert_eq!(super::MailboxDeletion::from(grown), super::MailboxDeletion::MoreThanApproved { summary });
         assert!(matches!(rimu.mailbox_delete_summary(999), Err(RimuError::NotFound { .. })));
         let _ = old;
 

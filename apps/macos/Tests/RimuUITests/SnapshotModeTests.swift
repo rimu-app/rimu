@@ -161,7 +161,14 @@ final class SnapshotModeTests: XCTestCase {
             ("createMailbox", { _ = try service.createMailbox(accountId: account, secret: "x", name: "A") }),
             ("createMailboxIn", { _ = try service.createMailboxIn(accountId: account, secret: "x", parentId: nil, name: "A") }),
             ("renameMailbox", { _ = try service.renameMailbox(accountId: account, secret: "x", mailboxId: 1, name: "B") }),
-            ("deleteMailbox", { try service.deleteMailbox(accountId: account, secret: "x", mailboxId: 1) }),
+            (
+                "deleteMailbox",
+                {
+                    _ = try service.deleteMailbox(
+                        accountId: account, secret: "x", mailboxId: 1,
+                        approved: FolderDeleteSummary(conversations: 0, subfolders: [], rules: 0))
+                }
+            ),
         ]
         for (name, call) in calls {
             XCTAssertThrowsError(try call(), name) { error in

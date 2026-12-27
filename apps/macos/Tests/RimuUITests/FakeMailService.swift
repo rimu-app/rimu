@@ -54,6 +54,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     var createMailboxError: RimuError?
     /// When set, `createMailboxIn`, `renameMailbox` and `deleteMailbox` throw it (the server refused).
     var folderError: RimuError?
+    /// Done at the start of the next `deleteMailbox`: what changed while it waited for its turn.
+    var beforeNextDelete: (() -> Void)?
     /// What `mailboxDeleteSummary` reports, by mailbox; else it counts the fake's own content.
     var deleteSummaries: [Int64: FolderDeleteSummary] = [:]
     /// The folder calls, in order: "create <parent id or top> <name>", "rename <id> <name>", "delete <id>".
@@ -2982,13 +2984,29 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
-    /// See `MailService.deleteMailbox(accountId:secret:mailboxId:)`: removes
-    /// the folder and the folders under it, or throws `folderError`.
-    func deleteMailbox(accountId: Int64, secret: String, mailboxId: Int64) throws {
-        try recordThrowing("deleteMailbox") {
+    /// See `MailService.deleteMailbox(accountId:secret:mailboxId:approved:)`:
+    /// removes the folder and the folders under it, or throws `folderError`;
+    /// removes nothing when there is more than was approved.
+    ///
+    /// - Returns: What came of it.
+    func deleteMailbox(
+        accountId: Int64, secret: String, mailboxId: Int64, approved: FolderDeleteSummary
+    ) throws -> FolderDeletion {
+        let before: (() -> Void)? = locked {
+            defer { beforeNextDelete = nil }
+            return beforeNextDelete
+        }
+        before?()
+        return try recordThrowing("deleteMailbox") {
             folderCalls.append("delete \(mailboxId)")
             if let folderError {
                 throw folderError
+            }
+            let now: FolderDeleteSummary = try deleteSummary(of: mailboxId)
+            guard Set(now.folderIDs).isSubset(of: approved.folderIDs), now.rules <= approved.rules,
+                now.conversations == 0 || approved.conversations > 0
+            else {
+                return .moreThanApproved(now)
             }
             guard let old = mailboxList[accountId]?.first(where: { $0.id == mailboxId }) else {
                 throw RimuError.NotFound(message: "no such folder")
@@ -3000,7 +3018,19 @@ final class FakeMailService: MailService, @unchecked Sendable {
             for mailbox in gone {
                 contents[mailbox.id] = nil
             }
+            return .deleted
         }
+    }
+
+    /// Delete a folder with all that is in it, as another device would.
+    ///
+    /// - Parameters:
+    ///   - accountId: The account.
+    ///   - mailboxId: The folder.
+    /// - Throws: `folderError`, or `RimuError.NotFound`.
+    func deleteElsewhere(accountId: Int64, mailboxId: Int64) throws {
+        let all: FolderDeleteSummary = try mailboxDeleteSummary(mailboxId: mailboxId)
+        _ = try deleteMailbox(accountId: accountId, secret: "pw", mailboxId: mailboxId, approved: all)
     }
 
     /// See `MailService.mailboxDeleteSummary(mailboxId:)`: the summary set in
@@ -3011,18 +3041,28 @@ final class FakeMailService: MailService, @unchecked Sendable {
         callHold.passThrough()
         try refuseRead("mailboxDeleteSummary")
         return try recordThrowing("mailboxDeleteSummary") {
-            if let summary = deleteSummaries[mailboxId] {
-                return summary
-            }
-            guard let old = mailboxList.values.joined().first(where: { $0.id == mailboxId }) else {
-                throw RimuError.NotFound(message: "no such folder")
-            }
-            let under: [String] = mailboxList.values.joined()
-                .filter { $0.accountId == old.accountId && $0.name.hasPrefix(old.name + "/") }
-                .map { String($0.name.split(separator: "/").last ?? "") }
-            return FolderDeleteSummary(
-                conversations: UInt64(contents[mailboxId]?.count ?? 0), subfolders: under.sorted(), rules: 0)
+            try deleteSummary(of: mailboxId)
         }
+    }
+
+    /// What a delete of a folder takes now. Called with the lock held.
+    ///
+    /// - Parameter mailboxId: The folder.
+    /// - Returns: The summary set in `deleteSummaries`, else one of the fake's own content.
+    /// - Throws: `RimuError.NotFound` for an unknown folder.
+    private func deleteSummary(of mailboxId: Int64) throws -> FolderDeleteSummary {
+        if let summary = deleteSummaries[mailboxId] {
+            return summary
+        }
+        guard let old = mailboxList.values.joined().first(where: { $0.id == mailboxId }) else {
+            throw RimuError.NotFound(message: "no such folder")
+        }
+        let under: [MailboxInfo] = mailboxList.values.joined()
+            .filter { $0.accountId == old.accountId && $0.name.hasPrefix(old.name + "/") }
+        let folders: [Int64] = [mailboxId] + under.map(\.id)
+        return FolderDeleteSummary(
+            folderIDs: folders, conversations: UInt64(folders.reduce(0) { $0 + (contents[$1]?.count ?? 0) }),
+            subfolders: under.map { String($0.name.split(separator: "/").last ?? "") }.sorted(), rules: 0)
     }
 
     /// See `MailService.trashThread(mailboxId:threadId:)`.

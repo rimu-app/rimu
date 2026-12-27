@@ -9,10 +9,12 @@ use std::sync::{Arc, Mutex};
 
 use fake_imap::{FakeMailbox, FakeMessage, Mailboxes};
 use rimu_core::{Core, CoreError, FolderRefusal, MailboxNameProblem, MoveParent};
-use rimu_store::{encode_mailbox_name, AccountId, MailboxId, MailboxRole, RuleAction, SavedSearchSort};
+use rimu_store::{
+    encode_mailbox_name, AccountId, MailboxDeleteSummary, MailboxId, MailboxRole, RuleAction, SavedSearchSort,
+};
 use rimu_sync::{
-    create_mailbox_in_on, delete_mailbox_on, login, move_mailbox_on, rename_mailbox_on, sync_account, SyncError,
-    SyncReport,
+    create_mailbox_in_on, delete_mailbox_on, login, move_mailbox_on, rename_mailbox_on, sync_account, MailboxDeletion,
+    SyncError, SyncReport,
 };
 use tokio::net::TcpStream;
 
@@ -126,6 +128,31 @@ fn rule_into(core: &Core, account: AccountId, target: MailboxId) -> rimu_store::
     .unwrap()
 }
 
+/// Delete a folder with what is in it right now approved.
+///
+/// Inputs: the core, the account, a session and the folder. Returns the ids
+/// removed; fails the test when more than that was found.
+async fn delete_as_asked(
+    core: &Core,
+    account: AccountId,
+    session: &mut async_imap::Session<TcpStream>,
+    mailbox: MailboxId,
+) -> Result<Vec<MailboxId>, SyncError> {
+    let approved = core.store().mailbox_delete_summary(mailbox).unwrap();
+    match delete_mailbox_on(core, account, session, mailbox, &approved).await? {
+        MailboxDeletion::Deleted(folders) => Ok(folders),
+        MailboxDeletion::MoreThanApproved(now) => panic!("{now:?} instead of {approved:?}"),
+    }
+}
+
+/// The summary in the answer to a delete that would take more than was approved.
+fn more_than_approved(deletion: MailboxDeletion) -> MailboxDeleteSummary {
+    match deletion {
+        MailboxDeletion::Deleted(folders) => panic!("deleted {folders:?}"),
+        MailboxDeletion::MoreThanApproved(now) => now,
+    }
+}
+
 /// What a sync pass reports when nothing changed: every mailbox visited.
 fn quiet(mailboxes: usize) -> SyncReport {
     SyncReport { mailboxes, ..Default::default() }
@@ -203,7 +230,7 @@ async fn names_specials_duplicates_and_busy_folders_are_refused_before_anything_
     for special in [inbox, trash] {
         let renamed = rename_mailbox_on(&core, account, &mut session, special, "Mine").await.unwrap_err();
         assert_eq!(refusal(&renamed), Some(FolderRefusal::Protected));
-        let deleted = delete_mailbox_on(&core, account, &mut session, special).await.unwrap_err();
+        let deleted = delete_as_asked(&core, account, &mut session, special).await.unwrap_err();
         assert_eq!(refusal(&deleted), Some(FolderRefusal::Protected));
     }
     // A move into a subfolder is still waiting: the tree is busy.
@@ -212,7 +239,7 @@ async fn names_specials_duplicates_and_busy_folders_are_refused_before_anything_
     let moved = core.store().enqueue_move(inbox, lunch.doc_id, q1, i64::MAX / 4, 0).unwrap();
     let busy = rename_mailbox_on(&core, account, &mut session, projects, "Clients").await.unwrap_err();
     assert_eq!(refusal(&busy), Some(FolderRefusal::Busy));
-    let busy = delete_mailbox_on(&core, account, &mut session, projects).await.unwrap_err();
+    let busy = delete_as_asked(&core, account, &mut session, projects).await.unwrap_err();
     assert_eq!(refusal(&busy), Some(FolderRefusal::Busy));
     assert_eq!(busy.plain_text(), "this folder has changes that are still being sent");
     assert_eq!(core.store().due_actions(account, i64::MAX).unwrap().len(), 1, "the queued move is kept");
@@ -258,7 +285,7 @@ async fn on_gmail_nothing_is_created_inside_a_special_folder_and_its_own_labels_
     assert_eq!(refusal(&inside), Some(FolderRefusal::Protected));
     let renamed = rename_mailbox_on(&core, account, &mut session, important, "Mine").await.unwrap_err();
     assert_eq!(refusal(&renamed), Some(FolderRefusal::Protected));
-    let deleted = delete_mailbox_on(&core, account, &mut session, important).await.unwrap_err();
+    let deleted = delete_as_asked(&core, account, &mut session, important).await.unwrap_err();
     assert_eq!(refusal(&deleted), Some(FolderRefusal::Protected));
     // A label inside a label of the user's own is fine.
     let nested = create_mailbox_in_on(&core, account, &mut session, Some(clients), "Acme").await.unwrap();
@@ -797,12 +824,12 @@ async fn a_folder_created_while_its_parent_is_renamed_goes_into_the_renamed_one(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_folder_deleted_while_another_moves_into_it_leaves_nothing_behind() {
+async fn an_empty_folder_another_moves_into_is_not_deleted_before_that_is_approved() {
     let state = server('/');
     let addr = fake_imap::start(state.clone(), PASSWORD).await;
     let (_dir, core, account) = core();
     sync(&core, account, addr).await;
-    let projects = mailbox_named(&core, account, "Projects").unwrap();
+    let q1 = mailbox_named(&core, account, "Projects/2026/Q1").unwrap();
     let old = mailbox_named(&core, account, "Projects 2025").unwrap();
 
     let core = Arc::new(core);
@@ -811,23 +838,141 @@ async fn a_folder_deleted_while_another_moves_into_it_leaves_nothing_behind() {
         let core = core.clone();
         async move {
             let mut session = session(addr).await;
-            move_mailbox_on(&core, account, &mut session, old, &MoveParent::Mailbox(projects)).await
+            move_mailbox_on(&core, account, &mut session, old, &MoveParent::Mailbox(q1)).await
         }
     });
     pause.wait().await;
+    let approved = core.store().mailbox_delete_summary(q1).unwrap();
+    assert_eq!((approved.conversations, approved.subfolders.len(), approved.rules), (0, 0, 0));
     let deleting = tokio::spawn({
         let core = core.clone();
         async move {
             let mut session = session(addr).await;
-            delete_mailbox_on(&core, account, &mut session, projects).await
+            delete_mailbox_on(&core, account, &mut session, q1, &approved).await
         }
     });
-    let retired = answer_first(&pause, deleting).await.unwrap();
+    let now = more_than_approved(answer_first(&pause, deleting).await.unwrap());
     moving.await.unwrap().unwrap();
 
-    assert!(retired.contains(&old), "{retired:?}");
+    assert_eq!((now.folders.as_slice(), now.conversations), ([q1, old].as_slice(), 1));
+    assert_eq!(now.subfolders, ["Projects 2025"]);
+    let kept = ["INBOX", "Projects", "Projects/2026", "Projects/2026/Q1", "Projects/2026/Q1/Projects 2025", "Trash"];
+    assert_eq!(server_names(&state), kept);
+    assert_eq!(stored_names(&core, account), kept);
+    assert_eq!(found(&core, "old plan"), ["Old plan"]);
+
+    // Approved with what is in it now, both go.
+    let mut session = session(addr).await;
+    let deleted = delete_mailbox_on(&core, account, &mut session, q1, &now).await.unwrap();
+    session.logout().await.unwrap();
+    assert_eq!(deleted, MailboxDeletion::Deleted(vec![q1, old]));
+    assert_eq!(server_names(&state), ["INBOX", "Projects", "Projects/2026", "Trash"]);
+    assert_eq!(stored_names(&core, account), ["INBOX", "Projects", "Projects/2026", "Trash"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mail_and_folders_only_the_server_knows_are_not_deleted_unasked() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let q1 = mailbox_named(&core, account, "Projects/2026/Q1").unwrap();
+    let approved = core.store().mailbox_delete_summary(q1).unwrap();
+    let mut session = session(addr).await;
+
+    // Mail another device put into a folder shown as empty.
+    state.lock().unwrap().insert("Projects/2026/Q1".into(), fake("", &[(1, "n1@x", "New"), (2, "n2@x", "Newer")]));
+    let now = more_than_approved(delete_mailbox_on(&core, account, &mut session, q1, &approved).await.unwrap());
+    assert_eq!((now.folders.as_slice(), now.conversations), ([q1].as_slice(), 2));
+
+    // A folder another device made there, inside a container.
+    {
+        let mut boxes = state.lock().unwrap();
+        boxes.insert("Projects/2026/Q1".into(), fake("", &[]));
+        boxes.insert("Projects/2026/Q1/Box".into(), fake("\\Noselect", &[]));
+        boxes.insert("Projects/2026/Q1/Box/Bills".into(), fake("", &[(1, "b1@x", "Bill")]));
+    }
+    let on_server = server_names(&state);
+    let now = more_than_approved(delete_mailbox_on(&core, account, &mut session, q1, &approved).await.unwrap());
+    let bills = mailbox_named(&core, account, "Projects/2026/Q1/Box/Bills").unwrap();
+    assert_eq!((now.folders.as_slice(), now.conversations), ([q1, bills].as_slice(), 1));
+    assert_eq!(now.subfolders, ["Box/Bills"]);
+    assert_eq!(server_names(&state), on_server, "nothing was deleted");
+    // The store names it for the next question; its mail comes with that answer again.
+    let again = core.store().mailbox_delete_summary(q1).unwrap();
+    let still = more_than_approved(delete_mailbox_on(&core, account, &mut session, q1, &again).await.unwrap());
+    assert_eq!(still, now);
+
+    let deleted = delete_mailbox_on(&core, account, &mut session, q1, &now).await.unwrap();
+    session.logout().await.unwrap();
+    assert_eq!(deleted, MailboxDeletion::Deleted(vec![q1, bills]));
+    let left = ["INBOX", "Projects", "Projects 2025", "Projects/2026", "Trash"];
+    assert_eq!(server_names(&state), left, "the container went too");
+    assert_eq!(stored_names(&core, account), left);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_goes_on_when_nothing_unapproved_is_in_the_way() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let q1 = mailbox_named(&core, account, "Projects/2026/Q1").unwrap();
+    let projects = mailbox_named(&core, account, "Projects").unwrap();
+    let old = mailbox_named(&core, account, "Projects 2025").unwrap();
+    let mut session = session(addr).await;
+
+    // An empty container inside, and mail that is only waiting to be expunged.
+    {
+        let mut boxes = state.lock().unwrap();
+        let mut expunging = fake("", &[(1, "x1@x", "Thrown away")]);
+        expunging.messages.get_mut(&1).unwrap().flags = "\\Deleted".into();
+        boxes.insert("Projects/2026/Q1".into(), expunging);
+        boxes.insert("Projects/2026/Q1/Box".into(), fake("\\Noselect", &[]));
+    }
+    assert_eq!(delete_as_asked(&core, account, &mut session, q1).await.unwrap(), [q1]);
+    assert!(!server_names(&state).iter().any(|name| name.contains("Q1")));
+
+    // Mail arrives in a folder approved with mail.
+    let approved = core.store().mailbox_delete_summary(old).unwrap();
+    assert_eq!(approved.conversations, 1);
+    state.lock().unwrap().insert("Projects 2025".into(), fake("", &[(1, "old@x", "Old plan"), (2, "late@x", "Late")]));
+    let deleted = delete_mailbox_on(&core, account, &mut session, old, &approved).await.unwrap();
+    assert_eq!(deleted, MailboxDeletion::Deleted(vec![old]));
+
+    // Less than was approved: a subfolder went meanwhile.
+    let approved = core.store().mailbox_delete_summary(projects).unwrap();
+    state.lock().unwrap().remove("Projects/2026");
+    let deleted = delete_mailbox_on(&core, account, &mut session, projects, &approved).await.unwrap();
+    session.logout().await.unwrap();
+    assert!(matches!(&deleted, MailboxDeletion::Deleted(folders) if folders.contains(&projects)), "{deleted:?}");
     assert_eq!(server_names(&state), ["INBOX", "Trash"]);
     assert_eq!(stored_names(&core, account), ["INBOX", "Trash"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_made_for_an_empty_folder_and_an_uncounted_one_stop_its_delete() {
+    let state = server('/');
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let q1 = mailbox_named(&core, account, "Projects/2026/Q1").unwrap();
+    let approved = core.store().mailbox_delete_summary(q1).unwrap();
+    let on_server = server_names(&state);
+    let mut session = session(addr).await;
+
+    // The server does not say what is in it.
+    state.lock().unwrap().get_mut("Projects/2026/Q1").unwrap().refuse_status = true;
+    let refused = delete_mailbox_on(&core, account, &mut session, q1, &approved).await.unwrap_err();
+    assert_eq!(refusal(&refused), Some(FolderRefusal::Protected));
+    state.lock().unwrap().get_mut("Projects/2026/Q1").unwrap().refuse_status = false;
+
+    rule_into(&core, account, q1);
+    let now = more_than_approved(delete_mailbox_on(&core, account, &mut session, q1, &approved).await.unwrap());
+    session.logout().await.unwrap();
+    assert_eq!((now.conversations, now.rules), (0, 1));
+    assert_eq!(server_names(&state), on_server);
+    assert!(!core.store().mailbox_admin_active(account), "every change let its guard go");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -880,7 +1025,7 @@ async fn a_delete_removes_the_subfolders_deepest_first_and_retires_them() {
         assert_eq!(summary.rules, 1, "{d}");
 
         let mut session = session(addr).await;
-        let retired = delete_mailbox_on(&core, account, &mut session, projects).await.unwrap();
+        let retired = delete_as_asked(&core, account, &mut session, projects).await.unwrap();
         session.logout().await.unwrap();
 
         // The fake server refuses a folder with others below it, so this
@@ -918,7 +1063,7 @@ async fn a_folder_the_server_no_longer_has_is_deleted_locally_all_the_same() {
         boxes.remove("Projects");
     }
     let mut session = session(addr).await;
-    let retired = delete_mailbox_on(&core, account, &mut session, projects).await.unwrap();
+    let retired = delete_as_asked(&core, account, &mut session, projects).await.unwrap();
     session.logout().await.unwrap();
     assert_eq!(retired.len(), 3);
     assert_eq!(stored_names(&core, account), ["INBOX", "Projects 2025", "Trash"]);
@@ -943,7 +1088,7 @@ async fn a_sync_that_listed_before_a_delete_does_not_bring_the_folders_back() {
     // The pass has its names; the delete lists the folders itself, unpaused.
     state.lock().unwrap().get_mut("INBOX").unwrap().list_pause = None;
     let mut session = session(addr).await;
-    delete_mailbox_on(&core, account, &mut session, projects).await.unwrap();
+    delete_as_asked(&core, account, &mut session, projects).await.unwrap();
     session.logout().await.unwrap();
     pause.wait().await;
     let report = syncing.await.unwrap();
@@ -974,7 +1119,7 @@ async fn a_new_folder_never_gets_the_id_of_a_deleted_one() {
     let receipts = create_mailbox_in_on(&core, account, &mut session, None, "Receipts").await.unwrap();
     assert!(receipts.id > issued, "{:?} after {issued:?}", receipts.id);
     issued = receipts.id;
-    delete_mailbox_on(&core, account, &mut session, receipts.id).await.unwrap();
+    delete_as_asked(&core, account, &mut session, receipts.id).await.unwrap();
     let invoices = create_mailbox_in_on(&core, account, &mut session, None, "Invoices").await.unwrap();
     assert!(invoices.id > issued, "{:?} after {issued:?}", invoices.id);
     issued = invoices.id;
@@ -983,14 +1128,14 @@ async fn a_new_folder_never_gets_the_id_of_a_deleted_one() {
     let projects = mailbox_named(&core, account, "Projects").unwrap();
     let lookalike = mailbox_named(&core, account, "Projects 2025").unwrap();
     for folder in [projects, lookalike, invoices.id] {
-        delete_mailbox_on(&core, account, &mut session, folder).await.unwrap();
+        delete_as_asked(&core, account, &mut session, folder).await.unwrap();
     }
     assert_eq!(stored_names(&core, account), ["INBOX", "Trash"]);
     let year = mailbox_named(&core, account, "INBOX").unwrap();
     let inside = create_mailbox_in_on(&core, account, &mut session, Some(year), "Kept").await.unwrap();
     assert!(inside.id > issued, "{:?} after {issued:?}", inside.id);
     issued = inside.id;
-    delete_mailbox_on(&core, account, &mut session, inside.id).await.unwrap();
+    delete_as_asked(&core, account, &mut session, inside.id).await.unwrap();
     session.logout().await.unwrap();
 
     // A folder made elsewhere comes in through the sync's listing.

@@ -6,6 +6,7 @@
 
 mod create;
 mod delete;
+mod delete_scope;
 mod rename;
 
 use async_imap::error::Error as ImapError;
@@ -20,7 +21,7 @@ use crate::error::{Result, SyncError};
 use crate::timeout::{self, within};
 
 pub use create::{create_mailbox_in, create_mailbox_in_on};
-pub use delete::{delete_mailbox, delete_mailbox_on};
+pub use delete::{delete_mailbox, delete_mailbox_on, MailboxDeletion};
 pub use rename::{move_mailbox, move_mailbox_on, rename_mailbox, rename_mailbox_on, MailboxRename};
 
 /// Create a mailbox on an account's server and in the local store.
@@ -100,7 +101,7 @@ pub(crate) fn says_nonexistent(reason: &str) -> bool {
 /// Input: the command's result. A NO that [`folder_refusal`] reads is that
 /// refusal, one saying the mailbox does not exist is `NotFound`; anything
 /// else is returned unchanged. Returns the result.
-pub(crate) fn as_folder_error(result: Result<()>) -> Result<()> {
+pub(crate) fn as_folder_error<T>(result: Result<T>) -> Result<T> {
     match result {
         Err(SyncError::Imap(ImapError::No(reason))) => {
             if let Some(refusal) = folder_refusal(&reason) {
