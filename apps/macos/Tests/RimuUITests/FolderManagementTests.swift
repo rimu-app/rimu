@@ -105,6 +105,55 @@ final class FolderManagementTests: XCTestCase {
         XCTAssertEqual(model.rowAccessibilityActions(for: .folder(.folder(accountID: 2, mailboxID: 21))), [.markAllRead])
     }
 
+    /// A sync round that could not reach one account's server disables that
+    /// account's folder lines only, wherever the account is in the sidebar.
+    func testOfflineSyncOfOneAccountLeavesTheOtherManageable() async {
+        for (offline, online): (Int64, Int64) in [(1, 2), (2, 1)] {
+            let (service, model) = await makeApp()
+            service.failSync(with: RimuError.Network(message: "down"), for: offline)
+            await model.syncNow()
+            XCTAssertEqual(model.sync.failures, [offline: .offline])
+            XCTAssertTrue(model.canManageFolders(accountID: online), "account \(offline) is offline, not \(online)")
+            XCTAssertFalse(model.canManageFolders(accountID: offline))
+        }
+    }
+
+    /// So does a delivery pass that could not reach one account's server.
+    func testOfflineDeliveryOfOneAccountLeavesTheOtherManageable() async {
+        for (offline, online): (Int64, Int64) in [(1, 2), (2, 1)] {
+            let (service, model) = await makeApp()
+            service.failDelivery(with: RimuError.Network(message: "down"), for: offline)
+            await model.delivery.deliverAndWait([1, 2])
+            XCTAssertEqual(model.delivery.offlineAccounts, [offline])
+            XCTAssertTrue(model.canManageFolders(accountID: online), "account \(offline) is offline, not \(online)")
+            XCTAssertFalse(model.canManageFolders(accountID: offline))
+        }
+    }
+
+    /// With every account offline, no account's folders can be managed.
+    func testNoAccountIsManageableWhenAllAreOffline() async {
+        let (service, model) = await makeApp()
+        for accountID: Int64 in [1, 2] {
+            service.failSync(with: RimuError.Network(message: "down"), for: accountID)
+        }
+        await model.syncNow()
+        XCTAssertFalse(model.canManageFolders(accountID: 1))
+        XCTAssertFalse(model.canManageFolders(accountID: 2))
+    }
+
+    /// A picture's Outbox state stands for the connection of every account,
+    /// in place of what delivery passes found.
+    func testSnapshotOutboxStateDecidesForEveryAccount() async {
+        let (service, model) = await makeApp()
+        model.outbox.snapshot = (phases: [:], offline: true, messages: [:])
+        XCTAssertFalse(model.canManageFolders(accountID: 1))
+        XCTAssertFalse(model.canManageFolders(accountID: 2))
+        service.failDelivery(with: RimuError.Network(message: "down"), for: 1)
+        await model.delivery.deliverAndWait([1])
+        model.outbox.snapshot = (phases: [:], offline: false, messages: [:])
+        XCTAssertTrue(model.canManageFolders(accountID: 1))
+    }
+
     /// The accessibility actions mirror the menu's enabled lines and act on the row.
     func testAccessibilityActions() async {
         let (_, model) = await makeApp()

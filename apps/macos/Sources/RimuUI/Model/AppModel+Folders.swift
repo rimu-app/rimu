@@ -11,16 +11,18 @@ extension AppModel {
     // MARK: Availability
 
     /// Whether folders of an account can be created, renamed or deleted
-    /// now: the app is online, and the account can sync, has not lost its
-    /// connection and has not had its sign-in refused.
+    /// now. Only this account counts, not whether others are offline: it can
+    /// sync, its last sync round and delivery pass reached the server, its
+    /// live connection is not down and its sign-in was not refused.
     ///
     /// - Parameter accountID: The account.
-    /// - Returns: `false` while offline or not connected.
+    /// - Returns: `false` while the account is offline or not connected.
     public func canManageFolders(accountID: Int64) -> Bool {
         if let folderAvailabilityForSnapshot {
             return folderAvailabilityForSnapshot
         }
-        guard !isOffline, let account = sidebar.accounts.first(where: { $0.id == accountID }), account.canSync else {
+        let deliveryOffline: Bool = outbox.snapshot?.offline ?? delivery.offlineAccounts.contains(accountID)
+        guard !deliveryOffline, let account = sidebar.accounts.first(where: { $0.id == accountID }), account.canSync else {
             return false
         }
         switch accountStatus(accountID) {
