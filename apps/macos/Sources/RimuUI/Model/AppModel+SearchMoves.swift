@@ -21,10 +21,11 @@ extension AppModel {
     func goOnInSearch(
         after done: [MessageRow], of scope: RowScope, by actions: [Int64], movesCursor: Bool, arrives: Bool = true
     ) async {
-        list.noteMoved(done, of: scope, by: actions)
+        let moved: Set<UInt64> = list.rowsChanged(with: done, of: scope)
+        list.noteMoved(moved, with: done, by: actions)
         let next: UInt64? = movesCursor ? list.nextAfterRemoving(Set(done.map(\.id))) : nil
         let opening: CursorMove = next.map { beginShow($0, markRead: true, isChoice: false) } ?? .nothing
-        let settling: Task<Void, Never> = Task { await settleInSearch(done, of: scope, arrives: arrives) }
+        let settling: Task<Void, Never> = Task { await settleInSearch(moved, arrives: arrives) }
         await finish(opening)
         await settling.value
     }
@@ -33,11 +34,10 @@ extension AppModel {
     /// under the cursor left the list, the next one opens.
     ///
     /// - Parameters:
-    ///   - changed: The rows.
-    ///   - scope: What each stood for.
+    ///   - changed: The rows (`MessageListModel.rowsChanged`).
     ///   - arrives: Whether the commands that wait can go on afterwards.
-    func settleInSearch(_ changed: [MessageRow], of scope: RowScope, arrives: Bool) async {
-        let loss: CursorLoss? = await list.settle(changed, of: scope)
+    func settleInSearch(_ changed: Set<UInt64>, arrives: Bool) async {
+        let loss: CursorLoss? = await list.settle(changed)
         var opening: CursorMove = .nothing
         if let loss, list.selectedID == nil, reader.state.row?.id == loss.row {
             opening = beginShow(loss.next, markRead: true, isChoice: false)

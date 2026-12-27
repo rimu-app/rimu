@@ -157,6 +157,15 @@ public enum MailboxOrdering {
         return leaf.isEmpty ? name : String(leaf)
     }
 
+    /// Every part of a folder's or label's name, split on its server's
+    /// delimiter ("Clients / Acme" for "Clients/Acme"), without Gmail's prefix.
+    ///
+    /// - Parameter mailbox: The mailbox.
+    /// - Returns: The title.
+    static func pathTitle(of mailbox: MailboxInfo) -> String {
+        folderTitle(of: mailbox.name).split(separator: mailbox.hierarchyDelimiter).joined(separator: " / ")
+    }
+
     /// The last component of a mailbox's name, split on its server's delimiter
     /// ("Acme" for "Clients/Acme", or for "Clients.Acme" on a "." server).
     ///

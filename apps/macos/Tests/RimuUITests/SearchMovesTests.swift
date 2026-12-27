@@ -314,6 +314,46 @@ final class SearchMovesTests: XCTestCase {
         XCTAssertEqual(model.list.selectedID, 5, "4 is still archived")
     }
 
+    /// Undo came too late for one of two: the cursor may go to the other again, and still skips that one.
+    func testUndoOfAPartForgetsThatPart() async throws {
+        let (service, model) = await makeApp()
+        await model.open(1)
+        await model.selectRange(to: 2)
+        await model.perform(.archive)
+        guard case .move(.group(let ids), _) = model.undo.offer?.kind else {
+            return XCTFail("no move to undo")
+        }
+        service.forgetUndo(of: try XCTUnwrap(ids.last))
+        await model.perform(.undo)
+        XCTAssertEqual(service.ids(in: inbox), [1, 3, 4, 5])
+        XCTAssertEqual(model.notice, AppModel.tooLateToUndo)
+        XCTAssertEqual(model.list.selectedID, 1)
+        await model.perform(.archive)
+        XCTAssertEqual(service.ids(in: inbox), [3, 4, 5])
+        XCTAssertEqual(model.list.selectedID, 3, "2 is still archived")
+    }
+
+    /// The same when the list cannot be read after it: no one knows which came back, so both are skipped.
+    func testUndoOfAPartThatCannotBeRead() async throws {
+        let (service, model) = await makeApp()
+        await model.open(1)
+        await model.selectRange(to: 2)
+        await model.perform(.archive)
+        guard case .move(.group(let ids), _) = model.undo.offer?.kind else {
+            return XCTFail("no move to undo")
+        }
+        service.forgetUndo(of: try XCTUnwrap(ids.last))
+        service.failSearch(with: CocoaError(.fileReadUnknown))
+        await model.perform(.undo)
+        service.failSearch(with: nil)
+        await model.open(3)
+        await model.perform(.archive)
+        await model.perform(.archive)
+        await model.perform(.archive)
+        XCTAssertEqual(service.ids(in: inbox), [1])
+        XCTAssertEqual(model.list.selectedID, 5)
+    }
+
     /// Another search begins anew.
     func testAnotherSearchForgetsTheMoves() async {
         let (_, model) = await makeApp(searching: "mail in:all")
@@ -360,6 +400,48 @@ final class SearchMovesTests: XCTestCase {
         XCTAssertEqual(model.list.searchTotal, 4, "with the one that stays though it is read")
     }
 
+    /// Only what moved is settled: the open message of the same conversation,
+    /// in another folder, stays though it is read and so not found any more.
+    func testMovingAnotherMessageOfTheOpenConversation() async throws {
+        let (service, model) = await makeApp(searching: "other", unread: [1, 2, 3, 4, 5])
+        service.putFirst(5, in: 16)
+        await search("mail is:unread", in: model)
+        XCTAssertEqual(model.list.rows.map(\.mailboxId), [inbox, inbox, inbox, inbox, 16])
+        await model.open(4)
+        await model.runBulk(.move(folder: "Plans"), on: [model.list.rows[4]], destination: folder)
+        XCTAssertEqual(service.ids(in: folder), [5])
+        XCTAssertTrue(service.ids(in: inbox).contains(4))
+        XCTAssertEqual(rows(model), [1, 2, 3, 4, 5])
+        XCTAssertEqual(model.list.rows.last?.mailboxId, folder)
+        XCTAssertEqual(model.list.selectedID, 4)
+        XCTAssertEqual(model.reader.state.row?.id, 4)
+    }
+
+    /// Mail that arrived meanwhile ranks above a moved row: it stays all the same, for the search still finds it.
+    func testAMovedRowBehindNewArrivals() async {
+        for isOpen in [false, true] {
+            let (service, model) = await makeApp(pageSize: 1)
+            await model.open(1)
+            await model.open(2)
+            XCTAssertEqual(rows(model), [1, 2, 3])
+            if isOpen {
+                await model.open(1)
+            }
+            service.addMessages([7, 8, 9, 10, 11], to: 16, read: true)
+            service.setSearchHits("mail", [7, 8, 9, 10, 11, 1, 2, 3, 4, 5], in: .plain)
+            await choose(.archive, on: 1, in: model)
+            // Opening the next one can have read on.
+            XCTAssertEqual(rows(model).filter { $0 < 6 }.prefix(3), [1, 2, 3], "open: \(isOpen)")
+            XCTAssertNil(model.list.rows.first { $0.id == 1 }?.mailboxId, "as it is now")
+            XCTAssertEqual(model.list.selectedID, 2)
+            XCTAssertEqual(model.list.searchTotal, 10)
+
+            await choose(.trash, on: 3, in: model)
+            XCTAssertFalse(rows(model).contains(3), "one that is gone leaves")
+            XCTAssertEqual(model.list.searchTotal, 9)
+        }
+    }
+
     /// The search cannot be read again: the rows stay as they are, without a word.
     func testASearchThatCannotBeReadAgain() async {
         let (service, model) = await makeApp()
@@ -371,7 +453,7 @@ final class SearchMovesTests: XCTestCase {
         XCTAssertNil(model.list.loadError)
         service.failSearch(with: nil)
         await model.perform(.trash)
-        XCTAssertEqual(rows(model), [1, 2, 4, 5], "a later one is settled")
+        XCTAssertEqual(rows(model), [1, 4, 5], "the next read settles both")
     }
 
     /// The window read next begins where the results end once the deleted row is gone: none is left out.
@@ -385,6 +467,123 @@ final class SearchMovesTests: XCTestCase {
         }
         XCTAssertEqual(rows(model), [2, 3, 4, 5])
     }
+
+    /// Under `is:unread` an opened message stays listed though the search does
+    /// not find it any more: the next window leaves none out for it.
+    func testTheNextWindowAfterAnOpenedRow() async {
+        let (_, model) = await makeApp(searching: "mail is:unread", unread: [1, 2, 3, 4, 5], pageSize: 2)
+        await model.open(1)
+        while !model.list.reachedEnd {
+            await model.list.loadMore()
+        }
+        XCTAssertEqual(rows(model), [1, 2, 3, 4, 5])
+    }
+
+    /// The same with several opened, one of them the first and one the last row read.
+    func testTheNextWindowAfterSeveralOpenedRows() async {
+        let (service, model) = await makeApp(searching: "mail is:unread", unread: [1, 2, 3, 4, 5], pageSize: 1)
+        for id in [UInt64(1), 2] {
+            await model.open(id)
+        }
+        // Read elsewhere, without a word to the list.
+        service.updateMessage(3) { $0.isRead = true }
+        while !model.list.reachedEnd {
+            await model.list.loadMore()
+        }
+        XCTAssertEqual(Set(rows(model)).union([3]), [1, 2, 3, 4, 5])
+        XCTAssertEqual(rows(model), rows(model).sorted())
+    }
+
+    // MARK: Select All
+
+    /// The rows that are selected.
+    ///
+    /// - Parameter model: The app.
+    /// - Returns: Their ids, in order.
+    private func selected(_ model: AppModel) -> [UInt64] {
+        model.list.selectedRows.map(\.id)
+    }
+
+    /// The search could not be read after a delete, so the deleted row is
+    /// still listed: Select All reads it again first, and takes the row out.
+    func testSelectAllAfterAFailedRead() async {
+        let (service, model) = await makeApp(pageSize: 2)
+        service.failSearch(with: CocoaError(.fileReadUnknown))
+        await choose(.trash, on: 1, in: model)
+        XCTAssertEqual(rows(model), [1, 2])
+        await model.perform(.selectAll)
+        XCTAssertEqual(selected(model), [], "it still cannot be read")
+        service.failSearch(with: nil)
+        await model.perform(.selectAll)
+        XCTAssertEqual(service.ids(in: inbox), [2, 3, 4, 5])
+        XCTAssertEqual(selected(model), [2, 3, 4, 5])
+        XCTAssertEqual(rows(model), [2, 3, 4, 5])
+        XCTAssertEqual(model.list.searchTotal, 4)
+    }
+
+    /// The same when every row was loaded before: the end of the list is no reason not to look.
+    func testSelectAllAfterAFailedReadAtTheEnd() async {
+        let (service, model) = await makeApp()
+        XCTAssertTrue(model.list.reachedEnd)
+        service.failSearch(with: CocoaError(.fileReadUnknown))
+        await model.open(1)
+        await model.perform(.trash)
+        await model.open(1)
+        await model.perform(.selectAll)
+        XCTAssertEqual(selected(model), [])
+        service.failSearch(with: nil)
+        await model.perform(.selectAll)
+        XCTAssertEqual(selected(model), [2, 3, 4, 5])
+        XCTAssertEqual(model.list.selectedID, 2, "the open one left")
+    }
+
+    /// An archived row whose read failed is still found: it is selected as it is now.
+    func testSelectAllWithAnArchivedRow() async {
+        let (service, model) = await makeApp(pageSize: 2)
+        service.failSearch(with: CocoaError(.fileReadUnknown))
+        await choose(.archive, on: 1, in: model)
+        XCTAssertEqual(model.list.rows[0].mailboxId, inbox)
+        service.failSearch(with: nil)
+        await model.perform(.selectAll)
+        XCTAssertEqual(selected(model), [1, 2, 3, 4, 5])
+        XCTAssertNil(model.list.rows[0].mailboxId, "not to be archived from the Inbox again")
+    }
+
+    /// A message that was only opened is where it was and listed: it is selected with the unread ones.
+    func testSelectAllAfterOpeningARow() async {
+        let (service, model) = await makeApp(searching: "mail is:unread", unread: [1, 2, 3, 4, 5], pageSize: 2)
+        await model.open(1)
+        XCTAssertEqual(service.message(1)?.isRead, true)
+        await model.perform(.selectAll)
+        XCTAssertEqual(selected(model), [1, 2, 3, 4, 5])
+        XCTAssertEqual(model.list.searchTotal, 5, "with the one that stays though it is read")
+    }
+
+    /// Mail that arrived and ranks above what is loaded is selected too, once each.
+    func testSelectAllWithNewArrivals() async {
+        let (service, model) = await makeApp(pageSize: 2)
+        service.addMessages([7, 8, 9, 10, 11], to: 16, read: true)
+        service.setSearchHits("mail", [7, 8, 9, 10, 11, 1, 2, 3, 4, 5], in: .plain)
+        await model.perform(.selectAll)
+        XCTAssertEqual(selected(model), [7, 8, 9, 10, 11, 1, 2, 3, 4, 5])
+    }
+
+    /// The list could not be read after a move in a mail tab: nothing is
+    /// selected until it can be, and then not the row that went.
+    func testSelectAllAfterAFailedReload() async {
+        let (service, model) = await makeApp()
+        _ = try? service.trash(mailboxId: inbox, messageId: 1)
+        service.failSearch(with: CocoaError(.fileReadUnknown))
+        await model.refreshAfterChange()
+        XCTAssertEqual(rows(model), [1, 2, 3, 4, 5])
+        await model.perform(.selectAll)
+        XCTAssertEqual(selected(model), [])
+        service.failSearch(with: nil)
+        await model.perform(.selectAll)
+        XCTAssertEqual(selected(model), [2, 3, 4, 5])
+    }
+
+    // MARK: Meanwhile
 
     /// Another list is chosen before the search is read again: it stays as it is.
     func testAnotherListChosenMeanwhile() async {

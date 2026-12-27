@@ -300,7 +300,9 @@ public enum MovePicker {
         return result.filter { $0.mailboxID.map(excluding.contains) == false }
     }
 
-    /// The labels or folders in tree order with their "Parent / Child" titles.
+    /// The labels or folders in tree order with their "Parent / Child"
+    /// titles. The tree is built with one delimiter; a folder whose server
+    /// name has another is titled by its own (`MailboxOrdering.pathTitle`).
     ///
     /// - Parameters:
     ///   - nodes: The nodes.
@@ -309,7 +311,9 @@ public enum MovePicker {
     private static func folderRows(_ nodes: [LabelNode], parents: [String]) -> [(MailboxInfo, String)] {
         nodes.flatMap { node -> [(MailboxInfo, String)] in
             let path: [String] = parents + [node.title]
-            let own: [(MailboxInfo, String)] = node.mailbox.map { [($0, path.joined(separator: " / "))] } ?? []
+            let own: [(MailboxInfo, String)] = node.mailbox.map { mailbox in
+                [(mailbox, mailbox.delimiter == nil ? path.joined(separator: " / ") : MailboxOrdering.pathTitle(of: mailbox))]
+            } ?? []
             return own + folderRows(node.children, parents: path)
         }
     }

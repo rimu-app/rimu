@@ -86,17 +86,32 @@ extension AppModel {
 
     /// ⌘A: select every row of the list, loading the rest of it first. Nothing
     /// new is selected when that fails, or when another list is chosen or a
-    /// row clicked meanwhile.
+    /// row clicked meanwhile. When a search could not be read after a change,
+    /// it is read again before, so that mail moved away is not selected.
     public func selectAllConversations() async {
         guard selectionAllowed else {
             return
         }
         let turn: CommandTurn? = CommandTurn.Scope.current
-        if await list.selectAll(while: { turn?.goesOn ?? true }) {
-            let move: CursorMove = selectionChanged()
-            turn?.arrive()
-            await finish(move)
+        let shown: Int = list.generation
+        if list.isOutdated {
+            await refreshAfterChange()
         }
+        // Again when a command given before moves something meanwhile.
+        repeat {
+            if shown == list.generation, list.mayListMovedMail {
+                await settleInSearch([], arrives: false)
+            }
+            guard shown == list.generation, !list.mayListMovedMail else {
+                return
+            }
+            if await list.selectAll(while: { turn?.goesOn ?? true }) {
+                let move: CursorMove = selectionChanged()
+                turn?.arrive()
+                await finish(move)
+                return
+            }
+        } while list.mayListMovedMail && turn?.goesOn ?? true
     }
 
     /// A plain click, `j` / `k`: clear the selection; the cursor stays, and
@@ -358,9 +373,11 @@ extension AppModel {
                         accountID: accountIDs.count == 1 ? accountIDs.first : nil))
             }
             switch action {
-            case .addLabel where list.isSearch, .removeLabel where list.isSearch:
-                // The rows show their labels, and the search can be for that one.
-                await settleInSearch(done, of: scope, arrives: failure == nil)
+            // The rows show their labels, and the search can be for that one.
+            case .addLabel where list.isSearch:
+                await settleInSearch(list.rowsChanged(with: done, of: scope), arrives: failure == nil)
+            case .removeLabel where list.isSearch:
+                await settleInSearch(list.rowsChanged(with: done, of: scope, label: destination), arrives: failure == nil)
             case .archive, .trash, .spam, .notSpam, .move, .addLabel, .removeLabel, .markRead, .markUnread, .star, .unstar:
                 if failure == nil {
                     runningTurn?.arrive()

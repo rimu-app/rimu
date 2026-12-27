@@ -1685,9 +1685,14 @@ public final class AppModel {
                 notice = Self.tooLateToUndo
                 return .refused
             }
-            list.forgetMoves(by: actions.ids)
+            if undone {
+                list.forgetMoves(by: actions.ids)
+            }
             // Of a conversation the rest may have come back.
             await refreshAfterChange()
+            if !undone {
+                list.forgetReturnedMoves(by: actions.ids)
+            }
             var opening: CursorMove = .nothing
             if let choice, choice == choices.inList, list.rows.contains(where: { $0.id == messageID }) {
                 opening = beginShow(messageID, markRead: false, isChoice: false)

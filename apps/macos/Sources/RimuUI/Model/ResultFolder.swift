@@ -27,22 +27,26 @@ public struct ResultFolder: Equatable, Sendable {
     /// What the row can say, the best first: the place with the first label
     /// and the number of the others ("Inbox, Clients +2"), the same with
     /// each later label, for when that one is short enough, and the place
-    /// with the number of labels ("Inbox +3").
+    /// with the number of labels ("Inbox +3"). Each once: labels under
+    /// different parents can have the same last part ("Clients/Tax" and "Personal/Tax").
     public var texts: [String] {
         let labels: ArraySlice<Name> = names.dropFirst()
         guard let place = names.first?.short, !labels.isEmpty else {
             return names.map(\.short)
         }
         let others: String = labels.count > 1 ? " +\(labels.count - 1)" : ""
-        return labels.map { "\(place), \($0.short)\(others)" } + ["\(place) +\(labels.count)"]
+        var seen: Set<String> = []
+        let all: [String] = labels.map { "\(place), \($0.short)\(others)" } + ["\(place) +\(labels.count)"]
+        return all.filter { seen.insert($0).inserted }
     }
 
     /// Say where a message is.
     ///
     /// On Gmail a message is in one place, however many system mailboxes
-    /// list it: Inbox, else Sent, Drafts, Trash or Spam, else Archive when
-    /// only All Mail has it, as `in:archive` means it. Elsewhere every
-    /// folder with a copy is named, in sidebar order. All Mail is never named.
+    /// list it: Inbox, else Sent, Drafts, Trash or Spam, else Archive, else
+    /// All Mail. Elsewhere every folder with a copy is named, in sidebar
+    /// order, and All Mail only when no other has one. All Mail is called
+    /// Archive in an account without an archive folder, as `in:archive` means it.
     ///
     /// - Parameters:
     ///   - mailboxIDs: The mailboxes that hold a copy of it.
@@ -53,24 +57,38 @@ public struct ResultFolder: Equatable, Sendable {
         _ mailboxIDs: [Int64], in section: AccountSection, order: LabelOrder = LabelOrder()
     ) -> ResultFolder? {
         let holding: [MailboxInfo] = section.mailboxes.filter { mailboxIDs.contains($0.id) }
-        let labels: [MailboxInfo] = holding.filter { MailboxOrdering.isOrdinaryFolder($0) && !isSystemView($0, in: section) }
-        var places: [MailboxInfo] = holding.filter { !MailboxOrdering.isOrdinaryFolder($0) && !isSystemView($0, in: section) }
+        let labels: [MailboxInfo] = holding.filter { isLabel($0, in: section) }
+        var places: [MailboxInfo] = holding.filter { !isLabel($0, in: section) && !isSystemView($0, in: section) }
         if section.account.usesLabels {
             places = places.min { gmailRank(of: $0.kind) < gmailRank(of: $1.kind) }.map { [$0] } ?? []
         } else if holding.count > 1 {
             // It lists what the other folders hold.
             places.removeAll { $0.kind == .all }
         }
+        let hasArchive: Bool = section.mailboxes.contains { $0.kind == .archive }
         let names: [(name: Name, icon: Icon)] =
             places.map { mailbox in
-                let title: String = mailbox.kind == .all ? "Archive" : MailboxOrdering.sidebarTitle(of: mailbox)
+                let title: String = mailbox.kind == .all && !hasArchive ? "Archive" : MailboxOrdering.sidebarTitle(of: mailbox)
                 return (Name(short: title, full: title), section.icon(of: mailbox))
             }
             + MovePicker.labels(labels, in: section, order: order).map { label in
                 let short: String? = labels.first { $0.id == label.mailboxID }.map(MailboxOrdering.leafName(of:))
-                return (Name(short: short ?? label.title, full: label.title), label.icon)
+                return (Name(short: short ?? label.title, full: label.title), section.account.usesLabels ? .tag : label.icon)
             }
         return names.first.map { ResultFolder(icon: $0.icon, names: names.map(\.name)) }
+    }
+
+    /// Whether a mailbox is named after the place, as a label or an ordinary
+    /// folder. On Gmail that is every label of the user's, also one that is
+    /// called Starred or Flagged: the view of that name has Gmail's prefix.
+    ///
+    /// - Parameters:
+    ///   - mailbox: The mailbox.
+    ///   - section: Its account.
+    /// - Returns: `false` for a place and for a system view.
+    private static func isLabel(_ mailbox: MailboxInfo, in section: AccountSection) -> Bool {
+        section.account.usesLabels
+            ? mailbox.kind == .folder && !isSystemView(mailbox, in: section) : MailboxOrdering.isOrdinaryFolder(mailbox)
     }
 
     /// Whether a mailbox is one of Gmail's views of mail that is elsewhere

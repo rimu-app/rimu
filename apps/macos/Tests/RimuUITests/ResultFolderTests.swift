@@ -65,13 +65,54 @@ final class ResultFolderTests: XCTestCase {
         XCTAssertEqual(ResultFolder.of([2], in: work)?.title, "Clients / A/B")
     }
 
+    /// Folders of one account with different delimiters: each is split at its own, also in full.
+    func testFoldersWithDifferentDelimiters() {
+        let account: AccountInfo = account([]).account
+        let infos: [MailboxInfo] = [("A/B", "/"), ("Shared.A/B", ".")].enumerated().map { index, folder in
+            MailboxInfo(
+                id: Int64(index + 1), accountId: 1, name: folder.0, kind: .folder, total: 0, unread: 0, delimiter: folder.1)
+        }
+        for mailboxes in [infos, infos.reversed()] {
+            let work: AccountSection = AccountSection(account: account, mailboxes: mailboxes)
+            XCTAssertEqual(ResultFolder.of([2], in: work)?.texts, ["A/B"])
+            XCTAssertEqual(ResultFolder.of([2], in: work)?.title, "Shared / A/B")
+            XCTAssertEqual(ResultFolder.of([1], in: work)?.title, "A / B")
+        }
+    }
+
+    /// With an archive folder in the account, mail that only All Mail has is not archived: `in:archive` does not find it.
+    func testAllMailBesideAnArchive() {
+        for usesLabels in [false, true] {
+            let work: AccountSection = account(
+                usesLabels: usesLabels, [("INBOX", .inbox), ("Archive", .archive), ("All Mail", .all)])
+            XCTAssertEqual(ResultFolder.of([3], in: work)?.texts, ["All Mail"])
+            XCTAssertEqual(ResultFolder.of([2, 3], in: work)?.title, "Archive")
+            XCTAssertEqual(ResultFolder.of([1, 3], in: work)?.title, "Inbox")
+        }
+        let without: AccountSection = account([("INBOX", .inbox), ("All Mail", .all)])
+        XCTAssertEqual(ResultFolder.of([2], in: without)?.title, "Archive")
+    }
+
+    /// A Gmail label of the user's named like a system view is a label all the same.
+    func testALabelNamedLikeASystemView() {
+        let section: AccountSection = account(
+            usesLabels: true,
+            [("INBOX", .inbox), ("[Gmail]/All Mail", .all), ("[Gmail]/Starred", .folder), ("Clients/Flagged", .folder), ("Starred", .folder)])
+        let folder: ResultFolder? = ResultFolder.of([1, 2, 3, 4], in: section)
+        XCTAssertEqual(folder?.texts, ["Inbox, Flagged", "Inbox +1"])
+        XCTAssertEqual(folder?.title, "Inbox, Clients / Flagged")
+        XCTAssertEqual(ResultFolder.of([4], in: section)?.title, "Clients / Flagged")
+        XCTAssertEqual(ResultFolder.of([4], in: section)?.icon, .tag)
+        XCTAssertEqual(ResultFolder.of([2, 5], in: section)?.title, "Archive, Starred")
+    }
+
     /// Copies in several folders: the first in sidebar order, and the others like labels.
     func testSeveralCopiesOutsideGmail() {
         let work: AccountSection = account([("Plans", .folder), ("INBOX", .inbox), ("Archive", .archive), ("All", .all)])
         XCTAssertEqual(ResultFolder.of([1, 2], in: work)?.texts, ["Inbox, Plans", "Inbox +1"])
         XCTAssertEqual(ResultFolder.of([1, 2, 3], in: work)?.title, "Inbox, Archive, Plans")
         XCTAssertEqual(ResultFolder.of([1, 4], in: work)?.title, "Plans", "All lists what the others hold")
-        XCTAssertEqual(ResultFolder.of([4], in: work)?.title, "Archive")
+        XCTAssertEqual(ResultFolder.of([4], in: work)?.title, "All Mail")
     }
 
     /// On Gmail one place is said, and "All Mail" never.
@@ -149,6 +190,20 @@ final class ResultFolderTests: XCTestCase {
         let long: ResultFolder = try XCTUnwrap(ResultFolder.of([1, 2, 3], in: labels))
         let shorter: String? = try await shown(long, width: 100)
         XCTAssertEqual(shorter, "Inbox, Tax +1")
+    }
+
+    /// Two labels with the same last part say the same in the row: it is offered once, wide and
+    /// narrow, and both are in the tooltip.
+    func testTwoLabelsWithTheSameLastPart() async throws {
+        let section: AccountSection = account(
+            usesLabels: true, [("INBOX", .inbox), ("Clients/Tax", .folder), ("Personal/Tax", .folder)])
+        let folder: ResultFolder = try XCTUnwrap(ResultFolder.of([1, 2, 3], in: section))
+        let wide: String? = try await shown(folder, width: 220)
+        XCTAssertEqual(wide, "Inbox, Tax +1")
+        let narrow: String? = try await shown(folder, width: 70)
+        XCTAssertEqual(narrow, "Inbox +2")
+        XCTAssertEqual(folder.texts, ["Inbox, Tax +1", "Inbox +2"])
+        XCTAssertEqual(folder.title, "Inbox, Clients / Tax, Personal / Tax")
     }
 
     /// VoiceOver reads the folder in full, after the time; the row is as high as without one.
