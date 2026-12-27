@@ -1,6 +1,6 @@
 // Generated from scripts/icons.json, the geometry of the Figma components
 // `icon/<name>` (Facet and Lines vectors). Do not edit by hand; regenerate with
-// `python3 scripts/gen_icons.py` in apps/macos (see its README.md).
+// `python3 scripts/gen_icons.py` in apps/macos (see docs/macos-development.md).
 
 /// Rimu's icon set: 16x16 folded-paper icons from the Figma "Components" page.
 public enum Icon: String, CaseIterable, Sendable {

@@ -11,10 +11,10 @@
 #                                              repository (github.com/rimu-app/website) next
 #                                              to this one; the site publishes it at
 #                                              https://rimu.email/appcast.xml
-# It uploads nothing and publishes nothing: see "Releasing" in README.md. It
-# stops when the feed already has this build number or a larger one, and
-# replaces the feed only after comparing the new entry with the archive
-# (scripts/release_feed.py).
+# It uploads nothing and publishes nothing: see "Releasing" in
+# docs/macos-development.md. It stops when the feed already has this build
+# number or a larger one, and replaces the feed only after comparing the new
+# entry with the archive (scripts/release_feed.py).
 #
 # The archive is signed with the private EdDSA key that Sparkle's
 # generate_keys put in the login Keychain; RIMU_SPARKLE_KEY_FILE names a file
