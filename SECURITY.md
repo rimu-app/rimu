@@ -17,8 +17,7 @@ Never send passwords, tokens, private keys, real mail, a backup
 
 ## Which versions
 
-Rimu is early: only the newest state of `main`, and the newest release once
-there is one, get fixes.
+Only the newest release and the newest state of `main` get fixes.
 
 ## What is of interest
 
