@@ -58,6 +58,10 @@ final class FakeMailService: MailService, @unchecked Sendable {
     var beforeNextDelete: (() -> Void)?
     /// What `mailboxDeleteSummary` reports, by mailbox; else it counts the fake's own content.
     var deleteSummaries: [Int64: FolderDeleteSummary] = [:]
+    /// The server's number of a folder's mailbox (UIDVALIDITY); 1 where none is set.
+    var uidValidities: [Int64: UInt32] = [:]
+    /// What the deletes were asked with, in order.
+    private(set) var deleteApprovals: [FolderDeleteSummary] = []
     /// The folder calls, in order: "create <parent id or top> <name>", "rename <id> <name>", "delete <id>".
     private(set) var folderCalls: [String] = []
     /// Holds a conversation list read after it was taken (see `FakeListHold`).
@@ -3013,7 +3017,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
 
     /// See `MailService.deleteMailbox(accountId:secret:mailboxId:approved:)`:
     /// removes the folder and the folders under it, or throws `folderError`;
-    /// removes nothing when there is more than was approved.
+    /// removes nothing when there is more than was approved, or another mailbox.
     ///
     /// - Returns: What came of it.
     func deleteMailbox(
@@ -3026,11 +3030,15 @@ final class FakeMailService: MailService, @unchecked Sendable {
         before?()
         return try recordThrowing("deleteMailbox") {
             folderCalls.append("delete \(mailboxId)")
+            deleteApprovals.append(approved)
             if let folderError {
                 throw folderError
             }
             let now: FolderDeleteSummary = try deleteSummary(of: mailboxId)
-            guard Set(now.folderIDs).isSubset(of: approved.folderIDs), now.rules <= approved.rules,
+            let isApproved: Bool = now.folders.allSatisfy { folder in
+                approved.folders.contains { $0.id == folder.id && ($0.uidValidity ?? folder.uidValidity) == folder.uidValidity }
+            }
+            guard isApproved, now.rules <= approved.rules,
                 now.conversations == 0 || approved.conversations > 0
             else {
                 return .moreThanApproved(now)
@@ -3088,7 +3096,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
             .filter { $0.accountId == old.accountId && $0.name.hasPrefix(old.name + "/") }
         let folders: [Int64] = [mailboxId] + under.map(\.id)
         return FolderDeleteSummary(
-            folderIDs: folders, conversations: UInt64(folders.reduce(0) { $0 + (contents[$1]?.count ?? 0) }),
+            folders: folders.map { RimuUI.FolderToDelete(id: $0, uidValidity: uidValidities[$0] ?? 1) },
+            conversations: UInt64(folders.reduce(0) { $0 + (contents[$1]?.count ?? 0) }),
             subfolders: under.map { String($0.name.split(separator: "/").last ?? "") }.sorted(), rules: 0)
     }
 

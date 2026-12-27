@@ -494,7 +494,7 @@ extension AppModel {
         do {
             try requireFolder(mailboxID, accountID: accountID)
             let asCreated: FolderDeleteSummary = FolderDeleteSummary(
-                folderIDs: [mailboxID], conversations: 0, subfolders: [], rules: 0)
+                folders: [FolderToDelete(id: mailboxID, uidValidity: nil)], conversations: 0, subfolders: [], rules: 0)
             let deletion: FolderDeletion = try await withFolderSecret(accountID) { service, secret in
                 try service.deleteMailbox(accountId: accountID, secret: secret, mailboxId: mailboxID, approved: asCreated)
             }

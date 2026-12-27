@@ -11,12 +11,23 @@ use rimu_store::{AccountId, MailboxId};
 use crate::types::MailboxInfo;
 use crate::{Result, Rimu};
 
+/// One folder a delete would take, and which mailbox it was then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct FolderToDelete {
+    /// The folder.
+    pub id: i64,
+    /// The number the server gave the mailbox (UIDVALIDITY); another mailbox
+    /// made with the same name has another one. `None` when no sync has
+    /// opened the folder yet.
+    pub uidvalidity: Option<u32>,
+}
+
 /// What deleting a folder would take with it, for the confirmation; what the
 /// user approved is handed back to [`Rimu::delete_mailbox`].
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MailboxDeleteSummary {
     /// The folder, then the folders below it in the order of `subfolders`.
-    pub folder_ids: Vec<i64>,
+    pub folders: Vec<FolderToDelete>,
     /// Conversations with a message in the folder or a folder below it.
     pub conversations: u64,
     /// The folders below it, as paths under it with their names decoded
@@ -33,7 +44,11 @@ impl From<rimu_store::MailboxDeleteSummary> for MailboxDeleteSummary {
     /// Input: the store's summary. Returns the bridge's.
     fn from(summary: rimu_store::MailboxDeleteSummary) -> Self {
         MailboxDeleteSummary {
-            folder_ids: summary.folders.into_iter().map(|id| id.0).collect(),
+            folders: summary
+                .folders
+                .into_iter()
+                .map(|folder| FolderToDelete { id: folder.id.0, uidvalidity: folder.uidvalidity })
+                .collect(),
             conversations: summary.conversations,
             subfolders: summary.subfolders,
             rules: summary.rules,
@@ -47,7 +62,11 @@ impl From<MailboxDeleteSummary> for rimu_store::MailboxDeleteSummary {
     /// Input: the bridge's summary. Returns the store's.
     fn from(summary: MailboxDeleteSummary) -> Self {
         rimu_store::MailboxDeleteSummary {
-            folders: summary.folder_ids.into_iter().map(MailboxId).collect(),
+            folders: summary
+                .folders
+                .into_iter()
+                .map(|folder| rimu_store::FolderToDelete { id: MailboxId(folder.id), uidvalidity: folder.uidvalidity })
+                .collect(),
             conversations: summary.conversations,
             subfolders: summary.subfolders,
             rules: summary.rules,
@@ -255,10 +274,11 @@ impl Rimu {
     /// Inputs: the account, its secret, the folder and what the user approved
     /// to lose with it ([`Rimu::mailbox_delete_summary`]). When there is more
     /// by now, here or on the server (a folder, a rule, or mail where there
-    /// was none), nothing is deleted and what there is comes back. Refused
-    /// before anything is sent as `rename_mailbox` refuses a special or busy
-    /// folder. Their messages leave the folder lists and counts at once;
-    /// a message that was only there leaves search with the next sync.
+    /// was none), or another mailbox in the place of one of them, nothing is
+    /// deleted and what there is comes back. Refused before anything is sent
+    /// as `rename_mailbox` refuses a special or busy folder. Their messages
+    /// leave the folder lists and counts at once; a message that was only
+    /// there leaves search with the next sync.
     /// Rules that filed into them keep their place with no target. Blocks
     /// on the network. Returns what came of it.
     pub fn delete_mailbox(
@@ -293,7 +313,7 @@ impl Rimu {
 #[cfg(test)]
 mod tests {
     use rimu_core::{FolderRefusal, MailboxNameProblem as CoreProblem};
-    use rimu_store::{Flags, Location, MailboxRole};
+    use rimu_store::{Flags, Location, MailboxRole, SyncCursor};
 
     use super::MoveParent;
     use crate::error::MailboxNameProblem;
@@ -321,10 +341,13 @@ mod tests {
         assert!(delimiters.contains(&("Work.Счета".to_string(), Some(".".to_string()))), "{delimiters:?}");
         assert!(delimiters.contains(&("Old".to_string(), None)));
 
+        let cursor = SyncCursor { uidvalidity: Some(7), uidnext: Some(2), highestmodseq: None };
+        store.set_sync_cursor(work, cursor).unwrap();
         let summary = rimu.mailbox_delete_summary(work.0).unwrap();
         assert_eq!((summary.conversations, summary.rules), (1, 0));
         assert_eq!(summary.subfolders, ["Счета"]);
-        assert_eq!(summary.folder_ids[0], work.0);
+        assert_eq!(summary.folders[0], super::FolderToDelete { id: work.0, uidvalidity: Some(7) });
+        assert_eq!(summary.folders[1].uidvalidity, None, "not opened by a sync yet");
         let approved: rimu_store::MailboxDeleteSummary = summary.clone().into();
         assert_eq!(approved, store.mailbox_delete_summary(work).unwrap(), "handed back as it came");
         let grown = rimu_sync::MailboxDeletion::MoreThanApproved(approved);

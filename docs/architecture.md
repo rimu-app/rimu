@@ -356,20 +356,29 @@ next pass.
 Folder changes of one account wait for each other, from working out the names
 until the store has the result. A sync never waits for them.
 
-A rename, a move and a delete first record the server's list of folders, so its
-current roles and separator count. Folders that are gone there wait for the next
-sync, which takes a folder renamed on another device for a deleted one and a new
-one.
+**The server's list decides.** A change of a folder, and creating one inside
+another, first records the server's current list. The change goes on only when
+the folder and its new parent are in it, with the separator and the roles they
+have there; also a special container below a folder keeps it where it is. Only a
+parent given as a path, which need not be a folder, may be missing. A folder
+that is gone from the server can still be deleted here, with those the server
+lists below it. Other folders that are gone wait for the next sync, which takes
+a folder renamed on another device for a deleted one and a new one.
 
 **A delete takes only what the user approved.** An empty folder goes without a
 question, any other after a confirmation of what is in it. That summary goes with
 the delete, which compares it with the store and the server right before the
 first command. If there is another folder, another rule, or mail in what was
-empty, nothing is deleted and the app asks again with the new contents. More
-mail in a folder confirmed with mail does not stop it. Undo of a new folder
-deletes it only while it is empty. IMAP cannot delete on a condition, so mail
-that arrives between the look and the command is lost with the folder. A rule
-made for the folder while the delete command runs loses its target.
+empty, nothing is deleted and the app asks again with the new contents. The same
+goes for another mailbox in the place of a confirmed one: the summary has each
+folder's UIDVALIDITY, and the server is asked for it, one folder after the other
+(`STATUS`, or `EXAMINE` where that is refused). A folder no sync has opened yet
+has none in the summary, and is deleted only while it is empty. A server that
+does not tell stops the delete. More mail in a folder confirmed with mail does
+not stop it. Undo of a new folder deletes it only while it is empty. IMAP cannot
+delete on a condition, so mail that arrives between the look and the command is
+lost with the folder. A rule made for the folder while the delete command runs
+loses its target.
 
 **The user's own order** exists on this Mac only, because IMAP has no order of
 folders. It is kept in the app's preferences by account and path, as are the

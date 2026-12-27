@@ -491,6 +491,36 @@ final class FolderManagementTests: XCTestCase {
         XCTAssertNil(model.sidebar.mailbox(id: 14))
     }
 
+    /// A delete is asked with the summary the confirmation showed. Another
+    /// mailbox in the place of the label asks once more, with its number.
+    func testAnotherMailboxInTheLabelsPlaceAsksAgain() async throws {
+        let (service, model) = await makeApp()
+        service.uidValidities[14] = 5
+        await model.deleteFolder(.folder(accountID: 1, mailboxID: 14))
+        let asked: FolderDeleteSummary = try XCTUnwrap(model.folderDelete?.summary)
+        XCTAssertEqual(asked.folders, [RimuUI.FolderToDelete(id: 14, uidValidity: 5)])
+
+        service.beforeNextDelete = { service.uidValidities[14] = 99 }
+        await model.confirmFolderDelete()
+        XCTAssertEqual(service.deleteApprovals, [asked])
+        let again: FolderDeleteSummary = try XCTUnwrap(model.folderDelete?.summary)
+        XCTAssertEqual(again.folders, [RimuUI.FolderToDelete(id: 14, uidValidity: 99)])
+        XCTAssertNotNil(model.sidebar.mailbox(id: 14))
+
+        await model.confirmFolderDelete()
+        XCTAssertEqual(service.deleteApprovals, [asked, again])
+        XCTAssertNil(model.folderDelete)
+        XCTAssertNil(model.sidebar.mailbox(id: 14))
+    }
+
+    /// The core gets back what it said a delete would take.
+    func testASummaryCrossesTheBridgeUnchanged() {
+        let core: MailboxDeleteSummary = MailboxDeleteSummary(
+            folders: [RimuCore.FolderToDelete(id: 14, uidvalidity: 5), RimuCore.FolderToDelete(id: 15, uidvalidity: nil)],
+            conversations: 3, subfolders: ["2026"], rules: 2)
+        XCTAssertEqual(MailboxDeleteSummary(FolderDeleteSummary(core)), core)
+    }
+
     /// A delete chosen with a click that is counted as a question on its way
     /// asks again as well, though that question is over.
     func testAClickedDeleteAsksAgain() async throws {
@@ -531,9 +561,10 @@ final class FolderManagementTests: XCTestCase {
         XCTAssertNil(model.folderDelete)
         XCTAssertNotNil(model.sidebar.mailbox(id: 23))
 
-        service.deleteSummaries[23] = FolderDeleteSummary(folderIDs: [23], conversations: 0, subfolders: [], rules: 0)
+        let folders: [RimuUI.FolderToDelete] = [RimuUI.FolderToDelete(id: 23, uidValidity: 1)]
+        service.deleteSummaries[23] = FolderDeleteSummary(folders: folders, conversations: 0, subfolders: [], rules: 0)
         service.beforeNextDelete = {
-            service.deleteSummaries[23] = FolderDeleteSummary(folderIDs: [23], conversations: 1, subfolders: [], rules: 0)
+            service.deleteSummaries[23] = FolderDeleteSummary(folders: folders, conversations: 1, subfolders: [], rules: 0)
             service.removeMailbox(id: 23)
         }
         await model.deleteFolder(.folder(accountID: 2, mailboxID: 23))

@@ -66,9 +66,7 @@ extension RimuMailService {
         try checkNetworkIsAllowed()
         let deletion: MailboxDeletion = try core.deleteMailbox(
             accountId: accountId, secret: secret, mailboxId: mailboxId,
-            approved: MailboxDeleteSummary(
-                folderIds: approved.folderIDs, conversations: approved.conversations, subfolders: approved.subfolders,
-                rules: approved.rules))
+            approved: MailboxDeleteSummary(approved))
         switch deletion {
         case .deleted:
             return .deleted
@@ -92,9 +90,21 @@ extension FolderDeleteSummary {
     /// Take the core's summary.
     ///
     /// - Parameter summary: The summary.
-    fileprivate init(_ summary: MailboxDeleteSummary) {
+    init(_ summary: MailboxDeleteSummary) {
         self.init(
-            folderIDs: summary.folderIds, conversations: summary.conversations, subfolders: summary.subfolders,
+            folders: summary.folders.map { RimuUI.FolderToDelete(id: $0.id, uidValidity: $0.uidvalidity) },
+            conversations: summary.conversations, subfolders: summary.subfolders,
             rules: summary.rules)
+    }
+}
+
+extension MailboxDeleteSummary {
+    /// Hand what the user approved back to the core.
+    ///
+    /// - Parameter summary: The summary.
+    init(_ summary: FolderDeleteSummary) {
+        self.init(
+            folders: summary.folders.map { RimuCore.FolderToDelete(id: $0.id, uidvalidity: $0.uidValidity) },
+            conversations: summary.conversations, subfolders: summary.subfolders, rules: summary.rules)
     }
 }
