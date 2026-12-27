@@ -47,8 +47,11 @@ public struct ResultFolder: Equatable, Sendable {
     /// - Parameters:
     ///   - mailboxIDs: The mailboxes that hold a copy of it.
     ///   - section: The account with its mailboxes.
+    ///   - order: The user's own order of its labels.
     /// - Returns: The folder, or `nil` when none of them is in the account.
-    public static func of(_ mailboxIDs: [Int64], in section: AccountSection) -> ResultFolder? {
+    public static func of(
+        _ mailboxIDs: [Int64], in section: AccountSection, order: LabelOrder = LabelOrder()
+    ) -> ResultFolder? {
         let holding: [MailboxInfo] = section.mailboxes.filter { mailboxIDs.contains($0.id) }
         let labels: [MailboxInfo] = holding.filter { MailboxOrdering.isOrdinaryFolder($0) && !isSystemView($0, in: section) }
         var places: [MailboxInfo] = holding.filter { !MailboxOrdering.isOrdinaryFolder($0) && !isSystemView($0, in: section) }
@@ -63,7 +66,7 @@ public struct ResultFolder: Equatable, Sendable {
                 let title: String = mailbox.kind == .all ? "Archive" : MailboxOrdering.sidebarTitle(of: mailbox)
                 return (Name(short: title, full: title), section.icon(of: mailbox))
             }
-            + MovePicker.labels(labels, in: section, order: LabelOrder()).map { label in
+            + MovePicker.labels(labels, in: section, order: order).map { label in
                 let short: String? = labels.first { $0.id == label.mailboxID }.map(MailboxOrdering.leafName(of:))
                 return (Name(short: short ?? label.title, full: label.title), label.icon)
             }
@@ -126,6 +129,6 @@ extension SidebarModel {
     /// - Parameter row: The result.
     /// - Returns: Its folder and labels, or `nil` when it is in none.
     func folder(of row: MessageRow) -> ResultFolder? {
-        section(of: row).flatMap { ResultFolder.of(row.mailboxIds, in: $0) }
+        section(of: row).flatMap { ResultFolder.of(row.mailboxIds, in: $0, order: order(of: $0.id)) }
     }
 }

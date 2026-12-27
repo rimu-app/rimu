@@ -102,6 +102,24 @@ final class SearchFolderTests: XCTestCase {
         XCTAssertEqual(folders(model)[1], "Archive, Clients / Acme")
     }
 
+    /// Labels are in the user's own order, as the chips above the open message are.
+    func testLabelsFollowTheOwnOrder() async throws {
+        let (service, model) = await makeApp()
+        service.addMailbox(id: 14, accountID: 1, name: "Clients/Zoo", kind: .folder)
+        service.addMessages([2], to: 12, read: true)
+        service.addMessages([2], to: 13, read: true)
+        service.addMessages([2], to: 14, read: true)
+        await model.sidebar.load()
+        await model.applySearch("mail")
+        XCTAssertEqual(folders(model)[1], "Archive, Clients / Acme, Clients / Zoo, Receipts")
+        model.sidebar.setLabelOrder(LabelOrder(levels: ["": ["Receipts", "Clients"], "Clients": ["Zoo", "Acme"]]), account: 1)
+        XCTAssertEqual(folders(model)[1], "Archive, Receipts, Clients / Zoo, Clients / Acme")
+        XCTAssertEqual(model.sidebar.folder(of: model.list.rows[1])?.texts.first, "Archive, Receipts +2")
+        await model.open(2)
+        await model.loadLabels(for: model.list.rows[1])
+        XCTAssertEqual(model.labelChips(for: model.list.rows[1]), ["Receipts", "Clients / Zoo", "Clients / Acme"])
+    }
+
     /// Mailbox lists have no folder to show: only a search reads it.
     func testMailboxListsShowNone() async {
         let (_, model) = await makeApp()
