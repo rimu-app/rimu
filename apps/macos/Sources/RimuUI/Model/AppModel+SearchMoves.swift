@@ -22,7 +22,7 @@ extension AppModel {
         after done: [MessageRow], of scope: RowScope, by actions: [Int64], movesCursor: Bool, arrives: Bool = true
     ) async {
         let moved: Set<UInt64> = list.rowsChanged(with: done, of: scope)
-        list.noteMoved(moved, by: actions)
+        list.noteMoved(moved, with: done, by: actions)
         let next: UInt64? = movesCursor ? list.nextAfterRemoving(Set(done.map(\.id))) : nil
         let opening: CursorMove = next.map { beginShow($0, markRead: true, isChoice: false) } ?? .nothing
         let settling: Task<Void, Never> = Task { await settleInSearch(moved, arrives: arrives) }

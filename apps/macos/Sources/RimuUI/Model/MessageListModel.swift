@@ -828,9 +828,14 @@ public final class MessageListModel {
     ///
     /// - Parameters:
     ///   - moved: The rows (`rowsChanged`).
+    ///   - done: The rows the command was carried out on, as they were before.
     ///   - actions: The core's actions.
-    func noteMoved(_ moved: Set<UInt64>, by actions: [Int64]) {
-        moves.note(moved, by: actions)
+    func noteMoved(_ moved: Set<UInt64>, with done: [MessageRow], by actions: [Int64]) {
+        let sources: Set<Int64> = Set(done.compactMap(\.mailboxId))
+        let before: [(UInt64, Set<Int64>)] = (done + rows.filter { moved.contains($0.id) }).map { row in
+            (row.id, sources.intersection(row.mailboxIds))
+        }
+        moves.note(Dictionary(before) { first, _ in first }, by: actions)
         unsettled.formUnion(moved)
     }
 
@@ -839,6 +844,17 @@ public final class MessageListModel {
     /// - Parameter actions: The core's actions.
     func forgetMoves(by actions: [Int64]) {
         moves.forget(actions)
+    }
+
+    /// Undo came too late for a part of a move: the cursor may go to the rows
+    /// that came back. Call it once the list was read again; when that failed
+    /// nobody knows which did, and it goes on past all of them.
+    ///
+    /// - Parameter actions: The core's actions.
+    func forgetReturnedMoves(by actions: [Int64]) {
+        if !isOutdated {
+            moves.forgetReturned(actions, in: rows)
+        }
     }
 
     /// Read the search again for rows whose folders changed: one that is

@@ -314,6 +314,46 @@ final class SearchMovesTests: XCTestCase {
         XCTAssertEqual(model.list.selectedID, 5, "4 is still archived")
     }
 
+    /// Undo came too late for one of two: the cursor may go to the other again, and still skips that one.
+    func testUndoOfAPartForgetsThatPart() async throws {
+        let (service, model) = await makeApp()
+        await model.open(1)
+        await model.selectRange(to: 2)
+        await model.perform(.archive)
+        guard case .move(.group(let ids), _) = model.undo.offer?.kind else {
+            return XCTFail("no move to undo")
+        }
+        service.forgetUndo(of: try XCTUnwrap(ids.last))
+        await model.perform(.undo)
+        XCTAssertEqual(service.ids(in: inbox), [1, 3, 4, 5])
+        XCTAssertEqual(model.notice, AppModel.tooLateToUndo)
+        XCTAssertEqual(model.list.selectedID, 1)
+        await model.perform(.archive)
+        XCTAssertEqual(service.ids(in: inbox), [3, 4, 5])
+        XCTAssertEqual(model.list.selectedID, 3, "2 is still archived")
+    }
+
+    /// The same when the list cannot be read after it: no one knows which came back, so both are skipped.
+    func testUndoOfAPartThatCannotBeRead() async throws {
+        let (service, model) = await makeApp()
+        await model.open(1)
+        await model.selectRange(to: 2)
+        await model.perform(.archive)
+        guard case .move(.group(let ids), _) = model.undo.offer?.kind else {
+            return XCTFail("no move to undo")
+        }
+        service.forgetUndo(of: try XCTUnwrap(ids.last))
+        service.failSearch(with: CocoaError(.fileReadUnknown))
+        await model.perform(.undo)
+        service.failSearch(with: nil)
+        await model.open(3)
+        await model.perform(.archive)
+        await model.perform(.archive)
+        await model.perform(.archive)
+        XCTAssertEqual(service.ids(in: inbox), [1])
+        XCTAssertEqual(model.list.selectedID, 5)
+    }
+
     /// Another search begins anew.
     func testAnotherSearchForgetsTheMoves() async {
         let (_, model) = await makeApp(searching: "mail in:all")
