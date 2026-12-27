@@ -44,14 +44,15 @@ final class SearchReadTests: XCTestCase {
         XCTAssertEqual(read([1, 2]).merged(into: []).map(\.id), [1, 2])
     }
 
-    /// A row is gone when one listed after it is found, or all results were read; else it can be further down.
+    /// A row is gone when all results were read and it is not among them;
+    /// else it can be further down, also when one listed after it is found.
     func testWhatIsGone() {
         let listed: [MessageRow] = rows([1, 2, 3])
-        XCTAssertEqual(read([1, 3, 4]).gone(from: listed), [2])
-        XCTAssertTrue(read([1, 3, 4]).settles([2, 3, 9], in: listed))
-        XCTAssertEqual(read([7, 8, 1]).gone(from: listed), [])
-        XCTAssertFalse(read([7, 8, 1]).settles([2], in: listed))
-        XCTAssertTrue(read([7, 8, 1]).settles([1], in: listed))
+        XCTAssertEqual(read([1, 3, 4]).gone(from: listed), [])
+        XCTAssertFalse(read([1, 3, 4]).settles([2, 3], in: listed))
+        XCTAssertTrue(read([1, 3, 4]).settles([3, 9], in: listed), "9 is not listed")
+        XCTAssertEqual(read([3, 4], from: 2, reachesEnd: true).gone(from: listed), [], "the first ones were not read")
+        XCTAssertFalse(read([3, 4], from: 2, reachesEnd: true).settles([1], in: listed))
         XCTAssertEqual(read([7, 1], reachesEnd: true).gone(from: listed), [2, 3])
         XCTAssertTrue(read([7, 1], reachesEnd: true).settles([1, 2, 3], in: listed))
     }

@@ -5,8 +5,9 @@ import RimuCore
 /// The two differ. A listed result stays though the search does not find it
 /// any more (under `is:unread` a message that was opened), and mail that
 /// arrived ranks among the listed ones. So how many rows are listed does not
-/// say how far the search was read; the rows found say it. The listed rows
-/// are in the order of the results, with those not found any more in between.
+/// say how far the search was read; the rows found say it. Nor does the order
+/// say what became of a listed row: the ranks change with the mail. Whether
+/// one is still found is known when it is among the rows read, or when every result was read.
 struct SearchRead {
     /// The rows found, without a gap, in the order of the results.
     let rows: [MessageRow]
@@ -57,29 +58,33 @@ struct SearchRead {
         return listed.flatMap { (before[$0.id] ?? []) + [$0] } + new
     }
 
-    /// The listed rows that the search surely does not find any more. One that
-    /// is not among these rows may be further down, moved there by mail that
-    /// arrived, unless a row listed after it is.
+    /// Whether these are all the results.
+    var isWhole: Bool {
+        offset == 0 && reachesEnd
+    }
+
+    /// The listed rows that the search does not find any more. Only all the
+    /// results say it: a row that is not among some of them can be anywhere else.
     ///
-    /// - Parameter listed: The rows listed; this was read from the first result on.
-    /// - Returns: Their ids.
+    /// - Parameter listed: The rows listed.
+    /// - Returns: Their ids; empty when these are not all the results.
     func gone(from listed: [MessageRow]) -> Set<UInt64> {
-        let found: Set<UInt64> = Set(rows.map(\.id))
-        let end: Int = reachesEnd ? listed.count : listed.lastIndex { found.contains($0.id) } ?? 0
-        return Set(listed[..<end].map(\.id)).subtracting(found)
+        isWhole ? Set(listed.map(\.id)).subtracting(rows.map(\.id)) : []
     }
 
     /// Whether it is known of some listed rows if they are still found.
     ///
     /// - Parameters:
     ///   - ids: The rows; those not listed do not count.
-    ///   - listed: The rows listed; this was read from the first result on.
-    /// - Returns: `false` when one of them may be further down.
+    ///   - listed: The rows listed.
+    /// - Returns: `false` when one of them may be among the results that were not read.
     func settles(_ ids: Set<UInt64>, in listed: [MessageRow]) -> Bool {
-        ids.intersection(listed.map(\.id)).subtracting(rows.map(\.id)).isSubset(of: gone(from: listed))
+        isWhole || ids.intersection(listed.map(\.id)).isSubset(of: rows.map(\.id))
     }
 
-    /// How many listed rows the search does not find any more, as far as it was read.
+    /// How many listed rows the search does not find any more, as far as it
+    /// was read. That is exact when these are all the results, and else
+    /// taken from their places: near enough for the number shown.
     ///
     /// - Parameter listed: The rows listed.
     /// - Returns: Their number, which the search leaves out of its total.

@@ -508,6 +508,20 @@ final class SearchMovesTests: XCTestCase {
         }
     }
 
+    /// The results rank in another order than they are listed: an archived
+    /// row stays wherever it is found now, and a deleted one leaves.
+    func testAMovedRowAfterTheOrderChanged() async {
+        for (command, stays) in [(RowMenuItem.archive, true), (.trash, false)] {
+            let (service, model) = await makeApp(pageSize: 2)
+            service.addMessages([7], to: 16, read: true)
+            service.setSearchHits("mail", [7, 2, 3, 4, 5, 1], in: .plain)
+            await choose(command, on: 1, in: model)
+            XCTAssertEqual(rows(model).contains(1), stays, "\(command)")
+            XCTAssertTrue(rows(model).contains(2), "\(command)")
+            XCTAssertEqual(model.list.searchTotal, stays ? 6 : 5, "\(command)")
+        }
+    }
+
     /// The search cannot be read again: the rows stay as they are, without a word.
     func testASearchThatCannotBeReadAgain() async {
         let (service, model) = await makeApp()

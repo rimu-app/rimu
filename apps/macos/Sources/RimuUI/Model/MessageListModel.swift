@@ -869,7 +869,8 @@ public final class MessageListModel {
 
     /// Read the search again for rows whose folders changed: one that is
     /// still found is shown as it is now, one that is not leaves the list.
-    /// It is looked for as far down as it takes, for mail that arrived may rank above it.
+    /// It is looked for as far down as it takes, for the ranks change with the
+    /// mail: every result is read when the first ones do not have it.
     /// The other rows stay as they are, also those that would leave with
     /// `reload` (under `is:unread` a message leaves by being opened). When the
     /// search cannot be read all rows stay, and the next read settles them.
