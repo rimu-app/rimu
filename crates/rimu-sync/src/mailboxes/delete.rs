@@ -5,7 +5,7 @@ use async_imap::Session;
 use rimu_core::Core;
 use rimu_store::{Account, AccountId, MailboxDeleteSummary, MailboxId};
 
-use super::delete_scope::{count_mail, not_as_approved};
+use super::delete_scope::{ask_server, not_as_approved};
 use super::listing::LiveFolders;
 use super::{as_folder_error, open_session, says_nonexistent};
 use crate::commands;
@@ -91,10 +91,12 @@ fn deepest_first(mut names: Vec<String>, delimiter: char) -> Vec<String> {
 /// are recorded first (`LiveFolders`) and the delete is planned from them,
 /// with the server's separator: only what is listed there, and listed below
 /// the folder, is deleted there, and a folder that is special by now is
-/// refused ([`Core::plan_delete`]). After the server's last answer the store
-/// is read once more: a folder with queued work by now is refused, and when
-/// the delete would not take what was approved (`not_as_approved`), nothing
-/// is deleted and what it would take is returned. Containers the store does
+/// refused ([`Core::plan_delete`]). The server is then asked which mailbox
+/// each of them is and what is in it (`ask_server`), and after its last answer
+/// the store is read once more: a folder with queued work by now is refused,
+/// and when the delete would not take what was approved, or another mailbox
+/// in the place of an approved one (`not_as_approved`), nothing is deleted and
+/// what it would take is returned. Containers the store does
 /// not keep (listed as not selectable) are deleted too, and every folder below
 /// the one asked for is deleted before its parent, the deepest first (`DELETE`
 /// leaves the folders below in place, and some servers refuse to delete a
@@ -119,23 +121,23 @@ pub async fn delete_mailbox_on<S: ImapStream>(
     let known = tokio::task::block_in_place(|| core.plan_delete(account, mailbox))?;
     let target = known.mailbox().name.clone();
     let live = LiveFolders::refresh(core, account, session, &[known.mailbox()]).await?;
-    let plan = tokio::task::block_in_place(|| core.plan_delete(account, mailbox))?;
-    let tree = live.tree(&target, plan.delimiter);
+    let before = tokio::task::block_in_place(|| core.plan_delete(account, mailbox))?;
+    let tree = live.tree(&target, before.delimiter);
     live.check_roles(&tree)?;
     let holding_mail: Vec<&str> =
         tree.iter().filter(|(_, listing)| listing.selectable).map(|(name, _)| name.as_str()).collect();
-    let order = deepest_first(tree.iter().map(|(name, _)| name.clone()).collect(), plan.delimiter);
-    let separator_changed = plan.delimiter != known.delimiter;
-    let on_server = as_folder_error(count_mail(core, session, &plan, &holding_mail, approved).await)?;
+    let order = deepest_first(tree.iter().map(|(name, _)| name.clone()).collect(), before.delimiter);
+    let separator_changed = before.delimiter != known.delimiter;
+    let on_server = as_folder_error(ask_server(core, session, &before, &holding_mail, approved).await)?;
     // Changes made here while the server answered count too: a rule, or mail
     // that is being moved in. Nothing is awaited from here to the first DELETE.
     let (plan, differs) = tokio::task::block_in_place(|| -> Result<_> {
         let plan = core.plan_delete(account, mailbox)?;
-        let differs = not_as_approved(core, &plan, &holding_mail, &on_server, separator_changed, approved)?;
+        let differs = not_as_approved(core, (&before, &plan), &on_server, separator_changed, approved)?;
         Ok((plan, differs))
     })?;
     if let Some(now) = differs {
-        tracing::info!(folders = now.folders.len(), "not what was approved in the folder; nothing deleted");
+        tracing::info!(folders = now.folders.len(), "not what was approved to delete; nothing deleted");
         return Ok(MailboxDeletion::MoreThanApproved(now));
     }
 

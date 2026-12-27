@@ -5,8 +5,8 @@ use std::future::Future;
 
 use rimu_model::ParsedMessage;
 use rimu_store::{
-    AccountId, Flags, ListedMailbox, Location, MailboxDeleteSummary, MailboxId, MailboxRole, RuleAction, RuleCondition,
-    RuleDraft, RuleField, RuleTest, SavedSearchSort, Store,
+    AccountId, Flags, FolderToDelete, ListedMailbox, Location, MailboxDeleteSummary, MailboxId, MailboxRole,
+    RuleAction, RuleCondition, RuleDraft, RuleField, RuleTest, SavedSearchSort, Store,
 };
 
 /// A store with one account, its Inbox and the folders "Projects",
@@ -268,7 +268,8 @@ fn the_delete_summary_counts_conversations_subfolders_and_rules_below_the_folder
     let summary = f.store.mailbox_delete_summary(f.projects).unwrap();
     assert_eq!(summary.conversations, 2);
     assert_eq!(summary.subfolders, ["2026", "2026/Q1"]);
-    assert_eq!(summary.folders, [f.projects, f.year, f.quarter]);
+    let folders: Vec<MailboxId> = summary.folders.iter().map(|folder| folder.id).collect();
+    assert_eq!(folders, [f.projects, f.year, f.quarter]);
     assert_eq!(summary.rules, 1);
     let leaf = f.store.mailbox_delete_summary(f.quarter).unwrap();
     assert_eq!((leaf.conversations, leaf.subfolders.len(), leaf.rules), (1, 0, 1));
@@ -297,7 +298,7 @@ fn a_listing_recorded_for_a_folder_change_adds_and_updates_but_retires_nothing()
 #[test]
 fn a_delete_exceeds_its_approval_by_a_folder_a_rule_or_mail_where_there_was_none() {
     let summary = |folders: &[i64], conversations: u64, rules: u64| MailboxDeleteSummary {
-        folders: folders.iter().copied().map(MailboxId).collect(),
+        folders: folders.iter().map(|&id| FolderToDelete { id: MailboxId(id), uidvalidity: Some(7) }).collect(),
         conversations,
         subfolders: folders.iter().skip(1).map(i64::to_string).collect(),
         rules,
@@ -316,6 +317,26 @@ fn a_delete_exceeds_its_approval_by_a_folder_a_rule_or_mail_where_there_was_none
     let empty = summary(&[1], 0, 0);
     assert!(!empty.exceeds(&empty));
     assert!(summary(&[1], 1, 0).exceeds(&empty));
+}
+
+#[test]
+fn a_delete_exceeds_its_approval_by_another_mailbox_in_a_folders_place() {
+    let summary = |uidvalidity: Option<u32>| MailboxDeleteSummary {
+        folders: vec![FolderToDelete { id: MailboxId(1), uidvalidity }],
+        conversations: 3,
+        subfolders: Vec::new(),
+        rules: 0,
+    };
+    for (approved, now, exceeds) in [
+        (Some(1), Some(1), false),
+        (Some(1), Some(99), true),
+        (Some(1), None, true),
+        (None, None, false),
+        // It was never opened when the user was asked.
+        (None, Some(1), false),
+    ] {
+        assert_eq!(summary(now).exceeds(&summary(approved)), exceeds, "{approved:?} {now:?}");
+    }
 }
 
 #[test]

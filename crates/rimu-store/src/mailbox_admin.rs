@@ -117,6 +117,17 @@ pub struct AppliedListing {
     pub stale: bool,
 }
 
+/// One folder a delete would take, and which mailbox it was then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FolderToDelete {
+    /// The folder.
+    pub id: MailboxId,
+    /// The UIDVALIDITY of the mailbox on the server. Another mailbox made
+    /// with the same name has another one. `None` when no sync has opened
+    /// the folder yet.
+    pub uidvalidity: Option<u32>,
+}
+
 /// What deleting a folder would take with it ([`Store::mailbox_delete_summary`]).
 ///
 /// It is also what the user approves: a delete is given the summary it was
@@ -124,7 +135,7 @@ pub struct AppliedListing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailboxDeleteSummary {
     /// The folder, then its subfolders in the order of `subfolders`.
-    pub folders: Vec<MailboxId>,
+    pub folders: Vec<FolderToDelete>,
     /// Conversations with a copy in the folder or one of its subfolders.
     pub conversations: u64,
     /// The subfolders, as paths below the folder with their names decoded
@@ -138,13 +149,28 @@ impl MailboxDeleteSummary {
     /// Whether a delete would take more than was approved.
     ///
     /// Input: the summary the user approved. Returns true when there is a
-    /// folder that is not in it, when more rules file into the folders, or
-    /// when there is mail and it had none. More mail in folders that were
-    /// approved with mail is no reason to ask again: it arrives all the time.
+    /// folder that is not in it, or another mailbox in the place of one that
+    /// is, when more rules file into the folders, or when there is mail and
+    /// it had none. More mail in folders that were approved with mail is no
+    /// reason to ask again: it arrives all the time. A folder approved
+    /// without a UIDVALIDITY passes with any; whether it is still as empty as
+    /// it was then is for the caller to look at.
     pub fn exceeds(&self, approved: &MailboxDeleteSummary) -> bool {
-        self.folders.iter().any(|folder| !approved.folders.contains(folder))
+        let is_approved = |folder: &FolderToDelete| {
+            approved
+                .folder(folder.id)
+                .is_some_and(|known| known.uidvalidity.is_none() || known.uidvalidity == folder.uidvalidity)
+        };
+        !self.folders.iter().all(is_approved)
             || self.rules > approved.rules
             || (approved.conversations == 0 && self.conversations > 0)
+    }
+
+    /// One of the folders.
+    ///
+    /// Input: its id. Returns it as it is in the summary, or `None`.
+    pub fn folder(&self, id: MailboxId) -> Option<FolderToDelete> {
+        self.folders.iter().copied().find(|folder| folder.id == id)
     }
 }
 
@@ -341,8 +367,9 @@ impl Store {
     /// What deleting a folder would take with it.
     ///
     /// Input: the folder. Looks at the store only. Returns the conversations
-    /// with a copy in it or below it, the subfolders and the rules that file
-    /// into any of them, or [`StoreError::NotFound`].
+    /// with a copy in it or below it, the folders with their UIDVALIDITY as of
+    /// the last sync and the rules that file into any of them, or
+    /// [`StoreError::NotFound`].
     pub fn mailbox_delete_summary(&self, mailbox: MailboxId) -> Result<MailboxDeleteSummary> {
         let row = self.mailbox(mailbox)?;
         let all = self.mailboxes(row.account)?;
@@ -368,7 +395,7 @@ impl Store {
         })?;
         let prefix_len = row.name.len() + delimiter.len_utf8();
         let subfolders = tree[1..].iter().map(|m| decode_mailbox_name(&m.name[prefix_len..])).collect();
-        let folders = tree.iter().map(|m| m.id).collect();
+        let folders = tree.iter().map(|m| FolderToDelete { id: m.id, uidvalidity: m.uidvalidity }).collect();
         Ok(MailboxDeleteSummary { folders, conversations: conversations as u64, subfolders, rules: rules as u64 })
     }
 

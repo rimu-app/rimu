@@ -153,6 +153,11 @@ fn more_than_approved(deletion: MailboxDeletion) -> MailboxDeleteSummary {
     }
 }
 
+/// The folders in a delete summary.
+fn folder_ids(summary: &MailboxDeleteSummary) -> Vec<MailboxId> {
+    summary.folders.iter().map(|folder| folder.id).collect()
+}
+
 /// What a sync pass reports when nothing changed: every mailbox visited.
 fn quiet(mailboxes: usize) -> SyncReport {
     SyncReport { mailboxes, ..Default::default() }
@@ -862,7 +867,7 @@ async fn an_empty_folder_another_moves_into_is_not_deleted_before_that_is_approv
     let now = more_than_approved(answer_first(&pause, deleting).await.unwrap());
     moving.await.unwrap().unwrap();
 
-    assert_eq!((now.folders.as_slice(), now.conversations), ([q1, old].as_slice(), 1));
+    assert_eq!((folder_ids(&now), now.conversations), (vec![q1, old], 1));
     assert_eq!(now.subfolders, ["Projects 2025"]);
     let kept = ["INBOX", "Projects", "Projects/2026", "Projects/2026/Q1", "Projects/2026/Q1/Projects 2025", "Trash"];
     assert_eq!(server_names(&state), kept);
@@ -891,7 +896,7 @@ async fn mail_and_folders_only_the_server_knows_are_not_deleted_unasked() {
     // Mail another device put into a folder shown as empty.
     state.lock().unwrap().insert("Projects/2026/Q1".into(), fake("", &[(1, "n1@x", "New"), (2, "n2@x", "Newer")]));
     let now = more_than_approved(delete_mailbox_on(&core, account, &mut session, q1, &approved).await.unwrap());
-    assert_eq!((now.folders.as_slice(), now.conversations), ([q1].as_slice(), 2));
+    assert_eq!((folder_ids(&now), now.conversations), (vec![q1], 2));
 
     // A folder another device made there, inside a container.
     {
@@ -903,7 +908,7 @@ async fn mail_and_folders_only_the_server_knows_are_not_deleted_unasked() {
     let on_server = server_names(&state);
     let now = more_than_approved(delete_mailbox_on(&core, account, &mut session, q1, &approved).await.unwrap());
     let bills = mailbox_named(&core, account, "Projects/2026/Q1/Box/Bills").unwrap();
-    assert_eq!((now.folders.as_slice(), now.conversations), ([q1, bills].as_slice(), 1));
+    assert_eq!((folder_ids(&now), now.conversations), (vec![q1, bills], 1));
     assert_eq!(now.subfolders, ["Box/Bills"]);
     assert_eq!(server_names(&state), on_server, "nothing was deleted");
     // The store names it for the next question; its mail comes with that answer again.
@@ -970,10 +975,15 @@ async fn a_rule_made_for_an_empty_folder_and_an_uncounted_one_stop_its_delete() 
     let mut session = session(addr).await;
 
     // The server does not say what is in it.
-    state.lock().unwrap().get_mut("Projects/2026/Q1").unwrap().refuse_status = true;
+    let refuse = |status: bool, examine: Option<&'static str>| {
+        let mut boxes = state.lock().unwrap();
+        let folder = boxes.get_mut("Projects/2026/Q1").unwrap();
+        (folder.refuse_status, folder.refuse_examine) = (status, examine);
+    };
+    refuse(true, Some("NO [NOPERM] no access"));
     let refused = delete_mailbox_on(&core, account, &mut session, q1, &approved).await.unwrap_err();
     assert_eq!(refusal(&refused), Some(FolderRefusal::Protected));
-    state.lock().unwrap().get_mut("Projects/2026/Q1").unwrap().refuse_status = false;
+    refuse(false, None);
 
     rule_into(&core, account, q1);
     let now = more_than_approved(delete_mailbox_on(&core, account, &mut session, q1, &approved).await.unwrap());
@@ -1037,7 +1047,7 @@ async fn synced_quiet(
 async fn a_folder_that_is_below_only_with_the_servers_new_separator_is_not_deleted_unasked() {
     let (state, addr, (_dir, core, account), quiet) = synced_quiet(None).await;
     let approved = core.store().mailbox_delete_summary(quiet).unwrap();
-    assert_eq!((approved.folders.as_slice(), approved.conversations), ([quiet].as_slice(), 1));
+    assert_eq!((folder_ids(&approved), approved.conversations), (vec![quiet], 1));
     {
         let mut boxes = state.lock().unwrap();
         boxes.get_mut("INBOX").unwrap().delimiter = Some('.');
@@ -1048,7 +1058,7 @@ async fn a_folder_that_is_below_only_with_the_servers_new_separator_is_not_delet
     let mut session = session(addr).await;
     let now = more_than_approved(delete_mailbox_on(&core, account, &mut session, quiet, &approved).await.unwrap());
     let child = mailbox_named(&core, account, "Quiet.Child").unwrap();
-    assert_eq!((now.folders.as_slice(), now.conversations), ([quiet, child].as_slice(), 2));
+    assert_eq!((folder_ids(&now), now.conversations), (vec![quiet, child], 2));
     assert_eq!(now.subfolders, ["Child"]);
     assert_eq!(server_names(&state), on_server, "nothing was deleted");
     // The store follows the server at once, for the sidebar and the next question.
@@ -1067,14 +1077,14 @@ async fn a_folder_that_is_no_longer_below_with_the_servers_new_separator_stays()
     let (state, addr, (_dir, core, account), quiet) = synced_quiet(Some(&[(1, "c1@x", "Child note")])).await;
     let child = mailbox_named(&core, account, "Quiet/Child").unwrap();
     let approved = core.store().mailbox_delete_summary(quiet).unwrap();
-    assert_eq!((approved.folders.as_slice(), approved.conversations), ([quiet, child].as_slice(), 2));
+    assert_eq!((folder_ids(&approved), approved.conversations), (vec![quiet, child], 2));
     state.lock().unwrap().get_mut("INBOX").unwrap().delimiter = Some('.');
     let on_server = server_names(&state);
 
     // The question named a subfolder that is none any more.
     let mut session = session(addr).await;
     let now = more_than_approved(delete_mailbox_on(&core, account, &mut session, quiet, &approved).await.unwrap());
-    assert_eq!((now.folders.as_slice(), now.conversations), ([quiet].as_slice(), 1));
+    assert_eq!((folder_ids(&now), now.conversations), (vec![quiet], 1));
     assert_eq!(server_names(&state), on_server, "nothing was deleted");
 
     let deleted = delete_mailbox_on(&core, account, &mut session, quiet, &now).await.unwrap();
@@ -1372,6 +1382,97 @@ async fn a_folder_is_created_inside_the_parent_the_server_has_now() {
     session.logout().await.unwrap();
     assert_eq!((bills.name.as_str(), bills.delimiter), ("Projects.Bills", Some('.')));
     assert!(server_names(&state).contains(&"Projects.Bills".to_string()));
+}
+
+/// Put another mailbox in the place of one on the server: its own number,
+/// and its own message.
+fn replace(state: &Mailboxes, name: &str) {
+    let mut other = fake("", &[(1, "z1@x", "Unrelated")]);
+    other.uidvalidity = 99;
+    state.lock().unwrap().insert(name.into(), other);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mailbox_that_took_the_place_of_an_approved_one_is_not_deleted_unasked() {
+    // Before a sync knows it, after one, on a server that does not answer
+    // STATUS, and with only a subfolder replaced.
+    for (synced, refuses_status, name) in
+        [(false, false, "Quiet"), (true, false, "Quiet"), (false, true, "Quiet"), (false, false, "Quiet/Child")]
+    {
+        let case = format!("{synced} {refuses_status} {name}");
+        let (state, addr, (_dir, core, account), quiet) = synced_quiet(Some(&[(1, "c1@x", "Child note")])).await;
+        let approved = core.store().mailbox_delete_summary(quiet).unwrap();
+        replace(&state, name);
+        if synced {
+            sync(&core, account, addr).await;
+            assert_eq!(mailbox_named(&core, account, "Quiet"), Some(quiet), "the same local folder");
+        }
+        state.lock().unwrap().get_mut(name).unwrap().refuse_status = refuses_status;
+        let on_server = server_names(&state);
+
+        let mut session = session(addr).await;
+        let now = more_than_approved(delete_mailbox_on(&core, account, &mut session, quiet, &approved).await.unwrap());
+        assert_eq!(server_names(&state), on_server, "{case}: nothing was deleted");
+        assert_eq!((folder_ids(&now), now.conversations), (folder_ids(&approved), 2), "{case}");
+        // Approved as it is now, it goes.
+        let deleted = delete_mailbox_on(&core, account, &mut session, quiet, &now).await.unwrap();
+        session.logout().await.unwrap();
+        assert_eq!(deleted, MailboxDeletion::Deleted(folder_ids(&now)), "{case}");
+        assert!(!server_names(&state).iter().any(|name| name.starts_with("Quiet")), "{case}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mailbox_replaced_while_the_server_is_asked_is_not_deleted() {
+    let (state, addr, (_dir, core, account), quiet) = synced_quiet(Some(&[(1, "c1@x", "Child note")])).await;
+    // Nothing in them but messages waiting to be expunged, so they are opened.
+    let pause = Arc::new(tokio::sync::Barrier::new(2));
+    for name in ["Quiet", "Quiet/Child"] {
+        let mut boxes = state.lock().unwrap();
+        boxes.get_mut(name).unwrap().messages.get_mut(&1).unwrap().flags = "\\Deleted".into();
+    }
+    sync(&core, account, addr).await;
+    let approved = core.store().mailbox_delete_summary(quiet).unwrap();
+    assert_eq!(approved.conversations, 0);
+    state.lock().unwrap().get_mut("Quiet/Child").unwrap().examine_pause = Some(pause.clone());
+
+    let core = Arc::new(core);
+    let deleting = tokio::spawn({
+        let core = core.clone();
+        async move {
+            let mut session = session(addr).await;
+            delete_mailbox_on(&core, account, &mut session, quiet, &approved).await
+        }
+    });
+    // The server has answered for "Quiet" and is asked about the one below it.
+    pause.wait().await;
+    let mut other = fake("", &[]);
+    other.uidvalidity = 99;
+    {
+        let mut boxes = state.lock().unwrap();
+        boxes.insert("Quiet".into(), other);
+        boxes.get_mut("Quiet/Child").unwrap().examine_pause = None;
+    }
+    sync(&core, account, addr).await;
+    pause.wait().await;
+    more_than_approved(deleting.await.unwrap().unwrap());
+    assert!(server_names(&state).contains(&"Quiet".to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mail_in_a_folder_never_synced_is_not_deleted_unasked() {
+    let (state, addr, (_dir, core, account), quiet) = synced_quiet(None).await;
+    let mut session = session(addr).await;
+    let inside = create_mailbox_in_on(&core, account, &mut session, Some(quiet), "New").await.unwrap();
+    let approved = core.store().mailbox_delete_summary(quiet).unwrap();
+    assert_eq!((folder_ids(&approved), approved.conversations), (vec![quiet, inside.id], 1));
+    state.lock().unwrap().insert("Quiet/New".into(), fake("", &[(1, "n1@x", "Just in")]));
+
+    let now = more_than_approved(delete_mailbox_on(&core, account, &mut session, quiet, &approved).await.unwrap());
+    assert_eq!((folder_ids(&now), now.conversations), (vec![quiet, inside.id], 2));
+    let deleted = delete_mailbox_on(&core, account, &mut session, quiet, &now).await.unwrap();
+    session.logout().await.unwrap();
+    assert_eq!(deleted, MailboxDeletion::Deleted(vec![quiet, inside.id]));
 }
 
 #[tokio::test(flavor = "multi_thread")]
