@@ -984,18 +984,28 @@ impl Rimu {
         };
         let clock = rimu_core::DayClock { now: unix_now(), utc_offset: utc_offset_seconds };
         let page = self.core.search_sorted(&query, order, clock, limit as usize, offset as usize)?;
-        let found: Vec<_> = page.rows.iter().map(|hit| hit.summary.doc_id).collect();
-        let mut holding = self.core.store().mailboxes_holding(&found)?;
-        let mut rows = Vec::with_capacity(page.rows.len());
-        for hit in page.rows {
-            let id = hit.summary.doc_id;
-            let mailbox_id = self.core.default_mailbox(id)?.map(|m| m.0);
-            let mailbox_ids = holding.remove(&id).unwrap_or_default().into_iter().map(|m| m.0).collect();
-            rows.push(MessageRow { mailbox_id, mailbox_ids, ..MessageRow::from(hit) });
-        }
+        let rows = self.with_places(page.rows.into_iter().map(MessageRow::from).collect())?;
         let corrections =
             page.corrections.into_iter().map(|c| SearchCorrection { typed: c.typed, used: c.used }).collect();
         Ok(SearchResults { total: page.total as u64, rows, corrections, highlight: page.highlight.into() })
+    }
+
+    /// Which of some messages a search finds now, without reading its
+    /// results. For rows of a long search whose messages were moved.
+    ///
+    /// Inputs: the query and the offset from UTC as for
+    /// [`Rimu::search_sorted`], and the message ids. Returns the rows of
+    /// those found, in the order given, as `search_sorted` has them but
+    /// without an excerpt and without `meaning_only`.
+    pub fn search_among(
+        &self,
+        query: String,
+        utc_offset_seconds: i32,
+        message_ids: Vec<u64>,
+    ) -> Result<Vec<MessageRow>> {
+        let clock = rimu_core::DayClock { now: unix_now(), utc_offset: utc_offset_seconds };
+        let found = self.core.search_among(&query, clock, &message_ids)?;
+        self.with_places(found.into_iter().map(MessageRow::from).collect())
     }
 
     /// Render a message body as a safe HTML document.
@@ -1728,6 +1738,20 @@ impl Rimu {
 }
 
 impl Rimu {
+    /// Search hits with where they are: the mailbox to act on and every
+    /// mailbox that holds a copy.
+    ///
+    /// Input: the rows. Returns them in the same order, or a storage error.
+    fn with_places(&self, mut rows: Vec<MessageRow>) -> Result<Vec<MessageRow>> {
+        let ids: Vec<u64> = rows.iter().map(|row| row.id).collect();
+        let mut holding = self.core.store().mailboxes_holding(&ids)?;
+        for row in &mut rows {
+            row.mailbox_id = self.core.default_mailbox(row.id)?.map(|m| m.0);
+            row.mailbox_ids = holding.remove(&row.id).unwrap_or_default().into_iter().map(|m| m.0).collect();
+        }
+        Ok(rows)
+    }
+
     /// Run an account's work that may send mail until it ends or the
     /// account's removal starts, which lets a message that is being handed to
     /// the server end first, for [`account_work::SENDING_LIMIT`] at most.
@@ -2155,6 +2179,41 @@ mod tests {
         assert_eq!(found(&rimu, "invoice"), (None, vec![archive.0]), "the server has not confirmed it");
         assert!(rimu.undo(action).unwrap());
         assert_eq!(found(&rimu, "invoice"), (Some(inbox.0), vec![inbox.0]));
+    }
+
+    /// Asked about a message, a search gives the row it lists, without the
+    /// excerpt, and leaves out one that was moved out of its reach.
+    #[test]
+    fn a_search_is_asked_about_one_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let rimu = Rimu::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let store = rimu.core.store();
+        let work = store.add_account("me@work.example", "Me").unwrap();
+        let inbox = store.upsert_mailbox(work, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        let archive = store.upsert_mailbox(work, "Archive", Some(MailboxRole::Archive)).unwrap();
+        store.upsert_mailbox(work, "Trash", Some(MailboxRole::Trash)).unwrap();
+        for uid in [1, 2] {
+            let raw = format!("Message-ID: <{uid}@x>\r\nFrom: a@example.com\r\nSubject: Invoice {uid}\r\n\r\ntext\r\n");
+            let location = Location { mailbox: inbox, uid, flags: Flags::default(), modseq: None };
+            rimu.core.ingest(&location, raw.as_bytes()).unwrap();
+        }
+        while rimu.core.index_pending(10).unwrap() > 0 {}
+        let among = |query: &str, ids: &[u64]| rimu.search_among(query.into(), 0, ids.to_vec()).unwrap();
+
+        let mut listed = rimu.search("invoice".into(), 0, 10).unwrap().rows;
+        listed.sort_by_key(|row| row.id);
+        let ids: Vec<u64> = listed.iter().map(|row| row.id).collect();
+        let plain: Vec<MessageRow> = listed.into_iter().map(|row| MessageRow { snippet: Vec::new(), ..row }).collect();
+        assert_eq!(among("invoice", &ids), plain);
+        assert_eq!(among("invoice", &ids[1..]), plain[1..]);
+
+        rimu.archive(inbox.0, ids[0]).unwrap();
+        let archived = among("invoice", &ids).remove(0);
+        assert_eq!((archived.mailbox_id, archived.mailbox_ids), (None, vec![archive.0]), "as it is now");
+        assert_eq!(among("invoice in:inbox", &ids), plain[1..]);
+        rimu.trash(inbox.0, ids[1]).unwrap();
+        assert!(among("invoice", &ids[1..]).is_empty());
+        assert_eq!(among("invoice in:all", &ids[1..]).len(), 1);
     }
 
     /// An account's signature choices reach the app, start as "sign

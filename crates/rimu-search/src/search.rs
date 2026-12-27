@@ -284,6 +284,18 @@ fn indexed_accounts(searcher: &Searcher, field: Field) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// The clauses a message found by meaning must hold as well: the filters, the
+/// operators and quoted phrases, and what the groups ask for besides words.
+///
+/// Inputs: the query and the reader of its groups. Returns the clauses, or
+/// an error when a state filter in a group has no set.
+fn meaning_filter(pq: &ParsedQuery, groups: &GroupReader<'_>) -> Result<Vec<(Occur, Box<dyn Query>)>> {
+    let mut filter = filter_clauses(groups.fields, &pq.filters, groups.accounts);
+    filter.extend(restriction_clauses(groups.fields, pq, groups.opts, groups.expander));
+    filter.extend(groups.clauses(pq, Reading::Meaning, &mut HighlightTerms::new())?);
+    Ok(filter)
+}
+
 impl SearchIndex {
     /// Hybrid search by relevance; see [`SearchIndex::search_with`].
     ///
@@ -426,10 +438,7 @@ impl SearchIndex {
         // not embedded (which would load the model for nothing).
         let semantic = semantic.filter(|(_, store)| !store.is_empty());
         if let (Some(sem), true, true) = (semantic, opts.mode != SearchMode::Lexical, pq.has_text()) {
-            let mut filter = filter_clauses(&self.fields, &pq.filters, &accounts);
-            filter.extend(restriction_clauses(&self.fields, pq, build_opts, &expander));
-            filter.extend(groups.clauses(pq, Reading::Meaning, &mut HighlightTerms::new())?);
-            semantic_hits = self.semantic_candidates(&searcher, sem, pq, filter, reach)?;
+            semantic_hits = self.semantic_candidates(&searcher, sem, pq, meaning_filter(pq, &groups)?, reach)?;
             if opts.sort == SortOrder::Relevance {
                 prefer_recent_among_near_ties(&mut semantic_hits, NearTie::Meaning);
             }
@@ -440,20 +449,8 @@ impl SearchIndex {
         let mut keyword_members: HashSet<DocId> = HashSet::new();
         if let (true, Some((q, _))) = (lexical_ran, &built) {
             let known: HashSet<DocId> = lexical.iter().map(|r| r.0).collect();
-            let missing: Vec<Term> = semantic_hits
-                .iter()
-                .filter(|r| !known.contains(&r.0))
-                .map(|r| Term::from_field_u64(self.fields.doc_id, r.0))
-                .collect();
-            if !missing.is_empty() {
-                let check = BooleanQuery::new(vec![
-                    (Occur::Must, q.box_clone()),
-                    (Occur::Must, Box::new(TermSetQuery::new(missing)) as Box<dyn Query>),
-                ]);
-                let addrs = collect(&searcher, &check, DocSetCollector, reach)?;
-                let addrs = addrs.into_iter().map(|a| (0.0, a)).collect();
-                keyword_members = self.with_ids(&searcher, addrs)?.into_iter().map(|r| r.0).collect();
-            }
+            let missing: Vec<DocId> = semantic_hits.iter().map(|r| r.0).filter(|id| !known.contains(id)).collect();
+            keyword_members = self.matching_among(&searcher, &**q, &missing, reach)?;
         }
 
         // Fuse.
@@ -565,6 +562,29 @@ impl SearchIndex {
         self.with_ids(searcher, addrs)
     }
 
+    /// Which of some messages match `q` and are within `reach`.
+    ///
+    /// Returns their ids.
+    fn matching_among(
+        &self,
+        searcher: &Searcher,
+        q: &dyn Query,
+        ids: &[DocId],
+        reach: &Reach,
+    ) -> Result<HashSet<DocId>> {
+        if ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let terms: Vec<Term> = ids.iter().map(|&id| Term::from_field_u64(self.fields.doc_id, id)).collect();
+        let check = BooleanQuery::new(vec![
+            (Occur::Must, q.box_clone()),
+            (Occur::Must, Box::new(TermSetQuery::new(terms)) as Box<dyn Query>),
+        ]);
+        let addrs = collect(searcher, &check, DocSetCollector, reach)?;
+        let addrs = addrs.into_iter().map(|a| (0.0, a)).collect();
+        Ok(self.with_ids(searcher, addrs)?.into_iter().map(|r| r.0).collect())
+    }
+
     /// Attach the `doc_id` and `date` fast-field values to scored addresses.
     ///
     /// Returns one [`Retrieved`] per input, in order.
@@ -661,6 +681,9 @@ impl SearchIndex {
         Ok(Hit { doc_id: id, score: c.score, date, snippet, matched: c.matched.clone() })
     }
 }
+
+#[path = "search_among.rs"]
+mod among;
 
 #[cfg(test)]
 #[path = "search_k_tests.rs"]
