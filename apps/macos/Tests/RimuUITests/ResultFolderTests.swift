@@ -151,6 +151,20 @@ final class ResultFolderTests: XCTestCase {
         XCTAssertEqual(shorter, "Inbox, Tax +1")
     }
 
+    /// Two labels with the same last part say the same in the row: it is offered once, wide and
+    /// narrow, and both are in the tooltip.
+    func testTwoLabelsWithTheSameLastPart() async throws {
+        let section: AccountSection = account(
+            usesLabels: true, [("INBOX", .inbox), ("Clients/Tax", .folder), ("Personal/Tax", .folder)])
+        let folder: ResultFolder = try XCTUnwrap(ResultFolder.of([1, 2, 3], in: section))
+        let wide: String? = try await shown(folder, width: 220)
+        XCTAssertEqual(wide, "Inbox, Tax +1")
+        let narrow: String? = try await shown(folder, width: 70)
+        XCTAssertEqual(narrow, "Inbox +2")
+        XCTAssertEqual(folder.texts, ["Inbox, Tax +1", "Inbox +2"])
+        XCTAssertEqual(folder.title, "Inbox, Clients / Tax, Personal / Tax")
+    }
+
     /// VoiceOver reads the folder in full, after the time; the row is as high as without one.
     func testTheRowReadsTheFolderAndKeepsItsHeight() async throws {
         let folder: ResultFolder = try XCTUnwrap(ResultFolder.of([2, 10], in: gmail))

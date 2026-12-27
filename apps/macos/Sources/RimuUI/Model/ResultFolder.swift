@@ -27,14 +27,17 @@ public struct ResultFolder: Equatable, Sendable {
     /// What the row can say, the best first: the place with the first label
     /// and the number of the others ("Inbox, Clients +2"), the same with
     /// each later label, for when that one is short enough, and the place
-    /// with the number of labels ("Inbox +3").
+    /// with the number of labels ("Inbox +3"). Each once: labels under
+    /// different parents can have the same last part ("Clients/Tax" and "Personal/Tax").
     public var texts: [String] {
         let labels: ArraySlice<Name> = names.dropFirst()
         guard let place = names.first?.short, !labels.isEmpty else {
             return names.map(\.short)
         }
         let others: String = labels.count > 1 ? " +\(labels.count - 1)" : ""
-        return labels.map { "\(place), \($0.short)\(others)" } + ["\(place) +\(labels.count)"]
+        var seen: Set<String> = []
+        let all: [String] = labels.map { "\(place), \($0.short)\(others)" } + ["\(place) +\(labels.count)"]
+        return all.filter { seen.insert($0).inserted }
     }
 
     /// Say where a message is.
