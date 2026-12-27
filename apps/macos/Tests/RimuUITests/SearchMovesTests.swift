@@ -360,6 +360,45 @@ final class SearchMovesTests: XCTestCase {
         XCTAssertEqual(model.list.selectedID, 3, "2 is still archived")
     }
 
+    /// Undo came too late for the first of several: the cursor goes to one that came back, not to the first.
+    func testUndoOfAllButTheFirstGoesToOneThatCameBack() async throws {
+        let (service, model) = await makeApp()
+        await model.open(1)
+        await model.selectRange(to: 3)
+        await model.perform(.archive)
+        guard case .move(.group(let ids), _) = model.undo.offer?.kind else {
+            return XCTFail("no move to undo")
+        }
+        service.forgetUndo(of: try XCTUnwrap(ids.first))
+        await model.perform(.undo)
+        XCTAssertEqual(service.ids(in: inbox), [2, 3, 4, 5])
+        XCTAssertEqual(model.notice, AppModel.tooLateToUndo)
+        XCTAssertEqual(model.list.selectedID, 2)
+        XCTAssertEqual(model.reader.state.row?.id, 2)
+        await model.perform(.archive)
+        XCTAssertEqual(service.ids(in: inbox), [3, 4, 5])
+        XCTAssertEqual(model.list.selectedID, 3)
+    }
+
+    /// Undo came too late for all of them: none came back, and the cursor stays where it is.
+    func testUndoOfNothingLeavesTheCursor() async {
+        let (service, model) = await makeApp()
+        await model.open(1)
+        await model.selectRange(to: 2)
+        await model.perform(.archive)
+        guard case .move(.group(let ids), _) = model.undo.offer?.kind else {
+            return XCTFail("no move to undo")
+        }
+        for id in ids {
+            service.forgetUndo(of: id)
+        }
+        await model.perform(.undo)
+        XCTAssertEqual(service.ids(in: inbox), [3, 4, 5])
+        XCTAssertEqual(model.notice, AppModel.tooLateToUndo)
+        XCTAssertEqual(model.list.selectedID, 3)
+        XCTAssertEqual(model.reader.state.row?.id, 3)
+    }
+
     /// The same when the list cannot be read after it: no one knows which came back, so both are skipped.
     func testUndoOfAPartThatCannotBeRead() async throws {
         let (service, model) = await makeApp()

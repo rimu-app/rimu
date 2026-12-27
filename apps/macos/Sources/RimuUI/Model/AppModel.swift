@@ -1667,7 +1667,8 @@ public final class AppModel {
     ///   - messageID: The row it changed.
     ///   - choice: `UserChoices.inList` when Undo was asked for: the row is
     ///     opened again (it came back to the list) unless something else was
-    ///     chosen since; `nil` leaves the cursor alone.
+    ///     chosen since; `nil` leaves the cursor alone. When only others of
+    ///     the group came back, the first of those is opened.
     /// - Returns: What became of it: `.failed` when an error changed
     ///   nothing, `.refused` when some or all of it came too late.
     private func undoAction(_ actions: UndoOffer.Actions, messageID: UInt64, since choice: Int?) async -> UndoOutcome {
@@ -1690,12 +1691,10 @@ public final class AppModel {
             }
             // Of a conversation the rest may have come back.
             await refreshAfterChange()
-            if !undone {
-                list.forgetReturnedMoves(by: actions.ids)
-            }
+            let returned: UInt64? = undone ? messageID : list.forgetReturnedMoves(by: actions.ids, of: messageID)
             var opening: CursorMove = .nothing
-            if let choice, choice == choices.inList, list.rows.contains(where: { $0.id == messageID }) {
-                opening = beginShow(messageID, markRead: false, isChoice: false)
+            if let choice, choice == choices.inList, let returned, list.rows.contains(where: { $0.id == returned }) {
+                opening = beginShow(returned, markRead: false, isChoice: false)
             } else if list.selectedID == messageID, let row = list.selectedRow {
                 reader.refresh(row)
             }

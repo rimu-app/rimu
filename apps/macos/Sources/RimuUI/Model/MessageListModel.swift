@@ -850,11 +850,21 @@ public final class MessageListModel {
     /// that came back. Call it once the list was read again; when that failed
     /// nobody knows which did, and it goes on past all of them.
     ///
-    /// - Parameter actions: The core's actions.
-    func forgetReturnedMoves(by actions: [Int64]) {
-        if !isOutdated {
-            moves.forgetReturned(actions, in: rows)
+    /// - Parameters:
+    ///   - actions: The core's actions.
+    ///   - messageID: The row Undo goes back to when all of them come back.
+    /// - Returns: The row it goes back to now: that one or else the first
+    ///   that came back; `nil` when none is known to have.
+    func forgetReturnedMoves(by actions: [Int64], of messageID: UInt64) -> UInt64? {
+        guard isSearch else {
+            // A mailbox lists only what it holds, so this one came back if it is listed.
+            return messageID
         }
+        guard !isOutdated else {
+            return nil
+        }
+        let returned: Set<UInt64> = moves.forgetReturned(actions, in: rows)
+        return returned.contains(messageID) ? messageID : rows.first { returned.contains($0.id) }?.id
     }
 
     /// Read the search again for rows whose folders changed: one that is
