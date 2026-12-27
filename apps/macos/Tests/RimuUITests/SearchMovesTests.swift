@@ -907,6 +907,32 @@ final class SearchMovesTests: XCTestCase {
         XCTAssertEqual((1...5).filter { service.message($0)?.isStarred == true }, [])
     }
 
+    /// The open message's button says what the command does: both go by the
+    /// flags the list just read, for Select All and for reading on.
+    func testTheOpenMessageShowsTheStarItGotElsewhere() async {
+        for selectsAll in [true, false] {
+            let (service, model) = await makeApp(
+                searching: selectsAll ? "mail is:unread" : "mail", unread: [1], pageSize: 1)
+            await model.open(1)
+            XCTAssertEqual(model.list.reachedEnd, selectsAll)
+            service.updateMessage(1) { $0.isStarred = true }
+            if selectsAll {
+                await model.perform(.selectAll)
+                XCTAssertEqual(selected(model), [1])
+            } else {
+                while !model.list.reachedEnd {
+                    await model.rowAppeared(model.list.rows.last?.id ?? 0)
+                }
+            }
+            XCTAssertEqual(model.actionRow?.isStarred, true, "select all: \(selectsAll)")
+            XCTAssertEqual(model.reader.state.row?.isStarred, true, "select all: \(selectsAll)")
+            XCTAssertEqual(model.reader.state.messages.first { $0.id == 1 }?.message.isStarred, true)
+            await model.perform(.toggleStar)
+            XCTAssertEqual(service.message(1)?.isStarred, false)
+            XCTAssertEqual(model.reader.state.row?.isStarred, false)
+        }
+    }
+
     /// Mail that went to another folder and is still found: Select All takes
     /// it as it is now, so that the next command reaches it there.
     func testSelectAllAfterAMoveToAnotherFolder() async {

@@ -78,7 +78,9 @@ extension AppModel {
     ///   read, or the user went somewhere else meanwhile.
     func readRowsForStep() async -> Bool {
         let turn: CommandTurn? = CommandTurn.Scope.current
-        return await list.readOn() && turn?.goesOn ?? true
+        let isRead: Bool = await list.readOn()
+        showListedRow()
+        return isRead && turn?.goesOn ?? true
     }
 
     /// Move the cursor in the list, the focus in a conversation, the end of
@@ -197,6 +199,7 @@ extension AppModel {
         }
         await clearReturned(opening.row)
         await list.loadMoreIfNeeded(near: opening.row.id)
+        showListedRow()
     }
 
     /// Clear the selection and move the cursor by `delta` visible rows

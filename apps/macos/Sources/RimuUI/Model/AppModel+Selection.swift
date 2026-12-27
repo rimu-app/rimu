@@ -105,7 +105,9 @@ extension AppModel {
             guard shown == list.generation, !list.mayListMovedMail else {
                 return
             }
-            if await list.selectAll(while: { turn?.goesOn ?? true }) {
+            let isSelected: Bool = await list.selectAll(while: { turn?.goesOn ?? true })
+            showListedRow()
+            if isSelected {
                 let move: CursorMove = selectionChanged()
                 turn?.arrive()
                 await finish(move)

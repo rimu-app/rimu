@@ -661,6 +661,17 @@ public final class AppModel {
     /// - Parameter id: The visible row.
     public func rowAppeared(_ id: UInt64) async {
         await list.loadMoreIfNeeded(near: id)
+        showListedRow()
+    }
+
+    /// The reader takes over the row the list has for the open message:
+    /// reading on in a search reads the listed rows again, flags included,
+    /// and the reader's buttons go by the row the commands act on.
+    func showListedRow() {
+        guard let shown = reader.state.row, let row = list.rows.first(where: { $0.id == shown.id }), row != shown else {
+            return
+        }
+        reader.refresh(row)
     }
 
     // MARK: Search
