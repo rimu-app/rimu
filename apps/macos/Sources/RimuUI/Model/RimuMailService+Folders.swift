@@ -49,17 +49,32 @@ extension RimuMailService {
         return try core.moveMailbox(accountId: accountId, secret: secret, mailboxId: mailboxId, parent: parent).mailbox
     }
 
-    /// Forwards to `Rimu.deleteMailbox(accountId:secret:mailboxId:)`, which
-    /// deletes the folder and every folder under it.
+    /// Forwards to `Rimu.deleteMailbox(accountId:secret:mailboxId:approved:)`,
+    /// which deletes the folder and every folder under it, unless there is
+    /// more than was approved.
     ///
     /// - Parameters:
     ///   - accountId: The account.
     ///   - secret: Its password or refresh token.
     ///   - mailboxId: The folder.
+    ///   - approved: What the user approved to lose with it.
+    /// - Returns: What came of it.
     /// - Throws: `RimuError` when the folder is protected or busy, or the server fails.
-    public func deleteMailbox(accountId: Int64, secret: String, mailboxId: Int64) throws {
+    public func deleteMailbox(
+        accountId: Int64, secret: String, mailboxId: Int64, approved: FolderDeleteSummary
+    ) throws -> FolderDeletion {
         try checkNetworkIsAllowed()
-        _ = try core.deleteMailbox(accountId: accountId, secret: secret, mailboxId: mailboxId)
+        let deletion: MailboxDeletion = try core.deleteMailbox(
+            accountId: accountId, secret: secret, mailboxId: mailboxId,
+            approved: MailboxDeleteSummary(
+                folderIds: approved.folderIDs, conversations: approved.conversations, subfolders: approved.subfolders,
+                rules: approved.rules))
+        switch deletion {
+        case .deleted:
+            return .deleted
+        case .moreThanApproved(let summary):
+            return .moreThanApproved(FolderDeleteSummary(summary))
+        }
     }
 
     /// Forwards to `Rimu.mailboxDeleteSummary(mailboxId:)`, which reads the
@@ -69,7 +84,17 @@ extension RimuMailService {
     /// - Returns: What a delete would take with it.
     /// - Throws: `RimuError.NotFound` for an unknown folder.
     public func mailboxDeleteSummary(mailboxId: Int64) throws -> FolderDeleteSummary {
-        let summary: MailboxDeleteSummary = try core.mailboxDeleteSummary(mailboxId: mailboxId)
-        return FolderDeleteSummary(conversations: summary.conversations, subfolders: summary.subfolders, rules: summary.rules)
+        FolderDeleteSummary(try core.mailboxDeleteSummary(mailboxId: mailboxId))
+    }
+}
+
+extension FolderDeleteSummary {
+    /// Take the core's summary.
+    ///
+    /// - Parameter summary: The summary.
+    fileprivate init(_ summary: MailboxDeleteSummary) {
+        self.init(
+            folderIDs: summary.folderIds, conversations: summary.conversations, subfolders: summary.subfolders,
+            rules: summary.rules)
     }
 }

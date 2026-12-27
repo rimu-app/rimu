@@ -426,6 +426,123 @@ final class FolderManagementTests: XCTestCase {
         XCTAssertEqual(model.sidebar.selection, .mailbox(id: 20))
     }
 
+    /// An empty label that got a sublabel with mail, or mail, while its delete
+    /// waited is not deleted: the confirmation names what is in it now. Its
+    /// Delete takes that, without Undo; its Cancel keeps all.
+    func testAFolderFilledMeanwhileAsksFirst() async throws {
+        for confirms in [true, false] {
+            let (service, model) = await makeApp()
+            service.beforeNextDelete = {
+                service.addMailbox(id: 15, accountID: 1, name: "Clients/Acme/Bills", kind: .folder)
+                service.addMessages([4, 5], to: 15)
+            }
+            model.openFolderMenu(.folder(accountID: 1, mailboxID: 13), at: .zero)
+            await model.chooseRowMenu(.deleteFolder)
+            let request: FolderDeleteRequest = try XCTUnwrap(model.folderDelete)
+            XCTAssertEqual(request.title, "Delete the label “Acme”?")
+            XCTAssertEqual(
+                request.body,
+                "Its 2 conversations lose this label and stay in All Mail. Its sublabel “Bills” is deleted too.")
+            XCTAssertNotNil(model.sidebar.mailbox(id: 13), "nothing is deleted yet")
+            XCTAssertNotNil(model.sidebar.mailbox(id: 15))
+            XCTAssertNil(model.undo.offer)
+            XCTAssertNil(model.errorToast)
+            XCTAssertTrue(model.suspendsWindowShortcuts)
+            if confirms {
+                await model.confirmFolderDelete()
+                XCTAssertNil(model.folderDelete)
+                XCTAssertNil(model.sidebar.mailbox(id: 13))
+                XCTAssertNil(model.sidebar.mailbox(id: 15))
+                XCTAssertFalse(UndoToastStyle.offersUndo(try XCTUnwrap(model.undo.offer)))
+                XCTAssertNil(model.undo.newest, "what was in it cannot be brought back")
+            } else {
+                model.cancelFolderDelete()
+                XCTAssertEqual(service.folderCalls, ["delete 13"])
+                XCTAssertNotNil(model.sidebar.mailbox(id: 15))
+            }
+        }
+    }
+
+    /// More than the confirmation said asks once more; mail that arrives in a
+    /// label confirmed with mail does not.
+    func testMoreThanWasConfirmed() async throws {
+        let (service, model) = await makeApp()
+        await model.deleteFolder(.folder(accountID: 1, mailboxID: 14))
+        service.beforeNextDelete = { service.addMailbox(id: 15, accountID: 1, name: "Receipts/2026", kind: .folder) }
+        await model.confirmFolderDelete()
+        XCTAssertEqual(model.folderDelete?.summary.subfolders, ["2026"])
+        XCTAssertNotNil(model.sidebar.mailbox(id: 14))
+
+        service.beforeNextDelete = { service.addMessages([4], to: 14) }
+        await model.confirmFolderDelete()
+        XCTAssertNil(model.folderDelete)
+        XCTAssertNil(model.sidebar.mailbox(id: 14))
+    }
+
+    /// A delete chosen with a click that is counted as a question on its way
+    /// asks again as well, though that question is over.
+    func testAClickedDeleteAsksAgain() async throws {
+        let (service, model) = await makeApp()
+        service.beforeNextDelete = { service.addMessages([4], to: 13) }
+        await model.startAsking { _ in await model.deleteFolder(.folder(accountID: 1, mailboxID: 13)) }.value
+        XCTAssertEqual(model.folderDelete?.summary.conversations, 1)
+        XCTAssertNotNil(model.sidebar.mailbox(id: 13))
+    }
+
+    /// No question comes for a delete that found more when the window closed
+    /// meanwhile, and a folder that went is reported as missing.
+    func testNothingIsAskedWithoutAWindowOrAFolder() async throws {
+        let (service, model) = await makeApp()
+        // The window closes while the server works, then while the sidebar is read.
+        let gate: HeldCall = HeldCall()
+        service.beforeNextDelete = {
+            service.addMessages([4], to: 13)
+            gate.wait()
+        }
+        let working: Task<Void, Never> = Task { await model.deleteFolder(.folder(accountID: 1, mailboxID: 13)) }
+        try await QuickReplyFixtures.waitUntil { gate.isWaiting }
+        model.leaveQuestions(of: model.mainWindow)
+        gate.release()
+        await working.value
+        XCTAssertNil(model.folderDelete)
+        XCTAssertNotNil(model.sidebar.mailbox(id: 13))
+
+        service.beforeNextDelete = {
+            service.addMessages([5], to: 23)
+            service.mailboxesHold.holdNext()
+        }
+        let reading: Task<Void, Never> = Task { await model.deleteFolder(.folder(accountID: 2, mailboxID: 23)) }
+        try await QuickReplyFixtures.waitUntil { service.mailboxesHold.isHolding }
+        model.leaveQuestions(of: model.mainWindow)
+        service.mailboxesHold.cancel()
+        await reading.value
+        XCTAssertNil(model.folderDelete)
+        XCTAssertNotNil(model.sidebar.mailbox(id: 23))
+
+        service.deleteSummaries[23] = FolderDeleteSummary(folderIDs: [23], conversations: 0, subfolders: [], rules: 0)
+        service.beforeNextDelete = {
+            service.deleteSummaries[23] = FolderDeleteSummary(folderIDs: [23], conversations: 1, subfolders: [], rules: 0)
+            service.removeMailbox(id: 23)
+        }
+        await model.deleteFolder(.folder(accountID: 2, mailboxID: 23))
+        XCTAssertNil(model.folderDelete)
+        XCTAssertEqual(model.errorToast?.message, "Delete failed: mailbox not found")
+    }
+
+    /// Undo of a new label with something in it by now keeps it and says so.
+    func testUndoOfACreateKeepsWhatIsInIt() async throws {
+        let (service, model) = await makeApp()
+        model.beginNewFolder(in: .folder(accountID: 1, mailboxID: 12))
+        await model.commitFolderEdit()
+        let created: MailboxInfo = try XCTUnwrap(model.sidebar.sections[0].folders.first { $0.name == "Clients/New Label" })
+        service.beforeNextDelete = { service.addMessages([4], to: created.id) }
+        await model.undoFromBar()
+        XCTAssertEqual(model.notice, AppModel.tooLateToUndo)
+        XCTAssertNotNil(model.sidebar.mailbox(id: created.id))
+        XCTAssertEqual(service.ids(in: created.id), [4])
+        XCTAssertNil(model.folderDelete)
+    }
+
     /// A refusal leaves the folder and says why.
     func testDeleteFailure() async {
         let (service, model) = await makeApp()

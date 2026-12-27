@@ -5,8 +5,8 @@ use std::future::Future;
 
 use rimu_model::ParsedMessage;
 use rimu_store::{
-    AccountId, Flags, ListedMailbox, Location, MailboxId, MailboxRole, RuleAction, RuleCondition, RuleDraft, RuleField,
-    RuleTest, SavedSearchSort, Store,
+    AccountId, Flags, ListedMailbox, Location, MailboxDeleteSummary, MailboxId, MailboxRole, RuleAction, RuleCondition,
+    RuleDraft, RuleField, RuleTest, SavedSearchSort, Store,
 };
 
 /// A store with one account, its Inbox and the folders "Projects",
@@ -268,10 +268,35 @@ fn the_delete_summary_counts_conversations_subfolders_and_rules_below_the_folder
     let summary = f.store.mailbox_delete_summary(f.projects).unwrap();
     assert_eq!(summary.conversations, 2);
     assert_eq!(summary.subfolders, ["2026", "2026/Q1"]);
+    assert_eq!(summary.folders, [f.projects, f.year, f.quarter]);
     assert_eq!(summary.rules, 1);
     let leaf = f.store.mailbox_delete_summary(f.quarter).unwrap();
     assert_eq!((leaf.conversations, leaf.subfolders.len(), leaf.rules), (1, 0, 1));
     assert!(f.store.mailbox_delete_summary(MailboxId(999)).is_err());
+}
+
+#[test]
+fn a_delete_exceeds_its_approval_by_a_folder_a_rule_or_mail_where_there_was_none() {
+    let summary = |folders: &[i64], conversations: u64, rules: u64| MailboxDeleteSummary {
+        folders: folders.iter().copied().map(MailboxId).collect(),
+        conversations,
+        subfolders: folders.iter().skip(1).map(i64::to_string).collect(),
+        rules,
+    };
+    let approved = summary(&[1, 2], 3, 1);
+    for (now, exceeds) in [
+        (approved.clone(), false),
+        (summary(&[1], 0, 0), false),
+        (summary(&[1, 2], 40, 1), false),
+        (summary(&[1, 2], 3, 2), true),
+        (summary(&[1, 2, 3], 3, 1), true),
+        (summary(&[1, 3], 0, 0), true),
+    ] {
+        assert_eq!(now.exceeds(&approved), exceeds, "{now:?}");
+    }
+    let empty = summary(&[1], 0, 0);
+    assert!(!empty.exceeds(&empty));
+    assert!(summary(&[1], 1, 0).exceeds(&empty));
 }
 
 #[test]

@@ -612,14 +612,18 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     func moveMailbox(accountId: Int64, secret: String, mailboxId: Int64, parent: MoveParent) throws -> MailboxInfo
 
     /// Delete a folder or label and every folder under it on the account's
-    /// server, and locally. Blocks on the network.
+    /// server, and locally. Blocks on the network. When there is more by now
+    /// than was approved, here or on the server (a folder, a rule, or mail
+    /// where there was none), nothing is deleted.
     ///
     /// - Parameters:
     ///   - accountId: The account.
     ///   - secret: Its password or refresh token.
     ///   - mailboxId: The folder.
+    ///   - approved: What the user approved to lose with it.
+    /// - Returns: What came of it.
     /// - Throws: `RimuError` when the server refuses or cannot be reached.
-    func deleteMailbox(accountId: Int64, secret: String, mailboxId: Int64) throws
+    func deleteMailbox(accountId: Int64, secret: String, mailboxId: Int64, approved: FolderDeleteSummary) throws -> FolderDeletion
 
     /// What deleting a folder would take with it, read from the local store.
     ///

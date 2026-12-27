@@ -118,8 +118,13 @@ pub struct AppliedListing {
 }
 
 /// What deleting a folder would take with it ([`Store::mailbox_delete_summary`]).
+///
+/// It is also what the user approves: a delete is given the summary it was
+/// asked for with, and takes nothing beyond it ([`Self::exceeds`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailboxDeleteSummary {
+    /// The folder, then its subfolders in the order of `subfolders`.
+    pub folders: Vec<MailboxId>,
     /// Conversations with a copy in the folder or one of its subfolders.
     pub conversations: u64,
     /// The subfolders, as paths below the folder with their names decoded
@@ -127,6 +132,20 @@ pub struct MailboxDeleteSummary {
     pub subfolders: Vec<String>,
     /// Rules with an action that files into the folder or a subfolder.
     pub rules: u64,
+}
+
+impl MailboxDeleteSummary {
+    /// Whether a delete would take more than was approved.
+    ///
+    /// Input: the summary the user approved. Returns true when there is a
+    /// folder that is not in it, when more rules file into the folders, or
+    /// when there is mail and it had none. More mail in folders that were
+    /// approved with mail is no reason to ask again: it arrives all the time.
+    pub fn exceeds(&self, approved: &MailboxDeleteSummary) -> bool {
+        self.folders.iter().any(|folder| !approved.folders.contains(folder))
+            || self.rules > approved.rules
+            || (approved.conversations == 0 && self.conversations > 0)
+    }
 }
 
 /// What [`Store::rename_mailbox_tree`] changed.
@@ -332,7 +351,8 @@ impl Store {
         })?;
         let prefix_len = row.name.len() + delimiter.len_utf8();
         let subfolders = tree[1..].iter().map(|m| decode_mailbox_name(&m.name[prefix_len..])).collect();
-        Ok(MailboxDeleteSummary { conversations: conversations as u64, subfolders, rules: rules as u64 })
+        let folders = tree.iter().map(|m| m.id).collect();
+        Ok(MailboxDeleteSummary { folders, conversations: conversations as u64, subfolders, rules: rules as u64 })
     }
 
     /// Give a folder and its subfolders their names after a rename on the

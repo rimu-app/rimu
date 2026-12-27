@@ -299,7 +299,7 @@ final class LabelOrderTests: XCTestCase {
         XCTAssertEqual(
             model.sidebar.order(of: 1).levels, ["": ["Suppliers", "Receipts", "Zoo"], "Suppliers/Clients/Acme": ["Contracts"]])
 
-        try service.deleteMailbox(accountId: 1, secret: "pw", mailboxId: 15)
+        try service.deleteElsewhere(accountId: 1, mailboxId: 15)
         await model.sidebar.load()
         XCTAssertEqual(model.sidebar.order(of: 1).levels[""], ["Suppliers", "Zoo"])
         model.sidebar.forgetExpansion(1)
