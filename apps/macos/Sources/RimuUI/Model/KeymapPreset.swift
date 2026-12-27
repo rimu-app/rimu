@@ -29,6 +29,12 @@ public final class KeymapSettings {
         didSet { store.set(preset.rawValue, forKey: Keys.preset) }
     }
 
+    /// Whether the text of a message has Vim mode, with every preset. Applies
+    /// at once to the open editors.
+    public var usesVimMode: Bool {
+        didSet { store.set(usesVimMode, forKey: Keys.vimMode) }
+    }
+
     /// Where the preference lives.
     @ObservationIgnored private let store: PreferenceStore
 
@@ -39,13 +45,16 @@ public final class KeymapSettings {
     enum Keys {
         /// The preset's raw value.
         static let preset: String = KeymapSettings.presetKey
+        /// Whether Vim mode is on.
+        static let vimMode: String = "shortcuts.vimMode"
     }
 
-    /// Read the preference (Gmail when unset or when the stored name is unknown).
+    /// Read the preferences (Gmail when unset or when the stored name is unknown; no Vim mode when unset).
     ///
     /// - Parameter store: Where it lives.
     public init(store: PreferenceStore) {
         self.store = store
         self.preset = (store.object(forKey: Keys.preset) as? String).flatMap(KeymapPreset.init(rawValue:)) ?? .gmail
+        self.usesVimMode = store.object(forKey: Keys.vimMode) as? Bool ?? false
     }
 }

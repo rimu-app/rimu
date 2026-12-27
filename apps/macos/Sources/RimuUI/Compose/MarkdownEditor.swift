@@ -80,6 +80,10 @@ struct MarkdownEditor: NSViewRepresentable {
     var onFileDragChange: (@MainActor (Bool) -> Void)?
     /// Asked before each edit; `false` leaves the text as it is.
     var acceptsEdits: @MainActor () -> Bool = { true }
+    /// The draft's side of Vim mode while that is on; without it the text has none.
+    var vim: VimState?
+    /// The height of Vim mode's block cursor (24 in Zen).
+    var vimCursorHeight: CGFloat = Metrics.scaled(18)
     /// What VoiceOver calls the text.
     var accessibilityName: String = "Message body"
     /// Called with the new text after each edit.
@@ -147,6 +151,7 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.textStorage?.delegate = context.coordinator
         textView.layoutManager?.delegate = textView.imageTokenLayout
         context.coordinator.restyle(textView, everything: true)
+        updateVim(textView, coordinator: context.coordinator)
         if startsAtStart {
             textView.setSelectedRange(NSRange(location: 0, length: 0))
         }
@@ -192,19 +197,27 @@ struct MarkdownEditor: NSViewRepresentable {
         context.coordinator.lineHeight = lineHeight
         context.coordinator.stylesMarkdown = stylesMarkdown
         if textView.string != text {
-            let selection: NSRange = textView.selectedRange()
-            textView.string = text
-            // The undo steps hold ranges of the text that was replaced.
-            context.coordinator.undoManager.removeAllActions()
-            Self.style(textView, font: font, lineHeight: lineHeight)
-            let location: Int = min(selection.location, (text as NSString).length)
-            textView.setSelectedRange(NSRange(location: location, length: 0))
-            context.coordinator.restyle(textView, everything: true)
+            let replace: () -> Void = {
+                let selection: NSRange = textView.selectedRange()
+                textView.string = text
+                // The undo steps hold ranges of the text that was replaced.
+                context.coordinator.undoManager.removeAllActions()
+                Self.style(textView, font: font, lineHeight: lineHeight)
+                let location: Int = min(selection.location, (text as NSString).length)
+                textView.setSelectedRange(NSRange(location: location, length: 0))
+                context.coordinator.restyle(textView, everything: true)
+            }
+            if let controller = textView.vim {
+                controller.replacingText(replace)
+            } else {
+                replace()
+            }
         } else if restylesAll {
             Self.style(textView, font: font, lineHeight: lineHeight)
             context.coordinator.restyle(textView, everything: true)
         }
         context.coordinator.styledTheme = theme
+        updateVim(textView, coordinator: context.coordinator)
         if context.coordinator.focusToken != focusToken {
             context.coordinator.focusToken = focusToken
             // After the current update, when the view tree is settled.
@@ -369,6 +382,8 @@ struct MarkdownEditor: NSViewRepresentable {
         let imageTokenLayout: ImageTokenLayout = ImageTokenLayout()
         /// The widths of chips already measured, by what they show.
         var imageTokenWidths: [ImageTokenContent: CGFloat] = [:]
+        /// Vim mode, while it is on (see `MarkdownEditorVim.swift`).
+        var vim: VimController?
 
         /// A new width wraps the text anew: fit the chips to it and put
         /// them where their references went, after the layout that follows.
@@ -377,12 +392,13 @@ struct MarkdownEditor: NSViewRepresentable {
         override func setFrameSize(_ newSize: NSSize) {
             let widthChanged: Bool = newSize.width != frame.width
             super.setFrameSize(newSize)
-            guard widthChanged, !imageTokenViews.isEmpty else {
+            guard widthChanged, !imageTokenViews.isEmpty || vim != nil else {
                 return
             }
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {
                     self?.updateImageTokens()
+                    self?.vim?.showCursor()
                 }
             }
         }
@@ -479,6 +495,8 @@ struct MarkdownEditor: NSViewRepresentable {
         /// - Returns: Whether the drop was taken.
         override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
             onFileDragChange?(false)
+            vim?.beginDrop()
+            defer { vim?.endDrop() }
             let board: NSPasteboard = sender.draggingPasteboard
             switch ComposeDropPlan.forEditor(Self.contents(of: board)) {
             case .defaultHandling:
@@ -665,13 +683,15 @@ struct MarkdownEditor: NSViewRepresentable {
         var handledFormatID: Int = 0
         /// The id of the image size request already applied.
         var handledImageSizeID: Int = 0
+        /// The text view's Vim mode, told which characters change.
+        weak var vim: VimController?
         /// The characters edited since the last restyle, if any.
         var editedRange: NSRange?
         /// The fence delimiters at the last restyle (`nil` before the first).
         var styledFences: [Int]?
         /// The editor's own undo steps, apart from the window's other
         /// fields, so they can be forgotten when the text is replaced.
-        let undoManager: UndoManager = UndoManager()
+        let undoManager: EditorUndoManager = EditorUndoManager()
 
         /// Create a coordinator.
         ///

@@ -290,6 +290,8 @@ public final class ComposeModel: Identifiable {
     public let attachmentWarning: AttachmentWarning = AttachmentWarning()
     /// The templates: the menu's list and state, and the app's part of its commands.
     public let templates: ComposeTemplates = ComposeTemplates()
+    /// Vim mode of the text, while that is on. Tests give one with its own clipboard.
+    @ObservationIgnored var vim: VimState = VimState()
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -801,7 +803,8 @@ public final class ComposeModel: Identifiable {
                 suggester.dismiss()
                 return .handled
             }
-            return .close
+            // With Vim mode Esc in the text is the text's own.
+            return vim.hasKeyboard ? .ignored : .close
         case .up:
             guard suggester.isShowing else { return .ignored }
             suggester.move(by: -1)

@@ -26,6 +26,8 @@ struct ComposeWindow: View {
     let center: ComposeCenter
     /// The shortcut preset in use (the Send key).
     var preset: KeymapPreset = .gmail
+    /// Whether the text has Vim mode.
+    var usesVimMode: Bool = false
     /// Whether a light-only forwarded original is darkened in a dark colour
     /// set (Settings › Appearance › "Darken light emails").
     var darkensLightEmails: Bool = true
@@ -50,7 +52,7 @@ struct ComposeWindow: View {
             ComposeTitleBar(model: model)
             if model.isZen {
                 ZenComposeView(
-                    model: model, focus: $focus, textFocusToken: zenTextFocusToken, preset: preset,
+                    model: model, focus: $focus, textFocusToken: zenTextFocusToken, preset: preset, usesVimMode: usesVimMode,
                     darkensLightEmails: darkensLightEmails, onFileDragChange: { isFileDragOver = $0 })
             } else {
                 ComposeFields(model: model, focus: $focus)
@@ -61,7 +63,7 @@ struct ComposeWindow: View {
                     ComposeAttachmentsRow(model: model)
                 }
                 Rectangle().fill(Palette.borderSubtle).frame(height: 1)
-                ComposeBottomBar(model: model, preset: preset)
+                ComposeBottomBar(model: model, preset: preset, usesVimMode: usesVimMode)
             }
         }
         .background(Palette.surface)
@@ -232,7 +234,8 @@ struct ComposeWindow: View {
                     onInlineImagesUndo: { cids, present in model.setInlineImages(cids: cids, present: present) },
                     onDropFiles: { inline, attach in model.takeDrop(inline: inline, attach: attach) },
                     onFileDragChange: { isFileDragOver = $0 },
-                    acceptsEdits: { model.acceptsEdits }
+                    acceptsEdits: { model.acceptsEdits },
+                    vim: usesVimMode ? model.vim : nil
                 ) {
                     model.setMarkdown($0)
                 }
@@ -397,6 +400,8 @@ struct ComposeBottomBar: View {
     let model: ComposeModel
     /// The shortcut preset in use (the Send key).
     var preset: KeymapPreset = .gmail
+    /// Whether the text has Vim mode.
+    var usesVimMode: Bool = false
 
     /// Buttons, the checkbox or the warning line, the error, actions.
     var body: some View {
@@ -431,6 +436,9 @@ struct ComposeBottomBar: View {
                     .help(error)
                     .padding(.trailing, 4)
                     .layoutPriority(-2)
+            }
+            if usesVimMode {
+                VimModeLabel(vim: model.vim)
             }
             RimuButton(title: "Preview", shortcut: "⌘ P", kind: .ghost, isSelected: model.showsPreview) {
                 _ = model.handle(.togglePreview)
@@ -486,7 +494,7 @@ public struct ComposeRoot: View {
     public var body: some View {
         if let id, let app = launcher.model, let model = app.compose.model(for: id) {
             ComposeWindow(
-                model: model, center: app.compose, preset: app.keymap.preset,
+                model: model, center: app.compose, preset: app.keymap.preset, usesVimMode: app.keymap.usesVimMode,
                 darkensLightEmails: app.appearance.darkensLightEmails
             )
                 .tint(Palette.accent)

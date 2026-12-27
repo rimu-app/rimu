@@ -113,6 +113,12 @@ final class KeyCommandMonitor {
                         // A held Send key: swallowed, never a second Send.
                         return true
                     }
+                    if key == .compose(.escape), event.isARepeat,
+                        (window.firstResponder as? MarkdownEditor.MarkdownTextView)?.vim != nil
+                    {
+                        // A held Esc ends what it began, and does not go on to close the box.
+                        return true
+                    }
                     return self?.quickReplyKey?(key) ?? false
                 }
                 if KeyCommandMonitor.opensResultInTab(characters: event.characters ?? "", modifiers: modifiers), resultInTab() {

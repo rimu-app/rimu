@@ -123,6 +123,7 @@ extension MarkdownEditor.Coordinator {
         (textStorage.layoutManagers.first?.delegate as? ImageTokenLayout)?.needsReferences = true
         // AppKit edits a text view's storage on the main thread.
         MainActor.assumeIsolated {
+            vim?.charactersChanged(in: editedRange, delta: delta)
             if let earlier = self.editedRange {
                 // The earlier range is in the text before this edit: move its end by the change.
                 let end: Int = max(NSMaxRange(earlier) + delta, NSMaxRange(editedRange))
@@ -188,8 +189,8 @@ extension MarkdownEditor.MarkdownTextView {
                 return
             }
             textStorage?.replaceCharacters(in: change.range, with: change.replacement)
-            didChangeText()
             undoManager?.setActionName(format.title)
+            didChangeText()
         }
         setSelectedRange(edit.selection)
         scrollRangeToVisible(edit.selection)

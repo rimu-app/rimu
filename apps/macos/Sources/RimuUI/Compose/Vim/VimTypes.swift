@@ -1,7 +1,7 @@
 import Foundation
 
 /// What the keys do in a text with Vim mode.
-enum VimMode: CaseIterable, Equatable, Sendable {
+public enum VimMode: CaseIterable, Equatable, Sendable {
     /// Keys type text.
     case insert
     /// Keys are commands.
@@ -18,6 +18,16 @@ enum VimMode: CaseIterable, Equatable, Sendable {
         case .normal: return "NORMAL"
         case .visual: return "VISUAL"
         case .visualLine: return "VISUAL LINE"
+        }
+    }
+
+    /// The mode's name as VoiceOver says it.
+    var spokenTitle: String {
+        switch self {
+        case .insert: return "Insert mode"
+        case .normal: return "Normal mode"
+        case .visual: return "Visual mode"
+        case .visualLine: return "Visual line mode"
         }
     }
 

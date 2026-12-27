@@ -81,6 +81,7 @@ struct QuickReplyBox: View {
             onPasteHTML: { html in compose.pastedTablesMarkdown(html: html) },
             onInlineImagesUndo: { cids, present in compose.setInlineImages(cids: cids, present: present) },
             onDropFiles: { inline, attach in compose.takeDrop(inline: inline, attach: attach) },
+            vim: model.keymap.usesVimMode ? compose.vim : nil,
             onChange: { text in
                 quick.setUserText(text)
                 textHeight = QuickReplyBox.textHeight(text, width: textWidth)
@@ -188,6 +189,9 @@ struct QuickReplyActionsRow: View {
                 SignatureCheckbox(isOn: quick.addsSignature) { quick.setAddsSignature($0) }
             }
             Spacer(minLength: 0)
+            if model.keymap.usesVimMode {
+                VimModeLabel(vim: compose.vim)
+            }
             RimuButton(title: "Full editor", shortcut: "⌘ O", kind: .ghost) {
                 model.openQuickReplyInFullEditor()
             }

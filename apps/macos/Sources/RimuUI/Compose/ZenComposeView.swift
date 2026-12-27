@@ -14,6 +14,8 @@ struct ZenComposeView: View {
     var textFocusToken: Int = 0
     /// The shortcut preset in use (the Send key).
     var preset: KeymapPreset = .gmail
+    /// Whether the text has Vim mode.
+    var usesVimMode: Bool = false
     /// Whether a light-only original is darkened in a dark colour set.
     var darkensLightEmails: Bool = true
     /// Told whether a file drag is over the text (the window shows the drop highlight).
@@ -108,14 +110,19 @@ struct ZenComposeView: View {
             onInlineImagesUndo: { cids, present in model.setInlineImages(cids: cids, present: present) },
             onDropFiles: { inline, attach in model.takeDrop(inline: inline, attach: attach) },
             onFileDragChange: onFileDragChange,
-            acceptsEdits: { model.acceptsEdits }
+            acceptsEdits: { model.acceptsEdits },
+            vim: usesVimMode ? model.vim : nil,
+            vimCursorHeight: Metrics.scaled(24)
         ) { model.setMarkdown($0) }
     }
 
-    /// "To …", the word count, the attachments when there are any, "Signed"
+    /// Vim's mode when that is on, "To …", the word count, the attachments when there are any, "Signed"
     /// when the message will be signed, and the send, leave Zen and preview keys.
     private var footer: some View {
         HStack(spacing: 16) {
+            if usesVimMode {
+                VimModeLabel(vim: model.vim, padding: 0)
+            }
             Text(model.zenRecipients)
             Text(model.wordCount == 1 ? "1 word" : "\(model.wordCount) words")
             if let attachments = model.zenAttachments {

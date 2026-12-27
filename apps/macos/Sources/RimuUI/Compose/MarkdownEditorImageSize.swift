@@ -385,8 +385,8 @@ extension MarkdownEditor.MarkdownTextView {
         }
         breakUndoCoalescing()
         textStorage?.replaceCharacters(in: change.range, with: change.replacement)
-        didChangeText()
         undoManager?.setActionName(ImageSizeMenu.name)
+        didChangeText()
         breakUndoCoalescing()
     }
 }

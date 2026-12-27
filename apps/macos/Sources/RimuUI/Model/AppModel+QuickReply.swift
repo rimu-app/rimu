@@ -679,7 +679,12 @@ extension AppModel {
             case .handled:
                 return true
             case .ignored:
-                return false
+                guard composeKey == .escape, !quick.compose.vim.usesEscape else {
+                    return false
+                }
+                // Vim mode has nothing left to end: Esc closes the box, as without it.
+                closeQuickReply()
+                return true
             case .close:
                 closeQuickReply()
                 return true
