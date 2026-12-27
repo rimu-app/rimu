@@ -300,11 +300,20 @@ the type "Desktop app" in Google's console, for the scope
 ## Mailboxes and lists
 
 The sidebar joins all accounts at the top (All inboxes and the like) and then
-lists each account with its labels (Gmail) or folders. These are created,
-renamed and deleted from the right-click menu, only while the account is
-connected. Deleting a label keeps its mail; deleting a folder deletes the mail
-in it, so Rimu asks first ([Folder
+lists each account with its labels (Gmail) or folders. All levels are open
+until you close one, which Rimu remembers. The + beside "Labels" or "Folders"
+makes a new one, and the right-click menu renames, moves and deletes. To move
+one, you can also drag it onto another, or onto the header for the top level.
+All this needs a connection to the server; without it the menu says why and
+offers a way out. Deleting a label keeps its mail; deleting a folder deletes the
+mail in it, so Rimu asks first ([Folder
 management](../../docs/architecture.md#folder-management)).
+
+Dropped between two rows, a label or folder takes that place. At the end of an
+open parent, move the pointer left or right to pick the level. The order is kept
+on this Mac only, so changing it works offline, and the Move and Label pickers
+use it. New ones come last in a level you ordered; the others stay A to Z.
+"Sort A to Z" in the header's menu drops your order.
 
 A list row is a conversation, and Right opens it into its messages. Buttons
 beside the mailbox's title show only unread, starred or attachment mail. A

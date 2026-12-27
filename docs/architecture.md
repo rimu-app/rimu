@@ -353,21 +353,28 @@ chose, and is sent by SMTP from there.
 
 ## Folder management
 
-Creating, renaming and deleting folders (labels on Gmail) happens on the server
-right away; nothing is queued for later.
+Creating, renaming, moving and deleting folders (labels on Gmail) happens on the
+server right away; nothing is queued for later.
 
 - Folders with a role (Inbox, Sent, Trash and so on) and Gmail's system labels
-  cannot be renamed or deleted, and neither can a folder with changes that are
-  still being sent.
+  cannot be renamed, moved or deleted, and neither can a folder with changes that
+  are still being sent.
+- A move is a rename to a full name under another parent, so both share one path
+  in the code. On Gmail nothing moves into a special folder.
 - A rename keeps the ids of the folder and those below it. Rules keep working,
-  nothing is downloaded again, and saved searches with `in:` are rewritten.
+  nothing is downloaded again, and saved searches with `in:`, `folder:` or
+  `label:` are rewritten.
+- IMAP has no order of folders. The user's own order, like the closed levels, is
+  kept in the app's preferences by account and path, and the app carries it
+  along when a folder is renamed or moved.
 - A sync that overlaps a rename would see the old names in the store and the new
   ones on the server. It notices the change and leaves the list of folders to
   the next pass.
 - **Mailbox ids** and **Account ids** are never issued twice; see
   [Store](#store).
 - Folders under a server's personal namespace (`INBOX.` on some servers) and
-  subscriptions are not handled specially.
+  subscriptions are not handled specially. "Top level" is the server's own top,
+  outside such a namespace.
 
 ## Rules
 
