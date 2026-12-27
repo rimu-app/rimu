@@ -4,10 +4,20 @@ import XCTest
 /// Synthetic key presses sent through the application, as typed ones arrive.
 @MainActor
 enum KeyPresses {
-    /// A window that takes keys, off the screen.
+    /// Turns the Mac's spelling correction off for the texts of this test
+    /// run, once. Its bubble shows up a moment after a word was typed, also
+    /// when the next test runs, and takes the next Esc of any window.
+    private static let withoutCorrections: Void = {
+        var arguments: [String: Any] = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        arguments["NSAutomaticSpellingCorrectionEnabled"] = false
+        UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+    }()
+
+    /// A window that takes keys, off the screen. Put its texts in after it was made.
     ///
     /// - Returns: The window.
     static func makeWindow() -> NSWindow {
+        _ = withoutCorrections
         let window: NSWindow = NSWindow(
             contentRect: NSRect(x: -3000, y: -3000, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
