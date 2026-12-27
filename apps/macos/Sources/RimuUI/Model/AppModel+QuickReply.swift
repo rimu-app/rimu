@@ -132,13 +132,7 @@ extension AppModel {
         func show(_ editor: ComposeModel) {
             let asksForMessage: Bool = messageID != nil || mode != nil || showsFocus
             let asksForOther: Bool = asksForMessage && editor.answeredMessage != target
-            let isAskedForAsItIs: Bool =
-                switch mode {
-                case nil: true
-                case .forward: editor.isForward
-                case .reply, .replyAll: editor.isUntouched && editor.savedDraftID == nil
-                }
-            if asksForOther || !isAskedForAsItIs {
+            if asksForOther || !isAskedForAsItIs(editor, by: mode) {
                 editors.opensAnother()
             }
             showAnswerInWindow(editor)

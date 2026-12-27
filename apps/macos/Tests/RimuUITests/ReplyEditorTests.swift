@@ -372,6 +372,63 @@ final class ReplyEditorTests: XCTestCase {
         }
     }
 
+    /// The list's conversation has a Reply All with Carl in Cc, in its window
+    /// or saved and closed. It comes forward with its text and recipients.
+    /// `r` resumes it with the keys; Reply and Reply All chosen in the row's
+    /// menu may be meant for other people, so nothing typed for them goes into it.
+    func testAReplyChosenInTheRowsMenuKeepsItsKeysFromAWiderDraft() async throws {
+        /// Choose an item of the row's menu.
+        func choose(_ item: RowMenuItem, in model: AppModel) -> Task<Void, Never> {
+            model.openRowMenu(.conversation(1), at: .zero)
+            return model.startRowMenu(model.rowMenuPress(item))
+        }
+        let ways: [(name: String, typed: String, start: @MainActor (AppModel) -> Task<Void, Never>)] = [
+            ("r", "hi", { $0.start(.reply) }),
+            ("menu, Reply", "", { choose(.reply, in: $0) }),
+            ("menu, Reply All", "", { choose(.replyAll, in: $0) }),
+        ]
+        for editor in Self.windows {
+            for isClosed in [false, true] {
+                for way in ways {
+                    let name: String = "\(way.name), \(editor), \(isClosed ? "closed" : "open")"
+                    let model: AppModel = await makeModel(editor, QuickReplyFixtures.makeService())
+                    // The row stays selected, its conversation is not open.
+                    model.reader.clear()
+                    await model.reply(to: 1, all: true)
+                    let wide: ComposeModel = try openedWindow(model, name)
+                    wide.setMarkdown("abc" + wide.draft.markdown)
+                    wide.setAddresses(.cc, "carl@example.com")
+                    await wide.saveNow()
+                    if isClosed {
+                        await model.compose.beginClosingWindow(wide).value
+                    }
+                    await model.refreshDrafts()
+
+                    let keys: KeyWindow = KeyWindow(model)
+                    defer { keys.close() }
+                    let task: Task<Void, Never> = way.start(model)
+                    try keys.type("h")
+                    await task.value
+                    try keys.type("i")
+                    XCTAssertTrue(model.keepsKeys(of: model.mainWindow), "they do not act on the mail: \(name)")
+                    let ids: [UUID] = model.compose.takePendingOpen()
+                    XCTAssertEqual(ids.count, 1, name)
+                    let id: UUID = try XCTUnwrap(ids.first, name)
+                    let draft: ComposeModel = try XCTUnwrap(model.compose.model(for: id), name)
+                    let own: ComposeKeyWindow = ComposeKeyWindow(model, draft: id)
+                    defer { own.close() }
+                    model.compose.windowBecameKey(id)
+                    own.window.makeFirstResponder(own.text)
+                    try await Task.sleep(for: .milliseconds(30))
+                    XCTAssertEqual(own.text.string, way.typed, name)
+                    XCTAssertEqual(draft.savedDraftID, wide.savedDraftID, name)
+                    XCTAssertTrue(draft.draft.markdown.hasPrefix("abc"), name)
+                    XCTAssertEqual(draft.draft.info().cc, ["carl@example.com"], name)
+                }
+            }
+        }
+    }
+
     /// A failure opens nothing and says what it says for the quick reply.
     func testFailuresSayTheSame() async throws {
         for editor in Self.windows {

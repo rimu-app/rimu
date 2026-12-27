@@ -192,7 +192,7 @@ extension AppModel {
         case .conversation(let place):
             await openQuickReply(all ? .replyAll : nil, in: place)
         case .message(let id):
-            await reply(to: id, all: all)
+            await reply(to: id, all: all, resumes: !all)
         case .nothing:
             return
         }
@@ -204,9 +204,11 @@ extension AppModel {
     /// - Parameters:
     ///   - id: The message (its own reply button, or the newest expanded one).
     ///   - all: Whether to reply to everyone.
-    public func reply(to id: UInt64, all: Bool) async {
+    ///   - resumes: Whether a reply already begun is asked for as it is (`r`),
+    ///     to whomever it goes; not when Reply or Reply All was chosen for the message.
+    public func reply(to id: UInt64, all: Bool, resumes: Bool = false) async {
         let mode: QuickReplyMode = all ? .replyAll : .reply
-        guard await !continueAnswer(to: id, mode: mode) else {
+        guard await !continueAnswer(to: id, mode: mode, resumes: resumes) else {
             return
         }
         let service: MailService = self.service
