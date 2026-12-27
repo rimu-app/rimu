@@ -72,6 +72,7 @@ pub use encrypted_mail::{
 pub use encrypted_original::{AnswerKind, EncryptedOriginal};
 pub use error::{CoreError, Result};
 pub use file_messages::{file_thread_id, FileMessage, FILE_MESSAGE_BASE};
+pub use filters::AssumedFlags;
 pub use garbled_text_repair::GarbledTextStep;
 pub use invite::{InviteAnswer, InviteCard, InviteReply, InviteState, InviteTime, StoredInviteAnswer};
 pub use mailbox_admin::{CreatePlan, DeletePlan, FolderRefusal, MailboxNameProblem, MoveParent, RenamePlan};
@@ -769,7 +770,7 @@ impl Core {
         limit: usize,
         offset: usize,
     ) -> Result<SearchPage> {
-        let results = self.in_scope(query, clock, |parsed, scope, semantic, stale| {
+        let results = self.in_scope(query, clock, &[], |parsed, scope, semantic, stale| {
             let options = SearchOptions { sort, limit, offset, stale, ..SearchOptions::default() };
             self.index.search_grouped(parsed, scope.allow.as_ref(), &scope.groups, semantic, &options)
         })?;
@@ -793,14 +794,23 @@ impl Core {
     /// results: those that are on one of the pages of
     /// [`Core::search_sorted`], whatever the order.
     ///
-    /// Inputs: the query and the clock as for [`Core::search_sorted`], and
-    /// the messages asked about; one that does not exist is not found.
-    /// Returns the summaries of those found, in the order asked.
-    pub fn search_among(&self, query: &str, clock: DayClock, ids: &[DocId]) -> Result<Vec<MessageSummary>> {
+    /// Inputs: the query and the clock as for [`Core::search_sorted`], the
+    /// messages asked about, and flags some of them are taken to have
+    /// instead of their own: whether a message would be found if it were
+    /// still unread. A message that does not exist is not found.
+    /// Returns the summaries of those found, with their real flags, in the
+    /// order asked.
+    pub fn search_among(
+        &self,
+        query: &str,
+        clock: DayClock,
+        ids: &[DocId],
+        assumed: &[AssumedFlags],
+    ) -> Result<Vec<MessageSummary>> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let found = self.in_scope(query, clock, |parsed, scope, semantic, stale| {
+        let found = self.in_scope(query, clock, assumed, |parsed, scope, semantic, stale| {
             self.index.search_among(parsed, scope.allow.as_ref(), &scope.groups, semantic, &stale, ids)
         })?;
         let ids: Vec<DocId> = ids.iter().copied().filter(|id| found.contains(id)).collect();
@@ -811,7 +821,8 @@ impl Core {
     /// Ask the index something about a query, with what the store lets
     /// through of it.
     ///
-    /// Inputs: the query, the clock for its relative dates, and what to ask:
+    /// Inputs: the query, the clock for its relative dates, the flags some
+    /// messages are taken to have instead of their own, and what to ask:
     /// it is given the parsed query, the sets of its state filters, the
     /// embedder with its vectors when semantic search is on, and the
     /// messages the keyword index holds an old text of. Returns its answer.
@@ -819,10 +830,11 @@ impl Core {
         &self,
         query: &str,
         clock: DayClock,
+        assumed: &[AssumedFlags],
         ask: impl FnOnce(&ParsedQuery, &filters::Scope, Option<Semantic<'_>>, Arc<HashSet<DocId>>) -> anyhow::Result<T>,
     ) -> Result<T> {
         let parsed = parse_query_at(query, clock);
-        let scope = filters::resolve(&self.store, &parsed)?;
+        let scope = filters::resolve(&self.store, &parsed, assumed)?;
         // Announce the search first, so background embedding gets out of the way.
         let active = self.active_semantic();
         let _in_flight = active.map(|s| SearchInFlight::begin(&s.searches));

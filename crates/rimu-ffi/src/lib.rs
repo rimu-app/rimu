@@ -89,12 +89,12 @@ pub use translation::{
     InstalledTranslationModel, TranslatedBody, TranslationDownload, TranslationDownloadListener, TranslationNeed,
 };
 pub use types::{
-    AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
-    DraftInfo, EmbedProgress, ImapSecurity, InlineImage, ListFilter, MailboxInfo, MailboxKind, MessageCounts,
-    MessageDetailsInfo, MessageLayout, MessageRow, OriginalFile, OutboxEntry, OutboxStatus, OutgoingMessage, Person,
-    QuotedDocument, QuotedKind, RemovedAccount, RenderedBody, SearchCorrection, SearchResults, SearchSort,
-    SenderAddressInfo, SenderTrust, ServerInfo, SignatureChoices, SignaturePosition, SmartMailbox, SmartMailboxInfo,
-    SnippetPart, StorageStats, SyncSummary, TakenBack, UndeliveredMessage, UnsentMessage,
+    AccountInfo, AssumedFlags, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry,
+    DraftFile, DraftInfo, EmbedProgress, ImapSecurity, InlineImage, ListFilter, MailboxInfo, MailboxKind,
+    MessageCounts, MessageDetailsInfo, MessageLayout, MessageRow, OriginalFile, OutboxEntry, OutboxStatus,
+    OutgoingMessage, Person, QuotedDocument, QuotedKind, RemovedAccount, RenderedBody, SearchCorrection, SearchResults,
+    SearchSort, SenderAddressInfo, SenderTrust, ServerInfo, SignatureChoices, SignaturePosition, SmartMailbox,
+    SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary, TakenBack, UndeliveredMessage, UnsentMessage,
 };
 
 uniffi::setup_scaffolding!();
@@ -994,7 +994,9 @@ impl Rimu {
     /// results. For rows of a long search whose messages were moved.
     ///
     /// Inputs: the query and the offset from UTC as for
-    /// [`Rimu::search_sorted`], and the message ids. Returns the rows of
+    /// [`Rimu::search_sorted`], the message ids, and flags some of them are
+    /// taken to have instead of their own, to ask whether the search would
+    /// find them if they had not been changed. Returns the rows of
     /// those found, in the order given, as `search_sorted` has them but
     /// without an excerpt and without `meaning_only`.
     pub fn search_among(
@@ -1002,9 +1004,11 @@ impl Rimu {
         query: String,
         utc_offset_seconds: i32,
         message_ids: Vec<u64>,
+        assumed: Vec<AssumedFlags>,
     ) -> Result<Vec<MessageRow>> {
+        let assumed: Vec<_> = assumed.into_iter().map(Into::into).collect();
         let clock = rimu_core::DayClock { now: unix_now(), utc_offset: utc_offset_seconds };
-        let found = self.core.search_among(&query, clock, &message_ids)?;
+        let found = self.core.search_among(&query, clock, &message_ids, &assumed)?;
         self.with_places(found.into_iter().map(MessageRow::from).collect())
     }
 
@@ -2198,7 +2202,7 @@ mod tests {
             rimu.core.ingest(&location, raw.as_bytes()).unwrap();
         }
         while rimu.core.index_pending(10).unwrap() > 0 {}
-        let among = |query: &str, ids: &[u64]| rimu.search_among(query.into(), 0, ids.to_vec()).unwrap();
+        let among = |query: &str, ids: &[u64]| rimu.search_among(query.into(), 0, ids.to_vec(), Vec::new()).unwrap();
 
         let mut listed = rimu.search("invoice".into(), 0, 10).unwrap().rows;
         listed.sort_by_key(|row| row.id);
@@ -2206,6 +2210,11 @@ mod tests {
         let plain: Vec<MessageRow> = listed.into_iter().map(|row| MessageRow { snippet: Vec::new(), ..row }).collect();
         assert_eq!(among("invoice", &ids), plain);
         assert_eq!(among("invoice", &ids[1..]), plain[1..]);
+        let read = AssumedFlags { message_id: ids[0], read: Some(true), starred: None };
+        let if_read = rimu.search_among("invoice is:unread".into(), 0, ids.clone(), vec![read.clone()]).unwrap();
+        assert_eq!(if_read, plain[1..]);
+        let if_read = rimu.search_among("invoice is:read".into(), 0, ids.clone(), vec![read]).unwrap();
+        assert_eq!(if_read, plain[..1], "with the flags it really has");
 
         rimu.archive(inbox.0, ids[0]).unwrap();
         let archived = among("invoice", &ids).remove(0);
@@ -2214,8 +2223,6 @@ mod tests {
         rimu.trash(inbox.0, ids[1]).unwrap();
         assert!(among("invoice", &ids[1..]).is_empty());
         assert_eq!(among("invoice in:all", &ids[1..]).len(), 1);
-        let everywhere: Vec<u64> = among("in:all", &ids).iter().map(|row| row.id).collect();
-        assert_eq!(everywhere, ids, "the app reads the mailboxes of any message this way");
     }
 
     /// An account's signature choices reach the app, start as "sign

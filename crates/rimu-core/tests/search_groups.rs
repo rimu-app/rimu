@@ -3,10 +3,10 @@
 
 use std::collections::BTreeSet;
 
-use rimu_core::{Core, DayClock, MoveParent};
+use rimu_core::{AssumedFlags, Core, DayClock, MoveParent};
 use rimu_embed::Embedder;
 use rimu_model::DocId;
-use rimu_store::{AccountId, Flags, Location, MailboxId, MailboxRole, SavedSearchSort};
+use rimu_store::{AccountId, Flags, Location, MailboxId, MailboxRole, MessageSummary, SavedSearchSort};
 
 /// An embedder that finds every text equally close to every other, so each
 /// message is found by meaning unless a filter keeps it out.
@@ -117,7 +117,7 @@ impl Fixture {
 
     /// Which of some messages a query finds, in the order asked.
     fn among(&self, query: &str, ids: &[DocId]) -> Vec<DocId> {
-        let found = self.core.search_among(query, DayClock::utc_now(), ids).unwrap();
+        let found = self.core.search_among(query, DayClock::utc_now(), ids, &[]).unwrap();
         found.into_iter().map(|summary| summary.doc_id).collect()
     }
 }
@@ -455,6 +455,67 @@ fn a_search_is_asked_about_some_messages() {
             assert!(f.among(query, &[0, 9_999, DocId::MAX]).is_empty(), "{query}");
         }
     }
+}
+
+/// A search asked about messages with other flags than they have finds what
+/// it finds once they have them, and gives their real flags.
+#[test]
+fn a_search_is_asked_about_messages_with_other_flags() {
+    let f = Fixture::new();
+    let budget = |mailbox, uid| f.put(&[mailbox], uid, Flags::default(), "From: a@x.org\r\nSubject: Budget", "June");
+    let (kept, trashed) = (budget(f.work, 1), budget(f.trash, 2));
+    f.index();
+    let queries = [
+        "budget",
+        "is:unread",
+        "-is:unread",
+        "is:read",
+        "-is:read budget",
+        "is:starred",
+        "-is:starred",
+        "budget (is:starred OR is:unread)",
+        "(lunch OR -is:read)",
+        "(is:read is:starred)",
+        "-(is:read is:starred)",
+        "is:unread in:plans",
+        "in:trash is:starred",
+        "in:all is:read",
+    ];
+    let states: [Flags; 4] = [Flags::default(), Flags::SEEN, Flags::FLAGGED, Flags(Flags::SEEN.0 | Flags::FLAGGED.0)];
+    let set = |flags: Flags| {
+        f.core.store().set_flags(f.work, 1, flags, None).unwrap();
+        f.core.store().set_flags(f.trash, 2, flags, None).unwrap();
+    };
+    let has = |flags: Flags, flag: Flags| flags.0 & flag.0 == flag.0;
+    let ask = |query: &str, assumed: &[AssumedFlags]| {
+        f.core.search_among(query, DayClock::utc_now(), &[kept, trashed], assumed).unwrap()
+    };
+    let ids = |rows: Vec<MessageSummary>| rows.into_iter().map(|row| row.doc_id).collect::<Vec<DocId>>();
+    for by_meaning in [false, true] {
+        f.core.set_semantic_active(by_meaning);
+        for query in queries {
+            for to in states {
+                set(to);
+                let expected = ids(ask(query, &[]));
+                for from in states {
+                    set(from);
+                    let (read, starred) = (has(to, Flags::SEEN), has(to, Flags::FLAGGED));
+                    // A flag that is the same may be left out.
+                    let read = (read != has(from, Flags::SEEN)).then_some(read);
+                    let starred = (starred != has(from, Flags::FLAGGED)).then_some(starred);
+                    let found = ask(query, &[kept, trashed].map(|doc| AssumedFlags { doc, read, starred }));
+                    assert!(found.iter().all(|row| row.flags == from), "{query}");
+                    assert_eq!(ids(found), expected, "{query}, {from:?} as {to:?}, by meaning: {by_meaning}");
+                }
+            }
+        }
+    }
+    // What is said of one message, or of none there is, changes no other.
+    set(Flags::default());
+    let read = |doc| AssumedFlags { doc, read: Some(true), starred: None };
+    assert_eq!(ids(ask("in:all is:read", &[read(trashed)])), [trashed]);
+    assert_eq!(ids(ask("in:all is:unread", &[read(trashed)])), [kept]);
+    assert!(ask("in:all is:read", &[read(0), read(9_999), read(DocId::MAX)]).is_empty());
 }
 
 /// A label written Gmail's way (`old-work/plans`) follows a move.

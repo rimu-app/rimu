@@ -54,9 +54,10 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     ///   - query: As for `searchSorted`.
     ///   - utcOffsetSeconds: The user's offset from UTC (east positive).
     ///   - messageIds: The messages.
-    /// - Returns: The rows of those found, in the order given, without `snippet` and `meaningOnly`.
+    ///   - assumed: Flags some of them are taken to have instead of their own.
+    /// - Returns: The rows of those found, as they are, in the order given, without `snippet` and `meaningOnly`.
     /// - Throws: `RimuError.Invalid` for a malformed query, others on failure.
-    func searchAmong(query: String, utcOffsetSeconds: Int32, messageIds: [UInt64]) throws -> [MessageRow]
+    func searchAmong(query: String, utcOffsetSeconds: Int32, messageIds: [UInt64], assumed: [AssumedFlags]) throws -> [MessageRow]
 
     /// Render a message body as a sanitized HTML document.
     ///

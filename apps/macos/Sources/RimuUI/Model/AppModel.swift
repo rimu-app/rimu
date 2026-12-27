@@ -1267,7 +1267,7 @@ public final class AppModel {
         let targets: [(Int64, UInt64)] = unread.compactMap { row in row.mailboxId.map { ($0, row.id) } }
         let ids: [UInt64] = unread.map(\.id)
         target.setRead(ids, read: true)
-        list.setChildrenRead(ids, read: true)
+        list.setChildrenRead(ids, read: true, isStored: false)
         if isMailboxReader {
             updateRowReadState()
         }
@@ -1283,6 +1283,7 @@ public final class AppModel {
         markingExpanded = marking
         do {
             try await marking.value
+            list.readIsStored(ids)
             await sidebar.load()
             if !isMailboxReader {
                 await list.reload()
@@ -1307,13 +1308,15 @@ public final class AppModel {
         }
     }
 
-    /// The selected row reads as read when every message the reader holds is read.
+    /// The selected row reads as read when every message the reader holds is
+    /// read, and a search result, which is one message, when that one is.
     private func updateRowReadState() {
         guard let id = list.selectedID, reader.state.row?.id == id else {
             return
         }
-        let allRead: Bool = reader.allRead
-        list.update(id) { $0.isRead = allRead }
+        let shown: MessageRow? = list.isSearch ? reader.state.messages.first { $0.id == id }?.message : nil
+        let isRead: Bool = shown?.isRead ?? reader.allRead
+        list.update(id) { $0.isRead = isRead }
     }
 
     /// Run a move action (archive, trash) on the command's row, through the
