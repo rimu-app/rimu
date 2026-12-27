@@ -43,9 +43,10 @@ public struct ResultFolder: Equatable, Sendable {
     /// Say where a message is.
     ///
     /// On Gmail a message is in one place, however many system mailboxes
-    /// list it: Inbox, else Sent, Drafts, Trash or Spam, else Archive when
-    /// only All Mail has it, as `in:archive` means it. Elsewhere every
-    /// folder with a copy is named, in sidebar order. All Mail is never named.
+    /// list it: Inbox, else Sent, Drafts, Trash or Spam, else Archive, else
+    /// All Mail. Elsewhere every folder with a copy is named, in sidebar
+    /// order, and All Mail only when no other has one. All Mail is called
+    /// Archive in an account without an archive folder, as `in:archive` means it.
     ///
     /// - Parameters:
     ///   - mailboxIDs: The mailboxes that hold a copy of it.
@@ -64,9 +65,10 @@ public struct ResultFolder: Equatable, Sendable {
             // It lists what the other folders hold.
             places.removeAll { $0.kind == .all }
         }
+        let hasArchive: Bool = section.mailboxes.contains { $0.kind == .archive }
         let names: [(name: Name, icon: Icon)] =
             places.map { mailbox in
-                let title: String = mailbox.kind == .all ? "Archive" : MailboxOrdering.sidebarTitle(of: mailbox)
+                let title: String = mailbox.kind == .all && !hasArchive ? "Archive" : MailboxOrdering.sidebarTitle(of: mailbox)
                 return (Name(short: title, full: title), section.icon(of: mailbox))
             }
             + MovePicker.labels(labels, in: section, order: order).map { label in

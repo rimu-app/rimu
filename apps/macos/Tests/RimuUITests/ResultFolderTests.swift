@@ -65,13 +65,26 @@ final class ResultFolderTests: XCTestCase {
         XCTAssertEqual(ResultFolder.of([2], in: work)?.title, "Clients / A/B")
     }
 
+    /// With an archive folder in the account, mail that only All Mail has is not archived: `in:archive` does not find it.
+    func testAllMailBesideAnArchive() {
+        for usesLabels in [false, true] {
+            let work: AccountSection = account(
+                usesLabels: usesLabels, [("INBOX", .inbox), ("Archive", .archive), ("All Mail", .all)])
+            XCTAssertEqual(ResultFolder.of([3], in: work)?.texts, ["All Mail"])
+            XCTAssertEqual(ResultFolder.of([2, 3], in: work)?.title, "Archive")
+            XCTAssertEqual(ResultFolder.of([1, 3], in: work)?.title, "Inbox")
+        }
+        let without: AccountSection = account([("INBOX", .inbox), ("All Mail", .all)])
+        XCTAssertEqual(ResultFolder.of([2], in: without)?.title, "Archive")
+    }
+
     /// Copies in several folders: the first in sidebar order, and the others like labels.
     func testSeveralCopiesOutsideGmail() {
         let work: AccountSection = account([("Plans", .folder), ("INBOX", .inbox), ("Archive", .archive), ("All", .all)])
         XCTAssertEqual(ResultFolder.of([1, 2], in: work)?.texts, ["Inbox, Plans", "Inbox +1"])
         XCTAssertEqual(ResultFolder.of([1, 2, 3], in: work)?.title, "Inbox, Archive, Plans")
         XCTAssertEqual(ResultFolder.of([1, 4], in: work)?.title, "Plans", "All lists what the others hold")
-        XCTAssertEqual(ResultFolder.of([4], in: work)?.title, "Archive")
+        XCTAssertEqual(ResultFolder.of([4], in: work)?.title, "All Mail")
     }
 
     /// On Gmail one place is said, and "All Mail" never.
