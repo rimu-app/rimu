@@ -461,7 +461,11 @@ extension AppModel {
         }
         if isOpenRow(target) {
             // The list's own reader, whichever tab is in front.
-            return quickReplyPlace(in: reader).map(ReplyOrigin.conversation) ?? .nothing
+            guard var place = quickReplyPlace(in: reader) else {
+                return .nothing
+            }
+            place.isNamed = true
+            return .conversation(place)
         }
         guard !rows(of: target).isEmpty else {
             return .nothing

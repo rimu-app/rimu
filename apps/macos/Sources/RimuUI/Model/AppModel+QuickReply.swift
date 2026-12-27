@@ -126,11 +126,12 @@ extension AppModel {
         func wantedTarget(_ quick: QuickReplyModel) -> UInt64 {
             messageID ?? (mode == nil && !showsFocus ? quick.pendingRetarget?.targetID ?? quick.targetID : target)
         }
+        /// Whether a message was named, not only the conversation's reply.
+        let asksForMessage: Bool = messageID != nil || mode != nil || showsFocus
         /// Show the window a saved reply is open in. It gets what was typed
         /// only when that reply was asked for as it is, or a forward of its message:
         /// for a new reply it can be to other people, for another message or a forward it is.
         func show(_ editor: ComposeModel) {
-            let asksForMessage: Bool = messageID != nil || mode != nil || showsFocus
             let asksForOther: Bool = asksForMessage && editor.answeredMessage != target
             if asksForOther || !isAskedForAsItIs(editor, by: mode) {
                 editors.opensAnother()
@@ -170,6 +171,10 @@ extension AppModel {
             if let saved, let box = reader.quickReply, box.threadID == row.threadId, box.isEditing, !box.isBlank,
                 (box.mode == .forward) != isForward
             {
+                let answered: UInt64? = saved.forwardOf ?? saved.inReplyTo
+                if asksForMessage && answered != target || !isAskedForAsItIs(saved, by: mode) {
+                    editors.opensAnother()
+                }
                 await openBegunAnswer(saved.id)
                 return
             }

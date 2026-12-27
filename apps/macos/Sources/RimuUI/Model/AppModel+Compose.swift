@@ -190,7 +190,8 @@ extension AppModel {
     public func reply(all: Bool, from origin: ReplyOrigin? = nil) async {
         switch origin ?? replyOrigin() {
         case .conversation(let place):
-            await openQuickReply(all ? .replyAll : nil, in: place)
+            // By its name Reply is a reply to the sender, in a window at least.
+            await openQuickReply(all ? .replyAll : place.isNamed && repliesInWindow ? .reply : nil, in: place)
         case .message(let id):
             await reply(to: id, all: all, resumes: !all)
         case .nothing:

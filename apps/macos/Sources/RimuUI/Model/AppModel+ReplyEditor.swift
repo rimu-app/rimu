@@ -148,8 +148,9 @@ extension AppModel {
         }
         let isAskedFor: Bool =
             switch mode {
-            case .reply: resumes && (begun.inReplyTo == id || list.rows.contains { $0.id == id })
-            case .replyAll: false
+            case .reply, .replyAll:
+                isAskedForAsItIs(begun, by: resumes ? nil : mode)
+                    && (begun.inReplyTo == id || list.rows.contains { $0.id == id })
             case .forward: true
             }
         if !isAskedFor {
@@ -175,6 +176,24 @@ extension AppModel {
             return editor.isForward
         case .reply, .replyAll:
             return editor.isUntouched && editor.savedDraftID == nil
+        }
+    }
+
+    /// The same for one that is saved and has no window: a saved reply is
+    /// never what Reply or Reply All asks for.
+    ///
+    /// - Parameters:
+    ///   - entry: The saved draft.
+    ///   - mode: How the message is to be answered; `nil` to resume the reply as it is (`r`).
+    /// - Returns: Whether it gets what was typed.
+    func isAskedForAsItIs(_ entry: DraftEntry, by mode: QuickReplyMode?) -> Bool {
+        switch mode {
+        case nil:
+            return true
+        case .forward:
+            return entry.forwardOf != nil
+        case .reply, .replyAll:
+            return false
         }
     }
 
