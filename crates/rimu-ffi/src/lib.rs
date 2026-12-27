@@ -2214,6 +2214,8 @@ mod tests {
         rimu.trash(inbox.0, ids[1]).unwrap();
         assert!(among("invoice", &ids[1..]).is_empty());
         assert_eq!(among("invoice in:all", &ids[1..]).len(), 1);
+        let everywhere: Vec<u64> = among("in:all", &ids).iter().map(|row| row.id).collect();
+        assert_eq!(everywhere, ids, "the app reads the mailboxes of any message this way");
     }
 
     /// An account's signature choices reach the app, start as "sign

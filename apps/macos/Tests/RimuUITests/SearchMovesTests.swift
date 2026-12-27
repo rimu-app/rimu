@@ -798,6 +798,26 @@ final class SearchMovesTests: XCTestCase {
         XCTAssertEqual(model.list.selectedID, 2)
     }
 
+    /// Opened under `is:unread` and then taken out of one of its folders
+    /// elsewhere, or put into one more: it stays only while it is everywhere the row says.
+    func testSelectAllAfterALabelChangedElsewhere() async throws {
+        for isTakenOff in [true, false] {
+            let (service, model) = await makeApp(searching: "other", unread: [1, 2, 3, 4, 5], pageSize: 2)
+            service.addCopy(of: isTakenOff ? 1 : 3, in: folder)
+            await search("mail is:unread", in: model)
+            await model.open(1)
+            await model.open(2)
+            let thread: Int64 = try XCTUnwrap(service.message(1)?.threadId)
+            _ = isTakenOff
+                ? try service.removeThreadLabel(threadId: thread, labelId: folder)
+                : try service.addThreadLabel(mailboxId: inbox, threadId: thread, labelId: folder)
+            XCTAssertEqual(service.ids(in: folder).contains(1), !isTakenOff)
+            XCTAssertTrue(service.ids(in: inbox).contains(1), "it stays in the Inbox")
+            await model.perform(.selectAll)
+            XCTAssertEqual(selected(model), isTakenOff ? [2, 3, 4, 5] : [1, 2, 3, 4, 5], "taken off: \(isTakenOff)")
+        }
+    }
+
     /// Read elsewhere, not here: only what was opened in this list stays without being found.
     func testSelectAllAfterReadingElsewhere() async {
         let (service, model) = await makeApp(searching: "mail is:unread", unread: [1, 2, 3, 4, 5], pageSize: 2)

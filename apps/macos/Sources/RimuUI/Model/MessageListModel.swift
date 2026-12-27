@@ -562,26 +562,19 @@ public final class MessageListModel {
 
     /// Of the rows the search does not find any more, those to take off the
     /// list. One that was marked here (`marked`) stays while its message is
-    /// where the row says: it was not moved, and the user has just seen it.
+    /// in every mailbox the row says: it was not moved, and the user has just seen it.
     ///
     /// - Parameter missing: The rows (`SearchRead.gone`).
     /// - Returns: All others of them.
     /// - Throws: The core's error.
     private func leaving(_ missing: Set<UInt64>) async throws -> Set<UInt64> {
-        let places: [(id: UInt64, mailbox: Int64)] = rows.compactMap { row in
-            guard missing.contains(row.id), marked.contains(row.id), !unsettled.contains(row.id) else {
-                return nil
-            }
-            return row.mailboxId.map { (row.id, $0) }
+        let seen: [MessageRow] = rows.filter { missing.contains($0.id) && marked.contains($0.id) && !unsettled.contains($0.id) }
+        // Every message, with the mailboxes that hold it.
+        let current: [UInt64: MessageRow] = try await stillFound(seen.map(\.id), by: "in:all")
+        let staying: [MessageRow] = seen.filter { row in
+            !row.mailboxIds.isEmpty && current[row.id].map { Set($0.mailboxIds).isSuperset(of: row.mailboxIds) } ?? false
         }
-        guard !places.isEmpty else {
-            return missing
-        }
-        let service: MailService = self.service
-        let staying: [UInt64] = try await Background.run {
-            try places.filter { try service.messageRow(messageId: $0.id)?.mailboxId == $0.mailbox }.map(\.id)
-        }
-        return missing.subtracting(staying)
+        return missing.subtracting(staying.map(\.id))
     }
 
     /// Read a search from the first result on: the listed rows and a window

@@ -638,12 +638,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
-    /// The hits of a query that it finds where they are now. Caller holds the lock.
+    /// The hits of a query that it finds where they are now; `in:all` finds
+    /// every message unless it was given hits. Caller holds the lock.
     ///
     /// - Parameter query: The query.
     /// - Returns: Their ids, best first.
     private func currentHits(_ query: String) -> [UInt64] {
-        let ids: [UInt64] = searchHits[query] ?? []
+        let ids: [UInt64] = searchHits[query] ?? (query == "in:all" ? messagesByID.keys.sorted() : [])
         guard let scope = searchScopes[query] else {
             return ids
         }
