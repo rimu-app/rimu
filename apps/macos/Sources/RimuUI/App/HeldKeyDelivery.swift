@@ -63,6 +63,8 @@ final class HeldKeyDelivery {
     }
 
     /// Keep a key if it is meant for an editor to come. Esc gives up waiting.
+    /// While an input method composes in the text that still has the keyboard,
+    /// the keys are its own: they finish or cancel what it offers there.
     /// A chord with Command or Control goes on to the menus, which leave the
     /// mail behind the editor alone; the window's own tab keys do nothing, nor
     /// does a chord that another text with the keyboard would take, such as Paste.
@@ -72,6 +74,9 @@ final class HeldKeyDelivery {
     ///   window's, also when the editor has the keyboard by now.
     func keep(_ event: NSEvent) -> Bool? {
         guard !isDelivering, let editors, let source = source?(), hasKeys?() == true, editors.areExpected(from: source) else {
+            return nil
+        }
+        if let window, InputMethodKeys.own(event, in: window) {
             return nil
         }
         if let focused = focusedEditor, focused == editors.expected(from: source)?.editor {

@@ -293,6 +293,35 @@ final class EditorsAheadTests: XCTestCase {
         XCTAssertFalse(model.editors.areExpected(from: .compose(old)))
     }
 
+    /// An input method composes in the reply box when New Message is chosen:
+    /// Return, Tab and Esc finish or cancel that there. What is pressed after
+    /// it waits for the new window.
+    func testAnInputMethodFinishesFirst() async throws {
+        for (character, code) in [("\r", kVK_Return), ("\t", kVK_Tab), ("\u{1B}", kVK_Escape)] {
+            let model: AppModel = await QuickReplyFixtures.makeModel(QuickReplyFixtures.makeService())
+            let keys: KeyWindow = KeyWindow(model)
+            defer { keys.close() }
+            await model.start(.reply).value
+            try keys.focusBox()
+            try await QuickReplyFixtures.waitUntil { !model.suspendsWindowShortcuts }
+            keys.text.setMarkedText(
+                "ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            await model.start(.compose).value
+            XCTAssertTrue(model.keepsKeys(of: model.mainWindow))
+            try KeyPresses.press(character, keyCode: code, in: keys.window)
+            XCTAssertTrue(model.keepsKeys(of: model.mainWindow), "Esc is the input method's")
+            keys.text.unmarkText()
+            try keys.type("x")
+            let id: UUID = try XCTUnwrap(model.compose.takePendingOpen().first)
+            let own: ComposeKeyWindow = ComposeKeyWindow(model, draft: id)
+            defer { own.close() }
+            model.compose.windowBecameKey(id)
+            own.window.makeFirstResponder(own.text)
+            try await QuickReplyFixtures.waitUntil { !own.text.string.isEmpty }
+            XCTAssertEqual(own.text.string, "x", "\(code)")
+        }
+    }
+
     /// In the app's own window: a reply is opened in one tab while the text of
     /// the reply in another one still has the keyboard. That one gets nothing.
     func testTheTextOfTheTabBeforeGetsNothing() async throws {
