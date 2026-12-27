@@ -1319,8 +1319,9 @@ public final class AppModel {
     /// Run a move action (archive, trash) on the command's row, through the
     /// row's own mailbox: the whole conversation in mailbox lists (one undo
     /// for all its messages), the single message in search results. The row
-    /// leaves the list and the next row opens, unless another row was
-    /// opened before the action ended.
+    /// leaves the list, from search results only when it is not found any more
+    /// (`goOnInSearch`), and the next row opens, unless another row was opened
+    /// before the action ended.
     ///
     /// The move is logged in Activity with the time the call took.
     ///
@@ -1365,6 +1366,13 @@ public final class AppModel {
                 return
             }
             let wasSelected: Bool = list.selectedID == id
+            guard !list.isSearch else {
+                offerUndo(UndoOffer(kind: .move(actions, messageID: id), label: label, accountID: accountID))
+                await goOnInSearch(
+                    after: [row], of: wholeThread ? .conversation : .message, by: actions.ids, movesCursor: wasSelected)
+                await sidebar.load()
+                return
+            }
             let next: UInt64? = list.remove(id)
             offerUndo(UndoOffer(kind: .move(actions, messageID: id), label: label, accountID: accountID))
             let opening: CursorMove = wasSelected ? beginShow(next, markRead: true, isChoice: false) : .nothing
@@ -1677,6 +1685,7 @@ public final class AppModel {
                 notice = Self.tooLateToUndo
                 return .refused
             }
+            list.forgetMoves(by: actions.ids)
             // Of a conversation the rest may have come back.
             await refreshAfterChange()
             var opening: CursorMove = .nothing

@@ -142,6 +142,24 @@ fn actions_update_lists_and_search_at_once_and_can_be_undone() {
 }
 
 #[test]
+fn a_plain_search_finds_archived_mail_at_once_but_not_trashed_mail() {
+    let (_dir, core, inbox, archive, _) = fixture();
+    let invoice = core.search("invoice in:inbox", 10, 0).unwrap().rows[0].summary.doc_id;
+
+    let archived = core.move_to_role(inbox, invoice, MailboxRole::Archive, Duration::ZERO).unwrap();
+    assert_eq!(core.default_mailbox(invoice).unwrap(), None, "the server has not confirmed the move");
+    assert_eq!(subject_set(&core, "invoice"), vec!["Invoice for November", "Old invoice"]);
+    assert_eq!(core.search("invoice", 10, 0).unwrap().total, 2);
+    assert!(subjects(&core, "invoice in:inbox").is_empty());
+    assert_eq!(core.store().list_mailbox(archive, 0, 10).unwrap().len(), 2);
+
+    assert!(core.undo(archived).unwrap());
+    core.move_to_role(inbox, invoice, MailboxRole::Trash, Duration::ZERO).unwrap();
+    assert_eq!(subjects(&core, "invoice"), vec!["Old invoice"]);
+    assert_eq!(subject_set(&core, "invoice in:all").len(), 3);
+}
+
+#[test]
 fn a_missing_role_is_reported() {
     let (_dir, core, inbox, ..) = fixture();
     let err = core.move_to_role(inbox, 1, MailboxRole::Junk, Duration::ZERO);

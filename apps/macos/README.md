@@ -61,6 +61,9 @@ There is more in the
 [search syntax](../../crates/rimu-search/README.md#query-syntax), and the search
 panel suggests it as you type. You can save a search in the sidebar.
 
+Each result names its folder and labels under the time; the tooltip has them
+all. A result you move stays listed while the search still finds it.
+
 Search by meaning finds mail that says the same in other words. It is off until
 you turn it on, which downloads a model of 487 MB.
 

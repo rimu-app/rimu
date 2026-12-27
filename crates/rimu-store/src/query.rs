@@ -1,5 +1,7 @@
 //! Read paths: message lists, raw bodies, document sets and the index queue.
 
+use std::collections::HashMap;
+
 use rimu_model::{DocId, DocSet};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
@@ -309,6 +311,28 @@ impl Store {
             rows.into_iter()
                 .map(|(id, role)| Ok((MailboxId(id), role.as_deref().map(MailboxRole::parse).transpose()?)))
                 .collect()
+        })
+    }
+
+    /// The mailboxes that hold a copy of each of several messages, read at once.
+    ///
+    /// Input: the message ids. A copy still waiting for the server (a move
+    /// or a label a moment ago) counts, so the answer follows the user's
+    /// actions at once. Returns the mailbox ids by message, lowest first; a
+    /// message without a copy is left out.
+    pub fn mailboxes_holding(&self, doc_ids: &[DocId]) -> Result<HashMap<DocId, Vec<MailboxId>>> {
+        let ids = serde_json::to_string(doc_ids).expect("a list of numbers is always valid JSON");
+        self.read(|conn| {
+            let mut stmt = conn.prepare_cached(
+                "SELECT DISTINCT message_id, mailbox_id FROM mailbox_message
+                 WHERE message_id IN (SELECT value FROM json_each(?1)) ORDER BY message_id, mailbox_id",
+            )?;
+            let mut holding: HashMap<DocId, Vec<MailboxId>> = HashMap::new();
+            for row in stmt.query_map([ids], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))? {
+                let (message, mailbox) = row?;
+                holding.entry(message as DocId).or_default().push(MailboxId(mailbox));
+            }
+            Ok(holding)
         })
     }
 

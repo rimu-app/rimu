@@ -79,6 +79,7 @@ impl Rimu {
             returned_at: None,
             is_answered: false,
             is_forwarded: false,
+            mailbox_ids: Vec::new(),
         })
     }
 

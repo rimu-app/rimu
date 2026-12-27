@@ -1,0 +1,416 @@
+import CoreGraphics
+import RimuCore
+import XCTest
+
+@testable import RimuUI
+
+/// Moving mail from search results: a row stays while the search still finds its message.
+@MainActor
+final class SearchMovesTests: XCTestCase {
+    /// The Inbox.
+    private let inbox: Int64 = 10
+    /// A folder.
+    private let folder: Int64 = 12
+    /// The Spam folder.
+    private let spam: Int64 = 17
+
+    /// One account whose Inbox holds the read messages 1 to 5, 4 and 5 in one
+    /// conversation. These searches find them all, wherever the query looks:
+    /// "mail", "mail in:inbox", "mail in:all" and "mail is:unread".
+    ///
+    /// - Parameters:
+    ///   - query: The search to show.
+    ///   - unread: Messages that are unread.
+    ///   - pageSize: Rows per window.
+    /// - Returns: The fake and the model, showing the results.
+    private func makeApp(
+        searching query: String = "mail", unread: Set<UInt64> = [], pageSize: UInt32 = MessageListModel.defaultPageSize
+    ) async -> (FakeMailService, AppModel) {
+        let service: FakeMailService = FakeMailService()
+        service.addAccount(id: 1, email: "me@example.com", displayName: "Work")
+        service.addMailbox(id: inbox, accountID: 1, name: "INBOX", kind: .inbox)
+        service.addMailbox(id: folder, accountID: 1, name: "Plans", kind: .folder)
+        service.addMailbox(id: 15, accountID: 1, name: "Trash", kind: .trash)
+        service.addMailbox(id: 16, accountID: 1, name: "Archive", kind: .archive)
+        service.addMailbox(id: spam, accountID: 1, name: "Spam", kind: .junk)
+        service.addMessages([1, 2, 3, 4, 5], to: inbox, read: true)
+        for id in unread {
+            service.updateMessage(id) { $0.isRead = false }
+        }
+        service.setThread([4, 5], threadId: 400)
+        let hits: [UInt64] = [1, 2, 3, 4, 5]
+        service.setSearchHits("mail", hits, in: .plain)
+        service.setSearchHits("mail in:inbox", hits, in: FakeSearchScope(mailbox: inbox))
+        service.setSearchHits("mail label:plans", hits, in: FakeSearchScope(mailbox: folder))
+        service.setSearchHits("mail in:all", hits, in: .all)
+        service.setSearchHits("mail is:unread", hits, in: .unread)
+        let model: AppModel = AppModel(
+            service: service,
+            secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in "pw" }),
+            pageSize: pageSize,
+            searchDebounce: .zero,
+            undo: UndoModel(window: .seconds(60)))
+        await model.loadInitialState()
+        await model.applySearch(query)
+        return (service, model)
+    }
+
+    /// Type another query and wait for its results.
+    ///
+    /// - Parameters:
+    ///   - query: The query.
+    ///   - model: The app.
+    private func search(_ query: String, in model: AppModel) async {
+        model.updateSearch(query)
+        await model.searchTask?.value
+    }
+
+    /// The listed rows.
+    ///
+    /// - Parameter model: The app.
+    /// - Returns: Their ids, in order.
+    private func rows(_ model: AppModel) -> [UInt64] {
+        model.list.rows.map(\.id)
+    }
+
+    /// Choose an item in the right-click menu of a row.
+    ///
+    /// - Parameters:
+    ///   - item: The item.
+    ///   - id: The row.
+    ///   - model: The app.
+    private func choose(_ item: RowMenuItem, on id: UInt64, in model: AppModel) async {
+        model.openRowMenu(.conversation(id), at: .zero)
+        await model.chooseRowMenu(item)
+    }
+
+    /// Move the rows a command acts on to the folder, with the picker.
+    ///
+    /// - Parameter model: The app.
+    private func moveToFolder(_ model: AppModel) async throws {
+        await model.perform(.move)
+        let picker: MovePickerModel = try XCTUnwrap(model.movePicker)
+        await model.choose(.destination(try XCTUnwrap(picker.destinations.first { $0.mailboxID == folder })))
+    }
+
+    // MARK: What stays and what leaves
+
+    /// `e` on the open result: it stays, as it is now, and the next one opens. Undo goes back to it.
+    func testArchiveByTheKeyKeepsTheRow() async {
+        let (service, model) = await makeApp()
+        await model.open(2)
+        await model.perform(.archive)
+        XCTAssertEqual(service.ids(in: inbox), [1, 3, 4, 5])
+        XCTAssertEqual(rows(model), [1, 2, 3, 4, 5])
+        XCTAssertNil(model.list.rows[1].mailboxId, "the server has not confirmed where it is")
+        XCTAssertEqual(model.list.searchTotal, 5)
+        XCTAssertEqual(model.list.selectedID, 3)
+        XCTAssertEqual(model.reader.state.row?.id, 3)
+
+        await model.perform(.undo)
+        XCTAssertEqual(rows(model), [1, 2, 3, 4, 5])
+        XCTAssertEqual(model.list.rows[1].mailboxId, inbox)
+        XCTAssertEqual(model.list.selectedID, 2)
+    }
+
+    /// Archive in the menu of a result that is not open: it stays, and so does what is open.
+    func testArchiveByTheMenuKeepsTheRow() async {
+        let (service, model) = await makeApp()
+        await model.open(2)
+        await choose(.archive, on: 4, in: model)
+        XCTAssertEqual(service.ids(in: inbox), [1, 2, 3, 5], "only that message")
+        XCTAssertEqual(rows(model), [1, 2, 3, 4, 5])
+        XCTAssertNil(model.list.rows[3].mailboxId)
+        XCTAssertEqual(model.list.selectedID, 2)
+        XCTAssertEqual(model.reader.state.row?.id, 2)
+    }
+
+    /// Archive with several selected: they stay, the selection does not, and the row after them opens.
+    func testArchiveOfASelectionKeepsTheRows() async {
+        let (service, model) = await makeApp()
+        await model.open(1)
+        await model.selectRange(to: 3)
+        await model.perform(.archive)
+        XCTAssertEqual(service.ids(in: inbox), [4, 5])
+        XCTAssertEqual(rows(model), [1, 2, 3, 4, 5])
+        XCTAssertTrue(model.list.multi.isEmpty)
+        XCTAssertEqual(model.list.selectedID, 4)
+        await model.perform(.undo)
+        XCTAssertEqual(service.ids(in: inbox), [1, 2, 3, 4, 5])
+        XCTAssertEqual(model.list.selectedID, 1)
+    }
+
+    /// A search in the Inbox loses what is archived, one row or several.
+    func testASearchInTheInboxLosesArchivedMail() async {
+        let (_, model) = await makeApp(searching: "mail in:inbox")
+        await model.open(2)
+        await model.perform(.archive)
+        XCTAssertEqual(rows(model), [1, 3, 4, 5])
+        XCTAssertEqual(model.list.searchTotal, 4)
+        XCTAssertEqual(model.list.selectedID, 3)
+        await choose(.archive, on: 5, in: model)
+        XCTAssertEqual(rows(model), [1, 3, 4])
+        XCTAssertEqual(model.list.selectedID, 3)
+        await model.selectRange(to: 4)
+        await model.perform(.archive)
+        XCTAssertEqual(rows(model), [1])
+        XCTAssertEqual(model.list.selectedID, 1)
+        await model.perform(.archive)
+        XCTAssertEqual(rows(model), [])
+        XCTAssertNil(model.list.selectedID)
+        XCTAssertEqual(model.reader.state, .empty)
+        XCTAssertEqual(model.list.searchTotal, 0)
+    }
+
+    /// Delete and Spam take the row away, unless the search looks there too; Undo brings it back.
+    func testDeleteAndSpam() async {
+        for command in [MailCommand.trash, .spam] {
+            for (query, isHidden) in [("mail", true), ("mail in:all", false)] {
+                let name: String = "\(command) in \(query)"
+                let (_, model) = await makeApp(searching: query)
+                await model.open(2)
+                await model.perform(command)
+                XCTAssertEqual(rows(model), isHidden ? [1, 3, 4, 5] : [1, 2, 3, 4, 5], name)
+                XCTAssertEqual(model.list.selectedID, 3, name)
+                await model.perform(.undo)
+                XCTAssertEqual(rows(model), [1, 2, 3, 4, 5], name)
+                XCTAssertEqual(model.list.selectedID, 2, name)
+                XCTAssertEqual(model.reader.state.row?.id, 2, name)
+            }
+        }
+    }
+
+    /// Not Spam keeps the row in a search that looks everywhere.
+    func testNotSpamKeepsTheRow() async {
+        let (service, model) = await makeApp(searching: "mail in:all")
+        await model.open(2)
+        await model.perform(.spam)
+        XCTAssertEqual(service.ids(in: spam), [2])
+        await model.open(2)
+        await model.perform(.spam)
+        XCTAssertEqual(service.ids(in: spam), [])
+        XCTAssertEqual(rows(model), [1, 2, 3, 4, 5])
+        XCTAssertEqual(model.list.rows[1].mailboxId, inbox)
+    }
+
+    /// Move takes the conversation: each of its rows is settled, and the cursor skips them all.
+    func testMoveSettlesTheWholeConversation() async throws {
+        let (service, model) = await makeApp()
+        await model.open(4)
+        try await moveToFolder(model)
+        XCTAssertEqual(service.ids(in: folder).sorted(), [4, 5])
+        XCTAssertEqual(rows(model), [1, 2, 3, 4, 5])
+        XCTAssertEqual(model.list.rows.map(\.mailboxId), [inbox, inbox, inbox, folder, folder])
+        XCTAssertEqual(model.list.selectedID, 3, "5 went with it")
+
+        let (_, inInbox) = await makeApp(searching: "mail in:inbox")
+        await inInbox.open(4)
+        try await moveToFolder(inInbox)
+        XCTAssertEqual(rows(inInbox), [1, 2, 3])
+        XCTAssertEqual(inInbox.list.selectedID, 3)
+        await inInbox.perform(.undo)
+        XCTAssertEqual(rows(inInbox), [1, 2, 3, 4, 5])
+    }
+
+    /// A label taken off: the row stays in a search for words and leaves one for that label,
+    /// also when it is known by another mailbox.
+    func testRemovingALabel() async {
+        for (query, stays) in [("mail", true), ("mail label:plans", false)] {
+            for isInInbox in [true, false] {
+                let name: String = "\(query), in the Inbox: \(isInInbox)"
+                let (service, model) = await makeApp()
+                service.addCopy(of: 1, in: folder)
+                service.addCopy(of: 2, in: folder)
+                if !isInInbox {
+                    _ = try? service.moveThreadTo(mailboxId: inbox, threadId: service.message(1)?.threadId ?? 0, destinationId: 16)
+                }
+                await search("other", in: model)
+                await search(query, in: model)
+                await model.open(1)
+                await model.runBulk(
+                    .removeLabel(name: "Plans", leavesList: false), on: [model.list.rows[0]], destination: folder)
+                XCTAssertFalse(service.ids(in: folder).contains(1), name)
+                XCTAssertEqual(rows(model), stays ? [1, 2, 3, 4, 5] : [2], name)
+                XCTAssertEqual(model.list.selectedID, stays ? 1 : 2, name)
+                XCTAssertEqual(model.reader.state.row?.id, stays ? 1 : 2, name)
+            }
+        }
+    }
+
+    // MARK: The cursor
+
+    /// `e` again and again goes through the results, then stays on the last with its message open.
+    func testArchivingAgainAndAgain() async {
+        let (service, model) = await makeApp()
+        await model.open(3)
+        await model.perform(.archive)
+        XCTAssertEqual(model.list.selectedID, 4)
+        await model.perform(.archive)
+        XCTAssertEqual(model.list.selectedID, 5)
+        await model.perform(.archive)
+        XCTAssertEqual(model.list.selectedID, 2, "3 and 4 are done")
+        await model.perform(.archive)
+        await model.perform(.archive)
+        XCTAssertEqual(service.ids(in: inbox), [])
+        XCTAssertEqual(model.list.selectedID, 1)
+        XCTAssertEqual(model.reader.state.row?.id, 1)
+        XCTAssertFalse(model.reader.state.messages.isEmpty)
+        XCTAssertNil(model.notice)
+
+        await model.perform(.archive)
+        XCTAssertEqual(model.notice, AppModel.noMailboxForActions)
+        XCTAssertEqual(rows(model), [1, 2, 3, 4, 5])
+        XCTAssertEqual(model.list.selectedID, 1)
+    }
+
+    /// The same with keys faster than the store: each takes one message, and none is lost.
+    func testKeysFasterThanTheSearch() async {
+        let (service, model) = await makeApp()
+        await model.open(1)
+        let tasks: [Task<Void, Never>] = (0..<4).map { _ in model.start(.archive) }
+        for task in tasks {
+            await task.value
+        }
+        XCTAssertEqual(service.ids(in: inbox), [5])
+        XCTAssertEqual(rows(model), [1, 2, 3, 4, 5])
+        XCTAssertEqual(model.list.selectedID, 5)
+        XCTAssertEqual(model.undo.history.entries.count, 4)
+    }
+
+    /// Delete and at once `k`: the step does not land on the row that is leaving.
+    func testAStepRightAfterDelete() async {
+        let (_, model) = await makeApp()
+        await model.open(2)
+        let tasks: [Task<Void, Never>] = [model.start(.trash), model.start(.previous)]
+        for task in tasks {
+            await task.value
+        }
+        XCTAssertEqual(rows(model), [1, 3, 4, 5])
+        XCTAssertEqual(model.list.selectedID, 1)
+    }
+
+    /// Unread mail above takes the cursor up, but not onto or because of a row that was archived.
+    func testUnreadMailAbove() async {
+        let (_, model) = await makeApp(unread: [1, 2, 3])
+        await choose(.archive, on: 2, in: model)
+        await model.open(3)
+        await model.perform(.archive)
+        XCTAssertEqual(model.list.selectedID, 1)
+        await model.perform(.archive)
+        XCTAssertEqual(model.list.selectedID, 4)
+    }
+
+    /// Undo makes the row one to go to again, and only that one.
+    func testUndoForgetsTheMove() async {
+        let (_, model) = await makeApp()
+        await model.open(4)
+        await model.perform(.archive)
+        await model.perform(.archive)
+        XCTAssertEqual(model.list.selectedID, 3)
+        await model.perform(.undo)
+        XCTAssertEqual(model.list.selectedID, 5)
+        await model.open(3)
+        await model.perform(.archive)
+        XCTAssertEqual(model.list.selectedID, 5, "4 is still archived")
+    }
+
+    /// Another search begins anew.
+    func testAnotherSearchForgetsTheMoves() async {
+        let (_, model) = await makeApp(searching: "mail in:all")
+        await model.open(2)
+        await model.perform(.archive)
+        await search("mail", in: model)
+        await model.open(3)
+        await model.perform(.trash)
+        await model.perform(.trash)
+        await model.perform(.trash)
+        XCTAssertEqual(rows(model), [1, 2])
+        XCTAssertEqual(model.list.selectedID, 2)
+    }
+
+    /// The last result goes to Trash while archived ones are listed: the reading pane is empty, as with no results.
+    func testDeletingTheLastOneLeft() async {
+        let (_, model) = await makeApp()
+        await model.open(1)
+        await model.selectRange(to: 4)
+        await model.perform(.archive)
+        XCTAssertEqual(model.list.selectedID, 5)
+        await model.perform(.trash)
+        XCTAssertEqual(rows(model), [1, 2, 3, 4])
+        XCTAssertNil(model.list.selectedID)
+        XCTAssertEqual(model.reader.state, .empty)
+    }
+
+    // MARK: The other rows
+
+    /// Under `is:unread` a message is not found any more once it is open. It
+    /// stays all the same when another one is archived, and the open one is not closed.
+    func testOpenedMailStaysUnderUnread() async {
+        let (service, model) = await makeApp(searching: "mail is:unread", unread: [1, 2, 3, 4, 5])
+        await model.open(5)
+        XCTAssertEqual(service.message(5)?.isRead, true)
+        await model.perform(.archive)
+        XCTAssertEqual(rows(model), [1, 2, 3, 4], "5 is read, so the search does not find it")
+        XCTAssertEqual(model.list.selectedID, 4)
+        await choose(.archive, on: 1, in: model)
+        XCTAssertEqual(rows(model), [1, 2, 3, 4], "1 is unread")
+        XCTAssertEqual(service.message(4)?.isRead, true)
+        XCTAssertEqual(model.list.selectedID, 4)
+        XCTAssertEqual(model.reader.state.row?.id, 4)
+        XCTAssertEqual(model.list.searchTotal, 4, "with the one that stays though it is read")
+    }
+
+    /// The search cannot be read again: the rows stay as they are, without a word.
+    func testASearchThatCannotBeReadAgain() async {
+        let (service, model) = await makeApp()
+        await model.open(2)
+        service.failSearch(with: CocoaError(.fileReadUnknown))
+        await model.perform(.trash)
+        XCTAssertEqual(rows(model), [1, 2, 3, 4, 5])
+        XCTAssertEqual(model.list.selectedID, 3)
+        XCTAssertNil(model.list.loadError)
+        service.failSearch(with: nil)
+        await model.perform(.trash)
+        XCTAssertEqual(rows(model), [1, 2, 4, 5], "a later one is settled")
+    }
+
+    /// The window read next begins where the results end once the deleted row is gone: none is left out.
+    func testTheNextWindowAfterADeletedRow() async {
+        let (_, model) = await makeApp(pageSize: 2)
+        XCTAssertEqual(rows(model), [1, 2])
+        await model.open(1)
+        await model.perform(.trash)
+        while !model.list.reachedEnd {
+            await model.list.loadMore()
+        }
+        XCTAssertEqual(rows(model), [2, 3, 4, 5])
+    }
+
+    /// Another list is chosen before the search is read again: it stays as it is.
+    func testAnotherListChosenMeanwhile() async {
+        let (_, model) = await makeApp()
+        await model.open(2)
+        let archiving: Task<Void, Never> = model.start(.archive)
+        await model.selectMailbox(inbox)
+        await archiving.value
+        XCTAssertEqual(model.list.source, .mailbox(id: inbox))
+        XCTAssertEqual(rows(model), [1, 3, 4])
+        XCTAssertNil(model.list.selectedID)
+    }
+
+    /// A mailbox and a smart mailbox lose the row at once, without being read again.
+    func testMailboxesAreUnchanged() async {
+        let (service, model) = await makeApp()
+        for selection in [SidebarSelection.mailbox(id: inbox), .smart(.allInboxes)] {
+            await model.select(selection)
+            await model.open(2)
+            let reads: Int = service.calls.count { $0.hasSuffix("Conversations") || $0 == "search" }
+            await model.perform(.archive)
+            XCTAssertEqual(rows(model), [1, 3, 4])
+            XCTAssertEqual(model.list.selectedID, 3)
+            XCTAssertEqual(service.calls.count { $0.hasSuffix("Conversations") || $0 == "search" }, reads)
+            await model.perform(.undo)
+            XCTAssertEqual(rows(model), [1, 2, 3, 4])
+        }
+    }
+}

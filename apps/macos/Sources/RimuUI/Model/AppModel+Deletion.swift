@@ -332,7 +332,7 @@ extension AppModel {
             return
         }
         let removed: Set<UInt64> = Set(request.rows.map(\.id))
-        let next: UInt64? = ListSelection.cursorAfterRemoving(removed, from: list.rows.map(\.id), unread: list.unreadIDs)
+        let next: UInt64? = list.nextAfterRemoving(removed)
         let staysPut: Bool = !movesCursor(removing: removed)
         if !staysPut {
             list.multi.clear()

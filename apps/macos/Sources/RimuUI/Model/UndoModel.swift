@@ -10,6 +10,16 @@ public struct UndoOffer: Equatable, Sendable {
         case single(Int64)
         /// The actions of a whole conversation; undone together with `undoAll(actionIds:)`.
         case group([Int64])
+
+        /// The core's ids of all of them.
+        var ids: [Int64] {
+            switch self {
+            case .single(let id):
+                return [id]
+            case .group(let ids):
+                return ids
+            }
+        }
     }
 
     /// What was done; decides how it is undone and how the UI restores its state.

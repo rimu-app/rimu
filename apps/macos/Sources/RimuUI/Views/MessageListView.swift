@@ -122,6 +122,7 @@ struct MessageListView: View {
                                     isCursor: model.list.selection == .conversation(row.id), inSelection: model.list.multi.contains(row.id),
                                     selecting: !model.list.multi.isEmpty),
                                 isSearchResult: model.list.isSearch,
+                                folder: model.list.isSearch ? model.sidebar.folder(of: row) : nil,
                                 outline: outline(isCursor: model.list.selection == .conversation(row.id)),
                                 accountIndex: showDots ? accountIndex(of: row) : nil,
                                 accountName: showDots ? accountName(of: row) : nil,
@@ -299,10 +300,7 @@ struct MessageListView: View {
     /// - Parameter row: The message.
     /// - Returns: The index, or `nil` when unknown.
     private func accountIndex(of row: MessageRow) -> Int? {
-        guard let mailboxID = row.mailboxId else {
-            return nil
-        }
-        return model.sidebar.sections.firstIndex { $0.mailboxes.contains { $0.id == mailboxID } }
+        model.sidebar.section(of: row).flatMap { section in model.sidebar.sections.firstIndex { $0.id == section.id } }
     }
 
     /// The name of the account owning a row's mailbox, which VoiceOver

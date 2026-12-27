@@ -16,7 +16,8 @@ import SwiftUI
 /// with the 10x32 "Unread slot" (the zigzag when unread, empty when read, so
 /// avatars line up), then the 32 pt avatar when sender avatars are on, then
 /// the text (Figma "Message row" 6:78). Search results keep their own row
-/// (Figma "Search result" 6:101): padding 12, the mark by the sender.
+/// (Figma "Search result" 6:101): padding 12, the mark by the sender, and the
+/// folder the message is in after the subject.
 /// Everything in the row (text, line heights, padding, gaps, radius, the
 /// slot, avatar and icons) grows with the text size (Figma "Text size",
 /// the list at Large); the outline keeps its width.
@@ -61,6 +62,8 @@ struct MessageRowView: View {
     /// Whether the row is a search result (Figma "Search result" 6:101: the
     /// sender always Headline, the subject text/primary, the snippet text/secondary).
     var isSearchResult: Bool = false
+    /// Where the message is, for a search result; `nil` shows nothing.
+    var folder: ResultFolder?
 
     /// A row's part in multiple selection.
     struct SelectionLook: Equatable {
@@ -118,7 +121,7 @@ struct MessageRowView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             RowAccessibility.label(
-                for: row, account: accountIndex == nil ? nil : accountName, showsPreview: showsSnippet))
+                for: row, account: accountIndex == nil ? nil : accountName, folder: folder?.title, showsPreview: showsSnippet))
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : [.isButton])
     }
 
@@ -180,15 +183,26 @@ struct MessageRowView: View {
     private var lines: some View {
         VStack(alignment: .leading, spacing: Metrics.scaled(2)) {
             topLine
-            // Sender leads: the subject is Body, text/primary when unread, text/secondary when read.
-            MatchedText(text: MessageFormatting.subject(of: row), place: row.subject.isEmpty ? nil : .subject, font: Typography.body)
-                .foregroundStyle(row.isRead && !isSearchResult ? Palette.textSecondary : Palette.textPrimary)
-                .lineLimit(1)
-                .frame(height: Metrics.scaled(18))
+            if let folder {
+                ResultSubjectLayout(gap: Metrics.scaled(10)) {
+                    subject
+                    ResultFolderView(folder: folder, color: Palette.faintText(isSelected: isFilled))
+                }
+            } else {
+                subject
+            }
             if showsSnippet {
                 excerpt
             }
         }
+    }
+
+    /// The subject. Sender leads: it is Body, text/primary when unread, text/secondary when read.
+    private var subject: some View {
+        MatchedText(text: MessageFormatting.subject(of: row), place: row.subject.isEmpty ? nil : .subject, font: Typography.body)
+            .foregroundStyle(row.isRead && !isSearchResult ? Palette.textSecondary : Palette.textPrimary)
+            .lineLimit(1)
+            .frame(height: Metrics.scaled(18))
     }
 
     /// Whether the row shows a real sender (a name or an address), not the

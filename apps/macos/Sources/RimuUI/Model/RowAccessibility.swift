@@ -21,18 +21,20 @@ public enum RowAccessibility {
     /// when unread, the sender, the subject, "3 messages" for a conversation
     /// of several, the preview (or the search snippet) when the row shows
     /// it, the time as the row shows it ("Until …" or "Returned …" around a
-    /// snooze), "Starred", "Answered", "Forwarded", "Has attachments", and the
-    /// account's name when the row shows the account's icon. Comma-separated; empty parts are left out.
+    /// snooze), the folder and labels of a search result, "Starred",
+    /// "Answered", "Forwarded", "Has attachments", and the account's name when
+    /// the row shows the account's icon. Comma-separated; empty parts are left out.
     ///
     /// - Parameters:
     ///   - row: The row.
     ///   - account: The account's name where the row shows its icon, else `nil`.
+    ///   - folder: Where the message is, in full, where the row shows it, else `nil`.
     ///   - showsPreview: Whether the row shows its preview line (Settings › Appearance).
     ///   - now: The current time, for the date.
     /// - Returns: The label.
-    public static func label(for row: MessageRow, account: String?, showsPreview: Bool = true, now: Date = Date())
-        -> String
-    {
+    public static func label(
+        for row: MessageRow, account: String?, folder: String? = nil, showsPreview: Bool = true, now: Date = Date()
+    ) -> String {
         let preview: String = row.snippet.isEmpty ? row.preview : row.snippet.map(\.text).joined()
         return joined([
             row.isRead ? nil : "Unread",
@@ -41,6 +43,7 @@ public enum RowAccessibility {
             row.threadCount > 1 ? "\(row.threadCount) messages" : nil,
             showsPreview ? preview : nil,
             SnoozeText.rowTime(of: row, now: now) ?? MessageFormatting.listDate(row.date, now: now),
+            folder,
             row.isStarred ? "Starred" : nil,
             row.isAnswered ? "Answered" : nil,
             row.isForwarded ? "Forwarded" : nil,

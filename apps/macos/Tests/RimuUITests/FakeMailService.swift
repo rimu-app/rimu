@@ -70,6 +70,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
     private var unconfirmedIDs: Set<UInt64> = []
     /// Search hits by exact query.
     private var searchHits: [String: [UInt64]] = [:]
+    /// Where a query finds them; a query without an entry finds all of them always.
+    private var searchScopes: [String: FakeSearchScope] = [:]
+    /// Where `archive` and `trash` put messages, which are in no mailbox
+    /// here from then on, as in the core until the server confirms the move.
+    private var pendingMoves: [UInt64: MailboxKind] = [:]
+    /// The mailbox of the same account each of `pendingMoves` went to, where it has one.
+    private var pendingMailboxes: [UInt64: Int64] = [:]
     /// Hits found by meaning alone, by query.
     private var meaningOnlyHits: [String: Set<UInt64>] = [:]
     /// The corrected words a query reports.
@@ -621,8 +628,30 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameters:
     ///   - query: The exact query.
     ///   - ids: The hits, best first.
-    func setSearchHits(_ query: String, _ ids: [UInt64]) {
-        locked { searchHits[query] = ids }
+    ///   - scope: Where it finds them; `nil` for wherever they are, also when they are in no mailbox.
+    func setSearchHits(_ query: String, _ ids: [UInt64], in scope: FakeSearchScope? = nil) {
+        locked {
+            searchHits[query] = ids
+            searchScopes[query] = scope
+        }
+    }
+
+    /// The hits of a query that it finds where they are now. Caller holds the lock.
+    ///
+    /// - Parameter query: The query.
+    /// - Returns: Their ids, best first.
+    private func currentHits(_ query: String) -> [UInt64] {
+        let ids: [UInt64] = searchHits[query] ?? []
+        guard let scope = searchScopes[query] else {
+            return ids
+        }
+        let mailboxes: [MailboxInfo] = mailboxList.values.flatMap { $0 }
+        return ids.filter { id in
+            messagesByID[id].map { message in
+                scope.finds(
+                    message, in: mailboxes.filter { contents[$0.id]?.contains(id) == true }, movedTo: pendingMoves[id])
+            } ?? false
+        }
     }
 
     /// Make a query report some hits as found by meaning alone and some
@@ -1377,12 +1406,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
         return record("search") {
             searchOrders.append(SearchOrder(query: query, sort: sort, utcOffsetSeconds: utcOffsetSeconds))
-            let ids: [UInt64] = searchHits[query] ?? []
+            let ids: [UInt64] = currentHits(query)
             let rows: [MessageRow] = Self.window(ids, offset: offset, limit: limit).compactMap { id in
                 row(id: id, in: confirmedMailbox(of: id)).map { row in
                     var hit: MessageRow = row
                     hit.snippet = [SnippetPart(text: "about ", highlighted: false), SnippetPart(text: query, highlighted: true)]
                     hit.meaningOnly = meaningOnlyHits[query]?.contains(id) ?? false
+                    hit.mailboxIds = mailboxesHolding(id)
                     return hit
                 }
             }
@@ -1526,7 +1556,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             if let actionError {
                 throw actionError
             }
-            return try moveOut(mailboxId: mailboxId, messageId: messageId)
+            return try moveOut(mailboxId: mailboxId, messageId: messageId, to: .archive)
         }
     }
 
@@ -1538,7 +1568,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             if let actionError {
                 throw actionError
             }
-            return try moveOut(mailboxId: mailboxId, messageId: messageId)
+            return try moveOut(mailboxId: mailboxId, messageId: messageId, to: .trash)
         }
     }
 
@@ -2400,7 +2430,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             if let error = archiveError ?? actionError {
                 throw error
             }
-            return try moveThread(mailboxId: mailboxId, threadId: threadId)
+            return try moveThread(mailboxId: mailboxId, threadId: threadId, to: .archive)
         }
     }
 
@@ -3000,7 +3030,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
             if let actionError {
                 throw actionError
             }
-            return try moveThread(mailboxId: mailboxId, threadId: threadId)
+            return try moveThread(mailboxId: mailboxId, threadId: threadId, to: .trash)
         }
     }
 
@@ -4014,10 +4044,11 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameters:
     ///   - mailboxId: The mailbox.
     ///   - threadId: The thread.
+    ///   - kind: The kind of mailbox they go to.
     /// - Returns: One action id per message.
     /// - Throws: When a message is missing.
-    private func moveThread(mailboxId: Int64, threadId: Int64) throws -> [Int64] {
-        try threadIDs(in: mailboxId, threadId: threadId).map { try moveOut(mailboxId: mailboxId, messageId: $0) }
+    private func moveThread(mailboxId: Int64, threadId: Int64, to kind: MailboxKind) throws -> [Int64] {
+        try threadIDs(in: mailboxId, threadId: threadId).map { try moveOut(mailboxId: mailboxId, messageId: $0, to: kind) }
     }
 
     /// The message ids a smart mailbox gathers. Caller holds the lock.
@@ -4441,17 +4472,49 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameters:
     ///   - mailboxId: The mailbox.
     ///   - messageId: The message.
+    ///   - kind: The kind of mailbox it goes to.
     /// - Returns: The action id.
     /// - Throws: `RimuError.NotFound` when the message is not there.
-    private func moveOut(mailboxId: Int64, messageId: UInt64) throws -> Int64 {
+    private func moveOut(mailboxId: Int64, messageId: UInt64, to kind: MailboxKind) throws -> Int64 {
         guard let index = contents[mailboxId]?.firstIndex(of: messageId) else {
             throw RimuError.NotFound(message: "message \(messageId) not in mailbox \(mailboxId)")
         }
         contents[mailboxId]?.remove(at: index)
         let actionID: Int64 = nextActionID
         nextActionID += 1
-        undoActions[actionID] = { [unowned self] in contents[mailboxId]?.insert(messageId, at: index) }
+        let earlier: MailboxKind? = pendingMoves[messageId]
+        let earlierMailbox: Int64? = pendingMailboxes[messageId]
+        pendingMoves[messageId] = kind
+        pendingMailboxes[messageId] = destination(of: kind, from: mailboxId)
+        undoActions[actionID] = { [unowned self] in
+            contents[mailboxId]?.insert(messageId, at: index)
+            pendingMoves[messageId] = earlier
+            pendingMailboxes[messageId] = earlierMailbox
+        }
         return actionID
+    }
+
+    /// Where a move by kind puts mail, as the core finds it: Gmail's archive
+    /// is All Mail. Caller holds the lock.
+    ///
+    /// - Parameters:
+    ///   - kind: The kind.
+    ///   - mailbox: A mailbox of the account.
+    /// - Returns: The mailbox of that kind, or `nil` when the account has none.
+    private func destination(of kind: MailboxKind, from mailbox: Int64) -> Int64? {
+        let account: [MailboxInfo] = mailboxList.values.first { $0.contains { $0.id == mailbox } } ?? []
+        let found: MailboxInfo? = account.first { $0.kind == kind } ?? (kind == .archive ? account.first { $0.kind == .all } : nil)
+        return found?.id
+    }
+
+    /// Every mailbox holding a message, a move that waits for the server
+    /// included. Caller holds the lock.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The mailbox ids, lowest first.
+    private func mailboxesHolding(_ id: UInt64) -> [Int64] {
+        let confirmed: [Int64] = contents.filter { $0.value.contains(id) }.map(\.key)
+        return Set(confirmed + (pendingMailboxes[id].map { [$0] } ?? [])).sorted()
     }
 
     /// Slice a window out of an id list.

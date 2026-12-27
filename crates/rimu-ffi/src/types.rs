@@ -368,6 +368,11 @@ pub struct MessageRow {
     /// can hold.
     #[uniffi(default = false)]
     pub is_forwarded: bool,
+    /// Search only: every mailbox that holds a copy of the message, copies
+    /// still waiting for the server included, so that it follows a move or a
+    /// label at once (`mailbox_id` does not). Empty in other lists.
+    #[uniffi(default = [])]
+    pub mailbox_ids: Vec<i64>,
 }
 
 /// A piece of a search excerpt.
@@ -401,6 +406,7 @@ impl From<MessageSummary> for MessageRow {
             returned_at: None,
             is_answered: m.flags.contains(Flags::ANSWERED),
             is_forwarded: m.flags.contains(Flags::FORWARDED),
+            mailbox_ids: Vec::new(),
         }
     }
 }
