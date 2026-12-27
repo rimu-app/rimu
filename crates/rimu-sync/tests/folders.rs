@@ -1088,6 +1088,71 @@ async fn a_new_separator_alone_does_not_stop_a_delete() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_changes_here_while_the_server_is_asked_stops_a_delete() {
+    /// What the user does meanwhile.
+    #[derive(Debug, Clone, Copy)]
+    enum Meanwhile {
+        /// Makes a rule that files into the folder.
+        Rule,
+        /// Moves a message into the folder.
+        Move,
+    }
+    for meanwhile in [Meanwhile::Rule, Meanwhile::Move] {
+        let state = server('/');
+        let addr = fake_imap::start(state.clone(), PASSWORD).await;
+        let (_dir, core, account) = core();
+        sync(&core, account, addr).await;
+        let inbox = mailbox_named(&core, account, "INBOX").unwrap();
+        let q1 = mailbox_named(&core, account, "Projects/2026/Q1").unwrap();
+        let approved = core.store().mailbox_delete_summary(q1).unwrap();
+        // A message that is only waiting to be expunged makes the delete open the folder.
+        let pause = Arc::new(tokio::sync::Barrier::new(2));
+        {
+            let mut boxes = state.lock().unwrap();
+            let q1 = boxes.get_mut("Projects/2026/Q1").unwrap();
+            *q1 = fake("", &[(1, "x1@x", "Thrown away")]);
+            q1.messages.get_mut(&1).unwrap().flags = "\\Deleted".into();
+            q1.examine_pause = Some(pause.clone());
+        }
+        let on_server = server_names(&state);
+
+        let core = Arc::new(core);
+        let deleting = tokio::spawn({
+            let core = core.clone();
+            async move {
+                let mut session = session(addr).await;
+                delete_mailbox_on(&core, account, &mut session, q1, &approved).await
+            }
+        });
+        pause.wait().await;
+        match meanwhile {
+            Meanwhile::Rule => {
+                rule_into(&core, account, q1);
+            }
+            Meanwhile::Move => {
+                let messages = core.store().list_mailbox(inbox, 0, 10).unwrap();
+                let lunch = messages.into_iter().find(|m| m.subject == "Lunch").unwrap();
+                core.store().enqueue_move(inbox, lunch.doc_id, q1, i64::MAX / 4, 0).unwrap();
+            }
+        }
+        pause.wait().await;
+        let deletion = deleting.await.unwrap();
+
+        match meanwhile {
+            Meanwhile::Rule => {
+                let now = more_than_approved(deletion.unwrap());
+                assert_eq!((now.conversations, now.rules), (0, 1));
+                let rules = core.store().rules(Some(account)).unwrap();
+                assert_eq!(rules[0].actions, [RuleAction::MoveTo(Some(q1))], "the rule keeps its folder");
+            }
+            Meanwhile::Move => assert_eq!(refusal(&deletion.unwrap_err()), Some(FolderRefusal::Busy)),
+        }
+        assert_eq!(server_names(&state), on_server, "{meanwhile:?}: nothing was deleted");
+        assert_eq!(mailbox_named(&core, account, "Projects/2026/Q1"), Some(q1), "{meanwhile:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_sync_passes_while_a_folder_change_waits_for_another() {
     let state = server('/');
     let addr = fake_imap::start(state.clone(), PASSWORD).await;

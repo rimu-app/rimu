@@ -366,7 +366,8 @@ server right before the first command. If there is another folder, another rule,
 empty, nothing is deleted and the app asks again with the new contents. More
 mail in a folder confirmed with mail does not stop it. Undo of a new folder
 deletes it only while it is empty. IMAP cannot delete on a condition, so mail
-that arrives between the look and the command is lost with the folder.
+that arrives between the look and the command is lost with the folder. A rule
+made for the folder while the delete command runs loses its target.
 
 **The user's own order** exists on this Mac only, because IMAP has no order of
 folders. It is kept in the app's preferences by account and path, as are the
