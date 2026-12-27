@@ -4571,6 +4571,14 @@ final class FakeMailService: MailService, @unchecked Sendable {
         return found?.id
     }
 
+    /// Every mailbox holding a message, a move that waits for the server included.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The mailbox ids, lowest first.
+    func places(of id: UInt64) -> [Int64] {
+        locked { mailboxesHolding(id) }
+    }
+
     /// Every mailbox holding a message, a move that waits for the server
     /// included. Caller holds the lock.
     ///

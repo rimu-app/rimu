@@ -827,6 +827,71 @@ final class SearchMovesTests: XCTestCase {
         XCTAssertEqual(selected(model), [2, 3, 4, 5])
     }
 
+    /// Mail that went to another folder and is still found: Select All takes
+    /// it as it is now, so that the next command reaches it there.
+    func testSelectAllAfterAMoveToAnotherFolder() async {
+        for (command, destination) in [(MailCommand.trash, 15), (.archive, 16)] as [(MailCommand, Int64)] {
+            for pageSize in [2, MessageListModel.defaultPageSize] {
+                let name: String = "\(command), \(pageSize)"
+                let (service, model) = await makeApp(pageSize: pageSize)
+                await model.open(2)
+                service.putFirst(1, in: folder)
+                await model.perform(.selectAll)
+                XCTAssertEqual(selected(model), [1, 2, 3, 4, 5], name)
+                XCTAssertEqual(model.list.rows.map(\.mailboxId), [folder, inbox, inbox, inbox, inbox], name)
+                XCTAssertEqual(model.list.selectedID, 2, name)
+                XCTAssertFalse(model.list.rows[0].snippet.isEmpty, name)
+                await model.perform(command)
+                XCTAssertEqual(service.ids(in: inbox), [], name)
+                XCTAssertEqual(service.ids(in: folder), [], name)
+                XCTAssertNil(model.notice, name)
+                for id in UInt64(1)...5 {
+                    XCTAssertEqual(service.places(of: id), [destination], "\(name), \(id)")
+                }
+            }
+        }
+    }
+
+    /// Reading on takes the rows it reads again as they are now, where they
+    /// are listed. What is selected stays so.
+    func testReadingOnAfterAMoveToAnotherFolder() async {
+        let (service, model) = await makeApp(pageSize: 2)
+        await model.open(2)
+        XCTAssertEqual(rows(model), [1, 2, 3, 4])
+        XCTAssertFalse(model.list.reachedEnd)
+        for id in [UInt64(1), 4] {
+            service.putFirst(id, in: folder)
+        }
+        service.updateMessage(3) { $0.isStarred = true }
+        await model.list.loadMore()
+        XCTAssertEqual(rows(model), [1, 2, 3, 4, 5])
+        XCTAssertEqual(model.list.rows.map(\.mailboxId), [folder, inbox, inbox, folder, inbox])
+        XCTAssertEqual(model.list.rows.map(\.isStarred), [false, false, true, false, false])
+        XCTAssertEqual(model.list.selectedID, 2)
+        await choose(.trash, on: 1, in: model)
+        XCTAssertEqual(service.ids(in: folder), [4])
+        XCTAssertEqual(rows(model), [2, 3, 4, 5])
+    }
+
+    /// Opening a message marks it read in the list at once: a read that was
+    /// made before the store knew it does not take that back.
+    func testReadingOnWhileAMessageIsMarkedRead() async {
+        let (service, model) = await makeApp(unread: [1, 2, 3, 4, 5], pageSize: 2)
+        model.list.setChildrenRead([1], read: true, isStored: false)
+        model.list.update(1) { $0.isRead = true }
+        while !model.list.reachedEnd {
+            await model.list.loadMore()
+        }
+        XCTAssertEqual(model.list.rows.map(\.isRead), [true, false, false, false, false])
+        service.updateMessage(1) { $0.isRead = true }
+        model.list.readIsStored([1])
+        await model.perform(.selectAll)
+        XCTAssertEqual(model.list.rows.map(\.isRead), [true, false, false, false, false])
+        service.updateMessage(1) { $0.isRead = false }
+        await model.perform(.selectAll)
+        XCTAssertEqual(model.list.rows.map(\.isRead), [false, false, false, false, false], "marked unread elsewhere")
+    }
+
     // MARK: Meanwhile
 
     /// Another list is chosen before the search is read again: it stays as it is.

@@ -39,23 +39,27 @@ struct SearchRead {
     }
 
     /// The listed rows with the new ones: before the listed row that follows
-    /// them in the results, and at the end when none does.
+    /// them in the results, and at the end when none does. A listed one that
+    /// was read again keeps its place and is what it is now: a command has
+    /// to go to the mailbox its message is in.
     ///
     /// - Parameter listed: The rows listed.
-    /// - Returns: All of them, each once; the listed ones as they are.
+    /// - Returns: All of them, each once.
     func merged(into listed: [MessageRow]) -> [MessageRow] {
         let known: Set<UInt64> = Set(listed.map(\.id))
         var before: [UInt64: [MessageRow]] = [:]
+        var current: [UInt64: MessageRow] = [:]
         var new: [MessageRow] = []
         for row in rows {
             if known.contains(row.id) {
                 before[row.id] = new
+                current[row.id] = row
                 new = []
             } else {
                 new.append(row)
             }
         }
-        return listed.flatMap { (before[$0.id] ?? []) + [$0] } + new
+        return listed.flatMap { row in (before[row.id] ?? []) + [current[row.id].map(row.updated(to:)) ?? row] } + new
     }
 
     /// Whether these are all the results.
@@ -85,5 +89,21 @@ struct SearchRead {
         let listedSoFar: Int = reachesEnd ? listed.count : read.last.flatMap { places[$0.id] }.map { $0 + 1 } ?? 0
         let unlisted: Int = read.count { places[$0.id] == nil }
         return max(0, listedSoFar - (offset + read.count - unlisted))
+    }
+}
+
+extension MessageRow {
+    /// This search result as it was read again.
+    ///
+    /// - Parameter current: The same message, read later.
+    /// - Returns: That row, with the excerpt of this one when it has none.
+    func updated(to current: MessageRow) -> MessageRow {
+        guard current.snippet.isEmpty else {
+            return current
+        }
+        var row: MessageRow = current
+        row.snippet = snippet
+        row.meaningOnly = meaningOnly
+        return row
     }
 }

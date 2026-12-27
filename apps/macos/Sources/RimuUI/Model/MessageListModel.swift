@@ -97,6 +97,8 @@ public final class MessageListModel {
     /// The messages marked in this list since the source was shown (read by
     /// being opened, or starred): under `is:unread` they are not found any more, but stay listed.
     @ObservationIgnored private var marked: Set<UInt64> = []
+    /// The messages shown as read before the core stored it, until it did.
+    @ObservationIgnored private var unstoredRead: Set<UInt64> = []
     /// Search only: whether the last reload failed, so that the rows are from before a change.
     @ObservationIgnored private(set) var isOutdated: Bool = false
     /// The question that settles them, while there is one.
@@ -236,8 +238,15 @@ public final class MessageListModel {
     /// - Parameters:
     ///   - ids: The messages.
     ///   - read: The new state.
-    public func setChildrenRead(_ ids: [UInt64], read: Bool) {
+    ///   - isStored: Whether the core has it already; `false` when it is
+    ///     shown before, until `readIsStored`.
+    public func setChildrenRead(_ ids: [UInt64], read: Bool, isStored: Bool = true) {
         let changed: Set<UInt64> = Set(ids)
+        if isStored {
+            unstoredRead.subtract(changed)
+        } else {
+            unstoredRead.formUnion(changed)
+        }
         marked.formUnion(changed)
         for thread in childrenByThread.keys {
             guard var messages = childrenByThread[thread] else {
@@ -248,6 +257,25 @@ public final class MessageListModel {
             }
             childrenByThread[thread] = messages
         }
+    }
+
+    /// The core stored that messages are read, which the list showed before.
+    ///
+    /// - Parameter ids: The messages (`setChildrenRead`).
+    func readIsStored(_ ids: [UInt64]) {
+        unstoredRead.subtract(ids)
+        // A window being read now can be from before that.
+        edits += 1
+    }
+
+    /// A search result with what the list shows of it before the core stored it.
+    ///
+    /// - Parameter row: The result, as it was read.
+    /// - Returns: The row to list.
+    private func asShown(_ row: MessageRow) -> MessageRow {
+        var shown: MessageRow = row
+        shown.isRead = row.isRead || unstoredRead.contains(row.id)
+        return shown
     }
 
     /// Load the messages of conversations off the main thread; a failure leaves them as they were.
@@ -408,7 +436,7 @@ public final class MessageListModel {
             pageLoad = nil
             loadError = nil
             let added: Int = next.rows.count - rows.count
-            rows = next.rows
+            rows = isSearch ? next.rows.map(asShown) : next.rows
             multi.prune(rows.map(\.id))
             reachedEnd = next.reachesEnd
             if let total = next.page.total {
@@ -975,12 +1003,7 @@ public final class MessageListModel {
             loss = CursorLoss(row: selectedID, next: nextAfterRemoving([selectedID], leaving: left))
             selection = nil
         }
-        rows = rows.filter { !left.contains($0.id) }.map { row in
-            var current: MessageRow = found[row.id] ?? row
-            current.snippet = row.snippet
-            current.meaningOnly = row.meaningOnly
-            return current
-        }
+        rows = rows.filter { !left.contains($0.id) }.map { row in found[row.id].map { asShown(row.updated(to: $0)) } ?? row }
         multi.prune(rows.map(\.id))
         searchTotal = searchTotal.map { $0 - min($0, UInt64(left.count)) }
         unsettled = []

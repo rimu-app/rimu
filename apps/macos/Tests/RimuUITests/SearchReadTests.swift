@@ -43,6 +43,27 @@ final class SearchReadTests: XCTestCase {
         XCTAssertEqual(read([1, 2]).merged(into: []).map(\.id), [1, 2])
     }
 
+    /// A listed row that is read again is what it is now, in its place, with the excerpt it had when the new one has none.
+    func testMergingARowThatChanged() {
+        var listed: [MessageRow] = rows([1, 2, 3])
+        listed[1].mailboxId = 10
+        listed[1].snippet = [SnippetPart(text: "old", highlighted: true)]
+        listed[1].meaningOnly = true
+        var current: MessageRow = rows([2])[0]
+        current.mailboxId = 12
+        current.isStarred = true
+        var merged: [MessageRow] = SearchRead(rows: [current], offset: 0, reachesEnd: false).merged(into: listed)
+        XCTAssertEqual(merged.map(\.id), [1, 2, 3])
+        XCTAssertEqual(merged[1].mailboxId, 12)
+        XCTAssertTrue(merged[1].isStarred)
+        XCTAssertEqual(merged[1].snippet, listed[1].snippet)
+        XCTAssertTrue(merged[1].meaningOnly)
+
+        current.snippet = [SnippetPart(text: "new", highlighted: false)]
+        merged = SearchRead(rows: [current], offset: 0, reachesEnd: false).merged(into: listed)
+        XCTAssertEqual(merged[1], current)
+    }
+
     /// A row is gone when all results were read and it is not among them;
     /// else it can be further down, also when one listed after it is found.
     func testWhatIsGone() {
