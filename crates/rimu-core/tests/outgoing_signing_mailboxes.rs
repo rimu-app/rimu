@@ -136,7 +136,8 @@ fn send(core: &Core, draft: &Draft) -> Sent {
     let item = core.store().outgoing(id).unwrap().unwrap();
     assert!(core.store().claim_outgoing(id).unwrap());
     let raw = core.store().outgoing_raw(id).unwrap();
-    let header_from = parse_message(&raw, &no_extract).unwrap().from.first().and_then(|from| from.email.clone()).unwrap_or_default();
+    let header_from =
+        parse_message(&raw, &no_extract).unwrap().from.first().and_then(|from| from.email.clone()).unwrap_or_default();
     let signer = match core.sign_for_sending(id, &raw, &item.mail_from, NOW).unwrap() {
         SignedForSending::Signed(signed) => match signed_message(&signed) {
             Some(SignedMessage::Detached { signature, .. }) => Some(String::from_utf8(signature).unwrap()),
@@ -384,7 +385,9 @@ fn one_accounts_read_does_not_stand_for_an_account_that_differs_in_case() {
     assert!(core.pgp_secret_key(lower).is_some());
 
     // Its stored bytes were read and are not a key: failed, for that account.
-    assert!(!core.set_pgp_secret_keys_of(&[(lower, key.secret.clone()), (upper, b"not a key".to_vec())], &[lower, upper]));
+    assert!(
+        !core.set_pgp_secret_keys_of(&[(lower, key.secret.clone()), (upper, b"not a key".to_vec())], &[lower, upper])
+    );
     assert_eq!(core.pgp_keys_lookup(), CredentialLookup::Failed);
     assert!(is_unavailable(&core.send(&draft(upper, None), Duration::ZERO)));
     assert!(nothing_queued(&core, upper));
@@ -502,8 +505,9 @@ fn another_accounts_key_signs_for_an_alias_only_when_it_names_that_very_mailbox(
 /// Inputs: the core and the saved draft's id.
 fn as_draft(core: &Core, id: rimu_store::DraftId) -> Draft {
     let content = core.store().draft(id).unwrap();
-    let addresses =
-        |list: &[String]| list.iter().map(|email| Address { name: None, email: Some(email.clone()) }).collect::<Vec<_>>();
+    let addresses = |list: &[String]| {
+        list.iter().map(|email| Address { name: None, email: Some(email.clone()) }).collect::<Vec<_>>()
+    };
     Draft {
         account: content.account,
         from: content.from.clone(),

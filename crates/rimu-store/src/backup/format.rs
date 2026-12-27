@@ -387,10 +387,7 @@ impl Backup {
     /// Input: what takes a file: its hash (hex) and its bytes, which have
     /// that hash. Returns the first error, also when the backup changed since
     /// it was read.
-    pub(super) fn for_each_file(
-        &self,
-        take: &mut TakeFile<'_>,
-    ) -> Result<(), BackupError> {
+    pub(super) fn for_each_file(&self, take: &mut TakeFile<'_>) -> Result<(), BackupError> {
         if self.files.is_empty() {
             return Ok(());
         }

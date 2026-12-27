@@ -183,10 +183,8 @@ impl Store {
     pub fn remove_saved_search(&self, id: SavedSearchId) -> Result<Option<SavedSearch>> {
         self.write(|tx| {
             let mut stmt = tx.prepare(&format!("SELECT {COLUMNS} FROM saved_search WHERE id = ?1"))?;
-            let removed = stmt
-                .query_row(params![id.0], |row| Ok(saved_search_from_row(row)))
-                .optional()?
-                .transpose()?;
+            let removed =
+                stmt.query_row(params![id.0], |row| Ok(saved_search_from_row(row))).optional()?.transpose()?;
             if removed.is_some() {
                 tx.execute("DELETE FROM saved_search WHERE id = ?1", params![id.0])?;
             }
@@ -251,7 +249,10 @@ mod tests {
         let (_dir, store) = fixture();
         let saved = store.save_search("  ", "from:anna invoice", SavedSearchSort::Relevance).unwrap();
         assert_eq!(saved.name, "from:anna invoice");
-        assert!(matches!(store.save_search("Nothing", "   ", SavedSearchSort::Relevance), Err(StoreError::NotFound(_))));
+        assert!(matches!(
+            store.save_search("Nothing", "   ", SavedSearchSort::Relevance),
+            Err(StoreError::NotFound(_))
+        ));
         assert_eq!(names(&store), ["from:anna invoice"]);
     }
 

@@ -213,11 +213,10 @@ impl Store {
                 return Ok(ScanStart::Gone);
             }
             tx.execute("INSERT OR IGNORE INTO recognized_text (hash) VALUES (?1)", [&file.0[..]])?;
-            let (text_id, attempts, done): (i64, u32, bool) = tx.query_row(
-                "SELECT id, attempts, done FROM recognized_text WHERE hash = ?1",
-                [&file.0[..]],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )?;
+            let (text_id, attempts, done): (i64, u32, bool) =
+                tx.query_row("SELECT id, attempts, done FROM recognized_text WHERE hash = ?1", [&file.0[..]], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
             tx.execute(
                 "UPDATE scan SET text_id = ?3 WHERE message_id = ?1 AND ord = ?2",
                 params![doc_id as i64, ord as i64, text_id],

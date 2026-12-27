@@ -233,8 +233,7 @@ fn a_renumbered_mailbox_drops_its_part_of_a_batch() {
     let f = fixture();
     f.add(f.inbox, 1, UNREAD, "1@x");
     f.add(f.all, 2, UNREAD, "2@x");
-    let batch =
-        f.store.enqueue_mark_all_read(Scope::Mailboxes(&[f.inbox, f.all]), 0, 0).unwrap().batch.unwrap();
+    let batch = f.store.enqueue_mark_all_read(Scope::Mailboxes(&[f.inbox, f.all]), 0, 0).unwrap().batch.unwrap();
     f.store.reset_mailbox(f.inbox).unwrap();
     let due = f.due();
     assert_eq!(due.iter().map(|a| a.uid).collect::<Vec<_>>(), vec![2]);

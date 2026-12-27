@@ -318,16 +318,17 @@ fn enveloped(cms: &[u8]) -> Result<Enveloped<'_>, Unreadable> {
     let (cipher_oid, parameters) = algorithm(cipher).ok_or_else(malformed)?;
     let parameters = parameters.ok_or_else(malformed)?;
     let cipher = match cipher_oid {
-        oid if oid == AES128_CBC || oid == AES192_CBC || oid == AES256_CBC => {
-            ContentCipher::AesCbc(Some(parameters).filter(|iv| iv.is(OCTET_STRING) && !iv.constructed).ok_or_else(malformed)?.content)
-        }
+        oid if oid == AES128_CBC || oid == AES192_CBC || oid == AES256_CBC => ContentCipher::AesCbc(
+            Some(parameters).filter(|iv| iv.is(OCTET_STRING) && !iv.constructed).ok_or_else(malformed)?.content,
+        ),
         oid if oid == DES_EDE3_CBC => ContentCipher::TripleDesCbc(
             Some(parameters).filter(|iv| iv.is(OCTET_STRING) && !iv.constructed).ok_or_else(malformed)?.content,
         ),
         oid if oid == AES128_GCM || oid == AES192_GCM || oid == AES256_GCM => {
             // GCMParameters: the nonce and the tag length (12 by default).
             let members = parameters.children().filter(|_| parameters.is(SEQUENCE)).ok_or_else(malformed)?;
-            let nonce = members.first().filter(|nonce| nonce.is(OCTET_STRING) && !nonce.constructed).ok_or_else(malformed)?;
+            let nonce =
+                members.first().filter(|nonce| nonce.is(OCTET_STRING) && !nonce.constructed).ok_or_else(malformed)?;
             ContentCipher::AesGcm(nonce.content)
         }
         // RC2, single DES, ChaCha20, Camellia: not read.
@@ -380,10 +381,12 @@ fn names(id: &RecipientId<'_>, certificate: &Certificate) -> bool {
                 && trimmed(tbs.serial_number().as_bytes()) == trimmed(serial)
         }
         RecipientId::KeyIdentifier(identifier) => tbs.extensions().is_some_and(|extensions| {
-            extensions.iter().filter(|extension| extension.extn_id.to_string() == SUBJECT_KEY_IDENTIFIER).any(|extension| {
-                ber::read(extension.extn_value.as_bytes())
-                    .is_some_and(|(value, _)| value.is(OCTET_STRING) && value.content == *identifier)
-            })
+            extensions.iter().filter(|extension| extension.extn_id.to_string() == SUBJECT_KEY_IDENTIFIER).any(
+                |extension| {
+                    ber::read(extension.extn_value.as_bytes())
+                        .is_some_and(|(value, _)| value.is(OCTET_STRING) && value.content == *identifier)
+                },
+            )
         }),
     }
 }
@@ -396,9 +399,18 @@ fn names(id: &RecipientId<'_>, certificate: &Certificate) -> bool {
 fn decrypt_content(message: &Enveloped<'_>, key: &[u8]) -> Option<Vec<u8>> {
     match (&message.cipher, &message.authentication) {
         (ContentCipher::AesCbc(iv), None) => match key.len() {
-            16 => cbc::Decryptor::<aes::Aes128>::new_from_slices(key, iv).ok()?.decrypt_padded_vec_mut::<Pkcs7>(&message.content).ok(),
-            24 => cbc::Decryptor::<aes::Aes192>::new_from_slices(key, iv).ok()?.decrypt_padded_vec_mut::<Pkcs7>(&message.content).ok(),
-            32 => cbc::Decryptor::<aes::Aes256>::new_from_slices(key, iv).ok()?.decrypt_padded_vec_mut::<Pkcs7>(&message.content).ok(),
+            16 => cbc::Decryptor::<aes::Aes128>::new_from_slices(key, iv)
+                .ok()?
+                .decrypt_padded_vec_mut::<Pkcs7>(&message.content)
+                .ok(),
+            24 => cbc::Decryptor::<aes::Aes192>::new_from_slices(key, iv)
+                .ok()?
+                .decrypt_padded_vec_mut::<Pkcs7>(&message.content)
+                .ok(),
+            32 => cbc::Decryptor::<aes::Aes256>::new_from_slices(key, iv)
+                .ok()?
+                .decrypt_padded_vec_mut::<Pkcs7>(&message.content)
+                .ok(),
             // Not an AES key length.
             _ => None,
         },

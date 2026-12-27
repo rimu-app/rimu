@@ -107,9 +107,19 @@ mod tests {
         let address = MailAddress::parse(" Anna@Mail.Example.ORG. ").unwrap();
         assert_eq!((address.domain(), address.local.as_str()), ("mail.example.org", "Anna"));
         assert_eq!(MailAddress::parse("info@Bücher.example").unwrap().domain(), "xn--bcher-kva.example");
-        for bad in ["", "anna", "anna@", "@example.org", "anna@example", "anna@[127.0.0.1]", "a b@example.org",
-            "anna@example.org/x", "anna@127.0.0.1", "anna@example.org?x=1", "anna@ex\nample.org"]
-        {
+        for bad in [
+            "",
+            "anna",
+            "anna@",
+            "@example.org",
+            "anna@example",
+            "anna@[127.0.0.1]",
+            "a b@example.org",
+            "anna@example.org/x",
+            "anna@127.0.0.1",
+            "anna@example.org?x=1",
+            "anna@ex\nample.org",
+        ] {
             assert_eq!(MailAddress::parse(bad), None, "{bad:?}");
         }
     }
@@ -136,9 +146,17 @@ mod tests {
         let address = MailAddress::parse("anna@example.org").unwrap();
         let host = |template: &str| address.published_host(template);
         assert_eq!(host("IMAP.%EMAILDOMAIN%").as_deref(), Some("imap.example.org"));
-        for bad in ["%EMAILLOCALPART%.example.org", "%EMAILADDRESS%", "10.0.0.1", "localhost", "a_b.example", "",
-            "imap.example.org:993", "imap.example.org/x", "::1"]
-        {
+        for bad in [
+            "%EMAILLOCALPART%.example.org",
+            "%EMAILADDRESS%",
+            "10.0.0.1",
+            "localhost",
+            "a_b.example",
+            "",
+            "imap.example.org:993",
+            "imap.example.org/x",
+            "::1",
+        ] {
             assert_eq!(host(bad), None, "{bad}");
         }
     }

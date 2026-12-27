@@ -6,9 +6,7 @@ use crate::query::{parse_query, StateFilter};
 /// A tree on one line: `&` and `|` with parentheses, `-` for what is
 /// excluded.
 fn line(node: &Node) -> String {
-    let join = |parts: &[Node], sign: &str| {
-        format!("({})", parts.iter().map(line).collect::<Vec<_>>().join(sign))
-    };
+    let join = |parts: &[Node], sign: &str| format!("({})", parts.iter().map(line).collect::<Vec<_>>().join(sign));
     let sign = |negated: bool| if negated { "-" } else { "" };
     match node {
         Node::All(parts) => join(parts, " & "),
@@ -54,10 +52,7 @@ fn exclusions_reach_the_terms() {
     assert_eq!(groups("-(a -is:read)"), ["(-Any:a | is:read)"]);
     assert_eq!(groups("(a OR -(b OR c))"), ["(Any:a | (-Any:b & -Any:c))"]);
     assert_eq!(groups("(a OR -(b c))"), ["(Any:a | -Any:b c)"]);
-    assert_eq!(groups("-((a is:read) OR (b is:starred))"), [
-        "(-Any:a | -is:read)",
-        "(-Any:b | -is:starred)"
-    ]);
+    assert_eq!(groups("-((a is:read) OR (b is:starred))"), ["(-Any:a | -is:read)", "(-Any:b | -is:starred)"]);
     assert_eq!(groups("x -(in:all y)"), ["(-in:all | -Any:y)"]);
 }
 

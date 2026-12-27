@@ -26,17 +26,55 @@ use crate::url::{cid_for_sending, is_cid_url};
 /// Elements kept from the HTML. Everything else loses its tags and keeps its
 /// text (scripts, styles and titles lose that too).
 const KEPT_TAGS: &[&str] = &[
-    "a", "b", "strong", "i", "em", "s", "strike", "del", "code", "tt", "span", "font", "img", "br", "hr", "p", "div",
-    "center", "section", "article", "ul", "ol", "li", "dl", "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6",
-    "blockquote", "pre", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption",
+    "a",
+    "b",
+    "strong",
+    "i",
+    "em",
+    "s",
+    "strike",
+    "del",
+    "code",
+    "tt",
+    "span",
+    "font",
+    "img",
+    "br",
+    "hr",
+    "p",
+    "div",
+    "center",
+    "section",
+    "article",
+    "ul",
+    "ol",
+    "li",
+    "dl",
+    "dt",
+    "dd",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "blockquote",
+    "pre",
+    "table",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "td",
+    "th",
+    "caption",
 ];
 
 /// Elements that end the paragraph before them and start a new one after.
 const PARAGRAPHS: &[&str] = &["p", "section", "article", "dl", "table"];
 
 /// Elements whose text is on lines of its own, without a blank line around.
-const LINES: &[&str] =
-    &["div", "center", "li", "dt", "dd", "tr", "td", "th", "caption", "thead", "tbody", "tfoot"];
+const LINES: &[&str] = &["div", "center", "li", "dt", "dd", "tr", "td", "th", "caption", "thead", "tbody", "tfoot"];
 
 /// A draft's HTML as Markdown.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -243,7 +281,8 @@ impl Reader<'_> {
                 self.end_paragraph();
                 let quoted = blocks_of(&element.children, &style, keeps_space, self.images).join("\n\n");
                 if !quoted.is_empty() {
-                    let lines = quoted.lines().map(|line| if line.is_empty() { ">".into() } else { format!("> {line}") });
+                    let lines =
+                        quoted.lines().map(|line| if line.is_empty() { ">".into() } else { format!("> {line}") });
                     self.blocks.push(lines.collect::<Vec<String>>().join("\n"));
                 }
             }
@@ -327,8 +366,10 @@ impl Reader<'_> {
             .filter(|c| !matches!(c, '[' | ']' | '\\'))
             .map(|c| if c.is_whitespace() { ' ' } else { c })
             .collect();
-        let width = element.attribute("width").and_then(|width| width.trim().trim_end_matches("px").parse::<u32>().ok());
-        let size = width.filter(|width| (1..=MAX_IMAGE_WIDTH).contains(width)).map(|width| format!("{{width={width}}}"));
+        let width =
+            element.attribute("width").and_then(|width| width.trim().trim_end_matches("px").parse::<u32>().ok());
+        let size =
+            width.filter(|width| (1..=MAX_IMAGE_WIDTH).contains(width)).map(|width| format!("{{width={width}}}"));
         let markdown = format!("![{}]({destination}){}", alt.trim(), size.unwrap_or_default());
         self.add(Piece::Image(markdown, style.clone()));
     }
@@ -534,7 +575,11 @@ fn tidy_line(line: &[Piece]) -> Vec<Piece> {
                 let after = parts.get(index + 1).and_then(Option::as_ref).map(Piece::style);
                 let style = before.zip(after).map(|(before, after)| {
                     // A space between two words of code belongs to it.
-                    if before == after { before.clone() } else { before.common(after) }
+                    if before == after {
+                        before.clone()
+                    } else {
+                        before.common(after)
+                    }
                 });
                 Piece::Text(" ".to_string(), style.unwrap_or_default())
             }
@@ -663,7 +708,8 @@ fn line_markdown(line: &[Piece], care: Care) -> String {
             !same(index.checked_sub(1)) && !same(Some(index + 1))
         };
         if let Piece::Text(text, style) = piece {
-            if let Some(address) = style.link.as_ref().filter(|link| alone(link)).and_then(|link| autolink(text, link)) {
+            if let Some(address) = style.link.as_ref().filter(|link| alone(link)).and_then(|link| autolink(text, link))
+            {
                 let marks = Style { link: None, ..style.clone() }.marks(emphasised);
                 switch(&mut out, &mut open, marks);
                 out.push_str(&address);
@@ -831,7 +877,8 @@ mod tests {
             "===",
             "---",
         ] {
-            for html in [format!("<div>{text}</div>"), format!("<div>x</div><div>{text}</div>"), format!("<li>{text}</li>")]
+            for html in
+                [format!("<div>{text}</div>"), format!("<div>x</div><div>{text}</div>"), format!("<li>{text}</li>")]
             {
                 let written = markdown(&html);
                 let sent = markdown_to_email(&written).html;
@@ -855,7 +902,10 @@ mod tests {
     /// Marks that Markdown would not read as marks are given up, not shown.
     #[test]
     fn emphasis_that_cannot_be_written_is_dropped() {
-        assert_eq!(markdown("<b>Hel</b>lo <b> spaced </b>out <b>a</b><b><i>b</i></b>"), "**Hel**lo **spaced** out **a*b***");
+        assert_eq!(
+            markdown("<b>Hel</b>lo <b> spaced </b>out <b>a</b><b><i>b</i></b>"),
+            "**Hel**lo **spaced** out **a*b***"
+        );
         assert_eq!(markdown("<p><b>Note:</b>text</p>"), "Note\\:text");
         assert_eq!(markdown("<b><div>one</div><div>two</div></b>"), "**one**\n**two**");
     }

@@ -126,7 +126,8 @@ fn an_alias_that_is_the_accounts_own_address_spelled_the_other_way_goes() {
         )
         .unwrap();
         let default = is_default.then_some(PUNYCODE);
-        db.execute("UPDATE account SET default_from = ?2 WHERE id = ?1", rusqlite::params![account.0, default]).unwrap();
+        db.execute("UPDATE account SET default_from = ?2 WHERE id = ?1", rusqlite::params![account.0, default])
+            .unwrap();
         drop(db);
 
         let store = Store::open(dir.path()).unwrap();

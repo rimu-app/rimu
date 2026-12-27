@@ -233,9 +233,12 @@ impl Restore<'_> {
     fn known_templates(&self) -> Result<HashMap<String, TemplateContent>> {
         let mut stmt = self.tx.prepare("SELECT id, name_key, subject, markdown, key FROM template")?;
         let rows = stmt
-            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, [row.get(2)?, row.get(3)?, row.get(4)?])))?
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, [row.get(2)?, row.get(3)?, row.get(4)?]))
+            })?
             .collect::<rusqlite::Result<Vec<(i64, String, [String; 3])>>>()?;
-        let mut keys = self.tx.prepare("SELECT filename, key FROM template_file WHERE template_id = ?1 ORDER BY position, id")?;
+        let mut keys =
+            self.tx.prepare("SELECT filename, key FROM template_file WHERE template_id = ?1 ORDER BY position, id")?;
         let mut known = HashMap::new();
         for (id, name_key, [subject, markdown, key]) in rows {
             let files = keys

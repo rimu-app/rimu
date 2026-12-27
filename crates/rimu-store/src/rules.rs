@@ -1026,7 +1026,8 @@ mod tests {
 
     #[test]
     fn a_deleted_rule_comes_back_at_its_place_among_the_rules_there_are() {
-        let named = |account, label, name: &str| RuleDraft { name: name.into(), enabled: false, ..draft(account, label) };
+        let named =
+            |account, label, name: &str| RuleDraft { name: name.into(), enabled: false, ..draft(account, label) };
         // The rule deleted, what then happens to the others, and the order with the rule back.
         type Change = fn(&Store, AccountId, &[RuleId]);
         let cases: [(usize, Change, &str); 7] = [

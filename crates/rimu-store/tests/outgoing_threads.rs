@@ -351,7 +351,8 @@ fn a_sent_draft_left_in_all_mail_alone_stays_out_of_the_conversation() {
     f.store.purge_orphans(f.account).unwrap();
     // Any other message with only an All Mail copy is shown as before.
     let archived = put(all, 6, Flags::SEEN, "archived@x", 240);
-    let shown: Vec<u64> = f.store.thread_messages(f.thread, None, None).unwrap().into_iter().map(|m| m.doc_id).collect();
+    let shown: Vec<u64> =
+        f.store.thread_messages(f.thread, None, None).unwrap().into_iter().map(|m| m.doc_id).collect();
     assert_eq!(shown, vec![first, archived]);
 }
 

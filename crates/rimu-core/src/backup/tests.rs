@@ -3,10 +3,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use rimu_store::{
-    AccountId, DraftContent, DraftId, Flags, Location, MailboxRole, OutboxState, StoreProblem,
-};
 use rimu_model::{Address, QuotedOriginal};
+use rimu_store::{AccountId, DraftContent, DraftId, Flags, Location, MailboxRole, OutboxState, StoreProblem};
 
 use super::*;
 use crate::{CoreError, Draft};

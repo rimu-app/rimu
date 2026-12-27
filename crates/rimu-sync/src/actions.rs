@@ -7,7 +7,8 @@ use async_imap::imap_proto::{Outcome, Response, ResponseCode, Status};
 use async_imap::Session;
 use rimu_core::Core;
 use rimu_store::{
-    AccountId, Action, ActionKind, Claim, Fenced, Flags, KnownUids, MailboxId, PassFence, Refused, StoreError, Superseded, ToSend,
+    AccountId, Action, ActionKind, Claim, Fenced, Flags, KnownUids, MailboxId, PassFence, Refused, StoreError,
+    Superseded, ToSend,
 };
 
 use crate::batches::{works, Flush, Work};
@@ -399,7 +400,9 @@ async fn send<S: ImapStream>(
                 Err(refused) => return Ok(refused),
             }
         }
-        ActionKind::SetFlags { .. } | ActionKind::AddLabel { .. } | ActionKind::RemoveLabel | ActionKind::Delete => None,
+        ActionKind::SetFlags { .. } | ActionKind::AddLabel { .. } | ActionKind::RemoveLabel | ActionKind::Delete => {
+            None
+        }
     };
     let opened = match open_to_change(session, selected, mailbox, &target.mailbox_name).await? {
         Ok(opened) => opened,
@@ -643,11 +646,17 @@ pub(crate) async fn copy_command<S: ImapStream>(
                 return match status {
                     Status::Ok => {
                         named.extend(copied_uid(outcome, uid));
-                        let copy = named.first().copied().flatten().filter(|first| named.iter().all(|n| n.as_ref() == Some(first)));
+                        let copy = named
+                            .first()
+                            .copied()
+                            .flatten()
+                            .filter(|first| named.iter().all(|n| n.as_ref() == Some(first)));
                         Ok(Sent::Applied(copy.filter(|copy| !known.includes(copy.uidvalidity, copy.uid))))
                     }
                     Status::No | Status::Bad => Ok(Sent::refused(text())),
-                    Status::PreAuth | Status::Bye => Err(SyncError::Protocol(format!("unexpected reply to UID {verb}"))),
+                    Status::PreAuth | Status::Bye => {
+                        Err(SyncError::Protocol(format!("unexpected reply to UID {verb}")))
+                    }
                 };
             }
             // Untagged EXPUNGE, EXISTS, FETCH and the like that arrive

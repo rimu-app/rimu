@@ -14,12 +14,12 @@
 //! The user's own keys need no learning (see `signer_keys.rs`).
 
 use rimu_crypto::{
-    autocrypt_key, pgp_signature_issuers, smime_content, verify_pgp, verify_smime, PgpKey, PgpOutcome, PgpUnchecked, PgpSigner,
-    SmimeOutcome, SmimeSigner,
+    autocrypt_key, pgp_signature_issuers, smime_content, verify_pgp, verify_smime, PgpKey, PgpOutcome, PgpSigner,
+    PgpUnchecked, SmimeOutcome, SmimeSigner,
 };
 use rimu_mime::{
-    autocrypt_headers, is_opaque_signed, no_extract, parse_message, signed_message, with_body_entity,
-    SignatureKind, SignedMessage,
+    autocrypt_headers, is_opaque_signed, no_extract, parse_message, signed_message, with_body_entity, SignatureKind,
+    SignedMessage,
 };
 use rimu_model::DocId;
 use rimu_store::{MergedPgpKey, NewPgpKey, PgpKeySource};
@@ -255,11 +255,7 @@ fn pgp_outcome_status(outcome: PgpOutcome, keys: &[SignerKey], from: &str) -> Si
         PgpOutcome::Valid(signer) => {
             let owners = key_owners(keys, &signer);
             if let Some((_, key_from)) = owners.iter().find(|(owner, _)| owner == from) {
-                SigningStatus::PgpValid {
-                    signer: from.to_string(),
-                    key_id: signer.key_id,
-                    key_from: *key_from,
-                }
+                SigningStatus::PgpValid { signer: from.to_string(), key_id: signer.key_id, key_from: *key_from }
             } else {
                 // Name an owner of the key; for a key nobody that it
                 // names has announced, the first address it names
@@ -319,11 +315,7 @@ impl Core {
     /// single sender, is stored with another sender than its `From`
     /// address (see `Core::listed_sender_is`), or is S/MIME on a system
     /// without an S/MIME backend.
-    pub fn signing_status_trusting(
-        &self,
-        doc_id: DocId,
-        extra_roots: &[Vec<u8>],
-    ) -> Result<Option<SigningStatus>> {
+    pub fn signing_status_trusting(&self, doc_id: DocId, extra_roots: &[Vec<u8>]) -> Result<Option<SigningStatus>> {
         let raw = self.raw_message(doc_id)?;
         let Some(from) = single_from(&raw) else { return Ok(None) };
         // The mark is shown beside the sender of the list row: none while

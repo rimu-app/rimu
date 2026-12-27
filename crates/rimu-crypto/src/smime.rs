@@ -171,7 +171,8 @@ mod apple {
                 (non_repudiation, CFBoolean::true_value().as_CFType()),
             ])
         });
-        let properties_ref = properties.as_ref().map_or(std::ptr::null(), |properties| properties.as_concrete_TypeRef());
+        let properties_ref =
+            properties.as_ref().map_or(std::ptr::null(), |properties| properties.as_concrete_TypeRef());
         // SAFETY: the identifier is the framework's own constant, and the
         // properties are null or a dictionary that is live for the call.
         let policy = unsafe { SecPolicyCreateWithProperties(kSecPolicyAppleSMIME.cast(), properties_ref) };
@@ -259,7 +260,8 @@ mod apple {
             | CMSSignerStatus::kCMSSignerInvalidIndex => return None,
         }
         trust.set_network_fetch_allowed(false).ok()?;
-        let roots: Vec<SecCertificate> = extra_roots.iter().filter_map(|der| SecCertificate::from_der(der).ok()).collect();
+        let roots: Vec<SecCertificate> =
+            extra_roots.iter().filter_map(|der| SecCertificate::from_der(der).ok()).collect();
         if !roots.is_empty() {
             trust.set_anchor_certificates(&roots).ok()?;
             trust.set_trust_anchor_certificates_only(false).ok()?;

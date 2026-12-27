@@ -186,7 +186,9 @@ impl Store {
                         continue;
                     }
                     let addresses: Vec<PgpKeyAddress> = addresses_of
-                        .query_map(params![fingerprint], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+                        .query_map(params![fingerprint], |row| {
+                            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                        })?
                         .collect::<rusqlite::Result<Vec<_>>>()?
                         .into_iter()
                         .filter_map(|(email, source)| {
@@ -260,7 +262,10 @@ mod tests {
         let ids_c = vec!["CCCCCCCCCCCCCCCC".to_string()];
         assert!(store.save_pgp_key(&key("FA", &ids_a, b"key a"), 10, &|_| None).unwrap());
         assert!(store.save_pgp_key(&key("FC", &ids_c, b"key c"), 20, &|_| None).unwrap());
-        assert!(!store.save_pgp_key(&key("FA", &ids_c, b"other bytes"), 30, &|_| None).unwrap(), "the first copy stays");
+        assert!(
+            !store.save_pgp_key(&key("FA", &ids_c, b"other bytes"), 30, &|_| None).unwrap(),
+            "the first copy stays"
+        );
 
         let found = store.pgp_keys_with_ids(&["BBBBBBBBBBBBBBBB".to_string()]).unwrap();
         assert_eq!(
@@ -268,7 +273,10 @@ mod tests {
             vec![StoredPgpKey {
                 fingerprint: "FA".into(),
                 key: b"key a".to_vec(),
-                addresses: vec![PgpKeyAddress { email: "anna@petrova.example".into(), source: PgpKeySource::Autocrypt }],
+                addresses: vec![PgpKeyAddress {
+                    email: "anna@petrova.example".into(),
+                    source: PgpKeySource::Autocrypt
+                }],
             }]
         );
         let both = store.pgp_keys_with_ids(&[ids_a[0].clone(), ids_a[1].clone(), ids_c[0].clone()]).unwrap();
@@ -337,7 +345,10 @@ mod tests {
         assert!(store.save_smime_certificate("Anna@Petrova.Example", b"short", 100, 1).unwrap());
         assert!(store.save_smime_certificate("anna@petrova.example", b"long", 900, 2).unwrap());
         assert!(!store.save_smime_certificate("anna@petrova.example", b"long", 900, 3).unwrap());
-        assert_eq!(store.smime_certificates("ANNA@petrova.example").unwrap(), vec![b"long".to_vec(), b"short".to_vec()]);
+        assert_eq!(
+            store.smime_certificates("ANNA@petrova.example").unwrap(),
+            vec![b"long".to_vec(), b"short".to_vec()]
+        );
         assert!(store.smime_certificates("other@petrova.example").unwrap().is_empty());
     }
 }

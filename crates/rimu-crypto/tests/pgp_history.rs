@@ -40,9 +40,10 @@ fn signed_by(outcome: PgpOutcome) -> Vec<String> {
 fn a_forged_key_signs_when_nothing_is_wrong_with_it() {
     // The plain case, so that the cases below fail for their own reason.
     let forge = forge();
-    let key = forge.public(vec![forge.user("Zoe <zoe@forge.example>", SHA256, year(2020), None)], vec![
-        forge.binding(year(2020), None),
-    ]);
+    let key = forge.public(
+        vec![forge.user("Zoe <zoe@forge.example>", SHA256, year(2020), None)],
+        vec![forge.binding(year(2020), None)],
+    );
     assert_eq!(signed_by(checked(&forge.signature(false, TEXT, mid(2024)), &key)), ["zoe@forge.example"]);
     assert_eq!(signed_by(checked(&forge.signature(true, TEXT, mid(2024)), &key)), ["zoe@forge.example"]);
     let other = forge.signature(true, b"another text", mid(2024));
@@ -54,13 +55,17 @@ fn a_sha1_self_signature_counts_for_nothing_whatever_date_it_claims() {
     // The certification says 2019, before SHA-1 was given up. A forger
     // writes any date, so the date does not bring the hash back.
     let forge = Forge::new(KeyType::Rsa(2048));
-    let key = forge.public(vec![forge.user("Old <old@forge.example>", HashAlgorithm::Sha1, year(2019) + 86_400 * 400, None)], vec![
-        forge.binding(year(2021), None),
-    ]);
+    let key = forge.public(
+        vec![forge.user("Old <old@forge.example>", HashAlgorithm::Sha1, year(2019) + 86_400 * 400, None)],
+        vec![forge.binding(year(2021), None)],
+    );
     assert!(PgpKey::from_bytes(&key).is_none(), "a key first seen today names nobody");
     let modern = forge.signature(false, TEXT, mid(2025));
     assert_eq!(checked(&modern, &key), PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood));
-    assert_eq!(checked(&forge.signature(true, TEXT, mid(2025)), &key), PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood));
+    assert_eq!(
+        checked(&forge.signature(true, TEXT, mid(2025)), &key),
+        PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood)
+    );
 
     // The same key signed again with SHA-256 names its owner.
     let renewed = forge.public(vec![forge.user("Old <old@forge.example>", SHA256, year(2024), None)], vec![]);
@@ -97,9 +102,10 @@ fn a_binding_that_ran_out_before_the_signature_signs_nothing() {
     // The key and the subkey never expire; the binding itself was good
     // for a year from January 2023.
     let forge = forge();
-    let key = forge.public(vec![forge.user("Zoe <zoe@forge.example>", SHA256, year(2020), None)], vec![
-        forge.binding(year(2023), Some(days(365))),
-    ]);
+    let key = forge.public(
+        vec![forge.user("Zoe <zoe@forge.example>", SHA256, year(2020), None)],
+        vec![forge.binding(year(2023), Some(days(365)))],
+    );
     assert_eq!(signed_by(checked(&forge.signature(true, TEXT, mid(2023)), &key)), ["zoe@forge.example"]);
     assert_eq!(
         checked(&forge.signature(true, TEXT, mid(2025)), &key),
@@ -139,7 +145,8 @@ const MEGABYTE: usize = 1024 * 1024;
 /// Inputs: the forge, the other user ids and subkey signatures of the
 /// key, and the size the key should have. Returns the padding user id.
 fn padding(forge: &Forge, users: &[SignedUser], on_subkey: &[Signature], size: usize) -> SignedUser {
-    let pad = |length: usize| forge.user(&format!("{} <pad@forge.example>", "p".repeat(length)), SHA256, year(2020), None);
+    let pad =
+        |length: usize| forge.user(&format!("{} <pad@forge.example>", "p".repeat(length)), SHA256, year(2020), None);
     let with = |user: SignedUser| {
         let mut all = users.to_vec();
         all.push(user);
@@ -164,7 +171,8 @@ fn a_revocation_is_kept_when_the_key_is_already_as_large_as_a_key_may_be() {
 
     // The owner's next copy says the subkey was stolen. With it the key
     // is over a megabyte.
-    let revoked = forge.public(vec![zoe.clone(), pad.clone()], vec![binding.clone(), forge.subkey_revocation(year(2026))]);
+    let revoked =
+        forge.public(vec![zoe.clone(), pad.clone()], vec![binding.clone(), forge.subkey_revocation(year(2026))]);
     assert!(revoked.len() > MEGABYTE);
     let stored = PgpKey::from_bytes_unnamed(&full).expect("the stored key");
     let news = PgpKey::from_bytes_unnamed(&revoked).expect("the copy with the revocation");
@@ -205,7 +213,8 @@ fn full(with_subkey: bool) -> Full {
     let binding = forge.binding(year(2020), None);
     let on_subkey = if with_subkey { vec![binding.clone()] } else { Vec::new() };
     let pad = padding(&forge, std::slice::from_ref(&zoe), &on_subkey, MEGABYTE - 40);
-    let stored = PgpKey::from_bytes_unnamed(&forge.public(vec![zoe.clone(), pad.clone()], on_subkey)).expect("the stored key");
+    let stored =
+        PgpKey::from_bytes_unnamed(&forge.public(vec![zoe.clone(), pad.clone()], on_subkey)).expect("the stored key");
     let message = forge.signature(true, TEXT, mid(2026));
     Full { forge, zoe, pad, binding, stored, message }
 }
@@ -268,9 +277,10 @@ fn a_back_signature_counts_only_while_it_is_itself_in_force() {
     // The binding and both keys are good throughout. The subkey's own
     // word that it belongs to the key was given in 2022 for a year.
     let forge = forge();
-    let key = forge.public(vec![forge.user("Zoe <zoe@forge.example>", SHA256, year(2020), None)], vec![
-        forge.binding_backed(year(2020), year(2022), Some(days(365))),
-    ]);
+    let key = forge.public(
+        vec![forge.user("Zoe <zoe@forge.example>", SHA256, year(2020), None)],
+        vec![forge.binding_backed(year(2020), year(2022), Some(days(365)))],
+    );
     let at = |made: u32| checked(&forge.signature(true, TEXT, made), &key);
     assert!(matches!(at(mid(2022)), PgpOutcome::Valid(_)));
     assert_eq!(at(mid(2021)), PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood), "before it was given");
@@ -288,8 +298,9 @@ fn a_back_signature_counts_only_while_it_is_itself_in_force() {
 /// read back.
 fn marks(forge: &Forge, key: &PgpKey) -> [bool; 3] {
     let Some(key) = PgpKey::from_bytes_unnamed(&key.to_bytes()) else { return [false; 3] };
-    [mid(2023), mid(2024), mid(2026)]
-        .map(|made| matches!(verify_pgp(TEXT, &forge.signature(true, TEXT, made), std::slice::from_ref(&key)), PgpOutcome::Valid(_)))
+    [mid(2023), mid(2024), mid(2026)].map(|made| {
+        matches!(verify_pgp(TEXT, &forge.signature(true, TEXT, made), std::slice::from_ref(&key)), PgpOutcome::Valid(_))
+    })
 }
 
 #[test]
@@ -342,11 +353,10 @@ fn a_history_that_does_not_fit_gives_no_mark_at_all() {
     // from the time without leave, and not the others on half a history.
     let Full { forge, zoe, binding, stored, .. } = full(true);
     let big = forge.user(&format!("{} <big@forge.example>", "b".repeat(70_000)), SHA256, year(2026), None);
-    let both = forge.public(vec![zoe, big], vec![
-        binding,
-        forge.binding_without_signing(year(2024)),
-        forge.binding(year(2025), None),
-    ]);
+    let both = forge.public(
+        vec![zoe, big],
+        vec![binding, forge.binding_without_signing(year(2024)), forge.binding(year(2025), None)],
+    );
     let merged = stored.merged_with(&PgpKey::from_bytes_unnamed(&both).expect("the newer copy"));
     assert_eq!(marks(&forge, &merged), [false, false, false]);
 }

@@ -98,8 +98,7 @@ pub fn scan_type(kind: ScanKind, data: &[u8]) -> Option<&'static str> {
         ScanKind::Picture => {
             let header = picture_header(data)?;
             let pixels = u64::from(header.width) * u64::from(header.height);
-            let readable =
-                header.width.min(header.height) >= MIN_SIDE && (MIN_PIXELS..=MAX_PIXELS).contains(&pixels);
+            let readable = header.width.min(header.height) >= MIN_SIDE && (MIN_PIXELS..=MAX_PIXELS).contains(&pixels);
             readable.then_some(header.mime)
         }
     }
@@ -199,7 +198,9 @@ mod tests {
         assert!(has_little_text(""));
         let marks: String = (1..200).map(|n| format!("Scanned with CamScanner\nPage {n} of 200\n")).collect();
         assert!(has_little_text(&marks));
-        assert!(!has_little_text("Dear Anna, please find the signed contract for the studio in Tbilisi attached. Regards"));
+        assert!(!has_little_text(
+            "Dear Anna, please find the signed contract for the studio in Tbilisi attached. Regards"
+        ));
         assert!(!has_little_text(&"契約書の内容を確認してください".repeat(5)));
     }
 

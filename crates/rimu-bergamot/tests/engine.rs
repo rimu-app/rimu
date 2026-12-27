@@ -27,8 +27,9 @@ fn translates_plain_text_and_keeps_html_tags() {
         return;
     };
     let engine = Engine::shared(2).expect("engine");
-    let plain =
-        engine.translate(std::slice::from_ref(&model), &["Привет! Как дела?", "Спасибо за письмо."], Markup::Plain).expect("plain");
+    let plain = engine
+        .translate(std::slice::from_ref(&model), &["Привет! Как дела?", "Спасибо за письмо."], Markup::Plain)
+        .expect("plain");
     assert_eq!(plain.len(), 2);
     assert!(plain[0].to_lowercase().contains("hello"), "{plain:?}");
     assert!(plain[1].to_lowercase().contains("thank"), "{plain:?}");

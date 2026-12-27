@@ -75,7 +75,10 @@ fn every_message_of_the_outbox_is_accounted_for() {
     for draft in removed.unsent.iter().map(|message| &message.content) {
         assert!(draft.markdown.contains(&format!("Body of {}", draft.subject)), "{draft:?}");
         assert_eq!((draft.to.as_slice(), draft.bcc.len()), (&["ann@example.com".to_string()][..], 1));
-        assert_eq!((draft.attachments[0].filename.as_str(), draft.attachments[0].data.as_slice()), ("notes.txt", &b"notes"[..]));
+        assert_eq!(
+            (draft.attachments[0].filename.as_str(), draft.attachments[0].data.as_slice()),
+            ("notes.txt", &b"notes"[..])
+        );
     }
     let named: Vec<(OutboxId, &str)> = removed.undelivered.iter().map(|m| (m.id, m.subject.as_str())).collect();
     assert_eq!(named, [(doubtful, "Doubtful"), (sending, "Sending")]);
@@ -84,7 +87,8 @@ fn every_message_of_the_outbox_is_accounted_for() {
     assert_eq!(store.drafts().unwrap().len(), 0, "no account has them");
     let left: Vec<_> = store.left_drafts().unwrap().into_iter().map(|left| (left.id, left.content)).collect();
     let unsent = removed.unsent.into_iter();
-    let expected: Vec<_> = unsent.map(|m| (m.draft, DraftContent { account: NO_ACCOUNT, from: None, ..m.content })).collect();
+    let expected: Vec<_> =
+        unsent.map(|m| (m.draft, DraftContent { account: NO_ACCOUNT, from: None, ..m.content })).collect();
     assert_eq!(left, expected);
 }
 
@@ -142,7 +146,8 @@ fn what_was_kept_is_there_after_a_restart() {
     assert_eq!(subjects(), ["Open", "Waiting"]);
     core.save_draft(Some(open), &content(other, "Open"), 2).unwrap();
     assert_eq!(subjects(), ["Waiting"]);
-    assert_eq!(core.drafts().unwrap().into_iter().map(|draft| (draft.account, draft.subject)).collect::<Vec<_>>(), [
-        (other, "Open".to_string())
-    ]);
+    assert_eq!(
+        core.drafts().unwrap().into_iter().map(|draft| (draft.account, draft.subject)).collect::<Vec<_>>(),
+        [(other, "Open".to_string())]
+    );
 }

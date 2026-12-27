@@ -21,8 +21,8 @@
 
 use std::io::Cursor;
 
-use pgp::composed::{Deserializable, Message, SignedPublicKey, SignedPublicSubKey};
 use pgp::composed::SignedKeyDetails;
+use pgp::composed::{Deserializable, Message, SignedPublicKey, SignedPublicSubKey};
 use pgp::packet::{RevocationCode, Signature, SignatureType};
 use pgp::ser::Serialize;
 use pgp::types::{Fingerprint, KeyDetails, Tag, Timestamp};
@@ -128,8 +128,11 @@ impl PgpKey {
         for user in &key.details.users {
             let by_primary =
                 |sig: &&Signature| sig.verify_certification(&key.primary_key, Tag::UserId, &user.id).is_ok();
-            let revoked =
-                user.signatures.iter().filter(|sig| sig.typ() == Some(SignatureType::CertRevocation)).any(|sig| by_primary(&sig));
+            let revoked = user
+                .signatures
+                .iter()
+                .filter(|sig| sig.typ() == Some(SignatureType::CertRevocation))
+                .any(|sig| by_primary(&sig));
             let spans: Vec<Span> = user
                 .signatures
                 .iter()
@@ -197,8 +200,10 @@ impl PgpKey {
             }
         }
         for theirs in &other.key.details.users {
-            let verified =
-                theirs.signatures.iter().filter(|sig| sig.verify_certification(primary, Tag::UserId, &theirs.id).is_ok());
+            let verified = theirs
+                .signatures
+                .iter()
+                .filter(|sig| sig.verify_certification(primary, Tag::UserId, &theirs.id).is_ok());
             match users.iter_mut().find(|ours| ours.id == theirs.id) {
                 Some(ours) => {
                     for sig in verified {
@@ -475,10 +480,7 @@ impl PgpKey {
             .direct_signatures
             .iter()
             .filter(|sig| sig.typ() == Some(SignatureType::Key) && sig.verify_key(primary).is_ok());
-        on_users
-            .chain(direct)
-            .filter(|sig| sig.created().is_some() && hash_accepted(sig))
-            .collect()
+        on_users.chain(direct).filter(|sig| sig.created().is_some() && hash_accepted(sig)).collect()
     }
 
     /// How good a subkey was for signing data at a moment, the primary
@@ -512,14 +514,12 @@ impl PgpKey {
             InForce::OnlyLater => return Standing::Unknown,
             InForce::RunOut | InForce::Nothing => return Standing::NotGood,
         };
-        let back_signed = binding
-            .embedded_signature()
-            .is_some_and(|back| {
-                hash_accepted(back)
-                    && back.created().is_some_and(|created| created <= at)
-                    && !signature_expired(back, u64::from(at.as_secs()))
-                    && back.verify_primary_key_binding(&sub.key, primary).is_ok()
-            });
+        let back_signed = binding.embedded_signature().is_some_and(|back| {
+            hash_accepted(back)
+                && back.created().is_some_and(|created| created <= at)
+                && !signature_expired(back, u64::from(at.as_secs()))
+                && back.verify_primary_key_binding(&sub.key, primary).is_ok()
+        });
         let expiry = binding.key_expiration_time().and_then(|duration| duration.as_secs());
         if binding.key_flags().sign() && back_signed && in_lifetime(sub.key.created_at(), expiry, at) {
             Standing::Good

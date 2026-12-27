@@ -26,22 +26,20 @@ const NINA_KEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-nin
 const NINA_RENEWED: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-nina-renewed.key");
 const PGP_NINA: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-nina.eml");
 const IVAN_SECOND_SUBKEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-ivan-second-subkey.key");
-const PGP_IVAN_SECOND_SUBKEY: &[u8] =
-    include_bytes!("../../rimu-crypto/tests/fixtures/pgp-ivan-second-subkey.eml");
+const PGP_IVAN_SECOND_SUBKEY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-ivan-second-subkey.eml");
 const READER_SECRET: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/pgp-reader.secret.key");
 const SMIME_ENCRYPT_ONLY: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-encrypt-only.eml");
-const SMIME_OPAQUE_ATTACHMENT: &[u8] =
-    include_bytes!("../../rimu-crypto/tests/fixtures/smime-opaque-attachment.eml");
+const SMIME_OPAQUE_ATTACHMENT: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-opaque-attachment.eml");
 const SMIME_ROOT: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-ca.der");
 const SMIME_SIGNED: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-signed.eml");
 const SMIME_OPAQUE: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-opaque.eml");
-const SMIME_OPAQUE_INNER_FROM: &[u8] =
-    include_bytes!("../../rimu-crypto/tests/fixtures/smime-opaque-inner-from.eml");
+const SMIME_OPAQUE_INNER_FROM: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-opaque-inner-from.eml");
 const SMIME_OTHER_ADDRESS: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-other-address.eml");
 const SMIME_EXPIRED: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-expired.eml");
 
 /// Gmail's word that a message came from petrova.example.
-const VOUCHED: &str = "Authentication-Results: mx.google.com;\r\n       dkim=pass header.i=@petrova.example;\r\n       \
+const VOUCHED: &str =
+    "Authentication-Results: mx.google.com;\r\n       dkim=pass header.i=@petrova.example;\r\n       \
      dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=petrova.example\r\n";
 
 /// Put header lines in front of a message.
@@ -257,7 +255,10 @@ fn a_key_does_not_speak_for_an_address_that_never_announced_it() {
     let doc = f.inbox(&with_headers(VOUCHED, PGP_TWO_ADDRESSES));
     assert_eq!(
         f.signature(doc),
-        Some(SigningStatus::OtherAddress { signer: "team@petrova.example".into(), from: "mira@petrova.example".into() })
+        Some(SigningStatus::OtherAddress {
+            signer: "team@petrova.example".into(),
+            from: "mira@petrova.example".into()
+        })
     );
     // Mail in Junk and mail nobody vouches for do not make mira@ an owner.
     let junk = f.junk;
@@ -305,7 +306,8 @@ fn news_of_a_known_key_is_kept_and_older_mail_does_not_undo_it() {
 #[test]
 fn a_signature_needs_one_sender() {
     let mut f = Fixture::new();
-    let two = replaced(PGP_AUTOCRYPT, "From: Anna Petrova <anna@petrova.example>", "From: anna@petrova.example, x@y.example");
+    let two =
+        replaced(PGP_AUTOCRYPT, "From: Anna Petrova <anna@petrova.example>", "From: anna@petrova.example, x@y.example");
     let doc = f.inbox(&with_headers(VOUCHED, &two));
     assert_eq!(f.signature(doc), None);
     // Two From fields: readers disagree about which one counts.
@@ -341,7 +343,10 @@ fn two_from_fields_are_nobodys_verified_mail() {
     // And such a message teaches no key.
     let key = base64::engine::general_purpose::STANDARD.encode(ANNA_KEY);
     let announce = format!("Autocrypt: addr=anna@petrova.example; keydata={key}\r\n");
-    f.inbox(&with_headers(&announce, &with_headers("From: x@y.example\r\n", &with_headers(VOUCHED, html.replace("<one@", "<three@").as_bytes()))));
+    f.inbox(&with_headers(
+        &announce,
+        &with_headers("From: x@y.example\r\n", &with_headers(VOUCHED, html.replace("<one@", "<three@").as_bytes())),
+    ));
     let signed = f.inbox(&with_headers(VOUCHED, PGP_SIGNED));
     assert_eq!(f.signature(signed), Some(SigningStatus::NoKey { from: "anna@petrova.example".into() }));
 }
@@ -523,7 +528,8 @@ mod smime {
         let doc = f.inbox(SMIME_OPAQUE_ATTACHMENT);
         assert!(matches!(f.signature(doc), Some(SigningStatus::SmimeValid { .. })));
         let details = f.core.message_details(doc).unwrap();
-        let names: Vec<&str> = details.attachments.iter().filter_map(|attachment| attachment.filename.as_deref()).collect();
+        let names: Vec<&str> =
+            details.attachments.iter().filter_map(|attachment| attachment.filename.as_deref()).collect();
         assert_eq!(names, ["terms.txt"]);
         let file = f.core.attachment(doc, 0).unwrap().expect("the file");
         assert_eq!(String::from_utf8_lossy(&file.data).trim(), "Net 14 days.");
@@ -535,7 +541,10 @@ mod smime {
     fn a_wrapped_message_with_two_from_fields_has_no_verified_sender() {
         let mut f = Fixture::new();
         f.core.set_remote_sender("anna@petrova.example", true).unwrap();
-        let doc = f.inbox(&with_headers("From: Boss <boss@bank.example>\r\n", &with_headers(VOUCHED, SMIME_OPAQUE_INNER_FROM)));
+        let doc = f.inbox(&with_headers(
+            "From: Boss <boss@bank.example>\r\n",
+            &with_headers(VOUCHED, SMIME_OPAQUE_INNER_FROM),
+        ));
         assert_eq!(f.signature(doc), None);
         let rendered = f.core.render_message(doc, false).unwrap();
         assert_eq!(rendered.sender_trust, SenderTrust::NotVerified);
@@ -548,7 +557,14 @@ mod smime {
         // The provider vouches for Anna's domain; the part inside claims
         // a verdict for bank.example, which nobody reads.
         f.core.set_remote_sender("boss@bank.example", true).unwrap();
-        let vouched = f.inbox(&with_headers(VOUCHED, &replaced(SMIME_OPAQUE_INNER_FROM, "Subject: Signed with S/MIME", "Subject: Signed with S/MIME\r\nMessage-ID: <vouched@petrova.example>")));
+        let vouched = f.inbox(&with_headers(
+            VOUCHED,
+            &replaced(
+                SMIME_OPAQUE_INNER_FROM,
+                "Subject: Signed with S/MIME",
+                "Subject: Signed with S/MIME\r\nMessage-ID: <vouched@petrova.example>",
+            ),
+        ));
         let rendered = f.core.render_message(vouched, false).unwrap();
         assert_eq!(rendered.sender.as_deref(), Some("anna@petrova.example"));
         assert_eq!(rendered.sender_trust, SenderTrust::Verified);

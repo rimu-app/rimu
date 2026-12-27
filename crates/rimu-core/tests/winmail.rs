@@ -173,8 +173,7 @@ fn a_signature_over_a_winmail_file_still_holds() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let entity = signable_entity(&raw);
     let signature = sign_pgp(&key, &entity, now as u32).unwrap();
-    let signed =
-        signed_multipart(&raw, &entity, SignatureKind::Pgp, signature.micalg, signature.armored.as_bytes());
+    let signed = signed_multipart(&raw, &entity, SignatureKind::Pgp, signature.micalg, signature.armored.as_bytes());
     let doc = core.ingest(&at(inbox, 1), &signed).unwrap().doc_id;
     let public = key.public_armored();
     assert_eq!(core.add_sender_key(public.as_bytes(), "anna@example.com").unwrap(), SenderKeyImport::Added);

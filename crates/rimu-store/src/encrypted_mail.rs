@@ -141,9 +141,7 @@ impl Store {
         if ids.is_empty() {
             return Ok(());
         }
-        self.write(|tx| {
-            ids.iter().try_for_each(|id| write_source(tx, *id as i64, TextSource::Plain))
-        })
+        self.write(|tx| ids.iter().try_for_each(|id| write_source(tx, *id as i64, TextSource::Plain)))
     }
 
     /// The messages marked as encrypted, oldest id first.
@@ -333,8 +331,14 @@ mod tests {
         };
         assert!(store.relist_message(id, &closed, TextSource::Outside).unwrap());
         let summary = store.summaries(&[id]).unwrap().remove(0);
-        assert_eq!((summary.subject.as_str(), summary.preview.as_str(), summary.has_attachments), ("...", "Encrypted message", false));
-        assert!(!store.relist_message(id + 100, &closed, TextSource::Outside).unwrap(), "an unknown message is ignored");
+        assert_eq!(
+            (summary.subject.as_str(), summary.preview.as_str(), summary.has_attachments),
+            ("...", "Encrypted message", false)
+        );
+        assert!(
+            !store.relist_message(id + 100, &closed, TextSource::Outside).unwrap(),
+            "an unknown message is ignored"
+        );
     }
 
     #[test]

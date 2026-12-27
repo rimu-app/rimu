@@ -47,8 +47,28 @@ pub(crate) const CELL_BREAK: &str = "<br>";
 /// Elements kept from the clipboard's HTML. Everything else loses its tags
 /// and keeps its text (scripts, styles and titles lose that too).
 const KEPT_TAGS: &[&str] = &[
-    "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", "br", "p", "div", "ul", "ol", "li", "h1", "h2",
-    "h3", "h4", "h5", "h6", "blockquote", "pre",
+    "table",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "td",
+    "th",
+    "caption",
+    "br",
+    "p",
+    "div",
+    "ul",
+    "ol",
+    "li",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "blockquote",
+    "pre",
 ];
 
 /// Elements that end the paragraph before them and start a new one after.

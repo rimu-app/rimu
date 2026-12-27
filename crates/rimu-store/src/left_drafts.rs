@@ -254,7 +254,15 @@ impl Store {
                 "INSERT INTO left_draft_attachment (draft_id, ord, filename, mime, inline_cid, content_hash,
                                                     reduce_file_size)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![id.0, ord as i64, file.filename, file.mime, file.inline_cid, &hash.0[..], file.reduce_file_size],
+                params![
+                    id.0,
+                    ord as i64,
+                    file.filename,
+                    file.mime,
+                    file.inline_cid,
+                    &hash.0[..],
+                    file.reduce_file_size
+                ],
             )?;
         }
         Ok(())

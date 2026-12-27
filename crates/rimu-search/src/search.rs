@@ -370,8 +370,7 @@ impl SearchIndex {
         let reach = &reach;
         let want = (opts.offset + opts.limit).max(1);
         let build_opts = BuildOptions { prefix_last: true };
-        let accounts =
-            if pq.names_accounts() { indexed_accounts(&searcher, self.fields.account)? } else { Vec::new() };
+        let accounts = if pq.names_accounts() { indexed_accounts(&searcher, self.fields.account)? } else { Vec::new() };
 
         // Lexical retrieval. The query is also built in semantic mode, for
         // its highlight terms.

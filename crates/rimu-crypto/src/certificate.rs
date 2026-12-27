@@ -197,7 +197,9 @@ pub(crate) fn issuer_name(certificate: &Certificate) -> String {
                 .or_else(|_| {
                     value.decode_as::<x509_cert::der::asn1::PrintableStringRef<'_>>().map(|s| s.as_str().to_string())
                 })
-                .or_else(|_| value.decode_as::<x509_cert::der::asn1::Ia5StringRef<'_>>().map(|s| s.as_str().to_string()))
+                .or_else(|_| {
+                    value.decode_as::<x509_cert::der::asn1::Ia5StringRef<'_>>().map(|s| s.as_str().to_string())
+                })
                 .or_else(|_| {
                     value.decode_as::<x509_cert::der::asn1::TeletexStringRef<'_>>().map(|s| s.as_str().to_string())
                 })
@@ -208,7 +210,6 @@ pub(crate) fn issuer_name(certificate: &Certificate) -> String {
     };
     attribute(ORGANIZATION).or_else(|| attribute(COMMON_NAME)).unwrap_or_default()
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -246,7 +247,8 @@ mod tests {
         assert!(named.emails.is_empty() && !named.all_read);
 
         // The controls: an ordinary address, and a certificate with none.
-        let ordinary = named_addresses(&Certificate::from_der(include_bytes!("../tests/fixtures/smime-signer-ok.der")).unwrap());
+        let ordinary =
+            named_addresses(&Certificate::from_der(include_bytes!("../tests/fixtures/smime-signer-ok.der")).unwrap());
         assert_eq!((ordinary.emails, ordinary.all_read), (vec!["signer@rimu.example".to_string()], true));
         let none = named_addresses(&Certificate::from_der(include_bytes!("../tests/fixtures/smime-ca.der")).unwrap());
         assert!(none.emails.is_empty() && none.all_read);

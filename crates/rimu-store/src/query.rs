@@ -473,7 +473,8 @@ impl Store {
     /// Returns the ids.
     pub fn unindexed(&self, limit: usize) -> Result<Vec<DocId>> {
         self.read(|conn| {
-            let mut stmt = conn.prepare_cached("SELECT id, content_hash FROM message WHERE indexed = 0 ORDER BY id DESC")?;
+            let mut stmt =
+                conn.prepare_cached("SELECT id, content_hash FROM message WHERE indexed = 0 ORDER BY id DESC")?;
             let mut rows = stmt.query([])?;
             let mut ids = Vec::new();
             while ids.len() < limit {

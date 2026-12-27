@@ -38,7 +38,8 @@ const SMIME_HTML: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime
 const SMIME_HTML_GCM: &[u8] = include_bytes!("../../rimu-crypto/tests/fixtures/smime-encrypted-html-gcm.eml");
 
 /// Gmail's word that a message came from petrova.example.
-const VOUCHED: &str = "Authentication-Results: mx.google.com;\r\n       dkim=pass header.i=@petrova.example;\r\n       \
+const VOUCHED: &str =
+    "Authentication-Results: mx.google.com;\r\n       dkim=pass header.i=@petrova.example;\r\n       \
      dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=petrova.example\r\n";
 
 /// The reader's account address.
@@ -52,7 +53,6 @@ fn acct(core: &Core, email: &str) -> AccountId {
     let accounts = core.store().accounts().unwrap();
     accounts.iter().find(|account| account.email == email).unwrap_or_else(|| panic!("no account {email}")).id
 }
-
 
 /// Put header lines in front of a message.
 fn with_headers(headers: &str, raw: &[u8]) -> Vec<u8> {

@@ -1,9 +1,7 @@
 //! What is kept about the copies of a move without `MOVE`, and for how long.
 
 use rimu_model::ParsedMessage;
-use rimu_store::{
-    AccountId, Action, Flags, Location, MailboxId, MailboxRole, ServerPlace, Store, SyncCursor,
-};
+use rimu_store::{AccountId, Action, Flags, Location, MailboxId, MailboxRole, ServerPlace, Store, SyncCursor};
 
 /// A store with message 1 in the Inbox (UID 5) and an empty Archive, both
 /// numbered 1, and the message's move to Archive queued. Returns it with the

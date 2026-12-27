@@ -72,12 +72,9 @@ fn octet_stream_falls_back_to_extension() {
 
 #[test]
 fn unsupported_media_types() {
-    for (m, f) in [
-        ("image/png", "a.png"),
-        ("audio/mpeg", "a.mp3"),
-        ("video/mp4", "a.mp4"),
-        ("application/x-gzip", "a.gz"),
-    ] {
+    for (m, f) in
+        [("image/png", "a.png"), ("audio/mpeg", "a.mp3"), ("video/mp4", "a.mp4"), ("application/x-gzip", "a.gz")]
+    {
         assert!(!is_supported(m, Some(f)), "{m}");
         assert_eq!(extract_text(b"hello", m, Some(f), &Limits::default()), None);
     }

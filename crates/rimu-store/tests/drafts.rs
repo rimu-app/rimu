@@ -172,7 +172,8 @@ fn the_reduce_file_size_choice_of_each_attachment_is_saved_and_changed() {
         reduce_file_size,
         data: name.as_bytes().to_vec(),
     };
-    let first = DraftContent { attachments: vec![file("a.png", true), file("b.png", false)], ..content(account, "Photos") };
+    let first =
+        DraftContent { attachments: vec![file("a.png", true), file("b.png", false)], ..content(account, "Photos") };
     let id = store.save_draft(None, &first, 100).unwrap();
     assert_eq!(store.draft(id).unwrap(), first);
     let swapped = DraftContent { attachments: vec![file("a.png", false), file("b.png", true)], ..first.clone() };

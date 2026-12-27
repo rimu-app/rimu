@@ -294,9 +294,8 @@ async fn configured(
     source: ServersSource,
 ) -> Option<FoundServers> {
     let (http, wanted, reader) = (Arc::clone(http), wanted.clone(), address.clone());
-    let reading = tokio::task::spawn_blocking(move || {
-        published_servers(&sources::fetch(http.as_ref(), &url, &wanted)?, &reader)
-    });
+    let reading =
+        tokio::task::spawn_blocking(move || published_servers(&sources::fetch(http.as_ref(), &url, &wanted)?, &reader));
     let PublishedServers { servers, username } = reading.await.ok()??;
     Some(found(address, servers, username, source))
 }

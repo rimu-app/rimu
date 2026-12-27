@@ -226,11 +226,7 @@ fn has_html_part(msg: &Message<'_>) -> bool {
 /// ([`rimu_model::message_id_as_kept`]).
 fn id_list(value: Option<TextList<'_>>) -> Vec<String> {
     let Some(list) = value else { return Vec::new() };
-    list.iter()
-        .flat_map(|chunk| chunk.split_whitespace())
-        .map(message_id_as_kept)
-        .filter(|id| !id.is_empty())
-        .collect()
+    list.iter().flat_map(|chunk| chunk.split_whitespace()).map(message_id_as_kept).filter(|id| !id.is_empty()).collect()
 }
 
 /// Convert a parsed address header into owned [`Address`]es.
@@ -262,11 +258,7 @@ fn addresses(list: Option<AddressList<'_>>) -> Vec<Address> {
 /// own attachments), charged to the budget as it is collected. A body is
 /// transfer-decoded only when it is handed to the extractor; its size is
 /// measured without decoding.
-fn attachment_of(
-    file: &MessageFile<'_>,
-    extract: Extractor<'_>,
-    budget: &mut ExtractionBudget,
-) -> ParsedAttachment {
+fn attachment_of(file: &MessageFile<'_>, extract: Extractor<'_>, budget: &mut ExtractionBudget) -> ParsedAttachment {
     let MessageFile { part, inline } = file;
     let mime = part
         .content_type()

@@ -9,8 +9,8 @@ use rimu_mime::{
 use rimu_model::{Address, DocId, QuotedOriginal};
 use rimu_render::markdown_to_email;
 use rimu_store::{
-    AccountId, AttachedFile, DraftAttachment, DraftId, InviteKey, MailKind, NewOutgoing, OriginalMark, OutboxId, SentCopy,
-    SentMark, SignaturePlacement, StoredInviteAnswer,
+    AccountId, AttachedFile, DraftAttachment, DraftId, InviteKey, MailKind, NewOutgoing, OriginalMark, OutboxId,
+    SentCopy, SentMark, SignaturePlacement, StoredInviteAnswer,
 };
 
 use crate::actions::unix_now;
@@ -495,14 +495,8 @@ impl Core {
     ) -> Result<OutboxId> {
         let saved = saved.map(|saved| (saved, None));
         let source = QueueSource { saved, conversation: None, expected, attached };
-        let queued = self.queue_message_with(
-            draft,
-            source,
-            when,
-            now,
-            Signing::AsTheAccountSays,
-            &Footer::AsTheAccountSays,
-        )?;
+        let queued =
+            self.queue_message_with(draft, source, when, now, Signing::AsTheAccountSays, &Footer::AsTheAccountSays)?;
         // Without a revision to hold the draft to, a message is always queued.
         queued.ok_or_else(|| rimu_store::StoreError::NotFound("draft").into())
     }
@@ -537,9 +531,12 @@ impl Core {
             (SendTime::AfterUndo(undo_window), Some((saved, Some(read_at)))) => self
                 .store()
                 .enqueue_outgoing_replacing_version(&outgoing, saved, read_at, now, undo_window.as_secs() as i64)?,
-            (SendTime::AfterUndo(undo_window), Some((saved, None))) => {
-                Some(self.store().enqueue_outgoing_replacing(&outgoing, Some(saved), now, undo_window.as_secs() as i64)?)
-            }
+            (SendTime::AfterUndo(undo_window), Some((saved, None))) => Some(self.store().enqueue_outgoing_replacing(
+                &outgoing,
+                Some(saved),
+                now,
+                undo_window.as_secs() as i64,
+            )?),
             (SendTime::AfterUndo(undo_window), None) => {
                 Some(self.store().enqueue_outgoing_replacing(&outgoing, None, now, undo_window.as_secs() as i64)?)
             }

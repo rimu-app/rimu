@@ -140,7 +140,8 @@ mod tests {
         assert_eq!(encrypted_message(&pgp_mime(VERSION)), None);
         assert_eq!(encrypted_message(&pgp_mime(&format!("{VERSION}{DATA}{DATA}"))), None);
         // Another protocol is not ours to open.
-        let other = String::from_utf8(pgp_mime(&format!("{VERSION}{DATA}"))).unwrap().replace("pgp-encrypted\";", "x\";");
+        let other =
+            String::from_utf8(pgp_mime(&format!("{VERSION}{DATA}"))).unwrap().replace("pgp-encrypted\";", "x\";");
         assert!(!is_encrypted(other.as_bytes()));
         assert_eq!(encrypted_message(other.as_bytes()), None);
     }
@@ -163,7 +164,8 @@ mod tests {
         let unnamed = message("application/pkcs7-mime; name=smime.p7m");
         assert!(!is_encrypted(&unnamed));
         assert_eq!(encrypted_message(&unnamed), Some(EncryptedMessage::Smime { cms: vec![1, 2, 3], declared: false }));
-        for other in ["application/pkcs7-mime; smime-type=signed-data", "application/pkcs7-mime; smime-type=certs-only"] {
+        for other in ["application/pkcs7-mime; smime-type=signed-data", "application/pkcs7-mime; smime-type=certs-only"]
+        {
             assert!(!is_encrypted(&message(other)));
             assert_eq!(encrypted_message(&message(other)), None);
         }

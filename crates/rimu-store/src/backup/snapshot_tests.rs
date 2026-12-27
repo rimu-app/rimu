@@ -148,13 +148,8 @@ fn keys_learned_from_mail_are_left_out() {
     let store = Store::open(dir.path()).unwrap();
     for (number, source) in [crate::PgpKeySource::Autocrypt, crate::PgpKeySource::File].into_iter().enumerate() {
         let fingerprint = format!("{number:040}");
-        let key = crate::NewPgpKey {
-            fingerprint: &fingerprint,
-            key_ids: &[],
-            email: "a@example.com",
-            key: b"k",
-            source,
-        };
+        let key =
+            crate::NewPgpKey { fingerprint: &fingerprint, key_ids: &[], email: "a@example.com", key: b"k", source };
         store.save_pgp_key(&key, NOW, &|_| None).unwrap();
     }
     let snapshot = store.read(|conn| Ok(Snapshot::read(conn, &store.template_files))).unwrap();

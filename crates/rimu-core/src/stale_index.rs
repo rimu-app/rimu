@@ -76,16 +76,17 @@ impl Core {
         }
         let in_index = |has: fn(&StaleEntry) -> bool| entries.iter().filter(|e| has(e)).copied().collect::<Vec<_>>();
         let words = in_index(|entry| entry.keywords);
-        let words = self.delete_words(&words.iter().map(|entry| entry.doc).collect::<Vec<_>>()).and_then(|()| {
-            Ok(self.store.stale_removed(IndexKind::Keywords, &words)?)
-        });
+        let words = self
+            .delete_words(&words.iter().map(|entry| entry.doc).collect::<Vec<_>>())
+            .and_then(|()| Ok(self.store.stale_removed(IndexKind::Keywords, &words)?));
         let vectors = in_index(|entry| entry.vectors);
-        let vectors = self.delete_vectors(&vectors.iter().map(|entry| entry.doc).collect::<Vec<_>>()).and_then(|gone| {
-            if gone {
-                self.store.stale_removed(IndexKind::Vectors, &vectors)?;
-            }
-            Ok(())
-        });
+        let vectors =
+            self.delete_vectors(&vectors.iter().map(|entry| entry.doc).collect::<Vec<_>>()).and_then(|gone| {
+                if gone {
+                    self.store.stale_removed(IndexKind::Vectors, &vectors)?;
+                }
+                Ok(())
+            });
         words.and(vectors)
     }
 

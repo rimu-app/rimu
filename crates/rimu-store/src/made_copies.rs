@@ -168,7 +168,11 @@ pub(crate) fn exact_copy(
     let is_there = tx
         .prepare_cached("SELECT 1 FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2 AND message_id = ?3")?
         .exists(params![mailbox.0, uid, message])?;
-    if is_there { copy_at(tx, mailbox, uid) } else { Ok(None) }
+    if is_there {
+        copy_at(tx, mailbox, uid)
+    } else {
+        Ok(None)
+    }
 }
 
 /// Record through which copy a label is taken off, or was.
@@ -196,10 +200,11 @@ pub(crate) fn note_way(
 /// its mailbox, or `None` when none is recorded or it is gone.
 pub(crate) fn way_of(tx: &Transaction<'_>, removal: ActionId, message: i64) -> Result<Option<(MailboxId, CopyRow)>> {
     type Way = (Option<i64>, Option<u32>, Option<u32>);
-    let way: Way =
-        tx.query_row("SELECT via_mailbox_id, via_uid, via_uidvalidity FROM action WHERE id = ?1", [removal.0], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })?;
+    let way: Way = tx.query_row(
+        "SELECT via_mailbox_id, via_uid, via_uidvalidity FROM action WHERE id = ?1",
+        [removal.0],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
     let (Some(mailbox), Some(uid), uidvalidity) = way else { return Ok(None) };
     let mailbox = MailboxId(mailbox);
     Ok(exact_copy(tx, mailbox, uid, uidvalidity, message)?.map(|copy| (mailbox, copy)))

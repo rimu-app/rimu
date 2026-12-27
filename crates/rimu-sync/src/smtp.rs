@@ -689,7 +689,11 @@ mod tests {
         ) -> std::task::Poll<std::io::Result<usize>> {
             let taken = self.room.min(buf.len());
             self.room -= taken;
-            if taken == 0 { std::task::Poll::Pending } else { std::task::Poll::Ready(Ok(taken)) }
+            if taken == 0 {
+                std::task::Poll::Pending
+            } else {
+                std::task::Poll::Ready(Ok(taken))
+            }
         }
 
         fn poll_flush(
@@ -697,7 +701,11 @@ mod tests {
             _: &mut std::task::Context<'_>,
         ) -> std::task::Poll<std::io::Result<()>> {
             // What was taken in full is still on its way when there is no room left.
-            if self.room == 0 { std::task::Poll::Pending } else { std::task::Poll::Ready(Ok(())) }
+            if self.room == 0 {
+                std::task::Poll::Pending
+            } else {
+                std::task::Poll::Ready(Ok(()))
+            }
         }
 
         fn poll_shutdown(

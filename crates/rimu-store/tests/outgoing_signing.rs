@@ -12,8 +12,25 @@ fn fixture() -> (tempfile::TempDir, Store, AccountId) {
 }
 
 /// An outgoing message from the test account.
-fn mail<'a>(account: AccountId, raw: &'a [u8], rcpt_to: &'a [String], sign: Option<OutgoingSigning>) -> NewOutgoing<'a> {
-    NewOutgoing { account, raw, mail_from: "me@example.com", rcpt_to, subject: "Hi", thread_anchor: None, preview: "", sign, footer: None, marks: None, files: &[] }
+fn mail<'a>(
+    account: AccountId,
+    raw: &'a [u8],
+    rcpt_to: &'a [String],
+    sign: Option<OutgoingSigning>,
+) -> NewOutgoing<'a> {
+    NewOutgoing {
+        account,
+        raw,
+        mail_from: "me@example.com",
+        rcpt_to,
+        subject: "Hi",
+        thread_anchor: None,
+        preview: "",
+        sign,
+        footer: None,
+        marks: None,
+        files: &[],
+    }
 }
 
 #[test]

@@ -93,8 +93,7 @@ fn a_message_for_somebody_else_has_no_key() {
 /// Change one character in the middle of an armored message's base64.
 fn tampered(armored: &[u8]) -> Vec<u8> {
     let mut bytes = armored.to_vec();
-    let lines: Vec<usize> =
-        bytes.iter().enumerate().filter(|(_, byte)| **byte == b'\n').map(|(at, _)| at).collect();
+    let lines: Vec<usize> = bytes.iter().enumerate().filter(|(_, byte)| **byte == b'\n').map(|(at, _)| at).collect();
     let at = lines[lines.len() / 2] + 10;
     bytes[at] = if bytes[at] == b'A' { b'B' } else { b'A' };
     bytes
@@ -114,8 +113,8 @@ fn the_standard_packet_opens_and_a_changed_one_gives_nothing() {
     let public = SignedPublicKey::from_bytes(READER_PUBLIC).unwrap();
     let subkey = &public.public_subkeys[0];
     let text = b"Content-Type: text/plain\r\n\r\nMeet at nine.\r\n".repeat(200);
-    let mut builder = MessageBuilder::from_bytes("", text.clone())
-        .seipd_v1(rand::thread_rng(), SymmetricKeyAlgorithm::AES256);
+    let mut builder =
+        MessageBuilder::from_bytes("", text.clone()).seipd_v1(rand::thread_rng(), SymmetricKeyAlgorithm::AES256);
     builder.encrypt_to_key(rand::thread_rng(), subkey).unwrap();
     let encrypted = builder.to_vec(rand::thread_rng()).unwrap();
 
@@ -132,7 +131,10 @@ fn the_standard_packet_opens_and_a_changed_one_gives_nothing() {
     changed[at] ^= 0x01;
     assert_eq!(decrypt_pgp(&changed, &[reader()], &|_| Vec::new(), NOW), PgpDecryption::Damaged);
     // Cut short.
-    assert_eq!(decrypt_pgp(&encrypted[..encrypted.len() - 30], &[reader()], &|_| Vec::new(), NOW), PgpDecryption::Damaged);
+    assert_eq!(
+        decrypt_pgp(&encrypted[..encrypted.len() - 30], &[reader()], &|_| Vec::new(), NOW),
+        PgpDecryption::Damaged
+    );
 }
 
 #[test]
@@ -234,7 +236,8 @@ mod smime {
         let Some(EncryptedMessage::Smime { .. }) = encrypted_message(SIGNED_OPAQUE) else {
             // The signed sample says what it is, so it is not handed out.
             let body = SIGNED_OPAQUE.split(|byte| *byte == b'\n').skip_while(|line| line.len() > 1).skip(1);
-            let base64: Vec<u8> = body.flat_map(|line| line.iter().copied().filter(|byte| !byte.is_ascii_whitespace())).collect();
+            let base64: Vec<u8> =
+                body.flat_map(|line| line.iter().copied().filter(|byte| !byte.is_ascii_whitespace())).collect();
             use base64::Engine;
             let der = base64::engine::general_purpose::STANDARD.decode(base64).unwrap();
             assert!(!is_smime_encrypted(&der));

@@ -13,7 +13,10 @@
 use async_imap::types::Flag;
 use async_imap::Session;
 use rimu_core::Core;
-use rimu_store::{AccountId, Action, ActionId, CopiedMove, CopiedMoveId, KnownUids, LabelCopy, MailboxId, PassFence, Refused, ServerPlace};
+use rimu_store::{
+    AccountId, Action, ActionId, CopiedMove, CopiedMoveId, KnownUids, LabelCopy, MailboxId, PassFence, Refused,
+    ServerPlace,
+};
 
 use crate::actions::{blocking, copy_command, flush_lock, refusal, store, under_fence, CopiedUid, Opened, Sent};
 use crate::commands::{self, uid_fetch, uid_search};

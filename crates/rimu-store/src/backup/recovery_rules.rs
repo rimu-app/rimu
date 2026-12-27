@@ -92,10 +92,8 @@ pub(super) fn doubt_all(salvaged: &mut LocalData, backup: &mut LocalData, incomp
 /// by their keys; where one has none, if they are equal, or by their name
 /// if there are as many of that name on both sides, in their order.
 fn pair(old: &[RuleData], read: &[RuleData]) -> Vec<Option<usize>> {
-    let mut pairs: Vec<Option<usize>> = old
-        .iter()
-        .map(|rule| read.iter().position(|one| !rule.key.is_empty() && one.key == rule.key))
-        .collect();
+    let mut pairs: Vec<Option<usize>> =
+        old.iter().map(|rule| read.iter().position(|one| !rule.key.is_empty() && one.key == rule.key)).collect();
     let may_be = |old: &RuleData, new: &RuleData| old.key.is_empty() || new.key.is_empty();
     let is_equal = |old: &RuleData, new: &RuleData| {
         (&old.name, &old.match_mode) == (&new.name, &new.match_mode)

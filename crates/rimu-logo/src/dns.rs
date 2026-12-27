@@ -155,13 +155,7 @@ impl UdpResolver {
     /// record and the time allowed for the whole lookup, shared evenly among
     /// the servers not yet asked. Returns the records, or the last server's error ([`DnsError::Unavailable`] when
     /// there is no nameserver at all).
-    fn lookup<T>(
-        &self,
-        name: &str,
-        kind: u16,
-        read_data: ReadData<T>,
-        limit: Duration,
-    ) -> Result<Vec<T>, DnsError> {
+    fn lookup<T>(&self, name: &str, kind: u16, read_data: ReadData<T>, limit: Duration) -> Result<Vec<T>, DnsError> {
         let servers = self.nameservers();
         let question = Question { id: random_id(), name, kind };
         let packet = build_query(question.id, name, kind)?;
@@ -691,8 +685,7 @@ mod tests {
         let name = "_imaps._tcp.example.com";
         let target = [&[0, 1, 0, 2, 0x03, 0xE1, 4][..], b"imap", &[0xC0, 12 + 12]].concat();
         let none = record(&QUESTION, TYPE_SRV, &[0, 0, 0, 0, 0, 0, 0]);
-        let resolver =
-            UdpResolver::with_servers(vec![nameserver(vec![record(&QUESTION, TYPE_SRV, &target), none], 1)]);
+        let resolver = UdpResolver::with_servers(vec![nameserver(vec![record(&QUESTION, TYPE_SRV, &target), none], 1)]);
         let records = resolver.srv(name, Duration::from_secs(5)).unwrap();
         let imap = SrvRecord { priority: 1, weight: 2, port: 993, target: "imap.example.com".into() };
         assert_eq!(records, vec![imap, SrvRecord { priority: 0, weight: 0, port: 0, target: String::new() }]);
@@ -707,7 +700,8 @@ mod tests {
     fn mx_replies_without_records_or_with_bad_ones_are_refused() {
         assert_eq!(parse_answers(&mx_reply(OK, &[]), &MX_QUESTION, mx_data), Err(DnsError::NoRecords));
         assert_eq!(parse_answers(&mx_reply(0x8183, &[]), &MX_QUESTION, mx_data), Err(DnsError::NoRecords));
-        let unavailable = |result: Result<Vec<(u16, String)>, DnsError>| matches!(result, Err(DnsError::Unavailable(_)));
+        let unavailable =
+            |result: Result<Vec<(u16, String)>, DnsError>| matches!(result, Err(DnsError::Unavailable(_)));
         let short = record(&QUESTION, TYPE_MX, &[0, 10]);
         assert!(unavailable(parse_answers(&mx_reply(OK, &[short]), &MX_QUESTION, mx_data)), "no host");
         let overrun = record(&QUESTION, TYPE_MX, &[0, 10, 5, b'a']);

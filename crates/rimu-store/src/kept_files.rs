@@ -38,11 +38,7 @@ pub(crate) struct KeptFile {
 /// Inputs: the connection, the files and the time to note, Unix seconds.
 /// Accounts the database does not have are left open. A file listed already
 /// stays as it is.
-pub(crate) fn list_kept_files(
-    conn: &Connection,
-    files: &mut dyn Iterator<Item = KeptFile>,
-    now: i64,
-) -> Result<()> {
+pub(crate) fn list_kept_files(conn: &Connection, files: &mut dyn Iterator<Item = KeptFile>, now: i64) -> Result<()> {
     let mut insert = conn.prepare(
         "INSERT OR IGNORE INTO kept_file (content_hash, account_id, message_id, size, added_at)
          VALUES (?1, (SELECT id FROM account WHERE id = ?2), ?3, ?4, ?5)",
@@ -93,9 +89,8 @@ impl Store {
     /// kept files, which is so except after a recovery.
     pub fn kept_file_sizes(&self, account: AccountId) -> Result<std::collections::HashSet<u64>> {
         self.read(|conn| {
-            let mut stmt = conn.prepare_cached(
-                "SELECT DISTINCT size FROM kept_file WHERE account_id = ?1 OR account_id IS NULL",
-            )?;
+            let mut stmt =
+                conn.prepare_cached("SELECT DISTINCT size FROM kept_file WHERE account_id = ?1 OR account_id IS NULL")?;
             let sizes = stmt.query_map([account.0], |row| row.get::<_, i64>(0))?;
             Ok(sizes.map(|size| size.map(|size| size as u64)).collect::<rusqlite::Result<_>>()?)
         })

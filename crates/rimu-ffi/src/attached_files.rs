@@ -68,7 +68,14 @@ Subject: Plans\r\n\r\nWell?\r\n";
     fn file(name: &str, inline_cid: Option<&str>, reduce_file_size: bool) -> DraftFile {
         let data = name.repeat(10).into_bytes();
         let inline_cid = inline_cid.map(String::from);
-        DraftFile { filename: name.into(), mime: "image/png".into(), data, inline_cid, reduce_file_size, original: None }
+        DraftFile {
+            filename: name.into(),
+            mime: "image/png".into(),
+            data,
+            inline_cid,
+            reduce_file_size,
+            original: None,
+        }
     }
 
     /// A draft as the app sends it: a picture to be reduced is a smaller copy
@@ -133,7 +140,9 @@ Subject: Plans\r\n\r\nWell?\r\n";
             ("Cc", |draft, _, _| draft.cc = vec!["carol@example.com".into()]),
             ("Bcc", |draft, _, _| draft.bcc = vec!["hidden@example.com".into()]),
             ("the subject", |draft, _, _| draft.subject = "Re: \u{421}\u{447}\u{451}\u{442}  \u{2014} a, \"b\"".into()),
-            ("the Markdown", |draft, _, _| draft.markdown = "# A\n\n- *b*\n- [c](https://x.example)\n\n> d\n\n    e".into()),
+            ("the Markdown", |draft, _, _| {
+                draft.markdown = "# A\n\n- *b*\n- [c](https://x.example)\n\n> d\n\n    e".into()
+            }),
             ("the answer", |draft, asked, _| draft.in_reply_to = Some(asked)),
             ("the forward", |draft, asked, quoted| {
                 draft.forward_of = Some(asked);

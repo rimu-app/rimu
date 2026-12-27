@@ -78,10 +78,9 @@ impl StoreError {
             StoreError::Io { source, .. } => StoreProblem::of_io(source),
             StoreError::SchemaTooNew { .. } => Some(StoreProblem::NewerVersion),
             StoreError::Damaged(_) => Some(StoreProblem::Damaged),
-            StoreError::NotFound(_)
-            | StoreError::MovePending
-            | StoreError::NotDeletable
-            | StoreError::Corrupt(_) => None,
+            StoreError::NotFound(_) | StoreError::MovePending | StoreError::NotDeletable | StoreError::Corrupt(_) => {
+                None
+            }
         }
     }
 }

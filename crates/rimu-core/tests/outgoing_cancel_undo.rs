@@ -258,7 +258,8 @@ fn a_signature_rendered_by_an_earlier_version_is_cut_off_whole() {
         let what = format!("{queued_by:?}");
         let (_dir, core, account, forward) = forward_with_footer(TABLE_FOOTER, "Here it is.");
         let bare = {
-            let id = core.send(&Draft { adds_signature: Some(false), ..forward.clone() }, Duration::from_secs(600)).unwrap();
+            let id =
+                core.send(&Draft { adds_signature: Some(false), ..forward.clone() }, Duration::from_secs(600)).unwrap();
             let parts = both_parts(&core, id);
             assert!(core.store().cancel_outgoing(id).unwrap());
             parts
@@ -276,7 +277,9 @@ fn a_signature_rendered_by_an_earlier_version_is_cut_off_whole() {
         assert_eq!(counts(&original, &FOOTER_WORDS), [(1, 1); 3], "{what}: as queued");
         match queued_by {
             Queued::Now | Queued::Unrecorded => assert!(original.1.contains("<table style=\""), "{what}"),
-            Queued::EarlierMarkup => assert!(original.1.contains("<table>") && !original.1.contains("<td style"), "{what}"),
+            Queued::EarlierMarkup => {
+                assert!(original.1.contains("<table>") && !original.1.contains("<td style"), "{what}")
+            }
         }
 
         // Cancel: the signature is off the original, whole, and the box is ticked.
@@ -506,7 +509,8 @@ fn a_signature_with_mail_line_endings_is_cut_off_by_what_was_kept() {
         let footer = ["Footer test", "", "-- ", "Other contact", "", unused.as_str()].join(ending);
         let (_dir, core, _account, forward) = forward_with_footer(&footer, "Here it is.");
         let bare = {
-            let id = core.send(&Draft { adds_signature: Some(false), ..forward.clone() }, Duration::from_secs(600)).unwrap();
+            let id =
+                core.send(&Draft { adds_signature: Some(false), ..forward.clone() }, Duration::from_secs(600)).unwrap();
             let parts = both_parts(&core, id);
             assert!(core.store().cancel_outgoing(id).unwrap());
             parts
@@ -542,7 +546,8 @@ fn a_cancel_overtaken_by_another_is_no_failure() {
     let original = both_parts(&core, queued);
 
     let mut saved = None;
-    let late = core.outgoing_to_draft_observed(queued, &mut || saved = core.outgoing_to_draft(queued).unwrap()).unwrap();
+    let late =
+        core.outgoing_to_draft_observed(queued, &mut || saved = core.outgoing_to_draft(queued).unwrap()).unwrap();
     assert_eq!(late, None, "the message was gone");
     let saved = saved.expect("moved to Drafts");
     let drafts = core.store().drafts().unwrap();

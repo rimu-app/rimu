@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::fixture::NOW;
 use super::super::omissions::LostParts;
-use super::super::recovery::tests::{places, spoil_tables};
 use super::super::recovery::recover;
+use super::super::recovery::tests::{places, spoil_tables};
 use super::tests::{file, save};
 use crate::{Store, Template, TemplateId};
 
@@ -28,8 +28,7 @@ enum Step {
 }
 
 /// Everything in [`Step`].
-const STEPS: [Step; 6] =
-    [Step::Nothing, Step::Adds, Step::Renames, Step::Removes, Step::MakesAnew, Step::TakesName];
+const STEPS: [Step; 6] = [Step::Nothing, Step::Adds, Step::Renames, Step::Removes, Step::MakesAnew, Step::TakesName];
 
 /// The tables damaged together. The first is none of the templates' own.
 const DAMAGED: [&[&str]; 4] = [&["mailbox_message"], &["template"], &["template_file"], &["template", "template_file"]];
@@ -129,7 +128,13 @@ fn wrongs(number: usize) -> Vec<String> {
     let store = Store::open(&places.store).unwrap();
     let shared = file(&store, "shared");
     for name in ["A", "B"] {
-        save(&store, None, name, &format!("Text of {name}"), &[file(&store, &format!("file of {name}")), shared.clone()]);
+        save(
+            &store,
+            None,
+            name,
+            &format!("Text of {name}"),
+            &[file(&store, &format!("file of {name}")), shared.clone()],
+        );
     }
     save(&store, None, "C", "Text of C", &[]);
     store.back_up_now(&places.backups, NOW - 90_000).unwrap();

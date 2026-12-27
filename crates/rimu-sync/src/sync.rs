@@ -665,7 +665,8 @@ pub(crate) async fn sync_mailbox<S: ImapStream>(
     };
     // Both before the mailbox is opened: a flush beside this pass may record
     // a copy or have its last word on one from here on.
-    let (start, local) = blocking(|| Ok::<_, StoreError>((core.store().start_reading()?, core.store().mailbox_copies(mailbox)?)))?;
+    let (start, local) =
+        blocking(|| Ok::<_, StoreError>((core.store().start_reading()?, core.store().mailbox_copies(mailbox)?)))?;
     let status = match open_mailbox(core, &mailbox_fence, name, session).await? {
         Opening::Open(status) => status,
         Opening::Left => return Ok(Visit::Cut),

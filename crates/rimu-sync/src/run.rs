@@ -105,9 +105,11 @@ async fn send_reporting(
 ) -> Result<(SendReport, Option<String>)> {
     let report = Mutex::new(SendReport::default());
     let report_to = &report;
-    let sending = with_credential(credentials, |credential| async move {
-        send_outgoing(core, account, &credential, report_to).await
-    });
+    let sending =
+        with_credential(
+            credentials,
+            |credential| async move { send_outgoing(core, account, &credential, report_to).await },
+        );
     let result = sending.await;
     let report = *report.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     match result {
@@ -468,10 +470,8 @@ mod tests {
         let mut inbox = FakeMailbox { uidvalidity: 1, ..Default::default() };
         inbox.messages.insert(1, message("1@x", "First"));
         let drafts = FakeMailbox { attributes: "\\Drafts".into(), uidvalidity: 1, ..Default::default() };
-        let state: Mailboxes = Arc::new(Mutex::new(BTreeMap::from([
-            ("INBOX".to_string(), inbox),
-            ("Drafts".to_string(), drafts),
-        ])));
+        let state: Mailboxes =
+            Arc::new(Mutex::new(BTreeMap::from([("INBOX".to_string(), inbox), ("Drafts".to_string(), drafts)])));
         let imap = fake_imap::start(state.clone(), PASSWORD).await;
         let dir = tempfile::tempdir().unwrap();
         let core = Core::open(dir.path()).unwrap();

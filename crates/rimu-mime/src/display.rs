@@ -112,7 +112,9 @@ pub fn display_body(raw: &[u8]) -> Option<DisplayBody> {
 fn is_html(part: &mail_parser::MessagePart<'_>) -> bool {
     match part.kind() {
         PartKind::Html => true,
-        PartKind::Text | PartKind::Binary | PartKind::InlineBinary | PartKind::Message(_) | PartKind::Multipart => false,
+        PartKind::Text | PartKind::Binary | PartKind::InlineBinary | PartKind::Message(_) | PartKind::Multipart => {
+            false
+        }
     }
 }
 

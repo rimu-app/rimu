@@ -26,8 +26,8 @@ mod outgoing_signing;
 mod quoted;
 mod read;
 mod recipient_name;
-mod reply;
 mod removed_account;
+mod reply;
 mod rules;
 mod scans;
 mod sender_trust;
@@ -62,8 +62,8 @@ use rimu_store::{
 };
 
 pub use actions::DEFAULT_UNDO_WINDOW;
-pub use backup::{recover, ImportReport};
 pub use attachment_mention::{attachment_mention, own_markdown};
+pub use backup::{recover, ImportReport};
 pub use compose::{Draft, ExpectedSender};
 pub use encrypted_mail::{
     generate_pgp_key, import_pgp_key, pgp_key_names_mailbox, CredentialLookup, EncryptionKind, EncryptionStatus,
@@ -71,37 +71,37 @@ pub use encrypted_mail::{
 };
 pub use encrypted_original::{AnswerKind, EncryptedOriginal};
 pub use error::{CoreError, Result};
-/// What the list says in place of the first words of an encrypted message
-/// it holds nothing of.
-pub use rimu_store::ENCRYPTED_PREVIEW;
-/// Whether a file to recognize text in is a picture or a PDF.
-pub use rimu_extract::ScanKind;
-pub use rimu_crypto::{KeyWrap, PgpImportError, SmimeIdentity};
 pub use file_messages::{file_thread_id, FileMessage, FILE_MESSAGE_BASE};
 pub use garbled_text_repair::GarbledTextStep;
 pub use invite::{InviteAnswer, InviteCard, InviteReply, InviteState, InviteTime, StoredInviteAnswer};
 pub use mailbox_admin::{CreatePlan, DeletePlan, FolderRefusal, MailboxNameProblem, MoveParent, RenamePlan};
 pub use outbox::OutgoingView;
 pub use outgoing_signing::{SignedForSending, SigningFailure, COULD_NOT_SIGN};
-pub use rimu_store::OutgoingSigning;
-pub use rimu_store::{
-    backup_summary, AccountToSignIn, AutomaticBackup, BackupError, BackupFile, BackupKind, BackupSummary, Counts,
-    LostFile, LostFiles, LostParts, OmissionReason, OmittedFile, OmittedFiles, RecoveryReport, RestoreReport,
-    StoreProblem,
-};
 pub use quoted::{QuotedDocument, QuotedKind};
 pub use read::{DarkModeBody, MessageDetails, MessageText, RemoteState, RenderedMessage, SenderTrust};
 pub use recipient_name::{recipient_name, RecipientName};
 pub use removed_account::{RemovedAccount, UndeliveredMessage};
+pub use rimu_crypto::{KeyWrap, PgpImportError, SmimeIdentity};
+/// Whether a file to recognize text in is a picture or a PDF.
+pub use rimu_extract::ScanKind;
 pub use rimu_mime::HeaderField;
 pub use rimu_mime::OutgoingAttachment;
 pub use rimu_mime::{AttachmentData, InlinePart};
 /// How much of the sender's design a rendered message keeps.
 pub use rimu_render::Layout;
-pub use signed_mail::{PgpKeyOrigin, SenderKeyImport, SigningStatus, SigningUnchecked};
+pub use rimu_store::OutgoingSigning;
+/// What the list says in place of the first words of an encrypted message
+/// it holds nothing of.
+pub use rimu_store::ENCRYPTED_PREVIEW;
+pub use rimu_store::{
+    backup_summary, AccountToSignIn, AutomaticBackup, BackupError, BackupFile, BackupKind, BackupSummary, Counts,
+    LostFile, LostFiles, LostParts, OmissionReason, OmittedFile, OmittedFiles, RecoveryReport, RestoreReport,
+    StoreProblem,
+};
 pub use rules::{ActionActivity, RuleActivity, RuleSkip, RulesReport};
 pub use scans::{RecognizeStep, RecognizedText, ScannedFile, TextRecognizer};
 pub use sending_stop::SendingStop;
+pub use signed_mail::{PgpKeyOrigin, SenderKeyImport, SigningStatus, SigningUnchecked};
 pub use system_search::SystemSearchDoc;
 pub use unmarked_encrypted_mail::EncryptionLook;
 pub use unsubscribe::{UnsubscribeMethod, UnsubscribeOffer, DEFAULT_UNSUBSCRIBE_SUBJECT};
@@ -448,8 +448,7 @@ impl Core {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .set_stale(entries.iter().filter(|entry| entry.vectors).map(|entry| entry.doc));
-        let limits =
-            EmbedLimits { stale: &stale, is_current: &|| semantic.changes.load(Ordering::SeqCst) == changes };
+        let limits = EmbedLimits { stale: &stale, is_current: &|| semantic.changes.load(Ordering::SeqCst) == changes };
         let (step, written) = embed_step(
             &self.index,
             semantic.embedder.as_ref(),

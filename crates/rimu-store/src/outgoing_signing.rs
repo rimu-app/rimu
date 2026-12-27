@@ -152,10 +152,7 @@ impl Store {
     /// goes unsigned, one that is signed already, and an unknown id.
     pub fn outgoing_signing(&self, id: OutboxId) -> Result<Option<OutgoingSigning>> {
         let stored: Option<String> = self.read(|conn| {
-            Ok(conn
-                .query_row("SELECT sign FROM outbox WHERE id = ?1", [id.0], |row| row.get(0))
-                .optional()?
-                .flatten())
+            Ok(conn.query_row("SELECT sign FROM outbox WHERE id = ?1", [id.0], |row| row.get(0)).optional()?.flatten())
         })?;
         parse_optional(stored)
     }
@@ -208,7 +205,9 @@ impl Store {
         let old: Option<Vec<u8>> = self.write(|tx| {
             self.blobs.put_hashed(&hash, raw)?;
             let old: Option<Vec<u8>> = tx
-                .query_row("SELECT content_hash FROM outbox WHERE id = ?1 AND state = 'sending'", [id.0], |row| row.get(0))
+                .query_row("SELECT content_hash FROM outbox WHERE id = ?1 AND state = 'sending'", [id.0], |row| {
+                    row.get(0)
+                })
                 .optional()?;
             if old.is_some() {
                 tx.execute(

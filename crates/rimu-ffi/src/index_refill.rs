@@ -55,12 +55,7 @@ impl IndexRefill {
     /// whether to stop early. Goes on until nothing is left, or, while the
     /// thread fills the index, for one batch. Returns how many messages were
     /// indexed, or the first error.
-    pub(crate) fn index_waiting(
-        &self,
-        core: &Core,
-        batch: usize,
-        stop: &dyn Fn() -> bool,
-    ) -> rimu_core::Result<usize> {
+    pub(crate) fn index_waiting(&self, core: &Core, batch: usize, stop: &dyn Fn() -> bool) -> rimu_core::Result<usize> {
         let mut indexed = 0;
         while !stop() {
             let filling = self.running.load(Ordering::SeqCst);

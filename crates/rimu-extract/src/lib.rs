@@ -104,9 +104,10 @@ impl Format {
             return None;
         }
         let by_name = || filename.and_then(Self::from_extension);
-        if matches!(mime.as_str(), "application/zip" | "application/x-zip" | "application/x-zip-compressed"
-            | "multipart/x-zip")
-        {
+        if matches!(
+            mime.as_str(),
+            "application/zip" | "application/x-zip" | "application/x-zip-compressed" | "multipart/x-zip"
+        ) {
             // Documents are zips too and are often sent as such: the name decides first.
             return by_name().or(Some(Self::Zip));
         }

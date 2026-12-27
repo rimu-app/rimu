@@ -122,14 +122,15 @@ impl Store {
     /// had marks waiting.
     pub fn queue_waiting_marks(&self, account: AccountId, now: i64) -> Result<usize> {
         const WAITING: &str = "SELECT id FROM message WHERE account_id = ?1 AND marks_waiting != 0";
-        let any: bool =
-            self.read(|conn| Ok(conn.prepare_cached(WAITING)?.exists([account.0])?))?;
+        let any: bool = self.read(|conn| Ok(conn.prepare_cached(WAITING)?.exists([account.0])?))?;
         if !any {
             return Ok(0);
         }
         self.write(|tx| {
-            let waiting: Vec<i64> =
-                tx.prepare_cached(WAITING)?.query_map([account.0], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+            let waiting: Vec<i64> = tx
+                .prepare_cached(WAITING)?
+                .query_map([account.0], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
             for id in &waiting {
                 queue_marks(tx, *id, now)?;
             }
@@ -174,11 +175,10 @@ fn originals(
 /// copy stands for all. The marks stop waiting once every copy is a server
 /// copy (on Gmail, once one is). Returns an error if a statement fails.
 fn queue_marks(tx: &Transaction<'_>, message: i64, now: i64) -> Result<()> {
-    let (waiting, gmail): (u32, bool) = tx.query_row(
-        "SELECT marks_waiting, gm_msgid IS NOT NULL FROM message WHERE id = ?1",
-        [message],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
+    let (waiting, gmail): (u32, bool) =
+        tx.query_row("SELECT marks_waiting, gm_msgid IS NOT NULL FROM message WHERE id = ?1", [message], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
     let copies: Vec<(i64, i64)> = tx
         .prepare_cached("SELECT mailbox_id, uid FROM mailbox_message WHERE message_id = ?1 ORDER BY mailbox_id, uid")?
         .query_map([message], |row| Ok((row.get(0)?, row.get(1)?)))?

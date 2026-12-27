@@ -339,7 +339,8 @@ mod tests {
 
     #[test]
     fn a_server_may_list_several_ways() {
-        let imap = "<incomingServer type=\"imap\"><hostname><![CDATA[imap.example.org]]></hostname><port>99&#51;</port>\
+        let imap =
+            "<incomingServer type=\"imap\"><hostname><![CDATA[imap.example.org]]></hostname><port>99&#51;</port>\
                     <socketType>future</socketType><socketType>SSL</socketType><username>%EMAILLOCALPART%</username>\
                     <authentication>OAuth2</authentication><authentication>plain</authentication>\
                     <pop3><hostname>nested.example.org</hostname></pop3></incomingServer>";
@@ -359,9 +360,13 @@ mod tests {
         assert_eq!(chosen(&file(&[imap])), None);
         assert_eq!(chosen(&file(&[smtp()])), None);
         assert_eq!(chosen(&file(&[])), None);
-        for (host, port) in [("10.0.0.1", 993), ("localhost", 993), ("%EMAILLOCALPART%.example.org", 993),
-            ("imap.example.org", 0), ("imap.example.org@evil.example", 993)]
-        {
+        for (host, port) in [
+            ("10.0.0.1", 993),
+            ("localhost", 993),
+            ("%EMAILLOCALPART%.example.org", 993),
+            ("imap.example.org", 0),
+            ("imap.example.org@evil.example", 993),
+        ] {
             let imap = server(IN, "imap", host, port, "SSL", PW, ADDRESS);
             assert_eq!(chosen(&file(&[imap, smtp()])), None, "{host}:{port}");
         }

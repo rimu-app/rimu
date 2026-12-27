@@ -160,7 +160,10 @@ mod tests {
         let add = |name: &str| f.core.store().upsert_mailbox(account, name, None).unwrap();
         let (projects, plain) = (add("Projects"), add("archive"));
         let refused = find(&f.core, account, "proj").unwrap_err().to_string();
-        assert!(refused.contains("(Projects/Old, Projects)") || refused.contains("(Projects, Projects/Old)"), "{refused}");
+        assert!(
+            refused.contains("(Projects/Old, Projects)") || refused.contains("(Projects, Projects/Old)"),
+            "{refused}"
+        );
         assert_eq!(find(&f.core, account, "projects").unwrap(), projects, "a whole name is no fragment");
         assert_eq!(find(&f.core, account, "OLD").unwrap(), old);
         assert_eq!(find(&f.core, account, "Archive").unwrap(), archive);

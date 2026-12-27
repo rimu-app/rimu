@@ -28,8 +28,7 @@ fn raw(id: &str, text: &str) -> Vec<u8> {
 /// of them in a second folder too, and one without. Input: whether it is
 /// Gmail.
 fn server(gmail: bool) -> Mailboxes {
-    let message =
-        |raw: Vec<u8>, id: u64| FakeMessage { flags: "\\Seen".into(), raw, gmail_id: gmail.then_some(id) };
+    let message = |raw: Vec<u8>, id: u64| FakeMessage { flags: "\\Seen".into(), raw, gmail_id: gmail.then_some(id) };
     let mailbox =
         |attributes: &str| FakeMailbox { attributes: attributes.into(), uidvalidity: 1, ..Default::default() };
     let mut inbox = mailbox("");

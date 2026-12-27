@@ -98,7 +98,10 @@ fn without_the_signers_key_nothing_is_checked() {
     let (content, signature) = pgp_parts(PGP_SIGNED);
     assert_eq!(verify_pgp(&content, &signature, &[]), PgpOutcome::NotChecked(PgpUnchecked::NoKey));
     assert_eq!(verify_pgp(&content, &signature, &[key(BILLING_KEY)]), PgpOutcome::NotChecked(PgpUnchecked::NoKey));
-    assert_eq!(verify_pgp(&content, b"not a signature", &[key(ANNA_KEY)]), PgpOutcome::NotChecked(PgpUnchecked::Unreadable));
+    assert_eq!(
+        verify_pgp(&content, b"not a signature", &[key(ANNA_KEY)]),
+        PgpOutcome::NotChecked(PgpUnchecked::Unreadable)
+    );
     assert_eq!(verify_pgp(&content, b"", &[key(ANNA_KEY)]), PgpOutcome::NotChecked(PgpUnchecked::Unreadable));
     assert!(pgp_signature_issuers(b"not a signature").is_empty());
 }
@@ -146,7 +149,10 @@ fn a_signature_that_has_run_out_is_passed_over() {
     let keys = [key(EXPIRED_KEY)];
     let made = 1_583_020_800;
     assert!(matches!(verify_pgp_at(&content, &signature, &keys, made + 3_600), PgpOutcome::Valid(_)));
-    assert_eq!(verify_pgp_at(&content, &signature, &keys, made + 86_400), PgpOutcome::NotChecked(PgpUnchecked::Expired));
+    assert_eq!(
+        verify_pgp_at(&content, &signature, &keys, made + 86_400),
+        PgpOutcome::NotChecked(PgpUnchecked::Expired)
+    );
     assert_eq!(verify_pgp(&content, &signature, &keys), PgpOutcome::NotChecked(PgpUnchecked::Expired));
 }
 
@@ -156,7 +162,10 @@ fn a_signature_dated_ahead_of_the_clock_is_passed_over() {
     let keys = [key(OLGA_KEY)];
     // Dated 1 June 2025.
     let made = 1_748_736_000;
-    assert_eq!(verify_pgp_at(&content, &signature, &keys, made - 2 * 86_400), PgpOutcome::NotChecked(PgpUnchecked::FutureDate));
+    assert_eq!(
+        verify_pgp_at(&content, &signature, &keys, made - 2 * 86_400),
+        PgpOutcome::NotChecked(PgpUnchecked::FutureDate)
+    );
     assert!(matches!(verify_pgp_at(&content, &signature, &keys, made - 3_600), PgpOutcome::Valid(_)));
 }
 
@@ -175,7 +184,10 @@ fn a_revoked_subkey_signs_nothing_and_an_older_copy_of_the_key_does_not_undo_it(
 #[test]
 fn a_newer_copy_of_a_key_brings_its_new_subkey() {
     let (first, second) = (key(IVAN_KEY), key(IVAN_SECOND_SUBKEY));
-    assert_eq!(checked(PGP_IVAN_SECOND_SUBKEY, std::slice::from_ref(&first)), PgpOutcome::NotChecked(PgpUnchecked::NoKey));
+    assert_eq!(
+        checked(PGP_IVAN_SECOND_SUBKEY, std::slice::from_ref(&first)),
+        PgpOutcome::NotChecked(PgpUnchecked::NoKey)
+    );
     let merged = first.merged_with(&second);
     assert!(matches!(checked(PGP_IVAN_SECOND_SUBKEY, std::slice::from_ref(&merged)), PgpOutcome::Valid(_)));
     assert!(matches!(checked(PGP_IVAN, std::slice::from_ref(&merged)), PgpOutcome::Valid(_)));
@@ -193,8 +205,15 @@ fn what_a_subkey_may_do_is_read_as_of_the_signature() {
     // in to servers in January 2025.
     let (early, limited) = (key(OLGA_KEY), key(OLGA_LIMITED));
     let both = early.merged_with(&limited);
-    assert!(matches!(checked(PGP_OLGA, std::slice::from_ref(&both)), PgpOutcome::Valid(_)), "June 2024, while it could sign");
-    assert_eq!(checked(PGP_OLGA_LATE, &[both]), PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood), "June 2025, after the limit");
+    assert!(
+        matches!(checked(PGP_OLGA, std::slice::from_ref(&both)), PgpOutcome::Valid(_)),
+        "June 2024, while it could sign"
+    );
+    assert_eq!(
+        checked(PGP_OLGA_LATE, &[both]),
+        PgpOutcome::NotChecked(PgpUnchecked::KeyNotGood),
+        "June 2025, after the limit"
+    );
     // A copy that only has the newer state cannot say what the subkey
     // was allowed before it.
     assert_eq!(checked(PGP_OLGA, &[limited]), PgpOutcome::NotChecked(PgpUnchecked::NoKeyHistory));

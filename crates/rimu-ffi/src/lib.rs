@@ -56,19 +56,21 @@ use rimu_sync::{
 };
 use tokio::sync::Notify;
 
+use attached_files::attached_files;
 pub use backup::{
     automatic_backups, backup_summary, recover_data_directory, AccountToSignIn, AutomaticBackupInfo, BackupContents,
-    BackupCounts, BackupFailure, ImportResult, OmissionReason, OmittedFile, OpenError, RecoveryResult,
-    UnknownAccounts,
+    BackupCounts, BackupFailure, ImportResult, OmissionReason, OmittedFile, OpenError, RecoveryResult, UnknownAccounts,
 };
 pub use batches::{BatchAction, BatchInfo, BatchProgress, BatchUndoResult};
-pub use deletions::{DeletionPlanInfo, DeletionPartInfo, ListedConversation, ListedMessage};
+pub use deletions::{DeletionPartInfo, DeletionPlanInfo, ListedConversation, ListedMessage};
+pub use encrypted_mail::{EncryptionKind, EncryptionStatus, NewPgpKey, OwnSmimeCertificate, PgpImport, PgpKeyInfo};
 pub use error::{MailboxNameProblem, RimuError};
 pub use folders::{MailboxDeleteSummary, RenamedMailbox};
 pub use invite::{InviteAnswer, InviteCard, InviteReply, InviteState, InviteTime, StoredInviteAnswer};
 pub use logos::{sender_logo_domain, SenderLogo, SenderLogoSource, SenderLogoState};
 pub use lost_undos::{LostUndoAction, LostUndoInfo};
 pub use message_source::HeaderLine;
+pub use outgoing_signing::OutgoingSigning;
 pub use recipient_name::RecipientNameInfo;
 pub use rules::{
     rule_field_tests, RuleActionInfo, RuleActionKind, RuleConditionInfo, RuleDraftInfo, RuleError, RuleField, RuleInfo,
@@ -76,8 +78,6 @@ pub use rules::{
 };
 pub use saved_searches::SavedSearchInfo;
 pub use scans::{RecognizedText, ScanProgress, ScannedFile, ScannedFileKind, TextRecognizer};
-pub use encrypted_mail::{EncryptionKind, EncryptionStatus, NewPgpKey, OwnSmimeCertificate, PgpImport, PgpKeyInfo};
-pub use outgoing_signing::OutgoingSigning;
 pub use server_search::{FoundServers, ServersSource};
 pub use signed_mail::{PgpKeyOrigin, SenderKeyImport, SigningStatus, SigningUnchecked};
 pub use system_search::SystemSearchMessage;
@@ -88,14 +88,13 @@ pub use trackers::{
 pub use translation::{
     InstalledTranslationModel, TranslatedBody, TranslationDownload, TranslationDownloadListener, TranslationNeed,
 };
-use attached_files::attached_files;
 pub use types::{
     AccountInfo, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry, DraftFile,
-    DraftInfo, EmbedProgress, ImapSecurity, InlineImage, ListFilter, MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo,
-    MessageLayout, MessageRow, OriginalFile, OutboxEntry, OutboxStatus, OutgoingMessage, Person, QuotedDocument, QuotedKind, RenderedBody,
-    SearchCorrection, SearchResults, SearchSort, SenderAddressInfo, SenderTrust, ServerInfo, SignatureChoices,
-    SignaturePosition, SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary,
-    RemovedAccount, TakenBack, UndeliveredMessage, UnsentMessage,
+    DraftInfo, EmbedProgress, ImapSecurity, InlineImage, ListFilter, MailboxInfo, MailboxKind, MessageCounts,
+    MessageDetailsInfo, MessageLayout, MessageRow, OriginalFile, OutboxEntry, OutboxStatus, OutgoingMessage, Person,
+    QuotedDocument, QuotedKind, RemovedAccount, RenderedBody, SearchCorrection, SearchResults, SearchSort,
+    SenderAddressInfo, SenderTrust, ServerInfo, SignatureChoices, SignaturePosition, SmartMailbox, SmartMailboxInfo,
+    SnippetPart, StorageStats, SyncSummary, TakenBack, UndeliveredMessage, UnsentMessage,
 };
 
 uniffi::setup_scaffolding!();
@@ -918,7 +917,9 @@ impl Rimu {
         opened_from: Option<i64>,
     ) -> Result<Vec<MessageRow>> {
         let mut rows = Vec::new();
-        for message in self.core.store().thread_messages(ThreadId(thread_id), opened_message, opened_from.map(MailboxId))? {
+        for message in
+            self.core.store().thread_messages(ThreadId(thread_id), opened_message, opened_from.map(MailboxId))?
+        {
             let mailbox_id = self.core.default_mailbox(message.doc_id)?.map(|m| m.0);
             rows.push(MessageRow { mailbox_id, ..MessageRow::from(message) });
         }
@@ -1626,8 +1627,7 @@ impl Rimu {
         let on_progress = |progress: &rimu_sync::SyncProgress| {
             // A removal waits for this round: it leaves the rest to later calls.
             let removing = || self.work.is_removing(account_id);
-            let indexed =
-                tokio::task::block_in_place(|| self.refill.index_waiting(&self.core, INDEX_BATCH, &removing));
+            let indexed = tokio::task::block_in_place(|| self.refill.index_waiting(&self.core, INDEX_BATCH, &removing));
             indexed_during.fetch_add(indexed.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
             let target = lock(&self.observer).clone();
             if let Some(target) = target {
@@ -1640,10 +1640,8 @@ impl Rimu {
             }
         };
         let round = rimu_sync::run_account_with(&self.core, &account, credentials.as_ref(), &on_progress);
-        let report = self
-            .runtime
-            .block_on(self.unless_removed(account_id, round))
-            .ok_or_else(account_work::being_removed)??;
+        let report =
+            self.runtime.block_on(self.unless_removed(account_id, round)).ok_or_else(account_work::being_removed)??;
         let indexed = indexed_during.load(std::sync::atomic::Ordering::Relaxed)
             + self.refill.index_waiting(&self.core, INDEX_BATCH, &|| false)?;
         let rules = rules::rule_runs_for(&self.core, account.id, &report.sync.rules);
@@ -1681,10 +1679,8 @@ impl Rimu {
         let account = self.core.store().account(AccountId(account_id))?;
         let credentials = self.credential_source(account.auth.into(), secret)?;
         let pass = rimu_sync::deliver_account(&self.core, &account, credentials.as_ref());
-        let report = self
-            .runtime
-            .block_on(self.unless_removed(account_id, pass))
-            .ok_or_else(account_work::being_removed)??;
+        let report =
+            self.runtime.block_on(self.unless_removed(account_id, pass)).ok_or_else(account_work::being_removed)??;
         Ok(DeliverySummary {
             sent: report.sent.sent as u32,
             send_failures: report.sent.failed as u32,

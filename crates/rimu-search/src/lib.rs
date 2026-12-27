@@ -42,8 +42,8 @@ mod words;
 
 pub use build::{HighlightScope, HighlightTerms};
 pub use correct::Correction;
-pub use group_query::GroupSets;
 pub use damage::{index_in_use, is_in_use};
+pub use group_query::GroupSets;
 pub use index::SearchIndex;
 pub use query::{
     parse_query, parse_query_at, rewrite_label_terms, rewrite_mailbox_terms, DayClock, Flag, ParsedQuery, StateFilter,
@@ -51,6 +51,6 @@ pub use query::{
 pub use search::{Hit, MatchKind, SearchMode, SearchOptions, SearchResults, Semantic, SortOrder};
 pub use semantic::{embed_missing, embed_step, EmbedLimits, EmbedStep};
 pub use snippet::{Fragment, Highlighter};
-pub use tree::Node;
 /// Re-exported so dependents use the same Tantivy version.
 pub use tantivy;
+pub use tree::Node;

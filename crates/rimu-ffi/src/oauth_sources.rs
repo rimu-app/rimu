@@ -77,9 +77,9 @@ impl OAuthSources {
     /// no source was made for it.
     pub(crate) fn newest(&self, secret: &str) -> Option<String> {
         let mut entries = self.entries.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let entry = entries
-            .iter_mut()
-            .find(|entry| entry.secrets.iter().any(|known| known == secret) || entry.source.refresh_token() == secret)?;
+        let entry = entries.iter_mut().find(|entry| {
+            entry.secrets.iter().any(|known| known == secret) || entry.source.refresh_token() == secret
+        })?;
         let newest = entry.source.refresh_token();
         if newest == secret {
             return None;

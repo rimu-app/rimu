@@ -17,11 +17,8 @@ type Seen = (String, bool, Vec<String>, Option<String>);
 /// which is made.
 fn draft(store: &Store, account: AccountId, name: &str, words: &[&str], folder: &str) -> RuleDraft {
     let folder = store.upsert_mailbox(account, folder, None).unwrap();
-    let condition = |word: &&str| RuleCondition {
-        field: RuleField::Subject,
-        test: RuleTest::Contains,
-        text: word.to_string(),
-    };
+    let condition =
+        |word: &&str| RuleCondition { field: RuleField::Subject, test: RuleTest::Contains, text: word.to_string() };
     RuleDraft {
         account,
         name: name.into(),

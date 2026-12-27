@@ -116,12 +116,20 @@ mod policy {
 
     #[test]
     fn a_certificate_that_may_only_encrypt_gets_no_valid_mark() {
-        assert!(matches!(check(ENCRYPT_ONLY, ROOT), Some(SmimeOutcome::Untrusted(_))), "{:?}", check(ENCRYPT_ONLY, ROOT));
+        assert!(
+            matches!(check(ENCRYPT_ONLY, ROOT), Some(SmimeOutcome::Untrusted(_))),
+            "{:?}",
+            check(ENCRYPT_ONLY, ROOT)
+        );
     }
 
     #[test]
     fn non_repudiation_alone_signs_mail() {
-        assert!(matches!(check(NON_REPUDIATION, ROOT), Some(SmimeOutcome::Valid(_))), "{:?}", check(NON_REPUDIATION, ROOT));
+        assert!(
+            matches!(check(NON_REPUDIATION, ROOT), Some(SmimeOutcome::Valid(_))),
+            "{:?}",
+            check(NON_REPUDIATION, ROOT)
+        );
     }
 
     #[test]
@@ -237,7 +245,8 @@ mod system_mail_policy {
         }
         let properties: Option<CFDictionary<CFString, CFType>> =
             (!pairs.is_empty()).then(|| CFDictionary::from_CFType_pairs(&pairs));
-        let properties_ref = properties.as_ref().map_or(std::ptr::null(), |properties| properties.as_concrete_TypeRef());
+        let properties_ref =
+            properties.as_ref().map_or(std::ptr::null(), |properties| properties.as_concrete_TypeRef());
         // SAFETY: the identifier is the framework's own constant, and the
         // properties are null or a dictionary that is live for the call.
         let policy = unsafe { SecPolicyCreateWithProperties(kSecPolicyAppleSMIME.cast(), properties_ref) };
