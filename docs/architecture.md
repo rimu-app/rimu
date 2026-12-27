@@ -332,33 +332,39 @@ file it themselves.
 
 ## Folder management
 
-Creating, renaming, moving and deleting folders (labels on Gmail) happens on the
-server right away; nothing is queued for later.
+Folders (labels on Gmail) are created, renamed, moved and deleted on the server
+right away. Nothing is queued for later.
 
-- Folders with a role (Inbox, Sent, Trash and so on) and Gmail's system labels
-  cannot be renamed, moved or deleted, and neither can a folder with changes that
-  are still being sent.
-- A move is a rename to a full name under another parent, so both share one path
-  in the code. On Gmail nothing moves into a special folder.
-- A rename keeps the ids of the folder and those below it. Rules keep working,
-  nothing is downloaded again, and saved searches with `in:`, `folder:` or
-  `label:` are rewritten.
-- IMAP has no order of folders. The user's own order, like the closed levels, is
-  kept in the app's preferences by account and path, and the app carries it
-  along when a folder is renamed or moved. So reordering works offline, and "Sort
-  A to Z" drops the order. In a level the user ordered, new folders come last;
-  the others stay A to Z. The Move and Label pickers use the same order.
-- Dropped on the middle of a row, a folder moves into it; near an edge, it goes
-  between two rows. Where several levels end there, the pointer's horizontal
-  position picks the level.
-- A sync that overlaps a rename would see the old names in the store and the new
-  ones on the server. It notices the change and leaves the list of folders to
-  the next pass.
-- **Mailbox ids** and **Account ids** are never issued twice; see
-  [Store](#store).
-- Folders under a server's personal namespace (`INBOX.` on some servers) and
-  subscriptions are not handled specially. "Top level" is the server's own top,
-  outside such a namespace.
+Folders with a role, such as Inbox, Sent and Trash, and Gmail's system labels
+cannot be renamed, moved or deleted. Neither can a folder with changes that are
+still being sent.
+
+**A move is a rename** to a full name under another parent, so both share one
+path in the code. On Gmail nothing moves into a special folder. The ids of the
+folder and those below it stay the same. So rules keep working, nothing is
+downloaded again, and saved searches with `in:`, `folder:` or `label:` are
+rewritten.
+
+A sync that overlaps a rename would see the old names in the store and the new
+ones on the server. It notices the change and leaves the list of folders to the
+next pass.
+
+**The user's own order** exists on this Mac only, because IMAP has no order of
+folders. It is kept in the app's preferences by account and path, as are the
+closed levels, and follows a folder that is renamed or moved. Reordering works
+offline, and "Sort A to Z" drops the order. In a level the user ordered, new
+folders come last. The Move and Label pickers use the same order.
+
+**Dragging.** Dropped on the middle of a row, a folder moves into it. Near an
+edge, it goes between two rows. Where several levels end there, the pointer's
+horizontal position picks the level.
+
+**Mailbox ids** and **Account ids** are never issued twice, as [Store](#store)
+explains.
+
+**Personal namespaces.** Some servers keep every folder under `INBOX.`. This and
+subscriptions are not handled specially, so "Top level" is the server's own top,
+outside such a namespace.
 
 ## Rules
 
