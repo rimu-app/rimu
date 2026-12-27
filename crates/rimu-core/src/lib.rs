@@ -53,8 +53,8 @@ use rimu_embed::{Embedder, VectorStore};
 use rimu_extract::{extract_attachment, pdf_parser_busy, Extraction, Limits};
 use rimu_model::{DocId, IndexDoc};
 use rimu_search::{
-    embed_step, parse_query_at, EmbedLimits, Fragment, HighlightScope, HighlightTerms, Highlighter, SearchIndex,
-    SearchOptions,
+    embed_step, parse_query_at, EmbedLimits, Fragment, HighlightScope, HighlightTerms, Highlighter, ParsedQuery,
+    SearchIndex, SearchOptions, Semantic,
 };
 pub use rimu_search::{DayClock, EmbedStep, SortOrder};
 use rimu_store::{
@@ -769,23 +769,10 @@ impl Core {
         limit: usize,
         offset: usize,
     ) -> Result<SearchPage> {
-        let parsed = parse_query_at(query, clock);
-        let scope = filters::resolve(&self.store, &parsed)?;
-        // Announce the search first, so background embedding gets out of the way.
-        let active = self.active_semantic();
-        let _in_flight = active.map(|s| SearchInFlight::begin(&s.searches));
-        let mut vectors = active.map(|s| (s, s.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner())));
-        if let Some((_, vectors)) = &mut vectors {
-            vectors.set_stale(self.store.stale_messages(IndexKind::Vectors)?);
-        }
-        let stale = Arc::new(self.store.stale_messages(IndexKind::Keywords)?.into_iter().collect());
-        let semantic = vectors.as_ref().map(|(s, guard)| (s.embedder.as_ref(), &**guard));
-        let options = SearchOptions { sort, limit, offset, stale, ..SearchOptions::default() };
-        let results = self
-            .index
-            .search_grouped(&parsed, scope.allow.as_ref(), &scope.groups, semantic, &options)
-            .map_err(CoreError::Search)?;
-        drop(vectors);
+        let results = self.in_scope(query, clock, |parsed, scope, semantic, stale| {
+            let options = SearchOptions { sort, limit, offset, stale, ..SearchOptions::default() };
+            self.index.search_grouped(parsed, scope.allow.as_ref(), &scope.groups, semantic, &options)
+        })?;
 
         let ids: Vec<DocId> = results.hits.iter().map(|hit| hit.doc_id).collect();
         let mut summaries = self.store.summaries(&ids)?.into_iter().peekable();
@@ -800,6 +787,52 @@ impl Core {
         }
         let highlight = SearchHighlight::from(&results.highlight);
         Ok(SearchPage { total: results.total, rows, corrections: results.corrections, highlight })
+    }
+
+    /// Which of some messages a search finds now, without reading its
+    /// results: those that are on one of the pages of
+    /// [`Core::search_sorted`], whatever the order.
+    ///
+    /// Inputs: the query and the clock as for [`Core::search_sorted`], and
+    /// the messages asked about; one that does not exist is not found.
+    /// Returns the summaries of those found, in the order asked.
+    pub fn search_among(&self, query: &str, clock: DayClock, ids: &[DocId]) -> Result<Vec<MessageSummary>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let found = self.in_scope(query, clock, |parsed, scope, semantic, stale| {
+            self.index.search_among(parsed, scope.allow.as_ref(), &scope.groups, semantic, &stale, ids)
+        })?;
+        let ids: Vec<DocId> = ids.iter().copied().filter(|id| found.contains(id)).collect();
+        // Leaves out what was deleted since it was indexed.
+        Ok(self.store.summaries(&ids)?)
+    }
+
+    /// Ask the index something about a query, with what the store lets
+    /// through of it.
+    ///
+    /// Inputs: the query, the clock for its relative dates, and what to ask:
+    /// it is given the parsed query, the sets of its state filters, the
+    /// embedder with its vectors when semantic search is on, and the
+    /// messages the keyword index holds an old text of. Returns its answer.
+    fn in_scope<T>(
+        &self,
+        query: &str,
+        clock: DayClock,
+        ask: impl FnOnce(&ParsedQuery, &filters::Scope, Option<Semantic<'_>>, Arc<HashSet<DocId>>) -> anyhow::Result<T>,
+    ) -> Result<T> {
+        let parsed = parse_query_at(query, clock);
+        let scope = filters::resolve(&self.store, &parsed)?;
+        // Announce the search first, so background embedding gets out of the way.
+        let active = self.active_semantic();
+        let _in_flight = active.map(|s| SearchInFlight::begin(&s.searches));
+        let mut vectors = active.map(|s| (s, s.vectors.lock().unwrap_or_else(|poisoned| poisoned.into_inner())));
+        if let Some((_, vectors)) = &mut vectors {
+            vectors.set_stale(self.store.stale_messages(IndexKind::Vectors)?);
+        }
+        let stale = Arc::new(self.store.stale_messages(IndexKind::Keywords)?.into_iter().collect());
+        let semantic = vectors.as_ref().map(|(s, guard)| (s.embedder.as_ref(), &**guard));
+        ask(&parsed, &scope, semantic, stale).map_err(CoreError::Search)
     }
 }
 

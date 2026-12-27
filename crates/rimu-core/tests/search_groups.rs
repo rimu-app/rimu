@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use rimu_core::{Core, MoveParent};
+use rimu_core::{Core, DayClock, MoveParent};
 use rimu_embed::Embedder;
 use rimu_model::DocId;
 use rimu_store::{AccountId, Flags, Location, MailboxId, MailboxRole, SavedSearchSort};
@@ -99,12 +99,26 @@ impl Fixture {
         self.core.embed_pending(None).unwrap();
     }
 
-    /// The messages a query finds, by words only or by meaning too.
+    /// The messages a query finds, by words only or by meaning too. Asked
+    /// about some messages, the search must find the same of them.
     fn found(&self, query: &str, by_meaning: bool) -> BTreeSet<DocId> {
         self.core.set_semantic_active(by_meaning);
         let page = self.core.search(query, 1_000, 0).unwrap();
         assert_eq!(page.total, page.rows.len(), "{query}");
-        page.rows.into_iter().map(|row| row.summary.doc_id).collect()
+        let found: BTreeSet<DocId> = page.rows.into_iter().map(|row| row.summary.doc_id).collect();
+        let highest = self.core.store().all_docs().unwrap().iter().max().unwrap_or(0);
+        for step in [1, 3] {
+            let asked: Vec<DocId> = (1..=highest + 3).rev().step_by(step).collect();
+            let expected: Vec<DocId> = asked.iter().copied().filter(|id| found.contains(id)).collect();
+            assert_eq!(self.among(query, &asked), expected, "{query}, by meaning: {by_meaning}");
+        }
+        found
+    }
+
+    /// Which of some messages a query finds, in the order asked.
+    fn among(&self, query: &str, ids: &[DocId]) -> Vec<DocId> {
+        let found = self.core.search_among(query, DayClock::utc_now(), ids).unwrap();
+        found.into_iter().map(|summary| summary.doc_id).collect()
     }
 }
 
@@ -398,6 +412,47 @@ fn saved_searches_follow_a_moved_folder() {
         assert_eq!(saved()[3..], ["in:trash", "label:\"Old Work\""], "others stay");
         for query in &saved()[1..3] {
             assert_eq!(f.found(query, false), BTreeSet::from([doc]), "{query}");
+        }
+    }
+}
+
+/// A search asked about some messages names those it finds, for each kind of
+/// term, and nothing for messages that do not exist or without any.
+#[test]
+fn a_search_is_asked_about_some_messages() {
+    let f = Fixture::new();
+    let budget = f.put(&[f.inbox], 1, Flags::SEEN, "From: a@x.org\r\nSubject: Budget", "The invoices for June.");
+    let starred = f.put(&[f.work], 2, Flags::FLAGGED, "From: b@x.org\r\nSubject: Lunch", "Pizza, with an invoice.");
+    let trashed = f.put(&[f.trash], 3, Flags::default(), "From: c@x.org\r\nSubject: Budget", "An old one.");
+    f.index();
+    let all = [trashed, starred, budget];
+    let cases: [(&str, &[DocId]); 14] = [
+        ("budget", &[budget]),
+        ("budget in:all", &[trashed, budget]),
+        ("in:trash", &[trashed]),
+        ("-budget", &[starred]),
+        ("-lunch", &[budget]),
+        ("is:unread", &[starred]),
+        ("in:inbox", &[budget]),
+        ("in:inbox lunch", &[]),
+        ("(budget OR is:starred)", &[starred, budget]),
+        ("(budget OR in:trash)", &[trashed, budget]),
+        ("invoise", &[starred, budget]),
+        ("invoi", &[starred, budget]),
+        ("\"invoices for june\"", &[budget]),
+        ("", &[starred, budget]),
+    ];
+    for by_meaning in [false, true] {
+        for (query, expected) in cases {
+            let found = f.found(query, by_meaning);
+            if !by_meaning {
+                assert_eq!(f.among(query, &all), expected, "{query}");
+            }
+            for id in all {
+                assert_eq!(f.among(query, &[id]).len(), usize::from(found.contains(&id)), "{query} {id}");
+            }
+            assert!(f.among(query, &[]).is_empty(), "{query}");
+            assert!(f.among(query, &[0, 9_999, DocId::MAX]).is_empty(), "{query}");
         }
     }
 }

@@ -45,13 +45,17 @@ struct SearchMoves {
     ///   - actions: The core's actions.
     ///   - rows: The rows listed, read after the Undo. Of one that is not
     ///     listed any more the move is kept.
-    mutating func forgetReturned(_ actions: [Int64], in rows: [MessageRow]) {
+    /// - Returns: The rows of that part.
+    mutating func forgetReturned(_ actions: [Int64], in rows: [MessageRow]) -> Set<UInt64> {
         let places: [UInt64: Set<Int64>] = Dictionary(rows.map { ($0.id, Set($0.mailboxIds)) }) { first, _ in first }
+        var returned: Set<UInt64> = []
         for index in moves.indices where !moves[index].actions.isDisjoint(with: actions) {
-            moves[index].rows = moves[index].rows.filter { id, before in
-                places[id].map { !$0.isSuperset(of: before) } ?? true
+            for (id, before) in moves[index].rows where places[id]?.isSuperset(of: before) == true {
+                moves[index].rows[id] = nil
+                returned.insert(id)
             }
         }
+        return returned
     }
 
     /// Forget all of them, for another list.

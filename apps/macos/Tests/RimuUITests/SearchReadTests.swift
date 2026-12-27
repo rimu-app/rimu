@@ -24,11 +24,10 @@ final class SearchReadTests: XCTestCase {
         SearchRead(rows: rows(ids), offset: offset, reachesEnd: reachesEnd)
     }
 
-    /// A window goes on from the list when it begins with a listed row and brings something new, or the end.
+    /// A window goes on from the list when it begins with a listed row and brings something new.
     func testWhetherItGoesOn() {
         let listed: [MessageRow] = rows([1, 2, 3])
         XCTAssertTrue(read([3, 4], from: 2).goesOn(from: listed))
-        XCTAssertTrue(read([3], from: 2, reachesEnd: true).goesOn(from: listed))
         XCTAssertFalse(read([4, 5], from: 2).goesOn(from: listed), "3 left, or is further up")
         XCTAssertFalse(read([2, 3], from: 2).goesOn(from: listed), "two arrived above")
         XCTAssertFalse(read([], from: 2, reachesEnd: true).goesOn(from: listed))
@@ -44,16 +43,13 @@ final class SearchReadTests: XCTestCase {
         XCTAssertEqual(read([1, 2]).merged(into: []).map(\.id), [1, 2])
     }
 
-    /// A row is gone when one listed after it is found, or all results were read; else it can be further down.
+    /// A row is gone when all results were read and it is not among them;
+    /// else it can be further down, also when one listed after it is found.
     func testWhatIsGone() {
         let listed: [MessageRow] = rows([1, 2, 3])
-        XCTAssertEqual(read([1, 3, 4]).gone(from: listed), [2])
-        XCTAssertTrue(read([1, 3, 4]).settles([2, 3, 9], in: listed))
-        XCTAssertEqual(read([7, 8, 1]).gone(from: listed), [])
-        XCTAssertFalse(read([7, 8, 1]).settles([2], in: listed))
-        XCTAssertTrue(read([7, 8, 1]).settles([1], in: listed))
+        XCTAssertEqual(read([1, 3, 4]).gone(from: listed), [])
+        XCTAssertEqual(read([3, 4], from: 2, reachesEnd: true).gone(from: listed), [], "the first ones were not read")
         XCTAssertEqual(read([7, 1], reachesEnd: true).gone(from: listed), [2, 3])
-        XCTAssertTrue(read([7, 1], reachesEnd: true).settles([1, 2, 3], in: listed))
     }
 
     /// The listed rows that are not found are counted as far as the read says something about them.

@@ -640,12 +640,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
-    /// The hits of a query that it finds where they are now. Caller holds the lock.
+    /// The hits of a query that it finds where they are now; `in:all` finds
+    /// every message unless it was given hits. Caller holds the lock.
     ///
     /// - Parameter query: The query.
     /// - Returns: Their ids, best first.
     private func currentHits(_ query: String) -> [UInt64] {
-        let ids: [UInt64] = searchHits[query] ?? []
+        let ids: [UInt64] = searchHits[query] ?? (query == "in:all" ? messagesByID.keys.sorted() : [])
         guard let scope = searchScopes[query] else {
             return ids
         }
@@ -1424,6 +1425,26 @@ final class FakeMailService: MailService, @unchecked Sendable {
             return SearchResults(
                 total: UInt64(ids.count), rows: rows, corrections: searchCorrections[query] ?? [],
                 highlight: Self.highlight(for: query))
+        }
+    }
+
+    /// See `MailService.searchAmong(query:utcOffsetSeconds:messageIds:)`.
+    /// It fails with `failSearch` as a search does.
+    ///
+    /// - Returns: The rows of those among the hits of the query.
+    func searchAmong(query: String, utcOffsetSeconds: Int32, messageIds: [UInt64]) throws -> [MessageRow] {
+        if let error = locked({ searchError }) {
+            throw error
+        }
+        return record("searchAmong") {
+            let hits: Set<UInt64> = Set(currentHits(query))
+            return messageIds.filter(hits.contains).compactMap { id in
+                row(id: id, in: confirmedMailbox(of: id)).map { row in
+                    var hit: MessageRow = row
+                    hit.mailboxIds = mailboxesHolding(id)
+                    return hit
+                }
+            }
         }
     }
 

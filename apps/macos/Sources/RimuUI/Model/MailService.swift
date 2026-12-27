@@ -48,6 +48,16 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Throws: `RimuError.Invalid` for a malformed query, others on failure.
     func searchSorted(query: String, sort: SearchSort, utcOffsetSeconds: Int32, offset: UInt32, limit: UInt32) throws -> SearchResults
 
+    /// Which of some messages a search finds now, without reading its results.
+    ///
+    /// - Parameters:
+    ///   - query: As for `searchSorted`.
+    ///   - utcOffsetSeconds: The user's offset from UTC (east positive).
+    ///   - messageIds: The messages.
+    /// - Returns: The rows of those found, in the order given, without `snippet` and `meaningOnly`.
+    /// - Throws: `RimuError.Invalid` for a malformed query, others on failure.
+    func searchAmong(query: String, utcOffsetSeconds: Int32, messageIds: [UInt64]) throws -> [MessageRow]
+
     /// Render a message body as a sanitized HTML document.
     ///
     /// - Parameters:

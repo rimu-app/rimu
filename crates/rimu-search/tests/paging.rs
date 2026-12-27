@@ -2,10 +2,11 @@
 
 use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use rimu_embed::{Embedder, HashEmbedder, VectorStore};
 use rimu_model::{Address, DocId, IndexDoc};
-use rimu_search::{embed_missing, parse_query, SearchIndex, SearchMode, SearchOptions, SortOrder};
+use rimu_search::{embed_missing, parse_query, GroupSets, SearchIndex, SearchMode, SearchOptions, SortOrder};
 
 /// Matching messages in the test index: more than any fixed depth a search
 /// once stopped at (2,000).
@@ -116,4 +117,41 @@ fn pages_reach_every_match_with_search_by_meaning() {
         let shown = read_all(&index, "topic", sort, Some((&embedder, &store)));
         assert_complete(&shown, &format!("{sort:?}"));
     }
+}
+
+/// Asked about some messages, a search finds the same of them as on all its
+/// pages, also those close in meaning, of which it takes only the closest.
+#[test]
+fn a_search_asked_about_some_messages_agrees_with_its_pages() {
+    let tmp = tempfile::tempdir().unwrap();
+    let index = filled(&tmp.path().join("index"));
+    let embedder = HashEmbedder::new(8);
+    let mut store = VectorStore::open(&tmp.path().join("vectors"), "hash", 8).unwrap();
+    embed_missing(&index, &embedder, &mut store, &|_, _| {}, &AtomicBool::new(false), None).unwrap();
+    let every: Vec<DocId> = (1..=MATCHES + 5).collect();
+    let allow = (1..=MATCHES).filter(|id| id % 4 != 0).collect();
+    let stale = Arc::new((1..=MATCHES).filter(|id| id % 10 == 1).collect());
+    let mut by_meaning_alone = 0;
+    for query in ["alpha", "alhpa", "topic -beta", "gam", "elsewhere", "(alpha OR gamma)", "account:me", ""] {
+        let query = parse_query(query);
+        for semantic in [None, Some((&embedder as &dyn Embedder, &store))] {
+            for allow in [None, Some(&allow)] {
+                let opts = SearchOptions {
+                    limit: 2 * MATCHES as usize,
+                    stale: Arc::clone(&stale),
+                    ..SearchOptions::default()
+                };
+                let page = index.search_with(&query, allow, semantic, &opts).unwrap();
+                by_meaning_alone += page.hits.iter().filter(|hit| hit.is_meaning_only()).count();
+                let expected: HashSet<DocId> = page.hits.iter().map(|hit| hit.doc_id).collect();
+                let among =
+                    |ids: &[DocId]| index.search_among(&query, allow, &GroupSets::default(), semantic, &stale, ids);
+                assert_eq!(among(&every).unwrap(), expected, "{query:?}");
+                for id in (1..=MATCHES + 5).step_by(97) {
+                    assert_eq!(among(&[id]).unwrap().contains(&id), expected.contains(&id), "{query:?} {id}");
+                }
+            }
+        }
+    }
+    assert!(by_meaning_alone > 100, "some are found by meaning alone: {by_meaning_alone}");
 }

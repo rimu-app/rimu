@@ -29,6 +29,9 @@ let results = index.search(&q, allow.as_ref(), Some((&embedder, &vectors)), 50, 
 
 A query without text lists the matching messages, newest first.
 
+`SearchIndex::search_among` takes the same query and sets, and says which of some
+messages the search finds without reading its results.
+
 `search` returns an error for a state filter that belongs to a group, as in
 `(budget OR is:starred)`. When `ParsedQuery::group_states()` is not empty, resolve
 each of them to a `DocSet` of its own and call `SearchIndex::search_grouped`.
