@@ -375,6 +375,25 @@ pub struct MessageRow {
     pub mailbox_ids: Vec<i64>,
 }
 
+/// Flags a message is taken to have when a search is asked about it
+/// ([`crate::Rimu::search_among`]), whatever they are.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AssumedFlags {
+    /// The message.
+    pub message_id: u64,
+    /// Whether it is read; `None` for what it is.
+    pub read: Option<bool>,
+    /// Whether it is starred; `None` for what it is.
+    pub starred: Option<bool>,
+}
+
+impl From<AssumedFlags> for rimu_core::AssumedFlags {
+    /// Convert to the core's record.
+    fn from(flags: AssumedFlags) -> Self {
+        Self { doc: flags.message_id, read: flags.read, starred: flags.starred }
+    }
+}
+
 /// A piece of a search excerpt.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SnippetPart {

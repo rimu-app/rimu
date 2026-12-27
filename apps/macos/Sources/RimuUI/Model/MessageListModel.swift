@@ -94,9 +94,9 @@ public final class MessageListModel {
     /// Search only: the rows of which it is not known yet whether they are
     /// still found; after a read that failed, until one works.
     @ObservationIgnored private var unsettled: Set<UInt64> = []
-    /// The messages marked in this list since the source was shown (read by
-    /// being opened, or starred): under `is:unread` they are not found any more, but stay listed.
-    @ObservationIgnored private var marked: Set<UInt64> = []
+    /// Search only: the rows marked here (read by being opened, or starred):
+    /// under `is:unread` they are not found any more, but stay listed.
+    @ObservationIgnored private var marks: SearchMarks = SearchMarks()
     /// The messages shown as read before the core stored it, until it did.
     @ObservationIgnored private var unstoredRead: Set<UInt64> = []
     /// Search only: whether the last reload failed, so that the rows are from before a change.
@@ -247,7 +247,11 @@ public final class MessageListModel {
         } else {
             unstoredRead.formUnion(changed)
         }
-        marked.formUnion(changed)
+        for row in rows where isSearch && changed.contains(row.id) {
+            var marked: MessageRow = row
+            marked.isRead = read
+            marks.note(row, as: marked)
+        }
         for thread in childrenByThread.keys {
             guard var messages = childrenByThread[thread] else {
                 continue
@@ -266,6 +270,13 @@ public final class MessageListModel {
         unstoredRead.subtract(ids)
         // A window being read now can be from before that.
         edits += 1
+    }
+
+    /// Forget the marks of rows a search found just now, but not a mark the core may not have stored yet.
+    ///
+    /// - Parameter found: The rows, as they were read.
+    private func forgetMarks(of found: [MessageRow]) {
+        marks.forget(found.lazy.map(\.id).filter { [unstoredRead] id in !unstoredRead.contains(id) })
     }
 
     /// A search result with what the list shows of it before the core stored it.
@@ -350,7 +361,8 @@ public final class MessageListModel {
         isLoading = false
         pageLoad = nil
         moves.clear()
-        marked = []
+        marks = SearchMarks()
+        unstoredRead = []
         unsettled = []
         settling = nil
         isOutdated = false
@@ -437,6 +449,7 @@ public final class MessageListModel {
             loadError = nil
             let added: Int = next.rows.count - rows.count
             rows = isSearch ? next.rows.map(asShown) : next.rows
+            forgetMarks(of: next.page.rows)
             multi.prune(rows.map(\.id))
             reachedEnd = next.reachesEnd
             if let total = next.page.total {
@@ -571,7 +584,7 @@ public final class MessageListModel {
                 return nil
             }
             let (edits, reload): (Int, Int) = (self.edits, shownReload)
-            var left: Set<UInt64> = try await leaving(read.gone(from: rows))
+            var left: Set<UInt64> = try await leaving(read.gone(from: rows), from: source)
             guard generation == self.generation else {
                 return nil
             }
@@ -589,18 +602,28 @@ public final class MessageListModel {
     }
 
     /// Of the rows the search does not find any more, those to take off the
-    /// list. One that was marked here (`marked`) stays while its message is
-    /// in every mailbox the row says: it was not moved, and the user has just seen it.
+    /// list. One that was marked here stays when that is why it is missing:
+    /// the search finds it with the flags it had before (`SearchMarks`), it
+    /// has those it was given here, and it is in the mailboxes the row says.
     ///
-    /// - Parameter missing: The rows (`SearchRead.gone`).
+    /// - Parameters:
+    ///   - missing: The rows (`SearchRead.gone`).
+    ///   - source: The search.
     /// - Returns: All others of them.
     /// - Throws: The core's error.
-    private func leaving(_ missing: Set<UInt64>) async throws -> Set<UInt64> {
-        let seen: [MessageRow] = rows.filter { missing.contains($0.id) && marked.contains($0.id) && !unsettled.contains($0.id) }
-        // Every message, with the mailboxes that hold it.
-        let current: [UInt64: MessageRow] = try await stillFound(seen.map(\.id), by: "in:all")
-        let staying: [MessageRow] = seen.filter { row in
-            !row.mailboxIds.isEmpty && current[row.id].map { Set($0.mailboxIds).isSuperset(of: row.mailboxIds) } ?? false
+    private func leaving(_ missing: Set<UInt64>, from source: ListSource) async throws -> Set<UInt64> {
+        guard case .search(let query, _) = source else {
+            return missing
+        }
+        let marks: SearchMarks = self.marks
+        let marked: [MessageRow] = rows.filter { missing.contains($0.id) && !unsettled.contains($0.id) && marks.before($0.id) != nil }
+        let current: [UInt64: MessageRow] = try await stillFound(
+            marked.map(\.id), by: query, assuming: marked.compactMap { marks.before($0.id) })
+        let staying: [MessageRow] = marked.filter { row in
+            guard let now = current[row.id], !row.mailboxIds.isEmpty else {
+                return false
+            }
+            return marks.hold(for: now) && Set(now.mailboxIds) == Set(row.mailboxIds)
         }
         return missing.subtracting(staying.map(\.id))
     }
@@ -690,6 +713,7 @@ public final class MessageListModel {
             }
             let selectedThread: Int64? = showsConversations ? selectedRow?.threadId : nil
             rows = page.rows
+            forgetMarks(of: page.rows)
             multi.prune(rows.map(\.id))
             reachedEnd = page.reachesEnd(offset: 0, limit: Int(limit))
             if let total = page.total {
@@ -737,7 +761,7 @@ public final class MessageListModel {
     /// never taken for all of it.
     ///
     /// Of a search that is every result, and a row that is not found any
-    /// more only because it was opened (`leaving`). Nothing is
+    /// more only because it was marked here (`leaving`). Nothing is
     /// selected while the list may still have mail that was moved away
     /// (`mayListMovedMail`, `isOutdated`).
     ///
@@ -1017,16 +1041,19 @@ public final class MessageListModel {
     /// - Parameters:
     ///   - ids: The messages.
     ///   - query: The search.
+    ///   - assumed: Flags some of them are taken to have instead of their own.
     /// - Returns: The rows of those found, as they are now, without an excerpt.
     /// - Throws: The core's error.
-    private func stillFound(_ ids: [UInt64], by query: String) async throws -> [UInt64: MessageRow] {
+    private func stillFound(
+        _ ids: [UInt64], by query: String, assuming assumed: [AssumedFlags] = []
+    ) async throws -> [UInt64: MessageRow] {
         guard !ids.isEmpty else {
             return [:]
         }
         let service: MailService = self.service
         let zone: Int32 = Int32(TimeZone.current.secondsFromGMT())
         let rows: [MessageRow] = try await Background.run {
-            try service.searchAmong(query: query, utcOffsetSeconds: zone, messageIds: ids)
+            try service.searchAmong(query: query, utcOffsetSeconds: zone, messageIds: ids, assumed: assumed)
         }
         return Dictionary(rows.map { ($0.id, $0) }) { first, _ in first }
     }
@@ -1045,8 +1072,11 @@ public final class MessageListModel {
         guard let index = rows.firstIndex(where: { $0.id == id }) else {
             return
         }
+        let row: MessageRow = rows[index]
         change(&rows[index])
-        marked.insert(id)
+        if isSearch {
+            marks.note(row, as: rows[index])
+        }
         edits += 1
     }
 

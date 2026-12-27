@@ -640,20 +640,26 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
-    /// The hits of a query that it finds where they are now; `in:all` finds
-    /// every message unless it was given hits. Caller holds the lock.
+    /// The hits of a query that it finds where they are now. Caller holds the lock.
     ///
-    /// - Parameter query: The query.
+    /// - Parameters:
+    ///   - query: The query.
+    ///   - assumed: Flags some messages are taken to have instead of their own.
     /// - Returns: Their ids, best first.
-    private func currentHits(_ query: String) -> [UInt64] {
-        let ids: [UInt64] = searchHits[query] ?? (query == "in:all" ? messagesByID.keys.sorted() : [])
+    private func currentHits(_ query: String, assuming assumed: [AssumedFlags] = []) -> [UInt64] {
+        let ids: [UInt64] = searchHits[query] ?? []
         guard let scope = searchScopes[query] else {
             return ids
         }
         let mailboxes: [MailboxInfo] = mailboxList.values.flatMap { $0 }
         return ids.filter { id in
-            messagesByID[id].map { message in
-                scope.finds(
+            messagesByID[id].map { stored in
+                var message: MessageRow = stored
+                for flags in assumed where flags.messageId == id {
+                    message.isRead = flags.read ?? message.isRead
+                    message.isStarred = flags.starred ?? message.isStarred
+                }
+                return scope.finds(
                     message, in: mailboxes.filter { contents[$0.id]?.contains(id) == true }, movedTo: pendingMoves[id])
             } ?? false
         }
@@ -1428,16 +1434,16 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
-    /// See `MailService.searchAmong(query:utcOffsetSeconds:messageIds:)`.
+    /// See `MailService.searchAmong(query:utcOffsetSeconds:messageIds:assumed:)`.
     /// It fails with `failSearch` as a search does.
     ///
     /// - Returns: The rows of those among the hits of the query.
-    func searchAmong(query: String, utcOffsetSeconds: Int32, messageIds: [UInt64]) throws -> [MessageRow] {
+    func searchAmong(query: String, utcOffsetSeconds: Int32, messageIds: [UInt64], assumed: [AssumedFlags]) throws -> [MessageRow] {
         if let error = locked({ searchError }) {
             throw error
         }
         return record("searchAmong") {
-            let hits: Set<UInt64> = Set(currentHits(query))
+            let hits: Set<UInt64> = Set(currentHits(query, assuming: assumed))
             return messageIds.filter(hits.contains).compactMap { id in
                 row(id: id, in: confirmedMailbox(of: id)).map { row in
                     var hit: MessageRow = row

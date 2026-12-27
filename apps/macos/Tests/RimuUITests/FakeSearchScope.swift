@@ -9,6 +9,8 @@ struct FakeSearchScope: Equatable {
     var includesThrownAway: Bool = false
     /// Only unread messages (`is:unread`).
     var isUnread: Bool = false
+    /// Only messages with a star (`is:starred`), or only those without (`-is:starred`); `nil` for all.
+    var isStarred: Bool?
 
     /// A query of words only.
     static let plain: FakeSearchScope = FakeSearchScope()
@@ -26,6 +28,9 @@ struct FakeSearchScope: Equatable {
     /// - Returns: `false` when it is hidden or somewhere else.
     func finds(_ message: MessageRow, in mailboxes: [MailboxInfo], movedTo: MailboxKind?) -> Bool {
         if isUnread, message.isRead {
+            return false
+        }
+        if let isStarred, message.isStarred != isStarred {
             return false
         }
         if let mailbox {

@@ -4,11 +4,23 @@
 use std::cell::OnceCell;
 use std::sync::Arc;
 
-use rimu_model::DocSet;
+use rimu_model::{DocId, DocSet};
 use rimu_search::{Flag, GroupSets, ParsedQuery, StateFilter};
 use rimu_store::{Flags, MailboxId, MailboxRole, SentMark, Store};
 
 use crate::error::Result;
+
+/// Flags a message is taken to have when a search is asked about it
+/// ([`crate::Core::search_among`]), whatever the store says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AssumedFlags {
+    /// The message.
+    pub doc: DocId,
+    /// Whether it is read; `None` for what the store says.
+    pub read: Option<bool>,
+    /// Whether it is starred; `None` for what the store says.
+    pub starred: Option<bool>,
+}
 
 /// What the store lets through of a query.
 pub(crate) struct Scope {
@@ -21,13 +33,14 @@ pub(crate) struct Scope {
 
 /// Resolve the state filters of a query against the store.
 ///
-/// Inputs: the store and the parsed query. Messages in Trash and Junk are
+/// Inputs: the store, the parsed query and the flags some messages are taken
+/// to have instead of their own. Messages in Trash and Junk are
 /// excluded unless the query names a mailbox or asks for all of them; when
 /// only a filter inside a group does, they are excluded where that filter is
 /// not what lets a message through ([`GroupSets::hidden`]). Messages being
 /// deleted for good are never allowed. Returns the sets.
-pub(crate) fn resolve(store: &Store, query: &ParsedQuery) -> Result<Scope> {
-    let sets = Sets { store, all: OnceCell::new() };
+pub(crate) fn resolve(store: &Store, query: &ParsedQuery, assumed: &[AssumedFlags]) -> Result<Scope> {
+    let sets = Sets { store, assumed, all: OnceCell::new() };
     let mut allow: Option<DocSet> = None;
     for filter in &query.state_filters {
         if let Some((docs, exclude)) = sets.of(filter)? {
@@ -70,6 +83,8 @@ pub(crate) fn resolve(store: &Store, query: &ParsedQuery) -> Result<Scope> {
 struct Sets<'a> {
     /// The store.
     store: &'a Store,
+    /// The flags some messages are taken to have.
+    assumed: &'a [AssumedFlags],
     /// Every message, once it was needed.
     all: OnceCell<DocSet>,
 }
@@ -92,15 +107,35 @@ impl Sets<'_> {
             }
             StateFilter::Label { label, negated } => (docs_in(store, &store.mailboxes_labelled(label)?)?, *negated),
             StateFilter::Is { flag, negated } => match flag {
-                Flag::Read => (store.flagged_docs(Flags::SEEN)?, *negated),
-                Flag::Unread => (store.flagged_docs(Flags::SEEN)?, !negated),
-                Flag::Starred => (store.flagged_docs(Flags::FLAGGED)?, *negated),
+                Flag::Read => (self.flagged(Flags::SEEN, |assumed| assumed.read)?, *negated),
+                Flag::Unread => (self.flagged(Flags::SEEN, |assumed| assumed.read)?, !negated),
+                Flag::Starred => (self.flagged(Flags::FLAGGED, |assumed| assumed.starred)?, *negated),
                 Flag::Answered => (store.marked_docs(SentMark::Answered)?, *negated),
                 Flag::Forwarded => (store.marked_docs(SentMark::Forwarded)?, *negated),
                 Flag::Snoozed => (store.snoozed_docs()?, *negated),
             },
             StateFilter::AllMailboxes => return Ok(None),
         }))
+    }
+
+    /// The messages with a flag, some of them as they are taken to be.
+    ///
+    /// Inputs: the flag, and how an assumption speaks of it. Returns the
+    /// messages; one the store does not have is never added.
+    fn flagged(&self, flag: Flags, assumption: impl Fn(&AssumedFlags) -> Option<bool>) -> Result<DocSet> {
+        let mut docs = self.store.flagged_docs(flag)?;
+        for assumed in self.assumed {
+            match assumption(assumed) {
+                Some(true) if self.all()?.contains(assumed.doc) => {
+                    docs.insert(assumed.doc);
+                }
+                Some(false) => {
+                    docs.remove(assumed.doc);
+                }
+                Some(true) | None => {}
+            }
+        }
+        Ok(docs)
     }
 
     /// Narrow `allow` by one filter.
