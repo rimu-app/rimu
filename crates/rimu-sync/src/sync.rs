@@ -235,17 +235,9 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
     let names = within("listing mailboxes", timeout::COMMAND, list_mailboxes(session)).await?;
     // Record every mailbox before touching any, so a first sync already
     // knows where Sent is.
-    let mut listed: Vec<(&str, Option<MailboxRole>)> = names
-        .iter()
-        .filter(|(_, listing)| listing.selectable)
-        .map(|(name, listing)| (name.as_str(), listing.role))
-        .collect();
+    let listed = listed_roles(&names);
     let delimiters: HashMap<&str, Option<char>> =
         names.iter().map(|(name, listing)| (name.as_str(), listing.delimiter)).collect();
-    let delimiter = listing_delimiter(&names);
-    // A server that marks no archive (some iCloud accounts), or none of its
-    // folders, still has folders with the usual names.
-    roles_by_name(&mut listed, delimiter);
     // Mailboxes deleted or renamed elsewhere go now, before any mailbox is
     // synced, so this pass's rules already see their folder gone and the
     // purge at the end takes the messages that were only there. Retiring
@@ -492,6 +484,23 @@ pub(crate) async fn list_mailboxes<S: ImapStream>(session: &mut Session<S>) -> R
             _ => {}
         }
     }
+}
+
+/// The mailboxes of a LIST answer that hold mail, with their roles.
+///
+/// Input: every mailbox of the answer. Leaves out the containers (not
+/// selectable). A role is the one the server declares or, as a server that
+/// marks no archive (some iCloud accounts) or none of its folders still has
+/// folders with the usual names, the one the name stands for
+/// ([`roles_by_name`]). Returns the names with their roles, in order.
+pub(crate) fn listed_roles(names: &[(String, Listing)]) -> Vec<(&str, Option<MailboxRole>)> {
+    let mut listed: Vec<(&str, Option<MailboxRole>)> = names
+        .iter()
+        .filter(|(_, listing)| listing.selectable)
+        .map(|(name, listing)| (name.as_str(), listing.role))
+        .collect();
+    roles_by_name(&mut listed, listing_delimiter(names));
+    listed
 }
 
 /// The hierarchy delimiter of an account, from a LIST answer.

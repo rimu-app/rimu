@@ -976,6 +976,36 @@ async fn a_rule_made_for_an_empty_folder_and_an_uncounted_one_stop_its_delete() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_became_special_since_the_last_sync_is_not_deleted() {
+    // The folder and its new attributes: the one to delete, one below it,
+    // one new to the store, and one a sync takes for the spam folder by its
+    // name, as the server marks none.
+    for (name, attributes) in [
+        ("Projects", "\\Sent"),
+        ("Projects/2026/Q1", "\\Archive"),
+        ("Projects/Letters", "\\Drafts"),
+        ("Projects/Spam", ""),
+        ("Projects/Box", "\\Noselect \\Junk"),
+    ] {
+        let state = server('/');
+        let addr = fake_imap::start(state.clone(), PASSWORD).await;
+        let (_dir, core, account) = core();
+        sync(&core, account, addr).await;
+        let projects = mailbox_named(&core, account, "Projects").unwrap();
+        let approved = core.store().mailbox_delete_summary(projects).unwrap();
+        state.lock().unwrap().entry(name.into()).or_insert_with(|| fake("", &[])).attributes = attributes.into();
+        let on_server = server_names(&state);
+
+        let mut session = session(addr).await;
+        let refused = delete_mailbox_on(&core, account, &mut session, projects, &approved).await.unwrap_err();
+        session.logout().await.unwrap();
+        assert_eq!(refusal(&refused), Some(FolderRefusal::Protected), "{name}");
+        assert_eq!(server_names(&state), on_server, "{name}: nothing was deleted");
+        assert_eq!(mailbox_named(&core, account, "Projects"), Some(projects), "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_sync_passes_while_a_folder_change_waits_for_another() {
     let state = server('/');
     let addr = fake_imap::start(state.clone(), PASSWORD).await;

@@ -2,7 +2,7 @@
 
 use async_imap::error::Error as ImapError;
 use async_imap::Session;
-use rimu_core::Core;
+use rimu_core::{Core, CoreError, FolderRefusal};
 use rimu_store::{is_below, Account, AccountId, MailboxDeleteSummary, MailboxId};
 
 use super::delete_scope::more_than_approved;
@@ -11,7 +11,8 @@ use crate::commands;
 use crate::connect::ImapStream;
 use crate::credential::{with_credential, Credential, CredentialSource};
 use crate::error::{Result, SyncError};
-use crate::sync::list_mailboxes;
+use crate::roles::Listing;
+use crate::sync::{list_mailboxes, listed_roles};
 use crate::timeout::{self, within};
 
 /// What came of [`delete_mailbox`].
@@ -79,6 +80,22 @@ fn deepest_first(mut names: Vec<String>, delimiter: char) -> Vec<String> {
     names
 }
 
+/// Refuse to delete a folder that is special by now.
+///
+/// Inputs: the server's folders as just listed and the names to delete. The
+/// store's roles are those of the last sync. The ones a sync would give now
+/// count here ([`listed_roles`]), and any role a container is marked with.
+/// Returns [`FolderRefusal::Protected`] when one of the names has a role.
+fn check_roles(listed: &[(String, Listing)], names: &[String]) -> Result<()> {
+    let by_a_sync = listed_roles(listed);
+    let declared = listed.iter().map(|(name, listing)| (name.as_str(), listing.role));
+    let special = |(name, role): (&str, Option<_>)| role.is_some() && names.iter().any(|deleted| deleted == name);
+    if by_a_sync.into_iter().chain(declared).any(special) {
+        return Err(CoreError::Folder(FolderRefusal::Protected).into());
+    }
+    Ok(())
+}
+
 /// [`delete_mailbox`] over an open session.
 ///
 /// Inputs: the core, the account, an authenticated session, the folder and
@@ -87,13 +104,14 @@ fn deepest_first(mut names: Vec<String>, delimiter: char) -> Vec<String> {
 /// is planned then. The whole change runs under the account's folder guard
 /// ([`rimu_store::Store::begin_mailbox_admin`]), so a sync pass whose
 /// listing it overlaps does not bring the folders back. The server is asked
-/// for its folders (`LIST "" "*"`). When the delete would take more than was
+/// for its folders (`LIST "" "*"`). One that is special there by now is
+/// refused as by [`Core::plan_delete`]. When the delete would take more than was
 /// approved (`more_than_approved`), nothing is deleted and that is
 /// returned. Containers the store does not keep (listed as not selectable)
 /// are deleted too, and every folder below the one asked for is deleted
 /// before its parent, the deepest first (`DELETE` leaves the folders below in
-/// place, and some servers refuse to delete a folder that has any). A folder the server says does not exist counts as
-/// deleted. The stored folders that are gone from the server are then
+/// place, and some servers refuse to delete a folder that has any). A folder
+/// the server says does not exist counts as deleted. The stored folders that are gone from the server are then
 /// retired as a sync retires them ([`rimu_store::Store::retire_mailboxes`]:
 /// copies removed, counters following, rules' targets cleared, messages
 /// left for the purge at the end of the next sync pass). When the server
@@ -117,15 +135,16 @@ pub async fn delete_mailbox_on<S: ImapStream>(
         .find(|(name, _)| *name == target)
         .and_then(|(_, listing)| listing.delimiter)
         .unwrap_or(plan.delimiter);
+    let below: Vec<String> =
+        listed.iter().filter(|(name, _)| is_below(name, &target, delimiter)).map(|(name, _)| name.clone()).collect();
+    let mut order = deepest_first(below, delimiter);
+    order.push(target.clone());
+    check_roles(&listed, &order)?;
     let grown = more_than_approved(core, account, session, &plan.subtree, (&listed, delimiter), approved).await;
     if let Some(now) = as_folder_error(grown)? {
         tracing::info!(folders = now.folders.len(), "more in the folder than was approved; nothing deleted");
         return Ok(MailboxDeletion::MoreThanApproved(now));
     }
-    let below: Vec<String> =
-        listed.iter().filter(|(name, _)| is_below(name, &target, delimiter)).map(|(name, _)| name.clone()).collect();
-    let mut order = deepest_first(below, delimiter);
-    order.push(target.clone());
 
     let mut gone: Vec<String> = Vec::with_capacity(order.len());
     let mut failure: Option<SyncError> = None;
