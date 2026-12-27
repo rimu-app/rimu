@@ -203,7 +203,18 @@ public enum MovePicker {
     /// - Parameter section: The account with its mailboxes.
     /// - Returns: The labels, in order.
     public static func labels(in section: AccountSection) -> [MoveDestination] {
-        folderRows(LabelTree.build(section.folders), parents: []).map { mailbox, title in
+        labels(section.folders, in: section)
+    }
+
+    /// Some of an account's labels, in the order and with the titles of `labels(in:)`.
+    ///
+    /// - Parameters:
+    ///   - folders: The labels.
+    ///   - section: Their account.
+    /// - Returns: The labels, in order.
+    static func labels(_ folders: [MailboxInfo], in section: AccountSection) -> [MoveDestination] {
+        let delimiter: Character = LabelTree.delimiter(of: section.folders)
+        return folderRows(LabelTree.build(folders, delimiter: delimiter), parents: []).map { mailbox, title in
             MoveDestination(mailboxID: mailbox.id, title: title, icon: section.icon(of: mailbox))
         }
     }

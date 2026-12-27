@@ -358,8 +358,8 @@ extension AppModel {
                         accountID: accountIDs.count == 1 ? accountIDs.first : nil))
             }
             switch action {
-            case .removeLabel where list.isSearch:
-                // The search can be for that label.
+            case .addLabel where list.isSearch, .removeLabel where list.isSearch:
+                // The rows show their labels, and the search can be for that one.
                 await settleInSearch(done, of: scope, arrives: failure == nil)
             case .archive, .trash, .spam, .notSpam, .move, .addLabel, .removeLabel, .markRead, .markUnread, .star, .unstar:
                 if failure == nil {
@@ -703,13 +703,11 @@ extension AppModel {
     /// - Parameter row: The open row.
     /// - Returns: The titles ("Invoices", "Clients / Acme"); empty for other accounts.
     public func labelChips(for row: MessageRow) -> [String] {
-        guard let mailboxID = row.mailboxId, let account = sidebar.account(owning: mailboxID), account.usesLabels,
-            let section = sidebar.sections.first(where: { $0.id == account.id }),
-            let labels = labelsByThread[row.threadId]
+        guard let section = sidebar.section(of: row), section.account.usesLabels, let labels = labelsByThread[row.threadId]
         else {
             return []
         }
-        let shown: Set<Int64> = Set(labels).subtracting([mailboxID])
+        let shown: Set<Int64> = Set(labels).subtracting(row.mailboxId.map { [$0] } ?? [])
         return MovePicker.labels(in: section).filter { shown.contains($0.mailboxID) }.map(\.title)
     }
 }

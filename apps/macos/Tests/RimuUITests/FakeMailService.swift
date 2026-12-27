@@ -75,6 +75,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// Where `archive` and `trash` put messages, which are in no mailbox
     /// here from then on, as in the core until the server confirms the move.
     private var pendingMoves: [UInt64: MailboxKind] = [:]
+    /// The mailbox of the same account each of `pendingMoves` went to, where it has one.
+    private var pendingMailboxes: [UInt64: Int64] = [:]
     /// Hits found by meaning alone, by query.
     private var meaningOnlyHits: [String: Set<UInt64>] = [:]
     /// The corrected words a query reports.
@@ -1387,6 +1389,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
                     var hit: MessageRow = row
                     hit.snippet = [SnippetPart(text: "about ", highlighted: false), SnippetPart(text: query, highlighted: true)]
                     hit.meaningOnly = meaningOnlyHits[query]?.contains(id) ?? false
+                    hit.mailboxIds = mailboxesHolding(id)
                     return hit
                 }
             }
@@ -4415,12 +4418,38 @@ final class FakeMailService: MailService, @unchecked Sendable {
         let actionID: Int64 = nextActionID
         nextActionID += 1
         let earlier: MailboxKind? = pendingMoves[messageId]
+        let earlierMailbox: Int64? = pendingMailboxes[messageId]
         pendingMoves[messageId] = kind
+        pendingMailboxes[messageId] = destination(of: kind, from: mailboxId)
         undoActions[actionID] = { [unowned self] in
             contents[mailboxId]?.insert(messageId, at: index)
             pendingMoves[messageId] = earlier
+            pendingMailboxes[messageId] = earlierMailbox
         }
         return actionID
+    }
+
+    /// Where a move by kind puts mail, as the core finds it: Gmail's archive
+    /// is All Mail. Caller holds the lock.
+    ///
+    /// - Parameters:
+    ///   - kind: The kind.
+    ///   - mailbox: A mailbox of the account.
+    /// - Returns: The mailbox of that kind, or `nil` when the account has none.
+    private func destination(of kind: MailboxKind, from mailbox: Int64) -> Int64? {
+        let account: [MailboxInfo] = mailboxList.values.first { $0.contains { $0.id == mailbox } } ?? []
+        let found: MailboxInfo? = account.first { $0.kind == kind } ?? (kind == .archive ? account.first { $0.kind == .all } : nil)
+        return found?.id
+    }
+
+    /// Every mailbox holding a message, a move that waits for the server
+    /// included. Caller holds the lock.
+    ///
+    /// - Parameter id: The message.
+    /// - Returns: The mailbox ids, lowest first.
+    private func mailboxesHolding(_ id: UInt64) -> [Int64] {
+        let confirmed: [Int64] = contents.filter { $0.value.contains(id) }.map(\.key)
+        return Set(confirmed + (pendingMailboxes[id].map { [$0] } ?? [])).sorted()
     }
 
     /// Slice a window out of an id list.

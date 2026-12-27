@@ -983,10 +983,14 @@ impl Rimu {
         };
         let clock = rimu_core::DayClock { now: unix_now(), utc_offset: utc_offset_seconds };
         let page = self.core.search_sorted(&query, order, clock, limit as usize, offset as usize)?;
+        let found: Vec<_> = page.rows.iter().map(|hit| hit.summary.doc_id).collect();
+        let mut holding = self.core.store().mailboxes_holding(&found)?;
         let mut rows = Vec::with_capacity(page.rows.len());
         for hit in page.rows {
-            let mailbox_id = self.core.default_mailbox(hit.summary.doc_id)?.map(|m| m.0);
-            rows.push(MessageRow { mailbox_id, ..MessageRow::from(hit) });
+            let id = hit.summary.doc_id;
+            let mailbox_id = self.core.default_mailbox(id)?.map(|m| m.0);
+            let mailbox_ids = holding.remove(&id).unwrap_or_default().into_iter().map(|m| m.0).collect();
+            rows.push(MessageRow { mailbox_id, mailbox_ids, ..MessageRow::from(hit) });
         }
         let corrections =
             page.corrections.into_iter().map(|c| SearchCorrection { typed: c.typed, used: c.used }).collect();
@@ -2114,6 +2118,47 @@ mod tests {
         let mut names: Vec<String> = rimu.mailboxes(account.0).unwrap().into_iter().map(|m| m.name).collect();
         names.sort();
         assert_eq!(names, vec!["INBOX", "R&D", "Счета/2026"]);
+    }
+
+    /// A search hit says where every copy of it is: on Gmail in All Mail and
+    /// its labels, and after "Archive" at once in the archive, while there is
+    /// no confirmed copy to act on. Other lists leave it empty.
+    #[test]
+    fn a_search_hit_names_the_mailboxes_that_hold_it() {
+        /// The mailbox to act on and the holding mailboxes of the one hit for a word.
+        fn found(rimu: &Rimu, word: &str) -> (Option<i64>, Vec<i64>) {
+            let mut rows = rimu.search(word.into(), 0, 10).unwrap().rows;
+            assert_eq!(rows.len(), 1, "{word}");
+            let row = rows.remove(0);
+            (row.mailbox_id, row.mailbox_ids)
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let rimu = Rimu::open(dir.path().to_string_lossy().into_owned(), false).unwrap();
+        let store = rimu.core.store();
+        let work = store.add_account("me@work.example", "Me").unwrap();
+        let inbox = store.upsert_mailbox(work, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+        let archive = store.upsert_mailbox(work, "Archive", Some(MailboxRole::Archive)).unwrap();
+        let gmail = store.add_account("me@gmail.com", "Me").unwrap();
+        let all = store.upsert_mailbox(gmail, "[Gmail]/All Mail", Some(MailboxRole::All)).unwrap();
+        let label = store.upsert_mailbox(gmail, "Clients/Acme", None).unwrap();
+        for (uid, subject, mailboxes) in [(1, "Invoice", vec![inbox]), (2, "Contract", vec![all, label])] {
+            let raw = format!("Message-ID: <{uid}@x>\r\nFrom: a@example.com\r\nSubject: {subject}\r\n\r\ntext\r\n");
+            for mailbox in mailboxes {
+                let location = Location { mailbox, uid, flags: Flags::default(), modseq: None };
+                rimu.core.ingest(&location, raw.as_bytes()).unwrap();
+            }
+        }
+        while rimu.core.index_pending(10).unwrap() > 0 {}
+
+        assert_eq!(found(&rimu, "contract").1, vec![all.0, label.0]);
+        assert_eq!(found(&rimu, "invoice"), (Some(inbox.0), vec![inbox.0]));
+        let listed = rimu.messages(inbox.0, 0, 10).unwrap().remove(0);
+        assert!(listed.mailbox_ids.is_empty(), "only search says it");
+
+        let action = rimu.archive(inbox.0, listed.id).unwrap();
+        assert_eq!(found(&rimu, "invoice"), (None, vec![archive.0]), "the server has not confirmed it");
+        assert!(rimu.undo(action).unwrap());
+        assert_eq!(found(&rimu, "invoice"), (Some(inbox.0), vec![inbox.0]));
     }
 
     /// An account's signature choices reach the app, start as "sign

@@ -327,8 +327,9 @@ quiet.
 Archive, Trash, Spam, Star and the read marks act on the conversation. In
 search results a row is one message, and they act on that message only; Move,
 Label and Snooze still take the conversation. A result that was moved stays
-listed while the search still finds it. Lists are read from the bottom up: after
-archiving, the conversation above opens while there is unread mail above.
+listed while the search still finds it. Each result names its folder and labels
+under the time; the tooltip has them all. Lists are read from the bottom up:
+after archiving, the conversation above opens while there is unread mail above.
 
 - **Undo** takes back the last 20 actions of this run, one at a time, also after
   the server knows about them. A move or an added label can be taken back then
