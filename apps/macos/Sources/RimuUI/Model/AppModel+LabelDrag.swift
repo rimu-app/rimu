@@ -18,7 +18,7 @@ extension AppModel {
     ///   - point: The pointer, in the window's coordinates (top-left origin).
     ///   - area: The account's rows on screen.
     func dragLabel(_ row: LabelRow, icon: Icon, to point: CGPoint, in area: LabelDropArea) {
-        guard !isCovered, let section = sidebar.sections.first(where: { $0.id == row.accountID }) else {
+        guard !isCovered, acceptsClick(in: mainWindow), let section = sidebar.sections.first(where: { $0.id == row.accountID }) else {
             labelDrag.cancel()
             return
         }
@@ -40,12 +40,13 @@ extension AppModel {
 
     /// Drop the dragged label where it would land now: another place in its
     /// level is remembered at once, another parent is a move on the server.
+    /// Behind a question the drag only ends.
     ///
     /// - Returns: The move; it does nothing when the label is over no place
     ///   for it, or only its place changed.
     @discardableResult
     func dropLabel() -> Task<Void, Never> {
-        guard let dragged = labelDrag.dragged, let drop = labelDrag.drop else {
+        guard let dragged = labelDrag.dragged, let drop = labelDrag.drop, acceptsClick(in: mainWindow) else {
             labelDrag.cancel()
             return Task {}
         }

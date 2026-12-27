@@ -5,13 +5,14 @@ import RimuCore
 /// step up or down for VoiceOver and the keyboard, and "Sort A to Z" with
 /// its Undo. All of it is local, so it works while the account is offline.
 extension AppModel {
-    /// Move a label one place within its level; at its end nothing happens.
+    /// Move a label one place within its level; at its end, or behind a
+    /// question, nothing happens.
     ///
     /// - Parameters:
     ///   - row: The label's row.
     ///   - move: The direction.
     func moveLabel(_ row: LabelRow, by move: OrderMove) {
-        guard let section = sidebar.sections.first(where: { $0.id == row.accountID }) else {
+        guard acceptsClick(in: mainWindow), let section = sidebar.sections.first(where: { $0.id == row.accountID }) else {
             return
         }
         let parent: String? = SidebarFolderPaths.parent(of: row.path, delimiter: LabelTree.delimiter(of: section.folders))

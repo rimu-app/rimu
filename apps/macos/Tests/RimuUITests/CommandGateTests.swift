@@ -108,7 +108,43 @@ final class CommandGateTests: XCTestCase {
                 model.snoozePicker = nil
             }),
             ("startRetryingError", false, { await model.startRetryingError().value }),
+            ("pressNewFolder", true, { model.pressNewFolder(accountID: 1, menuPoint: .zero) }),
+            ("moveLabel", true, { self.label("Bills", in: model).map { model.moveLabel($0, by: .up) } }),
+            ("dragLabel", true, { self.dragBills(in: model) }),
+            ("dropLabel", true, {
+                model.labelDrag.follow(
+                    LabelDragModel.Dragged(
+                        accountID: 1, path: "Bills", title: "Bills", icon: .tag, mailboxID: 14, delimiter: "/"),
+                    to: .zero,
+                    drop: .between(LabelGap(parent: nil, after: nil, depth: 0, row: "Acme", edge: .top)))
+                await model.dropLabel().value
+            }),
         ]
+    }
+
+    /// The sidebar's row of a label.
+    ///
+    /// - Parameters:
+    ///   - title: Its name, at the top level.
+    ///   - model: The app.
+    /// - Returns: The row, if the sidebar has it.
+    private func label(_ title: String, in model: AppModel) -> LabelRow? {
+        model.sidebar.sections.first.flatMap { model.sidebar.folderRows($0).first { $0.title == title } }
+    }
+
+    /// Drag the label "Bills" to just above "Acme", without letting go.
+    ///
+    /// - Parameter model: The app.
+    private func dragBills(in model: AppModel) {
+        guard let acme = label("Acme", in: model), let bills = label("Bills", in: model) else {
+            return
+        }
+        let area: LabelDropArea = LabelDropArea(
+            rows: [
+                LabelDropArea.Row(row: acme, frame: CGRect(x: 0, y: 0, width: 200, height: 28)),
+                LabelDropArea.Row(row: bills, frame: CGRect(x: 0, y: 29, width: 200, height: 28)),
+            ], header: nil, visible: CGRect(x: 0, y: 0, width: 200, height: 100))
+        model.dragLabel(bills, icon: .tag, to: CGPoint(x: 10, y: 2), in: area)
     }
 
     /// Show what a click needs that would put away something others need.
@@ -132,6 +168,9 @@ final class CommandGateTests: XCTestCase {
         _ asked: Asked?, isInMessageWindow: Bool
     ) async throws -> (FakeMailService, AppModel, () async -> Void) {
         let (service, model) = await CommandOrderFixtures.makeApp(usesLabels: true)
+        service.addMailbox(id: 13, accountID: 1, name: "Acme", kind: .folder)
+        service.addMailbox(id: 14, accountID: 1, name: "Bills", kind: .folder)
+        await model.sidebar.load()
         service.addOutboxEntry(id: 60, accountID: 1, subject: "Waiting", to: [])
         service.setUnsubscribeOffer(
             UnsubscribeOffer(
@@ -191,11 +230,13 @@ final class CommandGateTests: XCTestCase {
     /// - Parameters:
     ///   - service: The fake.
     ///   - model: The app.
-    /// - Returns: The mail, what is on screen, and every call of the core.
+    /// - Returns: The mail, what is on screen, the labels, and every call of the core.
     private func trace(_ service: FakeMailService, _ model: AppModel) -> [String] {
         CommandOrderFixtures.state(service, model) + service.calls
             + ["windows: \(model.messageWindows.windows.count)", "find: \(model.activeReader.find.isOpen)"]
             + ["box: \(model.activeReader.quickReply?.isOpen ?? false)", "asked: \(model.deletion.requests.count)"]
+            + ["labels: \(model.sidebar.labelTitles(under: nil, account: 1))", "naming: \(model.folderEdit.edit != nil)"]
+            + ["dragged to: \(String(describing: model.labelDrag.drop))"]
     }
 
     /// No command about mail runs behind a question, by any way, and its
@@ -291,7 +332,8 @@ final class CommandGateTests: XCTestCase {
         "startChoice", "startPaletteEntry", "startEmptyingTrash", "startRowMenu", "openRowMenu", "openFolderMenu",
         "openSavedSearchMenu", "openSmartMailboxMenu", "startRowAccessibilityAction", "startUndoFromBar",
         "startRetryingError", "startUnsubscribing", "startAnswering", "startOutgoingLink", "startStatusLink",
-        "startReplying", "beginSavingSearch", "toggleSortMenu", "openSelectedResultInTab",
+        "startReplying", "beginSavingSearch", "toggleSortMenu", "openSelectedResultInTab", "pressNewFolder", "moveLabel",
+        "dragLabel", "dropLabel",
     ]
 
     /// What the windows call that acts on no mail behind a question, by the reason.
@@ -333,8 +375,8 @@ final class CommandGateTests: XCTestCase {
             "trackActivityWindow", "searchCaretMoved", "searchFocusChanged", "dismissNotice",
         ],
         "only tells or loads something": [
-            "accountIndex", "accountName", "canPerform", "currentTitle", "isDraft", "isMessageFile", "isSmartRowSelected",
-            "labelChips", "loadLabels", "loadTrashContents", "outboxPhase", "outgoingImageLoader", "outgoingMessage",
+            "accountIndex", "accountName", "canManageFolders", "canPerform", "currentTitle", "isDraft", "isMessageFile",
+            "isSmartRowSelected", "labelChips", "loadLabels", "loadTrashContents", "outboxPhase", "outgoingImageLoader", "outgoingMessage",
             "outgoingSender", "outgoingStatus", "remoteContent", "rowAccessibilityActions", "smartRowCount",
             "translatedSubject", "translation", "translationNote", "unavailableReason",
         ],

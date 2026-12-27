@@ -156,12 +156,16 @@ extension AppModel {
 
     /// The + of an account's "Labels" or "Folders" header: name a new folder
     /// at the top level; while the account's folders can't be changed, open
-    /// the header's menu instead, or close it when it is open.
+    /// the header's menu instead, or close it when it is open. Behind a
+    /// question nothing happens.
     ///
     /// - Parameters:
     ///   - accountID: The account.
     ///   - menuPoint: Where the menu goes, in the window's coordinates (top-left origin).
     public func pressNewFolder(accountID: Int64, menuPoint: CGPoint) {
+        guard acceptsClick(in: mainWindow) else {
+            return
+        }
         let header: FolderMenuSubject = .folderList(accountID: accountID)
         if canManageFolders(accountID: accountID) {
             beginNewFolder(in: header)
