@@ -124,6 +124,9 @@ final class ComposeKeyMonitor {
                 if let isTaken: Bool = self?.held.keep(event) {
                     return isTaken
                 }
+                guard !InputMethodKeys.own(event, in: window) else {
+                    return false
+                }
                 guard
                     let key = ComposeKey.from(
                         keyCode: event.keyCode,

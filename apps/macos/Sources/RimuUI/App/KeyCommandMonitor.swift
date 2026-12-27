@@ -78,7 +78,7 @@ final class KeyCommandMonitor {
                 if let isTaken: Bool = self?.held.keep(event) {
                     return isTaken
                 }
-                guard self?.isSuspended?() != true else {
+                guard self?.isSuspended?() != true, !InputMethodKeys.own(event, in: window) else {
                     return false
                 }
                 let modifiers: NSEvent.ModifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
