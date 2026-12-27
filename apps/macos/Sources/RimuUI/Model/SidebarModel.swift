@@ -89,10 +89,10 @@ public final class SidebarModel {
     public private(set) var loadError: String?
     /// The accounts whose mailboxes are shown.
     public private(set) var expandedAccounts: Set<Int64>
-    /// The accounts whose Labels / Folders list is open (closed by default).
-    public private(set) var expandedFolderLists: Set<Int64>
-    /// The parent labels that show their children, by account (closed by default).
-    public private(set) var expandedLabels: [Int64: Set<String>]
+    /// The accounts whose Labels / Folders list is closed (open by default).
+    public private(set) var collapsedFolderLists: Set<Int64>
+    /// The parent labels that hide their children, by account (open by default).
+    public private(set) var collapsedLabels: [Int64: Set<String>]
 
     /// The mail core.
     @ObservationIgnored private let service: MailService
@@ -113,7 +113,7 @@ public final class SidebarModel {
     @ObservationIgnored private let expansion: AccountExpansionStore
     /// Every account's icon; told the accounts in order after each load.
     @ObservationIgnored private let icons: AccountIconStore
-    /// Where the open lists and parent labels are remembered.
+    /// Where the closed lists and parent labels are remembered.
     @ObservationIgnored private let folderStore: SidebarFolderStore
     /// The load reading the store now, if any.
     @ObservationIgnored private var runningLoad: Task<Void, Never>?
@@ -131,7 +131,7 @@ public final class SidebarModel {
     /// - Parameters:
     ///   - service: The mail core.
     ///   - expansion: Where expanded accounts are remembered (memory by default).
-    ///   - folders: Where open lists and parent labels are remembered (memory by default).
+    ///   - folders: Where closed lists and parent labels are remembered (memory by default).
     ///   - icons: Every account's icon (the app's by default).
     public init(
         service: MailService,
@@ -144,8 +144,8 @@ public final class SidebarModel {
         self.expansion = expansion
         self.folderStore = folders
         self.expandedAccounts = expansion.load()
-        self.expandedFolderLists = folders.loadLists()
-        self.expandedLabels = folders.loadLabels()
+        self.collapsedFolderLists = folders.loadLists()
+        self.collapsedLabels = folders.loadLabels()
     }
 
     // MARK: Labels and folders
@@ -153,9 +153,9 @@ public final class SidebarModel {
     /// Whether an account's Labels / Folders list is open.
     ///
     /// - Parameter accountID: The account.
-    /// - Returns: `true` when open; lists start closed.
+    /// - Returns: `true` when open; lists start open.
     public func isFolderListExpanded(_ accountID: Int64) -> Bool {
-        expandedFolderLists.contains(accountID)
+        !collapsedFolderLists.contains(accountID)
     }
 
     /// Open or close an account's Labels / Folders list and remember it.
@@ -163,12 +163,12 @@ public final class SidebarModel {
     ///
     /// - Parameter accountID: The account.
     public func toggleFolderList(_ accountID: Int64) {
-        if expandedFolderLists.contains(accountID) {
-            expandedFolderLists.remove(accountID)
+        if collapsedFolderLists.contains(accountID) {
+            collapsedFolderLists.remove(accountID)
         } else {
-            expandedFolderLists.insert(accountID)
+            collapsedFolderLists.insert(accountID)
         }
-        folderStore.saveLists(expandedFolderLists)
+        folderStore.saveLists(collapsedFolderLists)
     }
 
     /// Whether a parent label shows its children.
@@ -176,9 +176,9 @@ public final class SidebarModel {
     /// - Parameters:
     ///   - path: The label's path.
     ///   - account: The account.
-    /// - Returns: `true` when open; parents start closed.
+    /// - Returns: `true` when open; parents start open.
     public func isLabelExpanded(_ path: String, account: Int64) -> Bool {
-        expandedLabels[account]?.contains(path) ?? false
+        !(collapsedLabels[account]?.contains(path) ?? false)
     }
 
     /// Show or hide a parent label's children and remember it. The selection
@@ -188,14 +188,14 @@ public final class SidebarModel {
     ///   - path: The label's path.
     ///   - account: The account.
     public func toggleLabel(_ path: String, account: Int64) {
-        var open: Set<String> = expandedLabels[account] ?? []
-        if open.contains(path) {
-            open.remove(path)
+        var closed: Set<String> = collapsedLabels[account] ?? []
+        if closed.contains(path) {
+            closed.remove(path)
         } else {
-            open.insert(path)
+            closed.insert(path)
         }
-        expandedLabels[account] = open.isEmpty ? nil : open
-        folderStore.saveLabels(expandedLabels)
+        collapsedLabels[account] = closed.isEmpty ? nil : closed
+        folderStore.saveLabels(collapsedLabels)
     }
 
     /// Open an account, its Labels / Folders list and a parent label with
@@ -210,61 +210,60 @@ public final class SidebarModel {
         if expandedAccounts.insert(accountID).inserted {
             expansion.save(expandedAccounts)
         }
-        if expandedFolderLists.insert(accountID).inserted {
-            folderStore.saveLists(expandedFolderLists)
+        if collapsedFolderLists.remove(accountID) != nil {
+            folderStore.saveLists(collapsedFolderLists)
         }
-        guard let path else {
+        guard let path, var closed = collapsedLabels[accountID] else {
             return
         }
-        var open: Set<String> = expandedLabels[accountID] ?? []
         var prefix: String = ""
         for part in path.split(separator: delimiter, omittingEmptySubsequences: true) {
             prefix = prefix.isEmpty ? String(part) : "\(prefix)\(delimiter)\(part)"
-            open.insert(prefix)
+            closed.remove(prefix)
         }
-        guard open != expandedLabels[accountID] ?? [] else {
+        guard closed != collapsedLabels[accountID] else {
             return
         }
-        expandedLabels[accountID] = open
-        folderStore.saveLabels(expandedLabels)
+        collapsedLabels[accountID] = closed.isEmpty ? nil : closed
+        folderStore.saveLabels(collapsedLabels)
     }
 
-    /// Move the remembered open state of a renamed label and of every label
-    /// under it from the old path to the new one.
+    /// Move the remembered closed state of a renamed or moved label and of
+    /// every label under it from the old path to the new one.
     ///
     /// - Parameters:
-    ///   - oldPath: The label's path before the rename.
+    ///   - oldPath: The label's path before.
     ///   - newPath: Its path after it.
     ///   - accountID: The account.
     ///   - delimiter: What joins the paths' parts.
-    public func moveExpandedLabels(from oldPath: String, to newPath: String, account accountID: Int64, delimiter: Character) {
-        guard let open = expandedLabels[accountID], oldPath != newPath else {
+    public func moveCollapsedLabels(from oldPath: String, to newPath: String, account accountID: Int64, delimiter: Character) {
+        guard let closed = collapsedLabels[accountID], oldPath != newPath else {
             return
         }
-        let moved: Set<String> = Set(open.map { SidebarFolderPaths.moved($0, from: oldPath, to: newPath, delimiter: delimiter) })
-        guard moved != open else {
+        let moved: Set<String> = Set(closed.map { SidebarFolderPaths.moved($0, from: oldPath, to: newPath, delimiter: delimiter) })
+        guard moved != closed else {
             return
         }
-        expandedLabels[accountID] = moved
-        folderStore.saveLabels(expandedLabels)
+        collapsedLabels[accountID] = moved
+        folderStore.saveLabels(collapsedLabels)
     }
 
-    /// Forget the remembered open state of a deleted label and of every label under it.
+    /// Forget the remembered closed state of a deleted label and of every label under it.
     ///
     /// - Parameters:
     ///   - path: The deleted label's path.
     ///   - accountID: The account.
     ///   - delimiter: What joins the path's parts.
-    public func forgetExpandedLabels(under path: String, account accountID: Int64, delimiter: Character) {
-        guard let open = expandedLabels[accountID] else {
+    public func forgetCollapsedLabels(under path: String, account accountID: Int64, delimiter: Character) {
+        guard let closed = collapsedLabels[accountID] else {
             return
         }
-        let kept: Set<String> = open.filter { !SidebarFolderPaths.isSelfOrDescendant($0, of: path, delimiter: delimiter) }
-        guard kept != open else {
+        let kept: Set<String> = closed.filter { !SidebarFolderPaths.isSelfOrDescendant($0, of: path, delimiter: delimiter) }
+        guard kept != closed else {
             return
         }
-        expandedLabels[accountID] = kept.isEmpty ? nil : kept
-        folderStore.saveLabels(expandedLabels)
+        collapsedLabels[accountID] = kept.isEmpty ? nil : kept
+        folderStore.saveLabels(collapsedLabels)
     }
 
     /// The number of labels or folders an account has (the closed header shows it).
@@ -285,7 +284,7 @@ public final class SidebarModel {
             return []
         }
         return LabelTree.visibleRows(
-            LabelTree.build(section.folders), expanded: expandedLabels[section.id] ?? [], accountID: section.id)
+            LabelTree.build(section.folders), collapsed: collapsedLabels[section.id] ?? [], accountID: section.id)
     }
 
     /// Development snapshots only: show sample folders for an account and
@@ -295,20 +294,20 @@ public final class SidebarModel {
     ///   - folders: The sample folders.
     ///   - accountID: The account.
     ///   - listOpen: Whether the list is open.
-    ///   - openLabels: Parent labels that show their children.
+    ///   - closedLabels: Parent labels that hide their children.
     ///   - selection: The row to select (the message list is not loaded).
     func showForSnapshot(
-        folders: [MailboxInfo], accountID: Int64, listOpen: Bool, openLabels: Set<String>, selection: SidebarSelection?
+        folders: [MailboxInfo], accountID: Int64, listOpen: Bool, closedLabels: Set<String>, selection: SidebarSelection?
     ) {
         snapshotFolders[accountID] = folders
         sections = sections.map(applySnapshotFolders)
         expandedAccounts.insert(accountID)
         if listOpen {
-            expandedFolderLists.insert(accountID)
+            collapsedFolderLists.remove(accountID)
         } else {
-            expandedFolderLists.remove(accountID)
+            collapsedFolderLists.insert(accountID)
         }
-        expandedLabels[accountID] = openLabels
+        collapsedLabels[accountID] = closedLabels
         self.selection = selection
     }
 
@@ -361,15 +360,15 @@ public final class SidebarModel {
         expandedAccounts.contains(accountID)
     }
 
-    /// Forget that an account was expanded, and its open list and parent labels (a removed account).
+    /// Forget that an account was expanded, and its closed list and parent labels (a removed account).
     ///
     /// - Parameter accountID: The account.
     public func forgetExpansion(_ accountID: Int64) {
-        if expandedFolderLists.remove(accountID) != nil {
-            folderStore.saveLists(expandedFolderLists)
+        if collapsedFolderLists.remove(accountID) != nil {
+            folderStore.saveLists(collapsedFolderLists)
         }
-        if expandedLabels.removeValue(forKey: accountID) != nil {
-            folderStore.saveLabels(expandedLabels)
+        if collapsedLabels.removeValue(forKey: accountID) != nil {
+            folderStore.saveLabels(collapsedLabels)
         }
         guard expandedAccounts.remove(accountID) != nil else {
             return
@@ -625,32 +624,32 @@ public final class SidebarModel {
         return vanished
     }
 
-    /// Forget open parent labels that no longer exist in an account's tree
+    /// Forget closed parent labels that no longer exist in an account's tree
     /// (their folders vanished), and remember the rest.
     ///
     /// - Parameter accounts: The accounts that lost folders.
-    private func pruneExpandedLabels(accounts: Set<Int64>) {
+    private func pruneCollapsedLabels(accounts: Set<Int64>) {
         var changed: Bool = false
         for accountID in accounts {
-            guard let open = expandedLabels[accountID] else {
+            guard let closed = collapsedLabels[accountID] else {
                 continue
             }
             let tree: [LabelNode] = sections.first { $0.id == accountID }.map { LabelTree.build($0.folders) } ?? []
-            let kept: Set<String> = open.filter { LabelTree.node(at: $0, in: tree) != nil }
-            if kept != open {
-                expandedLabels[accountID] = kept.isEmpty ? nil : kept
+            let kept: Set<String> = closed.filter { LabelTree.node(at: $0, in: tree) != nil }
+            if kept != closed {
+                collapsedLabels[accountID] = kept.isEmpty ? nil : kept
                 changed = true
             }
         }
         if changed {
-            folderStore.saveLabels(expandedLabels)
+            folderStore.saveLabels(collapsedLabels)
         }
     }
 
     /// Read smart mailboxes, accounts, mailboxes and counts off the main
     /// thread and show them; keeps the previous content when reading fails.
     /// Mailboxes no longer listed as they were are kept for `handOnVanished`,
-    /// and the open state of parent labels that went with them is forgotten.
+    /// and the closed state of parent labels that went with them is forgotten.
     private func readStore() async {
         let service: MailService = self.service
         readsStarted += 1
@@ -670,7 +669,7 @@ public final class SidebarModel {
             let vanished: VanishedMailboxes = vanished(in: shown, read: read)
             sections = shown
             if !vanished.isEmpty {
-                pruneExpandedLabels(accounts: vanished.accounts)
+                pruneCollapsedLabels(accounts: vanished.accounts)
                 pendingVanished.formUnion(vanished)
             }
             loadError = nil

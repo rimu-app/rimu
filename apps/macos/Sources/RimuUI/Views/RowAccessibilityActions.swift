@@ -85,6 +85,16 @@ final class RowAnchor {
         return Self.menuPoint(rowInWindow: frame, contentHeight: content.bounds.height)
     }
 
+    /// Where a menu opened by a click on the view goes: 4 under its bottom
+    /// leading corner, in the window's coordinates (top-left origin).
+    var belowPoint: CGPoint {
+        guard let view, let content = view.window?.contentView else {
+            return .zero
+        }
+        let frame: CGRect = view.convert(view.bounds, to: nil)
+        return CGPoint(x: frame.minX, y: content.bounds.height - frame.minY + 4)
+    }
+
     /// The menu point for a row's frame.
     ///
     /// - Parameters:

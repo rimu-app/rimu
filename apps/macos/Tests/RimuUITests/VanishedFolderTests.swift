@@ -232,16 +232,16 @@ final class VanishedFolderTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(editor.account).mailboxes.contains { $0.mailboxID == 12 })
     }
 
-    /// The remembered open state of a parent whose labels all went is forgotten.
-    func testExpandedLabelsArePruned() async {
+    /// The remembered closed state of a parent whose labels all went is forgotten.
+    func testClosedLabelsArePruned() async {
         let (service, model) = await makeApp()
         model.sidebar.toggleLabel("Clients", account: 1)
         model.sidebar.toggleLabel("Lists", account: 1)
         await vanish([15], from: service, in: model)
-        XCTAssertTrue(model.sidebar.isLabelExpanded("Lists", account: 1), "Lists/Ads is still there")
+        XCTAssertFalse(model.sidebar.isLabelExpanded("Lists", account: 1), "Lists/Ads is still there")
         await vanish([12, 13, 16], from: service, in: model)
-        XCTAssertFalse(model.sidebar.isLabelExpanded("Clients", account: 1))
-        XCTAssertFalse(model.sidebar.isLabelExpanded("Lists", account: 1))
+        XCTAssertTrue(model.sidebar.isLabelExpanded("Clients", account: 1))
+        XCTAssertTrue(model.sidebar.isLabelExpanded("Lists", account: 1))
     }
 
     // MARK: Undo

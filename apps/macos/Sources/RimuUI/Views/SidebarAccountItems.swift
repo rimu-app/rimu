@@ -2,7 +2,8 @@ import RimuCore
 import SwiftUI
 
 /// An expanded account's items in the sidebar: its own mailboxes, then the
-/// "Labels" or "Folders" header with the label tree, indented 14, 1 apart.
+/// "Labels" or "Folders" header with the label tree (or a line saying there
+/// are none yet), indented 14, 1 apart.
 /// Every row answers a right-click with its menu: what acts on its mail,
 /// then the folder lines (Figma "35 · Folder management"); a
 /// folder being named or renamed shows as the name field in its place.
@@ -41,34 +42,50 @@ struct SidebarAccountItems: View {
             ForEach(section.items, id: \.id) { mailbox in
                 item(mailbox)
                 if case .role(let parentID) = newRowParent, parentID == mailbox.id {
-                    newField.padding(.leading, 14)
+                    newField(isInTree: false).padding(.leading, 14)
                 }
             }
-            let count: Int = model.sidebar.folderCount(section)
-            if count > 0 || isNamingInList {
-                let open: Bool = model.sidebar.isFolderListExpanded(section.id)
-                let header: FolderMenuSubject = .folderList(accountID: section.id)
-                SidebarFolderHeader(title: section.foldersHeader, count: count, isExpanded: open) {
-                    model.sidebar.toggleFolderList(section.id)
+            header
+            ForEach(lines) { line in
+                switch line {
+                case .row(let row):
+                    labelItem(row)
+                        .padding(.leading, CGFloat(row.depth) * 14)
+                case .newRow(let depth):
+                    newField(isInTree: true)
+                        .padding(.leading, CGFloat(depth) * 14)
                 }
-                .rowMenu(.folder(header), clicks: rightClicks, ringed: model.rowMenuRing == .folder(header), cornerRadius: 6)
-                .sidebarFolderAccessibility(model: model, subject: header)
-                // Figma: 6 below the last item, 2 above the list (plus the stack's 1).
-                .padding(.top, 6)
-                .padding(.bottom, 2)
-                ForEach(lines) { line in
-                    switch line {
-                    case .row(let row):
-                        labelItem(row)
-                            .padding(.leading, CGFloat(row.depth) * 14)
-                    case .newRow(let depth):
-                        newField
-                            .padding(.leading, CGFloat(depth) * 14)
-                    }
-                }
+            }
+            if model.sidebar.folderCount(section) == 0, model.sidebar.isFolderListExpanded(section.id), !isNamingInList {
+                SidebarNoFoldersRow(isLabel: section.account.usesLabels)
             }
         }
         .padding(.leading, 14)
+    }
+
+    /// The "Labels" or "Folders" header with its + button.
+    private var header: some View {
+        let subject: FolderMenuSubject = .folderList(accountID: section.id)
+        let isRinged: Bool = model.rowMenuRing == .folder(subject)
+        return SidebarFolderHeader(
+            title: section.foldersHeader, count: model.sidebar.folderCount(section),
+            isExpanded: model.sidebar.isFolderListExpanded(section.id)
+        ) {
+            model.sidebar.toggleFolderList(section.id)
+        }
+        .sidebarFolderAccessibility(model: model, subject: subject)
+        .overlay(alignment: .trailing) {
+            SidebarNewFolderButton(
+                isLabel: section.account.usesLabels, isAvailable: model.canManageFolders(accountID: section.id),
+                isMenuOpen: isRinged
+            ) { point in
+                model.pressNewFolder(accountID: section.id, menuPoint: point)
+            }
+        }
+        .rowMenu(.folder(subject), clicks: rightClicks, ringed: isRinged, cornerRadius: 6)
+        // Figma: 6 below the last item, 2 above the list (plus the stack's 1).
+        .padding(.top, 6)
+        .padding(.bottom, 2)
     }
 
     /// The parent of the new folder being named in this account, if one is.
@@ -115,8 +132,13 @@ struct SidebarAccountItems: View {
     }
 
     /// The new folder's name field.
-    private var newField: some View {
-        nameField(label: FolderDeleteText.fieldLabel(renaming: nil, isLabel: section.account.usesLabels), icon: folderIcon)
+    ///
+    /// - Parameter isInTree: Whether it stands in the label tree rather than under one of the account's own mailboxes.
+    /// - Returns: The field.
+    private func newField(isInTree: Bool) -> some View {
+        nameField(
+            label: FolderDeleteText.fieldLabel(renaming: nil, isLabel: section.account.usesLabels), icon: folderIcon,
+            isInTree: isInTree)
     }
 
     /// The name field (Figma "Sidebar item", State=Editing).
@@ -124,12 +146,14 @@ struct SidebarAccountItems: View {
     /// - Parameters:
     ///   - label: What the field is called for VoiceOver.
     ///   - icon: The row's icon.
+    ///   - isInTree: Whether it stands in the label tree.
     /// - Returns: The field.
-    private func nameField(label: String, icon: Icon) -> some View {
+    private func nameField(label: String, icon: Icon, isInTree: Bool) -> some View {
         SidebarNameField(
             text: Binding(get: { model.folderEdit.text }, set: { model.folderEdit.text = $0 }),
             token: model.folderEdit.token,
             label: label,
+            isInTree: isInTree,
             onCommit: { Task { await model.commitFolderEdit() } },
             onCancel: { model.cancelFolderEdit() },
             leading: { IconView(icon) }
@@ -147,7 +171,7 @@ struct SidebarAccountItems: View {
         if let mailbox = row.mailbox, model.folderEdit.renamedID == mailbox.id {
             nameField(
                 label: FolderDeleteText.fieldLabel(renaming: row.title, isLabel: section.account.usesLabels),
-                icon: section.icon(of: mailbox))
+                icon: section.icon(of: mailbox), isInTree: true)
         } else if let mailbox = row.mailbox {
             let subject: FolderMenuSubject = .folder(accountID: section.id, mailboxID: mailbox.id)
             labelButton(row)

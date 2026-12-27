@@ -131,6 +131,24 @@ extension AppModel {
         sidebarRevealRequest += 1
     }
 
+    /// The + of an account's "Labels" or "Folders" header: name a new folder
+    /// at the top level; while the account's folders can't be changed, open
+    /// the header's menu instead, or close it when it is open.
+    ///
+    /// - Parameters:
+    ///   - accountID: The account.
+    ///   - menuPoint: Where the menu goes, in the window's coordinates (top-left origin).
+    public func pressNewFolder(accountID: Int64, menuPoint: CGPoint) {
+        let header: FolderMenuSubject = .folderList(accountID: accountID)
+        if canManageFolders(accountID: accountID) {
+            beginNewFolder(in: header)
+        } else if rowMenuRing == .folder(header) {
+            rowMenu = nil
+        } else {
+            openFolderMenu(header, at: menuPoint)
+        }
+    }
+
     /// Open the name field on a folder's own row, holding its own name.
     ///
     /// - Parameter subject: The folder's row; other rows cannot be renamed.
@@ -207,7 +225,7 @@ extension AppModel {
         }
     }
 
-    /// Rename a folder, carrying its open state, its subfolders' and the
+    /// Rename a folder, carrying its closed state, its subfolders' and the
     /// selection of a parent that is not a folder of its own to the new
     /// path, and offer to take it back. Saved searches are read again: the
     /// core rewrites those that name it. A folder no longer listed at its
@@ -241,7 +259,7 @@ extension AppModel {
         }
     }
 
-    /// Carry what the sidebar remembers by path across a rename: the open
+    /// Carry what the sidebar remembers by path across a rename: the closed
     /// parents, and a selected parent that is not a folder of its own (a
     /// selected folder keeps its id and stays selected).
     ///
@@ -251,7 +269,7 @@ extension AppModel {
     ///   - accountID: The account.
     ///   - delimiter: What joins the paths' parts.
     private func followRename(from oldPath: String, to newPath: String, accountID: Int64, delimiter: Character) {
-        sidebar.moveExpandedLabels(from: oldPath, to: newPath, account: accountID, delimiter: delimiter)
+        sidebar.moveCollapsedLabels(from: oldPath, to: newPath, account: accountID, delimiter: delimiter)
         guard case .labelGroup(let account, let path) = sidebar.selection, account == accountID,
             SidebarFolderPaths.isSelfOrDescendant(path, of: oldPath, delimiter: delimiter)
         else {

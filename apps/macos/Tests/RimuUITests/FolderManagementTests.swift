@@ -172,6 +172,8 @@ final class FolderManagementTests: XCTestCase {
     /// with the account and its list; Return creates it inside, with Undo.
     func testCreatingInsideALabel() async throws {
         let (service, model) = await makeApp()
+        model.sidebar.toggleFolderList(1)
+        model.sidebar.toggleLabel("Clients", account: 1)
         model.openFolderMenu(.folder(accountID: 1, mailboxID: 12), at: .zero)
         await model.chooseRowMenu(.newLabelInside)
         XCTAssertNil(model.rowMenu)
@@ -242,11 +244,12 @@ final class FolderManagementTests: XCTestCase {
 
     // MARK: Renaming
 
-    /// Rename keeps the id and the selection, moves the open state of the
+    /// Rename keeps the id and the selection, moves the closed state of the
     /// label and its sublabels, reads saved searches again, and Undo renames back.
     func testRenaming() async throws {
         let (service, model) = await makeApp()
-        model.sidebar.reveal(labelPath: "Clients/Acme", account: 1, delimiter: "/")
+        model.sidebar.toggleLabel("Clients", account: 1)
+        model.sidebar.toggleLabel("Clients/Acme", account: 1)
         await model.selectMailbox(12)
         model.openFolderMenu(.folder(accountID: 1, mailboxID: 12), at: .zero)
         await model.chooseRowMenu(.renameFolder)
@@ -260,17 +263,17 @@ final class FolderManagementTests: XCTestCase {
         XCTAssertEqual(model.sidebar.mailbox(id: 12)?.name, "Customers")
         XCTAssertEqual(model.sidebar.mailbox(id: 13)?.name, "Customers/Acme")
         XCTAssertEqual(model.sidebar.selection, .mailbox(id: 12))
-        XCTAssertTrue(model.sidebar.isLabelExpanded("Customers", account: 1))
-        XCTAssertTrue(model.sidebar.isLabelExpanded("Customers/Acme", account: 1))
-        XCTAssertFalse(model.sidebar.isLabelExpanded("Clients", account: 1))
+        XCTAssertFalse(model.sidebar.isLabelExpanded("Customers", account: 1))
+        XCTAssertFalse(model.sidebar.isLabelExpanded("Customers/Acme", account: 1))
+        XCTAssertTrue(model.sidebar.isLabelExpanded("Clients", account: 1))
         XCTAssertEqual(model.undo.offer?.label, "Renamed to “Customers”")
         XCTAssertEqual(model.savedSearches.items.map(\.query), ["in:Customers"], "saved searches are read again")
 
         await model.undoFromBar()
         XCTAssertEqual(service.folderCalls.last, "rename 12 Clients")
         XCTAssertEqual(model.sidebar.mailbox(id: 13)?.name, "Clients/Acme")
-        XCTAssertTrue(model.sidebar.isLabelExpanded("Clients", account: 1))
-        XCTAssertFalse(model.sidebar.isLabelExpanded("Customers", account: 1))
+        XCTAssertFalse(model.sidebar.isLabelExpanded("Clients", account: 1))
+        XCTAssertTrue(model.sidebar.isLabelExpanded("Customers", account: 1))
     }
 
     /// An unchanged name does nothing; a refusal keeps the old name and says why.
@@ -359,18 +362,17 @@ final class FolderManagementTests: XCTestCase {
     }
 
     /// Deleting the selected folder's parent goes to the account's Inbox,
-    /// drops the remembered open state and closes tabs on it.
+    /// drops the remembered closed state and closes tabs on it.
     func testDeletingTheSelectedFolderGoesToTheInbox() async throws {
         let (service, model) = await makeApp()
-        model.sidebar.reveal(labelPath: "Projects/Old", account: 2, delimiter: "/")
-        model.sidebar.reveal(labelPath: "Projects", account: 2, delimiter: "/")
+        model.sidebar.toggleLabel("Projects", account: 2)
         await model.selectMailbox(23)
         await model.deleteFolder(.folder(accountID: 2, mailboxID: 21))
         XCTAssertNotNil(model.folderDelete, "it has a subfolder")
         await model.confirmFolderDelete()
         XCTAssertEqual(service.folderCalls, ["delete 21"])
         XCTAssertEqual(model.sidebar.selection, .mailbox(id: 20))
-        XCTAssertFalse(model.sidebar.isLabelExpanded("Projects", account: 2))
+        XCTAssertTrue(model.sidebar.isLabelExpanded("Projects", account: 2))
         XCTAssertNil(model.sidebar.mailbox(id: 23))
     }
 
@@ -395,16 +397,50 @@ final class FolderManagementTests: XCTestCase {
 
     // MARK: Remembered state
 
-    /// Moving and forgetting the open parents by path.
-    func testExpandedStateMoves() async {
+    /// Moving, revealing and forgetting the closed parents by path.
+    func testClosedStateMoves() async {
         let (_, model) = await makeApp()
-        model.sidebar.reveal(labelPath: "Clients/Acme/Q1", account: 1, delimiter: "/")
-        XCTAssertEqual(model.sidebar.expandedLabels[1], ["Clients", "Clients/Acme", "Clients/Acme/Q1"])
-        model.sidebar.moveExpandedLabels(from: "Clients/Acme", to: "Clients/Acme Co", account: 1, delimiter: "/")
-        XCTAssertEqual(model.sidebar.expandedLabels[1], ["Clients", "Clients/Acme Co", "Clients/Acme Co/Q1"])
-        model.sidebar.forgetExpandedLabels(under: "Clients/Acme Co", account: 1, delimiter: "/")
-        XCTAssertEqual(model.sidebar.expandedLabels[1], ["Clients"])
-        model.sidebar.forgetExpandedLabels(under: "Clients", account: 1, delimiter: "/")
-        XCTAssertNil(model.sidebar.expandedLabels[1])
+        for path: String in ["Clients", "Clients/Acme", "Clients/Acme/Q1"] {
+            model.sidebar.toggleLabel(path, account: 1)
+        }
+        XCTAssertEqual(model.sidebar.collapsedLabels[1], ["Clients", "Clients/Acme", "Clients/Acme/Q1"])
+        model.sidebar.moveCollapsedLabels(from: "Clients/Acme", to: "Clients/Acme Co", account: 1, delimiter: "/")
+        XCTAssertEqual(model.sidebar.collapsedLabels[1], ["Clients", "Clients/Acme Co", "Clients/Acme Co/Q1"])
+        model.sidebar.reveal(labelPath: "Clients/Acme Co", account: 1, delimiter: "/")
+        XCTAssertEqual(model.sidebar.collapsedLabels[1], ["Clients/Acme Co/Q1"], "the parents open, what is under them stays")
+        model.sidebar.forgetCollapsedLabels(under: "Clients/Acme Co", account: 1, delimiter: "/")
+        XCTAssertNil(model.sidebar.collapsedLabels[1])
+    }
+
+    // MARK: The + button
+
+    /// The + names a new folder at the top of the list; offline it opens
+    /// the header's menu at its point, and closes it again.
+    func testPlusButton() async {
+        let (service, model) = await makeApp()
+        model.pressNewFolder(accountID: 1, menuPoint: .zero)
+        XCTAssertNil(model.rowMenu)
+        XCTAssertEqual(model.folderEdit.newRow?.accountID, 1)
+        XCTAssertNil(model.folderEdit.newRow?.parent)
+        model.folderEdit.text = "Taxes"
+        await model.commitFolderEdit()
+        XCTAssertEqual(service.folderCalls, ["create top Taxes"])
+
+        model.push.record(.pushDisconnected(accountId: 2, error: "timed out", retryIn: 40))
+        model.pressNewFolder(accountID: 2, menuPoint: CGPoint(x: 200, y: 300))
+        XCTAssertNil(model.folderEdit.edit)
+        XCTAssertEqual(model.rowMenuRing, .folder(.folderList(accountID: 2)))
+        XCTAssertEqual(model.rowMenu?.point, CGPoint(x: 200, y: 300))
+        XCTAssertEqual(menuTitles(model).first, "New Folder…")
+        model.pressNewFolder(accountID: 2, menuPoint: .zero)
+        XCTAssertNil(model.rowMenu)
+    }
+
+    /// The wording of the + and of a list without labels or folders.
+    func testEmptyListAndPlusWording() {
+        XCTAssertEqual(SidebarNewFolderButton.title(isLabel: true), "New Label")
+        XCTAssertEqual(SidebarNewFolderButton.title(isLabel: false), "New Folder")
+        XCTAssertEqual(SidebarNoFoldersRow.text(isLabel: true), "No labels yet")
+        XCTAssertEqual(SidebarNoFoldersRow.text(isLabel: false), "No folders yet")
     }
 }

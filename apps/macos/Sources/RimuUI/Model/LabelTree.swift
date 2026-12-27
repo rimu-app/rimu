@@ -25,7 +25,7 @@ public struct LabelNode: Equatable, Identifiable, Sendable {
 public struct LabelRow: Equatable, Identifiable, Sendable {
     /// Whether a row has children and whether they show.
     public enum Disclosure: Equatable, Sendable {
-        /// No children: no chevron.
+        /// No children: no arrow.
         case none
         /// Children hidden: chevron-right.
         case collapsed
@@ -116,29 +116,28 @@ public enum LabelTree {
         return root.nodes(prefix: nil, depth: 0, delimiter: delimiter)
     }
 
-    /// The rows to draw: every top-level node, and the children of each
-    /// expanded node whose ancestors are all expanded too.
+    /// The rows to draw: every node except those under a closed one.
     ///
     /// - Parameters:
     ///   - nodes: The top-level nodes.
-    ///   - expanded: Paths of the parents that show their children.
+    ///   - collapsed: Paths of the parents that hide their children.
     ///   - accountID: The account the labels belong to.
     /// - Returns: The rows, top to bottom.
-    public static func visibleRows(_ nodes: [LabelNode], expanded: Set<String>, accountID: Int64) -> [LabelRow] {
+    public static func visibleRows(_ nodes: [LabelNode], collapsed: Set<String>, accountID: Int64) -> [LabelRow] {
         var rows: [LabelRow] = []
         for node in nodes {
             let disclosure: LabelRow.Disclosure
             if node.children.isEmpty {
                 disclosure = .none
             } else {
-                disclosure = expanded.contains(node.path) ? .expanded : .collapsed
+                disclosure = collapsed.contains(node.path) ? .collapsed : .expanded
             }
             rows.append(
                 LabelRow(
                     accountID: accountID, path: node.path, title: node.title, mailbox: node.mailbox, depth: node.depth,
                     disclosure: disclosure))
             if disclosure.isExpanded {
-                rows.append(contentsOf: visibleRows(node.children, expanded: expanded, accountID: accountID))
+                rows.append(contentsOf: visibleRows(node.children, collapsed: collapsed, accountID: accountID))
             }
         }
         return rows

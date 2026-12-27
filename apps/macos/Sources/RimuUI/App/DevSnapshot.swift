@@ -160,7 +160,7 @@ import WebKit
 /// `RIMU_SNAPSHOT_LABELS=collapsed` (or `open`, `parent-collapsed`) shows the
 /// Figma "Account folders" sample labels (Clients, Clients/Acme, Invoices,
 /// Receipts) under the second account (else the first), in memory only, with
-/// the list closed, open with Clients open, or open with Clients closed;
+/// the list closed, everything open, or Clients closed;
 /// `virtual` adds "Alarm.com/[Notion]" and selects the "Alarm.com" parent,
 /// which is not a label of its own (its list is empty: the samples hold no mail).
 /// `RIMU_SNAPSHOT_FOLDERS=menu` (or `menu-role`, `menu-header`,
@@ -631,7 +631,7 @@ public enum DevSnapshot {
         let parent: SidebarSelection = .labelGroup(accountID: account.id, path: "Alarm.com")
         model.sidebar.showForSnapshot(
             folders: folders, accountID: account.id, listOpen: state != "collapsed",
-            openLabels: state == "open" ? ["Clients"] : (virtual ? ["Alarm.com"] : []),
+            closedLabels: state == "parent-collapsed" ? ["Clients"] : [],
             selection: virtual ? parent : .mailbox(id: -3))
         if virtual {
             await model.select(parent)
