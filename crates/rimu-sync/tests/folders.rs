@@ -252,15 +252,21 @@ async fn names_specials_duplicates_and_busy_folders_are_refused_before_anything_
     assert!(!core.store().mailbox_admin_active(account), "every change let its guard go");
     core.store().undo_action(moved).unwrap();
 
-    // The server knows a folder the store does not yet: its ALREADYEXISTS
-    // is the same refusal, and nothing is stored.
+    // The server knows a folder, and a container, the store does not yet:
+    // its ALREADYEXISTS is the same refusal, and nothing is stored.
     state.lock().unwrap().insert("Clients".to_string(), fake("", &[]));
-    let exists = rename_mailbox_on(&core, account, &mut session, projects, "Clients").await.unwrap_err();
-    assert_eq!(refusal(&exists), Some(FolderRefusal::Exists));
+    state.lock().unwrap().insert("Suppliers".to_string(), fake("\\Noselect", &[]));
     let exists = create_mailbox_in_on(&core, account, &mut session, None, "Clients").await.unwrap_err();
     assert_eq!(refusal(&exists), Some(FolderRefusal::Exists));
-    assert_eq!(mailbox_named(&core, account, "Projects"), Some(projects));
     assert_eq!(mailbox_named(&core, account, "Clients"), None);
+    let exists = rename_mailbox_on(&core, account, &mut session, projects, "Suppliers").await.unwrap_err();
+    assert_eq!(refusal(&exists), Some(FolderRefusal::Exists));
+    assert_eq!(mailbox_named(&core, account, "Suppliers"), None);
+    // A rename takes over the server's folders first, so the store refuses this one.
+    let exists = rename_mailbox_on(&core, account, &mut session, projects, "Clients").await.unwrap_err();
+    assert_eq!(refusal(&exists), Some(FolderRefusal::Exists));
+    assert_eq!(mailbox_named(&core, account, "Projects"), Some(projects));
+    assert!(mailbox_named(&core, account, "Clients").is_some());
     session.logout().await.unwrap();
 }
 
@@ -412,10 +418,11 @@ async fn a_sync_that_listed_before_a_rename_keeps_the_renamed_folder_and_does_no
         tokio::spawn(async move { sync(&core, account, addr).await })
     };
     pause.wait().await;
+    // The rename lists the folders itself, unpaused.
+    state.lock().unwrap().get_mut("INBOX").unwrap().list_pause = None;
     let mut session = session(addr).await;
     rename_mailbox_on(&core, account, &mut session, projects, "Clients").await.unwrap();
     session.logout().await.unwrap();
-    state.lock().unwrap().get_mut("INBOX").unwrap().list_pause = None;
     pause.wait().await;
     let report = syncing.await.unwrap();
 
@@ -700,10 +707,11 @@ async fn a_sync_that_listed_before_a_move_keeps_the_moved_folders() {
     };
     // The pass has the server's names from before the move.
     pause.wait().await;
+    // The move lists the folders itself, unpaused.
+    state.lock().unwrap().get_mut("INBOX").unwrap().list_pause = None;
     let mut session = session(addr).await;
     move_mailbox_on(&core, account, &mut session, year, &MoveParent::Mailbox(old)).await.unwrap();
     session.logout().await.unwrap();
-    state.lock().unwrap().get_mut("INBOX").unwrap().list_pause = None;
     pause.wait().await;
     let report = syncing.await.unwrap();
 
@@ -1150,6 +1158,51 @@ async fn what_changes_here_while_the_server_is_asked_stops_a_delete() {
         assert_eq!(server_names(&state), on_server, "{meanwhile:?}: nothing was deleted");
         assert_eq!(mailbox_named(&core, account, "Projects/2026/Q1"), Some(q1), "{meanwhile:?}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_became_special_since_the_last_sync_is_not_renamed_or_moved() {
+    for (name, attributes) in [("Projects", "\\Sent"), ("Projects/2026/Q1", "\\Archive"), ("Projects/Spam", "")] {
+        let state = server('/');
+        let addr = fake_imap::start(state.clone(), PASSWORD).await;
+        let (_dir, core, account) = core();
+        sync(&core, account, addr).await;
+        let projects = mailbox_named(&core, account, "Projects").unwrap();
+        let old = mailbox_named(&core, account, "Projects 2025").unwrap();
+        state.lock().unwrap().entry(name.into()).or_insert_with(|| fake("", &[])).attributes = attributes.into();
+        let on_server = server_names(&state);
+
+        let mut session = session(addr).await;
+        let renamed = rename_mailbox_on(&core, account, &mut session, projects, "Clients").await.unwrap_err();
+        assert_eq!(refusal(&renamed), Some(FolderRefusal::Protected), "{name}");
+        // The first refusal stored the role; this one finds it out by itself.
+        core.store().upsert_listed_mailbox(account, name, None, Some('/')).unwrap();
+        let into = MoveParent::Mailbox(old);
+        let moved = move_mailbox_on(&core, account, &mut session, projects, &into).await.unwrap_err();
+        session.logout().await.unwrap();
+        assert_eq!(refusal(&moved), Some(FolderRefusal::Protected), "{name}");
+        assert_eq!(server_names(&state), on_server, "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rename_takes_the_folders_along_that_are_below_with_the_servers_new_separator() {
+    let (state, addr, (_dir, core, account), quiet) = synced_quiet(None).await;
+    {
+        let mut boxes = state.lock().unwrap();
+        boxes.get_mut("INBOX").unwrap().delimiter = Some('.');
+        boxes.insert("Quiet.Child".into(), fake("", &[(1, "c1@x", "Child note")]));
+    }
+    let mut session = session(addr).await;
+    // The new separator cannot be part of a name.
+    let refused = rename_mailbox_on(&core, account, &mut session, quiet, "Loud.Er").await.unwrap_err();
+    assert_eq!(refusal(&refused), Some(FolderRefusal::NameInvalid(MailboxNameProblem::ContainsDelimiter('.'))));
+    let renamed = rename_mailbox_on(&core, account, &mut session, quiet, "Loud").await.unwrap();
+    session.logout().await.unwrap();
+    assert_eq!((renamed.mailbox.id, renamed.mailbox.name.as_str()), (quiet, "Loud"));
+    assert_eq!(mailbox_named(&core, account, "Quiet"), None);
+    assert!(mailbox_named(&core, account, "Loud.Child").is_some());
+    assert!(server_names(&state).contains(&"Loud.Child".to_string()));
 }
 
 #[tokio::test(flavor = "multi_thread")]
