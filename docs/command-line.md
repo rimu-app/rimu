@@ -36,8 +36,9 @@ directory.
 ```
 
 The typo is on purpose: it still finds "invoice". The first column is a message
-id, which the other commands take; put it in place of 42 and 43. What they do
-shows locally at once and reaches the server with the next sync.
+id, which the other commands take; put it in place of 42. For 43 take one from
+`rimu search in:projects`. What they do shows locally at once and reaches the
+server with the next sync.
 
 ```bash
 ./target/release/rimu mark read 42

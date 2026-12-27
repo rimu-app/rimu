@@ -44,7 +44,8 @@ each of them to a `DocSet` of its own and call `SearchIndex::search_grouped`.
 | `invoice OR receipt` | Either word |
 | `-draft`, `NOT draft` | Messages without the word |
 
-The last word also matches as the start of a longer one, from two letters on.
+The last word also matches as the start of a longer one, from two letters on,
+unless it is quoted.
 Words of 4 or more characters tolerate one typo, and those of 8 or more two.
 Words with a digit, email addresses and domains tolerate none.
 
