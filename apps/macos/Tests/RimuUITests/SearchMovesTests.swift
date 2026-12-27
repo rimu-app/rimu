@@ -519,6 +519,10 @@ final class SearchMovesTests: XCTestCase {
             XCTAssertEqual(rows(model).contains(1), stays, "\(command)")
             XCTAssertTrue(rows(model).contains(2), "\(command)")
             XCTAssertEqual(model.list.searchTotal, stays ? 6 : 5, "\(command)")
+            while !model.list.reachedEnd {
+                await model.list.loadMore()
+            }
+            XCTAssertEqual(rows(model).sorted(), stays ? [1, 2, 3, 4, 5, 7] : [2, 3, 4, 5, 7], "\(command)")
         }
     }
 
@@ -572,6 +576,90 @@ final class SearchMovesTests: XCTestCase {
         }
         XCTAssertEqual(Set(rows(model)).union([3]), [1, 2, 3, 4, 5])
         XCTAssertEqual(rows(model), rows(model).sorted())
+    }
+
+    /// Mail that arrived and ranks above what is loaded is there when the list says it is complete.
+    func testTheEndWithNewArrivals() async {
+        for arrived in [[7], [7, 8, 9]] as [[UInt64]] {
+            let (service, model) = await makeApp(pageSize: 2)
+            service.addMessages(arrived, to: 16, read: true)
+            service.setSearchHits("mail", arrived + [1, 2, 3, 4, 5], in: .plain)
+            while !model.list.reachedEnd {
+                await model.list.loadMore()
+            }
+            XCTAssertEqual(rows(model), arrived + [1, 2, 3, 4, 5])
+            XCTAssertEqual(model.list.searchTotal, UInt64(5 + arrived.count))
+        }
+    }
+
+    /// The same when the order changed, so that a result went from below the
+    /// loaded ones to above them, and when as many left as arrived.
+    func testTheEndAfterTheOrderChanged() async {
+        let (service, model) = await makeApp(pageSize: 2)
+        service.setSearchHits("mail", [5, 1, 2, 3, 4], in: .plain)
+        while !model.list.reachedEnd {
+            await model.list.loadMore()
+        }
+        XCTAssertEqual(rows(model).sorted(), [1, 2, 3, 4, 5])
+
+        let (other, swapped) = await makeApp(pageSize: 2)
+        other.addMessages([7], to: 16, read: true)
+        other.setSearchHits("mail", [7, 2, 3, 4, 5], in: .plain)
+        _ = try? other.trash(mailboxId: inbox, messageId: 1)
+        while !swapped.list.reachedEnd {
+            await swapped.list.loadMore()
+        }
+        XCTAssertEqual(rows(swapped), [7, 2, 3, 4, 5])
+        XCTAssertEqual(swapped.list.searchTotal, 5)
+    }
+
+    /// A list that is longer than a window is held against the results once,
+    /// at its end, and one that fits in a window not at all.
+    func testHowOftenTheResultsAreRead() async {
+        let (service, model) = await makeApp(pageSize: 2)
+        var reads: Int = service.calls.count { $0 == "search" }
+        await model.list.loadMore()
+        XCTAssertEqual(service.calls.count { $0 == "search" }, reads + 1)
+        while !model.list.reachedEnd {
+            await model.list.loadMore()
+        }
+        XCTAssertEqual(service.calls.count { $0 == "search" }, reads + 3)
+        reads = service.calls.count { $0 == "search" }
+        await model.list.loadMore()
+        XCTAssertEqual(service.calls.count { $0 == "search" }, reads)
+
+        let (small, fits) = await makeApp()
+        XCTAssertTrue(fits.list.reachedEnd)
+        XCTAssertEqual(small.calls.count { $0 == "search" }, 1)
+    }
+
+    /// A selected row that went elsewhere leaves the selection with the list, once all results
+    /// are read. The open one stays: reading on does not close what is read.
+    func testTheEndWithRowsThatWentElsewhere() async {
+        let (service, model) = await makeApp(pageSize: 2)
+        let more: [UInt64] = Array(11...20)
+        service.addMessages(more, to: 16, read: true)
+        service.setSearchHits("mail", [1, 2, 3, 4, 5] + more, in: .plain)
+        await model.open(1)
+        await model.open(2)
+        await model.open(1)
+        await model.startClick(2, .toggleSelection).value
+        await model.startClick(3, .toggleSelection).value
+        XCTAssertFalse(model.list.reachedEnd)
+        XCTAssertEqual(model.list.multi.count, 3)
+        let cursor: UInt64? = model.list.selectedID
+        for id in [UInt64(1), 2, 3] {
+            _ = try? service.trash(mailboxId: inbox, messageId: id)
+        }
+        while !model.list.reachedEnd {
+            await model.list.loadMore()
+        }
+        XCTAssertEqual(Set(rows(model)), Set([4, 5] + more + [cursor].compactMap { $0 }))
+        XCTAssertEqual(model.list.multi.count, selected(model).count)
+        XCTAssertEqual(model.list.selectedID, cursor)
+        await model.perform(.selectAll)
+        XCTAssertEqual(selected(model), [4, 5] + more)
+        XCTAssertEqual(model.list.selectedID, 4)
     }
 
     // MARK: Select All

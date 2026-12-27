@@ -24,11 +24,10 @@ final class SearchReadTests: XCTestCase {
         SearchRead(rows: rows(ids), offset: offset, reachesEnd: reachesEnd)
     }
 
-    /// A window goes on from the list when it begins with a listed row and brings something new, or the end.
+    /// A window goes on from the list when it begins with a listed row and brings something new.
     func testWhetherItGoesOn() {
         let listed: [MessageRow] = rows([1, 2, 3])
         XCTAssertTrue(read([3, 4], from: 2).goesOn(from: listed))
-        XCTAssertTrue(read([3], from: 2, reachesEnd: true).goesOn(from: listed))
         XCTAssertFalse(read([4, 5], from: 2).goesOn(from: listed), "3 left, or is further up")
         XCTAssertFalse(read([2, 3], from: 2).goesOn(from: listed), "two arrived above")
         XCTAssertFalse(read([], from: 2, reachesEnd: true).goesOn(from: listed))

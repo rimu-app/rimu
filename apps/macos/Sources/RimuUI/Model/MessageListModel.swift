@@ -333,7 +333,9 @@ public final class MessageListModel {
     /// loading. A window read while the rows changed locally (a row removed
     /// or changed) is dropped and read again from the new end. It waits for
     /// moved rows to be settled, because rows that left the search shift the
-    /// end. Where a search goes on is found by the rows (`SearchRead`).
+    /// end. Where a search goes on is found by the rows (`SearchRead`), and it
+    /// is complete only once all results were read together: mail that arrived
+    /// or changed its rank can be above the last window.
     public func loadMore() async {
         guard !isLoading, !reachedEnd else {
             return
@@ -494,7 +496,9 @@ public final class MessageListModel {
     }
 
     /// Read the results that follow the listed ones: from the last listed one
-    /// on, when that is not where they go on from a window further up, else from the first result.
+    /// on, when that is not where they go on from a window further up, else
+    /// from the first result. When the end is reached every result is read,
+    /// to find what the windows left out.
     ///
     /// - Parameters:
     ///   - source: The search.
@@ -503,6 +507,8 @@ public final class MessageListModel {
     /// - Returns: The results; `nil` when the list shows something else by then.
     /// - Throws: The core's error.
     private func readResults(of source: ListSource, generation: Int, whole: Bool) async throws -> NextPage? {
+        var whole: Bool = whole
+        var total: Int = Int(searchTotal ?? 0)
         for overlap in whole ? [] : [1, 1 + Int(pageSize)] {
             while let settling {
                 _ = await settling.value
@@ -517,7 +523,13 @@ public final class MessageListModel {
             guard generation == self.generation else {
                 return nil
             }
-            let read: SearchRead = SearchRead(rows: page.rows, offset: offset, reachesEnd: page.rows.count < limit)
+            let reachesEnd: Bool = page.reachesEnd(offset: offset, limit: limit)
+            let read: SearchRead = SearchRead(rows: page.rows, offset: offset, reachesEnd: reachesEnd)
+            if read.reachesEnd {
+                whole = true
+                total = Int(page.total ?? 0)
+                break
+            }
             if edits == self.edits, reload == shownReload, read.goesOn(from: rows) {
                 return NextPage(page, read: read, into: rows)
             }
@@ -525,9 +537,8 @@ public final class MessageListModel {
         while true {
             guard
                 let (page, read) = try await readFromTheTop(
-                    of: source, generation: generation, atLeast: whole ? Int(searchTotal ?? 0) + Int(pageSize) : 0,
-                    settlesFirst: true,
-                    until: { [self] read in !whole && (rows.isEmpty || read.finds(anyOf: rows)) })
+                    of: source, generation: generation, atLeast: whole ? total + Int(pageSize) : 0, settlesFirst: true,
+                    until: { [self, whole] read in !whole && (rows.isEmpty || read.finds(anyOf: rows)) })
             else {
                 return nil
             }
@@ -602,7 +613,7 @@ public final class MessageListModel {
             guard edits == self.edits, reload == shownReload else {
                 continue
             }
-            let read: SearchRead = SearchRead(rows: page.rows, offset: 0, reachesEnd: page.rows.count < limit)
+            let read: SearchRead = SearchRead(rows: page.rows, offset: 0, reachesEnd: page.reachesEnd(offset: 0, limit: limit))
             if read.reachesEnd || isEnough(read) {
                 return (page, read)
             }
@@ -660,7 +671,7 @@ public final class MessageListModel {
             let selectedThread: Int64? = showsConversations ? selectedRow?.threadId : nil
             rows = page.rows
             multi.prune(rows.map(\.id))
-            reachedEnd = page.rows.count < Int(limit)
+            reachedEnd = page.reachesEnd(offset: 0, limit: Int(limit))
             if let total = page.total {
                 searchTotal = total
             }
@@ -1034,6 +1045,17 @@ public final class MessageListModel {
         var corrections: [SearchCorrection] = []
         /// The matched words, for searches.
         var highlight: SearchHighlight?
+
+        /// Whether there is nothing after this window. A search says how many
+        /// results it has; one of them can lack its row, when its message was just deleted.
+        ///
+        /// - Parameters:
+        ///   - offset: How many rows were skipped.
+        ///   - limit: How many were asked for.
+        /// - Returns: `false` when there is more.
+        func reachesEnd(offset: Int, limit: Int) -> Bool {
+            total.map { offset + limit >= Int($0) } ?? (rows.count < limit)
+        }
     }
 
     /// Fetch one window of a source off the main thread.

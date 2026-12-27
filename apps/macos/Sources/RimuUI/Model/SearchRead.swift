@@ -17,7 +17,7 @@ struct SearchRead {
     let reachesEnd: Bool
 
     /// Whether these rows go on from the listed ones: they begin with a listed
-    /// one, so that nothing after it is left out, and there is something new or nothing more.
+    /// one, so that nothing after it is left out, and there is something new.
     ///
     /// - Parameter listed: The rows listed.
     /// - Returns: `false` when the search has to be read from further up.
@@ -26,7 +26,7 @@ struct SearchRead {
         guard let first = rows.first, known.contains(first.id) else {
             return false
         }
-        return reachesEnd || rows.contains { !known.contains($0.id) }
+        return rows.contains { !known.contains($0.id) }
     }
 
     /// Whether one of the listed rows is among these.
