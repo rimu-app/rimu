@@ -366,7 +366,12 @@ server right away; nothing is queued for later.
   `label:` are rewritten.
 - IMAP has no order of folders. The user's own order, like the closed levels, is
   kept in the app's preferences by account and path, and the app carries it
-  along when a folder is renamed or moved.
+  along when a folder is renamed or moved. So reordering works offline, and "Sort
+  A to Z" drops the order. In a level the user ordered, new folders come last;
+  the others stay A to Z. The Move and Label pickers use the same order.
+- Dropped on the middle of a row, a folder moves into it; near an edge, it goes
+  between two rows. Where several levels end there, the pointer's horizontal
+  position picks the level.
 - A sync that overlaps a rename would see the old names in the store and the new
   ones on the server. It notices the change and leaves the list of folders to
   the next pass.
