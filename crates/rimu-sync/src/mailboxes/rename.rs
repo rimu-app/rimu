@@ -6,6 +6,7 @@ use async_imap::Session;
 use rimu_core::{Core, MoveParent, RenamePlan};
 use rimu_store::{Account, AccountId, Mailbox, MailboxId};
 
+use super::listing::refresh_folders;
 use super::{as_folder_error, open_session};
 use crate::commands;
 use crate::connect::ImapStream;
@@ -170,10 +171,12 @@ async fn change_name_once(
 /// Inputs: the core, the account, an authenticated session, the folder and
 /// the change. It waits for its turn among the account's folder changes
 /// ([`rimu_store::Store::mailbox_admin_turn`]) and is planned then, from the
-/// names the change before it left. The whole change runs under the account's folder
-/// guard ([`rimu_store::Store::begin_mailbox_admin`]), so a sync pass whose
-/// listing it overlaps neither retires the renamed rows nor brings the old
-/// names back. `RENAME` goes to the server with both full names in modified
+/// names the change before it left. The whole change runs under the account's
+/// folder guard ([`rimu_store::Store::begin_mailbox_admin`]), so a sync pass
+/// whose listing it overlaps neither retires the renamed rows nor brings the
+/// old names back. A change the store allows is planned again once the
+/// server's folders are recorded (`refresh_folders`), so a folder that is
+/// special by now is refused and the server's separator and names count. `RENAME` goes to the server with both full names in modified
 /// UTF-7; servers rename the folders below with it. Once it is answered OK
 /// the store renames the folder and the stored folders below it and
 /// rewrites the saved searches that name them, in one transaction
@@ -191,6 +194,11 @@ async fn change_name_on<S: ImapStream>(
     let guard = core.store().begin_mailbox_admin(account);
     // Planned under the guard, so the names it compares are the ones a sync
     // pass leaves alone from here on.
+    let known = change.plan(core, account, mailbox)?;
+    if known.unchanged() {
+        return Ok(MailboxRename { mailbox: known.mailbox, saved_searches: 0 });
+    }
+    refresh_folders(core, account, session, &known.mailbox.name).await?;
     let plan = change.plan(core, account, mailbox)?;
     if plan.unchanged() {
         return Ok(MailboxRename { mailbox: plan.mailbox, saved_searches: 0 });
