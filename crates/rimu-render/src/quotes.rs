@@ -24,6 +24,7 @@
 //!   Portuguese, Italian, Dutch, Russian and the Scandinavian languages),
 //!   from the block's first line (and the rule above it) to the end of the
 //!   element that holds it, because Outlook does not wrap the quoted text.
+//!   The block is known by its lines, so it may name any number of people.
 //! * Yahoo (`div.yahoo_quoted`), Proton (`.protonmail_quote`) and Outlook
 //!   mobile (`#mail-editor-reference-message-container`).
 //!
@@ -130,8 +131,47 @@ pub const FORWARD_PHRASES: &[&str] = &[
     "пересланное сообщение",
 ];
 
-/// How many pieces of text after a "From" label may hold the other labels.
+/// How many pieces of text after a "From" label may hold the other labels,
+/// however they are laid out.
 const HEADER_LOOKAHEAD: usize = 24;
+
+/// How many lines after a line that starts with a "From" label the lines
+/// that start with the other labels may be. A line holds any number of
+/// pieces: every linked address of a long recipient list is one more.
+const HEADER_LINES: usize = 8;
+
+/// How many lines after a plain-text "From" line the other labels may be,
+/// not counting the lines a recipient list is wrapped over.
+const PLAIN_HEADER_LINES: usize = 6;
+
+/// Elements that start a new line of text and end it.
+const LINE_ELEMENTS: &[&str] = &[
+    "address",
+    "article",
+    "blockquote",
+    "center",
+    "dd",
+    "div",
+    "dl",
+    "dt",
+    "footer",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "li",
+    "main",
+    "ol",
+    "p",
+    "pre",
+    "section",
+    "table",
+    "tr",
+    "ul",
+];
 
 /// One node of the scanned body.
 #[derive(Debug)]
@@ -489,6 +529,89 @@ fn element_quotes(tree: &Tree<'_>) -> (Vec<Span>, Vec<usize>) {
     (spans, holders)
 }
 
+/// For each piece of text, the line it is on and whether it is the first of
+/// that line.
+///
+/// Inputs: the tree and the indexes of its visible text nodes, in order. A
+/// line ends at a `<br>`, a rule and the edges of a block element
+/// ([`LINE_ELEMENTS`]). Returns one entry per text node; lines without text
+/// are not counted.
+fn text_lines(tree: &Tree<'_>, texts: &[usize]) -> Vec<(usize, bool)> {
+    let mut breaks: Vec<usize> = Vec::new();
+    for node in tree.nodes.iter().skip(1).filter(|n| !n.is_text) {
+        if matches!(node.name.as_str(), "br" | "hr") {
+            breaks.push(node.start);
+        } else if LINE_ELEMENTS.contains(&node.name.as_str()) {
+            breaks.extend([node.start, node.close_start]);
+        }
+    }
+    breaks.sort_unstable();
+    let mut breaks = breaks.into_iter().peekable();
+    let mut line = 0;
+    texts
+        .iter()
+        .enumerate()
+        .map(|(position, &text)| {
+            let mut is_first = position == 0;
+            while breaks.next_if(|&at| at <= tree.nodes[text].start).is_some() {
+                is_first = true;
+            }
+            if is_first {
+                line += 1;
+            }
+            (line, is_first)
+        })
+        .collect()
+}
+
+/// The pieces of text that start an Outlook header block.
+///
+/// Inputs: the tree and the indexes of its visible text nodes, in order. A
+/// block is a "From" label with a "Date" and a "Subject" label after it:
+/// within [`HEADER_LOOKAHEAD`] pieces of text, or, when all three start a
+/// line, within [`HEADER_LINES`] lines and before the next line that starts
+/// with "From". Returns positions in `texts`, in order.
+fn header_starts(tree: &Tree<'_>, texts: &[usize]) -> Vec<usize> {
+    let labels: Vec<[bool; 3]> = texts
+        .iter()
+        .map(|&i| {
+            let text = tree.label_text(i);
+            [FROM_LABELS, DATE_LABELS, SUBJECT_LABELS].map(|labels| starts_with_label(&text, labels))
+        })
+        .collect();
+    let lines = text_lines(tree, texts);
+    let mut starts = Vec::new();
+    // Walking backwards: the line of the nearest "Date" and "Subject" below, up to the next "From".
+    let mut date_line = None;
+    let mut subject_line = None;
+    for position in (0..texts.len()).rev() {
+        let [is_from, is_date, is_subject] = labels[position];
+        let (line, is_first) = lines[position];
+        if is_from {
+            let following = &labels[position + 1..texts.len().min(position + 1 + HEADER_LOOKAHEAD)];
+            let by_pieces = following.iter().any(|l| l[1]) && following.iter().any(|l| l[2]);
+            let is_near = |other: Option<usize>| other.is_some_and(|other| other - line <= HEADER_LINES);
+            if by_pieces || (is_first && is_near(date_line) && is_near(subject_line)) {
+                starts.push(position);
+            }
+        }
+        if is_first {
+            if is_from {
+                date_line = None;
+                subject_line = None;
+            }
+            if is_date {
+                date_line = Some(line);
+            }
+            if is_subject {
+                subject_line = Some(line);
+            }
+        }
+    }
+    starts.reverse();
+    starts
+}
+
 /// The quoted messages that start with an Outlook header block.
 ///
 /// Inputs: the tree and the elements that already hold a quote. Each block
@@ -499,17 +622,8 @@ fn header_quotes(tree: &Tree<'_>, holders: &[usize]) -> Vec<Span> {
     let texts: Vec<usize> =
         tree.nodes.iter().enumerate().filter(|(_, n)| n.is_text && n.has_text).map(|(i, _)| i).collect();
     let mut spans = Vec::new();
-    for (position, &text) in texts.iter().enumerate() {
-        if !starts_with_label(&tree.label_text(text), FROM_LABELS) {
-            continue;
-        }
-        let following: Vec<String> =
-            texts[position + 1..].iter().take(HEADER_LOOKAHEAD).map(|&i| tree.label_text(i)).collect();
-        let has_date = following.iter().any(|t| starts_with_label(t, DATE_LABELS));
-        let has_subject = following.iter().any(|t| starts_with_label(t, SUBJECT_LABELS));
-        if !has_date || !has_subject {
-            continue;
-        }
+    for position in header_starts(tree, &texts) {
+        let text = texts[position];
         if position > 0 && is_forward_phrase(&tree.label_text(texts[position - 1])) {
             continue;
         }
@@ -655,7 +769,7 @@ fn plain_lines(text: &str) -> Vec<Line<'_>> {
 
 /// Whether a plain-text line starts an Outlook quote: an "Original
 /// Message" rule, or a `From:` line with `Sent:`/`Date:` and `Subject:`
-/// lines close below it.
+/// lines close below it ([`plain_header_below`]).
 ///
 /// Inputs: the lines and the line's index. Returns `true` for a start that
 /// is not a forward.
@@ -668,7 +782,7 @@ fn plain_header_at(lines: &[Line<'_>], index: usize) -> bool {
     if !starts_with_label(&text, FROM_LABELS) {
         return false;
     }
-    let below: Vec<String> = lines[index + 1..].iter().take(6).map(|l| l.text.to_lowercase()).collect();
+    let below = plain_header_below(lines, index);
     let complete = below.iter().any(|t| starts_with_label(t, DATE_LABELS))
         && below.iter().any(|t| starts_with_label(t, SUBJECT_LABELS));
     let forwarded = lines[..index]
@@ -677,6 +791,31 @@ fn plain_header_at(lines: &[Line<'_>], index: usize) -> bool {
         .find(|l| !l.text.is_empty())
         .is_some_and(|l| is_forward_phrase(&l.text.to_lowercase()));
     complete && !forwarded
+}
+
+/// The lines below a plain-text `From:` line that may hold the rest of its
+/// header block.
+///
+/// Inputs: the lines and the index of the `From:` line. Returns the next
+/// [`PLAIN_HEADER_LINES`] lines, lower-case. Lines of a recipient list (an
+/// address in them, or a comma or semicolon at the end) are returned too
+/// but not counted; past the first [`PLAIN_HEADER_LINES`] lines, another
+/// `From:` line ends the block.
+fn plain_header_below(lines: &[Line<'_>], index: usize) -> Vec<String> {
+    let mut below = Vec::new();
+    let mut counted = 0;
+    for line in &lines[index + 1..] {
+        let text = line.text.to_lowercase();
+        let is_past_first = below.len() >= PLAIN_HEADER_LINES;
+        if is_past_first && (counted >= PLAIN_HEADER_LINES || starts_with_label(&text, FROM_LABELS)) {
+            break;
+        }
+        if !(text.contains('@') || text.ends_with([',', ';'])) {
+            counted += 1;
+        }
+        below.push(text);
+    }
+    below
 }
 
 /// Where the run of quoted lines at the end of a plain text starts.
@@ -840,6 +979,15 @@ mod tests {
     fn a_header_block_inside_a_paragraph_is_left_alone() {
         let body = "<p>new<br>From: a<br>Sent: b<br>Subject: c<br>old</p>";
         assert_eq!(fold_html(body, false), body);
+    }
+
+    #[test]
+    fn text_lines_break_at_blocks_and_br_only() {
+        let body = "<div>a <b>b</b><br>c</div>d<p>e<a href=\"x\">f</a></p>";
+        let tree = Tree::parse(body);
+        let texts: Vec<usize> = (1..tree.nodes.len()).filter(|&i| tree.nodes[i].has_text).collect();
+        let lines = text_lines(&tree, &texts);
+        assert_eq!(lines, [(1, true), (1, false), (2, true), (3, true), (4, true), (4, false)]);
     }
 
     #[test]
