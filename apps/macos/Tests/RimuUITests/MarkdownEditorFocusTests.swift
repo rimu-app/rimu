@@ -53,6 +53,32 @@ final class MarkdownEditorFocusTests: XCTestCase {
         window.close()
     }
 
+    /// An editor that is to start with the keyboard takes it also when it is
+    /// made before it is in a window, once, with the cursor before the text.
+    func testStartsWithTheKeyboardInAWindowThatComesLater() throws {
+        let host: NSHostingView = NSHostingView(
+            rootView: MarkdownEditor(text: "Hello", focusAtStart: true, onChange: { _ in }).frame(width: 300, height: 200))
+        host.frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+        host.layoutSubtreeIfNeeded()
+        Self.spin()
+        let text: MarkdownEditor.MarkdownTextView = try XCTUnwrap(Self.first(MarkdownEditor.MarkdownTextView.self, in: host))
+        XCTAssertNil(text.window)
+        let window: NSWindow = NSWindow(
+            contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        Self.spin()
+        XCTAssertTrue(window.firstResponder === text)
+        XCTAssertEqual(text.selectedRange(), NSRange(location: 0, length: 0))
+
+        window.makeFirstResponder(nil)
+        window.contentView = NSView()
+        window.contentView = host
+        Self.spin()
+        XCTAssertFalse(window.firstResponder is MarkdownEditor.MarkdownTextView, "only the first time")
+    }
+
     /// Let SwiftUI update and the main queue run.
     private static func spin() {
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))

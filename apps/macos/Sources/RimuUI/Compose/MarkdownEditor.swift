@@ -157,12 +157,7 @@ struct MarkdownEditor: NSViewRepresentable {
         }
         if focusAtStart {
             DispatchQueue.main.async { [weak textView] in
-                guard let textView else {
-                    return
-                }
-                textView.window?.makeFirstResponder(textView)
-                textView.setSelectedRange(NSRange(location: 0, length: 0))
-                textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
+                MainActor.assumeIsolated { textView?.takeKeyboard(atStart: true) }
             }
         }
         return scrollView
@@ -222,10 +217,7 @@ struct MarkdownEditor: NSViewRepresentable {
             context.coordinator.focusToken = focusToken
             // After the current update, when the view tree is settled.
             DispatchQueue.main.async { [weak textView] in
-                guard let textView else {
-                    return
-                }
-                textView.window?.makeFirstResponder(textView)
+                MainActor.assumeIsolated { textView?.takeKeyboard() }
             }
         }
         if let formatRequest, stylesMarkdown, context.coordinator.handledFormatID != formatRequest.id {
@@ -384,6 +376,8 @@ struct MarkdownEditor: NSViewRepresentable {
         var imageTokenWidths: [ImageTokenContent: CGFloat] = [:]
         /// Vim mode, while it is on (see `MarkdownEditorVim.swift`).
         var vim: VimController?
+        /// What waits until the text is in a window (see `MarkdownEditorFocus.swift`).
+        var onceInWindow: (@MainActor (MarkdownTextView) -> Void)?
 
         /// A new width wraps the text anew: fit the chips to it and put
         /// them where their references went, after the layout that follows.
