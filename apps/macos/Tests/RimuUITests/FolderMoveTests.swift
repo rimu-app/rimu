@@ -98,7 +98,19 @@ final class FolderMoveTests: XCTestCase {
         model.closeMovePicker()
 
         let old: MovePickerModel = try await openPicker(for: 22, in: 2, model)
-        XCTAssertEqual(old.results.map(\.title), ["Top level of Personal", "Taxes"])
+        XCTAssertEqual(old.results.map(\.title), ["Top level of Personal", "Inbox", "Taxes"], "folders can be inside Inbox here")
+        XCTAssertEqual(old.results.map(\.mailboxID), [nil, 20, 23])
+        model.closeMovePicker()
+
+        let folder: MovableFolder = MovableFolder(
+            try XCTUnwrap(model.sidebar.mailbox(id: 22)), in: try XCTUnwrap(model.sidebar.sections.last))
+        await model.moveFolder(folder, into: 20)
+        XCTAssertEqual(model.sidebar.mailbox(id: 22)?.name, "INBOX.Old")
+        let inside: MovePickerModel = try await openPicker(for: 22, in: 2, model)
+        XCTAssertEqual(inside.results.map(\.title), ["Top level of Personal", "Projects", "Taxes"], "it is in Inbox already")
+        model.closeMovePicker()
+        await model.undoFromBar()
+        XCTAssertEqual(model.sidebar.mailbox(id: 22)?.name, "Projects.Old")
     }
 
     /// The picker goes with the folder it is for, and drops a parent that went.

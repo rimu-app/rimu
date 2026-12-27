@@ -223,9 +223,10 @@ public enum MovePicker {
     }
 
     /// Where a folder can be moved: "Top level of Work" unless it is there,
-    /// then the account's folders in tree order ("Parent / Child") without
-    /// the folder itself, what is inside it and its parent. A parent that is
-    /// no folder of its own is not offered.
+    /// then Inbox outside Gmail, where folders can be inside it, and the
+    /// account's folders in tree order ("Parent / Child"), without the folder
+    /// itself, what is inside it and its parent. A parent that is no folder
+    /// of its own is not offered.
     ///
     /// - Parameters:
     ///   - folder: The folder.
@@ -239,11 +240,17 @@ public enum MovePicker {
             parent == nil
             ? [] : [MoveDestination(mailboxID: nil, title: FolderDeleteText.topLevel(of: section.name), icon: .folder)]
         let excluded: Set<Int64> = Set(
-            section.folders.filter { mailbox in
+            section.mailboxes.filter { mailbox in
                 let path: String = MailboxOrdering.folderTitle(of: mailbox.name)
                 return path == parent || SidebarFolderPaths.isSelfOrDescendant(path, of: folder.path, delimiter: delimiter)
             }.map(\.id))
-        return top + labels(in: section, order: order).filter { $0.mailboxID.map(excluded.contains) == false }
+        let inbox: [MoveDestination] =
+            section.account.usesLabels
+            ? []
+            : section.mailboxes.filter { $0.kind == .inbox }.map { mailbox in
+                MoveDestination(mailboxID: mailbox.id, title: MailboxOrdering.displayName(of: mailbox), icon: section.icon(of: mailbox))
+            }
+        return top + (inbox + labels(in: section, order: order)).filter { $0.mailboxID.map(excluded.contains) == false }
     }
 
     /// "Move “Acme” into…".
