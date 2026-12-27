@@ -597,8 +597,3 @@ have only a single key are in the menus or the command palette. With a keyboard
 layout without Latin letters, such as Russian or Greek, shortcuts go by the
 key's position. Holding a key repeats only what moves about; archiving and the
 like act once for each press.
-
-## Not built yet
-
-Rimu cannot send encrypted mail, Zen does not show the original of a reply or
-forward, and folders cannot be dragged, hidden or reordered.

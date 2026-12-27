@@ -51,6 +51,9 @@ can afford to have mixed up, or keep a copy of your mail elsewhere.
 ## Future plans
 
 - Sending encrypted mail.
+- An HTML mode for writing, next to Markdown.
+- Editing the original text in replies and forwards. Today it is sent whole or
+  left out.
 - Snoozed mail, scheduled mail and rules that work while Rimu is closed. Today
   they wait until it is open.
 - Encryption of the local store by Rimu itself. Today it relies on FileVault.
