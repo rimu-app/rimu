@@ -116,8 +116,9 @@ opposite action is queued. It touches only the copy that the first action made,
 which the server names in its answer (`COPYUID`). If the server does not name
 it, a move or an added label cannot be undone: a guess could hit another copy.
 
-An accepted Undo that fails later is noted in `lost_undo`, and the app tells the
-user. Stars and read marks are not noted.
+An Undo is accepted at once, so while it waits for the server it can still fail.
+One that fails is noted in `lost_undo`, and the app tells the user. Stars and
+read marks are not noted.
 
 **A moved message** shows in its new folder at once, through a placeholder copy
 with a negative UID. An action also remembers the mailbox's UIDVALIDITY. If the
