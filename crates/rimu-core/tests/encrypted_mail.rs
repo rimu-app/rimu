@@ -201,6 +201,7 @@ fn nothing_from_inside_is_stored_unless_search_is_turned_on() {
     assert!(!f.found("euros", doc));
     assert!(!f.found("terms", doc));
     assert!(f.found("from:anna", doc), "the outer header is searchable as ever");
+    assert!(!f.found("has:attachment", doc));
 
     // Turned on: the stored message follows at once.
     assert_eq!(f.core.set_search_encrypted_mail(true).unwrap(), 1);
@@ -208,6 +209,7 @@ fn nothing_from_inside_is_stored_unless_search_is_turned_on() {
     assert_eq!(row.subject, "Offer for the studio");
     assert!(row.preview.starts_with("The offer is 4,200 euros."), "{}", row.preview);
     assert!(row.has_attachments);
+    assert!(f.found("has:attachment", doc));
     assert!(f.found("euros", doc));
     // New mail is listed by what is inside as it arrives.
     let later = f.inbox(PGP_UNSIGNED);
@@ -219,6 +221,7 @@ fn nothing_from_inside_is_stored_unless_search_is_turned_on() {
     let row = f.row(doc);
     assert_eq!((row.subject.as_str(), row.preview.as_str(), row.has_attachments), ("...", ENCRYPTED_PREVIEW, false));
     assert!(!f.found("euros", doc));
+    assert!(!f.found("has:attachment", doc));
     assert!(!f.found("4471", later));
     // Reading is as before.
     assert!(f.core.message_details(doc).unwrap().body_text.contains("The offer is 4,200 euros."));

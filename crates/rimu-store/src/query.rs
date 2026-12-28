@@ -48,6 +48,13 @@ pub(crate) fn copy_elsewhere_in(conn: &Connection, doc_id: DocId, not_in: Mailbo
 pub(crate) const MARKED_DOCS: &str = "SELECT message_id FROM mailbox_message WHERE flags & ?1 = ?1
      UNION ALL SELECT id FROM message WHERE sent_marks != 0 AND sent_marks & ?1 = ?1";
 
+/// The messages with a copy that are shown with attachments (`?1` is 1).
+const DOCS_WITH_ATTACHMENTS: &str = concat!(
+    "SELECT m.id FROM message m WHERE ",
+    shown_has_attachments!("m"),
+    " = ?1 AND EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = m.id)"
+);
+
 /// Message columns selected for a [`MessageSummary`]; the flags column is
 /// appended by each query. What must not be shown is left out
 /// ([`withheld!`]).
@@ -423,6 +430,14 @@ impl Store {
     /// Used as a search allow-list for `is:answered` and `is:forwarded`.
     pub fn marked_docs(&self, mark: SentMark) -> Result<DocSet> {
         self.doc_set(MARKED_DOCS, mark.flag().0 as i64)
+    }
+
+    /// The set of messages with a copy whose rows show that they have
+    /// attachments: files the text does not show, and none that are withheld.
+    ///
+    /// Used as a search allow-list for `has:attachment`.
+    pub fn docs_with_attachments(&self) -> Result<DocSet> {
+        self.doc_set(DOCS_WITH_ATTACHMENTS, 1)
     }
 
     /// The set of messages the Snoozed list shows: those of snoozed

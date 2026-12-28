@@ -4,8 +4,8 @@ Rimu's keyword index (Tantivy), its query language, and search that mixes
 matches by word with matches by meaning (`rimu-embed`).
 
 **What can change is not in the index.** A message is one document, keyed by its
-`DocId`. Folders, labels and flags stay in the store. `in:`, `label:` and `is:`
-are parsed into `ParsedQuery::state_filters`, the store turns them into a
+`DocId`. Folders, labels and flags stay in the store. `in:`, `label:`, `is:` and
+`has:` are parsed into `ParsedQuery::state_filters`, the store turns them into a
 `DocSet`, and the search returns only messages in that set.
 
 **Order.** By relevance, every message that matches the words comes before every
@@ -64,7 +64,7 @@ similar languages match inside longer text.
 | `to:anna` | People in To or Cc |
 | `bcc:anna` | Hidden recipients, which nothing else finds |
 | `subject:budget`, `body:budget` | Words in the subject or the text |
-| `has:attachment` | Messages with files |
+| `has:attachment` | Messages with files, not counting pictures shown in the text |
 | `filename:report` | Words in the names of files |
 | `attachment:report` | Words in the names or the text of files |
 | `larger:5m`, `smaller:200k` | Messages by size. `size:5m` is the same as `larger:5m` |

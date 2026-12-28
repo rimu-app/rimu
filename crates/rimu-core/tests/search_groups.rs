@@ -352,6 +352,50 @@ fn sizes_recipients_and_states() {
     }
 }
 
+/// `has:attachment` finds the messages whose rows show a paperclip: a file
+/// the text does not show, not the logo in a newsletter.
+#[test]
+fn has_attachment_agrees_with_the_rows() {
+    let f = Fixture::new();
+    let page = "Content-Type: text/html\r\n\r\n<p>note</p><img src=\"cid:logo\">";
+    let logo = "Content-Type: image/png; name=logo.png\r\nContent-Disposition: inline; filename=logo.png\r\n\
+                Content-ID: <logo>\r\n\r\npng";
+    let list = "Content-Type: text/csv; name=list.csv\r\nContent-Disposition: attachment; filename=list.csv\r\n\r\na,b";
+    let put = |mailbox: MailboxId, uid: u32, subject: &str, parts: &[&str]| {
+        let head = format!(
+            "From: a@x.org\r\nSubject: {subject}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=b"
+        );
+        let body: String = parts.iter().map(|part| format!("--b\r\n{part}\r\n")).collect();
+        f.put(&[mailbox], uid, Flags::default(), &head, &format!("{body}--b--"))
+    };
+    let plain = put(f.inbox, 1, "note", &[page]);
+    let shown = put(f.inbox, 2, "note", &[page, logo]);
+    let file = put(f.inbox, 3, "note", &[page, list]);
+    let both = put(f.inbox, 4, "other", &[page, logo, list]);
+    let trashed = put(f.trash, 5, "note", &[page, list]);
+    f.index();
+    for doc in [plain, shown, file, both, trashed] {
+        let paperclip = f.core.store().summaries(&[doc]).unwrap()[0].has_attachments;
+        assert_eq!(paperclip, [file, both, trashed].contains(&doc), "{doc}");
+    }
+    let cases: [(&str, &[DocId]); 9] = [
+        ("has:attachment", &[file, both]),
+        ("-has:attachment", &[plain, shown]),
+        ("in:all has:attachment", &[file, both, trashed]),
+        ("has:attachment subject:note", &[file]),
+        ("subject:note -has:attachment", &[plain, shown]),
+        ("(has:attachment OR in:trash)", &[file, both, trashed]),
+        ("(subject:other OR -has:attachment)", &[plain, shown, both]),
+        ("-(has:attachment subject:other)", &[plain, shown, file]),
+        ("filename:logo.png", &[shown, both]),
+    ];
+    for (query, expected) in cases {
+        for by_meaning in [false, true] {
+            assert_eq!(f.found(query, by_meaning), expected.iter().copied().collect(), "{query} {by_meaning}");
+        }
+    }
+}
+
 /// Words in a group are corrected and highlighted like any other.
 #[test]
 fn words_in_groups_are_corrected_and_highlighted() {

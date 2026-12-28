@@ -45,7 +45,9 @@ pub struct Fields {
     pub account: Field,
     /// `Date` header as Unix seconds, `0` when unknown.
     pub date: Field,
-    /// `1` when the message has at least one attachment.
+    /// `1` when the message has any file, also one its text shows. Nothing
+    /// searches it: `has:attachment` asks the store. Taking it out would
+    /// change the schema and with it rebuild every index.
     pub has_att: Field,
     /// Decoded subject.
     pub subject: Field,

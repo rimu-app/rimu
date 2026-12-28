@@ -12,14 +12,12 @@ fn line(node: &Node) -> String {
         Node::All(parts) => join(parts, " & "),
         Node::Any(parts) => join(parts, " | "),
         Node::Text { term, excluded } => format!("{}{:?}:{}", sign(*excluded), term.field, term.text),
-        Node::Filter(filters) => match (filters.has_attachment, filters.accounts.is_empty()) {
-            (Some(has), true) => format!("{}attachment", sign(!has)),
-            (None, false) => format!("account:{}", filters.accounts.join("|")),
-            (Some(_), false) | (None, true) => format!("{filters:?}"),
-        },
+        Node::Filter(filters) if filters.accounts.is_empty() => format!("{filters:?}"),
+        Node::Filter(filters) => format!("account:{}", filters.accounts.join("|")),
         Node::State(StateFilter::InMailbox { mailbox, negated }) => format!("{}in:{mailbox}", sign(*negated)),
         Node::State(StateFilter::Label { label, negated }) => format!("{}label:{label}", sign(*negated)),
         Node::State(StateFilter::Is { flag, negated }) => format!("{}is:{}", sign(*negated), flag.as_str()),
+        Node::State(StateFilter::HasAttachment { negated }) => format!("{}attachment", sign(*negated)),
         Node::State(StateFilter::AllMailboxes) => "in:all".into(),
     }
 }
@@ -40,7 +38,7 @@ fn alternatives_with_filters_make_a_tree() {
     assert_eq!(groups("(a \"b c\") OR d"), ["((Any:a & Any:b c) | Any:d)"]);
     assert_eq!(groups("(is:read OR is:starred) (in:a OR in:b)").len(), 2);
     let q = parse_query("(from:anna OR from:tom) has:attachment -(is:read label:work)");
-    assert_eq!((q.must.len(), q.filters.has_attachment, q.state_filters.len()), (1, Some(true), 0));
+    assert_eq!((q.must.len(), q.state_filters), (1, vec![StateFilter::HasAttachment { negated: false }]));
     assert_eq!(q.groups.iter().map(line).collect::<Vec<_>>(), ["(-is:read | -label:work)"]);
 }
 

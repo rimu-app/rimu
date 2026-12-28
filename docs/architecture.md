@@ -217,7 +217,7 @@ alone; by date they are mixed. The query language is described [with `rimu-searc
 
 **The index holds only what never changes**: text, people, attachments, date.
 Folders, labels and flags are filters that the store turns into sets of message
-ids. So moving a million messages re-indexes nothing.
+ids, and so is `has:attachment`, which must agree with the paperclip in the lists. So moving a million messages re-indexes nothing.
 
 **The index can always be rebuilt** from the store, and is when it is damaged or
 its schema changed. The name of the text analyzer (`ANALYZER` in `schema.rs`) is

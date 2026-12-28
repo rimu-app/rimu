@@ -398,7 +398,7 @@ fn exact_word(f: &Fields, field: TextField, word: &str) -> Box<dyn Query> {
     Box::new(BooleanQuery::new(should))
 }
 
-/// Build the filter-only part (dates, attachments, sizes, accounts).
+/// Build the filter-only part (dates, sizes, accounts).
 ///
 /// `accounts` are the distinct account values present in the index; the
 /// `account:` substrings are resolved against them (case-insensitively) into
@@ -414,10 +414,6 @@ pub fn filter_clauses(f: &Fields, filters: &Filters, accounts: &[String]) -> Vec
         let lo = Bound::Included(Term::from_field_i64(f.date, start));
         let hi = Bound::Excluded(Term::from_field_i64(f.date, end));
         out.push((Occur::MustNot, Box::new(RangeQuery::new(lo, hi))));
-    }
-    if let Some(has) = filters.has_attachment {
-        let tq = TermQuery::new(Term::from_field_u64(f.has_att, 1), IndexRecordOption::Basic);
-        out.push((if has { Occur::Must } else { Occur::MustNot }, Box::new(tq)));
     }
     if filters.min_size.is_some() || filters.below_size.is_some() {
         let lo = filters.min_size.map_or(Bound::Unbounded, |v| Bound::Included(Term::from_field_u64(f.size, v)));
