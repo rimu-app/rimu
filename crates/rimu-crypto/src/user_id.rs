@@ -4,11 +4,11 @@
 ///
 /// Input: the user id as text, by convention `Name (comment) <address>` or
 /// a bare address. Returns the address inside the last pair of angle
-/// brackets, or the whole text when it has no brackets, lower-cased and
-/// trimmed; `None` when that is not shaped like an address (no `@`, or
+/// brackets, or the whole text when it has no brackets, as Rimu keeps an address
+/// ([`rimu_model::mailbox_as_kept`]); `None` when that is not shaped like an address (no `@`, or
 /// whitespace inside).
 pub(crate) fn email_of(user_id: &str) -> Option<String> {
-    address_of(user_id).map(str::to_lowercase)
+    address_of(user_id).map(rimu_model::mailbox_as_kept)
 }
 
 /// The mailbox a user id names, in the form mailboxes are compared by
@@ -62,8 +62,7 @@ mod tests {
         assert_eq!(mailbox_of("Rémi <Rémi@Bücher.Example>").as_deref(), Some("Rémi@xn--bcher-kva.example"));
         assert_eq!(mailbox_of("rémi@domain.test").as_deref(), Some("rémi@domain.test"));
         assert_eq!(mailbox_of("Anna <Anna@Petrova.Example>").as_deref(), Some("anna@petrova.example"));
-        // The address shown and looked up for incoming mail is lower-cased as before.
-        assert_eq!(email_of("Rémi <Rémi@Domain.Test>").as_deref(), Some("rémi@domain.test"));
+        assert_eq!(email_of("Rémi <Rémi@Domain.Test>").as_deref(), Some("Rémi@domain.test"), "and so is it shown");
         assert_eq!(mailbox_of("Anna Petrova"), None);
     }
 

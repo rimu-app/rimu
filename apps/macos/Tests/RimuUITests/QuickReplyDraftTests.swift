@@ -104,6 +104,8 @@ final class QuickReplyDraftTests: XCTestCase {
             .replyAll)
         XCTAssertEqual(QuickReplyText.savedReplyMode(draft: ["mira@x.org", "carl@x.org"], reply: reply, replyAll: all), .reply)
         XCTAssertEqual(QuickReplyText.savedReplyMode(draft: ["mira@x.org"], reply: reply, replyAll: reply), .reply)
+        XCTAssertEqual(
+            QuickReplyText.savedReplyMode(draft: ["Rémi@x.org"], reply: ["Rémi@x.org"], replyAll: ["Rémi@x.org", "rémi@x.org"]), .reply)
     }
 
     /// Removing an attachment in the box's row keeps the box's text in step.

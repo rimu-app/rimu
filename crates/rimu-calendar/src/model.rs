@@ -98,7 +98,7 @@ pub enum Repeat {
 /// A person named in an event: the organizer or an attendee.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Person {
-    /// The address, lower-cased, without `mailto:`.
+    /// The address (`rimu_model::mailbox_as_kept`), without `mailto:`.
     pub email: String,
     /// The display name (`CN`), cleaned and shortened, when given.
     pub name: Option<String>,
@@ -223,10 +223,10 @@ pub struct Invite {
 /// Find the user among an invitation's attendees.
 ///
 /// `invite` is the parsed invitation; `own` are the user's addresses, in any
-/// case, with or without surrounding spaces. Returns the first attendee (in
-/// the invitation's order) whose address equals one of them, ignoring case,
+/// spelling of their mailboxes. Returns the first attendee (in
+/// the invitation's order) who is one of these mailboxes,
 /// or `None` when the user is not listed.
 pub fn attendee_match<'a>(invite: &'a Invite, own: &[&str]) -> Option<&'a Attendee> {
-    let own: Vec<String> = own.iter().map(|address| address.trim().to_lowercase()).collect();
-    invite.attendees.iter().find(|attendee| own.contains(&attendee.person.email))
+    let is_own = |email: &str| own.iter().any(|own| rimu_model::same_mailbox(own, email));
+    invite.attendees.iter().find(|attendee| is_own(&attendee.person.email))
 }

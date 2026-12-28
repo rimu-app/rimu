@@ -16,7 +16,7 @@ const MAX_KEYDATA_CHARS: usize = 256 * 1024;
 /// A key announced in an `Autocrypt` header field.
 #[derive(Debug, Clone)]
 pub struct AutocryptKey {
-    /// The address the field says the key is for, lower-cased.
+    /// The address the field says the key is for (`rimu_model::mailbox_as_kept`).
     pub addr: String,
     /// The key.
     pub key: PgpKey,
@@ -27,7 +27,7 @@ pub struct AutocryptKey {
 /// Inputs: the unfolded values of the message's `Autocrypt` fields and the
 /// message's `From` address. As the specification asks, the header counts
 /// only when there is exactly one field, its `addr` is the `From` address
-/// (compared ignoring case), it has no attribute Rimu does not know other
+/// (compared as mailboxes), it has no attribute Rimu does not know other
 /// than ones starting with `_`, and its `keydata` is a public key (see
 /// [`PgpKey::from_bytes_unnamed`]). The key may name nobody, when its owner
 /// has revoked every address in it: that is news of a key already known,
@@ -45,7 +45,7 @@ pub fn autocrypt_key(values: &[String], from: &str) -> Option<AutocryptKey> {
         let (name, content) = attribute.split_once('=')?;
         let name = name.trim().to_ascii_lowercase();
         match name.as_str() {
-            "addr" => addr = Some(content.trim().to_lowercase()),
+            "addr" => addr = Some(rimu_model::mailbox_as_kept(content)),
             "keydata" => keydata = Some(content),
             "prefer-encrypt" => {}
             // An attribute Rimu does not know: ignorable when its name
@@ -55,7 +55,7 @@ pub fn autocrypt_key(values: &[String], from: &str) -> Option<AutocryptKey> {
         }
     }
     let addr = addr?;
-    if !addr.eq_ignore_ascii_case(from.trim()) {
+    if !rimu_model::same_mailbox(&addr, from) {
         return None;
     }
     let keydata = keydata?;

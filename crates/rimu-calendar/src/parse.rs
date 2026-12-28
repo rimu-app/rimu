@@ -181,7 +181,7 @@ fn read_attendees(event: &Component) -> Vec<Attendee> {
         let Some(person) = read_person(property) else {
             continue;
         };
-        if !seen.insert(person.email.clone()) {
+        if !seen.insert(rimu_model::mailbox_key(&person.email)) {
             continue;
         }
         attendees.push(Attendee {
@@ -209,7 +209,7 @@ fn read_person(property: &Property) -> Option<Person> {
     Some(Person { email, name })
 }
 
-/// The lower-cased address of a `mailto:` value (or a bare address).
+/// The address (`rimu_model::mailbox_as_kept`) of a `mailto:` value (or a bare address).
 ///
 /// Returns `None` unless the result has exactly one `@` with text on both
 /// sides, is at most [`MAX_ADDRESS_BYTES`] long, and holds no white space,
@@ -221,7 +221,7 @@ fn address(value: &str) -> Option<String> {
         // Deliberate: any other value is tried as a bare address.
         _ => value,
     };
-    valid_address(value).then(|| value.to_lowercase())
+    valid_address(value).then(|| rimu_model::mailbox_as_kept(value))
 }
 
 /// Whether `value` is usable as an attendee address (see [`address`]).

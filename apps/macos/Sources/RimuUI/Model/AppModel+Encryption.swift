@@ -392,7 +392,7 @@ extension AppModel {
     /// - Parameter address: The account's address.
     public func openEncryptionSettings(for address: String) {
         settings.select(.accounts)
-        if let account = sidebar.accounts.first(where: { $0.email.caseInsensitiveCompare(address) == .orderedSame }) {
+        if let account = sidebar.accounts.first(where: { SenderAddresses.same($0.email, address) }) {
             settings.selectAccount(account.id)
         }
         environment.openSettings()

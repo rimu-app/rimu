@@ -23,7 +23,7 @@ const MAX_SIGNATURES: usize = 8;
 /// The key that made a signature that holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PgpSigner {
-    /// The addresses the key names, lower-cased, never empty.
+    /// The addresses the key names (`rimu_model::mailbox_as_kept`), never empty.
     pub emails: Vec<String>,
     /// The key's key id: 16 upper-case hex characters.
     pub key_id: String,

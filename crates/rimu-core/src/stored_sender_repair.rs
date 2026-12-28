@@ -252,11 +252,10 @@ impl Core {
 
     /// Whether the list row of a message names a given sender.
     ///
-    /// Inputs: the id of a stored or file message, and the lower-cased
+    /// Inputs: the id of a stored or file message, and the
     /// address its own `From` field names. The reader shows the signature
     /// mark beside the sender of the list row, so a mark is only right
-    /// when the two are the same address (compared without case and
-    /// surrounding space). Returns true when they are, and for a message
+    /// when the two are the same mailbox. Returns true when they are, and for a message
     /// opened from a file, which has no row; false when the row names
     /// another address or none.
     pub(crate) fn listed_sender_is(&self, doc_id: DocId, from: &str) -> Result<bool> {
@@ -264,7 +263,7 @@ impl Core {
             return Ok(true);
         }
         let listed = self.store.summaries(&[doc_id])?.into_iter().next().and_then(|summary| summary.from_email);
-        Ok(listed.is_some_and(|email| email.trim().to_lowercase() == from))
+        Ok(listed.is_some_and(|email| rimu_model::same_mailbox(&email, from)))
     }
 }
 

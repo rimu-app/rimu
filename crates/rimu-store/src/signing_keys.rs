@@ -1,6 +1,7 @@
 //! Public keys and certificates learned from mail, for checking
 //! signatures. The store keeps the bytes; `rimu-crypto` gives them meaning.
 
+use rimu_model::mailbox_as_kept;
 use rusqlite::{params, OptionalExtension};
 
 use crate::db::Store;
@@ -107,7 +108,7 @@ impl Store {
         now: i64,
         merge: &dyn Fn(&[u8]) -> Option<MergedPgpKey>,
     ) -> Result<bool> {
-        let email = key.email.trim().to_lowercase();
+        let email = mailbox_as_kept(key.email);
         self.write(|tx| {
             let stored: Option<Vec<u8>> = tx
                 .query_row("SELECT key FROM pgp_key WHERE fingerprint = ?1", params![key.fingerprint], |row| row.get(0))
@@ -153,7 +154,7 @@ impl Store {
         self.read(|conn| {
             Ok(conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM pgp_key_address WHERE fingerprint = ?1 AND email = ?2)",
-                params![fingerprint, email.trim().to_lowercase()],
+                params![fingerprint, mailbox_as_kept(email)],
                 |row| row.get(0),
             )?)
         })
@@ -215,7 +216,7 @@ impl Store {
             Ok(tx.execute(
                 "INSERT OR IGNORE INTO smime_certificate (email, certificate, not_after, first_seen) \
                  VALUES (?1, ?2, ?3, ?4)",
-                params![email.trim().to_lowercase(), certificate, not_after, now],
+                params![mailbox_as_kept(email), certificate, not_after, now],
             )? > 0)
         })
     }
@@ -230,7 +231,7 @@ impl Store {
                 "SELECT certificate FROM smime_certificate WHERE email = ?1 ORDER BY not_after DESC, certificate",
             )?;
             let rows = stmt
-                .query_map(params![email.trim().to_lowercase()], |row| row.get(0))?
+                .query_map(params![mailbox_as_kept(email)], |row| row.get(0))?
                 .collect::<rusqlite::Result<Vec<Vec<u8>>>>()?;
             Ok(rows)
         })

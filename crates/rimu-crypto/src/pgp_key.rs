@@ -281,7 +281,7 @@ impl PgpKey {
     /// The addresses the key names: those of the user ids its primary key
     /// signed and did not revoke.
     ///
-    /// Returns them lower-cased, in the key's order; empty only for a key
+    /// Returns them (`rimu_model::mailbox_as_kept`) in the key's order; empty only for a key
     /// read with [`PgpKey::from_bytes_unnamed`] or merged with a copy that
     /// revokes its addresses.
     pub fn emails(&self) -> &[String] {
@@ -294,7 +294,7 @@ impl PgpKey {
     /// while a signature the primary key put on its user id covers the
     /// moment: made by then and not run out by then. A revoked one never
     /// counts, and neither does one this copy of the key holds only later
-    /// signatures for. Returns the addresses lower-cased, in the key's
+    /// signatures for. Returns the addresses in the key's
     /// order.
     pub(crate) fn emails_at(&self, at: Timestamp) -> Vec<String> {
         let covers = |span: &Span| span.from <= at && span.until.is_none_or(|until| u64::from(at.as_secs()) < until);
@@ -304,7 +304,7 @@ impl PgpKey {
     /// Whether the key names an address at a moment: what a reader of a
     /// signature made then will hold it to (see `PgpKey::emails_at`).
     ///
-    /// Inputs: the address, lower-cased, and the moment as Unix seconds.
+    /// Inputs: the address (`rimu_model::mailbox_as_kept`) and the moment as Unix seconds.
     /// Returns false for an address the key never named, and for one
     /// whose user id had run out, was revoked or was not signed yet.
     pub fn names_at(&self, email: &str, at: u32) -> bool {

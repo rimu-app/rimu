@@ -14,7 +14,7 @@
 /// The certificate that made a signature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SmimeSigner {
-    /// The mail addresses the certificate names, lower-cased; may be empty.
+    /// The mail addresses the certificate names (`rimu_model::mailbox_as_kept`); may be empty.
     pub emails: Vec<String>,
     /// A short name for the certificate's holder (usually its common
     /// name), for a certificate that names no address.
@@ -274,7 +274,7 @@ mod apple {
         // The subject and the alternative names may both carry an address.
         let mut emails: Vec<String> = Vec::new();
         for email in leaf.email_addresses().unwrap_or_default() {
-            let email = email.trim().to_lowercase();
+            let email = rimu_model::mailbox_as_kept(&email);
             if !email.is_empty() && !emails.contains(&email) {
                 emails.push(email);
             }

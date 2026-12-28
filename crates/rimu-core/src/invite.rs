@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use rimu_calendar::{attendee_match, build_reply, parse_invite, Answer, EventTime, Invite, Method, Person, Repeat};
 use rimu_mime::{calendar_attachments, invitation_calendar, no_extract, parse_message, OutgoingCalendar};
-use rimu_model::{Address, DocId, ParsedMessage};
+use rimu_model::{same_mailbox, Address, DocId, ParsedMessage};
 use rimu_store::{AccountId, InviteKey, OutboxId, SenderAddress};
 pub use rimu_store::{InviteAnswer, StoredInviteAnswer};
 
@@ -389,10 +389,8 @@ impl Core {
             }
         }
         let sender = sender_of(&parsed);
-        // Whether it is the user's own mail is asked about the address
-        // as written: the user's `Rémi@` is not the mailbox `rémi@`.
-        if let Some(written) = parsed.from.iter().find_map(|address| address.email.as_deref()) {
-            if self.is_own_address(written)? {
+        if let Some(sender) = &sender {
+            if self.is_own_address(sender)? {
                 return Ok(None);
             }
         }
@@ -401,7 +399,7 @@ impl Core {
         let own_emails: Vec<&str> = addresses.iter().map(|address| address.email.as_str()).collect();
         let attendee = attendee_match(&invite, &own_emails);
         let own = attendee.and_then(|attendee| {
-            addresses.iter().find(|address| address.email.trim().to_lowercase() == attendee.person.email).cloned()
+            addresses.iter().find(|address| same_mailbox(&address.email, &attendee.person.email)).cloned()
         });
         let organizer = invite.organizer.as_ref().filter(|person| !person.email.trim().is_empty());
         let state = if invite.cancelled {
@@ -428,13 +426,12 @@ impl Core {
                 remembered_state(self.store().invite_answer(&answer_key(account, &invite))?, invite.sequence)
             }
         };
-        let own_lower: Vec<String> = own_emails.iter().map(|email| email.trim().to_lowercase()).collect();
         let organizer_email = organizer.map(|person| person.email.as_str());
         let guest_names = invite
             .attendees
             .iter()
-            .filter(|guest| Some(guest.person.email.as_str()) != organizer_email)
-            .filter(|guest| !own_lower.contains(&guest.person.email))
+            .filter(|guest| !organizer_email.is_some_and(|organizer| same_mailbox(organizer, &guest.person.email)))
+            .filter(|guest| !own_emails.iter().any(|own| same_mailbox(own, &guest.person.email)))
             .map(|guest| shown_name(&guest.person))
             .collect();
         let card = InviteCard {
@@ -452,7 +449,7 @@ impl Core {
     }
 }
 
-/// The message's first `From` address, trimmed and lower-cased.
+/// The message's first `From` address (`rimu_model::mailbox_as_kept`).
 ///
 /// Input: the parsed message. Returns `None` when it has no usable
 /// address.
@@ -461,7 +458,7 @@ pub(crate) fn sender_of(parsed: &ParsedMessage) -> Option<String> {
         .from
         .iter()
         .find_map(|address| address.email.as_deref())
-        .map(|email| email.trim().to_lowercase())
+        .map(rimu_model::mailbox_as_kept)
         .filter(|email| !email.is_empty())
 }
 

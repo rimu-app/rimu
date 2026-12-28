@@ -218,7 +218,7 @@ public enum OutboxPresentation {
         guard let first = recipients.first else {
             return "To:"
         }
-        let named: Person? = people?.first { $0.email.caseInsensitiveCompare(first) == .orderedSame } ?? people?.first
+        let named: Person? = people?.first { SenderAddresses.same($0.email, first) } ?? people?.first
         let name: String = named.flatMap { person in
             person.name.flatMap { $0.isEmpty ? nil : $0 }
         } ?? first

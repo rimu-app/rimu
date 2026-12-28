@@ -8,4 +8,5 @@ license.workspace = true
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
+rimu-model.workspace = true
 thiserror.workspace = true

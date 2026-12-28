@@ -114,11 +114,11 @@ public enum QuickReplyText {
     ///   - replyAll: The To and Cc of the core's reply-all draft.
     /// - Returns: `.replyAll` or `.reply`.
     public static func savedReplyMode(draft: [String], reply: [String], replyAll: [String]) -> QuickReplyMode {
-        let addresses: ([String]) -> Set<String> = { entries in
-            Set(entries.map { (AddressList.address(in: $0) ?? $0).lowercased() })
+        let names: ([String], String) -> Bool = { entries, address in
+            entries.contains { SenderAddresses.same(AddressList.address(in: $0) ?? $0, address) }
         }
-        let extra: Set<String> = addresses(replyAll).subtracting(addresses(reply))
-        return !extra.isEmpty && extra.isSubset(of: addresses(draft)) ? .replyAll : .reply
+        let extra: [String] = replyAll.map { AddressList.address(in: $0) ?? $0 }.filter { !names(reply, $0) }
+        return !extra.isEmpty && extra.allSatisfy { names(draft, $0) } ? .replyAll : .reply
     }
 
     /// The first line with text, for the idle box of a thread with a saved draft.

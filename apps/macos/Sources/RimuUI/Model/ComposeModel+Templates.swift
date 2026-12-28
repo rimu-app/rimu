@@ -172,7 +172,7 @@ extension ComposeModel {
             let known: String? =
                 person.displayName
                 ?? (try? service.suggestRecipients(typed: person.address, limit: 5))?
-                .first { $0.email.caseInsensitiveCompare(person.address) == .orderedSame }?.name
+                .first { SenderAddresses.same($0.email, person.address) }?.name
             return TemplateFilling.theirValues(
                 displayName: known, address: person.address, answered: answered, service: service)
         }

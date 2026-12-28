@@ -157,7 +157,8 @@ fn is_rendering_of(html: &str, text: &str) -> bool {
 /// when all are equal.
 fn same_content(one: &DraftContent, other: &DraftContent) -> bool {
     let people = |draft: &DraftContent| {
-        [&draft.to, &draft.cc, &draft.bcc].map(|list| list.iter().map(|email| email.to_lowercase()).collect::<Vec<_>>())
+        [&draft.to, &draft.cc, &draft.bcc]
+            .map(|list| list.iter().map(|email| rimu_model::mailbox_key(email)).collect::<Vec<_>>())
     };
     let words = |text: &str| text.split_whitespace().map(String::from).collect::<Vec<_>>();
     let files = |draft: &DraftContent| {

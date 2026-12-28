@@ -3,7 +3,9 @@
 mod common;
 
 use common::{event, fixture, utc};
-use rimu_calendar::{parse_invite, Attendee, EventTime, Invite, InviteError, Method, PartStat, Person, Repeat};
+use rimu_calendar::{
+    attendee_match, parse_invite, Attendee, EventTime, Invite, InviteError, Method, PartStat, Person, Repeat,
+};
 
 /// Parse a fixture, failing the test on error.
 fn parse_fixture(name: &str) -> Invite {
@@ -447,4 +449,18 @@ fn oversize_input_is_refused() {
 /// A calendar whose only event has no UID.
 fn calendar_without_uid() -> Vec<u8> {
     b"BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20260410T083000Z\nEND:VEVENT\nEND:VCALENDAR\n".to_vec()
+}
+
+/// The answer goes to the organizer as written, and `Rémi@` is no spelling of `rémi@`.
+#[test]
+fn addresses_outside_ascii_are_kept_as_written() {
+    let ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:u\nDTSTART:20260410T083000Z\nORGANIZER:mailto:Élodie@Example.test\n\
+               ATTENDEE:mailto:Rémi@example.test\nATTENDEE:mailto:rémi@example.test\nATTENDEE:MAILTO:Pat@example.test\n\
+               ATTENDEE:mailto:pat@example.test\nEND:VEVENT\nEND:VCALENDAR";
+    let invite = parse_invite(ics.as_bytes()).expect("parses");
+    assert_eq!(invite.organizer.as_ref().unwrap().email, "Élodie@example.test");
+    let invited: Vec<&str> = invite.attendees.iter().map(|attendee| attendee.person.email.as_str()).collect();
+    assert_eq!(invited, ["Rémi@example.test", "rémi@example.test", "pat@example.test"]);
+    let me = attendee_match(&invite, &["rémi@EXAMPLE.test"]).expect("invited");
+    assert_eq!(me.person.email, "rémi@example.test");
 }

@@ -5,12 +5,12 @@
 //! core records a version only for a sender the provider vouched for. See
 //! "Calendar invites" in `docs/architecture.md`.
 
+use rimu_model::{mailbox_key, DocId};
 use rusqlite::params;
 
 use crate::db::Store;
 use crate::error::Result;
 use crate::invite_answers::InviteKey;
-use rimu_model::DocId;
 
 /// A version of an event. Versions are ordered by `SEQUENCE`, then by when
 /// they were written.
@@ -27,7 +27,7 @@ pub struct InviteVersion {
 impl Store {
     /// Record a version of an event, unless a newer one is known.
     ///
-    /// Inputs: the event, the sender's address in lower case and the version.
+    /// Inputs: the event, the sender's address and the version.
     pub fn note_invite_version(&self, key: &InviteKey<'_>, sender: &str, version: InviteVersion) -> Result<()> {
         self.write(|tx| {
             tx.execute(
@@ -41,7 +41,7 @@ impl Store {
                     key.account.0,
                     key.uid,
                     key.recurrence_id,
-                    sender,
+                    mailbox_key(sender),
                     version.sequence,
                     version.stamped_at,
                     version.cancelled
@@ -53,7 +53,7 @@ impl Store {
 
     /// The newest version of an event known from any of some senders.
     ///
-    /// Inputs: the event and the senders' addresses in lower case. Returns
+    /// Inputs: the event and the senders' addresses. Returns
     /// `None` when none of them sent one.
     pub fn newest_invite_version(&self, key: &InviteKey<'_>, senders: &[&str]) -> Result<Option<InviteVersion>> {
         self.read(|conn| {
@@ -64,7 +64,7 @@ impl Store {
             let mut newest = None;
             for sender in senders {
                 let versions = stmt
-                    .query_map(params![key.account.0, key.uid, key.recurrence_id, sender], |row| {
+                    .query_map(params![key.account.0, key.uid, key.recurrence_id, mailbox_key(sender)], |row| {
                         Ok(InviteVersion { sequence: row.get(0)?, stamped_at: row.get(1)?, cancelled: row.get(2)? })
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()?;

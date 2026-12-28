@@ -21,7 +21,7 @@ use rimu_mime::{
     autocrypt_headers, is_opaque_signed, no_extract, parse_message, signed_message, with_body_entity, SignatureKind,
     SignedMessage,
 };
-use rimu_model::DocId;
+use rimu_model::{same_mailbox, DocId};
 use rimu_store::{MergedPgpKey, NewPgpKey, PgpKeySource};
 
 use crate::actions::unix_now;
@@ -161,7 +161,7 @@ pub(crate) fn readable(raw: Vec<u8>) -> Vec<u8> {
 
 /// The one address a message is from.
 ///
-/// Input: the raw message. Returns the lower-cased `From` address, or
+/// Input: the raw message. Returns the `From` address (`rimu_model::mailbox_as_kept`), or
 /// `None` when the message has none or several, or has more than one
 /// `From` field (readers disagree about which one counts, so no signature
 /// is tied to either): a signature is tied to one sender.
@@ -171,7 +171,7 @@ fn single_from(raw: &[u8]) -> Option<String> {
     }
     let parsed = parse_message(raw, &no_extract)?;
     let [address] = parsed.from.as_slice() else { return None };
-    address.email.as_deref().map(|email| email.trim().to_lowercase()).filter(|email| !email.is_empty())
+    address.email.as_deref().map(rimu_model::mailbox_as_kept).filter(|email| !email.is_empty())
 }
 
 /// The addresses a key that made a signature is taken to belong to.
@@ -193,7 +193,7 @@ fn key_owners(keys: &[SignerKey], signer: &PgpSigner) -> Vec<(String, PgpKeyOrig
         Some(SignerKeyOwner::User) => signer.emails.iter().map(|email| (email.clone(), PgpKeyOrigin::OwnKey)).collect(),
         Some(SignerKeyOwner::Announced(addresses)) => addresses
             .iter()
-            .filter(|address| signer.emails.contains(&address.email))
+            .filter(|address| signer.emails.iter().any(|named| same_mailbox(named, &address.email)))
             .map(|address| {
                 let origin = match address.source {
                     PgpKeySource::Autocrypt => PgpKeyOrigin::SenderMail,
@@ -217,7 +217,7 @@ fn smime_status(outcome: SmimeOutcome, from: &str) -> SigningStatus {
         SmimeOutcome::Expired(signer) => SigningStatus::Expired { expired: signer.not_after },
         SmimeOutcome::Untrusted(signer) => SigningStatus::Untrusted { issuer: signer.issuer },
         SmimeOutcome::Valid(signer) => {
-            if signer.emails.iter().any(|email| email == from) {
+            if signer.emails.iter().any(|email| same_mailbox(email, from)) {
                 SigningStatus::SmimeValid {
                     signer: from.to_string(),
                     issuer: signer.issuer,
@@ -254,13 +254,13 @@ fn pgp_outcome_status(outcome: PgpOutcome, keys: &[SignerKey], from: &str) -> Si
         },
         PgpOutcome::Valid(signer) => {
             let owners = key_owners(keys, &signer);
-            if let Some((_, key_from)) = owners.iter().find(|(owner, _)| owner == from) {
+            if let Some((_, key_from)) = owners.iter().find(|(owner, _)| same_mailbox(owner, from)) {
                 SigningStatus::PgpValid { signer: from.to_string(), key_id: signer.key_id, key_from: *key_from }
             } else {
                 // Name an owner of the key; for a key nobody that it
                 // names has announced, the first address it names
                 // that is not the sender.
-                let claimed = signer.emails.iter().find(|email| *email != from).or(signer.emails.first());
+                let claimed = signer.emails.iter().find(|email| !same_mailbox(email, from)).or(signer.emails.first());
                 SigningStatus::OtherAddress {
                     signer: owners.into_iter().next().map(|(owner, _)| owner).or(claimed.cloned()).unwrap_or_default(),
                     from: from.to_string(),
@@ -348,7 +348,7 @@ impl Core {
         };
         let Some(outcome) = outcome else { return Ok(None) };
         if let SmimeOutcome::Valid(signer) = &outcome {
-            if !is_file_id(doc_id) && signer.emails.contains(&from) {
+            if !is_file_id(doc_id) && signer.emails.iter().any(|named| same_mailbox(named, &from)) {
                 self.store().save_smime_certificate(&from, &signer.certificate, signer.not_after, unix_now())?;
             }
         }
@@ -422,8 +422,8 @@ impl Core {
     /// with what this copy adds. Returns what became of the file.
     pub fn add_sender_key(&self, bytes: &[u8], address: &str) -> Result<SenderKeyImport> {
         let Some(key) = PgpKey::from_bytes(bytes) else { return Ok(SenderKeyImport::NotAKey) };
-        let address = address.trim().to_lowercase();
-        if !key.emails().contains(&address) {
+        let address = rimu_model::mailbox_as_kept(address);
+        if !key.emails().iter().any(|named| same_mailbox(named, &address)) {
             return Ok(SenderKeyImport::OtherAddress);
         }
         self.remember_key(&key, &address, PgpKeySource::File)?;

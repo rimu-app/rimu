@@ -162,6 +162,22 @@ fn a_key_file_that_does_not_fit_the_sender_is_not_kept() {
     assert_eq!(f.signature(doc), Some(SigningStatus::NoKey { from: from.into() }));
 }
 
+/// A key for `rémi@` neither signs mail from `Rémi@` nor is taken for it.
+#[test]
+fn a_key_belongs_to_the_mailbox_it_names() {
+    let mut f = Fixture::new();
+    let secret = rimu_crypto::PgpSecretKey::generate("", "rémi@petrova.example").unwrap();
+    let key = secret.public_key().to_bytes();
+    assert_eq!(f.core.add_sender_key(&key, "Rémi@petrova.example").unwrap(), SenderKeyImport::OtherAddress);
+    let mine = announcing("rémi@petrova.example", &key, "mine");
+    f.inbox(&mine);
+    f.inbox(&announcing("Rémi@petrova.example", &key, "theirs"));
+    let known = f.core.store().pgp_keys_with_ids(&secret.public_key().key_ids()).unwrap();
+    let named: Vec<&str> = known[0].addresses.iter().map(|address| address.email.as_str()).collect();
+    assert!(named.contains(&"rémi@petrova.example"), "{named:?}");
+    assert!(!f.core.add_sender_key(&key, "rémi@petrova.example").is_err());
+}
+
 #[test]
 fn a_key_file_speaks_only_for_the_sender_it_was_added_for() {
     let mut f = Fixture::new();
