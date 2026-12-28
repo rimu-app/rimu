@@ -273,7 +273,7 @@ final class DesignGapTests: XCTestCase {
         var mine: MessageRow = FakeMailService.row(id: 1, read: true)
         mine.fromEmail = "ME@example.com"
         let theirs: MessageRow = FakeMailService.row(id: 2, read: true)
-        let own: Set<String> = ["me@example.com"]
+        let own: OwnAddresses = ["me@example.com"]
         XCTAssertEqual(MessageFormatting.sender(of: mine, ownAddresses: own), "You")
         XCTAssertEqual(MessageFormatting.sender(of: theirs, ownAddresses: own), "Sender 2")
         XCTAssertEqual(ThreadChildRow.label(of: theirs, ownAddresses: own, isDraft: true), .draft)

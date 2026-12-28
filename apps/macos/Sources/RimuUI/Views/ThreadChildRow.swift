@@ -29,7 +29,7 @@ struct ThreadChildRow: View {
     /// Whether this child is selected.
     let isSelected: Bool
     /// The user's own addresses, lower-cased (their messages read "You").
-    let ownAddresses: Set<String>
+    let ownAddresses: OwnAddresses
     /// The row's outline (`RowLook.outline`), or `nil` for none.
     var outline: RowLook.Outline?
 
@@ -112,10 +112,10 @@ struct ThreadChildRow: View {
     ///
     /// - Parameters:
     ///   - message: The message.
-    ///   - ownAddresses: The user's addresses, lower-cased.
+    ///   - ownAddresses: The user's addresses.
     ///   - isDraft: Whether the message is a draft.
     /// - Returns: "Draft", or the sender ("You" for the user).
-    static func label(of message: MessageRow, ownAddresses: Set<String>, isDraft: Bool) -> SenderLabel {
+    static func label(of message: MessageRow, ownAddresses: OwnAddresses, isDraft: Bool) -> SenderLabel {
         isDraft ? .draft : .sender(MessageFormatting.sender(of: message, ownAddresses: ownAddresses))
     }
 }

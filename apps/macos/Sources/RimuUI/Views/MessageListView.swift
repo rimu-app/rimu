@@ -205,7 +205,7 @@ struct MessageListView: View {
     /// - Parameter row: The conversation's list row.
     /// - Returns: The rows.
     private func children(of row: MessageRow) -> some View {
-        let own: Set<String> = model.ownAddresses
+        let own: OwnAddresses = model.ownAddresses
         return ForEach(model.list.children(of: row.id), id: \.id) { message in
             ThreadChildRow(
                 message: message,
@@ -291,7 +291,7 @@ struct MessageListView: View {
         guard model.appearance.showsSenderAvatars, !model.list.isSearch else {
             return nil
         }
-        let own: Bool = row.fromEmail.map { model.ownAddresses.contains($0.lowercased()) } ?? false
+        let own: Bool = row.fromEmail.map { model.ownAddresses.contains($0) } ?? false
         return AvatarSender(name: row.fromName, email: row.fromEmail, isOwn: own, proof: SenderLogoStore.Proof(row))
     }
 

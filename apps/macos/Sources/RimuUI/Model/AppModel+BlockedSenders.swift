@@ -12,12 +12,12 @@ extension AppModel {
     /// - Parameter row: The row.
     /// - Returns: The address, or `nil` when the menu has no sender line.
     func blockableSender(of row: MessageRow) -> String? {
-        guard let email = row.fromEmail?.trimmingCharacters(in: .whitespaces).lowercased(), !email.isEmpty,
+        guard let email = row.fromEmail?.trimmingCharacters(in: .whitespaces), !email.isEmpty,
             !SenderAddresses.own(sidebar.accounts).contains(email)
         else {
             return nil
         }
-        return email
+        return email.lowercased()
     }
 
     /// The menu's sender line for a row.

@@ -73,7 +73,7 @@ struct PinnedMessageHeader: View {
     /// The 24 pt avatar, as a collapsed message's: the sender's colour while
     /// sender avatars are on, else the plain initials.
     private var avatar: some View {
-        let own: Bool = named.fromEmail.map { model.ownAddresses.contains($0.lowercased()) } ?? false
+        let own: Bool = named.fromEmail.map { model.ownAddresses.contains($0) } ?? false
         return SenderAvatar(
             sender: AvatarSender(name: named.fromName, email: named.fromEmail, isOwn: own), size: Metrics.scaled(24),
             style: model.appearance.showsSenderAvatars

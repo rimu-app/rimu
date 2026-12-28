@@ -22,10 +22,10 @@ public enum MessageFormatting {
     ///
     /// - Parameters:
     ///   - row: The message.
-    ///   - ownAddresses: The user's addresses, lower-cased.
+    ///   - ownAddresses: The user's addresses.
     /// - Returns: The sender text.
-    public static func sender(of row: MessageRow, ownAddresses: Set<String>) -> String {
-        if let email = row.fromEmail?.lowercased(), ownAddresses.contains(email) {
+    public static func sender(of row: MessageRow, ownAddresses: OwnAddresses) -> String {
+        if let email = row.fromEmail, ownAddresses.contains(email) {
             return "You"
         }
         return sender(of: row)

@@ -81,12 +81,12 @@ public enum SenderAddresses {
         return found
     }
 
-    /// Every address of every account, lower-cased: mail from them is the user's own.
+    /// Every address of every account: mail from them is the user's own.
     ///
     /// - Parameter accounts: The accounts.
     /// - Returns: The addresses.
-    public static func own(_ accounts: [AccountInfo]) -> Set<String> {
-        Set(accounts.flatMap { account in [account.email] + account.addresses.map(\.email) }.map { $0.lowercased() })
+    public static func own(_ accounts: [AccountInfo]) -> OwnAddresses {
+        OwnAddresses(accounts.flatMap { account in [account.email] + account.addresses.map(\.email) })
     }
 
     /// "Name <address>", or the address alone without a name.
@@ -95,6 +95,34 @@ public enum SenderAddresses {
     /// - Returns: The text.
     public static func fromText(_ address: SenderAddressInfo) -> String {
         address.displayName.isEmpty ? address.email : "\(address.displayName) <\(address.email)>"
+    }
+}
+
+/// The user's own addresses, asked as mailboxes (`SenderAddresses.same`).
+public struct OwnAddresses: Sendable, ExpressibleByArrayLiteral {
+    /// The addresses as the accounts have them.
+    private let addresses: [String]
+
+    /// Create the list.
+    ///
+    /// - Parameter addresses: The addresses.
+    public init(_ addresses: [String]) {
+        self.addresses = addresses
+    }
+
+    /// Create the list from a literal.
+    ///
+    /// - Parameter elements: The addresses.
+    public init(arrayLiteral elements: String...) {
+        self.init(elements)
+    }
+
+    /// Whether an address is one of the user's, in any spelling of its mailbox.
+    ///
+    /// - Parameter email: The address, as mail has it.
+    /// - Returns: `true` when it is.
+    public func contains(_ email: String) -> Bool {
+        addresses.contains { SenderAddresses.same($0, email) }
     }
 }
 

@@ -70,6 +70,21 @@ final class ContactDetailsTests: XCTestCase {
         XCTAssertNil(nobody)
     }
 
+    /// The user's own addresses are told from others as mailboxes.
+    func testLookupOfAddressesOutsideASCII() async {
+        let service: FakeMailService = FakeMailService()
+        for email in ["r\u{e9}mi@example.test", "pat@xn--bcher-kva.example"] {
+            service.setContact(ContactDetails(name: nil, received: 3, sent: 0, lastMessage: nil), for: email)
+        }
+        let lookup: ContactLookup = ContactLookup(service: service) { ["R\u{e9}mi@example.test", "pat@b\u{fc}cher.example"] }
+        let other: ContactCard? = await lookup.card(for: Person(name: nil, email: "r\u{e9}mi@example.test"))
+        XCTAssertEqual(other?.rows, [ContactCard.Row(title: "Received", value: "3")])
+        for email in ["R\u{e9}mi@example.test", "pat@xn--bcher-kva.example"] {
+            let own: ContactCard? = await lookup.card(for: Person(name: nil, email: email))
+            XCTAssertEqual(own?.rows, [], email)
+        }
+    }
+
     /// A recipient stands for its person; an entry that is no address for none.
     func testThePersonOfARecipient() {
         let named: RecipientChip = RecipientChip(entry: "Anna P <anna@example.org>", label: "Anna P", isValid: true)

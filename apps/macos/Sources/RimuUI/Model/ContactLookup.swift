@@ -53,15 +53,15 @@ struct ContactCard: Equatable, Sendable {
 final class ContactLookup {
     /// The mail core.
     private let service: MailService
-    /// The user's own addresses, lower-cased.
-    private let ownAddresses: @MainActor () -> Set<String>
+    /// The user's own addresses.
+    private let ownAddresses: @MainActor () -> OwnAddresses
 
     /// Create a lookup.
     ///
     /// - Parameters:
     ///   - service: The mail core.
-    ///   - ownAddresses: The user's own addresses, lower-cased.
-    init(service: MailService, ownAddresses: @escaping @MainActor () -> Set<String>) {
+    ///   - ownAddresses: The user's own addresses.
+    init(service: MailService, ownAddresses: @escaping @MainActor () -> OwnAddresses) {
         self.service = service
         self.ownAddresses = ownAddresses
     }
@@ -74,7 +74,7 @@ final class ContactLookup {
         guard !person.email.isEmpty else {
             return nil
         }
-        let isOwn: Bool = ownAddresses().contains(person.email.lowercased())
+        let isOwn: Bool = ownAddresses().contains(person.email)
         let service: MailService = self.service
         do {
             let details: ContactDetails? = try await Task.detached {

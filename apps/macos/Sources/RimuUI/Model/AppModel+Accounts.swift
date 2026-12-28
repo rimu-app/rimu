@@ -16,8 +16,8 @@ public enum RemovalOutcome: Equatable, Sendable {
 
 /// Accounts in Settings: editing details and removing an account.
 extension AppModel {
-    /// The user's own addresses, every account's own and aliases, lower-cased: their messages read "You".
-    public var ownAddresses: Set<String> {
+    /// The user's own addresses, every account's own and aliases: their messages read "You".
+    public var ownAddresses: OwnAddresses {
         SenderAddresses.own(sidebar.accounts)
     }
 

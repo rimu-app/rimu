@@ -566,7 +566,7 @@ struct CollapsedMessageRow: View {
     /// The message.
     let message: MessageRow
     /// The user's addresses, lower-cased (their messages read "You").
-    var ownAddresses: Set<String> = []
+    var ownAddresses: OwnAddresses = []
     /// Whether the avatar has the sender's colour (sender avatars on; the
     /// 24 pt avatar shows initials only, no logo: the frame shows none at 24).
     var coloredAvatar: Bool = false
@@ -583,7 +583,7 @@ struct CollapsedMessageRow: View {
     /// Whether the message is the user's own (its sender reads "You", which
     /// a search never matches).
     private var isOwn: Bool {
-        message.fromEmail.map { ownAddresses.contains($0.lowercased()) } ?? false
+        message.fromEmail.map { ownAddresses.contains($0) } ?? false
     }
 
     /// The one-line row.
@@ -593,7 +593,7 @@ struct CollapsedMessageRow: View {
                 SenderAvatar(
                     sender: AvatarSender(
                         name: message.fromName, email: message.fromEmail,
-                        isOwn: message.fromEmail.map { ownAddresses.contains($0.lowercased()) } ?? false),
+                        isOwn: message.fromEmail.map { ownAddresses.contains($0) } ?? false),
                     size: Metrics.scaled(24),
                     style: coloredAvatar
                         ? .colored
