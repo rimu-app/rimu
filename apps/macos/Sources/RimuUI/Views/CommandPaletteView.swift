@@ -58,7 +58,7 @@ struct CommandPaletteView: View {
         VStack(spacing: 0) {
             inputRow
             Rectangle().fill(Palette.borderSubtle).frame(height: 1)
-            results
+            PaletteResultsView(model: model)
             footer
         }
         .frame(width: Metrics.scaled(640))
@@ -96,73 +96,6 @@ struct CommandPaletteView: View {
         .padding(.bottom, 14)
         .padding(.leading, 16)
         .padding(.trailing, 12)
-    }
-
-    /// The ranked results under their section headers (padding 6/8/8/8).
-    private var results: some View {
-        let list: [PaletteEntry] = model.palette.results
-        return ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if list.isEmpty {
-                        Text("No command or mailbox matches")
-                            .font(Typography.body)
-                            .foregroundStyle(Palette.textTertiary)
-                            .padding(12)
-                    }
-                    ForEach(Array(list.enumerated()), id: \.element.id) { index, entry in
-                        if index == 0 || list[index - 1].section != entry.section {
-                            Text(entry.section.rawValue)
-                                .font(Typography.section)
-                                .tracking(Typography.sectionTracking)
-                                .foregroundStyle(Palette.textTertiary)
-                                .padding(.top, 8)
-                                .padding(.bottom, 4)
-                                .padding(.leading, 12)
-                        }
-                        row(entry, index: index)
-                            .id(entry.id)
-                    }
-                }
-                .padding(.top, 6)
-                .padding(.horizontal, 8)
-                .padding(.bottom, 8)
-            }
-            .frame(maxHeight: Metrics.scaled(320))
-            .onChange(of: model.palette.highlighted) { _, index in
-                if list.indices.contains(index) {
-                    proxy.scrollTo(list[index].id)
-                }
-            }
-        }
-    }
-
-    /// One Palette row: icon, label, the reason when unavailable, the keycap.
-    ///
-    /// - Parameters:
-    ///   - entry: The entry.
-    ///   - index: Its position.
-    /// - Returns: The row.
-    private func row(_ entry: PaletteEntry, index: Int) -> some View {
-        let selected: Bool = index == model.palette.highlighted
-        return Button {
-            model.startPaletteEntry(entry)
-        } label: {
-            PaletteRowView(
-                icon: entry.icon,
-                title: entry.title,
-                detail: entry.disabledReason,
-                key: entry.shortcut.map { $0.count == 1 ? $0.lowercased() : $0 },
-                state: selected ? .selected : .normal
-            )
-            .opacity(entry.disabledReason == nil ? 1 : 0.5)
-        }
-        .buttonStyle(.plain)
-        .onHover { inside in
-            if inside { model.palette.highlight(index) }
-        }
-        .help(entry.disabledReason ?? entry.title)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     /// Key hints on bg/window with a top hairline (padding 8/16, 14 apart).
