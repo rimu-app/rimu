@@ -175,9 +175,9 @@ struct MovePickerView: View {
             }
             .frame(maxHeight: Metrics.scaled(320))
             .fixedSize(horizontal: false, vertical: true)
-            .onChange(of: picker.highlighted) { _, index in
-                if list.indices.contains(index) {
-                    proxy.scrollTo(list[index].id)
+            .onChange(of: picker.reveals) { _, _ in
+                if let destination = picker.selected {
+                    proxy.scrollTo(destination.id)
                 }
             }
         }

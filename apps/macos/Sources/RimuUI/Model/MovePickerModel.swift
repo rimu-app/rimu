@@ -46,12 +46,16 @@ public final class MovePickerModel {
     public var query: String = "" {
         didSet {
             if query != oldValue {
-                highlighted = 0
+                reveal(0)
             }
         }
     }
     /// The highlighted row in `results`.
     public private(set) var highlighted: Int = 0
+    /// Counts the times the list is to show the highlighted row: whenever
+    /// anything but the pointer sets the highlight, also to the row it is on,
+    /// which may be scrolled out of sight.
+    private(set) var reveals: Int = 0
 
     /// Open the picker.
     ///
@@ -179,11 +183,12 @@ public final class MovePickerModel {
         guard count > 0 else {
             return
         }
-        highlighted = min(max(highlighted + delta, 0), count - 1)
+        reveal(min(max(highlighted + delta, 0), count - 1))
     }
 
     /// Drop destinations that went away while the picker was open, keeping
-    /// the highlight on the same row when it stays (else on the first).
+    /// the highlight on the same row when it stays (else on the first). The
+    /// list stays where it is when that row did not change.
     ///
     /// - Parameter ids: The mailboxes that went.
     public func removeDestinations(_ ids: Set<Int64>) {
@@ -193,13 +198,24 @@ public final class MovePickerModel {
             return
         }
         destinations = kept
-        highlighted = chosen.flatMap { chosen in results.firstIndex { $0.id == chosen.id } } ?? 0
+        let index: Int = chosen.flatMap { chosen in results.firstIndex { $0.id == chosen.id } } ?? 0
+        if index != highlighted || selected?.id != chosen?.id {
+            reveal(index)
+        }
     }
 
-    /// Highlight a row (the pointer is over it).
+    /// Highlight a row (the pointer is over it). The list does not scroll to it.
     ///
     /// - Parameter index: Its position in `results`.
     public func highlight(_ index: Int) {
         highlighted = index
+    }
+
+    /// Highlight a row and have the list show it.
+    ///
+    /// - Parameter index: Its position in `results`.
+    private func reveal(_ index: Int) {
+        highlighted = index
+        reveals += 1
     }
 }
