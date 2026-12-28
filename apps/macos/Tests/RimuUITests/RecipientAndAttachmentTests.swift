@@ -95,6 +95,24 @@ final class RecipientAndAttachmentTests: XCTestCase {
         XCTAssertEqual(service.mainThreadCalls, 1, "only the test's own accounts() call ran on the main thread")
     }
 
+    /// Two addresses that differ only in how an accented letter is written are
+    /// two people, and neither is suggested again.
+    func testSuggestionsLeaveOutBothSpellings() async {
+        let service: FakeMailService = makeService()
+        let spellings: [String] = ["r\u{e9}mi@example.test", "re\u{301}mi@example.test"]
+        service.setAddressBook(spellings.map { Person(name: nil, email: $0) })
+        let compose: ComposeModel = makeCompose(service)
+        compose.setTyping("r", in: .bcc)
+        await compose.suggester.task?.value
+        XCTAssertEqual(compose.suggester.suggestions.map { Array($0.email.utf8) }, spellings.map { Array($0.utf8) })
+
+        compose.setTyping("\(spellings[0]), ", in: .to)
+        compose.setTyping("\(spellings[1]), ", in: .cc)
+        compose.setTyping("r", in: .bcc)
+        await compose.suggester.task?.value
+        XCTAssertEqual(compose.suggester.suggestions, [])
+    }
+
     /// Esc hides suggestions first and only then asks to close; Tab accepts.
     func testEscapeAndTab() async {
         let service: FakeMailService = makeService()

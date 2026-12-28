@@ -83,7 +83,7 @@ public final class RecipientSuggester {
     ///   - field: The field being typed in.
     ///   - token: The token under the cursor.
     ///   - exclude: Addresses already in the draft, left out.
-    public func update(field: AddressField, token: String, exclude: Set<String>) {
+    public func update(field: AddressField, token: String, exclude: [String]) {
         task?.cancel()
         let typed: String = token.trimmingCharacters(in: .whitespaces)
         guard !typed.isEmpty else {

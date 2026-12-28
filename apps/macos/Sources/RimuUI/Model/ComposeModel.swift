@@ -933,11 +933,12 @@ public final class ComposeModel: Identifiable {
         draft = changed
     }
 
-    /// Every address already in the draft.
+    /// Every address already in the draft. A list, since a set of strings
+    /// takes two spellings of an accented letter for one.
     ///
-    /// - Returns: The set.
-    private func allAddresses() -> Set<String> {
-        Set(AddressField.allCases.flatMap { AddressList.parse(addresses($0)).addresses })
+    /// - Returns: The addresses.
+    private func allAddresses() -> [String] {
+        AddressField.allCases.flatMap { AddressList.parse(addresses($0)).addresses }
     }
 
     /// The text of an address field.
