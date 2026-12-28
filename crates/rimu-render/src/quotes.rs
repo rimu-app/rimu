@@ -594,11 +594,13 @@ fn text_lines(tree: &Tree<'_>, texts: &[usize]) -> Vec<(usize, bool)> {
 ///
 /// Input: the lines from the "From" line on, normalized. A block has a "Date"
 /// and a "Subject" line, and up to the later of the two nothing but them and
-/// "From", "To" and "Cc" fields that name people ([`names_people`]). These
-/// can be wrapped over any number of lines. Returns `false` for any other
+/// a "From" field that names one person ([`names_one_person`]) and "To" and
+/// "Cc" fields that name any number ([`names_people`]). These can be wrapped
+/// over any number of lines. Returns `false` for any other
 /// text in between: it is the sender's own.
 fn is_header_block(lines: impl Iterator<Item = impl AsRef<str>>) -> bool {
-    let mut people: Option<String> = None;
+    // The field being read: its text, and whether it is the sender's.
+    let mut people: Option<(String, bool)> = None;
     let (mut has_date, mut has_subject) = (false, false);
     for (index, line) in lines.enumerate() {
         let line = line.as_ref();
@@ -611,7 +613,9 @@ fn is_header_block(lines: impl Iterator<Item = impl AsRef<str>>) -> bool {
         let is_date = starts_with_label(line, DATE_LABELS);
         let is_subject = starts_with_label(line, SUBJECT_LABELS);
         if index == 0 || is_date || is_subject || starts_with_label(line, RECIPIENT_LABELS) {
-            if people.take().is_some_and(|field| !names_people(&field)) {
+            if people.take().is_some_and(|(field, is_from)| {
+                !(if is_from { names_one_person(&field) } else { names_people(&field) })
+            }) {
                 return false;
             }
             has_date |= is_date;
@@ -620,9 +624,9 @@ fn is_header_block(lines: impl Iterator<Item = impl AsRef<str>>) -> bool {
                 return true;
             }
             if !is_date && !is_subject {
-                people = line.split_once(':').map(|(_, field)| field.to_string());
+                people = line.split_once(':').map(|(_, field)| (field.to_string(), index == 0));
             }
-        } else if let Some(field) = &mut people {
+        } else if let Some((field, _)) = &mut people {
             field.push(' ');
             field.push_str(line);
         } else {
@@ -632,15 +636,29 @@ fn is_header_block(lines: impl Iterator<Item = impl AsRef<str>>) -> bool {
     false
 }
 
-/// Whether the text of a "From", "To" or "Cc" field is a list of people.
+/// Whether the text of a "From" field is one person.
 ///
-/// Input: the text after the label, its lines joined. Every entry is a name
-/// of a few words, an address, or a name with the address in brackets.
-/// Without any address a list is known by its semicolons; otherwise it is one
-/// name, which can be written with a comma ("Berg, Anna").
+/// Input: the text after the label, its lines joined. The name can be
+/// written with a comma ("Berg, Anna").
+fn names_one_person(field: &str) -> bool {
+    let parts: Vec<&str> = field.trim().trim_end_matches([',', ';']).split([',', ';']).collect();
+    parts.len() <= 2
+        && !field.trim_end_matches(';').contains(';')
+        && parts.iter().filter(|part| part.contains('@')).count() <= 1
+        && parts.iter().all(|part| is_person(part))
+}
+
+/// Whether the text of a "To" or "Cc" field is a list of people.
+///
+/// Input: the text after the label, its lines joined. More than one person
+/// is a list only when at least half of the entries have an address: other
+/// things are listed with commas and semicolons too.
 fn names_people(field: &str) -> bool {
-    let entries: Vec<&str> = field.split([',', ';']).filter(|entry| !entry.trim().is_empty()).collect();
-    entries.iter().all(|entry| is_person(entry)) && (field.contains(['@', ';']) || entries.len() <= 2)
+    let separator = if field.contains(';') { ';' } else { ',' };
+    let entries: Vec<&str> = field.split(separator).filter(|entry| !entry.trim().is_empty()).collect();
+    let with_address = entries.iter().filter(|entry| entry.contains('@')).count();
+    names_one_person(field)
+        || (2 * with_address >= entries.len() && entries.iter().all(|entry| entry.split(',').all(is_person)))
 }
 
 /// Whether an entry of a list of people is a name, an address or both.
@@ -1062,7 +1080,8 @@ mod tests {
             "",
             " kofi@fair.example",
             " berg, anna",
-            " anna berg (harbor legal, sales); 'bob smith'",
+            " anna berg (harbor legal, sales) <anna@fair.example>; 'bob smith'",
+            " berg, anna <anna@fair.example>, smith, bob <bob@fair.example>",
             " \"berg, anna\" <anna@fair.example<mailto:anna@fair.example>>, bob [mailto:bob@fair.example]",
             " anna@fair.example <anna@fair.example>; bob@fair.example;",
         ] {
@@ -1070,6 +1089,8 @@ mod tests {
         }
         for text in [
             " route 1, route 2, route 3",
+            " route 1; route 2",
+            " route 1; route 2; route 3 <three@fair.example>",
             " for route 1, email one@fair.example with questions.",
             " bob@fair.example; please bring your route map to the meeting",
         ] {
@@ -1083,6 +1104,9 @@ mod tests {
         assert!(is_header_block(block.iter()));
         assert!(is_header_block(["from: kofi", "", "subject: x", "date: monday"].iter()));
         assert!(!is_header_block(block[..4].iter()), "no subject");
+        let two_senders =
+            ["from: kofi", "anna <a@fair.example>;", "bob <b@fair.example>", "sent: monday", "subject: x"];
+        assert!(!is_header_block(two_senders.iter()));
         assert!(!is_header_block(["from: kofi", "sent: monday", "see you there", "subject: x"].iter()));
         assert!(!is_header_block(["from: kofi", "sent: monday", "from: anna", "subject: x"].iter()));
     }

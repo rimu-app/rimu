@@ -267,21 +267,32 @@ fn own_text_with_header_words_is_not_folded() {
 fn own_lines_with_header_labels_and_other_text_between_are_not_folded() {
     let links: Vec<String> =
         (1..=13).map(|i| format!("<a href=\"https://transit.example/{i}\">Route {i}</a>")).collect();
-    let links = links.join(", ");
+    let (links, listed) = (links.join(", "), links.join("; "));
+    let contacts: Vec<String> = (1..=13)
+        .map(|i| format!("Route {i} &lt;<a href=\"mailto:r{i}@transit.example\">r{i}@transit.example</a>&gt;"))
+        .collect();
+    let contacts = contacts.join("; ");
     let ending = "<p>Date: Monday</p><p>Subject: Planning the new routes</p><p>Please bring your route map.</p>";
-    for between in
-        [format!("<p>{links}</p>"), format!("<p>To: {links}</p>"), format!("<p>To: the fair</p><p>{links}</p>")]
-    {
+    for between in [
+        format!("<p>{links}</p>"),
+        format!("<p>To: {links}</p>"),
+        format!("<p>To: the fair</p><p>{links}</p>"),
+        format!("<p>{listed}</p>"),
+        format!("<p>To: {listed}</p>"),
+        format!("<p>{contacts}</p>"),
+    ] {
         let html = format!("<p>Here is the meeting plan.</p><p>From: Central Station</p>{between}{ending}");
         for layout in [Layout::AsSent, Layout::Simplified] {
             let quotes = Quotes::Fold { is_forward: false };
             assert_eq!(body_in(&html, quotes, layout), body_in(&html, Quotes::Keep, layout), "{html}");
         }
     }
-    for first in ["", "To: the fair\n"] {
-        let routes: String = (1..=7)
-            .map(|i| format!("For route {i}, email route{i}@transit.example with accessibility questions.\n"))
-            .collect();
+    let sentences: String = (1..=7)
+        .map(|i| format!("For route {i}, email route{i}@transit.example with accessibility questions.\n"))
+        .collect();
+    let names = "Route 1;\nRoute 2;\nRoute 3;\nRoute 4;\nRoute 5;\nRoute 6;\nRoute 7\n".to_string();
+    for (first, routes) in [("", &sentences), ("To: the fair\n", &sentences), ("", &names), ("To: the fair;\n", &names)]
+    {
         let text = format!(
             "Here is the meeting plan.\n\nFrom: Central Station\n{first}{routes}Date: Monday\nSubject: Planning the new routes\n\nPlease bring your route map.\n"
         );
