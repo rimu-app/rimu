@@ -497,6 +497,29 @@ fn cancelled_after_the_upgrade(from: &str, before: &str) {
     assert_eq!(core.invite_card(original).unwrap().unwrap().state, InviteState::Cancelled, "{from}");
 }
 
+/// Two people whose addresses differ only in case had one version between
+/// them. After the upgrade, each has their own again.
+#[test]
+fn somebody_elses_cancellation_does_not_count_after_the_upgrade() {
+    let mut fx = Fixture::new();
+    let inbox = fx.inbox;
+    let auth = gmail("example.com", "pass");
+    let asked = fx.store(inbox, &google_mail("one@x", &auth, "rémi@example.com", GOOGLE, ""));
+    let cancelled = GOOGLE.replace("SEQUENCE:0", "SEQUENCE:2").replace("STATUS:CONFIRMED", "STATUS:CANCELLED");
+    fx.store(inbox, &google_mail("two@x", &auth, "Rémi@example.com", &cancelled, ""));
+    assert_eq!(fx.state(asked), InviteState::Unanswered);
+
+    fx.sql(
+        "DELETE FROM invite_version WHERE sender = 'rémi@example.com';
+         UPDATE invite_version SET sender = 'rémi@example.com';
+         DELETE FROM setting WHERE name = 'invite_versions_noted';",
+    );
+    let Fixture { dir, core, .. } = fx;
+    drop(core);
+    let core = Core::open(dir.path()).unwrap();
+    assert_eq!(core.invite_card(asked).unwrap().unwrap().state, InviteState::Unanswered);
+}
+
 #[test]
 fn undo_takes_the_reply_back_and_restores_the_answer() {
     let mut fx = Fixture::new();

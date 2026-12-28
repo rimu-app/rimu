@@ -8,7 +8,7 @@
 
 use rimu_calendar::Invite;
 use rimu_mime::{no_extract, parse_message};
-use rimu_model::ParsedMessage;
+use rimu_model::{mailbox_key, ParsedMessage};
 use rimu_store::{AccountId, InviteKey, InviteVersion, MessageFile};
 
 use crate::error::Result;
@@ -46,37 +46,62 @@ impl Core {
     /// or cancels.
     ///
     /// Inputs: the message's account, its raw bytes and its parsed form.
-    /// Nothing is noted for a message without a calendar file for the card,
-    /// or from a sender the provider did not vouch for.
+    /// Nothing is noted for a message [`Core::verified_invite`] has none of.
     pub(crate) fn note_invite_version(&self, account: AccountId, raw: &[u8], parsed: &ParsedMessage) -> Result<()> {
-        if !may_hold_calendar(raw) {
-            return Ok(());
-        }
-        let Some((_, invite)) = card_invitation(raw) else { return Ok(()) };
-        let Some(sender) = sender_of(parsed).filter(|_| parsed.from.len() == 1) else { return Ok(()) };
-        let host = self.store().account(account)?.imap.map(|(host, _)| host);
-        if sender_verified(raw, host.as_deref(), &sender) {
+        if let Some((invite, sender)) = self.verified_invite(account, raw, parsed)? {
             self.store().note_invite_version(&answer_key(account, &invite), &sender, version_of(&invite))?;
         }
         Ok(())
     }
 
+    /// The event of a message and the address that sent it.
+    ///
+    /// Inputs: as [`Core::note_invite_version`]. Returns `None` for a message
+    /// without a calendar file for the card, or from a sender the provider
+    /// did not vouch for.
+    fn verified_invite(
+        &self,
+        account: AccountId,
+        raw: &[u8],
+        parsed: &ParsedMessage,
+    ) -> Result<Option<(Invite, String)>> {
+        if !may_hold_calendar(raw) {
+            return Ok(None);
+        }
+        let Some((_, invite)) = card_invitation(raw) else { return Ok(None) };
+        let Some(sender) = sender_of(parsed).filter(|_| parsed.from.len() == 1) else { return Ok(None) };
+        let host = self.store().account(account)?.imap.map(|(host, _)| host);
+        Ok(sender_verified(raw, host.as_deref(), &sender).then_some((invite, sender)))
+    }
+
     /// Note, once per store, the versions of the invitations already there.
     ///
     /// Called when the core is opened. A message that cannot be read is
-    /// passed over.
+    /// passed over. Versions were kept under the address in lower case, which
+    /// can be somebody else's: what a message here left there goes first.
     pub(crate) fn note_stored_invites(&self) -> Result<()> {
         if self.store().setting(NOTED_SETTING)?.is_some() {
             return Ok(());
         }
+        let mut found = Vec::new();
         for id in self.store().messages_with_calendars()? {
             let raw = match self.store().message_file(id)? {
                 MessageFile::Read(raw) => raw,
                 MessageFile::Purged | MessageFile::Unreadable => continue,
             };
+            let account = self.store().message_account(id)?;
             if let Some(parsed) = parse_message(&raw, &no_extract) {
-                self.note_invite_version(self.store().message_account(id)?, &raw, &parsed)?;
+                found.extend(self.verified_invite(account, &raw, &parsed)?.map(|event| (account, event)));
             }
+        }
+        for (account, (invite, sender)) in &found {
+            let kept_as = sender.to_lowercase();
+            if kept_as != mailbox_key(sender) {
+                self.store().forget_invite_version(&answer_key(*account, invite), &kept_as, version_of(invite))?;
+            }
+        }
+        for (account, (invite, sender)) in &found {
+            self.store().note_invite_version(&answer_key(*account, invite), sender, version_of(invite))?;
         }
         self.store().set_setting(NOTED_SETTING, "1")?;
         Ok(())

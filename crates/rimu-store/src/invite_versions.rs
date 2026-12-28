@@ -51,6 +51,29 @@ impl Store {
         })
     }
 
+    /// Forget a version of an event that was kept under a wrong address.
+    ///
+    /// Inputs: the event, the address exactly as kept, and the version.
+    /// Another version kept there stays.
+    pub fn forget_invite_version(&self, key: &InviteKey<'_>, kept_as: &str, version: InviteVersion) -> Result<()> {
+        self.write(|tx| {
+            tx.execute(
+                "DELETE FROM invite_version WHERE account_id = ?1 AND uid = ?2 AND recurrence_id = ?3 AND sender = ?4
+                     AND sequence = ?5 AND stamped_at = ?6 AND cancelled = ?7",
+                params![
+                    key.account.0,
+                    key.uid,
+                    key.recurrence_id,
+                    kept_as,
+                    version.sequence,
+                    version.stamped_at,
+                    version.cancelled
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
     /// The newest version of an event known from any of some senders.
     ///
     /// Inputs: the event and the senders' addresses. Returns
