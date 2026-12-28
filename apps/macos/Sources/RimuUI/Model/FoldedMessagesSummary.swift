@@ -36,19 +36,20 @@ public struct FoldedMessagesSummary: Equatable, Sendable {
         dateRange = Self.range(of: dates, now: now, calendar: calendar, locale: locale)
     }
 
-    /// The first distinct senders (by address, else by name) with their plain initials.
+    /// The first distinct senders (by mailbox, `SenderAddresses.same`, else by name) with their plain initials.
     ///
     /// - Parameter messages: The messages, most recent first.
     /// - Returns: Up to `maxAvatars` senders.
     private static func senders(of messages: [MessageRow]) -> [(initials: String, sender: AvatarSender)] {
-        var seen: Set<String> = []
+        var seen: [String] = []
         var result: [(initials: String, sender: AvatarSender)] = []
         for message in messages where result.count < maxAvatars {
             let sender: String = MessageFormatting.sender(of: message)
-            let key: String = (message.fromEmail.flatMap { $0.isEmpty ? nil : $0 } ?? sender).lowercased()
-            guard seen.insert(key).inserted else {
+            let key: String = message.fromEmail.flatMap { $0.isEmpty ? nil : $0 } ?? sender
+            guard !seen.contains(where: { SenderAddresses.same($0, key) }) else {
                 continue
             }
+            seen.append(key)
             result.append((MessageFromRow.initials(of: sender), AvatarSender(name: message.fromName, email: message.fromEmail)))
         }
         return result

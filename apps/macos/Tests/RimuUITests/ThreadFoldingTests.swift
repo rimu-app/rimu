@@ -120,6 +120,14 @@ final class ThreadFoldingTests: XCTestCase {
         XCTAssertEqual(summary.avatarInitials, ["MC", "TR", "GV"], "most recent distinct senders first")
         XCTAssertEqual(summary.avatarSenders.map(\.email), ["mira@x.org", "TOMAS@x.org", "me@x.org"], "the coloured avatars' senders")
 
+        let accented: FoldedMessagesSummary = FoldedMessagesSummary(
+            folded: [
+                message(1, "2026-11-20", "Pat", "pat@bücher.example"), message(2, "2026-11-21", "R One", "rémi@x.org"),
+                message(3, "2026-11-22", "R Two", "Rémi@x.org"), message(4, "2026-11-23", "Pat Q", "pat@xn--bcher-kva.example"),
+            ], now: now, calendar: calendar, locale: Locale(identifier: "en_US"))
+        XCTAssertEqual(
+            accented.avatarSenders.map(\.email), ["pat@xn--bcher-kva.example", "Rémi@x.org", "rémi@x.org"], "one per mailbox")
+
         let across: FoldedMessagesSummary = FoldedMessagesSummary(
             folded: [message(1, "2026-11-28", "A", nil), message(2, "2026-12-02", "B", nil), message(3, "2026-12-02", "C", nil)],
             now: now, calendar: calendar, locale: Locale(identifier: "en_US"))
