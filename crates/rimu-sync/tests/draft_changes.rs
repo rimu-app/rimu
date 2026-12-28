@@ -743,6 +743,25 @@ async fn older_drafts_recognise_their_copy_by_its_text() {
     assert_eq!(setup.on_server("Drafts", &texts), texts);
 }
 
+/// A draft that was saved from the account's default address stays one draft
+/// when the default changes, and keeps the address it was saved from.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_draft_stays_one_after_the_default_address_changed() {
+    let setup = Setup::new().await;
+    let store = setup.core.store();
+    store.add_sender_address(setup.account, "second@example.com", "Second").unwrap();
+    let draft = setup.save(None, "written here");
+    setup.sync().await;
+    setup.forget_copies();
+    store.set_default_sender(setup.account, "second@example.com").unwrap();
+    for _ in 0..3 {
+        setup.sync().await;
+    }
+    assert_eq!((setup.local().len(), setup.listed("Drafts").len()), (1, 0));
+    assert_eq!(setup.on_server("Drafts", &["written here"]), ["written here"]);
+    assert_eq!(store.draft(draft).unwrap().from.as_deref(), Some("me@example.com"));
+}
+
 /// A copy that only sends from another of the user's addresses is a version
 /// of its own.
 #[tokio::test(flavor = "multi_thread")]
@@ -750,7 +769,8 @@ async fn an_older_drafts_copy_from_another_address_is_kept_beside_it() {
     for changed in [false, true] {
         let setup = Setup::new().await;
         setup.core.store().add_sender_address(setup.account, "second@example.com", "Second").unwrap();
-        setup.save(None, "written here");
+        let content = DraftContent { from: Some("me@example.com".into()), ..setup.content("written here") };
+        setup.core.save_draft(None, &content, now()).unwrap();
         setup.sync().await;
         let id = setup.newest_id();
         setup.other_client_clears_drafts();

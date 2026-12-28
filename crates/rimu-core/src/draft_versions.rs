@@ -104,10 +104,20 @@ impl Core {
             let versions = self.store().draft_versions_in(mailbox, &draft.message_id)?;
             let mut own = Vec::new();
             for (message, _) in &versions {
-                match self.store().raw_message(*message) {
-                    Ok(raw) if self.says_the_same(account, &draft, &raw)? => own.push(*message),
-                    Ok(_) => {}
-                    Err(e) => tracing::warn!(message, error = %e, "could not read a server version of a draft"),
+                let raw = match self.store().raw_message(*message) {
+                    Ok(raw) => raw,
+                    Err(e) => {
+                        tracing::warn!(message, error = %e, "could not read a server version of a draft");
+                        continue;
+                    }
+                };
+                match self.compare_version(account, &draft, &raw)? {
+                    Likeness::Same => own.push(*message),
+                    Likeness::SameFrom(sender) => {
+                        self.store().choose_draft_sender(draft.id, &sender)?;
+                        own.push(*message);
+                    }
+                    Likeness::Different => {}
                 }
             }
             for message in &own {
@@ -121,35 +131,55 @@ impl Core {
         Ok(separated)
     }
 
-    /// Whether a server version of a draft has the content of the local one.
+    /// Compare a server version of a draft with the local one.
     ///
     /// Inputs: the account, the local draft and the raw server version. The
     /// draft matches as it would be uploaded, or as it was when it was
-    /// taken over from such a message, from its HTML or its plain text. Returns false also when the draft is
-    /// gone or the message cannot be read.
-    fn says_the_same(&self, account: AccountId, draft: &UnchangedDraft, raw: &[u8]) -> Result<bool> {
+    /// taken over from such a message, from its HTML or its plain text.
+    /// Returns [`Likeness::Different`] also when the draft is gone or the
+    /// message cannot be read.
+    fn compare_version(&self, account: AccountId, draft: &UnchangedDraft, raw: &[u8]) -> Result<Likeness> {
         let Ok(version) = self.message_as_draft(account, raw) else {
-            return Ok(false);
+            return Ok(Likeness::Different);
         };
         let Some((uploaded, _)) = self.saved_draft_message(draft.id, account, &draft.message_id)? else {
-            return Ok(false);
+            return Ok(Likeness::Different);
         };
         let local = self.store().draft(draft.id)?;
-        // Another client may have chosen another address to send from. One
-        // that is not the user's was never the draft's own choice either.
+        let plain = DraftContent { markdown: version.plain, ..version.content.clone() };
+        if !same_content(&version.content, &self.message_as_draft(account, &uploaded)?.content)
+            && !same_content(&version.content, &local)
+            && !same_content(&plain, &local)
+        {
+            return Ok(Likeness::Different);
+        }
         let author = |raw: &[u8]| {
             let parsed = parse_message(raw, &no_extract).unwrap_or_default();
             parsed.from.into_iter().find_map(|address| address.email).unwrap_or_default()
         };
-        let is_foreign = version.content.from.is_none() && local.from.is_none();
-        if !is_foreign && !rimu_model::same_mailbox(&author(raw), &author(&uploaded)) {
-            return Ok(false);
+        if rimu_model::same_mailbox(&author(raw), &author(&uploaded)) {
+            return Ok(Likeness::Same);
         }
-        let plain = DraftContent { markdown: version.plain, ..version.content.clone() };
-        Ok(same_content(&version.content, &self.message_as_draft(account, &uploaded)?.content)
-            || same_content(&version.content, &local)
-            || same_content(&plain, &local))
+        Ok(match (local.from, version.content.from) {
+            // Another client chose another address than the draft has.
+            (Some(_), _) => Likeness::Different,
+            // The account's default may be another one since it was saved.
+            (None, Some(sender)) => Likeness::SameFrom(sender),
+            // Not one of the user's: the draft was taken over without it.
+            (None, None) => Likeness::Same,
+        })
     }
+}
+
+/// How a server version of a draft compares with the local one.
+enum Likeness {
+    /// It says the same.
+    Same,
+    /// It says the same and names an address of the user's to send from,
+    /// where the draft leaves that to the account's default.
+    SameFrom(String),
+    /// It says something else.
+    Different,
 }
 
 /// Whether an HTML part is what Rimu makes of a text as Markdown.

@@ -214,6 +214,20 @@ impl Store {
         })
     }
 
+    /// Give a draft that has none an address to send from.
+    ///
+    /// Inputs: the draft and the address, as its copy on the server has it. It
+    /// is not a change to upload.
+    pub fn choose_draft_sender(&self, draft: DraftId, email: &str) -> Result<()> {
+        self.write(|tx| {
+            tx.execute(
+                "UPDATE draft SET from_address = ?2 WHERE id = ?1 AND from_address IS NULL",
+                params![draft.0, email],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Take a stored message for a server copy of a draft.
     ///
     /// Inputs: the draft and the message. Does nothing when either is gone.
