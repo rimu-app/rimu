@@ -10,6 +10,10 @@ network. Search is the main way to get around, and nothing in a message loads
 from the internet unless you allow it. The interface is native (SwiftUI) over a
 Rust core, which also has a command line, `rimu`.
 
+**[Download Rimu](https://github.com/rimu-app/rimu/releases/latest)** for a Mac
+with Apple silicon and macOS 14 or newer. Unzip it and move Rimu to
+Applications. It updates itself.
+
 More: [the app's guide](apps/macos/README.md), [shortcuts](docs/shortcuts.md),
 [search syntax](crates/rimu-search/README.md#query-syntax),
 [architecture](docs/architecture.md), [developing the macOS
