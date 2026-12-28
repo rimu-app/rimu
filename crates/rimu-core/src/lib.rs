@@ -58,7 +58,7 @@ use rimu_search::{
 };
 pub use rimu_search::{DayClock, EmbedStep, SortOrder};
 use rimu_store::{
-    AddressSuggestion, Arrival, IndexKind, Ingested, Location, MessageFile, MessageSummary, StaleEntry, Store,
+    AddressSuggestion, Arrival, Contact, IndexKind, Ingested, Location, MessageFile, MessageSummary, StaleEntry, Store,
 };
 
 pub use actions::DEFAULT_UNDO_WINDOW;
@@ -352,6 +352,14 @@ impl Core {
     /// written to often and recently come first. Returns the suggestions.
     pub fn suggest_recipients(&self, typed: &str, limit: usize) -> Result<Vec<AddressSuggestion>> {
         Ok(self.store.suggest_addresses(typed, limit, actions::unix_now())?)
+    }
+
+    /// What the mail in the store says about an address: its name, how many
+    /// messages came from it and went to it, and when the last one was.
+    ///
+    /// Input: the address. Returns `None` for one no mail came from or went to.
+    pub fn contact(&self, email: &str) -> Result<Option<Contact>> {
+        Ok(self.store.contact(email)?)
     }
 
     /// Open the core with semantic search switched on.

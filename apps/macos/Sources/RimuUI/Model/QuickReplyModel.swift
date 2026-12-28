@@ -299,7 +299,8 @@ public final class QuickReplyModel {
     }
 
     /// Whether the recipients row shows a field's label and chips: To
-    /// always; Cc and Bcc while they have recipients or their input is open.
+    /// always; Cc and Bcc while they have recipients or their input is open,
+    /// and while recipients are dragged.
     ///
     /// - Parameter field: The field.
     /// - Returns: `true` when the field is shown.
@@ -308,7 +309,7 @@ public final class QuickReplyModel {
         case .to:
             return true
         case .cc, .bcc:
-            return !compose.chips(in: field).isEmpty || addressInput == field
+            return !compose.chips(in: field).isEmpty || addressInput == field || compose.recipientDrag != nil
         }
     }
 
@@ -326,6 +327,9 @@ public final class QuickReplyModel {
         if let open = addressInput, open != field {
             compose.finishTyping(in: open)
         }
+        if compose.selectedRecipients(in: field).isEmpty {
+            compose.clearRecipientSelection()
+        }
         addressInput = field
         addressFocusRequests += 1
     }
@@ -337,16 +341,39 @@ public final class QuickReplyModel {
             return
         }
         compose.finishTyping(in: field)
+        compose.clearRecipientSelection()
         addressInput = nil
+    }
+
+    /// Begin to drag a recipient (`ComposeModel.beginRecipientDrag`). The
+    /// address input closes: what was typed in full becomes a recipient,
+    /// after the others, so the selected ones stay the same.
+    ///
+    /// - Parameters:
+    ///   - index: Its position.
+    ///   - field: Its field.
+    ///   - grab: How far the pointer is from its top left corner.
+    ///   - point: The pointer in the window, from the top left.
+    /// - Returns: `false` when it cannot go anywhere.
+    @discardableResult
+    func beginRecipientDrag(at index: Int, in field: AddressField, grab: CGSize, point: CGPoint) -> Bool {
+        let selected: Set<Int> = compose.selectedRecipients(in: field)
+        closeAddressInput()
+        if !selected.isEmpty {
+            compose.recipientSelection = RecipientSelection(
+                field: field, entries: compose.chips(in: field).map(\.entry), indexes: selected)
+        }
+        return compose.beginRecipientDrag(at: index, in: field, grab: grab, point: point)
     }
 
     /// A key while the address input has the keyboard: Return turns the
     /// selected suggestion or a valid address into a chip (otherwise nothing
     /// happens) and the input stays; Tab does the same, then closes the
     /// input and moves the keyboard to the body (where Return is a new
-    /// line); Backspace in an empty input removes the last chip, Esc closes
-    /// the suggestions when they show, otherwise the input, and then goes on
-    /// to close the box; Up and Down move in the suggestions.
+    /// line); Backspace in an empty input removes the last chip; the recipient
+    /// keys go to `ComposeModel.handleRecipientKey`; Esc ends their
+    /// selection, else closes the suggestions when they show, otherwise the
+    /// input, and then goes on to close the box; Up and Down move in the suggestions.
     ///
     /// - Parameter key: The key.
     /// - Returns: `true` when the input used it; `false` when no input is open
@@ -365,6 +392,9 @@ public final class QuickReplyModel {
             bodyFocusRequests += 1
             return true
         case .compose(.escape):
+            if compose.escapeRecipients() {
+                return true
+            }
             if compose.suggester.isShowing {
                 compose.suggester.dismiss()
                 return true
@@ -372,6 +402,16 @@ public final class QuickReplyModel {
             // The input closes and Esc goes on to close the box.
             closeAddressInput()
             return false
+        case .recipient(let press):
+            switch compose.handleRecipientKey(press, typingIn: field) {
+            case .ignored:
+                return false
+            case .handled:
+                return true
+            case .moved(let target):
+                openAddressInput(target)
+                return true
+            }
         case .deleteBackward:
             return compose.removeLastChip(in: field)
         case .compose(.up), .compose(.down), .compose(.send), .compose(.toggleZen), .compose(.togglePreview), .fullEditor:

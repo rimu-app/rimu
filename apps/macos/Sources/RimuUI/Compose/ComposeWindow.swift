@@ -12,7 +12,8 @@ import SwiftUI
 /// Keys (handled whatever has focus): `⌘Return` sends, `⌘.` toggles Zen,
 /// `⌘P` toggles the preview, Esc hides suggestions or closes the window,
 /// arrows/Return/Tab drive the suggestion list; in To, Cc and Bcc Return and
-/// Tab also turn a valid typed address into a chip, as does leaving the field.
+/// Tab also turn a valid typed address into a chip, as does leaving the field;
+/// the arrows select recipients and `⌥↑`/`⌥↓` move them (`RecipientKey`).
 ///
 /// Drafts save themselves a second after the last edit and when the window
 /// closes, so closing never asks; "Discard draft" deletes it at once (the
@@ -112,6 +113,7 @@ struct ComposeWindow: View {
         })
         .onAppear {
             keyMonitor.preset = preset
+            keyMonitor.recipientKey = { press in handle(press) }
             keyMonitor.start { key in handle(key) }
             let id: UUID = model.id
             keyMonitor.held.keepKeys(of: center.editors, in: { .compose(id) })
@@ -130,6 +132,9 @@ struct ComposeWindow: View {
             keyMonitor.preset = chosen
         }
         .onChange(of: focus) { old, new in
+            if let selected = model.currentSelection?.field, new?.addressField != selected {
+                model.clearRecipientSelection()
+            }
             // An address field that lost the keyboard finishes its entry.
             if let field = old?.addressField, new?.addressField != field {
                 model.leaveAddressField(field)
@@ -311,7 +316,26 @@ struct ComposeWindow: View {
         }
     }
 
-    /// The address field that has the keyboard, for Return and Tab; `nil`
+    /// Carry out a key of the recipients: the keyboard goes with the ones it moved.
+    ///
+    /// - Parameter press: The key.
+    /// - Returns: Whether it was used.
+    private func handle(_ press: RecipientKeyPress) -> Bool {
+        guard let field = typingField else {
+            return false
+        }
+        switch model.handleRecipientKey(press, typingIn: field) {
+        case .ignored:
+            return false
+        case .handled:
+            return true
+        case .moved(let target):
+            focus = ComposeFieldFocus(target)
+            return true
+        }
+    }
+
+    /// The address field that has the keyboard, for its keys; `nil`
     /// while an input method is composing in it (its Return and Tab belong
     /// to the input method) and anywhere else.
     private var typingField: AddressField? {
@@ -510,6 +534,7 @@ public struct ComposeRoot: View {
                 model: model, center: app.compose, preset: app.keymap.preset, usesVimMode: app.keymap.usesVimMode,
                 darkensLightEmails: app.appearance.darkensLightEmails
             )
+                .environment(\.contactLookup, app.contacts)
                 .tint(Palette.accent)
         } else {
             Color.clear

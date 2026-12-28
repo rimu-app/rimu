@@ -50,6 +50,8 @@ struct QuickReplyAddressInput: View {
             )
             .background(WindowReader { clicks.window = $0 })
             .onAppear {
+                // A click on a recipient selects it and keeps the keyboard here.
+                clicks.ignores = RecipientMouseView.isHit(by:)
                 clicks.start { [quick] in quick.closeAddressInput() }
                 focusToken += 1
             }

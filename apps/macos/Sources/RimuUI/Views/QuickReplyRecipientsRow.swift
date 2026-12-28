@@ -9,7 +9,8 @@ import SwiftUI
 /// is no Cc, and the From control at the right end of the first line. Items
 /// are 8 apart and wrap onto further lines 6 apart (`RecipientsRowLayout`).
 /// After a send without recipients "To" and "Add a recipient" are
-/// status/danger, with the input open after them.
+/// status/danger, with the input open after them. While recipients are
+/// dragged, To, Cc and Bcc all show, each with a place to drop them.
 struct QuickReplyRecipientsRow: View {
     /// The main window model.
     let model: AppModel
@@ -27,7 +28,7 @@ struct QuickReplyRecipientsRow: View {
             // items placed after them (chips wrapped onto the next line).
             modeButton
                 .zIndex(1)
-            label("To", color: compose.needsRecipient ? Palette.danger : Palette.textTertiary)
+            label(.to, color: compose.needsRecipient ? Palette.danger : Palette.textTertiary)
             if compose.needsRecipient {
                 Text("Add a recipient")
                     .font(Typography.callout)
@@ -35,27 +36,30 @@ struct QuickReplyRecipientsRow: View {
                     .fixedSize()
             }
             chips(.to)
+            slot(.to)
             if quick.addressInput == .to {
                 QuickReplyAddressInput(quick: quick, field: .to)
                     .zIndex(1)
             }
             if showsCc {
-                label("Cc")
+                label(.cc)
                 chips(.cc)
+                slot(.cc)
                 if quick.addressInput == .cc {
                     QuickReplyAddressInput(quick: quick, field: .cc)
                         .zIndex(1)
                 }
             }
             if quick.showsRecipients(.bcc) {
-                label("Bcc")
+                label(.bcc)
                 chips(.bcc)
+                slot(.bcc)
                 if quick.addressInput == .bcc {
                     QuickReplyAddressInput(quick: quick, field: .bcc)
                         .zIndex(1)
                 }
             }
-            if quick.addressInput == nil {
+            if quick.addressInput == nil, compose.recipientDrag == nil {
                 IconButtonPlain(icon: .plus, title: "Add a recipient") {
                     quick.openAddressInput(.to)
                 }
@@ -73,6 +77,7 @@ struct QuickReplyRecipientsRow: View {
             QuickReplyFromControl(quick: quick)
         }
         .frame(minHeight: Metrics.scaled(26))
+        .recipientDragging(compose, radius: QuickReplyChip.radius) { QuickReplyChip(chip: $0, isLifted: true) {} }
         .padding(.top, 8)
         .padding(.bottom, 8)
         .padding(.leading, 8)
@@ -128,14 +133,48 @@ struct QuickReplyRecipientsRow: View {
     /// status/danger while a recipient is missing).
     ///
     /// - Parameters:
-    ///   - text: The label.
+    ///   - field: The field.
     ///   - color: Its colour.
     /// - Returns: The label view.
-    private func label(_ text: String, color: Color = Palette.textTertiary) -> some View {
-        Text(text)
+    private func label(_ field: AddressField, color: Color = Palette.textTertiary) -> some View {
+        Text(field.label)
             .font(Typography.callout)
             .foregroundStyle(color)
             .fixedSize()
+            .recipientZone(.label(field), of: quick.compose)
+    }
+
+    /// Where dragged recipients drop at the end of a field (751:110105): an
+    /// empty place, 60 by 22, that becomes a dashed outline, 130 by 30, while
+    /// they would drop there. The field they come from has none.
+    ///
+    /// - Parameter field: The field.
+    /// - Returns: The place, while recipients are dragged.
+    @ViewBuilder
+    private func slot(_ field: AddressField) -> some View {
+        if let drag = quick.compose.recipientDrag, drag.carried.field != field {
+            Group {
+                if drag.target == field {
+                    RecipientDropOutline()
+                        .frame(width: Metrics.scaled(130), height: Metrics.scaled(30))
+                } else {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Palette.inset)
+                        .frame(width: Metrics.scaled(60), height: Metrics.scaled(22))
+                }
+            }
+            .recipientZone(.slot(field), of: quick.compose)
+        }
+    }
+
+    /// How the recipients act: a field takes the keyboard with its address
+    /// input, and a drag closes the input.
+    private var interaction: RecipientInteraction {
+        RecipientInteraction(
+            model: quick.compose,
+            takeKeyboard: { quick.openAddressInput($0) },
+            beginDrag: { quick.beginRecipientDrag(at: $0, in: $1, grab: $2, point: $3) },
+            dropped: { _, _ in })
     }
 
     /// The chips of one address field, each its own item of the row.
@@ -145,10 +184,17 @@ struct QuickReplyRecipientsRow: View {
     private func chips(_ field: AddressField) -> some View {
         let compose: ComposeModel = quick.compose
         return ForEach(Array(compose.chips(in: field).enumerated()), id: \.offset) { index, chip in
-            QuickReplyChip(chip: chip) {
+            let isSelected: Bool = compose.selectedRecipients(in: field).contains(index)
+            QuickReplyChip(chip: chip, isSelected: isSelected) {
                 compose.removeChip(at: index, in: field)
             }
             .fixedSize()
+            .recipient(
+                interaction, chip: chip, at: index, in: field, buttonWidth: QuickReplyChip.removeButtonWidth)
+            .recipientZone(.chip(field, index), of: compose)
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .recipientMoveActions(interaction, at: index, in: field)
         }
     }
 

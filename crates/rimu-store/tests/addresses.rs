@@ -87,3 +87,44 @@ fn a_second_copy_of_a_message_is_not_counted_twice() {
     }
     assert_eq!(store.suggest_addresses("anna", 5, 0).unwrap()[0].received, 1);
 }
+
+#[test]
+fn a_contact_is_everything_counted_for_an_address() {
+    let (_dir, store, inbox) = fixture();
+    mail(&store, inbox, 1, addr("Anna Larsen", "anna@example.com"), Vec::new(), 3 * DAY);
+    mail(&store, inbox, 2, addr("", "Anna@Example.com"), Vec::new(), 5 * DAY);
+    mail(&store, inbox, 3, addr("Me", "me@example.com"), vec![addr("", "anna@example.com")], 4 * DAY);
+    mail(&store, inbox, 4, addr("Joanna", "joanna@example.com"), Vec::new(), 9 * DAY);
+
+    let anna = store.contact(" ANNA@example.com ").unwrap().unwrap();
+    assert_eq!((anna.name.as_deref(), anna.received, anna.sent), (Some("Anna Larsen"), 2, 1));
+    assert_eq!(anna.last_message, Some(5 * DAY));
+    for unknown in ["ann@example.com", "me@example.com", "%", ""] {
+        assert_eq!(store.contact(unknown).unwrap(), None, "{unknown:?}");
+    }
+}
+
+#[test]
+fn a_contact_of_two_accounts_is_counted_once_over_both() {
+    let (_dir, store, inbox) = fixture();
+    let work = store.add_account("me@work.example", "Me").unwrap();
+    let work_inbox = store.upsert_mailbox(work, "INBOX", None).unwrap();
+    mail(&store, inbox, 1, addr("Anna", "anna@example.com"), Vec::new(), 7 * DAY);
+    mail(&store, work_inbox, 2, addr("Anna Larsen", "anna@example.com"), Vec::new(), 8 * DAY);
+    mail(&store, work_inbox, 3, addr("Me", "me@work.example"), vec![addr("", "anna@example.com")], 2 * DAY);
+
+    let anna = store.contact("anna@example.com").unwrap().unwrap();
+    assert_eq!((anna.name.as_deref(), anna.received, anna.sent), (Some("Anna Larsen"), 2, 1));
+    assert_eq!(anna.last_message, Some(8 * DAY));
+}
+
+#[test]
+fn a_contact_seen_only_in_mail_without_a_date_has_no_last_message() {
+    let (_dir, store, inbox) = fixture();
+    let parsed =
+        ParsedMessage { message_id: "1@x".into(), from: vec![addr("", "anna@example.com")], ..Default::default() };
+    let location = Location { mailbox: inbox, uid: 1, flags: Flags::default(), modseq: None };
+    store.ingest(&location, b"raw", &parsed).unwrap();
+    let anna = store.contact("anna@example.com").unwrap().unwrap();
+    assert_eq!((anna.name, anna.received, anna.last_message), (None, 1, None));
+}

@@ -5,7 +5,7 @@ use crate::rules::RuleRun;
 use rimu_core::{MessageDetails, SearchRow};
 use rimu_model::Address;
 use rimu_store::{
-    Account, AuthKind, Conversation, Flags, Mailbox, MailboxRole, MessageSummary, OutboxItem, OutboxState,
+    Account, AuthKind, Contact, Conversation, Flags, Mailbox, MailboxRole, MessageSummary, OutboxItem, OutboxState,
     SignatureOptions, SignaturePlacement,
 };
 
@@ -459,6 +459,26 @@ pub struct Person {
     pub name: Option<String>,
     /// E-mail address; empty if the header had only a name.
     pub email: String,
+}
+
+/// What the mail on this Mac says about an address, over all accounts.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ContactDetails {
+    /// Display name, if a message ever had one.
+    pub name: Option<String>,
+    /// Messages received from the address.
+    pub received: u32,
+    /// Messages the user sent to it.
+    pub sent: u32,
+    /// Date of the newest of them, Unix seconds; `None` when none had a date.
+    pub last_message: Option<i64>,
+}
+
+impl From<Contact> for ContactDetails {
+    /// Convert the store's record.
+    fn from(contact: Contact) -> Self {
+        Self { name: contact.name, received: contact.received, sent: contact.sent, last_message: contact.last_message }
+    }
 }
 
 impl From<Address> for Person {

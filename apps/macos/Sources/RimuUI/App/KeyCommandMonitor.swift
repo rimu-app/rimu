@@ -103,6 +103,11 @@ final class KeyCommandMonitor {
                 }
                 if window.firstResponder is NSTextView, self?.quickReplyOwnsTyping?() == true {
                     // Typing in the quick-reply box: only its own keys, never the search's or the list's.
+                    if let press: RecipientKeyPress = RecipientKeyPress.from(event, in: window),
+                        self?.quickReplyKey?(.recipient(press)) == true
+                    {
+                        return true
+                    }
                     guard let key: QuickReplyKey = QuickReplyKey.from(
                         keyCode: event.keyCode, characters: chordCharacters, modifiers: modifiers,
                         preset: preset)

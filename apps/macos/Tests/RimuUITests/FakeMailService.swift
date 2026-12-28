@@ -195,6 +195,9 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// The address book for `suggestRecipients`.
     private var addressBook: [Person] = []
 
+    /// The details `contactDetails` answers with, by lower-cased address.
+    private var contacts: [String: ContactDetails] = [:]
+
     /// Queries received by `suggestRecipients`, in order.
     private(set) var suggestionQueries: [String] = []
     /// Drafts received by `send`, in order.
@@ -734,6 +737,15 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// - Parameter people: The address book.
     func setAddressBook(_ people: [Person]) {
         locked { addressBook = people }
+    }
+
+    /// Set what `contactDetails` says about an address.
+    ///
+    /// - Parameters:
+    ///   - details: The details.
+    ///   - email: The address, lower-cased.
+    func setContact(_ details: ContactDetails, for email: String) {
+        locked { contacts[email] = details }
     }
 
     /// Make `setRemoteSender` throw.
@@ -2341,6 +2353,13 @@ final class FakeMailService: MailService, @unchecked Sendable {
             let files: [AttachmentFile] = attachmentFiles[messageId] ?? []
             return files.indices.contains(Int(index)) ? files[Int(index)] : nil
         }
+    }
+
+    /// See `MailService.contactDetails(email:)`.
+    ///
+    /// - Returns: The details set with `setContact(_:for:)`.
+    func contactDetails(email: String) throws -> ContactDetails? {
+        record("contactDetails") { contacts[email.lowercased()] }
     }
 
     /// See `MailService.suggestRecipients(typed:limit:)`.

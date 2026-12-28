@@ -85,6 +85,7 @@ struct ZenComposeView: View {
             RecipientField(model: model, field: .to, label: "To", focus: focus)
                 .frame(minHeight: Metrics.scaled(22))
         }
+        .recipientDragging(model, radius: RecipientPill.radius) { RecipientPill(chip: $0, isLifted: true) }
         .padding(.vertical, -1)
     }
 

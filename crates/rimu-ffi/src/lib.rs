@@ -89,8 +89,8 @@ pub use translation::{
     InstalledTranslationModel, TranslatedBody, TranslationDownload, TranslationDownloadListener, TranslationNeed,
 };
 pub use types::{
-    AccountInfo, AssumedFlags, AttachmentFile, AttachmentInfo, AuthMethod, CoreEvent, DeliverySummary, DraftEntry,
-    DraftFile, DraftInfo, EmbedProgress, ImapSecurity, InlineImage, ListFilter, MailboxInfo, MailboxKind,
+    AccountInfo, AssumedFlags, AttachmentFile, AttachmentInfo, AuthMethod, ContactDetails, CoreEvent, DeliverySummary,
+    DraftEntry, DraftFile, DraftInfo, EmbedProgress, ImapSecurity, InlineImage, ListFilter, MailboxInfo, MailboxKind,
     MessageCounts, MessageDetailsInfo, MessageLayout, MessageRow, OriginalFile, OutboxEntry, OutboxStatus,
     OutgoingMessage, Person, QuotedDocument, QuotedKind, RemovedAccount, RenderedBody, SearchCorrection, SearchResults,
     SearchSort, SenderAddressInfo, SenderTrust, ServerInfo, SignatureChoices, SignaturePosition, SmartMailbox,
@@ -1215,6 +1215,13 @@ impl Rimu {
     pub fn suggest_recipients(&self, typed: String, limit: u32) -> Result<Vec<Person>> {
         let suggestions = self.core.suggest_recipients(&typed, limit as usize)?;
         Ok(suggestions.into_iter().map(|s| Person { name: s.name, email: s.email }).collect())
+    }
+
+    /// What the mail on this Mac says about an address. Nothing is looked up elsewhere.
+    ///
+    /// Input: the address. Returns `None` for one no mail came from or went to.
+    pub fn contact_details(&self, email: String) -> Result<Option<ContactDetails>> {
+        Ok(self.core.contact(&email)?.map(ContactDetails::from))
     }
 
     /// Prepare a reply: recipients, a `Re:` subject, two empty lines of
@@ -2634,6 +2641,10 @@ mod tests {
         assert_eq!(rimu.attachment(rows[0].id, 0).unwrap(), None);
         let suggested = rimu.suggest_recipients("ann".into(), 5).unwrap();
         assert_eq!((suggested.len(), suggested[0].email.as_str()), (1, "anna@example.com"));
+        let anna = rimu.contact_details("Anna@example.com".into()).unwrap().unwrap();
+        assert_eq!((anna.name.as_deref(), anna.received, anna.sent), (Some("Anna"), 1, 0));
+        assert_eq!(anna.last_message, rows[0].date);
+        assert_eq!(rimu.contact_details("nobody@example.com".into()).unwrap(), None);
         let reply = rimu.reply_draft(rows[0].id, false).unwrap();
         assert_eq!(
             (reply.to, reply.subject.as_str(), reply.in_reply_to),

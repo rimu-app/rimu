@@ -452,6 +452,13 @@ public final class RimuMailService: MailService {
         try core.suggestRecipients(typed: typed, limit: limit)
     }
 
+    /// Forwards to `Rimu.contactDetails(email:)`.
+    ///
+    /// - Returns: The details or `nil`.
+    public func contactDetails(email: String) throws -> ContactDetails? {
+        try core.contactDetails(email: email)
+    }
+
     /// Forwards to `Rimu.mailboxConversations`.
     ///
     /// - Returns: The conversation rows.

@@ -494,6 +494,13 @@ public protocol MailService: AnyObject, Sendable, RulesService, SavedSearchServi
     /// - Throws: `RimuError` when the store fails.
     func suggestRecipients(typed: String, limit: UInt32) throws -> [Person]
 
+    /// What the mail on this Mac says about an address, over all accounts.
+    ///
+    /// - Parameter email: The address, in any letter case.
+    /// - Returns: The details, or `nil` for an address no mail came from or went to.
+    /// - Throws: `RimuError` when the store fails.
+    func contactDetails(email: String) throws -> ContactDetails?
+
     /// One window of a mailbox's conversations, newest first: one row per thread.
     ///
     /// - Parameters:
