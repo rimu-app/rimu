@@ -553,3 +553,86 @@ fn a_blind_copy_is_counted_when_the_servers_copy_was_first() {
         assert_eq!(store.list_mailbox(folder, 0, 10).unwrap().len(), 1, "{name}");
     }
 }
+
+/// Where the server's copies of a sent message are before it is filed here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum First {
+    /// In Sent already.
+    Sent,
+    /// In Archive, with the bytes the one in Sent has.
+    Archive,
+    /// In Archive, with other headers and another Message-ID than in Sent.
+    OtherArchive,
+}
+
+/// The server's copy may be stored before the message is filed here. It is
+/// in Sent once then, counts once, and leaves when the server deletes it.
+#[test]
+fn a_sent_message_is_in_sent_once_when_the_servers_copy_was_first() {
+    let copies = [
+        (First::Sent, true),
+        (First::Sent, false),
+        (First::Archive, true),
+        (First::Archive, false),
+        (First::OtherArchive, true),
+        (First::OtherArchive, false),
+    ];
+    for (first, renamed) in copies {
+        let name = format!("{first:?}, renamed: {renamed}");
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let sent = store.upsert_mailbox(account, "Sent", Some(MailboxRole::Sent)).unwrap();
+        let archive = store.upsert_mailbox(account, "Archive", Some(MailboxRole::Archive)).unwrap();
+        let rcpt = ["anna@example.com".to_string(), "olga@example.com".to_string()];
+        let outgoing = NewOutgoing {
+            account,
+            raw: b"mine",
+            mail_from: "me@example.com",
+            rcpt_to: &rcpt,
+            subject: "Plans",
+            thread_anchor: None,
+            preview: "",
+            sign: None,
+            footer: None,
+            marks: None,
+            files: &[],
+        };
+        let to = |email: &str| vec![Address { name: None, email: Some(email.into()) }];
+        let mine = |id: &str| ParsedMessage {
+            from: to("me@example.com"),
+            to: to("anna@example.com"),
+            ..parsed(id, &[], 5, "")
+        };
+        let on_server = |mailbox: MailboxId, version: &str| {
+            let location = Location { mailbox, uid: 2, flags: Flags::SEEN, modseq: None };
+            let (header, id) = if renamed {
+                ("X-Microsoft-Original-Message-ID: <1@me>", format!("{version}@outlook"))
+            } else {
+                ("X-Kept: yes", "1@me".to_string())
+            };
+            let raw = format!("{header}\r\nX-Version: {version}\r\n\r\nmine");
+            store.ingest(&location, raw.as_bytes(), &mine(&id)).unwrap();
+        };
+        let entry = store.enqueue_outgoing(&outgoing, 0, 0).unwrap();
+        assert!(store.claim_outgoing(entry).unwrap());
+        match first {
+            First::Sent => on_server(sent, "a"),
+            First::Archive => on_server(archive, "a"),
+            First::OtherArchive => on_server(archive, "b"),
+        }
+        store.file_sent_locally(account, entry, b"mine", &mine("1@me")).unwrap().unwrap();
+        assert!(store.mark_outgoing_sent(entry, false).unwrap());
+        assert_eq!(store.list_mailbox(sent, 0, 10).unwrap().len(), 1, "{name}: filed");
+        on_server(sent, "a");
+        assert_eq!(store.list_mailbox(sent, 0, 10).unwrap().len(), 1, "{name}: synced");
+        let counted = |email: &str| store.contact(email).unwrap().map_or(0, |who| who.sent);
+        assert_eq!((counted("anna@example.com"), counted("olga@example.com")), (1, 1), "{name}");
+
+        store.remove_copy(sent, 2).unwrap();
+        store.purge_orphans(account).unwrap();
+        assert!(store.list_mailbox(sent, 0, 10).unwrap().is_empty(), "{name}: deleted");
+        let kept = usize::from(first != First::Sent);
+        assert_eq!(store.list_mailbox(archive, 0, 10).unwrap().len(), kept, "{name}: elsewhere");
+    }
+}

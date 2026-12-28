@@ -387,3 +387,22 @@ fn the_newest_name_is_shown_whatever_came_first() {
         assert_eq!((who.name.as_deref(), who.last_message), (Some("New Alpha"), Some(3 * DAY)), "{order:?}");
     }
 }
+
+/// The newest name counts whichever account it came to.
+#[test]
+fn the_newest_name_is_shown_across_accounts() {
+    let (_dir, store, inbox) = fixture();
+    let other = store.add_account("me@work.example", "Me").unwrap();
+    let work = store.upsert_mailbox(other, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    let alpha = |name: &str| addr(name, "alpha@example.test");
+    mail(&store, inbox, 1, alpha("Old Alpha"), Vec::new(), DAY);
+    mail(&store, work, 2, alpha("New Alpha"), Vec::new(), 2 * DAY);
+    mail(&store, inbox, 3, alpha(""), Vec::new(), 3 * DAY);
+    let who = store.contact("alpha@example.test").unwrap().unwrap();
+    assert_eq!((who.name.as_deref(), who.received, who.last_message), (Some("New Alpha"), 3, Some(3 * DAY)));
+    for typed in ["alpha", "old"] {
+        let suggested = store.suggest_addresses(typed, 5, 4 * DAY).unwrap();
+        assert_eq!(suggested.len(), 1);
+        assert_eq!(suggested[0].name.as_deref(), Some("New Alpha"), "typed {typed}");
+    }
+}

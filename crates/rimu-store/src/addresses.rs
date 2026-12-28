@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use rimu_model::{mailbox_key, same_mailbox, Address, DocId, ParsedMessage};
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::db::Store;
 use crate::error::Result;
@@ -33,7 +33,7 @@ pub struct AddressSuggestion {
 /// What the address book holds about one address, over all accounts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Contact {
-    /// Display name, if one was ever seen; the one of the account that saw the address last.
+    /// Display name, if one was ever seen: the one the newest message gave that had one.
     pub name: Option<String>,
     /// Messages received from this address.
     pub received: u32,
@@ -166,7 +166,8 @@ fn note_people(tx: &Transaction<'_>, message: i64, people: &People<'_>) -> Resul
 /// counts as "sent to", in whichever fields and however often they are named.
 /// For one sent from here, so does everybody it was delivered to
 /// ([`keep_envelope`]). Otherwise its authors count as "received from". The
-/// account's own addresses are not counted. A message that is counted already,
+/// account's own addresses are not counted. Of several stored copies of one
+/// message sent, only the first counts. A message that is counted already,
 /// that only exists as a draft or that is unknown is passed over. Returns an
 /// error if a statement fails.
 pub(crate) fn count_people(tx: &Transaction<'_>, message: i64, parsed: &ParsedMessage) -> Result<()> {
@@ -181,6 +182,9 @@ pub(crate) fn count_people(tx: &Transaction<'_>, message: i64, parsed: &ParsedMe
         return count_delivered(tx, message, parsed, &envelope);
     }
     if parsed.from.iter().any(|author| author.email.as_deref().is_some_and(|email| own.contains(&mailbox_key(email)))) {
+        if counted_copy(tx, message, parsed)?.is_some() {
+            return Counted::Sent.store(tx, message);
+        }
         let people = distinct(recipients(parsed), &own);
         credit(tx, account, &people, true, parsed.date)?;
         note_people(tx, message, &people)?;
@@ -263,12 +267,36 @@ fn take_envelope(tx: &Transaction<'_>, account: i64, message: i64, parsed: &Pars
     Ok(Vec::new())
 }
 
+/// Another stored copy of a sent message that its people are counted for.
+///
+/// Inputs: the transaction, the message and its parsed form. A server may
+/// change a copy, so that it is stored as a message of its own; it still has
+/// the Message-ID it was sent with, or names it, and the sender. Returns
+/// `None` when the people are counted for the message itself, or not yet.
+fn counted_copy(tx: &Transaction<'_>, message: i64, parsed: &ParsedMessage) -> Result<Option<i64>> {
+    let mut authors = parsed.from.iter().filter_map(|author| author.email.as_deref());
+    let copies = tx
+        .prepare_cached(
+            "SELECT c.id, coalesce(c.from_email, '') FROM message m JOIN message c ON c.account_id = m.account_id
+                 AND (c.message_id = coalesce(m.sent_as, m.message_id) OR c.sent_as = coalesce(m.sent_as, m.message_id))
+             WHERE m.id = ?1 AND c.id != m.id AND m.message_id != '' AND c.counted IN (?2, ?3)
+               AND EXISTS (SELECT 1 FROM message_person p WHERE p.message_id = c.id)
+               AND NOT EXISTS (SELECT 1 FROM message_person p WHERE p.message_id = m.id AND m.counted IN (?2, ?3))",
+        )?
+        .query_map(params![message, Counted::Sent.as_i64(), Counted::Delivered.as_i64()], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
+    Ok(copies.into_iter().find(|(_, sender)| authors.any(|author| same_mailbox(author, sender))).map(|(id, _)| id))
+}
+
 /// Count a message sent from here for everybody it was delivered to.
 ///
 /// Inputs: the transaction, the message, its parsed form and the recipients
 /// of its outbox entry. The user sent it, whichever addresses are theirs by
 /// now. Who is counted for it already, because the server's copy was stored
-/// first, is not counted again. Does nothing the second time.
+/// first, is not counted again, also when that is another message here
+/// ([`counted_copy`]). Does nothing the second time.
 pub(crate) fn count_delivered(
     tx: &Transaction<'_>,
     message: i64,
@@ -281,6 +309,16 @@ pub(crate) fn count_delivered(
         })?;
     if counted == Counted::Delivered.as_i64() {
         return Ok(());
+    }
+    if let Some(copy) = counted_copy(tx, message, parsed)? {
+        if counted == Counted::Received.as_i64() {
+            let listed = parsed.from.first().and_then(|author| author.email.as_deref());
+            for mailbox in take_back(tx, account, message, listed)? {
+                look_again(tx, account, &mailbox)?;
+            }
+        }
+        Counted::Sent.store(tx, message)?;
+        return count_delivered(tx, copy, parsed, envelope);
     }
     let own = own_mailboxes(tx, account)?;
     let mut people = distinct(recipients(parsed).chain(envelope), &own);
@@ -480,6 +518,20 @@ pub(crate) fn became_own(tx: &Transaction<'_>, account: AccountId, email: &str) 
     Ok(())
 }
 
+/// The name the newest message gave a mailbox, in any account.
+///
+/// Inputs: a connection and the mailbox. Returns `None` when none gave one.
+fn newest_name(conn: &Connection, mailbox: &str) -> Result<Option<String>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT name FROM address
+             WHERE account_id IN (SELECT id FROM account) AND mailbox = ?1 AND name IS NOT NULL
+             ORDER BY named DESC, last_seen DESC LIMIT 1",
+        )?
+        .query_row([mailbox], |row| row.get(0))
+        .optional()?)
+}
+
 impl Store {
     /// Suggest recipients for what the user has typed.
     ///
@@ -529,8 +581,12 @@ impl Store {
         scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.email.cmp(&b.1.email)));
         // The same person may appear under several accounts; show each address once.
         let mut seen = HashSet::new();
-        let first = scored.into_iter().filter(|(_, _, mailbox)| seen.insert(mailbox.clone()));
-        Ok(first.map(|(_, suggestion, _)| suggestion).take(limit).collect())
+        let first = scored.into_iter().filter(|(_, _, mailbox)| seen.insert(mailbox.clone())).take(limit);
+        self.read(|conn| {
+            first
+                .map(|(_, person, mailbox)| Ok(AddressSuggestion { name: newest_name(conn, &mailbox)?, ..person }))
+                .collect()
+        })
     }
 
     /// What the address book holds about an address.
@@ -540,25 +596,25 @@ impl Store {
     /// an address no mail is counted for.
     pub fn contact(&self, email: &str) -> Result<Option<Contact>> {
         let mailbox = mailbox_key(email);
-        let rows: Vec<(Option<String>, u32, u32, i64)> = self.read(|conn| {
+        let (rows, name): (Vec<(u32, u32, i64)>, Option<String>) = self.read(|conn| {
             // By account too: the table's key begins with it.
             let mut stmt = conn.prepare_cached(
-                "SELECT name, received, sent, last_seen FROM address
+                "SELECT received, sent, last_seen FROM address
                  WHERE account_id IN (SELECT id FROM account) AND mailbox = ?1
                    AND received + sent > 0
                  ORDER BY last_seen DESC",
             )?;
             let rows = stmt
-                .query_map([&mailbox], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
+                .query_map([&mailbox], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
+            Ok((rows, newest_name(conn, &mailbox)?))
         })?;
-        let Some(&(_, _, _, last_seen)) = rows.first() else { return Ok(None) };
+        let Some(&(_, _, last_seen)) = rows.first() else { return Ok(None) };
         Ok(Some(Contact {
-            received: rows.iter().map(|row| row.1).sum(),
-            sent: rows.iter().map(|row| row.2).sum(),
+            received: rows.iter().map(|row| row.0).sum(),
+            sent: rows.iter().map(|row| row.1).sum(),
             last_message: Some(last_seen).filter(|date| *date > 0),
-            name: rows.into_iter().find_map(|row| row.0),
+            name,
         }))
     }
 

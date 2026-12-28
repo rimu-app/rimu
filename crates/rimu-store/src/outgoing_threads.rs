@@ -17,7 +17,7 @@ use crate::addresses::{count_delivered, keep_envelope};
 use crate::db::Store;
 use crate::error::Result;
 use crate::outbox::{OutboxId, OutboxItem};
-use crate::types::{AccountId, Flags, Ingested, MailboxRole, ThreadId};
+use crate::types::{AccountId, Flags, Ingested, MailboxId, MailboxRole, ThreadId};
 
 /// Placeholder copies of sent mail filed locally have UIDs at or below
 /// `-LOCAL_SENT_UID_BASE` (`-(base + outbox id)`), far from the `-action id`
@@ -87,27 +87,38 @@ impl Store {
         })
     }
 
-    /// The server's copy of a message sent from here, stored under another Message-ID.
+    /// The server's copy of a message sent from here, if it is stored already.
     ///
-    /// Inputs: the account and the message as it was sent. Copies in the Inbox
-    /// are what was delivered to the user, not what was filed, and are left
-    /// out. Returns the stored message, if any.
-    fn renamed_copy(&self, account: AccountId, parsed: &ParsedMessage) -> Result<Option<DocId>> {
+    /// Inputs: the account, its Sent mailbox and the message as it was sent.
+    /// The copy has its Message-ID or names it as the original one. Copies in
+    /// the Inbox are what was delivered to the user, not what was filed, and
+    /// are left out. Returns the stored message with its thread, and whether
+    /// it is in Sent; one that is comes first.
+    fn copy_on_server(
+        &self,
+        account: AccountId,
+        sent: MailboxId,
+        parsed: &ParsedMessage,
+    ) -> Result<Option<(DocId, ThreadId, bool)>> {
+        if parsed.message_id.is_empty() {
+            return Ok(None);
+        }
         let sender = parsed.from.iter().find_map(|author| author.email.as_deref()).unwrap_or_default();
         self.read(|conn| {
             let mut stmt = conn.prepare_cached(
-                "SELECT m.id, coalesce(m.from_email, '') FROM message m
-                 WHERE m.account_id = ?1 AND m.sent_as = ?2 AND EXISTS (
-                     SELECT 1 FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
-                     WHERE mm.message_id = m.id AND mm.uid > 0 AND mm.flags & ?3 = 0
-                       AND coalesce(b.role, '') NOT IN ('drafts', 'inbox'))",
+                "SELECT m.id, m.thread_id, max(mm.mailbox_id = ?4) AS filed, coalesce(m.from_email, '')
+                 FROM message m JOIN mailbox_message mm ON mm.message_id = m.id JOIN mailbox b ON b.id = mm.mailbox_id
+                 WHERE m.account_id = ?1 AND (m.message_id = ?2 OR m.sent_as = ?2) AND mm.uid > 0 AND mm.flags & ?3 = 0
+                   AND coalesce(b.role, '') NOT IN ('drafts', 'inbox')
+                 GROUP BY m.id ORDER BY filed DESC, m.id",
             )?;
             let copies = stmt
-                .query_map(params![account.0, parsed.message_id, Flags::DRAFT.0], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                .query_map(params![account.0, parsed.message_id, Flags::DRAFT.0, sent.0], |row| {
+                    let found = (row.get::<_, i64>(0)? as DocId, ThreadId(row.get(1)?), row.get(2)?);
+                    Ok((found, row.get::<_, String>(3)?))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(copies.into_iter().find(|(_, author)| same_mailbox(author, sender)).map(|(id, _)| id as DocId))
+            Ok(copies.into_iter().find(|(_, author)| same_mailbox(author, sender)).map(|(found, _)| found))
         })
     }
 
@@ -120,8 +131,8 @@ impl Store {
     /// message went to, as its outbox entry says, is counted in the address
     /// book. Returns the stored message, or `None` when the account has no Sent
     /// mailbox yet; they are counted with the server's copy then. When the
-    /// server's copy under a Message-ID of its own is stored already, that
-    /// message gets the placeholder.
+    /// server's copy is stored already, that message gets the placeholder, or
+    /// none when it is in Sent.
     pub fn file_sent_locally(
         &self,
         account: AccountId,
@@ -136,8 +147,12 @@ impl Store {
             return Ok(None);
         };
         let uid = -(LOCAL_SENT_UID_BASE + id.0);
-        let on_server = match self.renamed_copy(account, parsed)? {
-            Some(message) => self.raw_message(message).ok(),
+        let on_server = match self.copy_on_server(account, sent.id, parsed)? {
+            Some((message, thread, true)) => {
+                self.write(|tx| count_delivered(tx, message as i64, parsed, &envelope))?;
+                return Ok(Some(Ingested { doc_id: message, thread, is_new: false }));
+            }
+            Some((message, _, false)) => self.raw_message(message).ok(),
             None => None,
         };
         let raw = on_server.as_deref().unwrap_or(raw);
@@ -220,6 +235,33 @@ pub(crate) fn original_message_id(raw: &[u8]) -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
+/// Drop the local placeholder another copy of a sent message has in a mailbox.
+///
+/// Inputs: the transaction, the mailbox, the message the server has shown
+/// there and its parsed form. The other copy is one the server keeps elsewhere
+/// with other bytes, which [`Store::file_sent_locally`] gave the placeholder.
+pub(crate) fn drop_placeholder_of_copy(
+    tx: &Transaction<'_>,
+    mailbox: MailboxId,
+    message: i64,
+    parsed: &ParsedMessage,
+) -> Result<()> {
+    let mut authors = parsed.from.iter().filter_map(|author| author.email.as_deref());
+    let filed = tx
+        .prepare_cached(
+            "SELECT o.id, coalesce(o.from_email, '') FROM mailbox_message mm JOIN message o ON o.id = mm.message_id
+                 JOIN message m ON m.id = ?3
+             WHERE mm.mailbox_id = ?1 AND mm.uid <= ?2 AND o.id != m.id AND m.message_id != ''
+               AND coalesce(o.sent_as, o.message_id) = coalesce(m.sent_as, m.message_id)",
+        )?
+        .query_map(params![mailbox.0, -LOCAL_SENT_UID_BASE, message], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
+    match filed.iter().find(|(_, sender)| authors.any(|author| same_mailbox(author, sender))) {
+        Some((other, _)) => drop_local_sent_copies(tx, *other),
+        None => Ok(()),
+    }
+}
+
 /// Give a message adopted by its original Message-ID the server's one.
 ///
 /// Inputs: the transaction, the account, the message, its thread and the
@@ -236,7 +278,7 @@ pub(crate) fn rename_adopted(
     thread: ThreadId,
     server_id: &str,
 ) -> Result<ThreadId> {
-    tx.execute("UPDATE message SET message_id = ?2 WHERE id = ?1", params![message, server_id])?;
+    tx.execute("UPDATE message SET sent_as = message_id, message_id = ?2 WHERE id = ?1", params![message, server_id])?;
     let known: Option<i64> = tx
         .query_row(
             "SELECT thread_id FROM thread_ref WHERE account_id = ?1 AND ref = ?2",
