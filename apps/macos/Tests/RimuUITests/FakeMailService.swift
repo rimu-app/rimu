@@ -648,9 +648,28 @@ final class FakeMailService: MailService, @unchecked Sendable {
     ///
     /// - Parameters:
     ///   - query: The query.
+    ///   - sort: The order: by date, hits found by meaning alone are left out when any other is found.
     ///   - assumed: Flags some messages are taken to have instead of their own.
     /// - Returns: Their ids, best first.
-    private func currentHits(_ query: String, assuming assumed: [AssumedFlags] = []) -> [UInt64] {
+    private func currentHits(_ query: String, sort: SearchSort, assuming assumed: [AssumedFlags] = []) -> [UInt64] {
+        let ids: [UInt64] = placedHits(query, assuming: assumed)
+        switch sort {
+        case .relevance:
+            return ids
+        case .newestFirst, .oldestFirst:
+            let meaningOnly: Set<UInt64> = meaningOnlyHits[query] ?? []
+            let byWord: [UInt64] = ids.filter { !meaningOnly.contains($0) }
+            return byWord.isEmpty ? ids : byWord
+        }
+    }
+
+    /// The hits of a query, whatever the order, that it finds where they are now. Caller holds the lock.
+    ///
+    /// - Parameters:
+    ///   - query: The query.
+    ///   - assumed: Flags some messages are taken to have instead of their own.
+    /// - Returns: Their ids, best first.
+    private func placedHits(_ query: String, assuming assumed: [AssumedFlags]) -> [UInt64] {
         let ids: [UInt64] = searchHits[query] ?? []
         guard let scope = searchScopes[query] else {
             return ids
@@ -1422,7 +1441,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
         return record("search") {
             searchOrders.append(SearchOrder(query: query, sort: sort, utcOffsetSeconds: utcOffsetSeconds))
-            let ids: [UInt64] = currentHits(query)
+            let ids: [UInt64] = currentHits(query, sort: sort)
             let rows: [MessageRow] = Self.window(ids, offset: offset, limit: limit).compactMap { id in
                 row(id: id, in: confirmedMailbox(of: id)).map { row in
                     var hit: MessageRow = row
@@ -1458,7 +1477,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
         return record("searchAmong") {
             amongSorts.append(sort)
-            let hits: Set<UInt64> = Set(currentHits(query, assuming: assumed))
+            let hits: Set<UInt64> = Set(currentHits(query, sort: sort, assuming: assumed))
             return messageIds.filter(hits.contains).compactMap { id in
                 row(id: id, in: confirmedMailbox(of: id)).map { row in
                     var hit: MessageRow = row

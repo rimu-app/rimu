@@ -60,7 +60,8 @@ final class SearchChipsFlowTests: XCTestCase {
     // MARK: Groups
 
     /// Word matches come under "Best matches", meaning-only ones under
-    /// "Similar in meaning"; Newest first keeps date headings with both kinds.
+    /// "Similar in meaning". By date there are date headings, over the word
+    /// matches only; the others are listed when there are none.
     func testRelevanceGroupsAndDateOrder() async {
         let service: FakeMailService = makeService()
         service.setSearchHits("invoice", [4, 2, 5])
@@ -72,10 +73,19 @@ final class SearchChipsFlowTests: XCTestCase {
         XCTAssertEqual(groups.map(\.title), ["Best matches", "Similar in meaning"])
         XCTAssertEqual(groups.map { $0.rows.map(\.id) }, [[4, 2], [5]])
 
-        await model.chooseSort(.newestFirst)
-        let dated: [MessageGroup] = MessageGroup.forList(model.list.rows, source: model.list.source, byDay: true)
-        XCTAssertFalse(dated.contains { $0.title == "Best matches" || $0.title == "Similar in meaning" })
-        XCTAssertEqual(dated.flatMap(\.rows).count, 3, "both kinds, mixed")
+        for sort in [SearchResultsSort.newestFirst, .oldestFirst] {
+            await search("invoice", in: model)
+            await model.chooseSort(sort)
+            let dated: [MessageGroup] = MessageGroup.forList(model.list.rows, source: model.list.source, byDay: true)
+            XCTAssertFalse(dated.contains { $0.title == "Best matches" || $0.title == "Similar in meaning" })
+            XCTAssertEqual(dated.flatMap(\.rows).map(\.id), [4, 2], "\(sort)")
+
+            service.setSearchHits("bill", [5])
+            service.setSearchDetails("bill", meaningOnly: [5])
+            await search("bill", in: model)
+            await model.chooseSort(sort)
+            XCTAssertEqual(model.list.rows.map(\.id), [5], "\(sort)")
+        }
     }
 
     // MARK: Chips
