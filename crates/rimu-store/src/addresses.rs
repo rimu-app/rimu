@@ -160,6 +160,25 @@ fn note_people(tx: &Transaction<'_>, message: i64, people: &People<'_>) -> Resul
     Ok(())
 }
 
+/// Count a sent message for those of some people it is not counted for yet.
+///
+/// Inputs: the transaction, the account, the message, the people and its date.
+fn credit_others(
+    tx: &Transaction<'_>,
+    account: i64,
+    message: i64,
+    mut people: Vec<(String, &str, Option<&str>)>,
+    date: Option<i64>,
+) -> Result<()> {
+    let known = tx
+        .prepare_cached("SELECT mailbox FROM message_person WHERE message_id = ?1")?
+        .query_map([message], |row| row.get(0))?
+        .collect::<rusqlite::Result<HashSet<String>>>()?;
+    people.retain(|(mailbox, _, _)| !known.contains(mailbox));
+    credit(tx, account, &people, true, date)?;
+    note_people(tx, message, &people)
+}
+
 /// Count the people of a stored message in the address book, once.
 ///
 /// Inputs: the transaction, the message and its parsed form. If one of the
@@ -167,8 +186,8 @@ fn note_people(tx: &Transaction<'_>, message: i64, people: &People<'_>) -> Resul
 /// counts as "sent to", in whichever fields and however often they are named.
 /// For one sent from here, so does everybody it was delivered to
 /// ([`keep_envelope`]). Otherwise its authors count as "received from". The
-/// account's own addresses are not counted. Of several stored copies of one
-/// message sent, only the first counts. A message that is counted already,
+/// account's own addresses are not counted. Several stored copies of one
+/// message sent count once for everybody any of them names. A message that is counted already,
 /// that only exists as a draft or that is unknown is passed over. Returns an
 /// error if a statement fails.
 pub(crate) fn count_people(tx: &Transaction<'_>, message: i64, parsed: &ParsedMessage) -> Result<()> {
@@ -182,14 +201,16 @@ pub(crate) fn count_people(tx: &Transaction<'_>, message: i64, parsed: &ParsedMe
     if !envelope.is_empty() {
         return count_delivered(tx, message, parsed, &envelope);
     }
+    let is_own =
+        parsed.from.iter().any(|author| author.email.as_deref().is_some_and(|email| own.contains(&mailbox_key(email))));
     // Also when the address it was sent from is not the account's any more.
-    if counted_copy(tx, message, parsed)?.is_some() {
-        return Counted::Sent.store(tx, message);
+    let copy = counted_copy(tx, message, parsed)?;
+    if is_own {
+        // This copy may name somebody the other one does not.
+        let counted_for = copy.map_or(message, |(copy, _)| copy);
+        credit_others(tx, account, counted_for, distinct(recipients(parsed), &own), parsed.date)?;
     }
-    if parsed.from.iter().any(|author| author.email.as_deref().is_some_and(|email| own.contains(&mailbox_key(email)))) {
-        let people = distinct(recipients(parsed), &own);
-        credit(tx, account, &people, true, parsed.date)?;
-        note_people(tx, message, &people)?;
+    if is_own || copy.is_some() {
         return Counted::Sent.store(tx, message);
     }
     let authors = distinct(parsed.from.iter(), &own);
@@ -332,22 +353,13 @@ pub(crate) fn count_delivered(
         return count_delivered(tx, copy, parsed, envelope);
     }
     let own = own_mailboxes(tx, account)?;
-    let mut people = distinct(recipients(parsed).chain(envelope), &own);
-    if counted == Counted::Sent.as_i64() {
-        // The server's copy may name fewer people than were written to, or more.
-        let known = tx
-            .prepare_cached("SELECT mailbox FROM message_person WHERE message_id = ?1")?
-            .query_map([message], |row| row.get(0))?
-            .collect::<rusqlite::Result<HashSet<String>>>()?;
-        people.retain(|(mailbox, _, _)| !known.contains(mailbox));
-    } else if counted == Counted::Received.as_i64() {
+    if counted == Counted::Received.as_i64() {
         let listed = parsed.from.first().and_then(|author| author.email.as_deref());
         for mailbox in take_back(tx, account, message, listed)? {
             look_again(tx, account, &mailbox)?;
         }
     }
-    credit(tx, account, &people, true, parsed.date)?;
-    note_people(tx, message, &people)?;
+    credit_others(tx, account, message, distinct(recipients(parsed).chain(envelope), &own), parsed.date)?;
     Counted::Delivered.store(tx, message)
 }
 

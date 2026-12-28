@@ -406,3 +406,35 @@ fn the_newest_name_is_shown_across_accounts() {
         assert_eq!(suggested[0].name.as_deref(), Some("New Alpha"), "typed {typed}");
     }
 }
+
+/// Two copies of a sent message may name different people. Everybody counts
+/// once, in whichever order the copies are downloaded.
+#[test]
+fn everybody_any_copy_names_counts_once() {
+    let person = |email: &str| addr("", email);
+    for to in ["me@example.com", "anna@example.com"] {
+        for bcc_first in [false, true] {
+            let (_dir, store, inbox) = fixture();
+            let copy = |uid: u32, bcc: Vec<Address>| {
+                let parsed = ParsedMessage {
+                    message_id: "1@me".into(),
+                    from: vec![person("me@example.com")],
+                    to: vec![person(to)],
+                    bcc,
+                    date: Some(DAY),
+                    ..Default::default()
+                };
+                let location = Location { mailbox: inbox, uid, flags: Flags::SEEN, modseq: None };
+                store.ingest(&location, format!("raw {uid}").as_bytes(), &parsed).unwrap();
+            };
+            let olga = || vec![person("olga@example.com")];
+            copy(1, if bcc_first { olga() } else { Vec::new() });
+            copy(2, if bcc_first { Vec::new() } else { olga() });
+            let sent = |email: &str| store.contact(email).unwrap().map_or(0, |who| who.sent);
+            let anna = u32::from(to == "anna@example.com");
+            let name = format!("to {to}, Bcc first: {bcc_first}");
+            assert_eq!((sent("anna@example.com"), sent("olga@example.com")), (anna, 1), "{name}");
+            assert_eq!(store.contact("me@example.com").unwrap(), None, "{name}");
+        }
+    }
+}
