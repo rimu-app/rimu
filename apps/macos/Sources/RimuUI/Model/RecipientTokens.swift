@@ -102,13 +102,16 @@ public enum RecipientTokens {
     /// - Parameters:
     ///   - entry: The entry.
     ///   - entries: The list.
-    /// - Returns: The first entry with the same address, whatever its name and letter case.
+    /// - Returns: The first entry that is the same mailbox
+    ///   (`SenderAddresses.same`), whatever its name; for an entry without an
+    ///   address, the first one with the same text, whatever its letter case.
     static func position(of entry: String, in entries: [String]) -> Int? {
-        /// What tells an entry from another: its address, else its text.
-        func key(_ entry: String) -> String {
-            (AddressList.address(in: entry) ?? entry).lowercased()
+        guard let address = AddressList.address(in: entry) else {
+            let text: String = entry.lowercased()
+            return entries.firstIndex { AddressList.address(in: $0) == nil && $0.lowercased() == text }
         }
-        let wanted: String = key(entry)
-        return entries.firstIndex { key($0) == wanted }
+        return entries.firstIndex { other in
+            AddressList.address(in: other).map { SenderAddresses.same($0, address) } ?? false
+        }
     }
 }

@@ -82,7 +82,7 @@ public final class RecipientSuggester {
     /// - Parameters:
     ///   - field: The field being typed in.
     ///   - token: The token under the cursor.
-    ///   - exclude: Addresses already in the draft (lowercased), left out.
+    ///   - exclude: Addresses already in the draft, left out.
     public func update(field: AddressField, token: String, exclude: Set<String>) {
         task?.cancel()
         let typed: String = token.trimmingCharacters(in: .whitespaces)
@@ -107,7 +107,9 @@ public final class RecipientSuggester {
                 return
             }
             self.field = field
-            self.suggestions = people.filter { !$0.email.isEmpty && !exclude.contains($0.email.lowercased()) }
+            self.suggestions = people.filter { person in
+                !person.email.isEmpty && !exclude.contains { SenderAddresses.same($0, person.email) }
+            }
             self.highlighted = 0
             self.reveals += 1
             self.answeredToken = typed

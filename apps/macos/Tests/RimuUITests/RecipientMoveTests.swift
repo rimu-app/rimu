@@ -178,6 +178,21 @@ final class RecipientMoveTests: XCTestCase {
         XCTAssertEqual(model.chips(in: .cc).map(\.entry), ["Tom R <TOM@example.org>", "olga@example.org", "anna@example.org"])
     }
 
+    /// Addresses are compared as mailboxes: a local part with other letters
+    /// than ASCII exactly, so nobody is dropped for another person, and a
+    /// domain in either spelling.
+    func testAddressesAreComparedAsMailboxes() throws {
+        let model: ComposeModel = try makeModel(cc: "Rémi@example.test, pat@bücher.example, ", bcc: "rémi@example.test, ")
+        model.moveRecipients(at: [0], from: .bcc, to: .cc)
+        XCTAssertEqual(model.chips(in: .cc).map(\.entry), ["Rémi@example.test", "pat@bücher.example", "rémi@example.test"])
+        XCTAssertEqual(model.selectedRecipients(in: .cc), [2])
+
+        XCTAssertEqual(
+            RecipientTokens.appending(["pat@xn--bcher-kva.example"], to: "pat@bücher.example, "), "pat@bücher.example, ")
+        XCTAssertNil(RecipientTokens.position(of: "nope", in: ["anna@example.org"]))
+        XCTAssertEqual(RecipientTokens.position(of: "Nope", in: ["anna@example.org", "nope"]), 1)
+    }
+
     /// What is being typed stays where it is typed; a whole address typed in
     /// the other field becomes a recipient before the moved one.
     func testTypedTextStays() throws {

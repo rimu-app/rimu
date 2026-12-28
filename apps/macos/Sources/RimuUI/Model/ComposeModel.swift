@@ -282,8 +282,8 @@ public final class ComposeModel: Identifiable {
     /// Whether the Bcc row is shown: from the moment the draft has Bcc
     /// recipients or the row was revealed.
     public private(set) var showsBcc: Bool
-    /// Display names of addresses picked from suggestions, by lowercased address.
-    public private(set) var knownNames: [String: String] = [:]
+    /// The people picked from suggestions who have a name (`knownName(of:)`).
+    private var knownPeople: [Person] = []
     /// The recipients selected in an address field, if any (`currentSelection`).
     var recipientSelection: RecipientSelection?
     /// The recipients being dragged to another field, if any.
@@ -591,7 +591,8 @@ public final class ComposeModel: Identifiable {
             return false
         }
         if let name = person.name, !name.isEmpty {
-            knownNames[person.email.lowercased()] = name
+            knownPeople.removeAll { SenderAddresses.same($0.email, person.email) }
+            knownPeople.append(Person(name: name, email: person.email))
         }
         store(RecipientTokens.accepting(person.email, in: addresses(field)), in: field)
         suggester.dismiss()
@@ -611,6 +612,14 @@ public final class ComposeModel: Identifiable {
         return acceptSuggestion()
     }
 
+    /// The name an address had among the suggestions, when it was picked there.
+    ///
+    /// - Parameter address: The address.
+    /// - Returns: The name; `nil` for an address that was typed.
+    func knownName(of address: String) -> String? {
+        knownPeople.first { SenderAddresses.same($0.email, address) }?.name
+    }
+
     /// The finished entries of a field, for its chips.
     ///
     /// - Parameter field: Which field.
@@ -618,7 +627,7 @@ public final class ComposeModel: Identifiable {
     public func chips(in field: AddressField) -> [RecipientChip] {
         RecipientTokens.committed(addresses(field)).map { entry in
             let address: String? = AddressList.address(in: entry)
-            let name: String? = address.flatMap { knownNames[$0.lowercased()] }
+            let name: String? = address.flatMap(knownName(of:))
             return RecipientChip(entry: entry, label: name ?? address ?? entry, isValid: address != nil)
         }
     }
@@ -924,11 +933,11 @@ public final class ComposeModel: Identifiable {
         draft = changed
     }
 
-    /// Every address already in the draft, lowercased.
+    /// Every address already in the draft.
     ///
     /// - Returns: The set.
     private func allAddresses() -> Set<String> {
-        Set(AddressField.allCases.flatMap { AddressList.parse(addresses($0)).addresses.map { $0.lowercased() } })
+        Set(AddressField.allCases.flatMap { AddressList.parse(addresses($0)).addresses })
     }
 
     /// The text of an address field.

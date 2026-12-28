@@ -44,7 +44,7 @@ extension ComposeModel {
     var zenRecipients: String {
         let typed: String = typing(in: .to).trimmingCharacters(in: .whitespaces)
         let last: String? = AddressList.address(in: typed)
-        let labels: [String] = chips(in: .to).map(\.label) + [last.map { knownNames[$0.lowercased()] ?? $0 }].compactMap { $0 }
+        let labels: [String] = chips(in: .to).map(\.label) + [last.map { knownName(of: $0) ?? $0 }].compactMap { $0 }
         guard let first = labels.first else {
             return "No recipients"
         }
