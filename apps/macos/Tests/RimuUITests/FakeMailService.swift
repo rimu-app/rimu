@@ -415,7 +415,7 @@ final class FakeMailService: MailService, @unchecked Sendable {
     /// The error `searchSorted` throws, if set.
     private var searchError: Error?
     /// The blocked senders, lower-cased.
-    private var blockedSenderSet: Set<String> = []
+    private var blockedSenderSet: [String] = []
     /// The error `blockedSenders` and `setSenderBlocked` throw, if set.
     private var blockedSenderError: Error?
     /// Snoozed conversations: thread id to the time they return.
@@ -2782,17 +2782,18 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
-    /// See `MailService.setSenderBlocked(address:blocked:)`: keeps the
-    /// lower-cased address in a set, or throws `blockedSenderError`.
+    /// See `MailService.setSenderBlocked(address:blocked:)`: keeps each
+    /// mailbox once, or throws `blockedSenderError`.
     func setSenderBlocked(address: String, blocked: Bool) throws {
         try recordThrowing("setSenderBlocked") {
             if let blockedSenderError {
                 throw blockedSenderError
             }
-            if blocked {
-                blockedSenderSet.insert(address.lowercased())
-            } else {
-                blockedSenderSet.remove(address.lowercased())
+            let listed: Bool = blockedSenderSet.contains { SenderAddresses.same($0, address) }
+            if blocked, !listed {
+                blockedSenderSet.append(address)
+            } else if !blocked {
+                blockedSenderSet.removeAll { SenderAddresses.same($0, address) }
             }
         }
     }

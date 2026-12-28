@@ -55,7 +55,7 @@ pub struct RenderedMessage {
     pub blocked_trackers: Vec<BlockedTracker>,
     /// Whether remote content was loaded for this rendering, and why.
     pub remote: RemoteState,
-    /// The sender's address, lower-cased: the key of the "always" rule.
+    /// The sender's address, which the "always" rule is for.
     /// `None` when the message has no usable `From` address.
     pub sender: Option<String>,
     /// Whether an "always" rule for the sender applies to this message.
@@ -165,7 +165,7 @@ pub(crate) fn copy_kind(role: Option<MailboxRole>) -> CopyKind {
 /// The remote content rule for one message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SenderRule {
-    /// The sender's address, lower-cased; `None` without a usable `From`.
+    /// The sender's address (`rimu_model::mailbox_as_kept`); `None` without a usable `From`.
     pub(crate) sender: Option<String>,
     /// Whether an "always" rule can apply.
     pub(crate) trust: SenderTrust,
@@ -274,7 +274,7 @@ impl Core {
         let sender = from
             .iter()
             .find_map(|address| address.email.as_deref())
-            .map(|email| email.trim().to_lowercase())
+            .map(rimu_model::mailbox_as_kept)
             .filter(|email| !email.is_empty());
         let Some(email) = sender.as_deref() else {
             return Ok(SenderRule { sender: None, trust: SenderTrust::NoSender, always: false });

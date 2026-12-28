@@ -276,7 +276,7 @@ final class SpamTests: XCTestCase {
         own.fromEmail = nil
         XCTAssertNil(model.senderBlockItem(for: own))
         own.fromEmail = "Deals@Shop.example"
-        XCTAssertEqual(model.blockableSender(of: own), "deals@shop.example")
+        XCTAssertEqual(model.blockableSender(of: own), "Deals@Shop.example")
         XCTAssertEqual(model.senderBlockItem(for: own), .block)
 
         service.failBlockedSenders(with: RimuError.Invalid(message: "disk full"))
@@ -284,6 +284,27 @@ final class SpamTests: XCTestCase {
         XCTAssertNil(model.undo.offer)
         XCTAssertTrue(model.notice?.hasPrefix("Block Sender failed:") ?? false)
         XCTAssertTrue(model.blockedSenders.addresses.isEmpty)
+    }
+
+    /// `Rémi@` is somebody else than the user's `rémi@`: blocking them never names the user's own address.
+    func testBlockSenderKeepsTheSpellingOfTheMailbox() async {
+        let service: FakeMailService = makeService()
+        service.addAccount(id: 3, email: "rémi@example.test")
+        let model: AppModel = await makeModel(service)
+        var row: MessageRow = FakeMailService.row(id: 1, read: true)
+        row.fromEmail = "rémi@Example.test"
+        XCTAssertNil(model.senderBlockItem(for: row), "the user's own")
+        row.fromEmail = "Rémi@example.test"
+        let sender: String? = model.blockableSender(of: row)
+        XCTAssertEqual(sender, "Rémi@example.test")
+
+        await model.setSenderBlocked("Rémi@example.test", blocked: true)
+        XCTAssertEqual(service.blockedSenderList, ["Rémi@example.test"])
+        XCTAssertEqual(model.senderBlockItem(for: row), .unblock)
+        XCTAssertFalse(model.blockedSenders.isBlocked("rémi@example.test"))
+        XCTAssertFalse(model.blockedSenders.isBlocked("Re\u{301}mi@example.test"))
+        await model.perform(.undo)
+        XCTAssertEqual(service.blockedSenderList, [])
     }
 
     /// Settings › Rules: Remove unblocks at once with undo in that window; a failure shows the banner.

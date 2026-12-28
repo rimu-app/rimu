@@ -1182,7 +1182,7 @@ impl Rimu {
         Ok(self.core.set_unsubscribe_requested(&address, requested)?)
     }
 
-    /// The senders the user unsubscribed from, lower-cased, ordered by
+    /// The senders the user unsubscribed from, ordered by
     /// address. Returns the list, or a storage error.
     pub fn unsubscribe_requested_senders(&self) -> Result<Vec<String>> {
         Ok(self.core.unsubscribe_requested_senders()?)

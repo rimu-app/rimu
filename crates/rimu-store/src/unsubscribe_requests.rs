@@ -1,71 +1,46 @@
 //! Senders the user unsubscribed from.
 //!
-//! The list is global, not per account, and holds addresses trimmed and
-//! lower-cased, so every lookup ignores case and surrounding spaces. An
-//! entry only records that a request was made (a one-click POST that
+//! The list is global, not per account, and holds mailboxes: see
+//! `sender_list`. An entry only records that a request was made (a one-click POST that
 //! succeeded, or an unsubscribe message queued); whether the sender stops is
 //! up to the sender.
 
-use rusqlite::params;
-
 use crate::db::Store;
 use crate::error::Result;
-
-/// The form an address is stored and looked up in.
-///
-/// Input: an address as typed or as read from a message. Returns it trimmed
-/// and lower-cased.
-fn key(email: &str) -> String {
-    email.trim().to_lowercase()
-}
+use crate::sender_list::SenderList;
 
 impl Store {
     /// Record that the user unsubscribed from a sender.
     ///
-    /// Inputs: the sender's address (case and surrounding spaces do not
-    /// matter) and the time of the request, Unix seconds. A second request
+    /// Inputs: the sender's address (in any spelling of its
+    /// mailbox) and the time of the request, Unix seconds. A second request
     /// keeps the first time. Returns whether the sender was not recorded
     /// before.
     pub fn add_unsubscribe_request(&self, email: &str, added_at: i64) -> Result<bool> {
-        self.write(|tx| {
-            Ok(tx.execute(
-                "INSERT OR IGNORE INTO unsubscribe_request (email, added_at) VALUES (?1, ?2)",
-                params![key(email), added_at],
-            )? > 0)
-        })
+        self.write(|tx| SenderList::Unsubscribed.add(tx, email, added_at))
     }
 
     /// Forget an unsubscribe request (for undo).
     ///
-    /// Input: the sender's address (case does not matter). Returns whether
+    /// Input: the sender's address (in any spelling of its mailbox). Returns whether
     /// it was recorded.
     pub fn remove_unsubscribe_request(&self, email: &str) -> Result<bool> {
-        self.write(|tx| Ok(tx.execute("DELETE FROM unsubscribe_request WHERE email = ?1", params![key(email)])? > 0))
+        Ok(self.write(|tx| SenderList::Unsubscribed.remove(tx, email))?.is_some())
     }
 
     /// Whether the user unsubscribed from a sender.
     ///
-    /// Input: the sender's address (case and surrounding spaces do not
-    /// matter). Returns true when it is recorded.
+    /// Input: the sender's address (in any spelling of its
+    /// mailbox). Returns true when it is recorded.
     pub fn is_unsubscribe_requested(&self, email: &str) -> Result<bool> {
-        self.read(|conn| {
-            Ok(conn.query_row(
-                "SELECT EXISTS (SELECT 1 FROM unsubscribe_request WHERE email = ?1)",
-                params![key(email)],
-                |row| row.get(0),
-            )?)
-        })
+        self.read(|conn| SenderList::Unsubscribed.contains(conn, email))
     }
 
     /// Every sender the user unsubscribed from.
     ///
-    /// Returns the addresses, trimmed and lower-cased, ordered by address.
+    /// Returns the addresses, ordered.
     pub fn unsubscribe_requests(&self) -> Result<Vec<String>> {
-        self.read(|conn| {
-            let mut stmt = conn.prepare_cached("SELECT email FROM unsubscribe_request ORDER BY email")?;
-            let rows = stmt.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
-            Ok(rows)
-        })
+        Ok(self.read(|conn| SenderList::Unsubscribed.all(conn))?.into_iter().map(|(email, _)| email).collect())
     }
 }
 

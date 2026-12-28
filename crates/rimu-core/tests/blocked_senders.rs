@@ -211,3 +211,34 @@ fn an_unblocked_sender_is_left_alone_and_undo_restores_the_entry() {
     f.core.restore_blocked_sender(&entry.email, entry.added_at).unwrap();
     assert_eq!(f.core.blocked_senders().unwrap(), vec![entry]);
 }
+
+#[test]
+fn mail_from_the_users_own_address_is_never_blocked() {
+    let mut f = Fixture::new(true);
+    f.core.set_sender_blocked("rémi@example.test", true).unwrap();
+    let other = f.core.store().add_account("other@example.com", "Me").unwrap();
+    f.core.store().add_sender_address(other, "rémi@example.test", "Rémi").unwrap();
+    let own = f.deliver("Rémi <rémi@example.test>", "Note to self", Arrival::New);
+    assert_eq!(f.core.run_pending_rules(f.account).unwrap().blocked, 0);
+    assert_eq!(f.listed(f.inbox), [own]);
+}
+
+/// `Rémi@` and `rémi@` are two people: blocking one leaves the other's mail,
+/// which may be the user's own, where it is.
+#[test]
+fn only_the_mailbox_that_was_blocked_goes_to_junk() {
+    let mut f = Fixture::new(true);
+    f.core.store().add_sender_address(f.account, "rémi@example.test", "Rémi").unwrap();
+    f.core.set_sender_blocked("Rémi@example.test", true).unwrap();
+    assert_eq!(f.core.blocked_senders().unwrap()[0].email, "Rémi@example.test");
+    assert!(!f.core.is_sender_blocked("rémi@example.test").unwrap());
+    let theirs = f.deliver("Rémi <Rémi@example.test>", "Deal", Arrival::New);
+    let own = f.deliver("Rémi <rémi@example.test>", "Note to self", Arrival::New);
+
+    assert_eq!(f.core.run_pending_rules(f.account).unwrap().blocked, 1);
+    assert_eq!(f.listed(f.junk.unwrap()), [theirs]);
+    assert_eq!(f.listed(f.inbox), [own]);
+
+    f.core.set_sender_blocked("rémi@example.test", false).unwrap();
+    assert_eq!(f.core.blocked_senders().unwrap().len(), 1, "the other one was never blocked");
+}

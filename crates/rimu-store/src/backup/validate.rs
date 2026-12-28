@@ -69,7 +69,7 @@ pub(super) fn clean(data: &mut LocalData) -> Result<usize, BackupError> {
     });
     for list in [&mut data.blocked_senders, &mut data.trusted_senders, &mut data.unsubscribe_requests] {
         list.retain_mut(|sender| {
-            sender.email = sender.email.trim().to_lowercase();
+            sender.email = rimu_model::mailbox_as_kept(&sender.email);
             is_address(&sender.email)
         });
     }

@@ -24,6 +24,13 @@ pub fn mailbox_key(address: &str) -> String {
     format!("{}@{domain}", local_part_key(local))
 }
 
+/// Whether two addresses are one mailbox ([`mailbox_key`]).
+///
+/// Inputs: the addresses, in any spelling. Returns whether they are.
+pub fn same_mailbox(one: &str, other: &str) -> bool {
+    mailbox_key(one) == mailbox_key(other)
+}
+
 /// An address as Rimu keeps it: what the user typed, tidied.
 ///
 /// Input: an address. Returns it trimmed, with the domain lower-cased

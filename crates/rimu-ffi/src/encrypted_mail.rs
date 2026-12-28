@@ -118,7 +118,7 @@ pub struct PgpKeyInfo {
     pub key_id: String,
     /// The key's fingerprint, upper-case hex.
     pub fingerprint: String,
-    /// The mail addresses the key names, lower-cased.
+    /// The mail addresses the key names (`rimu_model::mailbox_as_kept`).
     pub emails: Vec<String>,
     /// The public half as an ASCII-armored text file, for "Export Public
     /// Key…".
@@ -294,7 +294,7 @@ impl Rimu {
 /// same mailbox.
 #[uniffi::export]
 pub fn same_mailbox(one: String, other: String) -> bool {
-    rimu_model::mailbox_key(&one) == rimu_model::mailbox_key(&other)
+    rimu_model::same_mailbox(&one, &other)
 }
 
 /// Whether an OpenPGP secret key names a mailbox in one of its user ids:

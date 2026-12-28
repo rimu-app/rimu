@@ -1,78 +1,50 @@
 //! Blocked senders: new Inbox mail from them goes to Junk, unannounced.
 //!
-//! The list is global, not per account. Addresses are kept trimmed and
-//! lower-cased, so every lookup ignores case and surrounding spaces. What
-//! blocking does to arriving mail is decided by the rules step in
-//! `rimu-core`; this module only keeps the list.
-
-use rusqlite::params;
+//! The list is global, not per account, and holds mailboxes: see
+//! `sender_list`. What blocking does to arriving mail is decided by the rules
+//! step in `rimu-core`; this module only keeps the list.
 
 use crate::db::Store;
 use crate::error::Result;
+use crate::sender_list::SenderList;
 
 /// One blocked sender.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockedSender {
-    /// The address, trimmed and lower-cased.
+    /// The address (`rimu_model::mailbox_as_kept`).
     pub email: String,
     /// When it was blocked, Unix seconds.
     pub added_at: i64,
 }
 
-/// The form an address is stored and looked up in.
-///
-/// Input: an address as typed or as read from a message. Returns it trimmed
-/// and lower-cased.
-fn key(email: &str) -> String {
-    email.trim().to_lowercase()
-}
-
 impl Store {
     /// Block a sender.
     ///
-    /// Inputs: the sender's address (case and surrounding spaces do not
-    /// matter) and the time to record, Unix seconds: the current time for a
+    /// Inputs: the sender's address (in any spelling of its
+    /// mailbox) and the time to record, Unix seconds: the current time for a
     /// new block, or the `added_at` of a [`BlockedSender`] that was removed,
     /// to put it back as it was (undo). Blocking a sender twice keeps the
     /// first time. Returns whether the sender was not blocked before.
     pub fn block_sender(&self, email: &str, added_at: i64) -> Result<bool> {
-        self.write(|tx| {
-            Ok(tx.execute(
-                "INSERT OR IGNORE INTO blocked_sender (email, added_at) VALUES (?1, ?2)",
-                params![key(email), added_at],
-            )? > 0)
-        })
+        self.write(|tx| SenderList::Blocked.add(tx, email, added_at))
     }
 
     /// Unblock a sender.
     ///
-    /// Input: the sender's address (case does not matter). Returns the
+    /// Input: the sender's address (in any spelling of its mailbox). Returns the
     /// removed entry, so that it can be put back with its time, or `None`
     /// when the sender was not blocked.
     pub fn unblock_sender(&self, email: &str) -> Result<Option<BlockedSender>> {
-        self.write(|tx| {
-            let mut stmt =
-                tx.prepare_cached("DELETE FROM blocked_sender WHERE email = ?1 RETURNING email, added_at")?;
-            let mut rows = stmt.query(params![key(email)])?;
-            match rows.next()? {
-                Some(row) => Ok(Some(BlockedSender { email: row.get(0)?, added_at: row.get(1)? })),
-                None => Ok(None),
-            }
-        })
+        let removed = self.write(|tx| SenderList::Blocked.remove(tx, email))?;
+        Ok(removed.map(|(email, added_at)| BlockedSender { email, added_at }))
     }
 
     /// Whether a sender is blocked.
     ///
-    /// Input: the sender's address (case and surrounding spaces do not
-    /// matter). Returns true when it is on the list.
+    /// Input: the sender's address (in any spelling of its
+    /// mailbox). Returns true when it is on the list.
     pub fn is_blocked_sender(&self, email: &str) -> Result<bool> {
-        self.read(|conn| {
-            Ok(conn.query_row(
-                "SELECT EXISTS (SELECT 1 FROM blocked_sender WHERE email = ?1)",
-                params![key(email)],
-                |row| row.get(0),
-            )?)
-        })
+        self.read(|conn| SenderList::Blocked.contains(conn, email))
     }
 
     /// Every blocked sender, by address.
@@ -80,13 +52,8 @@ impl Store {
     /// Returns the entries ordered by address, each with the time it was
     /// blocked.
     pub fn blocked_senders(&self) -> Result<Vec<BlockedSender>> {
-        self.read(|conn| {
-            let mut stmt = conn.prepare_cached("SELECT email, added_at FROM blocked_sender ORDER BY email")?;
-            let rows = stmt
-                .query_map([], |row| Ok(BlockedSender { email: row.get(0)?, added_at: row.get(1)? }))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
-        })
+        let listed = self.read(|conn| SenderList::Blocked.all(conn))?;
+        Ok(listed.into_iter().map(|(email, added_at)| BlockedSender { email, added_at }).collect())
     }
 }
 

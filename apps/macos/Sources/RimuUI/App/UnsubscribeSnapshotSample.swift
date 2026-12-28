@@ -66,12 +66,12 @@ enum UnsubscribeSnapshotSample {
             model.reader.toggleUnsubscribe(for: messageID)
             model.reader.unsubscribeFailed = true
         case "requested":
-            model.unsubscribe.requestedSenders.insert(sender)
+            model.unsubscribe.requestedSenders.append(sender)
         case "request-sent":
-            model.unsubscribe.requestedSenders.insert(sender)
+            model.unsubscribe.requestedSenders.append(sender)
             model.undo.announce(UndoOffer(kind: .done, label: UnsubscribeText.requestSent))
         case "email-sent":
-            model.unsubscribe.requestedSenders.insert(sender)
+            model.unsubscribe.requestedSenders.append(sender)
             model.undo.present(UndoOffer(kind: .unsubscribeEmail(outboxID: 0, sender: sender), label: UnsubscribeText.emailSent))
         default:
             // `link`, or an unknown value: the link alone.

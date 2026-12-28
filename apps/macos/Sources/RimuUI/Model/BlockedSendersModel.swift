@@ -8,7 +8,7 @@ import Observation
 @MainActor
 @Observable
 public final class BlockedSendersModel {
-    /// The blocked addresses, lower-cased, A to Z (`SenderFilter.sorted`).
+    /// The blocked addresses, A to Z (`SenderFilter.sorted`).
     /// Settable inside the module for development snapshots' in-memory samples.
     public internal(set) var addresses: [String] = []
     /// The sender whose removal failed, shown as a banner until a removal works.
@@ -44,13 +44,12 @@ public final class BlockedSendersModel {
         self.service = service
     }
 
-    /// Whether an address is blocked (case does not matter).
+    /// Whether an address is blocked, in any spelling of its mailbox (`SenderAddresses.same`).
     ///
     /// - Parameter address: The address.
     /// - Returns: `true` when it is on the list as last read.
     public func isBlocked(_ address: String) -> Bool {
-        let wanted: String = address.trimmingCharacters(in: .whitespaces).lowercased()
-        return addresses.contains { $0.lowercased() == wanted }
+        addresses.contains { SenderAddresses.same($0, address) }
     }
 
     /// Read the list off the main thread and sort it; a failure keeps the old

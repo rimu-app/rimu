@@ -1,5 +1,6 @@
 //! The addresses an account can send from: its own address plus aliases.
 
+use rimu_model::same_mailbox;
 use rusqlite::{params, OptionalExtension};
 
 use crate::addresses::became_own;
@@ -26,16 +27,6 @@ pub struct SenderAddress {
 /// and `rémi@` are two mailboxes).
 pub(crate) fn key(email: &str) -> String {
     rimu_model::mailbox_as_kept(email)
-}
-
-/// Whether two addresses are one mailbox ([`rimu_model::mailbox_key`]):
-/// `bücher.example` and `xn--bcher-kva.example` are one domain, `Rémi@`
-/// and `rémi@` two mailboxes.
-///
-/// Inputs: the two addresses, in any spelling. Returns whether they are
-/// the same mailbox.
-fn same_mailbox(one: &str, other: &str) -> bool {
-    rimu_model::mailbox_key(one) == rimu_model::mailbox_key(other)
 }
 
 /// The alias of an account that is a given mailbox, as it is stored.

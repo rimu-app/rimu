@@ -5,10 +5,13 @@
 //! copy is moved to the account's Junk mailbox through the action queue,
 //! with no undo delay, exactly as the rule action "mark as spam" moves it.
 //! The rules then leave it out. Without a Junk mailbox the message stays in
-//! the Inbox, quiet, and still goes through the rules.
+//! the Inbox, quiet, and still goes through the rules. The user's own
+//! addresses are never blocked, even when the list names one that became the
+//! user's later.
 
 use std::collections::HashSet;
 
+use rimu_model::mailbox_key;
 use rimu_store::{InboxMessage, Mailbox, MailboxRole, Store};
 
 use crate::actions::role_destination;
@@ -30,7 +33,7 @@ pub(crate) struct Screened {
 /// lower-cased). Only the address counts, never the display name; a message
 /// without a From address is never blocked. Returns the answer.
 fn is_from_blocked(message: &InboxMessage, blocked: &HashSet<String>) -> bool {
-    message.from_email.as_deref().is_some_and(|email| blocked.contains(&email.trim().to_lowercase()))
+    message.from_email.as_deref().is_some_and(|email| blocked.contains(&mailbox_key(email)))
 }
 
 /// Handle the waiting messages that come from blocked senders.
@@ -48,7 +51,15 @@ pub(crate) fn screen_blocked(
     mailboxes: &[Mailbox],
     now: i64,
 ) -> Result<Screened> {
-    let blocked: HashSet<String> = store.blocked_senders()?.into_iter().map(|sender| sender.email).collect();
+    let mut blocked: HashSet<String> =
+        store.blocked_senders()?.iter().map(|sender| mailbox_key(&sender.email)).collect();
+    if !blocked.is_empty() {
+        for account in store.accounts()? {
+            for own in store.sender_addresses(account.id)? {
+                blocked.remove(&mailbox_key(&own.email));
+            }
+        }
+    }
     if blocked.is_empty() {
         return Ok(Screened { rest: pending, moved: 0 });
     }

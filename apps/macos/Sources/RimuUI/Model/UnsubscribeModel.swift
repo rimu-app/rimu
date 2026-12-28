@@ -33,8 +33,8 @@ public final class UnsubscribeModel {
     /// The offers of the messages asked about so far; a message without one is absent.
     /// Settable inside the module for development snapshots' in-memory samples.
     public internal(set) var offers: [UInt64: UnsubscribeOffer] = [:]
-    /// The senders a request was sent to, lower-cased.
-    public internal(set) var requestedSenders: Set<String> = []
+    /// The senders a request was sent to.
+    public internal(set) var requestedSenders: [String] = []
     /// The messages whose request is being sent now (their button does nothing meanwhile).
     public internal(set) var sending: Set<UInt64> = []
 
@@ -56,7 +56,7 @@ public final class UnsubscribeModel {
         guard let offer = offers[messageID] else {
             return nil
         }
-        return requestedSenders.contains(offer.sender.lowercased()) ? .requested : .link(offer)
+        return requestedSenders.contains { SenderAddresses.same($0, offer.sender) } ? .requested : .link(offer)
     }
 
     /// What a message's open popover shows.
@@ -76,7 +76,7 @@ public final class UnsubscribeModel {
     public func load() async {
         let service: MailService = self.service
         if let loaded = try? await Background.run({ try service.unsubscribeRequestedSenders() }) {
-            requestedSenders = Set(loaded.map { $0.lowercased() })
+            requestedSenders = loaded
         }
     }
 
@@ -102,10 +102,9 @@ public final class UnsubscribeModel {
     ///   - sender: The sender's address.
     ///   - requested: Whether a request is out.
     func mark(_ sender: String, requested: Bool) {
+        requestedSenders.removeAll { SenderAddresses.same($0, sender) }
         if requested {
-            requestedSenders.insert(sender.lowercased())
-        } else {
-            requestedSenders.remove(sender.lowercased())
+            requestedSenders.append(sender)
         }
     }
 }

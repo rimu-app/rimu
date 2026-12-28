@@ -6,7 +6,7 @@ import RimuCore
 /// goes to Spam when Rimu receives it; mail already here stays.
 extension AppModel {
     /// The address "Block Sender" would act on for a row: the sender of the
-    /// message the row shows, lower-cased. None when that sender is unknown
+    /// message the row shows, as the row has it. None when that sender is unknown
     /// or is one of the user's own addresses, which are never offered.
     ///
     /// - Parameter row: The row.
@@ -17,7 +17,7 @@ extension AppModel {
         else {
             return nil
         }
-        return email.lowercased()
+        return email
     }
 
     /// The menu's sender line for a row.

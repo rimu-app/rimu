@@ -64,7 +64,7 @@ pub enum UnsubscribeMethod {
 /// What unsubscribing from a message's sender would do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsubscribeOffer {
-    /// The message's `From` address, lower-cased.
+    /// The message's `From` address (`rimu_model::mailbox_as_kept`).
     pub sender: String,
     /// The user's address the message was sent to, when it is one of the
     /// holding account's own addresses; otherwise that account's default
@@ -132,8 +132,7 @@ impl Core {
         let [from] = parsed.from.as_slice() else {
             return Ok(None);
         };
-        let Some(sender) = from.email.as_deref().map(|email| email.trim().to_lowercase()).filter(|e| !e.is_empty())
-        else {
+        let Some(sender) = from.email.as_deref().map(rimu_model::mailbox_as_kept).filter(|e| !e.is_empty()) else {
             return Ok(None);
         };
         for (_, role) in self.store().mailboxes_of(doc_id)? {
@@ -145,10 +144,7 @@ impl Core {
         let account_id = self.store().message_account(doc_id)?;
         let account = self.store().account(account_id)?;
         let host = account.imap.as_ref().map(|(host, _)| host.as_str());
-        // Whether it is the user's own mail is asked about the address
-        // as written: the user's `Rémi@` is not the mailbox `rémi@`.
-        let written = from.email.as_deref().unwrap_or_default();
-        if self.is_own_address(written)? {
+        if self.is_own_address(&sender)? {
             return Ok(None);
         }
         let sender_verified = sender_verified(&raw, host, &sender);
@@ -249,8 +245,7 @@ impl Core {
         Ok(())
     }
 
-    /// Every sender the user unsubscribed from, lower-cased, ordered by
-    /// address. Returns the list, or a store error.
+    /// Every sender the user unsubscribed from, ordered by address. Returns the list, or a store error.
     pub fn unsubscribe_requested_senders(&self) -> Result<Vec<String>> {
         Ok(self.store().unsubscribe_requests()?)
     }

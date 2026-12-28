@@ -404,6 +404,22 @@ final class UnsubscribeTests: XCTestCase {
 
     // MARK: Remembered
 
+    /// A request to `Rémi@` says nothing about `rémi@`.
+    func testARequestIsRememberedForTheMailbox() async {
+        let unsubscribe: UnsubscribeModel = UnsubscribeModel(service: FakeMailService())
+        for (id, sender) in [(1, "Rémi@example.test"), (2, "rémi@example.test")] as [(UInt64, String)] {
+            unsubscribe.offers[id] = UnsubscribeOffer(
+                sender: sender, ownAddress: "me@example.com", method: .email(address: "leave@example.test"), senderVerified: true)
+        }
+        unsubscribe.mark("Rémi@Example.test", requested: true)
+        XCTAssertEqual(unsubscribe.state(for: 1), .requested)
+        XCTAssertNotEqual(unsubscribe.state(for: 2), .requested)
+        unsubscribe.mark("rémi@example.test", requested: false)
+        XCTAssertEqual(unsubscribe.state(for: 1), .requested)
+        unsubscribe.mark("Rémi@example.test", requested: false)
+        XCTAssertNotEqual(unsubscribe.state(for: 1), .requested)
+    }
+
     /// The senders a request went to are read at start, in any case.
     func testRequestedSendersAreReadAtStart() async throws {
         let service: FakeMailService = makeService()

@@ -625,7 +625,7 @@ pub struct RenderedBody {
     pub blocked_trackers: Vec<crate::BlockedTracker>,
     /// Whether remote content was loaded for this rendering, and why.
     pub remote: RemoteLoading,
-    /// The sender's address, lower-cased: the key of the "always" rule.
+    /// The sender's address, which the "always" rule is for.
     /// Empty when the message has no usable `From` address.
     pub sender: String,
     /// Whether "Always for this sender" can apply to this message, and if
@@ -1407,7 +1407,7 @@ pub struct SyncSummary {
 /// A sender whose new Inbox mail goes to Junk without a notification.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct BlockedSenderInfo {
-    /// The address, trimmed and lower-cased.
+    /// The address (`rimu_model::mailbox_as_kept`).
     pub address: String,
     /// When it was blocked, Unix seconds; pass it to
     /// [`crate::Rimu::restore_blocked_sender`] to undo an unblock.
@@ -1464,7 +1464,7 @@ impl From<rimu_core::UnsubscribeMethod> for UnsubscribeMethod {
 /// What unsubscribing from a message's sender would do.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct UnsubscribeOffer {
-    /// The sender's address, lower-cased.
+    /// The sender's address (`rimu_model::mailbox_as_kept`).
     pub sender: String,
     /// The user's address the message was sent to, or the account's
     /// default; an unsubscribe message is sent from it.

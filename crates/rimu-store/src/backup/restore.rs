@@ -30,6 +30,7 @@ use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::imap_security::ImapSecurity;
+use crate::sender_list::SenderList;
 use crate::types::AccountId;
 use crate::waiting::{self, SnoozeTied};
 
@@ -305,18 +306,17 @@ impl Restore<'_> {
     /// Add the global lists of senders and the saved searches.
     fn lists(&mut self, data: &LocalData) -> Result<()> {
         let tx = self.tx;
-        let add = |table: &str, senders: &[SenderData], added: &mut usize, there: &mut usize| -> Result<()> {
-            let mut insert = tx.prepare(&format!("INSERT OR IGNORE INTO {table} (email, added_at) VALUES (?1, ?2)"))?;
+        let add = |list: SenderList, senders: &[SenderData], added: &mut usize, there: &mut usize| -> Result<()> {
             for sender in senders {
-                count(insert.execute(params![sender.email, sender.added_at])? > 0, added, there);
+                count(list.add(tx, &sender.email, sender.added_at)?, added, there);
             }
             Ok(())
         };
         let (added, there) = (&mut self.report.added, &mut self.report.already_there);
-        add("blocked_sender", &data.blocked_senders, &mut added.blocked_senders, &mut there.blocked_senders)?;
-        add("remote_sender", &data.trusted_senders, &mut added.trusted_senders, &mut there.trusted_senders)?;
+        add(SenderList::Blocked, &data.blocked_senders, &mut added.blocked_senders, &mut there.blocked_senders)?;
+        add(SenderList::Remote, &data.trusted_senders, &mut added.trusted_senders, &mut there.trusted_senders)?;
         add(
-            "unsubscribe_request",
+            SenderList::Unsubscribed,
             &data.unsubscribe_requests,
             &mut added.unsubscribe_requests,
             &mut there.unsubscribe_requests,

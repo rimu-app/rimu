@@ -54,6 +54,7 @@ mod rules;
 mod saved_searches;
 mod scans;
 mod schema;
+mod sender_list;
 mod sender_logos;
 mod sender_repair;
 mod senders;
