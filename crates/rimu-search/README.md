@@ -10,7 +10,8 @@ matches by word with matches by meaning (`rimu-embed`).
 
 **Order.** By relevance, every message that matches the words comes before every
 message found by meaning alone, and of about equally good matches the newer comes
-first. By date both kinds are mixed.
+first. By date, messages found by meaning alone are listed only when nothing
+matches the words.
 
 **Results explain themselves.** They name the words actually searched, for
 highlighting, and which typed word was corrected to what.

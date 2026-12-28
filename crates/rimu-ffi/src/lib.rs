@@ -967,8 +967,8 @@ impl Rimu {
     /// Inputs: the query, the order, the user's offset from UTC in seconds
     /// (east positive; it decides what `after:today`, `before:yesterday` and
     /// `after:7d` mean), the number of rows to skip and the number to return.
-    /// With a date order the result is one flat list that includes the
-    /// matches by meaning.
+    /// A date order lists the matches by meaning only when nothing matches
+    /// by word.
     pub fn search_sorted(
         &self,
         query: String,
@@ -977,13 +977,8 @@ impl Rimu {
         offset: u32,
         limit: u32,
     ) -> Result<SearchResults> {
-        let order = match sort {
-            SearchSort::Relevance => rimu_core::SortOrder::Relevance,
-            SearchSort::NewestFirst => rimu_core::SortOrder::Date,
-            SearchSort::OldestFirst => rimu_core::SortOrder::DateAscending,
-        };
         let clock = rimu_core::DayClock { now: unix_now(), utc_offset: utc_offset_seconds };
-        let page = self.core.search_sorted(&query, order, clock, limit as usize, offset as usize)?;
+        let page = self.core.search_sorted(&query, sort.into(), clock, limit as usize, offset as usize)?;
         let rows = self.with_places(page.rows.into_iter().map(MessageRow::from).collect())?;
         let corrections =
             page.corrections.into_iter().map(|c| SearchCorrection { typed: c.typed, used: c.used }).collect();
@@ -993,7 +988,7 @@ impl Rimu {
     /// Which of some messages a search finds now, without reading its
     /// results. For rows of a long search whose messages were moved.
     ///
-    /// Inputs: the query and the offset from UTC as for
+    /// Inputs: the query, the order and the offset from UTC as for
     /// [`Rimu::search_sorted`], the message ids, and flags some of them are
     /// taken to have instead of their own, to ask whether the search would
     /// find them if they had not been changed. Returns the rows of
@@ -1002,13 +997,14 @@ impl Rimu {
     pub fn search_among(
         &self,
         query: String,
+        sort: SearchSort,
         utc_offset_seconds: i32,
         message_ids: Vec<u64>,
         assumed: Vec<AssumedFlags>,
     ) -> Result<Vec<MessageRow>> {
         let assumed: Vec<_> = assumed.into_iter().map(Into::into).collect();
         let clock = rimu_core::DayClock { now: unix_now(), utc_offset: utc_offset_seconds };
-        let found = self.core.search_among(&query, clock, &message_ids, &assumed)?;
+        let found = self.core.search_among(&query, sort.into(), clock, &message_ids, &assumed)?;
         self.with_places(found.into_iter().map(MessageRow::from).collect())
     }
 
@@ -2202,7 +2198,9 @@ mod tests {
             rimu.core.ingest(&location, raw.as_bytes()).unwrap();
         }
         while rimu.core.index_pending(10).unwrap() > 0 {}
-        let among = |query: &str, ids: &[u64]| rimu.search_among(query.into(), 0, ids.to_vec(), Vec::new()).unwrap();
+        let among = |query: &str, ids: &[u64]| {
+            rimu.search_among(query.into(), SearchSort::Relevance, 0, ids.to_vec(), Vec::new()).unwrap()
+        };
 
         let mut listed = rimu.search("invoice".into(), 0, 10).unwrap().rows;
         listed.sort_by_key(|row| row.id);
@@ -2211,9 +2209,12 @@ mod tests {
         assert_eq!(among("invoice", &ids), plain);
         assert_eq!(among("invoice", &ids[1..]), plain[1..]);
         let read = AssumedFlags { message_id: ids[0], read: Some(true), starred: None };
-        let if_read = rimu.search_among("invoice is:unread".into(), 0, ids.clone(), vec![read.clone()]).unwrap();
+        let assuming = |query: &str, assumed| {
+            rimu.search_among(query.into(), SearchSort::NewestFirst, 0, ids.clone(), vec![assumed]).unwrap()
+        };
+        let if_read = assuming("invoice is:unread", read.clone());
         assert_eq!(if_read, plain[1..]);
-        let if_read = rimu.search_among("invoice is:read".into(), 0, ids.clone(), vec![read]).unwrap();
+        let if_read = assuming("invoice is:read", read);
         assert_eq!(if_read, plain[..1], "with the flags it really has");
 
         rimu.archive(inbox.0, ids[0]).unwrap();

@@ -1300,6 +1300,17 @@ pub enum SearchSort {
     OldestFirst,
 }
 
+impl From<SearchSort> for rimu_core::SortOrder {
+    /// The core's name for the order.
+    fn from(sort: SearchSort) -> Self {
+        match sort {
+            SearchSort::Relevance => Self::Relevance,
+            SearchSort::NewestFirst => Self::Date,
+            SearchSort::OldestFirst => Self::DateAscending,
+        }
+    }
+}
+
 /// How many messages are kept on this device, without their size on disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct MessageCounts {

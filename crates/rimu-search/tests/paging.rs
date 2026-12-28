@@ -120,7 +120,8 @@ fn pages_reach_every_match_with_search_by_meaning() {
 }
 
 /// Asked about some messages, a search finds the same of them as on all its
-/// pages, also those close in meaning, of which it takes only the closest.
+/// pages in each order, also those close in meaning, of which it takes only
+/// the closest, and by date only when no message has the words.
 #[test]
 fn a_search_asked_about_some_messages_agrees_with_its_pages() {
     let tmp = tempfile::tempdir().unwrap();
@@ -131,27 +132,29 @@ fn a_search_asked_about_some_messages_agrees_with_its_pages() {
     let every: Vec<DocId> = (1..=MATCHES + 5).collect();
     let allow = (1..=MATCHES).filter(|id| id % 4 != 0).collect();
     let stale = Arc::new((1..=MATCHES).filter(|id| id % 10 == 1).collect());
-    let mut by_meaning_alone = 0;
+    let mut by_meaning_alone = [0, 0];
     for query in ["alpha", "alhpa", "topic -beta", "gam", "elsewhere", "(alpha OR gamma)", "account:me", ""] {
         let query = parse_query(query);
         for semantic in [None, Some((&embedder as &dyn Embedder, &store))] {
-            for allow in [None, Some(&allow)] {
+            for (allow, sort) in [None, Some(&allow)].into_iter().flat_map(|allow| ORDERS.map(|sort| (allow, sort))) {
                 let opts = SearchOptions {
+                    sort,
                     limit: 2 * MATCHES as usize,
                     stale: Arc::clone(&stale),
                     ..SearchOptions::default()
                 };
                 let page = index.search_with(&query, allow, semantic, &opts).unwrap();
-                by_meaning_alone += page.hits.iter().filter(|hit| hit.is_meaning_only()).count();
+                by_meaning_alone[usize::from(sort != SortOrder::Relevance)] +=
+                    page.hits.iter().filter(|hit| hit.is_meaning_only()).count();
                 let expected: HashSet<DocId> = page.hits.iter().map(|hit| hit.doc_id).collect();
                 let among =
-                    |ids: &[DocId]| index.search_among(&query, allow, &GroupSets::default(), semantic, &stale, ids);
-                assert_eq!(among(&every).unwrap(), expected, "{query:?}");
+                    |ids: &[DocId]| index.search_among(&query, allow, &GroupSets::default(), semantic, &opts, ids);
+                assert_eq!(among(&every).unwrap(), expected, "{query:?} {sort:?}");
                 for id in (1..=MATCHES + 5).step_by(97) {
-                    assert_eq!(among(&[id]).unwrap().contains(&id), expected.contains(&id), "{query:?} {id}");
+                    assert_eq!(among(&[id]).unwrap().contains(&id), expected.contains(&id), "{query:?} {sort:?} {id}");
                 }
             }
         }
     }
-    assert!(by_meaning_alone > 100, "some are found by meaning alone: {by_meaning_alone}");
+    assert!(by_meaning_alone.iter().all(|&count| count > 100), "found by meaning alone: {by_meaning_alone:?}");
 }

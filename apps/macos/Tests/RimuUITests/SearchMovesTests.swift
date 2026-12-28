@@ -543,6 +543,17 @@ final class SearchMovesTests: XCTestCase {
         }
     }
 
+    /// The question names the order of the results, which decides whether
+    /// mail found by meaning alone is among them.
+    func testAMovedRowIsAskedAboutInTheOrderShown() async {
+        for sort in SearchResultsSort.allCases {
+            let (service, model) = await makeApp()
+            await model.startSorting(by: sort).value
+            await choose(.archive, on: 2, in: model)
+            XCTAssertEqual(service.searchAmongSorts, [sort.core], "\(sort)")
+        }
+    }
+
     /// The search cannot be read again: the rows stay as they are, without a word.
     func testASearchThatCannotBeReadAgain() async {
         let (service, model) = await makeApp()

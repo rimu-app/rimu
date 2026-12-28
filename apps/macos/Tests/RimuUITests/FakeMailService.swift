@@ -1438,15 +1438,26 @@ final class FakeMailService: MailService, @unchecked Sendable {
         }
     }
 
-    /// See `MailService.searchAmong(query:utcOffsetSeconds:messageIds:assumed:)`.
-    /// It fails with `failSearch` as a search does.
+    /// The orders of the `searchAmong` calls so far.
+    private var amongSorts: [SearchSort] = []
+
+    /// The order of each `searchAmong` call.
+    var searchAmongSorts: [SearchSort] {
+        locked { amongSorts }
+    }
+
+    /// See `MailService.searchAmong(query:sort:utcOffsetSeconds:messageIds:assumed:)`.
+    /// It fails with `failSearch` as a search does; the order is kept in `searchAmongSorts`.
     ///
     /// - Returns: The rows of those among the hits of the query.
-    func searchAmong(query: String, utcOffsetSeconds: Int32, messageIds: [UInt64], assumed: [AssumedFlags]) throws -> [MessageRow] {
+    func searchAmong(
+        query: String, sort: SearchSort, utcOffsetSeconds: Int32, messageIds: [UInt64], assumed: [AssumedFlags]
+    ) throws -> [MessageRow] {
         if let error = locked({ searchError }) {
             throw error
         }
         return record("searchAmong") {
+            amongSorts.append(sort)
             let hits: Set<UInt64> = Set(currentHits(query, assuming: assumed))
             return messageIds.filter(hits.contains).compactMap { id in
                 row(id: id, in: confirmedMailbox(of: id)).map { row in

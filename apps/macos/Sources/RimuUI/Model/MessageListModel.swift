@@ -619,13 +619,13 @@ public final class MessageListModel {
     /// - Returns: Those that stay, as they are now; all others leave.
     /// - Throws: The core's error.
     private func stayingMarked(_ missing: Set<UInt64>, in source: ListSource) async throws -> [UInt64: MessageRow] {
-        guard case .search(let query, _) = source else {
+        guard case .search(let query, let sort) = source else {
             return [:]
         }
         let marks: SearchMarks = self.marks
         let marked: [MessageRow] = rows.filter { missing.contains($0.id) && !unsettled.contains($0.id) && marks.before($0.id) != nil }
         let current: [UInt64: MessageRow] = try await stillFound(
-            marked.map(\.id), by: query, assuming: marked.compactMap { marks.before($0.id) })
+            marked.map(\.id), by: query, sort: sort, assuming: marked.compactMap { marks.before($0.id) })
         let mailboxes: [UInt64: Set<Int64>] = Dictionary(marked.map { ($0.id, Set($0.mailboxIds)) }) { first, _ in first }
         return current.filter { id, now in
             marks.hold(for: now) && !now.mailboxIds.isEmpty && Set(now.mailboxIds) == mailboxes[id]
@@ -989,14 +989,14 @@ public final class MessageListModel {
     /// - Returns: The row under the cursor when it left; `nil` when it did
     ///   not, or the list shows something else by then.
     func settle(_ changed: Set<UInt64>) async -> CursorLoss? {
-        guard case .search(let query, _) = source else {
+        guard case .search(let query, let sort) = source else {
             return nil
         }
         unsettled.formUnion(changed)
         // An answer on its way now can be from before the change.
         edits += 1
         let task: Task<CursorLoss?, Never> =
-            settling ?? Task { [generation] in await askAboutUnsettled(in: query, generation: generation) }
+            settling ?? Task { [generation] in await askAboutUnsettled(in: query, sort: sort, generation: generation) }
         settling = task
         return await task.value
     }
@@ -1005,9 +1005,10 @@ public final class MessageListModel {
     ///
     /// - Parameters:
     ///   - query: The search.
+    ///   - sort: Its order.
     ///   - generation: `generation` when it was asked for.
     /// - Returns: See `settle`.
-    private func askAboutUnsettled(in query: String, generation: Int) async -> CursorLoss? {
+    private func askAboutUnsettled(in query: String, sort: SearchResultsSort, generation: Int) async -> CursorLoss? {
         var found: [UInt64: MessageRow]
         var (edits, reload): (Int, Int)
         repeat {
@@ -1016,7 +1017,7 @@ public final class MessageListModel {
             }
             (edits, reload) = (self.edits, shownReload)
             do {
-                found = try await stillFound(rows.map(\.id).filter(unsettled.contains), by: query)
+                found = try await stillFound(rows.map(\.id).filter(unsettled.contains), by: query, sort: sort)
             } catch {
                 if generation == self.generation {
                     settling = nil
@@ -1047,11 +1048,12 @@ public final class MessageListModel {
     /// - Parameters:
     ///   - ids: The messages.
     ///   - query: The search.
+    ///   - sort: Its order.
     ///   - assumed: Flags some of them are taken to have instead of their own.
     /// - Returns: The rows of those found, as they are now, without an excerpt.
     /// - Throws: The core's error.
     private func stillFound(
-        _ ids: [UInt64], by query: String, assuming assumed: [AssumedFlags] = []
+        _ ids: [UInt64], by query: String, sort: SearchResultsSort, assuming assumed: [AssumedFlags] = []
     ) async throws -> [UInt64: MessageRow] {
         guard !ids.isEmpty else {
             return [:]
@@ -1059,7 +1061,8 @@ public final class MessageListModel {
         let service: MailService = self.service
         let zone: Int32 = Int32(TimeZone.current.secondsFromGMT())
         let rows: [MessageRow] = try await Background.run {
-            try service.searchAmong(query: query, utcOffsetSeconds: zone, messageIds: ids, assumed: assumed)
+            try service.searchAmong(
+                query: query, sort: sort.core, utcOffsetSeconds: zone, messageIds: ids, assumed: assumed)
         }
         return Dictionary(rows.map { ($0.id, $0) }) { first, _ in first }
     }

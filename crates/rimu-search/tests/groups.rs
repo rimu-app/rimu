@@ -126,20 +126,39 @@ fn relevance_puts_keyword_hits_before_meaning_only_hits() {
     assert_eq!(res.total, keyword.len() + meaning.len());
 }
 
-/// Date orders stay mixed, but each hit still carries its flag.
+/// By date, messages found by meaning alone do not come between those that
+/// have the words, on any page, and are not counted.
 #[test]
-fn date_orders_are_mixed_with_correct_flags() {
-    let (fx, keyword, meaning) = standard();
-    let newest = fx.search("invoice", SearchMode::Hybrid, SortOrder::Date, 100, 0);
-    assert_eq!(ids(&newest.hits), vec![12, 11, 10, 4, 3, 2, 1]);
-    let oldest = fx.search("invoice", SearchMode::Hybrid, SortOrder::DateAscending, 100, 0);
-    assert_eq!(ids(&oldest.hits), vec![1, 2, 3, 4, 10, 11, 12]);
-    for res in [newest, oldest] {
-        for hit in &res.hits {
-            assert_eq!(hit.is_meaning_only(), meaning.contains(&hit.doc_id), "doc {}", hit.doc_id);
-            assert_eq!(!hit.is_meaning_only(), keyword.contains(&hit.doc_id));
+fn date_orders_list_only_keyword_hits_when_there_are_any() {
+    let (fx, keyword, _) = standard();
+    for (sort, expected) in [(SortOrder::Date, [4, 3, 2, 1]), (SortOrder::DateAscending, [1, 2, 3, 4])] {
+        let whole = fx.search("invoice", SearchMode::Hybrid, sort, 100, 0);
+        assert_eq!(ids(&whole.hits), expected, "{sort:?}");
+        assert!(!whole.hits.iter().any(Hit::is_meaning_only), "{sort:?}");
+        assert_eq!(whole.total, keyword.len(), "{sort:?}");
+        for (offset, id) in expected.into_iter().enumerate() {
+            let page = fx.search("invoice", SearchMode::Hybrid, sort, 1, offset);
+            assert_eq!((ids(&page.hits), page.total), (vec![id], keyword.len()), "{sort:?} at {offset}");
         }
+        let past = fx.search("invoice", SearchMode::Hybrid, sort, 10, keyword.len());
+        assert_eq!((past.hits.len(), past.total), (0, keyword.len()), "{sort:?} past the end");
     }
+}
+
+/// By date, a search whose words no message has lists those found by meaning.
+#[test]
+fn date_orders_list_meaning_hits_when_no_word_matches() {
+    let (fx, _, meaning) = standard();
+    // Close to the look-alikes and in none of the messages.
+    let word = lookalikes(&fx.embedder, "invoice", 4)[3];
+    let newest = fx.search(word, SearchMode::Hybrid, SortOrder::Date, 100, 0);
+    assert!(!newest.hits.is_empty() && newest.hits.iter().all(Hit::is_meaning_only));
+    assert_eq!(newest.total, newest.hits.len());
+    assert!(newest.hits.is_sorted_by(|a, b| a.date >= b.date));
+    let found: BTreeSet<DocId> = newest.hits.iter().map(|hit| hit.doc_id).collect();
+    assert!(meaning.iter().all(|id| found.contains(id)), "{found:?}");
+    let oldest = fx.search(word, SearchMode::Hybrid, SortOrder::DateAscending, 100, 0);
+    assert_eq!(ids(&oldest.hits), newest.hits.iter().rev().map(|hit| hit.doc_id).collect::<Vec<_>>());
 }
 
 /// Keyword-only mode never reports meaning-only hits.

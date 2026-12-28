@@ -54,24 +54,15 @@ fn msg(id: DocId, from: &str, to: &str, subject: &str, body: &str) -> IndexDoc {
     }
 }
 
-/// The ids found for `query`, sorted, in each order that uses meaning.
-fn found(index: &SearchIndex, store: &VectorStore, query: &str) -> Vec<Vec<DocId>> {
-    [
-        (SearchMode::Hybrid, SortOrder::Relevance),
-        (SearchMode::Hybrid, SortOrder::Date),
-        (SearchMode::Semantic, SortOrder::Relevance),
-    ]
-    .into_iter()
-    .map(|(mode, sort)| {
-        let opts = SearchOptions { mode, sort, ..SearchOptions::default() };
-        let sem = Some((&AllAlike as &dyn Embedder, store));
-        let results = index.search_with(&parse_query(query), None, sem, &opts).unwrap();
-        assert_eq!(results.total, results.hits.len(), "{query} {mode:?} {sort:?}");
-        let mut ids: Vec<DocId> = results.hits.iter().map(|hit| hit.doc_id).collect();
-        ids.sort();
-        ids
-    })
-    .collect()
+/// The ids found for `query` in a mode and an order, sorted.
+fn found(index: &SearchIndex, store: &VectorStore, query: &str, mode: SearchMode, sort: SortOrder) -> Vec<DocId> {
+    let opts = SearchOptions { mode, sort, ..SearchOptions::default() };
+    let sem = Some((&AllAlike as &dyn Embedder, store));
+    let results = index.search_with(&parse_query(query), None, sem, &opts).unwrap();
+    assert_eq!(results.total, results.hits.len(), "{query} {mode:?} {sort:?}");
+    let mut ids: Vec<DocId> = results.hits.iter().map(|hit| hit.doc_id).collect();
+    ids.sort();
+    ids
 }
 
 /// Every operator on text and every quoted phrase filters the messages found
@@ -105,8 +96,12 @@ fn operators_and_phrases_filter_what_is_found_by_meaning() {
         ("money from:anna -subject:travel", &[1]),
     ];
     for (query, expected) in cases {
-        for ids in found(&index, &store, query) {
-            assert_eq!(ids, expected, "{query}");
+        for mode in [SearchMode::Hybrid, SearchMode::Semantic] {
+            assert_eq!(found(&index, &store, query, mode, SortOrder::Relevance), expected, "{query} {mode:?}");
         }
+        // By date, those found by meaning are listed when nothing matches by word.
+        let by_word = found(&index, &store, query, SearchMode::Lexical, SortOrder::Date);
+        let by_date = if by_word.is_empty() { expected } else { &by_word };
+        assert_eq!(found(&index, &store, query, SearchMode::Hybrid, SortOrder::Date), by_date, "{query} by date");
     }
 }
