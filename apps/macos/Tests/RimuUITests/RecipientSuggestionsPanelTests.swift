@@ -113,6 +113,19 @@ final class RecipientSuggestionsPanelTests: XCTestCase {
         XCTAssertTrue(picked.isEmpty)
     }
 
+    /// People in the draft already do not take the place of others.
+    func testPeopleInTheDraftDoNotShortenTheList() async {
+        let service: FakeMailService = FakeMailService()
+        service.setAddressBook((1...16).map { Person(name: "Pat \($0)", email: "pat\($0)@example.org") })
+        let suggester: RecipientSuggester = RecipientSuggester(service: service, debounce: .zero)
+        suggester.update(field: .cc, token: "pat", exclude: (1...8).map { "PAT\($0)@example.org" })
+        await suggester.task?.value
+        XCTAssertEqual(suggester.suggestions.map(\.email), (9...14).map { "pat\($0)@example.org" })
+        suggester.update(field: .cc, token: "pat", exclude: ["pat2@example.org"])
+        await suggester.task?.value
+        XCTAssertEqual(suggester.suggestions.map(\.email), [1, 3, 4, 5, 6, 7].map { "pat\($0)@example.org" })
+    }
+
     /// Names wider than the card do not widen it or its rows: the card stays
     /// `RecipientSuggestionsView.width` wide, and a row offered the room
     /// inside the card's padding takes no more than that (the name is cut

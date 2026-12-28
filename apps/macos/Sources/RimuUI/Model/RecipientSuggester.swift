@@ -93,7 +93,8 @@ public final class RecipientSuggester {
         reveals += 1
         let service: MailService = self.service
         let delay: Duration = debounce
-        let limit: UInt32 = Self.limit
+        // Those left out must not take the place of others.
+        let limit: UInt32 = Self.limit + UInt32(exclude.count)
         task = Task { @MainActor [weak self] in
             do {
                 try await Task.sleep(for: delay)
@@ -107,9 +108,10 @@ public final class RecipientSuggester {
                 return
             }
             self.field = field
-            self.suggestions = people.filter { person in
+            let others: [Person] = people.filter { person in
                 !person.email.isEmpty && !exclude.contains { SenderAddresses.same($0, person.email) }
             }
+            self.suggestions = Array(others.prefix(Int(Self.limit)))
             self.highlighted = 0
             self.reveals += 1
             self.answeredToken = typed
