@@ -477,12 +477,7 @@ pub struct ContactDetails {
 impl From<Contact> for ContactDetails {
     /// Convert the store's record.
     fn from(contact: Contact) -> Self {
-        Self {
-            name: contact.name,
-            received: contact.received,
-            sent: contact.sent,
-            last_message: contact.last_message,
-        }
+        Self { name: contact.name, received: contact.received, sent: contact.sent, last_message: contact.last_message }
     }
 }
 

@@ -89,13 +89,12 @@ pub use translation::{
     InstalledTranslationModel, TranslatedBody, TranslationDownload, TranslationDownloadListener, TranslationNeed,
 };
 pub use types::{
-    AccountInfo, AssumedFlags, AttachmentFile, AttachmentInfo, AuthMethod, ContactDetails, CoreEvent,
-    DeliverySummary, DraftEntry, DraftFile, DraftInfo, EmbedProgress, ImapSecurity, InlineImage, ListFilter,
-    MailboxInfo, MailboxKind, MessageCounts, MessageDetailsInfo, MessageLayout, MessageRow, OriginalFile,
-    OutboxEntry, OutboxStatus, OutgoingMessage, Person, QuotedDocument, QuotedKind, RemovedAccount, RenderedBody,
-    SearchCorrection, SearchResults, SearchSort, SenderAddressInfo, SenderTrust, ServerInfo, SignatureChoices,
-    SignaturePosition, SmartMailbox, SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary, TakenBack,
-    UndeliveredMessage, UnsentMessage,
+    AccountInfo, AssumedFlags, AttachmentFile, AttachmentInfo, AuthMethod, ContactDetails, CoreEvent, DeliverySummary,
+    DraftEntry, DraftFile, DraftInfo, EmbedProgress, ImapSecurity, InlineImage, ListFilter, MailboxInfo, MailboxKind,
+    MessageCounts, MessageDetailsInfo, MessageLayout, MessageRow, OriginalFile, OutboxEntry, OutboxStatus,
+    OutgoingMessage, Person, QuotedDocument, QuotedKind, RemovedAccount, RenderedBody, SearchCorrection, SearchResults,
+    SearchSort, SenderAddressInfo, SenderTrust, ServerInfo, SignatureChoices, SignaturePosition, SmartMailbox,
+    SmartMailboxInfo, SnippetPart, StorageStats, SyncSummary, TakenBack, UndeliveredMessage, UnsentMessage,
 };
 
 uniffi::setup_scaffolding!();
