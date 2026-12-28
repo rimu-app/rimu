@@ -62,7 +62,8 @@ final class VimEditorTests: XCTestCase {
                     try press("r", modifiers: .control)
                 default:
                     // Deliberate fallback: every other character is a key that types it.
-                    try press(String(key), modifiers: key.isUppercase ? .shift : [])
+                    let position: ShortcutCharacters.Press? = Self.position(of: String(key))
+                    try press(String(key), modifiers: position?.shift ?? key.isUppercase ? .shift : [])
                 }
             }
         }
@@ -71,10 +72,22 @@ final class VimEditorTests: XCTestCase {
         ///
         /// - Parameters:
         ///   - key: What it types.
-        ///   - keyCode: Its key code, where that matters.
+        ///   - keyCode: Its key code; `nil` for that of the U.S. layout.
         ///   - modifiers: The modifiers.
-        func press(_ key: String, keyCode: Int = kVK_ANSI_E, modifiers: NSEvent.ModifierFlags) throws {
-            window.firstResponder?.keyDown(with: try VimEditorTests.event(key, keyCode: keyCode, modifiers: modifiers, in: window))
+        func press(_ key: String, keyCode: Int? = nil, modifiers: NSEvent.ModifierFlags) throws {
+            let code: Int = keyCode ?? Self.position(of: key).map { Int($0.keyCode) } ?? kVK_ANSI_E
+            window.firstResponder?.keyDown(with: try VimEditorTests.event(key, keyCode: code, modifiers: modifiers, in: window))
+        }
+
+        /// Where a character is in the U.S. layout. Under a layout of another
+        /// script, which the Mac may be set to while the tests run, signs go by it.
+        ///
+        /// - Parameter key: The character.
+        /// - Returns: Its key with or without Shift; `nil` when that layout does not have it.
+        private static func position(of key: String) -> ShortcutCharacters.Press? {
+            USKeyPositions.keyCodes.flatMap { code in
+                [false, true].map { ShortcutCharacters.Press(keyCode: code, shift: $0, capsLock: false) }
+            }.first { USKeyPositions.characters(for: $0) == key }
         }
 
         /// The text with the selection's ends as `|`, one for a cursor.
