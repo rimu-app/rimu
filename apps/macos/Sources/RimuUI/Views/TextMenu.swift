@@ -20,6 +20,8 @@ struct TextMenuRow: Identifiable, Equatable {
     let title: String
     /// The grey text at the right, if any (an example).
     let trailing: String?
+    /// The keycap at the right, if any: the key that does the same.
+    var key: String? = nil
     /// Whether the line carries the menu's check; `nil` in a menu without
     /// a check (the line then has no room for one).
     var checked: Bool? = nil
@@ -36,9 +38,10 @@ struct TextMenuRow: Identifiable, Equatable {
     ///   - id: Its identity.
     ///   - title: Its text.
     ///   - trailing: The grey text at its right, if any.
+    ///   - key: The keycap at its right, if any.
     /// - Returns: The line.
-    static func item(_ id: String, _ title: String, trailing: String? = nil) -> TextMenuRow {
-        TextMenuRow(id: id, kind: .item, title: title, trailing: trailing)
+    static func item(_ id: String, _ title: String, trailing: String? = nil, key: String? = nil) -> TextMenuRow {
+        TextMenuRow(id: id, kind: .item, title: title, trailing: trailing, key: key)
     }
 
     /// A line of a menu that marks its current choice with a check.
@@ -87,7 +90,7 @@ struct TextMenuRow: Identifiable, Equatable {
 /// 1 pt border/subtle, the Popover shadow, padding 4 inside the border;
 /// lines 28 high (padding 5/8, radius 5, Body, text/primary), the
 /// highlighted one on bg/hover, an example at the right in Caption
-/// text/tertiary 8 from the title; a separator is 9 high with a 1 pt
+/// text/tertiary 8 from the title, or a key's keycap; a separator is 9 high with a 1 pt
 /// border/subtle line inset 8; a note is a line in text/tertiary. In a menu
 /// with a check ("Image size menu" 590:76377) every line ends with a 14 pt
 /// place for it, 8 from the text, and the current choice has the check
@@ -184,7 +187,8 @@ struct TextMenuCard: View {
             }
         }
         .menuItemAccessibility(
-            title: row.title, trailing: row.trailing, selected: highlighted == row.id, checked: row.checked ?? false,
+            title: row.title, trailing: row.trailing ?? row.key.map(MenuAccessibility.spokenKey),
+            selected: highlighted == row.id, checked: row.checked ?? false,
             focusOnOpen: row.id == (highlighted ?? rows.first { $0.isChoosable }?.id))
     }
 
@@ -207,6 +211,9 @@ struct TextMenuCard: View {
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textTertiary)
                     .lineLimit(1)
+            }
+            if let key = row.key {
+                Keycap(text: key)
             }
             if let checked = row.checked {
                 ZStack {

@@ -81,10 +81,10 @@ extension AppModel {
     /// menu or popover of the main window is open (`WindowOverlay`: they
     /// take the keys, and a key meant for one must never act on the
     /// conversation behind it), while a saved search or a folder is
-    /// being named in the sidebar (Return and Esc are the field's), and
-    /// while a question or a window is about to come in front.
+    /// being named in the sidebar (Return and Esc are the field's), while
+    /// recipients of a reply are dragged (Esc puts them back), and while a question or a window is about to come in front.
     public var suspendsWindowShortcuts: Bool {
-        isCovered || isAboutToBeCovered(mainWindow)
+        isCovered || isDraggingRecipients || isAboutToBeCovered(mainWindow)
     }
 
     /// Whether something that takes the keys is open over the main window.

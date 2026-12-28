@@ -73,8 +73,8 @@ final class TextMenuPanel {
             close()
             return
         }
-        close()
         guard let parent = anchor.window else {
+            close()
             return
         }
         let anchorFrame: CGRect = parent.convertToScreen(anchor.convert(anchor.bounds, to: nil))
@@ -88,10 +88,43 @@ final class TextMenuPanel {
         let above: CGRect = CGRect(
             x: placement.frame.minX, y: anchorFrame.maxY + Self.gap, width: placement.frame.width, height: placement.frame.height)
         let frame: CGRect = menu.opensAbove && above.maxY <= bounds.maxY ? above : placement.frame
+        show(menu, highlighted: highlighted, in: parent, opener: anchorFrame, frame: frame)
+    }
+
+    /// Open a right-click menu at the pointer, leftwards or upwards where it
+    /// would leave the window; another open menu closes.
+    ///
+    /// - Parameters:
+    ///   - menu: The menu.
+    ///   - point: The pointer in the window, from the top left.
+    ///   - window: The window; without one nothing opens.
+    func open(_ menu: Menu, at point: CGPoint, in window: NSWindow?) {
+        guard let window, let content = window.contentView else {
+            close()
+            return
+        }
+        let size: CGSize = CGSize(width: menu.width, height: TextMenuCard.height(of: menu.rows))
+        let corner: CGPoint = RowMenu.origin(click: point, size: size, in: content.bounds.size)
+        let bottomLeft: CGPoint = window.convertPoint(
+            toScreen: CGPoint(x: corner.x, y: content.bounds.height - corner.y - size.height))
+        // No control: every click outside the card goes on to what it hits.
+        show(menu, highlighted: nil, in: window, opener: .null, frame: CGRect(origin: bottomLeft, size: size))
+    }
+
+    /// Put a menu on the screen.
+    ///
+    /// - Parameters:
+    ///   - menu: The menu.
+    ///   - highlighted: The line highlighted at first.
+    ///   - parent: Its window.
+    ///   - opener: The frame of the control it belongs to, on the screen.
+    ///   - frame: The card's frame on the screen.
+    private func show(_ menu: Menu, highlighted: String?, in parent: NSWindow, opener: CGRect, frame: CGRect) {
+        close()
         self.menu = menu
         self.highlighted = highlighted
         self.parent = parent
-        openerFrame = anchorFrame
+        openerFrame = opener
         cardFrame = frame
 
         let margin: NSEdgeInsets = RecipientSuggestionsPanelController.shadowMargin

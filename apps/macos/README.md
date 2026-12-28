@@ -43,6 +43,9 @@ Remote images are blocked until you allow them, and known trackers always are.
 In dark mode, mail made for a white page is darkened too. Simplify shows a
 message in your own font, without the sender's layout.
 
+Rest the pointer on a name to see the last message and how much mail you
+exchanged. This comes from the mail on your Mac; nothing is looked up.
+
 Rimu can translate a message on your Mac, with a language model you download
 once. Attachments open in Quick Look, except files that can run code: those can
 only be saved.
@@ -74,6 +77,9 @@ you turn it on, which downloads a model of 487 MB.
 You write in Markdown, and Rimu sends formatted mail. The message you answer or
 forward keeps its layout. Drafts are saved as you write and copied to the
 server. Templates hold text, a subject and files.
+
+Recipients can be dragged between To, Cc and Bcc, or moved with
+[keys](../../docs/shortcuts.md#while-writing) and the right-click menu.
 
 Replies start under the conversation. Settings › General can open them in a
 window of their own instead, or in Zen, which shows the text with little around

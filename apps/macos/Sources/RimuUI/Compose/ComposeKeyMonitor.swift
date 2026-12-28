@@ -101,6 +101,9 @@ final class ComposeKeyMonitor {
     }
     /// The shortcut preset in use.
     var preset: KeymapPreset = .gmail
+    /// Called first for the keys of the recipients in an address field;
+    /// returns whether it used the key.
+    var recipientKey: (@MainActor (RecipientKeyPress) -> Bool)?
     /// Keeps the keys meant for an editor that a command is opening, this
     /// window's or another one, and types those for this one into its text.
     let held: HeldKeyDelivery = HeldKeyDelivery()
@@ -126,6 +129,11 @@ final class ComposeKeyMonitor {
                 }
                 guard !InputMethodKeys.own(event, in: window) else {
                     return false
+                }
+                if let press: RecipientKeyPress = RecipientKeyPress.from(event, in: window),
+                    self?.recipientKey?(press) == true
+                {
+                    return true
                 }
                 guard
                     let key = ComposeKey.from(
