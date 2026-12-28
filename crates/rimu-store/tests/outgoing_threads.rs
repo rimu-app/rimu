@@ -647,7 +647,8 @@ fn everybody_counts_once_whatever_the_servers_copy_names() {
     };
     let anna: &[&str] = &["anna@example.com"];
     let olga: &[&str] = &["olga@example.com"];
-    for (named, blind) in [(anna, olga), (anna, &[][..]), (&[], &[]), (&[], olga)] {
+    let myself: &[&str] = &["me@example.com"];
+    for (named, blind) in [(anna, olga), (anna, &[][..]), (&[], &[]), (&[], olga), (myself, &[])] {
         for alias_removed in [false, true] {
             let name = format!("To {named:?}, Bcc {blind:?}, alias removed: {alias_removed}");
             let dir = tempfile::tempdir().unwrap();
@@ -656,7 +657,10 @@ fn everybody_counts_once_whatever_the_servers_copy_names() {
             store.add_sender_address(account, "sales@example.com", "Sales").unwrap();
             let sent = store.upsert_mailbox(account, "Sent", Some(MailboxRole::Sent)).unwrap();
             let archive = store.upsert_mailbox(account, "Archive", Some(MailboxRole::Archive)).unwrap();
-            let rcpt = ["anna@example.com".to_string(), "olga@example.com".to_string()];
+            let to_myself = named == myself;
+            let written_to = if to_myself { myself } else { anna };
+            let rcpt = if to_myself { &[myself[0]][..] } else { &[anna[0], olga[0]] };
+            let rcpt: Vec<String> = rcpt.iter().map(|email| email.to_string()).collect();
             let outgoing = NewOutgoing {
                 account,
                 raw: b"mine",
@@ -680,14 +684,15 @@ fn everybody_counts_once_whatever_the_servers_copy_names() {
             let entry = store.enqueue_outgoing(&outgoing, 0, 0).unwrap();
             assert!(store.claim_outgoing(entry).unwrap());
             store.ingest(&copy(archive), b"X-Kept: yes\r\n\r\nmine", &mine(named, blind)).unwrap();
-            store.file_sent_locally(account, entry, b"mine", &mine(anna, &[])).unwrap();
+            store.file_sent_locally(account, entry, b"mine", &mine(written_to, &[])).unwrap();
             assert!(store.mark_outgoing_sent(entry, false).unwrap());
             if alias_removed {
                 store.remove_sender_address(account, "sales@example.com").unwrap();
             }
-            store.ingest(&copy(sent), b"mine", &mine(anna, &[])).unwrap();
+            store.ingest(&copy(sent), b"mine", &mine(written_to, &[])).unwrap();
             let counted = |email: &str| store.contact(email).unwrap().map_or(0, |who| who.sent);
-            assert_eq!((counted("anna@example.com"), counted("olga@example.com")), (1, 1), "{name}");
+            let each = u32::from(!to_myself);
+            assert_eq!((counted("anna@example.com"), counted("olga@example.com")), (each, each), "{name}");
             assert_eq!(store.contact("sales@example.com").unwrap(), None, "{name}");
         }
     }
