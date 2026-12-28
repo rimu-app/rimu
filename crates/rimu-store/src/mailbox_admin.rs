@@ -51,6 +51,9 @@ struct AdminState {
     epoch: u64,
     /// Changes started and not yet ended.
     in_flight: u32,
+    /// Whether a Drafts mailbox turned out to be another kind, so that its
+    /// mail may be no drafts after all.
+    drafts_changed: bool,
 }
 
 /// What a sync pass saw of an account's folder changes when it read the
@@ -115,9 +118,6 @@ pub struct AppliedListing {
     /// Whether a folder change was under way or happened since the pass
     /// read its mailboxes, so nothing was retired or added.
     pub stale: bool,
-    /// Whether a Drafts mailbox turned out to be another kind: its mail may
-    /// be no drafts after all.
-    pub drafts_changed: bool,
 }
 
 /// One folder a delete would take, and which mailbox it was then.
@@ -318,20 +318,14 @@ impl Store {
                 let state = admin.accounts.get(&account.0).copied().unwrap_or_default();
                 state.in_flight > 0 || state.epoch != seen.0
             };
-            let drafts: Vec<String> = tx
-                .prepare_cached("SELECT name FROM mailbox WHERE account_id = ?1 AND role = 'drafts'")?
-                .query_map([account.0], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            let drafts_changed = listed.iter().any(|mailbox| {
-                mailbox.role != Some(MailboxRole::Drafts) && drafts.iter().any(|name| name == mailbox.name)
-            });
+            self.note_former_drafts(tx, account, listed)?;
             if !stale {
                 let retired = self.retire_in(tx, gone)?;
                 let mut mailboxes = Vec::with_capacity(listed.len());
                 for mailbox in listed {
                     mailboxes.push(Some(upsert_listed(tx, account, mailbox.name, mailbox.role, mailbox.delimiter)?));
                 }
-                return Ok(AppliedListing { retired, mailboxes, stale, drafts_changed });
+                return Ok(AppliedListing { retired, mailboxes, stale });
             }
             let mut mailboxes = Vec::with_capacity(listed.len());
             for mailbox in listed {
@@ -349,7 +343,7 @@ impl Store {
                     .optional()?;
                 mailboxes.push(id.map(MailboxId));
             }
-            Ok(AppliedListing { retired: Vec::new(), mailboxes, stale, drafts_changed })
+            Ok(AppliedListing { retired: Vec::new(), mailboxes, stale })
         })
     }
 
@@ -363,11 +357,40 @@ impl Store {
     /// the next sync pass ([`Store::apply_listing`]).
     pub fn record_listing(&self, account: AccountId, listed: &[ListedMailbox<'_>]) -> Result<()> {
         self.write(|tx| {
+            self.note_former_drafts(tx, account, listed)?;
             for mailbox in listed {
                 upsert_listed(tx, account, mailbox.name, mailbox.role, mailbox.delimiter)?;
             }
             Ok(())
         })
+    }
+
+    /// Remember that a listing has a stored Drafts mailbox as another kind.
+    ///
+    /// Inputs: the transaction, the account and the listing, before it is
+    /// recorded. For [`Store::take_drafts_changed`].
+    fn note_former_drafts(&self, tx: &Transaction<'_>, account: AccountId, listed: &[ListedMailbox<'_>]) -> Result<()> {
+        let drafts = tx
+            .prepare_cached("SELECT name FROM mailbox WHERE account_id = ?1 AND role = 'drafts'")?
+            .query_map([account.0], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        let is_former = |mailbox: &ListedMailbox<'_>| {
+            mailbox.role != Some(MailboxRole::Drafts) && drafts.iter().any(|name| name == mailbox.name)
+        };
+        if listed.iter().any(is_former) {
+            self.admin().accounts.entry(account.0).or_default().drafts_changed = true;
+        }
+        Ok(())
+    }
+
+    /// Whether a Drafts mailbox of an account became another kind since this
+    /// was last asked.
+    ///
+    /// Input: the account. For a sync pass that has read every mailbox: which
+    /// messages are still drafts is known then. Kept in memory only; when the
+    /// app starts, all uncounted mail is looked at anyway.
+    pub fn take_drafts_changed(&self, account: AccountId) -> bool {
+        self.admin().accounts.get_mut(&account.0).is_some_and(|state| std::mem::take(&mut state.drafts_changed))
     }
 
     /// A mailbox and the stored mailboxes below it.

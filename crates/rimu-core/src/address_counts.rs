@@ -6,7 +6,7 @@
 
 use rimu_mime::{no_extract, parse_message};
 use rimu_model::{DocId, ParsedMessage};
-use rimu_store::MessageFile;
+use rimu_store::{AccountId, MessageFile};
 
 use crate::error::Result;
 use crate::stored_sender_repair::{holds_the_header, HEAD_BYTES};
@@ -24,6 +24,19 @@ impl Core {
         let ids = self.store.uncounted_messages(after, max_messages)?;
         self.count_people(&ids)?;
         Ok(ids.last().copied())
+    }
+
+    /// Count the people of an account's stored messages that are not counted yet.
+    ///
+    /// Input: the account. Returns the first error of the store.
+    pub fn count_people_of(&self, account: AccountId) -> Result<()> {
+        let mut after = 0;
+        loop {
+            let ids = self.store.uncounted_messages_of(account, after, 200)?;
+            let Some(&last) = ids.last() else { return Ok(()) };
+            self.count_people(&ids)?;
+            after = last;
+        }
     }
 
     /// Count the people of some stored messages, for example of one that sync

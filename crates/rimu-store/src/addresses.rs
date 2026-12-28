@@ -174,7 +174,7 @@ pub(crate) fn count_people(tx: &Transaction<'_>, message: i64, parsed: &ParsedMe
         .optional()?;
     let Some(account) = account else { return Ok(()) };
     let own = own_mailboxes(tx, account)?;
-    let envelope = take_envelope(tx, account, parsed)?;
+    let envelope = take_envelope(tx, account, message, parsed)?;
     if !envelope.is_empty() {
         return count_delivered(tx, message, parsed, &envelope);
     }
@@ -186,8 +186,11 @@ pub(crate) fn count_people(tx: &Transaction<'_>, message: i64, parsed: &ParsedMe
     }
     let authors = distinct(parsed.from.iter(), &own);
     credit(tx, account, &authors, false, parsed.date)?;
-    let listed = parsed.from.first().and_then(|author| author.email.as_deref()).map(mailbox_key);
-    if authors.iter().any(|(mailbox, _, _)| Some(mailbox) != listed.as_ref()) {
+    // The message's row says as much when it has one author, named at once.
+    let first = parsed.from.first();
+    let listed = first.and_then(|author| author.email.as_deref()).map(mailbox_key);
+    let name = first.and_then(|author| author.name.as_deref());
+    if authors.iter().any(|(mailbox, _, given)| Some(mailbox) != listed.as_ref() || *given != name) {
         note_people(tx, message, &authors)?;
     }
     Counted::Received.store(tx, message)
@@ -204,14 +207,17 @@ pub(crate) fn keep_envelope(
     parsed: &ParsedMessage,
     envelope: &[Address],
 ) -> Result<()> {
-    let counted: Option<i64> = tx
-        .prepare_cached("SELECT id FROM message WHERE account_id = ?1 AND message_id = ?2 AND counted != 0 LIMIT 1")?
-        .query_row(params![account.0, parsed.message_id], |row| row.get(0))
-        .optional()?;
-    if let Some(message) = counted {
-        return count_delivered(tx, message, parsed, envelope);
-    }
     let sender = parsed.from.iter().find_map(|author| author.email.as_deref()).unwrap_or_default();
+    let counted = tx
+        .prepare_cached(
+            "SELECT id, coalesce(from_email, '') FROM message
+             WHERE account_id = ?1 AND (message_id = ?2 OR sent_as = ?2) AND counted != 0",
+        )?
+        .query_map(params![account.0, parsed.message_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
+    if let Some((message, _)) = counted.iter().find(|(_, author)| same_mailbox(author, sender)) {
+        return count_delivered(tx, *message, parsed, envelope);
+    }
     let mut stmt = tx.prepare_cached(
         "INSERT OR IGNORE INTO sent_envelope (account_id, message_id, sender, email) VALUES (?1, ?2, ?3, ?4)",
     )?;
@@ -235,38 +241,24 @@ fn is_kept_for(tx: &Transaction<'_>, account: i64, message_id: &str, parsed: &Pa
     Ok(sender.is_some_and(|sender| authors.any(|author| same_mailbox(author, &sender))))
 }
 
-/// Keep an envelope under the Message-ID the server gave the message instead.
-///
-/// Inputs: the transaction, the account, the Message-ID it was sent with and
-/// the server's copy.
-pub(crate) fn rename_envelope(
-    tx: &Transaction<'_>,
-    account: AccountId,
-    original: &str,
-    parsed: &ParsedMessage,
-) -> Result<()> {
-    if is_kept_for(tx, account.0, original, parsed)? {
-        tx.execute(
-            "UPDATE OR REPLACE sent_envelope SET message_id = ?3 WHERE account_id = ?1 AND message_id = ?2",
-            params![account.0, original, parsed.message_id],
-        )?;
-    }
-    Ok(())
-}
-
 /// Take what [`keep_envelope`] kept for a stored message.
 ///
-/// Inputs: the transaction, the account and the message's parsed form. Returns the
-/// recipients; none when nothing was kept.
-fn take_envelope(tx: &Transaction<'_>, account: i64, parsed: &ParsedMessage) -> Result<Vec<Address>> {
-    if !is_kept_for(tx, account, &parsed.message_id, parsed)? {
-        return Ok(Vec::new());
+/// Inputs: the transaction, the account, the message and its parsed form. It
+/// is kept under the Message-ID the message was sent with, which the server
+/// may have replaced. Returns the recipients; none when nothing was kept.
+fn take_envelope(tx: &Transaction<'_>, account: i64, message: i64, parsed: &ParsedMessage) -> Result<Vec<Address>> {
+    let original: Option<String> =
+        tx.prepare_cached("SELECT sent_as FROM message WHERE id = ?1")?.query_row([message], |row| row.get(0))?;
+    for id in [Some(&parsed.message_id), original.as_ref()].into_iter().flatten() {
+        if is_kept_for(tx, account, id, parsed)? {
+            let kept = tx
+                .prepare_cached("DELETE FROM sent_envelope WHERE account_id = ?1 AND message_id = ?2 RETURNING email")?
+                .query_map(params![account, id], |row| Ok(Address { name: None, email: Some(row.get(0)?) }))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            return Ok(kept);
+        }
     }
-    let kept = tx
-        .prepare_cached("DELETE FROM sent_envelope WHERE account_id = ?1 AND message_id = ?2 RETURNING email")?
-        .query_map(params![account, parsed.message_id], |row| Ok(Address { name: None, email: Some(row.get(0)?) }))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(kept)
+    Ok(Vec::new())
 }
 
 /// Count a message sent from here for everybody it was delivered to.
@@ -568,11 +560,28 @@ impl Store {
     /// Inputs: the id to go on after (0 to begin) and the most ids wanted.
     /// Messages that only exist as drafts are left out. Returns them, ascending.
     pub fn uncounted_messages(&self, after: DocId, limit: usize) -> Result<Vec<DocId>> {
+        self.uncounted(None, after, limit)
+    }
+
+    /// [`Store::uncounted_messages`] of one account.
+    ///
+    /// Inputs: the account, then as there.
+    pub fn uncounted_messages_of(&self, account: AccountId, after: DocId, limit: usize) -> Result<Vec<DocId>> {
+        self.uncounted(Some(account), after, limit)
+    }
+
+    /// [`Store::uncounted_messages`] of one account or of all.
+    fn uncounted(&self, account: Option<AccountId>, after: DocId, limit: usize) -> Result<Vec<DocId>> {
         self.read(|conn| {
-            let sql = format!("SELECT m.id FROM message m WHERE m.id > ?1 AND {COUNTABLE} ORDER BY m.id LIMIT ?2");
+            let sql = format!(
+                "SELECT m.id FROM message m
+                 WHERE m.id > ?1 AND (?3 IS NULL OR m.account_id = ?3) AND {COUNTABLE} ORDER BY m.id LIMIT ?2"
+            );
             let mut stmt = conn.prepare_cached(&sql)?;
             let rows = stmt
-                .query_map([after as i64, limit as i64], |row| row.get::<_, i64>(0).map(|id| id as DocId))?
+                .query_map(params![after as i64, limit as i64, account.map(|account| account.0)], |row| {
+                    row.get::<_, i64>(0).map(|id| id as DocId)
+                })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
         })

@@ -346,3 +346,29 @@ fn deleted_mail_keeps_giving_the_name_and_the_date() {
         );
     }
 }
+
+/// The name of somebody listed twice as an author, once without it, is kept.
+#[test]
+fn a_name_given_the_second_time_is_kept() {
+    for purged in [false, true] {
+        let (_dir, store, inbox) = fixture();
+        let account = store.accounts().unwrap()[0].id;
+        let alpha = |name: &str| addr(name, "alpha@example.test");
+        mail(&store, inbox, 1, alpha("Old Alpha"), Vec::new(), DAY);
+        let author = |uid: u32, from: Vec<Address>| {
+            let date = Some(i64::from(uid) * DAY);
+            let parsed = ParsedMessage { message_id: format!("{uid}@x"), from, date, ..Default::default() };
+            let location = Location { mailbox: inbox, uid, flags: Flags::SEEN, modseq: None };
+            store.ingest(&location, format!("raw {uid}").as_bytes(), &parsed).unwrap();
+        };
+        author(2, vec![alpha(""), alpha("New Alpha")]);
+        if purged {
+            store.remove_copy(inbox, 2).unwrap();
+            assert_eq!(store.purge_orphans(account).unwrap().len(), 1);
+        }
+        author(3, vec![alpha(""), addr("", "sales@example.test")]);
+        store.add_sender_address(account, "sales@example.test", "Sales").unwrap();
+        let who = store.contact("alpha@example.test").unwrap().unwrap();
+        assert_eq!((who.name.as_deref(), who.received), (Some("New Alpha"), 2), "purged: {purged}");
+    }
+}

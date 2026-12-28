@@ -36,9 +36,13 @@ ALTER TABLE contact RENAME TO address;
 -- recipients, 3 its recipients and the blind copies its outbox entry named.
 ALTER TABLE message ADD COLUMN counted INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX message_uncounted ON message (id) WHERE counted = 0;
+-- The Message-ID a message was sent with, when the server gave it another.
+ALTER TABLE message ADD COLUMN sent_as TEXT;
+CREATE INDEX message_sent_as ON message (account_id, sent_as) WHERE sent_as IS NOT NULL;
 
 -- The people a message is counted for, when it is not just the sender in
--- `message.from_email`: the recipients of mail sent, and several authors.
+-- `message.from_email` with its name: the recipients of mail sent, several
+-- authors, and one named only the second time.
 CREATE TABLE message_person (
     message_id INTEGER NOT NULL REFERENCES message(id) ON DELETE CASCADE,
     -- As in `address`.

@@ -4,7 +4,7 @@
 use rimu_model::{DocId, ParsedMessage};
 use rusqlite::{params, OptionalExtension, Transaction};
 
-use crate::addresses::{count_people, remember_gone, rename_envelope};
+use crate::addresses::{count_people, remember_gone};
 use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::outgoing_threads::{
@@ -117,22 +117,21 @@ impl Store {
                     |row| Ok((row.get(0)?, ThreadId(row.get(1)?))),
                 )
                 .optional()?;
+            let original = if uid > 0 { original_message_id(raw) } else { None };
             if existing.is_none() && uid > 0 {
                 if let Some((id, thread, old_hash)) =
                     adopt_local_sent(tx, AccountId(account), &parsed.message_id, &hash.0[..], raw.len())?
                 {
                     existing = Some((id, thread));
                     replaced = Some(old_hash);
-                } else if let Some(original) = original_message_id(raw) {
+                } else if let Some(original) = &original {
                     // The server filed it under an id of its own (Outlook).
                     if let Some((id, thread, old_hash)) =
-                        adopt_local_sent(tx, AccountId(account), &original, &hash.0[..], raw.len())?
+                        adopt_local_sent(tx, AccountId(account), original, &hash.0[..], raw.len())?
                     {
                         let thread = rename_adopted(tx, AccountId(account), id, thread, &parsed.message_id)?;
                         existing = Some((id, thread));
                         replaced = Some(old_hash);
-                    } else {
-                        rename_envelope(tx, AccountId(account), &original, parsed)?;
                     }
                 }
             }
@@ -160,8 +159,8 @@ impl Store {
                     tx.execute(
                         "INSERT INTO message (account_id, content_hash, message_id, thread_id, date, subject,
                                               from_name, from_email, preview, size, has_attachments, has_html, id,
-                                              encrypted, encryption_known, outside_only)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                                              encrypted, encryption_known, outside_only, sent_as)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
                         params![
                             account,
                             &hash.0[..],
@@ -179,6 +178,7 @@ impl Store {
                             source.is_some_and(TextSource::is_encrypted),
                             source.is_some_and(TextSource::is_known),
                             source.is_none_or(TextSource::is_outside_only),
+                            original,
                         ],
                     )?;
                     let message = tx.last_insert_rowid();

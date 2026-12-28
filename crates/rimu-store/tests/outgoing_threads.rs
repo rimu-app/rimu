@@ -500,3 +500,50 @@ fn a_blind_copy_is_counted_with_the_servers_copy_whatever_changed_since() {
         assert_eq!(received, 0, "{name}");
     }
 }
+
+/// The server's copy, under a Message-ID of its own, may be stored before the
+/// message is filed here; so may somebody else's message with the first one.
+#[test]
+fn a_blind_copy_is_counted_when_the_servers_copy_was_first() {
+    for by_other in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let rcpt = ["anna@example.com".to_string(), "olga@example.com".to_string()];
+        let outgoing = NewOutgoing {
+            account,
+            raw: b"mine",
+            mail_from: "me@example.com",
+            rcpt_to: &rcpt,
+            subject: "Plans",
+            thread_anchor: None,
+            preview: "",
+            sign: None,
+            footer: None,
+            marks: None,
+            files: &[],
+        };
+        let to = |email: &str| vec![Address { name: None, email: Some(email.into()) }];
+        let from = |email: &str, id: &str| ParsedMessage {
+            from: to(email),
+            to: to("anna@example.com"),
+            ..parsed(id, &[], 5, "")
+        };
+        let entry = store.enqueue_outgoing(&outgoing, 0, 0).unwrap();
+        assert!(store.claim_outgoing(entry).unwrap());
+        let archive = store.upsert_mailbox(account, "Archive", Some(MailboxRole::Archive)).unwrap();
+        let copy = |mailbox: MailboxId| Location { mailbox, uid: 1, flags: Flags::SEEN, modseq: None };
+        let renamed = b"X-Microsoft-Original-Message-ID: <1@me>\r\n\r\nmine";
+        if by_other {
+            store.ingest(&copy(archive), b"theirs", &from("eve@example.net", "1@me")).unwrap();
+        } else {
+            store.ingest(&copy(archive), renamed, &from("me@example.com", "server@outlook")).unwrap();
+        }
+        store.file_sent_locally(account, entry, b"mine", &from("me@example.com", "1@me")).unwrap();
+        assert!(store.mark_outgoing_sent(entry, false).unwrap());
+        let folder = store.upsert_mailbox(account, "Sent", Some(MailboxRole::Sent)).unwrap();
+        store.ingest(&copy(folder), renamed, &from("me@example.com", "server@outlook")).unwrap();
+        let sent = |email: &str| store.contact(email).unwrap().map_or(0, |who| who.sent);
+        assert_eq!((sent("anna@example.com"), sent("olga@example.com")), (1, 1), "by another: {by_other}");
+    }
+}

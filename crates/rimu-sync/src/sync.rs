@@ -259,12 +259,6 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
         tracing::info!(mailbox = name, "mailbox no longer on the server, removed");
     }
     report.mailboxes_retired = applied.retired.len();
-    if applied.drafts_changed {
-        let mut after = Some(0);
-        while let Some(last) = after {
-            after = blocking(|| core.count_people_step(last, 200))?;
-        }
-    }
     // Sent mail is filed where the server says Sent is now: a stored Sent it
     // replaced may still be here, kept for a copy waiting on it.
     let listed_sent = listed.iter().find(|(_, role)| *role == Some(MailboxRole::Sent)).map(|(name, _)| *name);
@@ -383,6 +377,9 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
     report.copies_left = copied_moves::settle(core, fence, session, account, inbox_refused.is_none()).await?;
     let purge = || if all_searched { core.purge_deleted(account) } else { core.purge_deleted_so_far(account) };
     report.deleted_messages = account_write(core, fence, purge)?.len();
+    if all_searched && core.store().take_drafts_changed(account) {
+        blocking(|| core.count_people_of(account))?;
+    }
     // An account whose Inbox (or nothing at all) could be read is not up to
     // date, whatever the other mailboxes brought: the round failed.
     match (inbox_refused, last_refused) {
