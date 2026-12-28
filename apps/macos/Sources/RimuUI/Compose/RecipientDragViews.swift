@@ -20,6 +20,8 @@ struct RecipientDropOutline: View {
 struct RecipientDragPreview<Pill: View>: View {
     /// How many are carried.
     let count: Int
+    /// The pills' corner radius.
+    let radius: CGFloat
     /// The one in front, drawn as lifted.
     @ViewBuilder let pill: () -> Pill
 
@@ -28,8 +30,8 @@ struct RecipientDragPreview<Pill: View>: View {
         pill()
             .background {
                 if count > 1 {
-                    // Its shape only: what it says would not be readable.
-                    pill()
+                    Color.clear
+                        .recipientGround(isLifted: true, isSelected: false, radius: radius)
                         .offset(x: 6, y: 6)
                 }
             }
@@ -60,7 +62,8 @@ extension View {
     /// - Returns: The view on its ground.
     @ViewBuilder
     func recipientGround(isLifted: Bool, isSelected: Bool, radius: CGFloat) -> some View {
-        let shape: RoundedRectangle = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        // A continuous corner of more than half the height leaves notches in a border.
+        let shape: RoundedRectangle = RoundedRectangle(cornerRadius: radius, style: isLifted ? .circular : .continuous)
         if isLifted {
             background(Palette.elevated, in: shape)
                 .overlay(shape.strokeBorder(Palette.borderStrong, lineWidth: 1))
@@ -77,12 +80,13 @@ extension View {
     ///
     /// - Parameters:
     ///   - model: The draft.
+    ///   - radius: The recipients' corner radius.
     ///   - pill: Draws a recipient lifted.
     /// - Returns: The view.
     func recipientDragging<Pill: View>(
-        _ model: ComposeModel, @ViewBuilder pill: @escaping (RecipientChip) -> Pill
+        _ model: ComposeModel, radius: CGFloat, @ViewBuilder pill: @escaping (RecipientChip) -> Pill
     ) -> some View {
-        modifier(RecipientDragLayer(model: model, pill: pill))
+        modifier(RecipientDragLayer(model: model, radius: radius, pill: pill))
     }
 }
 
@@ -90,6 +94,8 @@ extension View {
 private struct RecipientDragLayer<Pill: View>: ViewModifier {
     /// The draft.
     let model: ComposeModel
+    /// The recipients' corner radius.
+    let radius: CGFloat
     /// Draws a recipient lifted.
     @ViewBuilder let pill: (RecipientChip) -> Pill
     /// Esc while recipients are dragged.
@@ -107,7 +113,7 @@ private struct RecipientDragLayer<Pill: View>: ViewModifier {
                 GeometryReader { proxy in
                     if let drag = model.recipientDrag, let first = drag.chips.first {
                         let origin: CGPoint = proxy.frame(in: .global).origin
-                        RecipientDragPreview(count: drag.chips.count) { pill(first) }
+                        RecipientDragPreview(count: drag.chips.count, radius: radius) { pill(first) }
                             .fixedSize()
                             .offset(
                                 x: drag.point.x - drag.grab.width - origin.x,

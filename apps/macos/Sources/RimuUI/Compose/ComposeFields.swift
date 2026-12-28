@@ -32,7 +32,7 @@ struct ComposeFields: View {
                     .accessibilityLabel("Subject")
             }
         }
-        .recipientDragging(model) { RecipientPill(chip: $0, isLifted: true) }
+        .recipientDragging(model, radius: RecipientPill.radius) { RecipientPill(chip: $0, isLifted: true) }
         .padding(.horizontal, 20)
     }
 

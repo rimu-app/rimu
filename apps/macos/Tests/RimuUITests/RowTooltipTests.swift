@@ -196,7 +196,7 @@ final class RowTooltipTests: XCTestCase {
             rootView: makeRow(model, isSimplified: false, tooltip: rowTooltip)
                 .environment(\.contactLookup, model.contacts))
         window.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        try await Task.sleep(for: .milliseconds(100))
 
         XCTAssertFalse(try tooltips(atY: 38, in: window).contains("anna@example.com"))
     }

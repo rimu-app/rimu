@@ -5,6 +5,8 @@ import SwiftUI
 /// selected ones on accent/default with text/on-accent, and the one the
 /// pointer carries lifted (`recipientGround`).
 struct RecipientPill: View {
+    /// The corner radius.
+    static let radius: CGFloat = 12
     /// The height, for a row without recipients.
     static var height: CGFloat { Metrics.scaled(18) + 4 }
     /// The width at the right end that the remove button takes.
@@ -48,7 +50,7 @@ struct RecipientPill: View {
         .padding(.bottom, 2)
         .padding(.leading, 4)
         .padding(.trailing, 8)
-        .recipientGround(isLifted: isLifted, isSelected: isSelected, radius: 12)
+        .recipientGround(isLifted: isLifted, isSelected: isSelected, radius: Self.radius)
     }
 
     /// The label's colour.

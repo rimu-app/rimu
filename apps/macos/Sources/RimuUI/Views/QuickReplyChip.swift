@@ -14,6 +14,8 @@ struct QuickReplyChip: View {
     /// Removes it.
     let onRemove: () -> Void
 
+    /// The corner radius.
+    static let radius: CGFloat = 6
     /// The width at the right end that the remove button takes.
     static var removeButtonWidth: CGFloat { Metrics.scaled(12) + 10 }
 
@@ -35,7 +37,7 @@ struct QuickReplyChip: View {
         .padding(.bottom, 3)
         .padding(.leading, 10)
         .padding(.trailing, 6)
-        .recipientGround(isLifted: isLifted, isSelected: isSelected, radius: 6)
+        .recipientGround(isLifted: isLifted, isSelected: isSelected, radius: Self.radius)
     }
 
     /// The name's colour.

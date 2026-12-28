@@ -77,7 +77,7 @@ struct QuickReplyRecipientsRow: View {
             QuickReplyFromControl(quick: quick)
         }
         .frame(minHeight: Metrics.scaled(26))
-        .recipientDragging(compose) { QuickReplyChip(chip: $0, isLifted: true) {} }
+        .recipientDragging(compose, radius: QuickReplyChip.radius) { QuickReplyChip(chip: $0, isLifted: true) {} }
         .padding(.top, 8)
         .padding(.bottom, 8)
         .padding(.leading, 8)
