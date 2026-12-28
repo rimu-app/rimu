@@ -4,7 +4,7 @@
 use rimu_mime::{
     attachment_data, display_body, inline_part, no_extract, parse_message, parse_message_uncapped, DisplayBody,
 };
-use rimu_model::Address;
+use rimu_model::{same_mailbox, Address};
 use rimu_render::{html_to_markdown, markdown_to_email};
 use rimu_store::{AccountId, DraftAttachment, DraftContent, MailboxId, UnchangedDraft};
 
@@ -103,6 +103,7 @@ impl Core {
         for draft in self.store().drafts_without_copies(account)? {
             let versions = self.store().draft_versions_in(mailbox, &draft.message_id)?;
             let mut own = Vec::new();
+            let mut from_others = Vec::new();
             for (message, _) in &versions {
                 let raw = match self.store().raw_message(*message) {
                     Ok(raw) => raw,
@@ -113,12 +114,15 @@ impl Core {
                 };
                 match self.compare_version(account, &draft, &raw)? {
                     Likeness::Same => own.push(*message),
-                    Likeness::SameFrom(sender) => {
-                        self.store().choose_draft_sender(draft.id, &sender)?;
-                        own.push(*message);
-                    }
+                    Likeness::SameFrom(sender) => from_others.push((sender, *message)),
                     Likeness::Different => {}
                 }
+            }
+            // One from another sender is the draft's own only when none is
+            // from the draft's; then the oldest says which sender that was.
+            if let (true, Some((sender, _))) = (own.is_empty(), from_others.first()) {
+                self.store().choose_draft_sender(draft.id, sender)?;
+                own.extend(from_others.iter().filter(|(other, _)| same_mailbox(other, sender)).map(|(_, id)| *id));
             }
             for message in &own {
                 self.store().recognise_draft_copy(draft.id, *message)?;
@@ -157,7 +161,7 @@ impl Core {
             let parsed = parse_message(raw, &no_extract).unwrap_or_default();
             parsed.from.into_iter().find_map(|address| address.email).unwrap_or_default()
         };
-        if rimu_model::same_mailbox(&author(raw), &author(&uploaded)) {
+        if same_mailbox(&author(raw), &author(&uploaded)) {
             return Ok(Likeness::Same);
         }
         Ok(match (local.from, version.content.from) {

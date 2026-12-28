@@ -762,6 +762,49 @@ async fn an_older_draft_stays_one_after_the_default_address_changed() {
     assert_eq!(store.draft(draft).unwrap().from.as_deref(), Some("me@example.com"));
 }
 
+/// Of two copies that differ in the sender only, the draft has the one from
+/// its own sender, and discarding it leaves the other. When the other is the
+/// newer one, it is listed instead of the draft, as any newer version is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_from_another_address_is_never_taken_for_an_older_drafts_own() {
+    for (explicit, other_is_newer) in [(false, false), (true, false), (false, true), (true, true)] {
+        let name = format!("explicit: {explicit}, the other is newer: {other_is_newer}");
+        let setup = Setup::new().await;
+        setup.core.store().add_sender_address(setup.account, "second@example.com", "Second").unwrap();
+        let from = explicit.then(|| "me@example.com".to_string());
+        let content = DraftContent { from: from.clone(), ..setup.content("written here") };
+        let draft = setup.core.save_draft(None, &content, now()).unwrap();
+        setup.sync().await;
+        setup.change("Drafts", |drafts| {
+            let own = drafts.messages.pop_first().unwrap().1;
+            let raw = String::from_utf8(own.raw.clone()).unwrap();
+            assert!(raw.contains("me@example.com"), "{raw}");
+            let other = FakeMessage { raw: raw.replace("me@example.com", "second@example.com").into(), ..own.clone() };
+            let copies = if other_is_newer { [own, other] } else { [other, own] };
+            for copy in copies {
+                drafts.messages.insert(drafts.next_uid, copy);
+                drafts.next_uid += 1;
+            }
+        });
+        setup.forget_copies();
+        for _ in 0..3 {
+            setup.sync().await;
+        }
+        let senders = ["me@example.com", "second@example.com"];
+        assert_eq!(setup.on_server("Drafts", &senders), senders, "{name}");
+        if other_is_newer {
+            assert!(setup.local().is_empty(), "{name}");
+            continue;
+        }
+        assert_eq!(setup.core.store().draft(draft).unwrap().from, from, "{name}");
+        assert_eq!(setup.listed("Drafts").len(), 1, "{name}");
+        setup.core.store().delete_draft(draft).unwrap();
+        setup.sync().await;
+        assert_eq!(setup.on_server("Drafts", &senders), ["second@example.com"], "{name}");
+        assert_eq!(setup.listed("Drafts").len(), 1, "{name}");
+    }
+}
+
 /// A copy that only sends from another of the user's addresses is a version
 /// of its own.
 #[tokio::test(flavor = "multi_thread")]
