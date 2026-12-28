@@ -106,18 +106,24 @@ fn unreadable_files_do_not_hold_up_the_systems_search() {
     assert!(core.system_search_batch(10).unwrap().is_empty());
 }
 
-/// A store from before the address book, which is built from every message
-/// when the core opens, opens without the message whose file is gone.
+/// The people of stored mail are counted without the message whose file is
+/// gone, which is tried again the next time.
 #[test]
-fn the_address_book_is_built_without_an_unreadable_file() {
+fn people_are_counted_without_an_unreadable_file() {
     let dir = tempfile::tempdir().unwrap();
     drop(core_with(dir.path(), 2));
     std::fs::remove_file(file_of(dir.path(), 1)).unwrap();
     let db = rusqlite::Connection::open(dir.path().join("store").join("rimu.db")).unwrap();
     db.execute("DELETE FROM address", []).unwrap();
+    db.execute("UPDATE message SET counted = 0", []).unwrap();
     drop(db);
     let core = Core::open(dir.path()).unwrap();
-    assert_eq!(core.suggest_recipients("anna", 5).unwrap().len(), 1);
+    let first = core.count_people_step(0, 1).unwrap().unwrap();
+    let second = core.count_people_step(first, 1).unwrap().unwrap();
+    assert_eq!(core.count_people_step(second, 1).unwrap(), None);
+    let anna = core.suggest_recipients("anna", 5).unwrap();
+    assert_eq!((anna.len(), anna[0].received), (1, 1));
+    assert_eq!(core.store().uncounted_messages(0, 10).unwrap(), vec![first]);
 }
 
 /// New mail whose file a rule needs and cannot read does not hold up the

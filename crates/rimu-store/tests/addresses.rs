@@ -1,7 +1,7 @@
 //! Integration tests for recipient autocomplete.
 
 use rimu_model::{Address, ParsedMessage};
-use rimu_store::{Flags, Location, MailboxId, Store};
+use rimu_store::{Flags, Location, MailboxId, MailboxRole, Store};
 
 /// Seconds per day.
 const DAY: i64 = 86_400;
@@ -42,7 +42,6 @@ fn people_i_write_to_outrank_people_who_write_to_me() {
         mail(&store, inbox, uid, addr("Anna Larsen", "anna@example.com"), vec![addr("", "me@example.com")], now - DAY);
     }
     mail(&store, inbox, 4, addr("Me", "ME@example.com"), vec![addr("Andrew", "andrew@work.example")], now - DAY);
-    assert!(store.has_addresses().unwrap());
 
     assert_eq!(suggest(&store, "an", now), vec!["andrew@work.example", "anna@example.com"]);
     let anna = &store.suggest_addresses("anna", 5, now).unwrap()[0];
@@ -127,4 +126,122 @@ fn a_contact_seen_only_in_mail_without_a_date_has_no_last_message() {
     store.ingest(&location, b"raw", &parsed).unwrap();
     let anna = store.contact("anna@example.com").unwrap().unwrap();
     assert_eq!((anna.name, anna.received, anna.last_message), (None, 1, None));
+}
+
+/// How often an address was received from and sent to.
+fn counts(store: &Store, email: &str) -> Option<(u32, u32)> {
+    store.contact(email).unwrap().map(|contact| (contact.received, contact.sent))
+}
+
+/// Ingest a message from the user's own address with certain bytes.
+fn written(store: &Store, mailbox: MailboxId, uid: u32, flags: Flags, raw: &str, to: &str) {
+    let parsed = ParsedMessage {
+        message_id: "draft@x".into(),
+        from: vec![addr("Me", "me@example.com")],
+        to: vec![addr("", to)],
+        date: Some(DAY),
+        ..Default::default()
+    };
+    store.ingest(&Location { mailbox, uid, flags, modseq: None }, raw.as_bytes(), &parsed).unwrap();
+}
+
+#[test]
+fn a_draft_is_counted_once_it_was_sent() {
+    let (_dir, store, inbox) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    let drafts = store.upsert_mailbox(account, "Drafts", Some(MailboxRole::Drafts)).unwrap();
+    let sent = store.upsert_mailbox(account, "Sent", Some(MailboxRole::Sent)).unwrap();
+    // By its flag, and by its mailbox alone.
+    written(&store, inbox, 1, Flags::DRAFT, "one", "anna@example.com");
+    written(&store, drafts, 1, Flags::default(), "two", "anna@example.com");
+    assert_eq!(counts(&store, "anna@example.com"), None);
+    assert!(store.uncounted_messages(0, 10).unwrap().is_empty());
+
+    written(&store, sent, 1, Flags::SEEN, "two", "anna@example.com");
+    written(&store, sent, 1, Flags::SEEN, "two", "anna@example.com");
+    assert_eq!(counts(&store, "anna@example.com"), Some((0, 1)));
+}
+
+#[test]
+fn each_recipient_is_counted_once_per_message() {
+    let (_dir, store, inbox) = fixture();
+    let parsed = ParsedMessage {
+        message_id: "1@x".into(),
+        from: vec![addr("", "me@example.com")],
+        to: vec![addr("", "Anna@example.com"), addr("", "me@example.com")],
+        cc: vec![addr("Anna", "anna@example.com")],
+        bcc: vec![addr("", "olga@example.com")],
+        ..Default::default()
+    };
+    store.ingest(&Location { mailbox: inbox, uid: 1, flags: Flags::SEEN, modseq: None }, b"raw", &parsed).unwrap();
+    assert_eq!(counts(&store, "anna@example.com"), Some((0, 1)));
+    assert_eq!(counts(&store, "olga@example.com"), Some((0, 1)));
+    assert_eq!(store.contact("anna@example.com").unwrap().unwrap().name.as_deref(), Some("Anna"));
+    assert_eq!(counts(&store, "me@example.com"), None);
+}
+
+#[test]
+fn mail_from_an_alias_is_mail_the_user_sent() {
+    let (_dir, store, inbox) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    store.add_sender_address(account, "sales@bücher.example", "Sales").unwrap();
+    mail(&store, inbox, 1, addr("", "sales@xn--bcher-kva.example"), vec![addr("", "anna@example.com")], DAY);
+    assert_eq!(counts(&store, "anna@example.com"), Some((0, 1)));
+    assert_eq!(counts(&store, "sales@bücher.example"), None);
+}
+
+/// Mail from an address that becomes an alias later is counted again, and
+/// what was sent while it was one stays counted once it is removed.
+#[test]
+fn an_address_that_becomes_an_alias_leaves_the_address_book() {
+    let (_dir, store, inbox) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    let to_anna = || vec![addr("", "anna@example.com")];
+    let from_sales = |uid: u32| {
+        let parsed = ParsedMessage {
+            message_id: format!("{uid}@x"),
+            from: vec![addr("", "sales@example.com")],
+            to: to_anna(),
+            ..Default::default()
+        };
+        (u64::from(uid), parsed)
+    };
+    mail(&store, inbox, 1, addr("", "sales@example.com"), to_anna(), DAY);
+    assert_eq!(counts(&store, "sales@example.com"), Some((1, 0)));
+
+    store.add_sender_address(account, "sales@example.com", "Sales").unwrap();
+    assert_eq!(counts(&store, "sales@example.com"), None);
+    let waiting = store.uncounted_messages(0, 10).unwrap();
+    assert_eq!(waiting.len(), 1);
+    let read = vec![(waiting[0], from_sales(1).1)];
+    store.count_message_people(&read).unwrap();
+    store.count_message_people(&read).unwrap();
+    assert_eq!(counts(&store, "anna@example.com"), Some((0, 1)), "once");
+
+    let removed = store.remove_sender_address(account, "sales@example.com").unwrap().unwrap();
+    mail(&store, inbox, 2, addr("", "sales@example.com"), to_anna(), DAY);
+    assert_eq!(counts(&store, "sales@example.com"), Some((1, 0)));
+    store.restore_sender_address(account, &removed).unwrap();
+    let waiting = store.uncounted_messages(0, 10).unwrap();
+    assert_eq!(waiting.len(), 1, "only the one that came meanwhile");
+    store.count_message_people(&[(waiting[0], from_sales(2).1)]).unwrap();
+    assert_eq!(counts(&store, "anna@example.com"), Some((0, 2)));
+}
+
+#[test]
+fn addresses_are_counted_as_mailboxes() {
+    let (_dir, store, inbox) = fixture();
+    let senders = ["Rémi@example.test", "rémi@example.test", "pat@bücher.example", "pat@xn--bcher-kva.example"];
+    for (uid, sender) in (1..).zip(senders) {
+        mail(&store, inbox, uid, addr("", sender), Vec::new(), DAY);
+    }
+    assert_eq!(counts(&store, "Rémi@Example.test"), Some((1, 0)));
+    assert_eq!(counts(&store, "rémi@example.test"), Some((1, 0)));
+    assert_eq!(counts(&store, "pat@bücher.example"), Some((2, 0)));
+    assert_eq!(counts(&store, "PAT@xn--bcher-kva.example"), Some((2, 0)));
+    // Typed text finds them in any letter case, as mail has them.
+    let mut found = suggest(&store, "RÉMI", DAY);
+    found.sort();
+    assert_eq!(found, vec!["Rémi@example.test", "rémi@example.test"]);
+    assert_eq!(suggest(&store, "pat", DAY), vec!["pat@bücher.example"]);
 }

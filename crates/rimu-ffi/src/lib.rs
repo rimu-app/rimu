@@ -5,6 +5,7 @@
 //! sockets: it asks for rows and bodies, issues actions, and triggers sync.
 
 mod account_work;
+mod address_counts;
 mod attached_files;
 mod attachment_mention;
 mod backup;
@@ -332,6 +333,7 @@ impl Rimu {
         recount_in_background(Arc::clone(&core));
         compress_in_background(Arc::clone(&core));
         garbled_text::repair_in_background(Arc::clone(&core));
+        address_counts::count_in_background(Arc::clone(&core));
         unmarked_encrypted_mail::find_in_background(Arc::clone(&core));
         backup::back_up_in_background(&core, dir.to_path_buf());
         let refill = index_refill::IndexRefill::start(Arc::clone(&core));
@@ -735,9 +737,12 @@ impl Rimu {
     /// display name of one it already has.
     ///
     /// Inputs: the account, the address and the name shown to recipients.
-    /// Returns false when the address is the account's own.
+    /// Mail that came from it so far is counted as sent from then on, in the
+    /// background. Returns false when the address is the account's own.
     pub fn add_sender_address(&self, account_id: i64, email: String, display_name: String) -> Result<bool> {
-        Ok(self.core.store().add_sender_address(AccountId(account_id), &email, &display_name)?)
+        let added = self.core.store().add_sender_address(AccountId(account_id), &email, &display_name)?;
+        address_counts::count_in_background(Arc::clone(&self.core));
+        Ok(added)
     }
 
     /// Remove an alias. The account's own address cannot be removed; if the
@@ -756,7 +761,9 @@ impl Rimu {
     /// returned. An address the account has again already stays as it is.
     /// Returns a not-found error for an unknown account.
     pub fn restore_sender_address(&self, account_id: i64, removed: SenderAddressInfo) -> Result<()> {
-        Ok(self.core.store().restore_sender_address(AccountId(account_id), &removed.into())?)
+        self.core.store().restore_sender_address(AccountId(account_id), &removed.into())?;
+        address_counts::count_in_background(Arc::clone(&self.core));
+        Ok(())
     }
 
     /// Choose the address new mail of an account is sent from.

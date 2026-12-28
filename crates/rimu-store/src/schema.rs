@@ -99,6 +99,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0094_arrived_mail.sql"),
     include_str!("../migrations/0095_settled_undos.sql"),
     include_str!("../migrations/0096_retired_sources.sql"),
+    include_str!("../migrations/0097_contact_counts.sql"),
 ];
 
 /// The newest schema version this build knows.
@@ -1159,6 +1160,7 @@ mod tests {
                 "stale_index_message_deleted",
                 "message_encryption_unknown",
                 "message_may_show_inside",
+                "message_uncounted",
                 "template_by_key",
             ];
             after.retain(|(name, _)| !added.contains(&name.as_str()));
@@ -1280,6 +1282,33 @@ mod tests {
         conn.execute("INSERT INTO account (id, email) VALUES (7, 'plain@example.com')", []).unwrap();
         let floor: i64 = conn.query_row("SELECT id FROM account_id_floor", [], |row| row.get(0)).unwrap();
         assert_eq!(floor, 7);
+    }
+
+    /// People keep their names, and every message waits to be counted again.
+    #[test]
+    fn contacts_are_counted_again_after_the_upgrade() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for script in &MIGRATIONS[..93] {
+            conn.execute_batch(script).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 93).unwrap();
+        conn.execute_batch(
+            "INSERT INTO account (id, email) VALUES (1, 'me@example.com');
+             INSERT INTO thread (id, account_id) VALUES (1, 1);
+             INSERT INTO message (id, account_id, content_hash, message_id, thread_id, size) VALUES (1, 1, x'01', 'a', 1, 1);
+             INSERT INTO address (account_id, email, name, received, sent, last_seen) VALUES
+                 (1, 'anna@example.com', 'Anna', 3, 2, 50), (1, 'r\u{e9}mi@example.com', 'R', 1, 0, 60);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT mailbox || ' ' || email || ' ' || lowered || ' ' || name || ' ' || received || sent || last_seen FROM address")
+            .unwrap();
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0)).unwrap().map(|row| row.unwrap());
+        assert_eq!(rows.collect::<Vec<_>>(), ["anna@example.com anna@example.com anna@example.com Anna 000"]);
+        let waiting: i64 =
+            conn.query_row("SELECT count(*) FROM message WHERE counted = 0", [], |row| row.get(0)).unwrap();
+        assert_eq!(waiting, 1);
     }
 
     #[test]

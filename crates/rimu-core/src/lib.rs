@@ -6,6 +6,7 @@
 //! UI and the sync engine talk to this crate, never to the parts directly.
 
 mod actions;
+mod address_counts;
 mod attachment_mention;
 mod backup;
 mod batches;
@@ -317,33 +318,11 @@ impl Core {
             closed_scans: Mutex::new(scans::ClosedMessages::default()),
             sending_stops: sending_stop::SendingStops::default(),
         };
-        core.build_address_book_if_missing()?;
         core.repair_stored_senders()?;
         core.repair_html_previews()?;
         core.note_stored_invites()?;
         core.look_at_newest_withheld()?;
         Ok(core)
-    }
-
-    /// Build the address book from stored mail when it is empty.
-    ///
-    /// Mail stored before the address book existed is parsed once; afterwards
-    /// ingest keeps it up to date. A message whose file is missing or
-    /// damaged is left out. Returns an error if the store fails.
-    fn build_address_book_if_missing(&self) -> Result<()> {
-        if self.store.has_addresses()? {
-            return Ok(());
-        }
-        for id in self.store.all_message_ids()? {
-            let raw = match self.store.message_file(id)? {
-                MessageFile::Read(raw) => raw,
-                MessageFile::Purged | MessageFile::Unreadable => continue,
-            };
-            if let Some(parsed) = rimu_mime::parse_message(&raw, &rimu_mime::no_extract) {
-                self.store.record_message_addresses(self.store.message_account(id)?, &parsed)?;
-            }
-        }
-        Ok(())
     }
 
     /// Suggest recipients for what the user has typed in an address field.

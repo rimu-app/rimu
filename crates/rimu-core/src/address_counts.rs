@@ -1,0 +1,53 @@
+//! Counting the people of stored mail in the address book.
+//!
+//! New mail is counted as it is stored. What this counts was stored before
+//! messages were counted one by one, came from an address that the user sends
+//! from only now, or was a draft when it was stored.
+
+use rimu_mime::{no_extract, parse_message};
+use rimu_model::{DocId, ParsedMessage};
+use rimu_store::MessageFile;
+
+use crate::error::Result;
+use crate::stored_sender_repair::{holds_the_header, HEAD_BYTES};
+use crate::Core;
+
+impl Core {
+    /// Count the people of a few stored messages that are not counted yet.
+    ///
+    /// Inputs: the message to go on after (0 to begin) and the most to look at.
+    /// Made to be called again and again from a background thread with what it
+    /// returned. A message that cannot be read is logged and passed over; the
+    /// next time counting begins it is tried again. Returns the last message
+    /// looked at, `None` when there was none left, or the first error of the store.
+    pub fn count_people_step(&self, after: DocId, max_messages: usize) -> Result<Option<DocId>> {
+        let ids = self.store.uncounted_messages(after, max_messages)?;
+        let read: Vec<(DocId, ParsedMessage)> =
+            ids.iter().filter_map(|&id| self.header_of(id).map(|parsed| (id, parsed))).collect();
+        self.store.count_message_people(&read)?;
+        Ok(ids.last().copied())
+    }
+
+    /// The header of a stored message, parsed.
+    ///
+    /// Input: the message. Mostly only the start of its file is read. Returns
+    /// `None` for one that is gone, cannot be read or is not a message.
+    fn header_of(&self, id: DocId) -> Option<ParsedMessage> {
+        match self.store.raw_message_head(id, HEAD_BYTES) {
+            Ok(head) if holds_the_header(&head, HEAD_BYTES) => return parse_message(&head, &no_extract),
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(%error, id, "could not read a message to count its people");
+                return None;
+            }
+        }
+        match self.store.message_file(id) {
+            Ok(MessageFile::Read(raw)) => parse_message(&raw, &no_extract),
+            Ok(MessageFile::Purged | MessageFile::Unreadable) => None,
+            Err(error) => {
+                tracing::warn!(%error, id, "could not read a message to count its people");
+                None
+            }
+        }
+    }
+}

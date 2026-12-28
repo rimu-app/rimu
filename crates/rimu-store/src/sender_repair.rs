@@ -8,14 +8,13 @@
 //! parse them) and hands each one here with the fields as they are read
 //! now.
 
-use rimu_model::{DocId, ParsedMessage};
+use rimu_model::{mailbox_key, DocId, ParsedMessage};
 use rusqlite::{params, OptionalExtension};
 
-use crate::addresses::record_addresses;
+use crate::addresses::recount_sender;
 use crate::blobs::ContentHash;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
-use crate::types::AccountId;
 
 impl Store {
     /// Read the start of a stored message's raw bytes.
@@ -53,19 +52,10 @@ impl Store {
         let name = sender.and_then(|address| address.name.clone());
         let email = sender.and_then(|address| address.email.clone());
         self.write(|tx| {
-            let Some((account, subject, old_name, old_email)) = tx
-                .query_row(
-                    "SELECT account_id, subject, from_name, from_email FROM message WHERE id = ?1",
-                    [id],
-                    |row| {
-                        Ok((
-                            row.get::<_, i64>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, Option<String>>(2)?,
-                            row.get::<_, Option<String>>(3)?,
-                        ))
-                    },
-                )
+            let Some((subject, old_name, old_email)) = tx
+                .query_row("SELECT subject, from_name, from_email FROM message WHERE id = ?1", [id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?))
+                })
                 .optional()?
             else {
                 return Ok(false);
@@ -79,20 +69,9 @@ impl Store {
                 params![id, parsed.subject, name, email],
             )?;
             crate::stale_index::note_stale(tx, id)?;
-            let lowered = |address: &Option<String>| address.as_deref().map(str::to_lowercase);
-            if lowered(&old_email) != lowered(&email) {
-                if let Some(old) = lowered(&old_email) {
-                    tx.execute(
-                        "UPDATE address SET received = received - 1
-                         WHERE account_id = ?1 AND email = ?2 AND received > 0",
-                        params![account, old],
-                    )?;
-                    tx.execute(
-                        "DELETE FROM address WHERE account_id = ?1 AND email = ?2 AND received = 0 AND sent = 0",
-                        params![account, old],
-                    )?;
-                }
-                record_addresses(tx, AccountId(account), parsed)?;
+            let mailbox = |address: &Option<String>| address.as_deref().map(mailbox_key);
+            if mailbox(&old_email) != mailbox(&email) {
+                recount_sender(tx, id, old_email.as_deref(), parsed)?;
             }
             Ok(true)
         })

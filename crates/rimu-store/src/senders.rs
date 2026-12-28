@@ -2,6 +2,7 @@
 
 use rusqlite::{params, OptionalExtension};
 
+use crate::addresses::became_own;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::types::AccountId;
@@ -177,7 +178,8 @@ impl Store {
     /// Inputs: the account, the address and the name shown to recipients.
     /// An address that is the mailbox of an alias the account has (the
     /// same domain spelled the other way) is that alias: its name
-    /// changes and its stored spelling stays. Returns false (and changes
+    /// changes and its stored spelling stays. Mail that came from it so far is
+    /// counted again as sent (`addresses::became_own`). Returns false (and changes
     /// nothing) when the address is the account's own;
     /// [`StoreError::NotFound`] if the account does not exist.
     pub fn add_sender_address(&self, account: AccountId, email: &str, display_name: &str) -> Result<bool> {
@@ -196,6 +198,7 @@ impl Store {
                  ON CONFLICT (account_id, email) DO UPDATE SET display_name = excluded.display_name",
                 params![account.0, email, display_name.trim()],
             )?;
+            became_own(tx, account, &email)?;
             Ok(true)
         })
     }
@@ -244,6 +247,7 @@ impl Store {
                 "INSERT INTO account_address (account_id, email, display_name) VALUES (?1, ?2, ?3)",
                 params![account.0, removed.email, removed.display_name],
             )?;
+            became_own(tx, account, &removed.email)?;
             if removed.is_default {
                 tx.execute(
                     "UPDATE account SET default_from = ?2 WHERE id = ?1 AND default_from IS NULL",

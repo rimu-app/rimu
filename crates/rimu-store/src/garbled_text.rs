@@ -46,7 +46,7 @@ fn correct_address_names(
 ) -> Result<()> {
     let mut update = tx.prepare_cached(
         "UPDATE address SET name = ?3
-         WHERE account_id = (SELECT account_id FROM message WHERE id = ?1) AND email = ?2
+         WHERE account_id = (SELECT account_id FROM message WHERE id = ?1) AND mailbox = ?2
            AND (name = ?4 OR instr(name, char(65533)) > 0 OR instr(name, char(27)) > 0)",
     )?;
     for (person, old_name) in parsed
@@ -56,7 +56,7 @@ fn correct_address_names(
         .chain(parsed.to.iter().chain(&parsed.cc).chain(&parsed.bcc).map(|person| (person, None)))
     {
         let (Some(name), Some(email)) = (&person.name, &person.email) else { continue };
-        update.execute(params![id, email.to_lowercase(), name, old_name])?;
+        update.execute(params![id, rimu_model::mailbox_key(email), name, old_name])?;
     }
     Ok(())
 }

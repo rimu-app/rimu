@@ -143,6 +143,7 @@ impl Restore<'_> {
                     "INSERT INTO account_address (account_id, email, display_name) VALUES (?1, ?2, ?3)",
                     params![account.0, crate::senders::key(&alias.email), alias.display_name],
                 )?;
+                crate::addresses::became_own(self.tx, account, &alias.email)?;
             }
             count(!there, &mut self.report.added.aliases, &mut self.report.already_there.aliases);
         }

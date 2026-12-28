@@ -4,7 +4,7 @@
 use rimu_model::{DocId, ParsedMessage};
 use rusqlite::{params, OptionalExtension, Transaction};
 
-use crate::addresses::record_addresses;
+use crate::addresses::count_people;
 use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::outgoing_threads::{
@@ -181,7 +181,6 @@ impl Store {
                     )?;
                     let message = tx.last_insert_rowid();
                     crate::waiting::message_stored(tx, AccountId(account), &parsed.message_id, thread.0)?;
-                    record_addresses(tx, AccountId(account), parsed)?;
                     let mut insert = tx.prepare_cached(
                         "INSERT INTO attachment (message_id, ord, filename, mime, size, content_id, inline)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -213,6 +212,8 @@ impl Store {
                      modseq = excluded.modseq, date = excluded.date",
                 params![mailbox.0, uid, message, flags.0, modseq.map(|v| v as i64), parsed.date],
             )?;
+            // Also one known before: so far it may have been a draft only.
+            count_people(tx, message, parsed)?;
             if uid > 0 {
                 drop_local_sent_copies(tx, message)?;
                 crate::lost_undos::note_found(tx, mailbox, uid, message)?;

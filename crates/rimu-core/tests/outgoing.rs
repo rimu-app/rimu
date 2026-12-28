@@ -110,3 +110,22 @@ fn delivered_mail_settles_into_the_thread_once() {
     let row = rows.iter().find(|r| r.newest.thread == thread).unwrap();
     assert_eq!(row.count, 2, "no duplicate while the outbox entry awaits its Sent copy");
 }
+
+/// Everybody a sent message went to is counted once, the blind copy too,
+/// which the message itself does not name.
+#[test]
+fn a_sent_message_counts_once_for_each_recipient() {
+    let (_dir, core, account, _inbox, _plans, _thread) = fixture();
+    let to = |email: &str| vec![Address { name: None, email: Some(email.into()) }];
+    let sent = Draft { cc: to("Olga@x.org"), bcc: to("hidden@x.org"), to: to("olga@x.org"), ..draft(account, "Hi") };
+    let id = core.send(&sent, Duration::ZERO).unwrap();
+    let raw = core.store().outgoing_raw(id).unwrap();
+    assert!(!String::from_utf8_lossy(&raw).contains("hidden@x.org"));
+    assert_eq!(core.contact("olga@x.org").unwrap(), None, "not before it is sent");
+
+    assert!(core.file_sent_locally(account, id, &raw).unwrap());
+    for email in ["olga@x.org", "hidden@x.org"] {
+        let contact = core.contact(email).unwrap().unwrap();
+        assert_eq!((contact.received, contact.sent), (0, 1), "{email}");
+    }
+}

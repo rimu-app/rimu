@@ -10,7 +10,7 @@
 //! replace the stored ones (see [`adopt_local_sent`]); the placeholder is
 //! then dropped, so the message is never shown twice.
 
-use rimu_model::{DocId, ParsedMessage};
+use rimu_model::{Address, DocId, ParsedMessage};
 use rusqlite::{params, OptionalExtension, Transaction};
 
 use crate::db::Store;
@@ -74,13 +74,26 @@ impl Store {
         })
     }
 
+    /// Everybody an outbox entry goes to, `Bcc` included.
+    ///
+    /// Input: the outbox id. Returns the addresses; none for an unknown entry.
+    fn envelope_recipients(&self, id: OutboxId) -> Result<Vec<String>> {
+        self.read(|conn| {
+            let lines: Option<String> =
+                conn.query_row("SELECT rcpt_to FROM outbox WHERE id = ?1", [id.0], |row| row.get(0)).optional()?;
+            Ok(lines.unwrap_or_default().lines().map(str::to_owned).collect())
+        })
+    }
+
     /// File a message the SMTP server has just accepted in the account's
     /// Sent mailbox, before the server's copy is downloaded.
     ///
     /// Inputs: the account, the outbox id, the raw bytes and their parsed
     /// form. Whether it is encrypted stays unknown, for the core to look. The copy is a read placeholder (`-(LOCAL_SENT_UID_BASE + id)`)
-    /// that sync never removes; the server's copy replaces it. Returns the
-    /// stored message, or `None` when the account has no Sent mailbox yet.
+    /// that sync never removes; the server's copy replaces it. Everybody the
+    /// message went to, as its outbox entry says, is counted in the address
+    /// book. Returns the stored message, or `None` when the account has no Sent
+    /// mailbox yet.
     pub fn file_sent_locally(
         &self,
         account: AccountId,
@@ -93,6 +106,9 @@ impl Store {
             return Ok(None);
         };
         let uid = -(LOCAL_SENT_UID_BASE + id.0);
+        // The bytes do not name the blind copies; the address book counts them.
+        let bcc = self.envelope_recipients(id)?.into_iter().map(|email| Address { name: None, email: Some(email) });
+        let parsed = &ParsedMessage { bcc: bcc.collect(), ..parsed.clone() };
         Ok(Some(self.ingest_at(
             sent.id,
             uid,
