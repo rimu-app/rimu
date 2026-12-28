@@ -1,4 +1,5 @@
-//! The address book built from mail history, for recipient autocomplete.
+//! The address book built from mail history, for recipient autocomplete and
+//! the details of a contact.
 
 use rimu_model::ParsedMessage;
 use rusqlite::{params, Transaction};
@@ -25,6 +26,19 @@ pub struct AddressSuggestion {
     pub sent: u32,
     /// Messages received from this address.
     pub received: u32,
+}
+
+/// What the address book holds about one address, over all accounts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Contact {
+    /// Display name, if one was ever seen; the one of the account that saw the address last.
+    pub name: Option<String>,
+    /// Messages received from this address.
+    pub received: u32,
+    /// Messages the user sent to this address.
+    pub sent: u32,
+    /// Date of the newest of them, Unix seconds; `None` when none had a date.
+    pub last_message: Option<i64>,
 }
 
 /// Count the people of one new message in the address book.
@@ -111,6 +125,34 @@ impl Store {
         // The same person may appear under several accounts; show each address once.
         let mut seen = std::collections::HashSet::new();
         Ok(scored.into_iter().map(|(_, s)| s).filter(|s| seen.insert(s.email.clone())).take(limit).collect())
+    }
+
+    /// What the address book holds about an address.
+    ///
+    /// Input: the address, in any letter case. Mail counted for it stays
+    /// counted when it is deleted. Returns `None` for an address that never
+    /// wrote to the user and was never written to.
+    pub fn contact(&self, email: &str) -> Result<Option<Contact>> {
+        let email = email.trim().to_lowercase();
+        let rows: Vec<(Option<String>, u32, u32, i64)> = self.read(|conn| {
+            // By account too: the table's key begins with it.
+            let mut stmt = conn.prepare_cached(
+                "SELECT name, received, sent, last_seen FROM address
+                 WHERE account_id IN (SELECT id FROM account) AND email = ?1
+                 ORDER BY last_seen DESC",
+            )?;
+            let rows = stmt
+                .query_map([&email], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })?;
+        let Some(&(_, _, _, last_seen)) = rows.first() else { return Ok(None) };
+        Ok(Some(Contact {
+            received: rows.iter().map(|row| row.1).sum(),
+            sent: rows.iter().map(|row| row.2).sum(),
+            last_message: Some(last_seen).filter(|date| *date > 0),
+            name: rows.into_iter().find_map(|row| row.0),
+        }))
     }
 
     /// Whether the address book has any entries.

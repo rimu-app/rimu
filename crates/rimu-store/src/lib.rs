@@ -75,7 +75,7 @@ mod withheld;
 
 pub use accounts::{RemovedRows, UnsentDraft};
 pub use actions::{Action, ActionId, ActionKind, ActionTarget, Claim, LabelCopy, Refused, ToSend, UndoneActions};
-pub use addresses::AddressSuggestion;
+pub use addresses::{AddressSuggestion, Contact};
 pub use attached_files::{AttachedFile, SentCopy};
 pub use backup::{
     automatic_backups, backup_summary, recover, recover_keeping_unsent, AccountToSignIn, AutomaticBackup, Backup,
