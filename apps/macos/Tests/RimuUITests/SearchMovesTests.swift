@@ -554,6 +554,30 @@ final class SearchMovesTests: XCTestCase {
         }
     }
 
+    /// By date, mail found by meaning alone is listed only while no message
+    /// has the words: it comes when the last one leaves, and goes with Undo.
+    func testMailFoundByMeaningFollowsTheLastWordMatch() async throws {
+        for sort in [SearchResultsSort.newestFirst, .oldestFirst] {
+            let (service, model) = await makeApp(searching: "mail in:inbox")
+            service.setSearchDetails("mail in:inbox", meaningOnly: [3, 4, 5])
+            await model.startSorting(by: sort).value
+            XCTAssertEqual(rows(model), [1, 2])
+
+            await choose(.archive, on: 1, in: model)
+            XCTAssertEqual(rows(model), [2], "\(sort)")
+            XCTAssertEqual(model.list.searchTotal, 1)
+            await choose(.archive, on: 2, in: model)
+            XCTAssertEqual(rows(model), [3, 4, 5], "\(sort)")
+            XCTAssertEqual(model.list.searchTotal, 3)
+            XCTAssertTrue(model.list.reachedEnd)
+            XCTAssertNil(model.list.selectedID, "nothing opens by itself")
+
+            await model.perform(.undo)
+            XCTAssertEqual(rows(model), [2], "\(sort)")
+            XCTAssertEqual(model.list.searchTotal, 1)
+        }
+    }
+
     /// The search cannot be read again: the rows stay as they are, without a word.
     func testASearchThatCannotBeReadAgain() async {
         let (service, model) = await makeApp()

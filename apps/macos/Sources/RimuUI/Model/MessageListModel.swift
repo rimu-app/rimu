@@ -981,6 +981,7 @@ public final class MessageListModel {
     /// The other rows stay as they are, also those that would leave with
     /// `reload` (under `is:unread` a message leaves by being opened). When the
     /// search cannot answer all rows stay, and the next answer settles them.
+    /// When every row left, the results there are now are read.
     ///
     /// Like `reload`, an answer that overlaps a local change or a reload is
     /// asked for again. Rows given meanwhile are settled by the same answer.
@@ -1040,6 +1041,12 @@ public final class MessageListModel {
         unsettled = []
         settling = nil
         self.edits += 1
+        if rows.isEmpty, !left.isEmpty {
+            // There can be more: windows not read yet, and by date the mail
+            // found by meaning alone, now that no listed message has the words.
+            reachedEnd = false
+            await loadMore()
+        }
         return loss
     }
 
