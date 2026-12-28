@@ -1,7 +1,9 @@
 //! Versions of a draft on the server: reading one as a draft, and telling
 //! whether one says what the local draft says.
 
-use rimu_mime::{attachment_data, display_body, inline_part, no_extract, parse_message_uncapped, DisplayBody};
+use rimu_mime::{
+    attachment_data, display_body, inline_part, no_extract, parse_message, parse_message_uncapped, DisplayBody,
+};
 use rimu_model::Address;
 use rimu_render::{html_to_markdown, markdown_to_email};
 use rimu_store::{AccountId, DraftAttachment, DraftContent, MailboxId, UnchangedDraft};
@@ -133,6 +135,16 @@ impl Core {
             return Ok(false);
         };
         let local = self.store().draft(draft.id)?;
+        // Another client may have chosen another address to send from. One
+        // that is not the user's was never the draft's own choice either.
+        let author = |raw: &[u8]| {
+            let parsed = parse_message(raw, &no_extract).unwrap_or_default();
+            parsed.from.into_iter().find_map(|address| address.email).unwrap_or_default()
+        };
+        let is_foreign = version.content.from.is_none() && local.from.is_none();
+        if !is_foreign && !rimu_model::same_mailbox(&author(raw), &author(&uploaded)) {
+            return Ok(false);
+        }
         let plain = DraftContent { markdown: version.plain, ..version.content.clone() };
         Ok(same_content(&version.content, &self.message_as_draft(account, &uploaded)?.content)
             || same_content(&version.content, &local)

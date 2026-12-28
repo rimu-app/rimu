@@ -743,6 +743,35 @@ async fn older_drafts_recognise_their_copy_by_its_text() {
     assert_eq!(setup.on_server("Drafts", &texts), texts);
 }
 
+/// A copy that only sends from another of the user's addresses is a version
+/// of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_drafts_copy_from_another_address_is_kept_beside_it() {
+    for changed in [false, true] {
+        let setup = Setup::new().await;
+        setup.core.store().add_sender_address(setup.account, "second@example.com", "Second").unwrap();
+        setup.save(None, "written here");
+        setup.sync().await;
+        let id = setup.newest_id();
+        setup.other_client_clears_drafts();
+        setup.other_client_saves(&id, "written here");
+        if changed {
+            setup.change("Drafts", |drafts| {
+                for message in drafts.messages.values_mut() {
+                    let raw = String::from_utf8(message.raw.clone()).unwrap();
+                    message.raw = raw.replace("From: me@", "From: second@").into_bytes();
+                }
+            });
+        }
+        setup.forget_copies();
+        for _ in 0..3 {
+            setup.sync().await;
+        }
+        assert_eq!(setup.local(), ["written here"], "changed: {changed}");
+        assert_eq!(setup.listed("Drafts").len(), usize::from(changed), "changed: {changed}");
+    }
+}
+
 /// Gmail keeps every version in All Mail (and old ones in Trash): those
 /// uploaded from here stay hidden there.
 #[tokio::test(flavor = "multi_thread")]
