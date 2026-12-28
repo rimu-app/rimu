@@ -236,9 +236,12 @@ extension ComposeModel {
     /// Let go of the dragged recipients: they move to the field under the
     /// pointer, or stay when there is none.
     ///
+    /// - Parameter point: Where the pointer is now; the last move it
+    ///   reported can be somewhere else.
     /// - Returns: The field they moved to.
     @discardableResult
-    func dropRecipients() -> AddressField? {
+    func dropRecipients(at point: CGPoint) -> AddressField? {
+        dragRecipients(to: point)
         guard let drag = recipientDrag else {
             return nil
         }

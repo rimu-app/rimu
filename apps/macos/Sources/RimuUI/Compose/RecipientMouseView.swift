@@ -11,8 +11,8 @@ struct RecipientMouseActions {
     let beginDrag: (CGSize, CGPoint) -> Bool
     /// The pointer moved with it.
     let drag: (CGPoint) -> Void
-    /// It was let go of.
-    let drop: () -> Void
+    /// It was let go of, with the pointer in the window, from the top left.
+    let drop: (CGPoint) -> Void
     /// It went away while it was dragged.
     let cancel: () -> Void
     /// It was right-clicked: the view, and the pointer in the window, from the top left.
@@ -102,13 +102,13 @@ final class RecipientMouseView: NSView {
             actions?.beginDrag(CGSize(width: inside.x, height: inside.y), Self.fromTop(location, in: window)) ?? false
     }
 
-    /// Drop what was dragged; a press that did not move is a click.
+    /// Drop what was dragged where the button is let go of; a press that did not move is a click.
     ///
     /// - Parameter event: The event.
     override func mouseUp(with event: NSEvent) {
         if isDragging {
             isDragging = false
-            actions?.drop()
+            actions?.drop(Self.fromTop(event.locationInWindow, in: window))
         } else if pressed != nil {
             actions?.click(RecipientClick.from(event.modifierFlags))
         }

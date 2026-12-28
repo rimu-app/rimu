@@ -31,8 +31,8 @@ struct RecipientInteraction {
             },
             beginDrag: { grab, point in beginDrag(index, field, grab, point) },
             drag: { model.dragRecipients(to: $0) },
-            drop: {
-                if let target = model.dropRecipients() {
+            drop: { point in
+                if let target = model.dropRecipients(at: point) {
                     dropped(field, target)
                 }
             },

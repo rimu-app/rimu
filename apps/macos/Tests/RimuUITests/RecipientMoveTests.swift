@@ -270,7 +270,7 @@ final class RecipientMoveTests: XCTestCase {
         XCTAssertFalse(model.isCarried(0, in: .to))
         XCTAssertEqual(names(.to, model), ["anna", "tom", "mira"], "nothing moves before the drop")
 
-        XCTAssertEqual(model.dropRecipients(), .cc)
+        XCTAssertEqual(model.dropRecipients(at: CGPoint(x: 60, y: 60)), .cc)
         XCTAssertEqual(names(.cc, model), ["tom"])
         XCTAssertEqual(AddressField.allCases.filter(model.showsRow), [.to, .cc])
         XCTAssertNil(model.recipientDrag)
@@ -285,11 +285,11 @@ final class RecipientMoveTests: XCTestCase {
         XCTAssertEqual(model.handle(.escape), .handled)
         XCTAssertNil(model.recipientDrag)
         model.dragRecipients(to: CGPoint(x: 60, y: 60))
-        XCTAssertNil(model.dropRecipients(), "the button is still down, but the drag is over")
+        XCTAssertNil(model.dropRecipients(at: CGPoint(x: 60, y: 60)), "the button is still down, but the drag is over")
 
         model.beginRecipientDrag(at: 0, in: .to, grab: .zero, point: .zero)
-        model.dragRecipients(to: CGPoint(x: 60, y: 400))
-        XCTAssertNil(model.dropRecipients())
+        model.dragRecipients(to: CGPoint(x: 60, y: 60))
+        XCTAssertNil(model.dropRecipients(at: CGPoint(x: 60, y: 400)), "where the button is let go of decides")
         XCTAssertEqual(names(.to, model), ["anna", "tom", "mira"])
         XCTAssertFalse(model.showsRow(.cc))
     }
@@ -302,14 +302,12 @@ final class RecipientMoveTests: XCTestCase {
         model.clickRecipient(at: 1, in: .to, .toggle)
         model.beginRecipientDrag(at: 1, in: .to, grab: .zero, point: .zero)
         XCTAssertEqual(model.recipientDrag?.chips.map(\.label), ["tom@example.org", "anna@example.org"], "the one under the pointer is in front")
-        model.dragRecipients(to: CGPoint(x: 60, y: 60))
-        model.dropRecipients()
+        model.dropRecipients(at: CGPoint(x: 60, y: 60))
         XCTAssertEqual(names(.cc, model), ["anna", "tom"], "they keep their order")
 
         model.clickRecipient(at: 0, in: .cc, .select)
         model.beginRecipientDrag(at: 1, in: .cc, grab: .zero, point: .zero)
-        model.dragRecipients(to: CGPoint(x: 60, y: 10))
-        model.dropRecipients()
+        model.dropRecipients(at: CGPoint(x: 60, y: 10))
         XCTAssertEqual(names(.to, model), ["mira", "tom"])
         XCTAssertEqual(names(.cc, model), ["anna"])
     }

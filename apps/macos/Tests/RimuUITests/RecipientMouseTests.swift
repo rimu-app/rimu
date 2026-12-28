@@ -141,6 +141,40 @@ final class RecipientMouseTests: XCTestCase {
         XCTAssertEqual(try recipients(in: window).count, 3)
     }
 
+    /// Where the button is let go of decides, not where the pointer was last
+    /// seen moving: outside the fields nothing moves.
+    func testTheReleaseDecidesWhereADragEnds() async throws {
+        let model: ComposeModel = try makeModel()
+        model.moveRecipients(at: [1], from: .to, to: .bcc)
+        model.clearRecipientSelection()
+        let window: NSWindow = try await host(
+            ComposeWindow(model: model, center: ComposeCenter()), size: CGSize(width: 760, height: 480))
+        let inTo: CGPoint = middle(try recipients(in: window)[0])
+
+        /// Drag Tom from Bcc over a point and let go at another one.
+        func drag(over last: CGPoint, releaseAt end: CGPoint) async throws {
+            let start: CGPoint = middle(try recipients(in: window)[2])
+            try send(.leftMouseDown, at: start, to: window)
+            try send(.leftMouseDragged, at: CGPoint(x: start.x + 6, y: start.y), to: window)
+            try await settle()
+            try send(.leftMouseDragged, at: last, to: window)
+            XCTAssertNotNil(model.recipientDrag?.target)
+            try send(.leftMouseUp, at: end, to: window)
+            XCTAssertNil(model.recipientDrag)
+            try await settle()
+        }
+
+        let draft: ComposeDraft = model.draft
+        try await drag(over: inTo, releaseAt: CGPoint(x: 315, y: 15))
+        XCTAssertEqual(model.chips(in: .to).map(\.entry), ["anna@example.org", "mira@example.org"])
+        XCTAssertEqual(model.chips(in: .bcc).map(\.entry), ["tom@example.org"])
+        XCTAssertEqual(model.draft, draft)
+
+        try await drag(over: inTo, releaseAt: CGPoint(x: inTo.x, y: inTo.y - 39))
+        XCTAssertEqual(model.chips(in: .to).map(\.entry), ["anna@example.org", "mira@example.org"])
+        XCTAssertEqual(model.chips(in: .cc).map(\.entry), ["tom@example.org"])
+    }
+
     /// A window that closes during a drag leaves the draft as it was.
     func testTheWindowClosesDuringADrag() async throws {
         let model: ComposeModel = try makeModel()
