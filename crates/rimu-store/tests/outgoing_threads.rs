@@ -505,7 +505,8 @@ fn a_blind_copy_is_counted_with_the_servers_copy_whatever_changed_since() {
 /// message is filed here; so may somebody else's message with the first one.
 #[test]
 fn a_blind_copy_is_counted_when_the_servers_copy_was_first() {
-    for by_other in [false, true] {
+    for (by_other, sent_known) in [(false, false), (true, false), (false, true), (true, true)] {
+        let name = format!("by another: {by_other}, Sent known: {sent_known}");
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let account = store.add_account("me@example.com", "Me").unwrap();
@@ -531,6 +532,10 @@ fn a_blind_copy_is_counted_when_the_servers_copy_was_first() {
         };
         let entry = store.enqueue_outgoing(&outgoing, 0, 0).unwrap();
         assert!(store.claim_outgoing(entry).unwrap());
+        let sent_folder = || store.upsert_mailbox(account, "Sent", Some(MailboxRole::Sent)).unwrap();
+        if sent_known {
+            sent_folder();
+        }
         let archive = store.upsert_mailbox(account, "Archive", Some(MailboxRole::Archive)).unwrap();
         let copy = |mailbox: MailboxId| Location { mailbox, uid: 1, flags: Flags::SEEN, modseq: None };
         let renamed = b"X-Microsoft-Original-Message-ID: <1@me>\r\n\r\nmine";
@@ -541,9 +546,10 @@ fn a_blind_copy_is_counted_when_the_servers_copy_was_first() {
         }
         store.file_sent_locally(account, entry, b"mine", &from("me@example.com", "1@me")).unwrap();
         assert!(store.mark_outgoing_sent(entry, false).unwrap());
-        let folder = store.upsert_mailbox(account, "Sent", Some(MailboxRole::Sent)).unwrap();
+        let folder = sent_folder();
         store.ingest(&copy(folder), renamed, &from("me@example.com", "server@outlook")).unwrap();
         let sent = |email: &str| store.contact(email).unwrap().map_or(0, |who| who.sent);
-        assert_eq!((sent("anna@example.com"), sent("olga@example.com")), (1, 1), "by another: {by_other}");
+        assert_eq!((sent("anna@example.com"), sent("olga@example.com")), (1, 1), "{name}");
+        assert_eq!(store.list_mailbox(folder, 0, 10).unwrap().len(), 1, "{name}");
     }
 }

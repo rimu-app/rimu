@@ -52,8 +52,8 @@ const LEFT_OUT: [(&str, &str); 38] = [
 
 /// Columns of the tables that are read which are left out, and why.
 const LEFT_OUT_COLUMNS: [(&str, &[&str]); 8] = [
-    // Where the server is with the mailbox: starts anew.
-    ("mailbox", &["uidvalidity", "uidnext", "highestmodseq", "read_at"]),
+    // Where the server is with the mailbox: starts anew, as its mail does.
+    ("mailbox", &["uidvalidity", "uidnext", "highestmodseq", "read_at", "was_drafts"]),
     // The revision belongs to open windows; the others say how a message
     // whose sending was cancelled had been built, and the user chooses anew.
     // Without `copies_unrecorded` nothing on the server is taken for a

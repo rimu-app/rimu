@@ -1076,6 +1076,8 @@ async fn mail_counts_when_its_folder_is_no_longer_drafts() {
             if recorded {
                 let listed = ListedMailbox { name: "Custom", role: Some(MailboxRole::Sent), delimiter: Some('/') };
                 core.store().record_listing(account, &[listed]).unwrap();
+                // What the app does when it is opened again.
+                assert_eq!(core.count_people_step(0, 10).unwrap(), None, "{name}");
             }
             sync(&core, account, addr).await;
             assert_eq!(core.contact("anna@example.com").unwrap().map(|who| who.received), received, "{name}");

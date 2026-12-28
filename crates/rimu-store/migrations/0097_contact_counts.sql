@@ -20,6 +20,8 @@ CREATE TABLE contact (
     sent       INTEGER NOT NULL DEFAULT 0,
     -- Date of the newest of them, Unix seconds.
     last_seen  INTEGER NOT NULL DEFAULT 0,
+    -- Date of the message that gives the name, Unix seconds.
+    named      INTEGER NOT NULL DEFAULT 0,
     -- Of the mail counted here that is not stored any more: the newest name,
     -- the date of the message that gives it, and the newest date.
     past_name  TEXT,
@@ -36,6 +38,13 @@ ALTER TABLE contact RENAME TO address;
 -- recipients, 3 its recipients and the blind copies its outbox entry named.
 ALTER TABLE message ADD COLUMN counted INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX message_uncounted ON message (id) WHERE counted = 0;
+-- Set while a mailbox that was the Drafts mailbox is not read again: which of
+-- its messages are still drafts, or still there, is not known until then.
+ALTER TABLE mailbox ADD COLUMN was_drafts INTEGER NOT NULL DEFAULT 0;
+CREATE TRIGGER mailbox_no_longer_drafts AFTER UPDATE OF role ON mailbox
+WHEN old.role IS 'drafts' AND new.role IS NOT 'drafts' BEGIN
+    UPDATE mailbox SET was_drafts = 1 WHERE id = new.id;
+END;
 -- The Message-ID a message was sent with, when the server gave it another.
 ALTER TABLE message ADD COLUMN sent_as TEXT;
 CREATE INDEX message_sent_as ON message (account_id, sent_as) WHERE sent_as IS NOT NULL;

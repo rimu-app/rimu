@@ -332,6 +332,9 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
         let is_inbox = role_of(mailbox) == Some(MailboxRole::Inbox);
         match sync_mailbox(core, fence, mailbox, name, gmail, session, &mut report, &mut tracker).await? {
             Visit::Searched => {
+                if blocking(|| core.store().settle_former_drafts(mailbox))? {
+                    blocking(|| core.count_people_of(account))?;
+                }
                 if is_inbox {
                     account_write(core, fence, || core.store().settle_fresh_arrivals(account, stored_before))?;
                 }
@@ -377,9 +380,6 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
     report.copies_left = copied_moves::settle(core, fence, session, account, inbox_refused.is_none()).await?;
     let purge = || if all_searched { core.purge_deleted(account) } else { core.purge_deleted_so_far(account) };
     report.deleted_messages = account_write(core, fence, purge)?.len();
-    if all_searched && core.store().take_drafts_changed(account) {
-        blocking(|| core.count_people_of(account))?;
-    }
     // An account whose Inbox (or nothing at all) could be read is not up to
     // date, whatever the other mailboxes brought: the round failed.
     match (inbox_refused, last_refused) {

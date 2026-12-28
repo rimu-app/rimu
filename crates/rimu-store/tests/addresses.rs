@@ -372,3 +372,18 @@ fn a_name_given_the_second_time_is_kept() {
         assert_eq!((who.name.as_deref(), who.received), (Some("New Alpha"), 2), "purged: {purged}");
     }
 }
+
+/// The newest name counts, in whichever order the mail is downloaded.
+#[test]
+fn the_newest_name_is_shown_whatever_came_first() {
+    let mails = [(1, "Old Alpha"), (2, "New Alpha"), (3, "")];
+    for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        let (_dir, store, inbox) = fixture();
+        for index in order {
+            let (day, name) = mails[index];
+            mail(&store, inbox, day, addr(name, "alpha@example.test"), Vec::new(), i64::from(day) * DAY);
+        }
+        let who = store.contact("alpha@example.test").unwrap().unwrap();
+        assert_eq!((who.name.as_deref(), who.last_message), (Some("New Alpha"), Some(3 * DAY)), "{order:?}");
+    }
+}

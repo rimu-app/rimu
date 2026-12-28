@@ -1163,6 +1163,7 @@ mod tests {
                 "message_may_show_inside",
                 "message_uncounted",
                 "message_person_by_mailbox",
+                "mailbox_no_longer_drafts",
                 "message_sent_as",
                 "template_by_key",
             ];

@@ -80,10 +80,11 @@ impl Counted {
 type People<'a> = [(String, &'a str, Option<&'a str>)];
 
 /// Whether a message `m` is to be counted: it is not yet, and one of its
-/// copies is no draft (8 is `Flags::DRAFT`).
+/// copies is no draft (8 is `Flags::DRAFT`). A former Drafts mailbox tells only
+/// once it was read again ([`Store::settle_former_drafts`]).
 const COUNTABLE: &str = "m.counted = 0 AND EXISTS (
     SELECT 1 FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
-    WHERE mm.message_id = m.id AND b.role IS NOT 'drafts' AND mm.flags & 8 = 0)";
+    WHERE mm.message_id = m.id AND b.role IS NOT 'drafts' AND b.was_drafts = 0 AND mm.flags & 8 = 0)";
 
 /// The mailboxes an account sends from ([`mailbox_key`]): its own address and its aliases.
 ///
@@ -130,13 +131,14 @@ fn recipients(parsed: &ParsedMessage) -> impl Iterator<Item = &Address> {
 /// the user sent it (otherwise it was received) and its date.
 fn credit(tx: &Transaction<'_>, account: i64, people: &People<'_>, sent: bool, date: Option<i64>) -> Result<()> {
     let mut stmt = tx.prepare_cached(
-        "INSERT INTO address (account_id, mailbox, email, lowered, name, received, sent, last_seen)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        "INSERT INTO address (account_id, mailbox, email, lowered, name, received, sent, last_seen, named)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, iif(?5 IS NULL, 0, ?8))
          ON CONFLICT (account_id, mailbox) DO UPDATE SET
              received = received + excluded.received,
              sent = sent + excluded.sent,
-             name = CASE WHEN excluded.name IS NOT NULL AND excluded.last_seen >= last_seen THEN excluded.name
-                         ELSE coalesce(name, excluded.name) END,
+             name = CASE WHEN excluded.name IS NOT NULL AND (name IS NULL OR excluded.named >= named)
+                         THEN excluded.name ELSE name END,
+             named = max(named, excluded.named),
              last_seen = max(last_seen, excluded.last_seen)",
     )?;
     for (mailbox, email, name) in people {
@@ -323,7 +325,8 @@ fn take_back(tx: &Transaction<'_>, account: i64, message: i64, listed: Option<&s
 /// Bring a mailbox's name and last date in line after mail was taken back from it.
 ///
 /// Inputs: the transaction, the account and the mailbox. Both come from the
-/// mail it is still counted for, stored or not ([`remember_gone`]). A mailbox with no mail left leaves the address book.
+/// mail it is still counted for, stored or not ([`remember_gone`]). A mailbox
+/// with no mail left leaves the address book.
 fn look_again(tx: &Transaction<'_>, account: i64, mailbox: &str) -> Result<()> {
     if forget_unused(tx, account, mailbox)? {
         return Ok(());
@@ -353,8 +356,12 @@ fn look_again(tx: &Transaction<'_>, account: i64, mailbox: &str) -> Result<()> {
     }
     let Some(last) = mail.iter().map(|(date, _)| *date).max() else { return Ok(()) };
     let named = mail.into_iter().filter_map(|(date, name)| name.map(|name| (date, name))).max_by_key(|(date, _)| *date);
-    tx.prepare_cached("UPDATE address SET name = ?3, last_seen = max(?4, 0) WHERE account_id = ?1 AND mailbox = ?2")?
-        .execute(params![account, mailbox, named.map(|(_, name)| name), last])?;
+    let (named, name) = named.map_or((0, None), |(date, name)| (date, Some(name)));
+    tx.prepare_cached(
+        "UPDATE address SET name = ?3, last_seen = max(?4, 0), named = max(?5, 0)
+         WHERE account_id = ?1 AND mailbox = ?2",
+    )?
+    .execute(params![account, mailbox, name, last, named])?;
     Ok(())
 }
 

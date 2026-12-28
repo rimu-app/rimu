@@ -10,7 +10,7 @@
 //! replace the stored ones (see [`adopt_local_sent`]); the placeholder is
 //! then dropped, so the message is never shown twice.
 
-use rimu_model::{Address, DocId, ParsedMessage};
+use rimu_model::{same_mailbox, Address, DocId, ParsedMessage};
 use rusqlite::{params, OptionalExtension, Transaction};
 
 use crate::addresses::{count_delivered, keep_envelope};
@@ -87,6 +87,30 @@ impl Store {
         })
     }
 
+    /// The server's copy of a message sent from here, stored under another Message-ID.
+    ///
+    /// Inputs: the account and the message as it was sent. Copies in the Inbox
+    /// are what was delivered to the user, not what was filed, and are left
+    /// out. Returns the stored message, if any.
+    fn renamed_copy(&self, account: AccountId, parsed: &ParsedMessage) -> Result<Option<DocId>> {
+        let sender = parsed.from.iter().find_map(|author| author.email.as_deref()).unwrap_or_default();
+        self.read(|conn| {
+            let mut stmt = conn.prepare_cached(
+                "SELECT m.id, coalesce(m.from_email, '') FROM message m
+                 WHERE m.account_id = ?1 AND m.sent_as = ?2 AND EXISTS (
+                     SELECT 1 FROM mailbox_message mm JOIN mailbox b ON b.id = mm.mailbox_id
+                     WHERE mm.message_id = m.id AND mm.uid > 0 AND mm.flags & ?3 = 0
+                       AND coalesce(b.role, '') NOT IN ('drafts', 'inbox'))",
+            )?;
+            let copies = stmt
+                .query_map(params![account.0, parsed.message_id, Flags::DRAFT.0], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(copies.into_iter().find(|(_, author)| same_mailbox(author, sender)).map(|(id, _)| id as DocId))
+        })
+    }
+
     /// File a message the SMTP server has just accepted in the account's
     /// Sent mailbox, before the server's copy is downloaded.
     ///
@@ -95,7 +119,9 @@ impl Store {
     /// that sync never removes; the server's copy replaces it. Everybody the
     /// message went to, as its outbox entry says, is counted in the address
     /// book. Returns the stored message, or `None` when the account has no Sent
-    /// mailbox yet; they are counted with the server's copy then.
+    /// mailbox yet; they are counted with the server's copy then. When the
+    /// server's copy under a Message-ID of its own is stored already, that
+    /// message gets the placeholder.
     pub fn file_sent_locally(
         &self,
         account: AccountId,
@@ -110,6 +136,11 @@ impl Store {
             return Ok(None);
         };
         let uid = -(LOCAL_SENT_UID_BASE + id.0);
+        let on_server = match self.renamed_copy(account, parsed)? {
+            Some(message) => self.raw_message(message).ok(),
+            None => None,
+        };
+        let raw = on_server.as_deref().unwrap_or(raw);
         let filed =
             self.ingest_at(sent.id, uid, Flags::SEEN, None, raw, parsed, None, crate::rule_queue::Arrival::Existing)?;
         self.write(|tx| count_delivered(tx, filed.doc_id as i64, parsed, &envelope))?;
