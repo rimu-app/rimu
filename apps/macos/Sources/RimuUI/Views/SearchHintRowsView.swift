@@ -35,13 +35,24 @@ struct SearchHintRowsView: View {
                     stack
                 }
                 .frame(height: maxHeight)
-                .onChange(of: model.searchHints.selected) { _, selected in
-                    guard rows.indices.contains(selected) else {
-                        return
-                    }
-                    proxy.scrollTo(rows[selected].id)
+                .onChange(of: model.searchHints.selected) { _, _ in
+                    showSelected(with: proxy)
+                }
+                .onChange(of: rows) { _, _ in
+                    // Another row may be in the same place, scrolled out of sight.
+                    showSelected(with: proxy)
                 }
             }
+        }
+    }
+
+    /// Scroll to the selected row.
+    ///
+    /// - Parameter proxy: The list's scroll proxy.
+    private func showSelected(with proxy: ScrollViewProxy) {
+        let selected: Int = model.searchHints.selected
+        if rows.indices.contains(selected) {
+            proxy.scrollTo(rows[selected].id)
         }
     }
 

@@ -61,6 +61,10 @@ struct RecipientSuggestionsView: View {
                 .onChange(of: suggester.highlighted) { _, index in
                     proxy.scrollTo(index)
                 }
+                .onChange(of: suggester.suggestions) { _, _ in
+                    // Other people may be in the same row, scrolled out of sight.
+                    proxy.scrollTo(suggester.highlighted)
+                }
             }
         } else {
             rows.padding(Self.padding)
