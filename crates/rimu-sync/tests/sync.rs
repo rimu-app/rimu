@@ -182,6 +182,23 @@ async fn a_uidvalidity_change_resyncs_the_mailbox_without_duplicates() {
     assert_eq!(found(&core, "in:inbox").len(), 2);
 }
 
+/// A message is counted for its people as soon as it is no draft any more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_that_loses_its_draft_flag_is_counted() {
+    let state = server_state();
+    state.lock().unwrap().get_mut("INBOX").unwrap().messages.get_mut(&1).unwrap().flags = "\\Draft".into();
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    let from_anna = || core.contact("anna@example.com").unwrap().unwrap().received;
+    assert_eq!(from_anna(), 2, "all but the draft");
+
+    state.lock().unwrap().get_mut("INBOX").unwrap().messages.get_mut(&1).unwrap().flags = "\\Seen".into();
+    assert_eq!(sync(&core, account, addr).await.flag_changes, 1);
+    assert_eq!(from_anna(), 3);
+    assert!(core.store().uncounted_messages(0, 10).unwrap().is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unchanged_highestmodseq_skips_the_mailbox() {
     let state = server_state();

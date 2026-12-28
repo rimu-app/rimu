@@ -129,3 +129,45 @@ fn a_sent_message_counts_once_for_each_recipient() {
         assert_eq!((contact.received, contact.sent), (0, 1), "{email}");
     }
 }
+
+/// The server's copy can be stored before the one filed here: then only the
+/// blind copy is still to be counted.
+#[test]
+fn a_blind_copy_counts_when_the_server_was_first() {
+    let (_dir, core, account, _inbox, _plans, _thread) = fixture();
+    let bcc = vec![Address { name: None, email: Some("hidden@x.org".into()) }];
+    let id = core.send(&Draft { bcc, ..draft(account, "Hi") }, Duration::ZERO).unwrap();
+    let raw = core.store().outgoing_raw(id).unwrap();
+    let sent = core.store().upsert_mailbox(account, "Sent", Some(MailboxRole::Sent)).unwrap();
+    let before = core.contact("anna@x.org").unwrap().unwrap();
+    core.ingest(&Location { mailbox: sent, uid: 9, flags: Flags::SEEN, modseq: None }, &raw).unwrap();
+    for _ in 0..2 {
+        assert!(core.file_sent_locally(account, id, &raw).unwrap());
+        let anna = core.contact("anna@x.org").unwrap().unwrap();
+        assert_eq!((anna.received, anna.sent), (before.received, before.sent + 1));
+        assert_eq!(core.contact("hidden@x.org").unwrap().unwrap().sent, 1);
+    }
+}
+
+/// Mail queued from an address that is removed before it is sent is still
+/// mail the user sent, also when the server's copy was stored first.
+#[test]
+fn mail_from_a_removed_address_counts_as_sent() {
+    for server_first in [false, true] {
+        let (_dir, core, account, _inbox, _plans, _thread) = fixture();
+        core.store().add_sender_address(account, "sales@example.com", "Sales").unwrap();
+        let to = vec![Address { name: None, email: Some("olga@x.org".into()) }];
+        let queued = Draft { from: Some("sales@example.com".into()), to, ..draft(account, "Hi") };
+        let id = core.send(&queued, Duration::ZERO).unwrap();
+        let raw = core.store().outgoing_raw(id).unwrap();
+        core.store().remove_sender_address(account, "sales@example.com").unwrap().unwrap();
+        if server_first {
+            let sent = core.store().upsert_mailbox(account, "Sent", Some(MailboxRole::Sent)).unwrap();
+            core.ingest(&Location { mailbox: sent, uid: 9, flags: Flags::SEEN, modseq: None }, &raw).unwrap();
+        }
+        assert!(core.file_sent_locally(account, id, &raw).unwrap());
+        let olga = core.contact("olga@x.org").unwrap().unwrap();
+        assert_eq!((olga.received, olga.sent), (0, 1));
+        assert_eq!(core.contact("sales@example.com").unwrap(), None);
+    }
+}

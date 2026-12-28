@@ -633,7 +633,10 @@ impl Rimu {
     /// automatic backup is made first. Returns what was done, or why nothing
     /// was.
     pub fn import_backup(&self, path: String) -> Result<ImportResult, BackupFailure> {
-        Ok(self.core.import_backup(Path::new(&path), &self.data_dir)?.into())
+        let report = self.core.import_backup(Path::new(&path), &self.data_dir)?;
+        // Sender addresses may have come with it.
+        crate::address_counts::count_in_background(Arc::clone(&self.core));
+        Ok(report.into())
     }
 
     /// Whether the database turned out to be damaged since it was opened.
@@ -883,5 +886,32 @@ mod tests {
         std::fs::write(&file, b"something else").unwrap();
         assert!(matches!(backup_summary(file.clone()), Err(BackupFailure::NotABackup { .. })));
         assert!(matches!(other.import_backup(file), Err(BackupFailure::NotABackup { .. })));
+    }
+
+    /// Mail from a sender address that came with a backup is counted as sent.
+    #[test]
+    fn mail_is_counted_again_for_imported_sender_addresses() {
+        let (dir, path) = directory();
+        let (_other_dir, other) = directory();
+        let file = dir.path().join("mine.rimubackup").to_string_lossy().into_owned();
+        let rimu = Rimu::open_checked(path, false).unwrap();
+        let account = rimu.core.store().accounts().unwrap()[0].id;
+        rimu.core.store().add_sender_address(account, "sales@example.com", "Sales").unwrap();
+        rimu.export_backup(file.clone()).unwrap();
+
+        let other = Rimu::open_checked(other, false).unwrap();
+        let account = other.core.store().accounts().unwrap()[0].id;
+        let inbox = other.core.store().upsert_mailbox(account, "INBOX", Some(rimu_store::MailboxRole::Inbox)).unwrap();
+        let location = rimu_store::Location { mailbox: inbox, uid: 1, flags: rimu_store::Flags::SEEN, modseq: None };
+        let raw = b"Message-ID: <1@x>\r\nFrom: sales@example.com\r\nTo: anna@example.com\r\n\r\nHello\r\n";
+        other.core.ingest(&location, raw).unwrap();
+        assert_eq!(other.contact_details("anna@example.com".into()).unwrap(), None);
+
+        assert_eq!(other.import_backup(file).unwrap().added.aliases, 1);
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while other.contact_details("anna@example.com".into()).unwrap().is_none() {
+            assert!(std::time::Instant::now() < deadline, "counted in the background");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }

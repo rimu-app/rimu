@@ -245,3 +245,33 @@ fn addresses_are_counted_as_mailboxes() {
     assert_eq!(found, vec!["Rémi@example.test", "rémi@example.test"]);
     assert_eq!(suggest(&store, "pat", DAY), vec!["pat@bücher.example"]);
 }
+
+/// Whichever author is listed first, mail an alias wrote with somebody else
+/// is taken back from both when the alias is added.
+#[test]
+fn an_alias_among_several_authors_is_found() {
+    for authors in [["alpha@example.test", "sales@example.test"], ["sales@example.test", "alpha@example.test"]] {
+        let (_dir, store, inbox) = fixture();
+        let account = store.accounts().unwrap()[0].id;
+        mail(&store, inbox, 1, addr("", "alpha@example.test"), Vec::new(), DAY);
+        let together = ParsedMessage {
+            message_id: "2@x".into(),
+            from: authors.iter().map(|author| addr("", author)).collect(),
+            to: vec![addr("", "anna@example.com")],
+            ..Default::default()
+        };
+        store
+            .ingest(&Location { mailbox: inbox, uid: 2, flags: Flags::SEEN, modseq: None }, b"two", &together)
+            .unwrap();
+        assert_eq!(counts(&store, "alpha@example.test"), Some((2, 0)));
+        assert_eq!(counts(&store, "sales@example.test"), Some((1, 0)));
+
+        store.add_sender_address(account, "sales@example.test", "Sales").unwrap();
+        let waiting = store.uncounted_messages(0, 10).unwrap();
+        assert_eq!(waiting.len(), 1);
+        store.count_message_people(&[(waiting[0], together)]).unwrap();
+        assert_eq!(counts(&store, "alpha@example.test"), Some((1, 0)));
+        assert_eq!(counts(&store, "sales@example.test"), None);
+        assert_eq!(counts(&store, "anna@example.com"), Some((0, 1)));
+    }
+}

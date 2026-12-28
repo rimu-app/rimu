@@ -13,6 +13,7 @@
 use rimu_model::{Address, DocId, ParsedMessage};
 use rusqlite::{params, OptionalExtension, Transaction};
 
+use crate::addresses::count_delivered;
 use crate::db::Store;
 use crate::error::Result;
 use crate::outbox::{OutboxId, OutboxItem};
@@ -76,12 +77,13 @@ impl Store {
 
     /// Everybody an outbox entry goes to, `Bcc` included.
     ///
-    /// Input: the outbox id. Returns the addresses; none for an unknown entry.
-    fn envelope_recipients(&self, id: OutboxId) -> Result<Vec<String>> {
+    /// Input: the outbox id. Returns them without names; none for an unknown entry.
+    fn envelope_recipients(&self, id: OutboxId) -> Result<Vec<Address>> {
         self.read(|conn| {
             let lines: Option<String> =
                 conn.query_row("SELECT rcpt_to FROM outbox WHERE id = ?1", [id.0], |row| row.get(0)).optional()?;
-            Ok(lines.unwrap_or_default().lines().map(str::to_owned).collect())
+            let lines = lines.unwrap_or_default();
+            Ok(lines.lines().map(|email| Address { name: None, email: Some(email.to_owned()) }).collect())
         })
     }
 
@@ -106,19 +108,11 @@ impl Store {
             return Ok(None);
         };
         let uid = -(LOCAL_SENT_UID_BASE + id.0);
-        // The bytes do not name the blind copies; the address book counts them.
-        let bcc = self.envelope_recipients(id)?.into_iter().map(|email| Address { name: None, email: Some(email) });
-        let parsed = &ParsedMessage { bcc: bcc.collect(), ..parsed.clone() };
-        Ok(Some(self.ingest_at(
-            sent.id,
-            uid,
-            Flags::SEEN,
-            None,
-            raw,
-            parsed,
-            None,
-            crate::rule_queue::Arrival::Existing,
-        )?))
+        let envelope = self.envelope_recipients(id)?;
+        let filed =
+            self.ingest_at(sent.id, uid, Flags::SEEN, None, raw, parsed, None, crate::rule_queue::Arrival::Existing)?;
+        self.write(|tx| count_delivered(tx, filed.doc_id as i64, parsed, &envelope))?;
+        Ok(Some(filed))
     }
 }
 

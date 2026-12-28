@@ -1033,13 +1033,15 @@ async fn download_mailbox<S: ImapStream>(
         for fetch in &answer.fetches {
             let Some(uid) = fetch.uid else { continue };
             let flags = flags_of(fetch);
-            if !pending.contains(&uid) && local.get(&uid).is_some_and(|old| *old != flags) {
-                if mailbox_write(core, &fence, name, || core.store().set_flags(mailbox, uid, flags, fetch.modseq))?
-                    .is_none()
-                {
-                    return Ok(Visit::Cut);
-                }
+            let Some(old) = local.get(&uid).filter(|old| **old != flags) else { continue };
+            if !pending.contains(&uid) {
+                let write = || core.store().set_flags(mailbox, uid, flags, fetch.modseq);
+                let Some(message) = mailbox_write(core, &fence, name, write)? else { return Ok(Visit::Cut) };
                 report.flag_changes += 1;
+                // A draft no more: mail that was sent or received after all.
+                if old.contains(Flags::DRAFT) && !flags.contains(Flags::DRAFT) {
+                    blocking(|| core.count_people(message.as_slice()))?;
+                }
             }
         }
     }

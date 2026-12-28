@@ -22,10 +22,19 @@ impl Core {
     /// looked at, `None` when there was none left, or the first error of the store.
     pub fn count_people_step(&self, after: DocId, max_messages: usize) -> Result<Option<DocId>> {
         let ids = self.store.uncounted_messages(after, max_messages)?;
+        self.count_people(&ids)?;
+        Ok(ids.last().copied())
+    }
+
+    /// Count the people of some stored messages, for example of one whose
+    /// draft mark sync took off.
+    ///
+    /// Input: the messages. One that is counted, is a draft or cannot be read
+    /// is passed over. Returns the first error of the store.
+    pub fn count_people(&self, ids: &[DocId]) -> Result<()> {
         let read: Vec<(DocId, ParsedMessage)> =
             ids.iter().filter_map(|&id| self.header_of(id).map(|parsed| (id, parsed))).collect();
-        self.store.count_message_people(&read)?;
-        Ok(ids.last().copied())
+        Ok(self.store.count_message_people(&read)?)
     }
 
     /// The header of a stored message, parsed.
