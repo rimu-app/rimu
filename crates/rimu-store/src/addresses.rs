@@ -8,6 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::db::Store;
 use crate::error::Result;
+use crate::outgoing_threads::SENT_UNDER;
 use crate::types::AccountId;
 
 /// Candidates fetched from the database before ranking.
@@ -215,10 +216,9 @@ pub(crate) fn keep_envelope(
 ) -> Result<()> {
     let sender = parsed.from.iter().find_map(|author| author.email.as_deref()).unwrap_or_default();
     let counted = tx
-        .prepare_cached(
-            "SELECT id, coalesce(from_email, '') FROM message
-             WHERE account_id = ?1 AND (message_id = ?2 OR sent_as = ?2) AND counted != 0",
-        )?
+        .prepare_cached(&format!(
+            "SELECT id, coalesce(from_email, '') FROM message WHERE id IN ({SENT_UNDER}) AND counted != 0"
+        ))?
         .query_map(params![account.0, parsed.message_id], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
     if let Some((message, _)) = counted.iter().find(|(_, author)| same_mailbox(author, sender)) {
@@ -274,18 +274,22 @@ fn take_envelope(tx: &Transaction<'_>, account: i64, message: i64, parsed: &Pars
 /// the Message-ID it was sent with, or names it, and the sender. Returns
 /// `None` when the people are counted for the message itself, or not yet.
 fn counted_copy(tx: &Transaction<'_>, message: i64, parsed: &ParsedMessage) -> Result<Option<i64>> {
+    let sent_as: Option<(i64, String)> = tx
+        .prepare_cached(
+            "SELECT account_id, coalesce(sent_as, message_id) FROM message m WHERE id = ?1 AND message_id != ''
+               AND NOT (counted IN (2, 3) AND EXISTS (SELECT 1 FROM message_person p WHERE p.message_id = m.id))",
+        )?
+        .query_row([message], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    let Some((account, original)) = sent_as else { return Ok(None) };
     let mut authors = parsed.from.iter().filter_map(|author| author.email.as_deref());
     let copies = tx
-        .prepare_cached(
-            "SELECT c.id, coalesce(c.from_email, '') FROM message m JOIN message c ON c.account_id = m.account_id
-                 AND (c.message_id = coalesce(m.sent_as, m.message_id) OR c.sent_as = coalesce(m.sent_as, m.message_id))
-             WHERE m.id = ?1 AND c.id != m.id AND m.message_id != '' AND c.counted IN (?2, ?3)
-               AND EXISTS (SELECT 1 FROM message_person p WHERE p.message_id = c.id)
-               AND NOT EXISTS (SELECT 1 FROM message_person p WHERE p.message_id = m.id AND m.counted IN (?2, ?3))",
-        )?
-        .query_map(params![message, Counted::Sent.as_i64(), Counted::Delivered.as_i64()], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?
+        .prepare_cached(&format!(
+            "SELECT c.id, coalesce(c.from_email, '') FROM message c
+             WHERE c.id IN ({SENT_UNDER}) AND c.id != ?3 AND c.counted IN (2, 3)
+               AND EXISTS (SELECT 1 FROM message_person p WHERE p.message_id = c.id)"
+        ))?
+        .query_map(params![account, original, message], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
     Ok(copies.into_iter().find(|(_, sender)| authors.any(|author| same_mailbox(author, sender))).map(|(id, _)| id))
 }

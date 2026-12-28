@@ -39,6 +39,14 @@ pub(crate) const FILED_BY_HEADER_ID: &str = "SELECT m.id, m.thread_id, m.content
        AND NOT EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = m.id AND mm.uid > ?3)
      LIMIT 1";
 
+/// The stored copies of a message by the Message-ID it was sent with, which a
+/// server may have replaced.
+///
+/// Parameters: the account and that Message-ID. Two queries, because `OR` made
+/// SQLite read the whole account (checked in `query_plans.rs`).
+pub(crate) const SENT_UNDER: &str = "SELECT id FROM message WHERE account_id = ?1 AND message_id = ?2
+     UNION ALL SELECT id FROM message WHERE account_id = ?1 AND sent_as = ?2";
+
 impl Store {
     /// The messages of a conversation still waiting to go out (queued, being
     /// sent or failed), oldest first.
@@ -105,13 +113,13 @@ impl Store {
         }
         let sender = parsed.from.iter().find_map(|author| author.email.as_deref()).unwrap_or_default();
         self.read(|conn| {
-            let mut stmt = conn.prepare_cached(
+            let mut stmt = conn.prepare_cached(&format!(
                 "SELECT m.id, m.thread_id, max(mm.mailbox_id = ?4) AS filed, coalesce(m.from_email, '')
                  FROM message m JOIN mailbox_message mm ON mm.message_id = m.id JOIN mailbox b ON b.id = mm.mailbox_id
-                 WHERE m.account_id = ?1 AND (m.message_id = ?2 OR m.sent_as = ?2) AND mm.uid > 0 AND mm.flags & ?3 = 0
+                 WHERE m.id IN ({SENT_UNDER}) AND mm.uid > 0 AND mm.flags & ?3 = 0
                    AND coalesce(b.role, '') NOT IN ('drafts', 'inbox')
-                 GROUP BY m.id ORDER BY filed DESC, m.id",
-            )?;
+                 GROUP BY m.id ORDER BY filed DESC, m.id"
+            ))?;
             let copies = stmt
                 .query_map(params![account.0, parsed.message_id, Flags::DRAFT.0, sent.0], |row| {
                     let found = (row.get::<_, i64>(0)? as DocId, ThreadId(row.get(1)?), row.get(2)?);

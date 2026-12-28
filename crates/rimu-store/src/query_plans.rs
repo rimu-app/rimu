@@ -10,7 +10,7 @@ use rusqlite::{Connection, ToSql};
 use crate::conversations::{marks_sql, size_sql, window_sql, ConversationFilter, Listing, Scope};
 use crate::db::Store;
 use crate::outbox::BLOB_IN_USE;
-use crate::outgoing_threads::FILED_BY_HEADER_ID;
+use crate::outgoing_threads::{FILED_BY_HEADER_ID, SENT_UNDER};
 use crate::query::{count_where_sql, in_mailboxes_with, list_where_sql, MARKED_DOCS};
 use crate::scans::{waiting_sql, CONVERSATIONS_WITH_PICTURE};
 use crate::snooze::inbox_copy_in;
@@ -56,6 +56,14 @@ fn a_message_id_is_looked_up_through_its_index() {
             assert!(uses_index(&filed) && !scans(&filed, "m"), "{filed:#?}");
             let answered = plan(conn, ANSWERED, &[&1i64, &"a@x"]);
             assert!(uses_index(&answered) && !scans(&answered, "message"), "{answered:#?}");
+            // For every sent message, by the id it was sent with too.
+            let copies = format!("SELECT c.id FROM message c WHERE c.id IN ({SENT_UNDER}) AND c.counted IN (2, 3)");
+            let copies = plan(conn, &copies, &[&1i64, &"a@x"]);
+            assert!(uses_index(&copies) && !scans(&copies, "c") && !scans(&copies, "message"), "{copies:#?}");
+            assert!(
+                copies.iter().any(|step| step.contains("message_sent_as (account_id=? AND sent_as=?)")),
+                "{copies:#?}"
+            );
             Ok(())
         })
         .unwrap();
