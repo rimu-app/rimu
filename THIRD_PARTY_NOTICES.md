@@ -52,10 +52,10 @@ that the crate `ort-sys` downloads, already built by pyke.io, during the
 build.
 
 - Copyright: Microsoft Corporation.
-- Licence: MIT, <https://github.com/microsoft/onnxruntime/blob/v1.31.0/LICENSE>.
-- It contains other libraries under their own licences, listed in
-  <https://github.com/microsoft/onnxruntime/blob/v1.31.0/ThirdPartyNotices.txt>.
-  Neither text is copied into `LICENSES/` yet.
+- Licence: MIT. A copy is in
+  [`LICENSES/ONNX-Runtime.txt`](LICENSES/ONNX-Runtime.txt).
+- It contains other libraries under their own licences, which Microsoft lists
+  in [`LICENSES/ONNX-Runtime-third-party.txt`](LICENSES/ONNX-Runtime-third-party.txt).
 
 ## Bergamot translation engine
 
@@ -78,7 +78,9 @@ below are not copied into this repository: they are git submodules under
   neither used nor in the app), intgemm (MIT), ruy (Apache-2.0), cpuinfo
   (BSD-2-Clause), simd_utils (BSD-2-Clause), PCRE2 10.39 (BSD-3-Clause;
   downloaded during the engine's build), and the small libraries Marian
-  carries in `src/3rd_party` (MIT, BSD or zlib).
+  carries in `src/3rd_party` (MIT, BSD or zlib). Their texts are in
+  [`LICENSES/Bergamot.txt`](LICENSES/Bergamot.txt), and that of the Apache
+  License in [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt).
 
 ## Sparkle (updates of the macOS app)
 

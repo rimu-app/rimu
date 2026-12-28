@@ -94,15 +94,17 @@ class TextTests(unittest.TestCase):
         text = [("LICENSE", "MIT License\n```\nCopyright A")]
         listed = [
             rust_notices.Crate("one", "1.0.0", "MIT", ["MIT"], "https://example.com/one", text),
-            rust_notices.Crate("three", "3.0.0", "MIT", ["MIT"], "https://example.com/three", []),
+            rust_notices.Crate("three", "3.0.0", "MIT", ["MIT"], "https://example.com/three", [], ["T. Hree <t@example.com>"]),
             rust_notices.Crate("two", "2.0.0", "MIT", ["MIT"], "https://example.com/two", text),
             rust_notices.Crate("zero", "0.1.0", "MPL-2.0", ["MPL-2.0"], "https://example.com/zero", []),
         ]
         document = rust_notices.render(listed)
         self.assertEqual(document.count("Copyright A"), 1)
         self.assertIn("### one 1.0.0 (`LICENSE`), two 2.0.0 (`LICENSE`)\n\n````text\n", document)
-        self.assertIn("- three 3.0.0 (MIT)", document)
+        self.assertIn("- three 3.0.0 (MIT), by T. Hree\n", document)
+        self.assertEqual(document.count(rust_notices.MIT_TEXT), 1)
         self.assertNotIn("- zero", document)
+        self.assertNotIn(rust_notices.MIT_TEXT, rust_notices.render(listed[:1]))
 
 
 if __name__ == "__main__":

@@ -508,18 +508,40 @@ adds is below. The source of every crate is at the address given, and as
 
 These crates name their licence but carry no copy of its text:
 
-- adobe-cmap-parser 0.4.1 (MIT)
-- ownedbytes 0.9.0 (MIT)
-- pdf-extract 0.12.1 (MIT)
-- tantivy-bitpacker 0.27.0 (MIT)
+- adobe-cmap-parser 0.4.1 (MIT), by Jeff Muizelaar
+- ownedbytes 0.9.0 (MIT), by Paul Masurel, Pascal Seitz
+- pdf-extract 0.12.1 (MIT), by Jeff Muizelaar
+- tantivy-bitpacker 0.27.0 (MIT), by Paul Masurel
 - tantivy-columnar 0.27.0 (MIT)
-- tantivy-common 0.27.0 (MIT)
-- tantivy-query-grammar 0.27.0 (MIT)
+- tantivy-common 0.27.0 (MIT), by Paul Masurel, Pascal Seitz
+- tantivy-query-grammar 0.27.0 (MIT), by Paul Masurel
 - tantivy-sstable 0.27.0 (MIT)
 - tantivy-stacker 0.27.0 (MIT)
 - tantivy-tokenizer-api 0.7.0 (MIT)
-- type1-encoding-parser 0.1.1 (MIT)
-- whatlang 0.16.4 (MIT)
+- type1-encoding-parser 0.1.1 (MIT), by Jeff Muizelaar
+- whatlang 0.16.4 (MIT), by Serhii Potapov
+
+The MIT licence says:
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Licence texts
 

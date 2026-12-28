@@ -35,6 +35,25 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 LICENCES = ROOT / "LICENSES"
 OUTPUT = LICENCES / "rust-crates.md"
 TARGET = "aarch64-apple-darwin"
+# The wording of the MIT licence, for the crates that name it and carry no copy.
+MIT_TEXT = """\
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE."""
 # The licence taken where a crate offers a choice, first match first.
 PREFERRED = ["Apache-2.0", "MIT", "BSD-3-Clause", "BSD-2-Clause", "ISC", "Zlib", "MPL-2.0"]
 LICENCE_FILE = re.compile(r"^(licen[cs]e|copying|copyright|notice|unlicense)", re.IGNORECASE)
@@ -51,6 +70,7 @@ class Crate(NamedTuple):
     used: list[str]
     source: str
     texts: list[tuple[str, str]]
+    authors: list[str] = []
 
 
 def choose(expression: str) -> list[str]:
@@ -235,7 +255,7 @@ def crates(names: set[tuple[str, str]]) -> list[Crate]:
         used = choose(package["license"])
         folder = pathlib.Path(package["manifest_path"]).parent
         source = package["repository"] or f"https://crates.io/crates/{package['name']}"
-        found.append(Crate(*key, package["license"], used, source, licence_texts(folder, used)))
+        found.append(Crate(*key, package["license"], used, source, licence_texts(folder, used), package["authors"]))
     if seen != names:
         raise ValueError(f"cargo metadata does not know {sorted(names - seen)}")
     return sorted(found, key=lambda crate: (crate.name, crate.version))
@@ -245,8 +265,9 @@ def render(listed: list[Crate]) -> str:
     """Write the notices.
 
     Input: the crates. Returns the document: a table of all of them, the
-    crates whose text is missing, and every distinct licence text once under
-    the names of the crates that carry it.
+    crates whose text is missing with their authors and the MIT licence's
+    wording, and every distinct licence text once under the names of the
+    crates that carry it.
     """
     out = [
         "# Rust crates in the macOS app",
@@ -267,7 +288,13 @@ def render(listed: list[Crate]) -> str:
     beside = {"Apache-2.0", "MPL-2.0"}
     missing = [crate for crate in listed if not crate.texts and not beside.issuperset(crate.used)]
     out += ["", "## Without a licence file", "", "These crates name their licence but carry no copy of its text:", ""]
-    out += [f"- {crate.name} {crate.version} ({' and '.join(crate.used)})" for crate in missing] or ["None."]
+    out += [
+        f"- {crate.name} {crate.version} ({' and '.join(crate.used)})"
+        + (f", by {', '.join(re.sub(r' *<[^>]*>', '', author) for author in crate.authors)}" if crate.authors else "")
+        for crate in missing
+    ] or ["None."]
+    if any("MIT" in crate.used for crate in missing):
+        out += ["", "The MIT licence says:", "", "```text", MIT_TEXT, "```"]
     owners: dict[str, list[str]] = {}
     for crate in listed:
         for path, text in crate.texts:
