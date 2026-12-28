@@ -578,6 +578,32 @@ final class SearchMovesTests: XCTestCase {
         }
     }
 
+    /// So it does when the only rows left are ones the search does not find
+    /// any more, such as an open message under `is:unread`. They stay.
+    func testMailFoundByMeaningJoinsARowThatWasRead() async throws {
+        let query: String = "mail in:inbox is:unread"
+        for sort in [SearchResultsSort.newestFirst, .oldestFirst] {
+            let (service, model) = await makeApp(unread: [1, 2, 3])
+            service.setSearchHits(query, [1, 2, 3], in: FakeSearchScope(mailbox: inbox, isUnread: true))
+            service.setSearchDetails(query, meaningOnly: [3])
+            await search(query, in: model)
+            await model.startSorting(by: sort).value
+            XCTAssertEqual(rows(model), [1, 2])
+
+            await model.open(1)
+            XCTAssertEqual(rows(model), [1, 2], "reading a message changes nothing in the list")
+            await choose(.archive, on: 2, in: model)
+            XCTAssertEqual(rows(model), [1, 3], "\(sort)")
+            XCTAssertEqual(model.list.searchTotal, 2)
+            XCTAssertTrue(model.list.reachedEnd)
+            XCTAssertEqual(model.list.selectedID, 1)
+
+            await model.perform(.undo)
+            XCTAssertFalse(rows(model).contains(3), "\(sort)")
+            XCTAssertTrue(rows(model).contains(2), "\(sort)")
+        }
+    }
+
     /// The search cannot be read again: the rows stay as they are, without a word.
     func testASearchThatCannotBeReadAgain() async {
         let (service, model) = await makeApp()
