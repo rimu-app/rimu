@@ -17,10 +17,10 @@ struct ComposeFields: View {
         VStack(spacing: 0) {
             fromRow
             RecipientRow(model: model, field: .to, label: "To", focus: focus)
-            if model.showsCc {
+            if model.showsRow(.cc) {
                 RecipientRow(model: model, field: .cc, label: "Cc", focus: focus)
             }
-            if model.showsBcc {
+            if model.showsRow(.bcc) {
                 RecipientRow(model: model, field: .bcc, label: "Bcc", focus: focus)
             }
             ComposeRow(label: "Subject", verticalPadding: 8) {
@@ -32,6 +32,7 @@ struct ComposeFields: View {
                     .accessibilityLabel("Subject")
             }
         }
+        .recipientDragging(model, radius: RecipientPill.radius) { RecipientPill(chip: $0, isLifted: true) }
         .padding(.horizontal, 20)
     }
 
@@ -109,7 +110,8 @@ struct ComposeRow<Content: View>: View {
 }
 
 /// An address row: the address field (`RecipientField`) and (on To) the Cc
-/// and Bcc toggles.
+/// and Bcc toggles. While recipients are dragged every row is at least as
+/// high as one with a recipient, and the one they would drop in is outlined.
 struct RecipientRow: View {
     /// The draft.
     let model: ComposeModel
@@ -124,6 +126,7 @@ struct RecipientRow: View {
     var body: some View {
         ComposeRow(label: label, verticalPadding: 8) {
             RecipientField(model: model, field: field, label: label, focus: focus)
+                .frame(minHeight: model.recipientDrag == nil ? nil : RecipientPill.height)
             if field == .to {
                 toggles
             }
@@ -138,18 +141,27 @@ struct RecipientRow: View {
                     .padding(.bottom, 2)
             }
         }
+        .overlay {
+            if model.recipientDrag?.target == field {
+                // From 6 before the recipients to the end of the row.
+                RecipientDropOutline()
+                    .padding(.leading, Metrics.scaled(56) + 4)
+                    .padding(.vertical, 3)
+            }
+        }
+        .recipientZone(.row(field), of: model)
     }
 
     /// "Cc" and "Bcc" (Body, text/tertiary) that reveal their rows.
     private var toggles: some View {
         HStack(spacing: 10) {
-            if !model.showsCc {
+            if !model.showsRow(.cc) {
                 Button("Cc") {
                     model.reveal(.cc)
                     focus.wrappedValue = .cc
                 }
             }
-            if !model.showsBcc {
+            if !model.showsRow(.bcc) {
                 Button("Bcc") {
                     model.reveal(.bcc)
                     focus.wrappedValue = .bcc
@@ -164,7 +176,8 @@ struct RecipientRow: View {
 
 /// An address field: chips for finished recipients, a plain field for the one
 /// being typed (Return, Tab, a comma and leaving the field finish a valid
-/// address: `ComposeModel.handle(_:typingIn:)`, `leaveAddressField`), and the
+/// address: `ComposeModel.handle(_:typingIn:)`, `leaveAddressField`; the
+/// chips can be selected and moved: `RecipientInteraction`), and the
 /// "Recipient suggestions" popover under that field (in a child window, so a
 /// small window does not cut it off).
 struct RecipientField: View {
@@ -181,7 +194,7 @@ struct RecipientField: View {
     var body: some View {
         ChipFlow(spacing: 6) {
             ForEach(Array(model.chips(in: field).enumerated()), id: \.offset) { index, chip in
-                RecipientChipView(chip: chip) {
+                RecipientChipView(chip: chip, index: index, field: field, interaction: interaction) {
                     model.removeChip(at: index, in: field)
                 }
             }
@@ -206,64 +219,23 @@ struct RecipientField: View {
         }
     }
 
+    /// How the recipients act: a field takes the keyboard with the window's
+    /// focus, also when the one that had it closed after a drop.
+    private var interaction: RecipientInteraction {
+        RecipientInteraction(
+            model: model,
+            takeKeyboard: { focus.wrappedValue = ComposeFieldFocus($0) },
+            beginDrag: { model.beginRecipientDrag(at: $0, in: $1, grab: $2, point: $3) },
+            dropped: { source, target in
+                if !model.showsRow(source), focus.wrappedValue == ComposeFieldFocus(source) {
+                    focus.wrappedValue = ComposeFieldFocus(target)
+                }
+            })
+    }
+
     /// The text being typed; a separator in it finishes the entry.
     private var typingBinding: Binding<String> {
         Binding(get: { model.typing(in: field) }, set: { model.setTyping($0, in: field) })
-    }
-}
-
-/// The Figma "Recipient" chip: radius 12, bg/inset, padding 2/8/2/4, an 18 pt
-/// initials avatar and the name (Body). Invalid entries are drawn in danger.
-struct RecipientChipView: View {
-    /// The chip.
-    let chip: RecipientChip
-    /// Removes the chip.
-    let onRemove: () -> Void
-    /// Whether the pointer is over the chip (shows the remove button).
-    @State private var hovering: Bool = false
-
-    /// Avatar, label, and a remove button on hover.
-    var body: some View {
-        HStack(spacing: 6) {
-            Text(MessageFromRow.initials(of: chip.label))
-                .font(.system(size: Typography.size(6.2), weight: .medium))
-                .foregroundStyle(Palette.textSecondary)
-                .frame(width: Metrics.scaled(18), height: Metrics.scaled(18))
-                .background(Palette.inset, in: Circle())
-            Text(chip.label)
-                .font(Typography.body)
-                .foregroundStyle(chip.isValid ? Palette.textPrimary : Palette.danger)
-                .lineLimit(1)
-                .frame(height: Metrics.scaled(18))
-            if hovering {
-                Button(action: onRemove) {
-                    IconView(.x, size: Metrics.scaled(10), color: Palette.textTertiary)
-                        // A 22 pt target (not 24: the chip is 22 high); the layout frame stays 10 pt.
-                        .contentShape(Rectangle().inset(by: -6))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Remove \(chip.label)")
-            }
-        }
-        .padding(.top, 2)
-        .padding(.bottom, 2)
-        .padding(.leading, 4)
-        .padding(.trailing, 8)
-        .background(Palette.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .onHover { hovering = $0 }
-        .help(chip.entry)
-        // The remove button shows only on hover; VoiceOver gets the same action.
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Self.accessibilityLabel(for: chip))
-        .accessibilityAction(named: "Remove", onRemove)
-    }
-
-    /// What VoiceOver reads for a chip.
-    ///
-    /// - Parameter chip: The chip.
-    /// - Returns: Its label; for an invalid entry the label and ", invalid address".
-    static func accessibilityLabel(for chip: RecipientChip) -> String {
-        chip.isValid ? chip.label : "\(chip.label), invalid address"
     }
 }
 

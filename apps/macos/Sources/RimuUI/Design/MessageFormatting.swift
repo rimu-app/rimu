@@ -66,6 +66,23 @@ public enum MessageFormatting {
         return date.formatted(date: .abbreviated, time: .omitted)
     }
 
+    /// When a person's last message was: "Today, 09:42", else as in the list.
+    ///
+    /// - Parameters:
+    ///   - unixSeconds: The date as Unix seconds, if any.
+    ///   - now: The current time.
+    ///   - calendar: The calendar to compare days in.
+    /// - Returns: The text, empty without a date.
+    static func contactDate(_ unixSeconds: Int64?, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let text: String = listDate(unixSeconds, now: now, calendar: calendar)
+        guard let unixSeconds,
+            calendar.isDate(Date(timeIntervalSince1970: TimeInterval(unixSeconds)), inSameDayAs: now)
+        else {
+            return text
+        }
+        return "Today, \(text)"
+    }
+
     /// A full date for the reading pane header.
     ///
     /// - Parameter unixSeconds: The `Date` header as Unix seconds, if any.

@@ -77,6 +77,7 @@ public struct MainWindow: View {
             columns.windowResized(to: width)
         }
         .environment(\.mainWindowHeight, windowHeight)
+        .environment(\.contactLookup, model.contacts)
         .environment(\.showsIconTitles, model.appearance.showsIconTitles && columns.fitsIconTitles)
         .onGeometryChange(for: CGFloat.self, of: \.size.height) { windowHeight = $0 }
         .ignoresSafeArea(.container, edges: .top)

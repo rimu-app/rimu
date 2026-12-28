@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 import RimuCore
 
@@ -284,6 +284,17 @@ public final class ComposeModel: Identifiable {
     public private(set) var showsBcc: Bool
     /// Display names of addresses picked from suggestions, by lowercased address.
     public private(set) var knownNames: [String: String] = [:]
+    /// The recipients selected in an address field, if any (`currentSelection`).
+    var recipientSelection: RecipientSelection?
+    /// The recipients being dragged to another field, if any.
+    var recipientDrag: RecipientDrag?
+    /// Where dragged recipients can be dropped.
+    @ObservationIgnored let recipientZones: RecipientZones = RecipientZones()
+    /// Puts copied addresses on the clipboard; tests replace it.
+    @ObservationIgnored var copyText: @MainActor (String) -> Void = { text in
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
     /// Recipient autocomplete.
     public let suggester: RecipientSuggester
     /// The missing attachment warning (`ComposeModel+AttachmentWarning`).
@@ -563,6 +574,9 @@ public final class ComposeModel: Identifiable {
         // A field re-reporting its unchanged text (focus moving) keeps the error.
         if text != addresses(field) {
             sendError = nil
+            if recipientSelection?.field == field {
+                clearRecipientSelection()
+            }
         }
         store(text, in: field)
         suggester.update(field: field, token: RecipientTokens.trailing(text), exclude: allAddresses())
@@ -748,6 +762,23 @@ public final class ComposeModel: Identifiable {
         }
     }
 
+    /// Close the Cc or Bcc row when nothing is left in it.
+    ///
+    /// - Parameter field: The field; To always shows.
+    func closeRowIfEmpty(_ field: AddressField) {
+        guard addresses(field).isEmpty else {
+            return
+        }
+        switch field {
+        case .to:
+            return
+        case .cc:
+            showsCc = false
+        case .bcc:
+            showsBcc = false
+        }
+    }
+
     /// Ask the editor to apply a formatting action to its selection (a
     /// toolbar button); the editor takes the keyboard.
     ///
@@ -765,6 +796,8 @@ public final class ComposeModel: Identifiable {
             initialFocus = .body
         }
         isZenOriginalOpen = false
+        cancelRecipientDrag()
+        clearRecipientSelection()
         suggester.dismiss()
         // The preview moves to a new web view: give it the current text at once.
         schedulePreview(immediately: true)
@@ -804,6 +837,9 @@ public final class ComposeModel: Identifiable {
         }
         switch key {
         case .escape:
+            if escapeRecipients() {
+                return .handled
+            }
             if suggester.isShowing {
                 suggester.dismiss()
                 return .handled
@@ -867,6 +903,25 @@ public final class ComposeModel: Identifiable {
         case .bcc:
             draft.bcc = text
         }
+    }
+
+    /// Change the text of several address fields at once; the send error goes.
+    ///
+    /// - Parameter texts: The new text by field.
+    func setFields(_ texts: [AddressField: String]) {
+        var changed: ComposeDraft = draft
+        for (field, text) in texts {
+            switch field {
+            case .to:
+                changed.to = text
+            case .cc:
+                changed.cc = text
+            case .bcc:
+                changed.bcc = text
+            }
+        }
+        sendError = nil
+        draft = changed
     }
 
     /// Every address already in the draft, lowercased.

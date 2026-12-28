@@ -26,6 +26,7 @@ struct MessageWindow: View {
             MessageWindowTitleBar(title: tab.title)
             ReadingPaneView(model: model, reader: tab.reader, sidePadding: ReadingPaneView.messageWindowSidePadding)
         }
+        .environment(\.contactLookup, model.contacts)
         .environment(\.showsIconTitles, model.appearance.showsIconTitles && IconTitles.fit(paneWidth: width))
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
         .background(Palette.surface)

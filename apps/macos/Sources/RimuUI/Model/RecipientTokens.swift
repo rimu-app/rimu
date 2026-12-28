@@ -63,4 +63,52 @@ public enum RecipientTokens {
         let token: String = trailing(text)
         return entries.isEmpty ? token : entries.joined(separator: ", ") + ", " + token
     }
+
+    /// Remove several finished entries, keeping the token being typed.
+    ///
+    /// - Parameters:
+    ///   - indexes: The entries' positions in `committed(_:)`.
+    ///   - text: The field text.
+    /// - Returns: The new field text.
+    static func removing(_ indexes: Set<Int>, in text: String) -> String {
+        // From the last one, so the positions before it stay right.
+        indexes.sorted(by: >).reduce(text) { removing(at: $1, in: $0) }
+    }
+
+    /// Add finished entries at the end, before the token being typed; an
+    /// address that is typed in full becomes an entry first. An entry whose
+    /// address is there already is not added again.
+    ///
+    /// - Parameters:
+    ///   - entries: The entries to add.
+    ///   - text: The field text.
+    /// - Returns: The new field text.
+    static func appending(_ entries: [String], to text: String) -> String {
+        var token: String = trailing(text)
+        var all: [String] = committed(text)
+        let typed: String = token.trimmingCharacters(in: .whitespaces)
+        if AddressList.address(in: typed) != nil {
+            all.append(typed)
+            token = ""
+        }
+        for entry in entries where position(of: entry, in: all) == nil {
+            all.append(entry)
+        }
+        return all.map { $0 + ", " }.joined() + token
+    }
+
+    /// Where an entry's address is in a list of entries.
+    ///
+    /// - Parameters:
+    ///   - entry: The entry.
+    ///   - entries: The list.
+    /// - Returns: The first entry with the same address, whatever its name and letter case.
+    static func position(of entry: String, in entries: [String]) -> Int? {
+        /// What tells an entry from another: its address, else its text.
+        func key(_ entry: String) -> String {
+            (AddressList.address(in: entry) ?? entry).lowercased()
+        }
+        let wanted: String = key(entry)
+        return entries.firstIndex { key($0) == wanted }
+    }
 }

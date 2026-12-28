@@ -94,11 +94,11 @@ extension AppModel {
     }
 
     /// Whether a message window's shortcuts are off: while its confirmation
-    /// is open, or something is about to come in front of it.
+    /// is open, recipients of a reply are dragged, or something is about to come in front of it.
     ///
     /// - Parameter window: The window.
     /// - Returns: `true` when its keys act on nothing.
     func suspendsShortcuts(in window: MailWindow) -> Bool {
-        deletionRequest(in: window) != nil || isAboutToBeCovered(window)
+        deletionRequest(in: window) != nil || isDraggingRecipients || isAboutToBeCovered(window)
     }
 }

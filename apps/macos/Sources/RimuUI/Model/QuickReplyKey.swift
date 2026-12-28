@@ -11,6 +11,9 @@ public enum QuickReplyKey: Equatable, Sendable {
     case fullEditor
     /// Backspace (an empty address input removes the last chip).
     case deleteBackward
+    /// A key for the recipients of the address input's field; it comes
+    /// before the others, which get it when it does nothing there.
+    case recipient(RecipientKeyPress)
 
     /// The quick-reply key for a key press. Zen and the preview exist only in
     /// the full editor, so their keys are not taken.

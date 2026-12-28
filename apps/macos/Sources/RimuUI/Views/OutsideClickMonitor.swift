@@ -11,6 +11,8 @@ final class OutsideClickMonitor {
     /// The areas that do not count as outside, in the window's SwiftUI
     /// global coordinates (top-left origin).
     var insideFrames: [CGRect] = []
+    /// Clicks that do not count as outside wherever they are, if any.
+    var ignores: (@MainActor (NSEvent) -> Bool)?
     /// The installed monitor.
     private var monitor: Any?
 
@@ -30,7 +32,7 @@ final class OutsideClickMonitor {
                 }
                 let location: CGPoint = event.locationInWindow
                 let point: CGPoint = CGPoint(x: location.x, y: content.bounds.height - location.y)
-                if !self.insideFrames.contains(where: { $0.contains(point) }) {
+                if !self.insideFrames.contains(where: { $0.contains(point) }), self.ignores?(event) != true {
                     onOutside()
                 }
             }

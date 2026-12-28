@@ -2,23 +2,33 @@ import SwiftUI
 
 /// A recipient as the Figma "Filter chip" (Style=Neutral): bg/inset, radius
 /// 6, padding 3/6/3/10, the name (Callout, text/primary), 8 apart from a 12 pt
-/// remove icon (text/tertiary).
+/// remove icon (text/tertiary). A selected one is on accent/default with
+/// text/on-accent, and the one the pointer carries lifted (`recipientGround`).
 struct QuickReplyChip: View {
     /// The recipient.
     let chip: RecipientChip
+    /// Whether it is selected.
+    var isSelected: Bool = false
+    /// Whether the pointer carries it.
+    var isLifted: Bool = false
     /// Removes it.
     let onRemove: () -> Void
+
+    /// The corner radius.
+    static let radius: CGFloat = 6
+    /// The width at the right end that the remove button takes.
+    static var removeButtonWidth: CGFloat { Metrics.scaled(12) + 10 }
 
     /// The chip.
     var body: some View {
         HStack(spacing: 8) {
             Text(chip.label)
                 .font(Typography.callout)
-                .foregroundStyle(chip.isValid ? Palette.textPrimary : Palette.danger)
+                .foregroundStyle(labelColor)
                 .lineLimit(1)
                 .frame(height: Metrics.scaled(16))
             Button(action: onRemove) {
-                IconView(.x, size: Metrics.scaled(12), color: Palette.textTertiary)
+                IconView(.x, size: Metrics.scaled(12), color: isSelected ? Palette.textOnAccent : Palette.textTertiary)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Remove \(chip.label)")
@@ -27,8 +37,15 @@ struct QuickReplyChip: View {
         .padding(.bottom, 3)
         .padding(.leading, 10)
         .padding(.trailing, 6)
-        .background(Palette.inset, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .help(chip.entry)
+        .recipientGround(isLifted: isLifted, isSelected: isSelected, radius: Self.radius)
+    }
+
+    /// The name's colour.
+    private var labelColor: Color {
+        if isSelected {
+            return Palette.textOnAccent
+        }
+        return chip.isValid ? Palette.textPrimary : Palette.danger
     }
 }
 

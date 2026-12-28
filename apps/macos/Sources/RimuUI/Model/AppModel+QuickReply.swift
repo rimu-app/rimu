@@ -677,7 +677,7 @@ extension AppModel {
             return true
         }
         switch key {
-        case .deleteBackward:
+        case .deleteBackward, .recipient:
             return false
         case .fullEditor:
             openQuickReplyInFullEditor()
@@ -712,6 +712,11 @@ extension AppModel {
     /// search field nor the find field has the keyboard.
     public var quickReplyOwnsTyping: Bool {
         activeReader.quickReply?.isOpen == true && !searchFieldFocused && !findOwnsTyping
+    }
+
+    /// Whether recipients of the open quick reply are being dragged.
+    var isDraggingRecipients: Bool {
+        activeReader.quickReply?.compose.recipientDrag != nil
     }
 
     /// The first line of a saved reply (or quick-reply forward) draft of a

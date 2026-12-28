@@ -47,11 +47,14 @@ It uses single keys, which are off while you type:
 | Key | Action |
 | --- | --- |
 | `Cmd+Return`, with Apple Mail's keys `Shift+Cmd+D` | Send |
-| Esc | Close and keep the draft; [Vim mode](#vim-mode) has it first |
+| Esc | Put dragged recipients back, clear their selection, else close and keep the draft; [Vim mode](#vim-mode) has it first |
 | `Cmd+O` | Turn a quick reply into a compose window |
 | `Cmd+P` | Preview, in a compose window |
 | `Cmd+.` | Zen, in a compose window: the text, with little around it |
 | `Cmd+B`, `Cmd+I`, `Cmd+K` | Bold, italic, link |
+| `←` at the start of To, Cc or Bcc | Select the last recipient; with Shift the ones before it too |
+| `Option+↓`, `Option+↑` | Move the selected recipients to the next or the previous field |
+| `Cmd+C`, Backspace | Copy the addresses of the selected recipients, or remove them |
 
 ### Vim mode
 

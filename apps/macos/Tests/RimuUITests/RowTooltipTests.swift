@@ -187,6 +187,20 @@ final class RowTooltipTests: XCTestCase {
         XCTAssertTrue(found.contains("anna@example.com"), "\(found)")
     }
 
+    /// Where a person's details show on hover, the names have no tooltips: they would cover each other.
+    func testNamesWithDetailsHaveNoTooltip() async throws {
+        let model: AppModel = await makeModel()
+        let window: NSWindow = makeWindow(model, isSimplified: false, tooltip: rowTooltip)
+        defer { close(window) }
+        window.contentView = NSHostingView(
+            rootView: makeRow(model, isSimplified: false, tooltip: rowTooltip)
+                .environment(\.contactLookup, model.contacts))
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+
+        XCTAssertFalse(try tooltips(atY: 38, in: window).contains("anna@example.com"))
+    }
+
     /// A row that cannot collapse has no tooltip of its own, and its buttons keep theirs.
     func testARowThatCannotCollapseHasOnlyItsButtonsTooltips() async throws {
         let model: AppModel = await makeModel()
