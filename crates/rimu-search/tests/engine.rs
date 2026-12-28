@@ -161,7 +161,7 @@ fn snippets_are_highlighted_fragments() {
         "falls back to attachment text: {:?}",
         att[0].snippet
     );
-    assert_eq!(fx.ids("filename:pdf has:attachment"), vec![1]);
+    assert_eq!(fx.ids("filename:pdf"), vec![1]);
 }
 
 /// Field operators, phrases, exclusions, dates and accounts run in Tantivy.
@@ -182,7 +182,7 @@ fn field_filters_phrases_negation_and_dates() {
     not_anna.sort();
     assert_eq!(not_anna, vec![2, 4, 5]);
     assert_eq!(fx.ids("lunch OR договор").len(), 2);
-    assert_eq!(fx.ids("-has:attachment invoice"), vec![5]);
+    assert_eq!(fx.ids("-filename:pdf invoice"), vec![5]);
     assert_eq!(fx.ids("account:work"), vec![4, 5, 3, 2, 1], "filter-only queries sort newest first");
     assert_eq!(fx.ids("account:WORK@EXAMPLE").len(), 5, "account match is a case-insensitive substring");
     assert!(fx.ids("account:gmail").is_empty());

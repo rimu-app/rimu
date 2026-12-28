@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use rimu_core::{AssumedFlags, Core, DayClock, MoveParent};
+use rimu_core::{AssumedFlags, Core, DayClock, MoveParent, SortOrder};
 use rimu_embed::Embedder;
 use rimu_model::DocId;
 use rimu_store::{AccountId, Flags, Location, MailboxId, MailboxRole, MessageSummary, SavedSearchSort};
@@ -117,7 +117,7 @@ impl Fixture {
 
     /// Which of some messages a query finds, in the order asked.
     fn among(&self, query: &str, ids: &[DocId]) -> Vec<DocId> {
-        let found = self.core.search_among(query, DayClock::utc_now(), ids, &[]).unwrap();
+        let found = self.core.search_among(query, SortOrder::Relevance, DayClock::utc_now(), ids, &[]).unwrap();
         found.into_iter().map(|summary| summary.doc_id).collect()
     }
 }
@@ -352,6 +352,76 @@ fn sizes_recipients_and_states() {
     }
 }
 
+/// `has:attachment` finds the messages whose rows show a paperclip: a file
+/// the text does not show, not the logo in a newsletter.
+#[test]
+fn has_attachment_agrees_with_the_rows() {
+    let f = Fixture::new();
+    let page = "Content-Type: text/html\r\n\r\n<p>note</p><img src=\"cid:logo\">";
+    let logo = "Content-Type: image/png; name=logo.png\r\nContent-Disposition: inline; filename=logo.png\r\n\
+                Content-ID: <logo>\r\n\r\npng";
+    let list = "Content-Type: text/csv; name=list.csv\r\nContent-Disposition: attachment; filename=list.csv\r\n\r\na,b";
+    let put = |mailbox: MailboxId, uid: u32, subject: &str, parts: &[&str]| {
+        let head = format!(
+            "From: a@x.org\r\nSubject: {subject}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=b"
+        );
+        let body: String = parts.iter().map(|part| format!("--b\r\n{part}\r\n")).collect();
+        f.put(&[mailbox], uid, Flags::default(), &head, &format!("{body}--b--"))
+    };
+    let plain = put(f.inbox, 1, "note", &[page]);
+    let shown = put(f.inbox, 2, "note", &[page, logo]);
+    let file = put(f.inbox, 3, "note", &[page, list]);
+    let both = put(f.inbox, 4, "other", &[page, logo, list]);
+    let trashed = put(f.trash, 5, "note", &[page, list]);
+    f.index();
+    for doc in [plain, shown, file, both, trashed] {
+        let paperclip = f.core.store().summaries(&[doc]).unwrap()[0].has_attachments;
+        assert_eq!(paperclip, [file, both, trashed].contains(&doc), "{doc}");
+    }
+    let cases: [(&str, &[DocId]); 9] = [
+        ("has:attachment", &[file, both]),
+        ("-has:attachment", &[plain, shown]),
+        ("in:all has:attachment", &[file, both, trashed]),
+        ("has:attachment subject:note", &[file]),
+        ("subject:note -has:attachment", &[plain, shown]),
+        ("(has:attachment OR in:trash)", &[file, both, trashed]),
+        ("(subject:other OR -has:attachment)", &[plain, shown, both]),
+        ("-(has:attachment subject:other)", &[plain, shown, file]),
+        ("filename:logo.png", &[shown, both]),
+    ];
+    for (query, expected) in cases {
+        for by_meaning in [false, true] {
+            assert_eq!(f.found(query, by_meaning), expected.iter().copied().collect(), "{query} {by_meaning}");
+        }
+    }
+}
+
+/// By date, a search lists what matches by meaning alone only when nothing
+/// matches by word, and says the same when it is asked about messages.
+#[test]
+fn a_date_order_does_not_mix_in_what_only_means_the_same() {
+    let f = Fixture::new();
+    let report = f.put(&[f.inbox], 1, Flags::default(), "From: a@x.org\r\nSubject: Report", "numbers");
+    let budget = f.put(&[f.inbox], 2, Flags::default(), "From: a@x.org\r\nSubject: Budget", "June");
+    f.index();
+    f.core.set_semantic_active(true);
+    let clock = DayClock::utc_now();
+    let cases: [(&str, SortOrder, &[DocId]); 5] = [
+        ("budget", SortOrder::Relevance, &[report, budget]),
+        ("budget", SortOrder::Date, &[budget]),
+        ("budget", SortOrder::DateAscending, &[budget]),
+        ("elsewhere", SortOrder::Date, &[report, budget]),
+        ("budget in:trash", SortOrder::Date, &[]),
+    ];
+    for (query, sort, expected) in cases {
+        let page = f.core.search_sorted(query, sort, clock, 10, 0).unwrap();
+        let listed: BTreeSet<DocId> = page.rows.iter().map(|row| row.summary.doc_id).collect();
+        assert_eq!((listed, page.total), (expected.iter().copied().collect(), expected.len()), "{query} {sort:?}");
+        let among = f.core.search_among(query, sort, clock, &[report, budget], &[]).unwrap();
+        assert_eq!(among.iter().map(|row| row.doc_id).collect::<Vec<_>>(), expected, "{query} {sort:?}");
+    }
+}
+
 /// Words in a group are corrected and highlighted like any other.
 #[test]
 fn words_in_groups_are_corrected_and_highlighted() {
@@ -488,7 +558,7 @@ fn a_search_is_asked_about_messages_with_other_flags() {
     };
     let has = |flags: Flags, flag: Flags| flags.0 & flag.0 == flag.0;
     let ask = |query: &str, assumed: &[AssumedFlags]| {
-        f.core.search_among(query, DayClock::utc_now(), &[kept, trashed], assumed).unwrap()
+        f.core.search_among(query, SortOrder::Relevance, DayClock::utc_now(), &[kept, trashed], assumed).unwrap()
     };
     let ids = |rows: Vec<MessageSummary>| rows.into_iter().map(|row| row.doc_id).collect::<Vec<DocId>>();
     for by_meaning in [false, true] {

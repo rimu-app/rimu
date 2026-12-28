@@ -759,8 +759,8 @@ impl Core {
     /// Search with a chosen order and the user's day for relative dates.
     ///
     /// Inputs: as [`Core::search`], plus the order (relevance, newest first
-    /// or oldest first; a date order returns one flat list that includes the
-    /// matches by meaning) and the clock that decides what `after:today`,
+    /// or oldest first; a date order lists the matches by meaning only when
+    /// nothing matches by word) and the clock that decides what `after:today`,
     /// `before:yesterday` and `after:7d` mean. Returns one page of results.
     pub fn search_sorted(
         &self,
@@ -792,9 +792,9 @@ impl Core {
 
     /// Which of some messages a search finds now, without reading its
     /// results: those that are on one of the pages of
-    /// [`Core::search_sorted`], whatever the order.
+    /// [`Core::search_sorted`].
     ///
-    /// Inputs: the query and the clock as for [`Core::search_sorted`], the
+    /// Inputs: the query, the order and the clock as for [`Core::search_sorted`], the
     /// messages asked about, and flags some of them are taken to have
     /// instead of their own: whether a message would be found if it were
     /// still unread. A message that does not exist is not found.
@@ -803,6 +803,7 @@ impl Core {
     pub fn search_among(
         &self,
         query: &str,
+        sort: SortOrder,
         clock: DayClock,
         ids: &[DocId],
         assumed: &[AssumedFlags],
@@ -811,7 +812,8 @@ impl Core {
             return Ok(Vec::new());
         }
         let found = self.in_scope(query, clock, assumed, |parsed, scope, semantic, stale| {
-            self.index.search_among(parsed, scope.allow.as_ref(), &scope.groups, semantic, &stale, ids)
+            let options = SearchOptions { sort, stale, ..SearchOptions::default() };
+            self.index.search_among(parsed, scope.allow.as_ref(), &scope.groups, semantic, &options, ids)
         })?;
         let ids: Vec<DocId> = ids.iter().copied().filter(|id| found.contains(id)).collect();
         // Leaves out what was deleted since it was indexed.

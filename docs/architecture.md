@@ -213,11 +213,15 @@ later, the next start runs a full one.
 
 A search combines keyword matches (Tantivy) with matches by meaning (vectors).
 By relevance every keyword match comes before the messages found by meaning
-alone; by date they are mixed. The query language is described [with `rimu-search`](../crates/rimu-search/README.md).
+alone. By date those are left out when anything matches by word: the closest
+messages in meaning can be unrelated, and between the others nothing would tell
+them apart. The query language is described
+[with `rimu-search`](../crates/rimu-search/README.md).
 
 **The index holds only what never changes**: text, people, attachments, date.
 Folders, labels and flags are filters that the store turns into sets of message
-ids. So moving a million messages re-indexes nothing.
+ids. So moving a million messages re-indexes nothing. `has:attachment` is
+answered by the store as well, to agree with the paperclip in the lists.
 
 **The index can always be rebuilt** from the store, and is when it is damaged or
 its schema changed. The name of the text analyzer (`ANALYZER` in `schema.rs`) is

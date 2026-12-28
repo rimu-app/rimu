@@ -3,8 +3,8 @@
 //! The parser is pure: it turns a string into a [`ParsedQuery`] AST. Turning
 //! the AST into Tantivy queries happens in [`crate::build`].
 //!
-//! Operators on mutable state (`in:`, `folder:`, `label:`, `is:`) are not
-//! executed by the index. They are returned in
+//! Operators on what the store keeps (`in:`, `folder:`, `label:`, `is:`,
+//! `has:`) are not executed by the index. They are returned in
 //! [`ParsedQuery::state_filters`] for the store to resolve into a
 //! [`rimu_model::DocSet`] allow-list, and those inside a group that keeps its
 //! parentheses in [`ParsedQuery::group_states`], a set each.
@@ -88,8 +88,6 @@ pub struct Filters {
     pub before: Option<i64>,
     /// Half-open intervals, Unix seconds, a date must not be in (`-date:2024`).
     pub not_within: Vec<(i64, i64)>,
-    /// `has:attachment` (true) or `-has:attachment` (false).
-    pub has_attachment: Option<bool>,
     /// Account substrings (lower-case); the account must contain one.
     pub accounts: Vec<String>,
     /// Account substrings (lower-case) to exclude.
@@ -108,7 +106,6 @@ impl Filters {
         self.after.is_some()
             || self.before.is_some()
             || !self.not_within.is_empty()
-            || self.has_attachment.is_some()
             || !self.accounts.is_empty()
             || !self.not_accounts.is_empty()
             || self.min_size.is_some()
@@ -122,14 +119,13 @@ impl Filters {
 
     /// Add the restrictions written after these.
     ///
-    /// Input: the later ones. A bound or `has:` replaces the one there was;
+    /// Input: the later ones. A bound replaces the one there was;
     /// periods to leave out and accounts are added.
     pub(crate) fn add(&mut self, later: Filters) {
-        let Filters { after, before, not_within, has_attachment, accounts, not_accounts, min_size, below_size } = later;
+        let Filters { after, before, not_within, accounts, not_accounts, min_size, below_size } = later;
         self.after = after.or(self.after);
         self.before = before.or(self.before);
         self.not_within.extend(not_within);
-        self.has_attachment = has_attachment.or(self.has_attachment);
         self.accounts.extend(accounts);
         self.not_accounts.extend(not_accounts);
         self.min_size = min_size.or(self.min_size);
@@ -191,7 +187,8 @@ impl Flag {
     }
 }
 
-/// A filter on mutable state, resolved by the store rather than the index.
+/// A filter on what the store keeps of a message, resolved by it rather than
+/// the index.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum StateFilter {
     /// `in:NAME` or `folder:NAME`: the message is (or with `negated`, is not)
@@ -219,6 +216,12 @@ pub enum StateFilter {
         /// `-is:FLAG`: exclude messages with the flag.
         negated: bool,
     },
+    /// `has:attachment`: the message has (or with `negated`, lacks) files
+    /// beside those its text shows. The store knows, as the lists do.
+    HasAttachment {
+        /// `-has:attachment`: exclude messages with files.
+        negated: bool,
+    },
     /// `in:all`, `in:anywhere` or `in:*`: search every mailbox, including
     /// Trash and Spam, which the store may skip by default.
     AllMailboxes,
@@ -232,7 +235,7 @@ impl StateFilter {
     pub fn names_mailbox(&self) -> bool {
         match self {
             StateFilter::InMailbox { negated, .. } | StateFilter::Label { negated, .. } => !negated,
-            StateFilter::Is { .. } | StateFilter::AllMailboxes => false,
+            StateFilter::Is { .. } | StateFilter::HasAttachment { .. } | StateFilter::AllMailboxes => false,
         }
     }
 }
@@ -540,7 +543,7 @@ fn read_filter(prefix: &str, value: &str, negated: bool, clock: DayClock) -> Opt
     let below = |bytes: u64| Filters { below_size: Some(bytes), ..Filters::default() };
     let filters = match prefix {
         "has" if matches!(lower.as_str(), "attachment" | "attachments" | "att") => {
-            Filters { has_attachment: Some(!negated), ..none }
+            return Some(Term::State(StateFilter::HasAttachment { negated }));
         }
         "after" | "since" | "newer" => {
             let (start, _) = parse_date_value(value, clock)?;
@@ -688,14 +691,13 @@ mod tests {
         assert_eq!(q.must[1], any("tokyo"));
     }
 
-    /// Immutable filters go to `filters`, mailbox operators to `state_filters`.
+    /// Filters of the index go to `filters`, those of the store to `state_filters`.
     #[test]
     fn filters_are_parsed() {
         let q =
             parse_query("has:attachment after:2024-01-31 before:2024-03 folder:Inbox account:gmail -folder:archive");
         assert!(!q.has_text());
         let f = &q.filters;
-        assert_eq!(f.has_attachment, Some(true));
         assert_eq!(f.after, Some(1_706_659_200)); // 2024-01-31T00:00:00Z
         assert_eq!(f.before, Some(1_709_251_200)); // 2024-03-01T00:00:00Z
         assert_eq!(f.accounts, vec!["gmail"]);
@@ -703,6 +705,7 @@ mod tests {
         assert_eq!(
             q.state_filters,
             vec![
+                StateFilter::HasAttachment { negated: false },
                 StateFilter::InMailbox { mailbox: "Inbox".into(), negated: false },
                 StateFilter::InMailbox { mailbox: "archive".into(), negated: true },
             ]
@@ -773,12 +776,11 @@ mod tests {
         assert_eq!(q.must, vec![any("https://example.com"), any("after:soon")]);
     }
 
-    /// `in:all` is a state filter; Cyrillic text and `-has:` work.
+    /// `in:all` and `-has:` are state filters; Cyrillic text works.
     #[test]
     fn in_all_and_cyrillic_works() {
         let q = parse_query("in:all договор -has:attachment");
-        assert_eq!(q.state_filters, vec![StateFilter::AllMailboxes]);
-        assert_eq!(q.filters.has_attachment, Some(false));
+        assert_eq!(q.state_filters, vec![StateFilter::AllMailboxes, StateFilter::HasAttachment { negated: true }]);
         assert_eq!(q.must, vec![any("договор")]);
     }
 

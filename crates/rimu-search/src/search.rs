@@ -73,6 +73,22 @@ pub enum SortOrder {
     DateAscending,
 }
 
+impl SortOrder {
+    /// Whether a search in this order also lists messages found by meaning
+    /// alone.
+    ///
+    /// Input: how many messages match by word. By relevance they always
+    /// follow the word matches. By date they would stand between them, and
+    /// the closest messages in meaning can be far from the query, so they
+    /// are listed only when nothing matches by word.
+    pub(crate) fn lists_meaning(self, word_matches: usize) -> bool {
+        match self {
+            SortOrder::Relevance => true,
+            SortOrder::Date | SortOrder::DateAscending => word_matches == 0,
+        }
+    }
+}
+
 /// Why a hit was returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MatchKind {
@@ -133,8 +149,8 @@ impl Hit {
 /// A page of results.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchResults {
-    /// Number of matching messages. When the keyword retriever ran, it is the
-    /// number of keyword matches plus the meaning-only candidates found (the
+    /// Number of messages on all pages. When the keyword retriever ran, it is the
+    /// number of keyword matches plus the meaning-only candidates listed (the
     /// semantic candidates are capped, so that part is an estimate); otherwise
     /// the number of candidates ranked.
     pub total: usize,
@@ -320,8 +336,9 @@ impl SearchIndex {
     /// resolved from those filters: hits outside it are dropped from both the
     /// keyword and the semantic results. `semantic` enables embedding
     /// retrieval (hybrid and semantic modes). A query without text returns
-    /// matching (or all allowed) messages newest first. Returns the page
-    /// selected by `opts`.
+    /// matching (or all allowed) messages newest first. In a date order,
+    /// messages found by meaning alone are left out when any matches by word.
+    /// Returns the page selected by `opts`.
     pub fn search_with(
         &self,
         query: &ParsedQuery,
@@ -436,7 +453,7 @@ impl SearchIndex {
         let mut semantic_hits: Vec<Retrieved> = Vec::new();
         // Without vectors there is nothing to compare the query with, so it is
         // not embedded (which would load the model for nothing).
-        let semantic = semantic.filter(|(_, store)| !store.is_empty());
+        let semantic = semantic.filter(|(_, store)| !store.is_empty() && opts.sort.lists_meaning(lexical_total));
         if let (Some(sem), true, true) = (semantic, opts.mode != SearchMode::Lexical, pq.has_text()) {
             semantic_hits = self.semantic_candidates(&searcher, sem, pq, meaning_filter(pq, &groups)?, reach)?;
             if opts.sort == SortOrder::Relevance {

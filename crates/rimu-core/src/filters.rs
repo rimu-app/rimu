@@ -1,5 +1,5 @@
-//! Turning search state filters (`in:`, `label:`, `is:`) into the sets of
-//! messages they let through.
+//! Turning search state filters (`in:`, `label:`, `is:`, `has:`) into the
+//! sets of messages they let through.
 
 use std::cell::OnceCell;
 use std::sync::Arc;
@@ -114,6 +114,7 @@ impl Sets<'_> {
                 Flag::Forwarded => (store.marked_docs(SentMark::Forwarded)?, *negated),
                 Flag::Snoozed => (store.snoozed_docs()?, *negated),
             },
+            StateFilter::HasAttachment { negated } => (store.docs_with_attachments()?, *negated),
             StateFilter::AllMailboxes => return Ok(None),
         }))
     }
