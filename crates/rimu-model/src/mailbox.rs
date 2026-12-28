@@ -40,7 +40,14 @@ pub fn same_mailbox(one: &str, other: &str) -> bool {
 pub fn mailbox_as_kept(address: &str) -> String {
     let address = address.trim();
     match address.rsplit_once('@') {
-        Some((local, domain)) => format!("{}@{}", local_part_key(local), domain.to_lowercase()),
+        Some((local, domain)) => {
+            // Lower-casing makes another domain of one that ends in a capital
+            // sigma; the domain's own rules are asked then.
+            let lowered = domain.to_lowercase();
+            let is_same = idna::domain_to_ascii(domain).ok() == idna::domain_to_ascii(&lowered).ok();
+            let domain = if is_same { lowered } else { idna::domain_to_unicode(domain).0 };
+            format!("{}@{domain}", local_part_key(local))
+        }
         None => local_part_key(address),
     }
 }
@@ -74,6 +81,21 @@ mod tests {
         assert_eq!(mailbox_key("rémi@BÜCHER.Example"), "rémi@xn--bcher-kva.example");
         // Kept as typed, apart from case.
         assert_eq!(mailbox_as_kept("rémi@BÜCHER.Example"), "rémi@bücher.example");
+    }
+
+    #[test]
+    fn an_address_is_kept_as_the_mailbox_it_is() {
+        for address in [
+            "sales@example.\u{392}\u{38c}\u{39b}\u{39f}\u{3a3}",
+            "sales@\u{39f}\u{3a3}.Example",
+            "Pat@STRASSE.example",
+            "a@\u{130}.example",
+            "x@bad domain",
+        ] {
+            let kept = mailbox_as_kept(address);
+            assert!(same_mailbox(&kept, address), "{address} kept as {kept}");
+            assert_eq!(mailbox_as_kept(&kept), kept);
+        }
     }
 
     #[test]

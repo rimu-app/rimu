@@ -29,8 +29,8 @@ pub(crate) struct Screened {
 
 /// Whether a message's sender is on the blocked list.
 ///
-/// Inputs: the message's row and the blocked addresses (trimmed and
-/// lower-cased). Only the address counts, never the display name; a message
+/// Inputs: the message's row and the blocked mailboxes
+/// (`rimu_model::mailbox_key`). Only the address counts, never the display name; a message
 /// without a From address is never blocked. Returns the answer.
 fn is_from_blocked(message: &InboxMessage, blocked: &HashSet<String>) -> bool {
     message.from_email.as_deref().is_some_and(|email| blocked.contains(&mailbox_key(email)))

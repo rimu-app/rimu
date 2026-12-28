@@ -307,6 +307,23 @@ final class SpamTests: XCTestCase {
         XCTAssertEqual(service.blockedSenderList, [])
     }
 
+    /// Two addresses that differ only in how an accent is typed are two rows, removed and restored one by one.
+    func testEachBlockedSenderIsARowOfItsOwn() async {
+        let service: FakeMailService = makeService()
+        let model: AppModel = await makeModel(service)
+        let senders: [String] = ["R\u{e9}mi@example.test", "Re\u{301}mi@example.test"]
+        for sender in senders {
+            await model.setSenderBlocked(sender, blocked: true)
+        }
+        let rows: [SenderFilter.Row] = SenderFilter.rows(model.blockedSenders.visibleAddresses)
+        XCTAssertEqual(Set(rows.map(\.id)).count, 2)
+        XCTAssertEqual(rows.map(\.isLast), [false, true])
+        await model.removeBlockedSender(senders[0])
+        XCTAssertEqual(model.blockedSenders.addresses.map { Array($0.utf8) }, [Array(senders[1].utf8)])
+        await model.perform(.undo)
+        XCTAssertEqual(model.blockedSenders.addresses.count, 2)
+    }
+
     /// Settings › Rules: Remove unblocks at once with undo in that window; a failure shows the banner.
     func testRemovingABlockedSenderInSettings() async {
         let service: FakeMailService = makeService()

@@ -16,6 +16,27 @@ enum SenderFilter {
     /// The field shows when there are more senders than this.
     static let fieldThreshold: Int = 8
 
+    /// One row of a list of senders.
+    struct Row: Identifiable {
+        /// The sender's address.
+        let address: String
+        /// Whether no row follows.
+        let isLast: Bool
+
+        /// Tells the row from others by the address's bytes (`SenderAddresses.identity(of:)`).
+        var id: String {
+            SenderAddresses.identity(of: address)
+        }
+    }
+
+    /// The rows of a list.
+    ///
+    /// - Parameter addresses: The senders, in the order shown.
+    /// - Returns: A row for each.
+    static func rows(_ addresses: [String]) -> [Row] {
+        addresses.enumerated().map { Row(address: $1, isLast: $0 == addresses.count - 1) }
+    }
+
     /// The senders A to Z by the whole address, ignoring case.
     ///
     /// - Parameter addresses: The senders, in any order.

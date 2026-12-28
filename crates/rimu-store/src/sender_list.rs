@@ -32,11 +32,28 @@ impl SenderList {
         }
     }
 
-    /// Every sender on the list.
+    /// Every sender on the list, each once.
     ///
     /// Input: a connection. Returns the addresses in order, each with the
-    /// time it was added, Unix seconds.
+    /// time it was added, Unix seconds. An older list may hold one mailbox in
+    /// two spellings: the one added first stands for both.
     pub(crate) fn all(self, conn: &Connection) -> Result<Vec<(String, i64)>> {
+        let mut listed: Vec<(String, i64)> = Vec::new();
+        for (email, added_at) in self.rows(conn)? {
+            match listed.iter_mut().find(|(known, _)| same_mailbox(known, &email)) {
+                Some(known) if added_at < known.1 => *known = (email, added_at),
+                Some(_) => {}
+                None => listed.push((email, added_at)),
+            }
+        }
+        listed.sort();
+        Ok(listed)
+    }
+
+    /// The rows of the list as stored, in order of the address.
+    ///
+    /// Input: a connection.
+    fn rows(self, conn: &Connection) -> Result<Vec<(String, i64)>> {
         let mut stmt = conn.prepare_cached(&format!("SELECT email, added_at FROM {} ORDER BY email", self.table()))?;
         let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
@@ -65,13 +82,12 @@ impl SenderList {
     /// Take a sender off the list.
     ///
     /// Inputs: the transaction and the address, in any spelling of its
-    /// mailbox. Returns the address as it was listed and the time it was
-    /// added, or `None` when it was not listed.
+    /// mailbox. Returns the entry [`SenderList::all`] has for it, or `None`
+    /// when it was not listed.
     pub(crate) fn remove(self, tx: &Transaction<'_>, email: &str) -> Result<Option<(String, i64)>> {
-        let mut removed = None;
-        for (listed, added_at) in self.all(tx)?.into_iter().filter(|(listed, _)| same_mailbox(listed, email)) {
-            tx.prepare_cached(&format!("DELETE FROM {} WHERE email = ?1", self.table()))?.execute([&listed])?;
-            removed = removed.or(Some((listed, added_at)));
+        let removed = self.all(tx)?.into_iter().find(|(listed, _)| same_mailbox(listed, email));
+        for (listed, _) in self.rows(tx)?.iter().filter(|(listed, _)| same_mailbox(listed, email)) {
+            tx.prepare_cached(&format!("DELETE FROM {} WHERE email = ?1", self.table()))?.execute([listed])?;
         }
         Ok(removed)
     }
@@ -81,6 +97,37 @@ impl SenderList {
 mod tests {
     use super::*;
     use crate::db::Store;
+
+    #[test]
+    fn a_mailbox_listed_twice_is_one_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store
+            .write(|tx| {
+                Ok(tx.execute_batch(
+                    "INSERT INTO blocked_sender (email, added_at) VALUES
+                         ('sales@b\u{fc}cher.example', 9), ('sales@xn--bcher-kva.example', 5), ('zed@example.test', 1)",
+                )?)
+            })
+            .unwrap();
+        let older = ("sales@xn--bcher-kva.example".to_string(), 5);
+        let other = ("zed@example.test".to_string(), 1);
+        let listed = || store.read(|conn| SenderList::Blocked.all(conn)).unwrap();
+        assert_eq!(listed(), [older.clone(), other.clone()]);
+        let removed = store.write(|tx| SenderList::Blocked.remove(tx, "sales@b\u{fc}cher.example")).unwrap();
+        assert_eq!(removed, Some(older));
+        assert_eq!(listed(), [other]);
+    }
+
+    #[test]
+    fn a_domain_ending_in_sigma_is_blocked_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let address = "sales@example.\u{392}\u{38c}\u{39b}\u{39f}\u{3a3}";
+        assert!(store.block_sender(address, 1).unwrap());
+        assert!(store.is_blocked_sender(address).unwrap());
+        assert!(!store.block_sender(address, 2).unwrap());
+    }
 
     #[test]
     fn a_list_holds_mailboxes_not_spellings() {

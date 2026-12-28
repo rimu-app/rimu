@@ -60,9 +60,9 @@ struct RemoteContentPane: View {
             if visible.isEmpty {
                 RemoteSenderNoMatchesRow()
             }
-            ForEach(Array(visible.enumerated()), id: \.element) { index, address in
-                RemoteSenderRow(address: address, isLast: index == visible.count - 1) {
-                    Task { await model.removeRemoteSender(address) }
+            ForEach(SenderFilter.rows(visible)) { row in
+                RemoteSenderRow(address: row.address, isLast: row.isLast) {
+                    Task { await model.removeRemoteSender(row.address) }
                 }
             }
         }
