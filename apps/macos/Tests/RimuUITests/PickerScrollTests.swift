@@ -77,6 +77,32 @@ final class PickerScrollTests: XCTestCase {
         list.settle()
         XCTAssertEqual(suggester.selected?.email, "sam1@example.org")
         XCTAssertLessThan(list.top, 1)
+
+        // The same people again; also before their answer is there, when Return takes the person too.
+        list.scroll(to: 100)
+        suggester.update(field: .to, token: "sam1", exclude: ["sam6@example.org"])
+        list.settle(turns: 1)
+        XCTAssertLessThan(list.top, 1, "while the answer is awaited")
+        await suggester.task?.value
+        for token in ["sa", "sam"] {
+            suggester.update(field: .to, token: token, exclude: [])
+            await suggester.task?.value
+            list.settle()
+        }
+        list.scroll(to: 100)
+        suggester.update(field: .to, token: "sa", exclude: [])
+        await suggester.task?.value
+        list.settle()
+        XCTAssertEqual(suggester.selected?.email, "sam1@example.org")
+        XCTAssertLessThan(list.top, 1, "the same people")
+
+        list.scroll(to: 0)
+        suggester.highlight(5)
+        list.settle()
+        XCTAssertEqual(list.top, 0, "the pointer does not scroll")
+        suggester.move(by: -1)
+        list.settle()
+        XCTAssertGreaterThan(list.top, 50)
     }
 
     /// The search hints in a low window.
@@ -92,6 +118,30 @@ final class PickerScrollTests: XCTestCase {
         list.settle()
         XCTAssertEqual(model.searchHints.selected, 0)
         XCTAssertLessThan(list.top, 1)
+
+        list.scroll(to: 150)
+        XCTAssertEqual(model.searchHints.handle(.up), .handled)
+        list.settle()
+        XCTAssertLessThan(list.top, 1, "Up on the first row")
+
+        list.scroll(to: 150)
+        model.searchHints.update(model.searchHints.list, textChanged: false)
+        list.settle()
+        XCTAssertEqual(list.top, 150, "the caret moved, nothing was typed")
+        model.searchHints.update(model.searchHints.list, textChanged: true)
+        list.settle()
+        XCTAssertLessThan(list.top, 1, "more typed, the same rows")
+
+        for _ in rows {
+            XCTAssertEqual(model.searchHints.handle(.down), .handled)
+        }
+        list.settle()
+        let end: CGFloat = list.top
+        XCTAssertGreaterThan(end, 150)
+        list.scroll(to: 0)
+        XCTAssertEqual(model.searchHints.handle(.down), .handled)
+        list.settle()
+        XCTAssertEqual(list.top, end, accuracy: 1, "Down on the last row")
     }
 
     /// The rows of the panel's list.

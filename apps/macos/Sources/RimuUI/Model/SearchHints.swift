@@ -455,6 +455,10 @@ public struct SearchHintPanel: Equatable, Sendable {
     public private(set) var list: SearchHintList?
     /// The selected row.
     public private(set) var selected: Int = 0
+    /// Counts the times the list is to show the selected row, which may be
+    /// scrolled out of sight: whenever something is typed, the rows change or
+    /// an arrow is pressed, also when the row stays the same.
+    private(set) var reveals: Int = 0
     /// Esc closed the panel; it stays closed until the text changes.
     public private(set) var isDismissed: Bool = false
 
@@ -483,8 +487,12 @@ public struct SearchHintPanel: Equatable, Sendable {
         if textChanged {
             isDismissed = false
         }
-        if list?.rows != self.list?.rows {
+        let hasOtherRows: Bool = list?.rows != self.list?.rows
+        if hasOtherRows {
             selected = 0
+        }
+        if textChanged || hasOtherRows {
+            reveals += 1
         }
         self.list = list
     }
@@ -521,9 +529,11 @@ public struct SearchHintPanel: Equatable, Sendable {
         switch key {
         case .up:
             selected = max(0, selected - 1)
+            reveals += 1
             return .handled
         case .down:
             selected = min(list.rows.count - 1, selected + 1)
+            reveals += 1
             return .handled
         case .escape:
             isDismissed = true

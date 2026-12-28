@@ -16,6 +16,10 @@ public final class RecipientSuggester {
     public private(set) var suggestions: [Person] = []
     /// The highlighted suggestion.
     public private(set) var highlighted: Int = 0
+    /// Counts the times the list is to show the highlighted row, which may be
+    /// scrolled out of sight: whenever something is typed, an answer comes or
+    /// an arrow is pressed, also when the row stays the same.
+    private(set) var reveals: Int = 0
     /// The field the suggestions are for.
     public private(set) var field: AddressField?
     /// The typed text the suggestions answer. The list stays while the next
@@ -86,6 +90,7 @@ public final class RecipientSuggester {
             dismiss()
             return
         }
+        reveals += 1
         let service: MailService = self.service
         let delay: Duration = debounce
         let limit: UInt32 = Self.limit
@@ -104,6 +109,7 @@ public final class RecipientSuggester {
             self.field = field
             self.suggestions = people.filter { !$0.email.isEmpty && !exclude.contains($0.email.lowercased()) }
             self.highlighted = 0
+            self.reveals += 1
             self.answeredToken = typed
         }
     }
@@ -116,9 +122,10 @@ public final class RecipientSuggester {
             return
         }
         highlighted = ((highlighted + delta) % suggestions.count + suggestions.count) % suggestions.count
+        reveals += 1
     }
 
-    /// Highlight a suggestion (pointer hover).
+    /// Highlight a suggestion (pointer hover). The list does not scroll to it.
     ///
     /// - Parameter index: Its position.
     public func highlight(_ index: Int) {

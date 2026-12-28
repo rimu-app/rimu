@@ -58,11 +58,7 @@ struct RecipientSuggestionsView: View {
                     rows.padding(.horizontal, Self.padding)
                 }
                 .padding(.vertical, Self.padding)
-                .onChange(of: suggester.highlighted) { _, index in
-                    proxy.scrollTo(index)
-                }
-                .onChange(of: suggester.suggestions) { _, _ in
-                    // Other people may be in the same row, scrolled out of sight.
+                .onChange(of: suggester.reveals) { _, _ in
                     proxy.scrollTo(suggester.highlighted)
                 }
             }
