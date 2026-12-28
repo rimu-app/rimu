@@ -78,7 +78,9 @@ impl Core {
     ///
     /// Called when the core is opened. A message that cannot be read is
     /// passed over. Versions were kept under the address in lower case, which
-    /// can be somebody else's: what a message here left there goes first.
+    /// can be somebody else's: what a message here left there goes first. If
+    /// both sent the very same version and the message of the one is gone, the
+    /// version is taken for the other's: nothing tells who left it.
     pub(crate) fn note_stored_invites(&self) -> Result<()> {
         if self.store().setting(NOTED_SETTING)?.is_some() {
             return Ok(());
