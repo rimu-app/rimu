@@ -243,31 +243,29 @@ pub(crate) fn original_message_id(raw: &[u8]) -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
-/// Drop the local placeholder another copy of a sent message has in a mailbox.
+/// Drop the local placeholder of a sent message from the mailbox the server
+/// has shown a copy in.
 ///
-/// Inputs: the transaction, the mailbox, the message the server has shown
-/// there and its parsed form. The other copy is one the server keeps elsewhere
-/// with other bytes, which [`Store::file_sent_locally`] gave the placeholder.
-pub(crate) fn drop_placeholder_of_copy(
-    tx: &Transaction<'_>,
-    mailbox: MailboxId,
-    message: i64,
-    parsed: &ParsedMessage,
-) -> Result<()> {
-    let mut authors = parsed.from.iter().filter_map(|author| author.email.as_deref());
+/// Inputs: the transaction, the mailbox and the message with that copy. The
+/// placeholder ([`Store::file_sent_locally`]) is the message's own or that of
+/// another copy, which the server keeps elsewhere with other bytes.
+pub(crate) fn drop_placeholder_in(tx: &Transaction<'_>, mailbox: MailboxId, message: i64) -> Result<()> {
     let filed = tx
         .prepare_cached(
-            "SELECT o.id, coalesce(o.from_email, '') FROM mailbox_message mm JOIN message o ON o.id = mm.message_id
-                 JOIN message m ON m.id = ?3
-             WHERE mm.mailbox_id = ?1 AND mm.uid <= ?2 AND o.id != m.id AND m.message_id != ''
-               AND coalesce(o.sent_as, o.message_id) = coalesce(m.sent_as, m.message_id)",
+            "SELECT mm.uid, coalesce(o.from_email, ''), coalesce(m.from_email, '')
+             FROM mailbox_message mm JOIN message o ON o.id = mm.message_id JOIN message m ON m.id = ?3
+             WHERE mm.mailbox_id = ?1 AND mm.uid <= ?2
+               AND (o.id = m.id OR m.message_id != ''
+                    AND coalesce(o.sent_as, o.message_id) = coalesce(m.sent_as, m.message_id))",
         )?
-        .query_map(params![mailbox.0, -LOCAL_SENT_UID_BASE, message], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
-    match filed.iter().find(|(_, sender)| authors.any(|author| same_mailbox(author, sender))) {
-        Some((other, _)) => drop_local_sent_copies(tx, *other),
-        None => Ok(()),
+        .query_map(params![mailbox.0, -LOCAL_SENT_UID_BASE, message], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<rusqlite::Result<Vec<(i64, String, String)>>>()?;
+    for (uid, _, _) in filed.iter().filter(|(_, sender, author)| same_mailbox(sender, author)) {
+        tx.execute("DELETE FROM mailbox_message WHERE mailbox_id = ?1 AND uid = ?2", params![mailbox.0, uid])?;
     }
+    Ok(())
 }
 
 /// Give a message adopted by its original Message-ID the server's one.

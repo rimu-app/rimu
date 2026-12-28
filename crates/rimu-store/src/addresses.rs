@@ -182,10 +182,11 @@ pub(crate) fn count_people(tx: &Transaction<'_>, message: i64, parsed: &ParsedMe
     if !envelope.is_empty() {
         return count_delivered(tx, message, parsed, &envelope);
     }
+    // Also when the address it was sent from is not the account's any more.
+    if counted_copy(tx, message, parsed)?.is_some() {
+        return Counted::Sent.store(tx, message);
+    }
     if parsed.from.iter().any(|author| author.email.as_deref().is_some_and(|email| own.contains(&mailbox_key(email)))) {
-        if counted_copy(tx, message, parsed)?.is_some() {
-            return Counted::Sent.store(tx, message);
-        }
         let people = distinct(recipients(parsed), &own);
         credit(tx, account, &people, true, parsed.date)?;
         note_people(tx, message, &people)?;
@@ -327,9 +328,12 @@ pub(crate) fn count_delivered(
     let own = own_mailboxes(tx, account)?;
     let mut people = distinct(recipients(parsed).chain(envelope), &own);
     if counted == Counted::Sent.as_i64() {
-        let named: HashSet<String> =
-            distinct(recipients(parsed), &own).into_iter().map(|(mailbox, _, _)| mailbox).collect();
-        people.retain(|(mailbox, _, _)| !named.contains(mailbox));
+        // The server's copy may name fewer people than were written to, or more.
+        let known = tx
+            .prepare_cached("SELECT mailbox FROM message_person WHERE message_id = ?1")?
+            .query_map([message], |row| row.get(0))?
+            .collect::<rusqlite::Result<HashSet<String>>>()?;
+        people.retain(|(mailbox, _, _)| !known.contains(mailbox));
     } else if counted == Counted::Received.as_i64() {
         let listed = parsed.from.first().and_then(|author| author.email.as_deref());
         for mailbox in take_back(tx, account, message, listed)? {

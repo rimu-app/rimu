@@ -636,3 +636,114 @@ fn a_sent_message_is_in_sent_once_when_the_servers_copy_was_first() {
         assert_eq!(store.list_mailbox(archive, 0, 10).unwrap().len(), kept, "{name}: elsewhere");
     }
 }
+
+/// The server's copy may name the blind copy, or leave recipients out. Each
+/// person counts once, and the sender's address is no contact, also when it
+/// is not the user's any more as the next copy comes.
+#[test]
+fn everybody_counts_once_whatever_the_servers_copy_names() {
+    let to = |emails: &[&str]| -> Vec<Address> {
+        emails.iter().map(|email| Address { name: None, email: Some((*email).into()) }).collect()
+    };
+    let anna: &[&str] = &["anna@example.com"];
+    let olga: &[&str] = &["olga@example.com"];
+    for (named, blind) in [(anna, olga), (anna, &[][..]), (&[], &[]), (&[], olga)] {
+        for alias_removed in [false, true] {
+            let name = format!("To {named:?}, Bcc {blind:?}, alias removed: {alias_removed}");
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open(dir.path()).unwrap();
+            let account = store.add_account("me@example.com", "Me").unwrap();
+            store.add_sender_address(account, "sales@example.com", "Sales").unwrap();
+            let sent = store.upsert_mailbox(account, "Sent", Some(MailboxRole::Sent)).unwrap();
+            let archive = store.upsert_mailbox(account, "Archive", Some(MailboxRole::Archive)).unwrap();
+            let rcpt = ["anna@example.com".to_string(), "olga@example.com".to_string()];
+            let outgoing = NewOutgoing {
+                account,
+                raw: b"mine",
+                mail_from: "sales@example.com",
+                rcpt_to: &rcpt,
+                subject: "Plans",
+                thread_anchor: None,
+                preview: "",
+                sign: None,
+                footer: None,
+                marks: None,
+                files: &[],
+            };
+            let mine = |to_list: &[&str], bcc: &[&str]| ParsedMessage {
+                from: to(&["sales@example.com"]),
+                to: to(to_list),
+                bcc: to(bcc),
+                ..parsed("1@me", &[], 5, "")
+            };
+            let copy = |mailbox: MailboxId| Location { mailbox, uid: 1, flags: Flags::SEEN, modseq: None };
+            let entry = store.enqueue_outgoing(&outgoing, 0, 0).unwrap();
+            assert!(store.claim_outgoing(entry).unwrap());
+            store.ingest(&copy(archive), b"X-Kept: yes\r\n\r\nmine", &mine(named, blind)).unwrap();
+            store.file_sent_locally(account, entry, b"mine", &mine(anna, &[])).unwrap();
+            assert!(store.mark_outgoing_sent(entry, false).unwrap());
+            if alias_removed {
+                store.remove_sender_address(account, "sales@example.com").unwrap();
+            }
+            store.ingest(&copy(sent), b"mine", &mine(anna, &[])).unwrap();
+            let counted = |email: &str| store.contact(email).unwrap().map_or(0, |who| who.sent);
+            assert_eq!((counted("anna@example.com"), counted("olga@example.com")), (1, 1), "{name}");
+            assert_eq!(store.contact("sales@example.com").unwrap(), None, "{name}");
+        }
+    }
+}
+
+/// Gmail shows the same message in All Mail and Sent, and sync links the
+/// second copy without its bytes.
+#[test]
+fn a_linked_copy_takes_the_place_of_the_one_filed_here() {
+    for all_mail_first in [false, true] {
+        let name = format!("All Mail first: {all_mail_first}");
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        let sent = store.upsert_mailbox(account, "Sent", Some(MailboxRole::Sent)).unwrap();
+        let all = store.upsert_mailbox(account, "All Mail", Some(MailboxRole::All)).unwrap();
+        let rcpt = ["anna@example.com".to_string()];
+        let outgoing = NewOutgoing {
+            account,
+            raw: b"mine",
+            mail_from: "me@example.com",
+            rcpt_to: &rcpt,
+            subject: "Plans",
+            thread_anchor: None,
+            preview: "",
+            sign: None,
+            footer: None,
+            marks: None,
+            files: &[],
+        };
+        let person = |email: &str| vec![Address { name: None, email: Some(email.into()) }];
+        let mine = ParsedMessage {
+            from: person("me@example.com"),
+            to: person("anna@example.com"),
+            ..parsed("1@me", &[], 5, "")
+        };
+        let copy = |mailbox: MailboxId| Location { mailbox, uid: 9, flags: Flags::SEEN, modseq: None };
+        let entry = store.enqueue_outgoing(&outgoing, 0, 0).unwrap();
+        assert!(store.claim_outgoing(entry).unwrap());
+        let file = || store.file_sent_locally(account, entry, b"mine", &mine).unwrap();
+        let (first, second) = if all_mail_first { (all, sent) } else { (sent, all) };
+        if !all_mail_first {
+            file();
+        }
+        let stored = store.ingest(&copy(first), b"X-Kept: yes\r\n\r\nmine", &mine).unwrap().doc_id;
+        if all_mail_first {
+            file();
+        }
+        assert!(store.mark_outgoing_sent(entry, false).unwrap());
+        store.link_copy(&copy(second), stored).unwrap();
+        for mailbox in [sent, all] {
+            assert_eq!(store.list_mailbox(mailbox, 0, 10).unwrap().len(), 1, "{name}: in {mailbox:?}");
+        }
+        store.remove_copy(sent, 9).unwrap();
+        store.purge_orphans(account).unwrap();
+        assert!(store.list_mailbox(sent, 0, 10).unwrap().is_empty(), "{name}: deleted");
+        assert_eq!(store.list_mailbox(all, 0, 10).unwrap().len(), 1, "{name}: kept");
+    }
+}

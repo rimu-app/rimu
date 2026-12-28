@@ -8,7 +8,7 @@ use crate::addresses::{count_people, remember_gone};
 use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::outgoing_threads::{
-    adopt_local_sent, drop_local_sent_copies, drop_placeholder_of_copy, only_filed_after_sending, original_message_id,
+    adopt_local_sent, drop_local_sent_copies, drop_placeholder_in, only_filed_after_sending, original_message_id,
     rename_adopted,
 };
 use crate::rule_queue::{note_arrival, Arrival};
@@ -219,7 +219,7 @@ impl Store {
             count_people(tx, message, parsed)?;
             if uid > 0 {
                 drop_local_sent_copies(tx, message)?;
-                drop_placeholder_of_copy(tx, mailbox, message, parsed)?;
+                drop_placeholder_in(tx, mailbox, message)?;
                 crate::lost_undos::note_found(tx, mailbox, uid, message)?;
             }
             note_arrival(tx, mailbox, message, is_new || first_server_copy, arrival)?;
@@ -340,6 +340,7 @@ impl Store {
             if changed == 0 {
                 return Err(StoreError::NotFound("message"));
             }
+            drop_placeholder_in(tx, location.mailbox, doc_id as i64)?;
             crate::lost_undos::note_found(tx, location.mailbox, i64::from(location.uid), doc_id as i64)?;
             note_arrival(tx, location.mailbox, doc_id as i64, false, arrival)
         })
