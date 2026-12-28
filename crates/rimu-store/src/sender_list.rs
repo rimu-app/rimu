@@ -6,7 +6,9 @@
 //! (`rimu_model::mailbox_as_kept`). They are short, so they are searched row
 //! by row.
 
-use rimu_model::{mailbox_as_kept, same_mailbox};
+use std::collections::HashSet;
+
+use rimu_model::{mailbox_as_kept, mailbox_key};
 use rusqlite::{params, Connection, Transaction};
 
 use crate::error::Result;
@@ -38,16 +40,12 @@ impl SenderList {
     /// time it was added, Unix seconds. An older list may hold one mailbox in
     /// two spellings: the one added first stands for both.
     pub(crate) fn all(self, conn: &Connection) -> Result<Vec<(String, i64)>> {
-        let mut listed: Vec<(String, i64)> = Vec::new();
-        for (email, added_at) in self.rows(conn)? {
-            match listed.iter_mut().find(|(known, _)| same_mailbox(known, &email)) {
-                Some(known) if added_at < known.1 => *known = (email, added_at),
-                Some(_) => {}
-                None => listed.push((email, added_at)),
-            }
-        }
-        listed.sort();
-        Ok(listed)
+        let mut rows = self.rows(conn)?;
+        rows.sort_by_key(|(_, added_at)| *added_at);
+        let mut met = HashSet::new();
+        rows.retain(|(email, _)| met.insert(mailbox_key(email)));
+        rows.sort();
+        Ok(rows)
     }
 
     /// The rows of the list as stored, in order of the address.
@@ -63,7 +61,8 @@ impl SenderList {
     ///
     /// Inputs: a connection and the address, in any spelling of its mailbox.
     pub(crate) fn contains(self, conn: &Connection, email: &str) -> Result<bool> {
-        Ok(self.all(conn)?.iter().any(|(listed, _)| same_mailbox(listed, email)))
+        let mailbox = mailbox_key(email);
+        Ok(self.rows(conn)?.iter().any(|(listed, _)| mailbox_key(listed) == mailbox))
     }
 
     /// Add a sender. One that is listed stays as it is.
@@ -85,8 +84,9 @@ impl SenderList {
     /// mailbox. Returns the entry [`SenderList::all`] has for it, or `None`
     /// when it was not listed.
     pub(crate) fn remove(self, tx: &Transaction<'_>, email: &str) -> Result<Option<(String, i64)>> {
-        let removed = self.all(tx)?.into_iter().find(|(listed, _)| same_mailbox(listed, email));
-        for (listed, _) in self.rows(tx)?.iter().filter(|(listed, _)| same_mailbox(listed, email)) {
+        let mailbox = mailbox_key(email);
+        let removed = self.all(tx)?.into_iter().find(|(listed, _)| mailbox_key(listed) == mailbox);
+        for (listed, _) in self.rows(tx)?.iter().filter(|(listed, _)| mailbox_key(listed) == mailbox) {
             tx.prepare_cached(&format!("DELETE FROM {} WHERE email = ?1", self.table()))?.execute([listed])?;
         }
         Ok(removed)
