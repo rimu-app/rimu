@@ -1045,6 +1045,25 @@ async fn gmail_label_copies_are_linked_instead_of_downloaded_again() {
     assert_eq!((report.downloaded, report.linked), (0, 1), "{report:?}");
 }
 
+/// A folder the server calls Drafts at first and Sent later: its mail counts then.
+#[tokio::test(flavor = "multi_thread")]
+async fn mail_counts_when_its_folder_is_no_longer_drafts() {
+    let mut folder = FakeMailbox { attributes: "\\Drafts".into(), uidvalidity: 1, ..Default::default() };
+    folder.messages.insert(1, message("\\Seen", raw("o1@x", "Outgoing", "Sent long ago.")));
+    let state: Mailboxes = Arc::new(Mutex::new(BTreeMap::from([
+        ("INBOX".to_string(), FakeMailbox { uidvalidity: 1, ..Default::default() }),
+        ("Custom".to_string(), folder),
+    ])));
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    assert_eq!(core.contact("anna@example.com").unwrap(), None);
+
+    state.lock().unwrap().get_mut("Custom").unwrap().attributes = "\\Sent".into();
+    sync(&core, account, addr).await;
+    assert_eq!(core.contact("anna@example.com").unwrap().map(|who| who.received), Some(1));
+}
+
 /// Gmail lists a message that was a draft in another label: its people count
 /// from then on, also when its bytes are not downloaded again.
 #[tokio::test(flavor = "multi_thread")]

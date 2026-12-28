@@ -259,6 +259,12 @@ pub(crate) async fn sync_fenced<S: ImapStream>(
         tracing::info!(mailbox = name, "mailbox no longer on the server, removed");
     }
     report.mailboxes_retired = applied.retired.len();
+    if applied.drafts_changed {
+        let mut after = Some(0);
+        while let Some(last) = after {
+            after = blocking(|| core.count_people_step(last, 200))?;
+        }
+    }
     // Sent mail is filed where the server says Sent is now: a stored Sent it
     // replaced may still be here, kept for a copy waiting on it.
     let listed_sent = listed.iter().find(|(_, role)| *role == Some(MailboxRole::Sent)).map(|(name, _)| *name);

@@ -115,6 +115,9 @@ pub struct AppliedListing {
     /// Whether a folder change was under way or happened since the pass
     /// read its mailboxes, so nothing was retired or added.
     pub stale: bool,
+    /// Whether a Drafts mailbox turned out to be another kind: its mail may
+    /// be no drafts after all.
+    pub drafts_changed: bool,
 }
 
 /// One folder a delete would take, and which mailbox it was then.
@@ -315,13 +318,20 @@ impl Store {
                 let state = admin.accounts.get(&account.0).copied().unwrap_or_default();
                 state.in_flight > 0 || state.epoch != seen.0
             };
+            let drafts: Vec<String> = tx
+                .prepare_cached("SELECT name FROM mailbox WHERE account_id = ?1 AND role = 'drafts'")?
+                .query_map([account.0], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            let drafts_changed = listed.iter().any(|mailbox| {
+                mailbox.role != Some(MailboxRole::Drafts) && drafts.iter().any(|name| name == mailbox.name)
+            });
             if !stale {
                 let retired = self.retire_in(tx, gone)?;
                 let mut mailboxes = Vec::with_capacity(listed.len());
                 for mailbox in listed {
                     mailboxes.push(Some(upsert_listed(tx, account, mailbox.name, mailbox.role, mailbox.delimiter)?));
                 }
-                return Ok(AppliedListing { retired, mailboxes, stale });
+                return Ok(AppliedListing { retired, mailboxes, stale, drafts_changed });
             }
             let mut mailboxes = Vec::with_capacity(listed.len());
             for mailbox in listed {
@@ -339,7 +349,7 @@ impl Store {
                     .optional()?;
                 mailboxes.push(id.map(MailboxId));
             }
-            Ok(AppliedListing { retired: Vec::new(), mailboxes, stale })
+            Ok(AppliedListing { retired: Vec::new(), mailboxes, stale, drafts_changed })
         })
     }
 

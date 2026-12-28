@@ -20,6 +20,11 @@ CREATE TABLE contact (
     sent       INTEGER NOT NULL DEFAULT 0,
     -- Date of the newest of them, Unix seconds.
     last_seen  INTEGER NOT NULL DEFAULT 0,
+    -- Of the mail counted here that is not stored any more: the newest name,
+    -- the date of the message that gives it, and the newest date.
+    past_name  TEXT,
+    past_named INTEGER NOT NULL DEFAULT 0,
+    past_seen  INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (account_id, mailbox)
 ) WITHOUT ROWID;
 INSERT INTO contact (account_id, mailbox, email, lowered, name)
@@ -50,6 +55,8 @@ CREATE TABLE sent_envelope (
     account_id INTEGER NOT NULL REFERENCES account(id) ON DELETE CASCADE,
     -- The Message-ID, as in `message`.
     message_id TEXT NOT NULL,
+    -- Who sent it, and one of those it went to.
+    sender     TEXT NOT NULL,
     email      TEXT NOT NULL,
     PRIMARY KEY (account_id, message_id, email)
 ) WITHOUT ROWID;

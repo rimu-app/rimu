@@ -441,8 +441,62 @@ fn a_blind_copy_is_counted_when_there_was_no_sent_mailbox_yet() {
         store.ingest(&copy(folder, 1), b"mine 1", &mine("1@me")).unwrap();
         assert_eq!((sent("anna@example.com"), sent("olga@example.com")), (Some(1), Some(1)));
     }
-    // Nobody else's message with the same Message-ID gets them.
-    let inbox = store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
-    store.ingest(&copy(inbox, 1), b"theirs", &parsed("2@x", &[], 6, "")).unwrap();
-    assert_eq!(sent("olga@example.com"), Some(1));
+}
+
+/// Who a message went to is still known when the server gave its copy another
+/// Message-ID, and when the user stopped using the address it was sent from.
+/// Somebody else's message with that Message-ID gets nobody counted.
+#[test]
+fn a_blind_copy_is_counted_with_the_servers_copy_whatever_changed_since() {
+    for (renamed, removed, by_other) in
+        [(true, false, false), (false, true, false), (true, true, false), (false, false, true), (true, false, true)]
+    {
+        let name = format!("renamed {renamed}, address removed {removed}, by another {by_other}");
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let account = store.add_account("me@example.com", "Me").unwrap();
+        store.add_sender_address(account, "sales@example.com", "Sales").unwrap();
+        let rcpt = ["anna@example.com".to_string(), "olga@example.com".to_string()];
+        let outgoing = NewOutgoing {
+            account,
+            raw: b"mine",
+            mail_from: "sales@example.com",
+            rcpt_to: &rcpt,
+            subject: "Plans",
+            thread_anchor: None,
+            preview: "",
+            sign: None,
+            footer: None,
+            marks: None,
+            files: &[],
+        };
+        let to = |email: &str| vec![Address { name: None, email: Some(email.into()) }];
+        let from = |email: &str, id: &str| ParsedMessage {
+            from: to(email),
+            to: to("anna@example.com"),
+            ..parsed(id, &[], 5, "")
+        };
+        let entry = store.enqueue_outgoing(&outgoing, 0, 0).unwrap();
+        assert!(store.claim_outgoing(entry).unwrap());
+        store.file_sent_locally(account, entry, b"mine", &from("sales@example.com", "1@me")).unwrap();
+        assert!(store.mark_outgoing_sent(entry, false).unwrap());
+        if removed {
+            store.remove_sender_address(account, "sales@example.com").unwrap();
+        }
+
+        let folder = store.upsert_mailbox(account, "Sent", Some(MailboxRole::Sent)).unwrap();
+        let location = Location { mailbox: folder, uid: 1, flags: Flags::SEEN, modseq: None };
+        let author = if by_other { "eve@example.net" } else { "sales@example.com" };
+        let (raw, id): (&[u8], &str) = if renamed {
+            (b"X-Microsoft-Original-Message-ID: <1@me>\r\n\r\nmine", "server@outlook")
+        } else {
+            (b"mine 1", "1@me")
+        };
+        store.ingest(&location, raw, &from(author, id)).unwrap();
+        let sent = |email: &str| store.contact(email).unwrap().map_or(0, |who| who.sent);
+        let counted = u32::from(!by_other);
+        assert_eq!((sent("anna@example.com"), sent("olga@example.com")), (counted, counted), "{name}");
+        let received = store.contact("sales@example.com").unwrap().map_or(0, |who| who.received);
+        assert_eq!(received, 0, "{name}");
+    }
 }

@@ -311,3 +311,38 @@ fn taken_back_mail_leaves_no_name_and_no_date() {
     store.count_message_people(&[(waiting[0], together)]).unwrap();
     assert_eq!(known("anna@example.com"), Some((None, 0, 1, Some(9 * DAY))));
 }
+
+/// Mail that is counted but not stored any more still gives the name and the date.
+#[test]
+fn deleted_mail_keeps_giving_the_name_and_the_date() {
+    for own_first in [false, true] {
+        let (_dir, store, inbox) = fixture();
+        let account = store.accounts().unwrap()[0].id;
+        let own = || store.add_sender_address(account, "sales@example.test", "Sales").unwrap();
+        if own_first {
+            own();
+        }
+        mail(&store, inbox, 1, addr("Alpha One", "alpha@example.test"), Vec::new(), DAY);
+        mail(&store, inbox, 2, addr("Alpha Two", "alpha@example.test"), Vec::new(), 2 * DAY);
+        store.remove_copy(inbox, 2).unwrap();
+        assert_eq!(store.purge_orphans(account).unwrap().len(), 1);
+        let together = ParsedMessage {
+            message_id: "3@x".into(),
+            from: vec![addr("Alpha Three", "alpha@example.test"), addr("", "sales@example.test")],
+            date: Some(3 * DAY),
+            ..Default::default()
+        };
+        store
+            .ingest(&Location { mailbox: inbox, uid: 3, flags: Flags::SEEN, modseq: None }, b"three", &together)
+            .unwrap();
+        if !own_first {
+            own();
+        }
+        let who = store.contact("alpha@example.test").unwrap().unwrap();
+        assert_eq!(
+            (who.name.as_deref(), who.received, who.last_message),
+            (Some("Alpha Two"), 2, Some(2 * DAY)),
+            "own first: {own_first}"
+        );
+    }
+}

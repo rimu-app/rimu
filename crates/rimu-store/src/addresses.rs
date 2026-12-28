@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use rimu_model::{mailbox_key, Address, DocId, ParsedMessage};
+use rimu_model::{mailbox_key, same_mailbox, Address, DocId, ParsedMessage};
 use rusqlite::{params, OptionalExtension, Transaction};
 
 use crate::db::Store;
@@ -161,9 +161,9 @@ fn note_people(tx: &Transaction<'_>, message: i64, people: &People<'_>) -> Resul
 ///
 /// Inputs: the transaction, the message and its parsed form. If one of the
 /// account's sender addresses wrote it, everybody it names as a recipient
-/// counts as "sent to", in whichever fields and however often they are named,
-/// and so does everybody it was delivered to if that is known
-/// ([`keep_envelope`]); otherwise its authors count as "received from". The
+/// counts as "sent to", in whichever fields and however often they are named.
+/// For one sent from here, so does everybody it was delivered to
+/// ([`keep_envelope`]). Otherwise its authors count as "received from". The
 /// account's own addresses are not counted. A message that is counted already,
 /// that only exists as a draft or that is unknown is passed over. Returns an
 /// error if a statement fails.
@@ -174,11 +174,11 @@ pub(crate) fn count_people(tx: &Transaction<'_>, message: i64, parsed: &ParsedMe
         .optional()?;
     let Some(account) = account else { return Ok(()) };
     let own = own_mailboxes(tx, account)?;
+    let envelope = take_envelope(tx, account, parsed)?;
+    if !envelope.is_empty() {
+        return count_delivered(tx, message, parsed, &envelope);
+    }
     if parsed.from.iter().any(|author| author.email.as_deref().is_some_and(|email| own.contains(&mailbox_key(email)))) {
-        let envelope = take_envelope(tx, account, message)?;
-        if !envelope.is_empty() {
-            return count_delivered(tx, message, parsed, &envelope);
-        }
         let people = distinct(recipients(parsed), &own);
         credit(tx, account, &people, true, parsed.date)?;
         note_people(tx, message, &people)?;
@@ -211,25 +211,60 @@ pub(crate) fn keep_envelope(
     if let Some(message) = counted {
         return count_delivered(tx, message, parsed, envelope);
     }
-    let mut stmt =
-        tx.prepare_cached("INSERT OR IGNORE INTO sent_envelope (account_id, message_id, email) VALUES (?1, ?2, ?3)")?;
+    let sender = parsed.from.iter().find_map(|author| author.email.as_deref()).unwrap_or_default();
+    let mut stmt = tx.prepare_cached(
+        "INSERT OR IGNORE INTO sent_envelope (account_id, message_id, sender, email) VALUES (?1, ?2, ?3, ?4)",
+    )?;
     for email in envelope.iter().filter_map(|person| person.email.as_deref()) {
-        stmt.execute(params![account.0, parsed.message_id, email])?;
+        stmt.execute(params![account.0, parsed.message_id, sender, email])?;
+    }
+    Ok(())
+}
+
+/// Whether what [`keep_envelope`] kept under a Message-ID is a message's.
+///
+/// Inputs: the transaction, the account, the Message-ID and the message that
+/// has it. Others can write that id too, so its author has to be the sender,
+/// whether or not the account still sends from that address.
+fn is_kept_for(tx: &Transaction<'_>, account: i64, message_id: &str, parsed: &ParsedMessage) -> Result<bool> {
+    let sender: Option<String> = tx
+        .prepare_cached("SELECT sender FROM sent_envelope WHERE account_id = ?1 AND message_id = ?2 LIMIT 1")?
+        .query_row(params![account, message_id], |row| row.get(0))
+        .optional()?;
+    let mut authors = parsed.from.iter().filter_map(|author| author.email.as_deref());
+    Ok(sender.is_some_and(|sender| authors.any(|author| same_mailbox(author, &sender))))
+}
+
+/// Keep an envelope under the Message-ID the server gave the message instead.
+///
+/// Inputs: the transaction, the account, the Message-ID it was sent with and
+/// the server's copy.
+pub(crate) fn rename_envelope(
+    tx: &Transaction<'_>,
+    account: AccountId,
+    original: &str,
+    parsed: &ParsedMessage,
+) -> Result<()> {
+    if is_kept_for(tx, account.0, original, parsed)? {
+        tx.execute(
+            "UPDATE OR REPLACE sent_envelope SET message_id = ?3 WHERE account_id = ?1 AND message_id = ?2",
+            params![account.0, original, parsed.message_id],
+        )?;
     }
     Ok(())
 }
 
 /// Take what [`keep_envelope`] kept for a stored message.
 ///
-/// Inputs: the transaction, the account and the message. Returns the
+/// Inputs: the transaction, the account and the message's parsed form. Returns the
 /// recipients; none when nothing was kept.
-fn take_envelope(tx: &Transaction<'_>, account: i64, message: i64) -> Result<Vec<Address>> {
+fn take_envelope(tx: &Transaction<'_>, account: i64, parsed: &ParsedMessage) -> Result<Vec<Address>> {
+    if !is_kept_for(tx, account, &parsed.message_id, parsed)? {
+        return Ok(Vec::new());
+    }
     let kept = tx
-        .prepare_cached(
-            "DELETE FROM sent_envelope
-             WHERE account_id = ?1 AND message_id = (SELECT message_id FROM message WHERE id = ?2) RETURNING email",
-        )?
-        .query_map(params![account, message], |row| Ok(Address { name: None, email: Some(row.get(0)?) }))?
+        .prepare_cached("DELETE FROM sent_envelope WHERE account_id = ?1 AND message_id = ?2 RETURNING email")?
+        .query_map(params![account, parsed.message_id], |row| Ok(Address { name: None, email: Some(row.get(0)?) }))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(kept)
 }
@@ -296,8 +331,7 @@ fn take_back(tx: &Transaction<'_>, account: i64, message: i64, listed: Option<&s
 /// Bring a mailbox's name and last date in line after mail was taken back from it.
 ///
 /// Inputs: the transaction, the account and the mailbox. Both come from the
-/// mail it is still counted for; when none of that is stored any more, they
-/// stay as they are. A mailbox with no mail left leaves the address book.
+/// mail it is still counted for, stored or not ([`remember_gone`]). A mailbox with no mail left leaves the address book.
 fn look_again(tx: &Transaction<'_>, account: i64, mailbox: &str) -> Result<()> {
     if forget_unused(tx, account, mailbox)? {
         return Ok(());
@@ -309,6 +343,12 @@ fn look_again(tx: &Transaction<'_>, account: i64, mailbox: &str) -> Result<()> {
         )?
         .query_map(params![account, mailbox], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let past: Option<(Option<String>, i64, i64)> = tx
+        .prepare_cached("SELECT past_name, past_named, past_seen FROM address WHERE account_id = ?1 AND mailbox = ?2")?
+        .query_row(params![account, mailbox], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .optional()?;
+    let Some((past_name, past_named, past_seen)) = past else { return Ok(()) };
+    mail.extend([(past_named, past_name), (past_seen, None)]);
     let mut by_sender = tx.prepare_cached(
         "SELECT coalesce(m.date, 0), m.from_name FROM message m
          WHERE m.account_id = ?1 AND m.from_email = ?2 AND m.counted = ?3
@@ -323,6 +363,36 @@ fn look_again(tx: &Transaction<'_>, account: i64, mailbox: &str) -> Result<()> {
     let named = mail.into_iter().filter_map(|(date, name)| name.map(|name| (date, name))).max_by_key(|(date, _)| *date);
     tx.prepare_cached("UPDATE address SET name = ?3, last_seen = max(?4, 0) WHERE account_id = ?1 AND mailbox = ?2")?
         .execute(params![account, mailbox, named.map(|(_, name)| name), last])?;
+    Ok(())
+}
+
+/// Keep the names and dates of counted mail that is about to be deleted.
+///
+/// Inputs: the transaction, the account and the messages. The mail stays in
+/// the counts of its people, so [`look_again`] goes by it as well.
+pub(crate) fn remember_gone(tx: &Transaction<'_>, account: i64, messages: &[i64]) -> Result<()> {
+    let mut row =
+        tx.prepare_cached("SELECT coalesce(date, 0), counted, from_email, from_name FROM message WHERE id = ?1")?;
+    let mut named = tx.prepare_cached("SELECT mailbox, name FROM message_person WHERE message_id = ?1")?;
+    let mut keep = tx.prepare_cached(
+        "UPDATE address SET past_seen = max(past_seen, ?4),
+             past_name = CASE WHEN ?3 IS NOT NULL AND ?4 >= past_named THEN ?3 ELSE past_name END,
+             past_named = CASE WHEN ?3 IS NOT NULL THEN max(past_named, ?4) ELSE past_named END
+         WHERE account_id = ?1 AND mailbox = ?2",
+    )?;
+    for message in messages {
+        let (date, counted, email, name): (i64, i64, Option<String>, Option<String>) =
+            row.query_row([message], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?;
+        let mut people = named
+            .query_map([message], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<(String, Option<String>)>>>()?;
+        if people.is_empty() && counted == Counted::Received.as_i64() {
+            people.extend(email.map(|email| (mailbox_key(&email), name)));
+        }
+        for (mailbox, name) in people {
+            keep.execute(params![account, mailbox, name, date])?;
+        }
+    }
     Ok(())
 }
 

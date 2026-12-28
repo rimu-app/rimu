@@ -4,7 +4,7 @@
 use rimu_model::{DocId, ParsedMessage};
 use rusqlite::{params, OptionalExtension, Transaction};
 
-use crate::addresses::count_people;
+use crate::addresses::{count_people, remember_gone, rename_envelope};
 use crate::db::Store;
 use crate::error::{Result, StoreError};
 use crate::outgoing_threads::{
@@ -131,6 +131,8 @@ impl Store {
                         let thread = rename_adopted(tx, AccountId(account), id, thread, &parsed.message_id)?;
                         existing = Some((id, thread));
                         replaced = Some(old_hash);
+                    } else {
+                        rename_envelope(tx, AccountId(account), &original, parsed)?;
                     }
                 }
             }
@@ -471,11 +473,18 @@ pub(crate) fn delete_orphans(tx: &Transaction<'_>, account: AccountId) -> Result
 /// Inputs: the transaction, the account and an SQL condition on `message` that
 /// holds for those that stay without a copy. Returns as [`delete_orphans`].
 fn delete_orphans_except(tx: &Transaction<'_>, account: AccountId, keep: &str) -> Result<Vec<(i64, Vec<u8>)>> {
-    let mut stmt = tx.prepare(&format!(
-        "DELETE FROM message
-         WHERE account_id = ?1
+    let orphaned = format!(
+        "account_id = ?1
            AND NOT EXISTS (SELECT 1 FROM mailbox_message mm WHERE mm.message_id = message.id)
-           AND NOT {keep}
+           AND NOT {keep}"
+    );
+    let counted: Vec<i64> = tx
+        .prepare(&format!("SELECT id FROM message WHERE {orphaned} AND counted != 0"))?
+        .query_map([account.0], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    remember_gone(tx, account.0, &counted)?;
+    let mut stmt = tx.prepare(&format!(
+        "DELETE FROM message WHERE {orphaned}
          RETURNING id, content_hash, system_search"
     ))?;
     let deleted: Vec<(i64, Vec<u8>, bool)> = stmt
