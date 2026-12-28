@@ -471,20 +471,30 @@ fn an_overtaken_invitation_is_not_answered() {
 /// Versions noted under a lower-cased sender are noted again after an upgrade.
 #[test]
 fn a_cancelled_invitation_stays_cancelled_after_the_upgrade() {
+    // The second starts with a Kelvin sign, whose lower case is an ASCII k.
+    for (from, before) in [("Rémi@example.com", "rémi@example.com"), ("\u{212a}ai@example.com", "kai@example.com")] {
+        cancelled_after_the_upgrade(from, before);
+    }
+}
+
+/// Store an invitation and its cancellation, put the versions back as they
+/// were kept before and open the store again.
+///
+/// Inputs: the sender and the address the versions were kept under.
+fn cancelled_after_the_upgrade(from: &str, before: &str) {
     let mut fx = Fixture::new();
     let inbox = fx.inbox;
-    let from = "Rémi <Rémi@example.com>";
     let auth = gmail("example.com", "pass");
     let original = fx.store(inbox, &google_mail("one@x", &auth, from, GOOGLE, ""));
     let cancelled = GOOGLE.replace("SEQUENCE:0", "SEQUENCE:2").replace("STATUS:CONFIRMED", "STATUS:CANCELLED");
     fx.store(inbox, &google_mail("two@x", &auth, from, &cancelled, ""));
-    assert_eq!(fx.state(original), InviteState::Cancelled);
+    assert_eq!(fx.state(original), InviteState::Cancelled, "{from}");
 
-    fx.sql("UPDATE invite_version SET sender = 'rémi@example.com'; PRAGMA user_version = 94;");
+    fx.sql(&format!("UPDATE invite_version SET sender = '{before}'; PRAGMA user_version = 94;"));
     let Fixture { dir, core, .. } = fx;
     drop(core);
     let core = Core::open(dir.path()).unwrap();
-    assert_eq!(core.invite_card(original).unwrap().unwrap().state, InviteState::Cancelled);
+    assert_eq!(core.invite_card(original).unwrap().unwrap().state, InviteState::Cancelled, "{from}");
 }
 
 #[test]
