@@ -7,96 +7,89 @@ import XCTest
 /// How the command palette's list scrolls: with the keys' highlight, not with the pointer's.
 @MainActor
 final class PaletteScrollTests: XCTestCase {
-    /// A window far outside every display with the open palette in it.
+    /// The open palette in a window.
     ///
-    /// - Returns: The palette and its list's scroll view.
-    /// - Throws: When the list has no scroll view.
-    private func openPalette() async throws -> (PaletteModel, NSScrollView) {
+    /// - Returns: The palette and its list.
+    /// - Throws: When the palette has no list.
+    private func openPalette() async throws -> (PaletteModel, ListWindow) {
         let model: AppModel = AppModel(
             service: FakeMailService(),
             secrets: SecretStore(dataDirectory: FileManager.default.temporaryDirectory, keychain: { _, _ in nil }),
             searchDebounce: .zero)
         await model.loadInitialState()
         model.openPalette()
-        let window: NSWindow = NSWindow(
-            contentRect: NSRect(x: -20000, y: -20000, width: 800, height: 600), styleMask: [.borderless],
-            backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let host: NSView = NSHostingView(rootView: CommandPaletteView(model: model).frame(width: 800, height: 600))
-        window.contentView = host
-        addTeardownBlock { @MainActor in window.close() }
-        window.orderFrontRegardless()
-        settle(window)
-        return (model.palette, try XCTUnwrap(scrollView(in: host)))
-    }
-
-    /// Let SwiftUI take in a change and lay the window out.
-    ///
-    /// - Parameters:
-    ///   - window: The window.
-    ///   - turns: How many turns of the run loop.
-    private func settle(_ window: NSWindow, turns: Int = 10) {
-        for _ in 0..<turns {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
-            window.layoutIfNeeded()
-        }
-    }
-
-    /// The first scroll view under a view.
-    ///
-    /// - Parameter view: The root.
-    /// - Returns: The scroll view, if any.
-    private func scrollView(in view: NSView) -> NSScrollView? {
-        if let found = view as? NSScrollView {
-            return found
-        }
-        return view.subviews.lazy.compactMap { self.scrollView(in: $0) }.first
+        return (model.palette, try ListWindow(CommandPaletteView(model: model), for: self))
     }
 
     /// A row the pointer reaches is highlighted where it is, even at the
     /// list's edge; the keys bring the next row into view.
     func testOnlyTheKeysScrollTheList() async throws {
         let (palette, list) = try await openPalette()
-        let window: NSWindow = try XCTUnwrap(list.window)
-        list.contentView.scroll(to: NSPoint(x: 0, y: 200))
-        settle(window)
+        list.scroll(to: 200)
 
         for index in 0..<20 {
             palette.highlight(index)
-            settle(window)
+            list.settle()
             XCTAssertEqual(palette.highlighted, index)
-            XCTAssertEqual(list.contentView.bounds.minY, 200, "the pointer on row \(index) moved the list")
+            XCTAssertEqual(list.top, 200, "the pointer on row \(index) moved the list")
         }
 
         palette.move(by: 1)
-        settle(window)
+        list.settle()
         XCTAssertEqual(palette.highlighted, 20)
-        XCTAssertGreaterThan(list.contentView.bounds.minY, 200)
+        XCTAssertGreaterThan(list.top, 200)
 
         palette.query = "a"
-        settle(window)
-        XCTAssertLessThan(list.contentView.bounds.minY, 30, "a new query shows its best match")
+        list.settle()
+        XCTAssertEqual(list.top, 0, "a new query shows its best match")
+    }
+
+    /// The first row is highlighted and scrolled out of sight. What Return
+    /// would run comes into view with the next key, also when that leaves the
+    /// highlight on the first row.
+    func testTheFirstRowComesBackIntoView() async throws {
+        let (palette, list) = try await openPalette()
+        for top in [200, 400, 600] as [CGFloat] {
+            for query in ["a", "ar", "a", ""] {
+                list.scroll(to: top)
+                palette.query = query
+                list.settle()
+                XCTAssertEqual(palette.highlighted, 0)
+                XCTAssertEqual(list.top, 0, "\"\(query)\" typed at \(top)")
+            }
+            list.scroll(to: top)
+            palette.move(by: -1)
+            list.settle()
+            XCTAssertLessThan(list.top, 40, "Up at \(top)")
+        }
+    }
+
+    /// The templates come into the open palette, whose list may be scrolled.
+    func testNewEntriesStartAtTheTop() async throws {
+        let (palette, list) = try await openPalette()
+        list.scroll(to: 400)
+        palette.open(entries: palette.entries.reversed(), context: nil)
+        list.settle()
+        XCTAssertEqual(list.top, 0)
     }
 
     /// The keys reach both ends of the list, whose rows are built only in sight.
     func testTheKeysReachBothEnds() async throws {
         let (palette, list) = try await openPalette()
-        let window: NSWindow = try XCTUnwrap(list.window)
         let last: Int = palette.results.count - 1
 
         for _ in 0..<last {
             palette.move(by: 1)
-            settle(window, turns: 2)
+            list.settle(turns: 2)
         }
-        settle(window)
+        list.settle()
         XCTAssertEqual(palette.highlighted, last)
-        let content: NSView = try XCTUnwrap(list.documentView)
-        XCTAssertEqual(list.contentView.bounds.maxY, content.frame.height, accuracy: 9, "the last row, less the padding under it")
+        XCTAssertEqual(list.bottom, list.contentHeight, accuracy: 9, "the last row, less the padding under it")
 
         palette.move(by: -last)
-        settle(window)
+        list.settle()
         XCTAssertEqual(palette.highlighted, 0)
-        XCTAssertLessThan(list.contentView.bounds.minY, 40)
+        XCTAssertLessThan(list.top, 40)
     }
 
     /// A header stands before the first result and wherever the section
@@ -124,8 +117,8 @@ final class PaletteScrollTests: XCTestCase {
         XCTAssertTrue(PaletteLine.lines(of: []).isEmpty)
     }
 
-    /// Every way the highlight moves asks for the row to be shown, except the
-    /// pointer; staying on a row asks for nothing.
+    /// The keys ask for the row to be shown and new results start over at the
+    /// top; the pointer, and a removal that leaves the row where it was, move nothing.
     func testWhatRevealsARow() async throws {
         let (palette, _) = try await openPalette()
         var reveals: Int = palette.reveals
@@ -143,13 +136,25 @@ final class PaletteScrollTests: XCTestCase {
         XCTAssertEqual(palette.highlighted, 5, "the same entry, one place up")
         XCTAssertEqual(palette.reveals, reveals)
 
+        let listings: Int = palette.listings
         palette.query = "a"
-        reveals += 1
         XCTAssertEqual(palette.highlighted, 0)
-        XCTAssertEqual(palette.reveals, reveals)
+        XCTAssertEqual(palette.listings, listings + 1)
 
         palette.move(by: -1)
-        XCTAssertEqual(palette.reveals, reveals, "already on the first row")
+        reveals += 1
+        XCTAssertEqual(palette.reveals, reveals, "also on the first row already")
+
+        let last: String = try XCTUnwrap(palette.results.last).id
+        palette.removeEntries { $0.id == last }
+        XCTAssertEqual(palette.reveals, reveals, "nothing changed for the highlighted row")
+        XCTAssertEqual(palette.listings, listings + 1)
+
+        let shown: String = palette.results[0].id
+        palette.removeEntries { $0.id == shown }
+        XCTAssertEqual(palette.highlighted, 0, "another entry in the first row")
+        XCTAssertEqual(palette.listings, listings + 2)
+        XCTAssertEqual(palette.reveals, reveals)
     }
 
     /// A row is drawn again when its entry, place or highlight changes, and only then.
