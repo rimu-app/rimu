@@ -944,6 +944,8 @@ public final class MessageListModel {
         }
         moves.note(Dictionary(before) { first, _ in first }, by: actions)
         unsettled.formUnion(moved)
+        // An answer on its way now says nothing about these rows, or is from before the move.
+        edits += 1
     }
 
     /// Undo took a move back: the cursor may go to its rows again.

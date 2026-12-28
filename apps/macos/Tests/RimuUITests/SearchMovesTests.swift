@@ -933,6 +933,24 @@ final class SearchMovesTests: XCTestCase {
         }
     }
 
+    /// Two moves right after each other: the second is noted while the search
+    /// is asked about the first. That answer says nothing about the second
+    /// message, which is still found and stays.
+    func testAMoveWhileTheSearchIsAskedAboutAnother() async throws {
+        let (service, model) = await makeApp()
+        let second: MessageRow = try XCTUnwrap(model.list.rows.first { $0.id == 2 })
+        service.callHold.holdNext()
+        let asking: Task<CursorLoss?, Never> = Task { await model.list.settle([1]) }
+        try await QuickReplyFixtures.waitUntil { service.callHold.isHolding }
+        model.list.noteMoved([2], with: [second], by: [77])
+        service.callHold.cancel()
+        _ = await asking.value
+        XCTAssertEqual(model.list.rows.map(\.id), [1, 2, 3, 4, 5])
+        _ = await model.list.settle([2])
+        XCTAssertEqual(model.list.rows.map(\.id), [1, 2, 3, 4, 5])
+        XCTAssertFalse(model.list.mayListMovedMail)
+    }
+
     /// Mail that went to another folder and is still found: Select All takes
     /// it as it is now, so that the next command reaches it there.
     func testSelectAllAfterAMoveToAnotherFolder() async {
