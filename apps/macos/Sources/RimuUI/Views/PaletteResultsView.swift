@@ -7,7 +7,9 @@ struct PaletteResultsView: View {
     /// The main window model.
     let model: AppModel
 
-    /// The headers and rows. The list scrolls to a row the keys highlight. It
+    /// The headers and rows. New results start at their top, in a scroll view
+    /// of their own: a lazy stack only guesses where its lines are while they
+    /// change. The list scrolls to a row the keys highlight. It
     /// stays where it is when the pointer highlights one: rows also pass
     /// under a resting pointer while the wheel turns.
     var body: some View {
@@ -39,6 +41,7 @@ struct PaletteResultsView: View {
                 .padding(.horizontal, 8)
                 .padding(.bottom, 8)
             }
+            .id(model.palette.listings)
             .frame(maxHeight: Metrics.scaled(320))
             .onChange(of: model.palette.reveals) { _, _ in
                 if let entry = model.palette.selected {

@@ -267,7 +267,9 @@ struct RecipientChipView: View {
     }
 }
 
-/// Lays chips and the input out left to right, wrapping onto new lines.
+/// Lays chips and the input out left to right, wrapping onto new lines. The
+/// input is less tall than a chip, and each line's items are centred on it, so
+/// typed text is level with the names in the chips.
 struct ChipFlow: Layout {
     /// Gap between items and lines.
     let spacing: CGFloat
@@ -301,33 +303,22 @@ struct ChipFlow: Layout {
         }
     }
 
-    /// Compute frames: items in rows; the last item (the input) fills the rest of its row.
+    /// Compute frames: items in rows (`RecipientsFlow`); the last item (the
+    /// input) fills the rest of its row.
     ///
     /// - Parameters:
     ///   - subviews: The items.
     ///   - width: The available width.
     /// - Returns: The total size and each item's frame.
     private func arrange(subviews: Subviews, width: CGFloat) -> (size: CGSize, frames: [CGRect]) {
-        var frames: [CGRect] = []
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var lineHeight: CGFloat = 0
-        for (index, subview) in subviews.enumerated() {
-            var size: CGSize = subview.sizeThatFits(.unspecified)
-            let isLast: Bool = index == subviews.count - 1
-            if x > 0 && x + size.width > width {
-                x = 0
-                y += lineHeight + spacing
-                lineHeight = 0
-            }
-            if isLast {
-                size.width = max(size.width, width - x)
-            }
-            frames.append(CGRect(x: x, y: y, width: min(size.width, width), height: size.height))
-            x += size.width + spacing
-            lineHeight = max(lineHeight, size.height)
+        let arrangement: RecipientsFlow.Arrangement = RecipientsFlow.arrange(
+            sizes: subviews.map { $0.sizeThatFits(.unspecified) }, trailing: nil, width: width, spacing: spacing,
+            lineSpacing: spacing)
+        var frames: [CGRect] = arrangement.frames
+        if let input = frames.popLast() {
+            frames.append(CGRect(x: input.minX, y: input.minY, width: max(input.width, width - input.minX), height: input.height))
         }
-        return (CGSize(width: width, height: y + lineHeight), frames)
+        return (arrangement.size, frames)
     }
 }
 
