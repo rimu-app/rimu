@@ -54,11 +54,16 @@ public final class PaletteModel {
     /// Whether the palette shows.
     public private(set) var isOpen: Bool = false
     /// The filter text.
-    public var query: String = "" { didSet { if query != oldValue { highlight(0, revealing: true) } } }
+    public var query: String = "" { didSet { if query != oldValue { startOver() } } }
     /// The highlighted row in `results`.
     public private(set) var highlighted: Int = 0
-    /// Counts the moves of the highlight that the list scrolls to: all but the pointer's.
+    /// Counts the times the list is to scroll to the highlighted row: whenever
+    /// the keys move, also when that leaves the highlight on its row, which
+    /// may be scrolled out of sight, and when the row got another place.
     private(set) var reveals: Int = 0
+    /// Counts the times the list starts over at its top with the first row
+    /// highlighted: for new entries, a new query, and when the highlighted entry went.
+    private(set) var listings: Int = 0
     /// Every entry for the current context.
     public private(set) var entries: [PaletteEntry] = []
     /// "Actions for “subject”" when a message is open.
@@ -91,7 +96,7 @@ public final class PaletteModel {
         self.entries = entries
         self.context = context
         query = ""
-        highlighted = 0
+        startOver()
         isOpen = true
     }
 
@@ -103,7 +108,8 @@ public final class PaletteModel {
     }
 
     /// Drop entries that can no longer be run (a "Go to" whose mailbox went
-    /// away), keeping the highlight on the same entry when it stays (else on the first).
+    /// away), keeping the highlight on the same entry when it stays (else on
+    /// the first). The list stays where it is when that row did not change.
     ///
     /// - Parameter isGone: Whether an entry is to go.
     public func removeEntries(where isGone: (PaletteEntry) -> Bool) {
@@ -113,7 +119,13 @@ public final class PaletteModel {
             return
         }
         entries = kept
-        highlight(highlightedID.flatMap { id in results.firstIndex { $0.id == id } } ?? 0, revealing: true)
+        guard let index = results.firstIndex(where: { $0.id == highlightedID }) else {
+            startOver()
+            return
+        }
+        if index != highlighted {
+            reveal(index)
+        }
     }
 
     /// Move the highlight, clamped to the results.
@@ -124,31 +136,30 @@ public final class PaletteModel {
         guard count > 0 else {
             return
         }
-        highlight(min(max(highlighted + delta, 0), count - 1), revealing: true)
+        reveal(min(max(highlighted + delta, 0), count - 1))
     }
 
     /// Highlight a row (pointer hover). The list does not scroll to it.
     ///
     /// - Parameter index: Its position in `results`.
     public func highlight(_ index: Int) {
-        if results.indices.contains(index) {
-            highlight(index, revealing: false)
+        if index != highlighted, results.indices.contains(index) {
+            highlighted = index
         }
     }
 
-    /// Move the highlight; does nothing when it is there already.
+    /// Highlight the first row and have the list start at its top.
+    private func startOver() {
+        highlighted = 0
+        listings += 1
+    }
+
+    /// Highlight a row and have the list scroll to it.
     ///
-    /// - Parameters:
-    ///   - index: The row's position in `results`.
-    ///   - revealing: Whether the list scrolls to the row.
-    private func highlight(_ index: Int, revealing: Bool) {
-        guard index != highlighted else {
-            return
-        }
+    /// - Parameter index: Its position in `results`.
+    private func reveal(_ index: Int) {
         highlighted = index
-        if revealing {
-            reveals += 1
-        }
+        reveals += 1
     }
 }
 
