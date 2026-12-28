@@ -80,7 +80,7 @@ impl PgpSecretKey {
             .subkey(subkey)
             .build()
             .ok()?;
-        let key = params.generate(rand::thread_rng()).ok()?;
+        let key = params.generate(&mut rand::rng()).ok()?;
         Self::from_unlocked(key)
     }
 
@@ -264,7 +264,7 @@ mod tests {
         for params in subkeys {
             builder.subkey(params);
         }
-        builder.build().unwrap().generate(rand::thread_rng()).unwrap().to_bytes().unwrap()
+        builder.build().unwrap().generate(&mut rand::rng()).unwrap().to_bytes().unwrap()
     }
 
     #[test]

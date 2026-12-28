@@ -1,6 +1,6 @@
 //! Which OpenPGP signatures are strong enough to count.
 //!
-//! rPGP 0.22 checks a signature with whatever hash it names, MD5 and SHA-1
+//! rPGP checks a signature with whatever hash it names, MD5 and SHA-1
 //! included. RFC 9580 (section 9.5) forbids relying on MD5, SHA-1 and
 //! RIPEMD-160 for new signatures: with a hash that collides, a signature
 //! made over one text also fits another. None of the three counts here,

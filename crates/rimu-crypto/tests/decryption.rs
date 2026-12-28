@@ -114,9 +114,9 @@ fn the_standard_packet_opens_and_a_changed_one_gives_nothing() {
     let subkey = &public.public_subkeys[0];
     let text = b"Content-Type: text/plain\r\n\r\nMeet at nine.\r\n".repeat(200);
     let mut builder =
-        MessageBuilder::from_bytes("", text.clone()).seipd_v1(rand::thread_rng(), SymmetricKeyAlgorithm::AES256);
-    builder.encrypt_to_key(rand::thread_rng(), subkey).unwrap();
-    let encrypted = builder.to_vec(rand::thread_rng()).unwrap();
+        MessageBuilder::from_bytes("", text.clone()).seipd_v1(&mut rand::rng(), SymmetricKeyAlgorithm::AES256);
+    builder.encrypt_to_key(&mut rand::rng(), subkey).unwrap();
+    let encrypted = builder.to_vec(&mut rand::rng()).unwrap();
 
     let PgpDecryption::Opened(opened) = decrypt_pgp(&encrypted, &[reader()], &|_| Vec::new(), NOW) else {
         panic!("did not open")
@@ -152,7 +152,7 @@ mod smime {
     use rimu_crypto::{decrypt_smime, is_smime_encrypted, KeyWrap, SmimeDecryption, SmimeIdentity};
     use rimu_mime::{encrypted_message, EncryptedMessage};
     use rsa::pkcs8::DecodePrivateKey;
-    use rsa::{Oaep, Pkcs1v15Encrypt, RsaPrivateKey};
+    use rsa::{Oaep, Pkcs1v15Encrypt, PrivateKey};
     use zeroize::Zeroizing;
 
     const READER_CERTIFICATE: &[u8] = include_bytes!("fixtures/smime-reader.der");
@@ -168,7 +168,7 @@ mod smime {
     /// A certificate with a private key held in memory.
     struct TestIdentity {
         certificate: Vec<u8>,
-        key: RsaPrivateKey,
+        key: PrivateKey,
     }
 
     impl SmimeIdentity for TestIdentity {
@@ -179,10 +179,10 @@ mod smime {
         fn unwrap_key(&self, wrap: KeyWrap, wrapped: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
             let key = match wrap {
                 KeyWrap::Pkcs1 => self.key.decrypt(Pkcs1v15Encrypt, wrapped),
-                KeyWrap::OaepSha1 => self.key.decrypt(Oaep::new::<sha1::Sha1>(), wrapped),
-                KeyWrap::OaepSha256 => self.key.decrypt(Oaep::new::<sha2::Sha256>(), wrapped),
-                KeyWrap::OaepSha384 => self.key.decrypt(Oaep::new::<sha2::Sha384>(), wrapped),
-                KeyWrap::OaepSha512 => self.key.decrypt(Oaep::new::<sha2::Sha512>(), wrapped),
+                KeyWrap::OaepSha1 => self.key.decrypt(Oaep::<sha1::Sha1>::new(), wrapped),
+                KeyWrap::OaepSha256 => self.key.decrypt(Oaep::<sha2::Sha256>::new(), wrapped),
+                KeyWrap::OaepSha384 => self.key.decrypt(Oaep::<sha2::Sha384>::new(), wrapped),
+                KeyWrap::OaepSha512 => self.key.decrypt(Oaep::<sha2::Sha512>::new(), wrapped),
             };
             key.ok().map(Zeroizing::new)
         }
@@ -190,10 +190,7 @@ mod smime {
 
     /// The reader's identity.
     fn reader() -> TestIdentity {
-        TestIdentity {
-            certificate: READER_CERTIFICATE.to_vec(),
-            key: RsaPrivateKey::from_pkcs8_der(READER_KEY).unwrap(),
-        }
+        TestIdentity { certificate: READER_CERTIFICATE.to_vec(), key: PrivateKey::from_pkcs8_der(READER_KEY).unwrap() }
     }
 
     /// The CMS object of an S/MIME sample.
@@ -266,7 +263,7 @@ mod smime {
         // for it and does not open.
         let other = TestIdentity {
             certificate: READER_CERTIFICATE.to_vec(),
-            key: RsaPrivateKey::new(&mut rand::thread_rng(), 2048).unwrap(),
+            key: PrivateKey::new(&mut rand::rng(), 2048).unwrap(),
         };
         assert_eq!(decrypt_smime(&cms(GCM), &[&other]), SmimeDecryption::Damaged);
         assert_eq!(decrypt_smime(b"", &[&reader()]), SmimeDecryption::Damaged);

@@ -64,7 +64,7 @@ impl Forge {
             .subkey(subkey)
             .build()
             .expect("key parameters");
-        Self { secret: params.generate(rand::thread_rng()).expect("a key") }
+        Self { secret: params.generate(&mut rand::rng()).expect("a key") }
     }
 
     /// The parts every signature of this key carries.
@@ -296,7 +296,7 @@ impl Forge {
         use pgp::composed::Deserializable;
         let (reader, _) = SignedSecretKey::from_reader_single(std::io::Cursor::new(reader)).expect("the reader's key");
         let to = reader.secret_subkeys[0].key.public_key();
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let mut builder =
             MessageBuilder::from_bytes("", text.to_vec()).seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
         builder.sign(&self.secret.primary_key, Password::empty(), HashAlgorithm::Sha256);

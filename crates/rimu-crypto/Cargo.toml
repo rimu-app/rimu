@@ -10,20 +10,20 @@ license.workspace = true
 rimu-model.workspace = true
 # OpenPGP in pure Rust (rPGP). No compression codecs beyond its built-in
 # zlib: signatures on mail are not compressed.
-pgp = { version = "0.22", default-features = false }
+pgp = { version = "0.23.1", default-features = false }
 base64 = "0.22"
 # The versions rPGP itself uses: its key builder takes their types.
-rand = "0.8"
+rand = "0.10"
 smallvec = "1"
 # Wipes secret key bytes when they go out of scope.
 zeroize = "1"
 
 # S/MIME content ciphers (the versions rPGP already brings in): AES and,
 # for mail from old programs, triple DES, in CBC mode; AES-GCM.
-aes = "0.8"
-cbc = { version = "0.1", features = ["alloc"] }
-des = "0.8"
-aes-gcm = "0.10"
+aes = "0.9"
+cbc = { version = "0.2", features = ["alloc"] }
+des = "0.9"
+aes-gcm = "0.11"
 # Reads the certificate a recipient entry is matched against.
 x509-cert = { version = "0.3", default-features = false }
 
@@ -37,7 +37,7 @@ core-foundation = "0.10"
 [dev-dependencies]
 rimu-mime.workspace = true
 # Stands in for the Keychain's private key in the S/MIME decryption tests.
-rsa = "0.9"
+rsa = "0.10"
 base64 = "0.22"
-sha1 = "0.10"
-sha2 = "0.10"
+sha1 = "0.11"
+sha2 = "0.11"

@@ -14,7 +14,7 @@ use rimu_core::{
 use rimu_model::DocId;
 use rimu_store::{AccountId, Flags, Location, MailboxId, MailboxRole, MessageSummary};
 use rsa::pkcs8::DecodePrivateKey;
-use rsa::{Oaep, Pkcs1v15Encrypt, RsaPrivateKey};
+use rsa::{Oaep, Pkcs1v15Encrypt, PrivateKey};
 use zeroize::Zeroizing;
 
 #[path = "../../rimu-crypto/tests/forge/mod.rs"]
@@ -62,7 +62,7 @@ fn with_headers(headers: &str, raw: &[u8]) -> Vec<u8> {
 /// The reader's S/MIME certificate with its private key held in memory.
 struct TestIdentity {
     /// The private key.
-    key: RsaPrivateKey,
+    key: PrivateKey,
 }
 
 impl SmimeIdentity for TestIdentity {
@@ -73,10 +73,10 @@ impl SmimeIdentity for TestIdentity {
     fn unwrap_key(&self, wrap: KeyWrap, wrapped: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
         let key = match wrap {
             KeyWrap::Pkcs1 => self.key.decrypt(Pkcs1v15Encrypt, wrapped),
-            KeyWrap::OaepSha1 => self.key.decrypt(Oaep::new::<sha1::Sha1>(), wrapped),
-            KeyWrap::OaepSha256 => self.key.decrypt(Oaep::new::<sha2::Sha256>(), wrapped),
-            KeyWrap::OaepSha384 => self.key.decrypt(Oaep::new::<sha2::Sha384>(), wrapped),
-            KeyWrap::OaepSha512 => self.key.decrypt(Oaep::new::<sha2::Sha512>(), wrapped),
+            KeyWrap::OaepSha1 => self.key.decrypt(Oaep::<sha1::Sha1>::new(), wrapped),
+            KeyWrap::OaepSha256 => self.key.decrypt(Oaep::<sha2::Sha256>::new(), wrapped),
+            KeyWrap::OaepSha384 => self.key.decrypt(Oaep::<sha2::Sha384>::new(), wrapped),
+            KeyWrap::OaepSha512 => self.key.decrypt(Oaep::<sha2::Sha512>::new(), wrapped),
         };
         key.ok().map(Zeroizing::new)
     }
@@ -118,7 +118,7 @@ impl Fixture {
     /// Hand the core the reader's S/MIME identity.
     fn give_smime_identity(&self) {
         let identity: SharedSmimeIdentity =
-            Arc::new(TestIdentity { key: RsaPrivateKey::from_pkcs8_der(SMIME_READER_KEY).unwrap() });
+            Arc::new(TestIdentity { key: PrivateKey::from_pkcs8_der(SMIME_READER_KEY).unwrap() });
         self.core.set_smime_identities(vec![identity]);
     }
 
@@ -449,7 +449,7 @@ impl SmimeIdentity for PausingIdentity {
 
 /// The reader's S/MIME certificate with its key.
 fn reader_identity() -> TestIdentity {
-    TestIdentity { key: RsaPrivateKey::from_pkcs8_der(SMIME_READER_KEY).unwrap() }
+    TestIdentity { key: PrivateKey::from_pkcs8_der(SMIME_READER_KEY).unwrap() }
 }
 
 /// Store an encrypted message while something changes what may be kept of

@@ -607,7 +607,7 @@ fn p384_key() -> (Vec<u8>, String) {
     use pgp::ser::Serialize;
     let mut params = SecretKeyParamsBuilder::default();
     params.key_type(KeyType::ECDSA(ECCCurve::P384)).can_certify(true).can_sign(true).primary_user_id(format!("<{ME}>"));
-    let key = params.build().unwrap().generate(rand::thread_rng()).unwrap();
+    let key = params.build().unwrap().generate(&mut rand::rng()).unwrap();
     let public = key.to_public_key().to_armored_string(Default::default()).unwrap();
     (key.to_bytes().unwrap(), public)
 }
@@ -644,7 +644,7 @@ fn dsa_key() -> Vec<u8> {
         .can_certify(true)
         .can_sign(true)
         .primary_user_id(format!("<{ME}>"));
-    params.build().unwrap().generate(rand::thread_rng()).unwrap().to_bytes().unwrap()
+    params.build().unwrap().generate(&mut rand::rng()).unwrap().to_bytes().unwrap()
 }
 
 /// No DSA signature is made (RFC 9580, section 12.5): a message from an

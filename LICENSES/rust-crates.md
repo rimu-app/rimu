@@ -11,10 +11,11 @@ adds is below. The source of every crate is at the address given, and as
 | --- | --- | --- | --- | --- |
 | adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/oyvindln/adler2> |
 | adobe-cmap-parser | 0.4.1 | MIT | MIT | <https://github.com/jrmuizel/adobe-cmap-parser> |
-| aead | 0.5.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/traits> |
+| aead | 0.6.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/traits> |
 | aes | 0.8.4 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
-| aes-gcm | 0.10.3 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/AEADs> |
-| aes-kw | 0.2.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/key-wraps/tree/aes-kw> |
+| aes | 0.9.4 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
+| aes-gcm | 0.11.1 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/AEADs> |
+| aes-kw | 0.3.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/key-wraps> |
 | ahash | 0.8.15 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/tkaitchuck/ahash> |
 | aho-corasick | 1.1.5 | Unlicense OR MIT | MIT | <https://github.com/BurntSushi/aho-corasick> |
 | aligned | 0.4.3 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-embedded-community/aligned> |
@@ -24,7 +25,7 @@ adds is below. The source of every crate is at the address given, and as
 | anstyle | 1.0.14 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-cli/anstyle.git> |
 | anyhow | 1.0.105 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/dtolnay/anyhow> |
 | arc-swap | 1.9.5 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/vorner/arc-swap> |
-| argon2 | 0.5.3 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/password-hashes/tree/master/argon2> |
+| argon2 | 0.6.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/password-hashes> |
 | arrayvec | 0.7.8 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/bluss/arrayvec> |
 | as-slice | 0.2.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/japaric/as-slice> |
 | askama | 0.16.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/askama-rs/askama> |
@@ -35,7 +36,7 @@ adds is below. The source of every crate is at the address given, and as
 | av-scenechange | 0.14.1 | MIT | MIT | <https://github.com/rust-av/av-scenechange> |
 | av1-grain | 0.2.5 | BSD-2-Clause | BSD-2-Clause | <https://github.com/rust-av/av1-grain> |
 | avif-serialize | 0.8.9 | BSD-3-Clause | BSD-3-Clause | <https://github.com/kornelski/avif-serialize> |
-| base16ct | 0.2.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats/tree/master/base16ct> |
+| base16ct | 1.0.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats> |
 | base64 | 0.13.1 | MIT/Apache-2.0 | Apache-2.0 | <https://github.com/marshallpierce/rust-base64> |
 | base64 | 0.22.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/marshallpierce/rust-base64> |
 | base64 | 0.23.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/marshallpierce/rust-base64> |
@@ -45,50 +46,57 @@ adds is below. The source of every crate is at the address given, and as
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/bitflags/bitflags> |
 | bitpacking | 0.9.3 | MIT | MIT | <https://github.com/quickwit-oss/bitpacking> |
 | bitstream-io | 4.10.0 | MIT/Apache-2.0 | Apache-2.0 | <https://github.com/tuffy/bitstream-io> |
-| bitvec | 1.1.1 | MIT | MIT | <https://github.com/bitvecto-rs/bitvec> |
-| blake2 | 0.10.6 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/hashes> |
+| blake2 | 0.11.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/hashes> |
 | blake3 | 1.8.8 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | Apache-2.0 | <https://github.com/BLAKE3-team/BLAKE3> |
 | block-buffer | 0.10.4 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/utils> |
+| block-buffer | 0.12.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | block-padding | 0.3.3 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/utils> |
-| blowfish | 0.9.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
+| block-padding | 0.4.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/utils> |
+| blowfish | 0.10.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
 | bon | 3.10.3 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/elastio/bon> |
+| bp256 | 0.14.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/elliptic-curves> |
+| bp384 | 0.14.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/elliptic-curves> |
 | buffer-redux | 2.0.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/dignifiedquire/buffer-redux> |
 | bumpalo | 3.20.4 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/fitzgen/bumpalo> |
 | bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/Lokathor/bytemuck> |
 | byteorder | 1.5.0 | Unlicense OR MIT | MIT | <https://github.com/BurntSushi/byteorder> |
 | byteorder-lite | 0.1.0 | Unlicense OR MIT | MIT | <https://github.com/image-rs/byteorder-lite> |
 | bytes | 1.12.2 | MIT | MIT | <https://github.com/tokio-rs/bytes> |
-| camellia | 0.1.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
+| camellia | 0.2.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
 | camino | 1.2.6 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/camino-rs/camino> |
 | cargo-platform | 0.3.3 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-lang/cargo> |
 | cargo_metadata | 0.23.1 | MIT | MIT | <https://github.com/oli-obk/cargo_metadata> |
-| cast5 | 0.11.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
+| cast5 | 0.12.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
 | castaway | 0.2.4 | MIT | MIT | <https://github.com/sagebind/castaway> |
 | cbc | 0.1.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-modes> |
+| cbc | 0.2.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-modes> |
 | census | 0.4.2 | MIT | MIT | <https://github.com/quickwit-inc/census> |
-| cfb-mode | 0.8.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-modes> |
+| cfb-mode | 0.9.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-modes> |
 | cff-parser | 0.2.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/jrmuizel/cff-parser> |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-lang/cfg-if> |
 | chacha20 | 0.10.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/stream-ciphers> |
 | chrono | 0.4.45 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/chronotope/chrono> |
 | chrono-tz | 0.10.4 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/chronotope/chrono-tz> |
 | cipher | 0.4.4 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/traits> |
+| cipher | 0.5.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/traits> |
 | clap | 4.6.10 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/clap-rs/clap> |
 | clap_builder | 4.6.10 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/clap-rs/clap> |
 | clap_lex | 1.1.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/clap-rs/clap> |
-| cmac | 0.7.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/MACs> |
+| cmac | 0.8.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/MACs> |
+| cmov | 0.5.4 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | codespan-reporting | 0.13.1 | Apache-2.0 | Apache-2.0 | <https://github.com/brendanzab/codespan> |
 | color_quant | 1.1.0 | MIT | MIT | <https://github.com/image-rs/color_quant.git> |
 | compact_str | 0.9.1 | MIT | MIT | <https://github.com/ParkMyCar/compact_str> |
 | concurrent-queue | 2.5.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/smol-rs/concurrent-queue> |
 | console | 0.16.6 | MIT | MIT | <https://github.com/console-rs/console> |
 | const-oid | 0.10.3 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats> |
-| const-oid | 0.9.6 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats/tree/master/const-oid> |
 | constant_time_eq | 0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 | Apache-2.0 | <https://codeberg.org/cesarb/constant_time_eq> |
 | core-foundation | 0.10.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/servo/core-foundation-rs> |
 | core-foundation | 0.9.4 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/servo/core-foundation-rs> |
 | core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/servo/core-foundation-rs> |
+| cpubits | 0.1.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | cpufeatures | 0.2.17 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/utils> |
+| cpufeatures | 0.3.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | crc | 3.4.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/mrhooray/crc-rs.git> |
 | crc-catalog | 2.5.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/akhilles/crc-catalog.git> |
 | crc32fast | 1.5.6 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/srijs/rust-crc32fast> |
@@ -97,36 +105,40 @@ adds is below. The source of every crate is at the address given, and as
 | crossbeam-epoch | 0.9.21 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/crossbeam-rs/crossbeam> |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/crossbeam-rs/crossbeam> |
 | crunchy | 0.2.4 | MIT | MIT | <https://github.com/eira-fransham/crunchy> |
-| crypto-bigint | 0.5.5 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/crypto-bigint> |
+| crypto-bigint | 0.7.12 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/crypto-bigint> |
 | crypto-common | 0.1.7 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/traits> |
+| crypto-common | 0.2.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/traits> |
+| crypto-primes | 0.7.2 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/entropyxyz/crypto-primes> |
 | cssparser | 0.38.0 | MPL-2.0 | MPL-2.0 | <https://github.com/servo/rust-cssparser> |
-| ctr | 0.9.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-modes> |
-| curve25519-dalek | 4.1.3 | BSD-3-Clause | BSD-3-Clause | <https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek> |
-| cx448 | 0.1.1 | BSD-3-Clause | BSD-3-Clause | <https://github.com/dignifiedquire/cx448> |
+| ctr | 0.10.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-modes> |
+| ctutils | 0.4.8 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/utils> |
+| curve25519-dalek | 5.1.1 | BSD-3-Clause | BSD-3-Clause | <https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek> |
 | daachorse | 3.0.3 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/daac-tools/daachorse> |
 | dary_heap | 0.3.9 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/hanmertens/dary_heap> |
 | datasketches | 0.5.0 | Apache-2.0 | Apache-2.0 | <https://github.com/apache/datasketches-rust> |
-| dbl | 0.3.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/utils> |
-| der | 0.7.10 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats/tree/master/der> |
+| dbl | 0.5.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | der | 0.8.3 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats> |
 | deranged | 0.5.9 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/jhpratt/deranged> |
 | derive_builder | 0.20.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/colin-kiegel/rust-derive-builder> |
 | derive_more | 2.1.1 | MIT | MIT | <https://github.com/JelteF/derive_more> |
-| des | 0.8.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
+| des | 0.9.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
 | digest | 0.10.7 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/traits> |
+| digest | 0.11.3 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/traits> |
 | dirs | 6.0.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/soc/dirs-rs> |
 | dirs-sys | 0.5.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/dirs-dev/dirs-sys-rs> |
 | downcast-rs | 2.0.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/marcianx/downcast-rs> |
-| dsa | 0.6.3 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/signatures/tree/master/dsa> |
+| dsa | 0.7.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/signatures> |
 | dtoa | 1.0.11 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/dtolnay/dtoa> |
 | dtoa-short | 0.3.5 | MPL-2.0 | MPL-2.0 | <https://github.com/upsuper/dtoa-short> |
-| eax | 0.5.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/AEADs> |
+| eax | 0.6.1 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/AEADs> |
 | ecb | 0.1.2 | MIT | MIT | <https://github.com/magic-akari/ecb> |
-| ecdsa | 0.16.9 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/signatures/tree/master/ecdsa> |
-| ed25519 | 2.2.3 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/signatures/tree/master/ed25519> |
-| ed25519-dalek | 2.2.0 | BSD-3-Clause | BSD-3-Clause | <https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek> |
+| ecdsa | 0.17.1 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/signatures> |
+| ed25519 | 3.0.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/signatures> |
+| ed25519-dalek | 3.0.0 | BSD-3-Clause | BSD-3-Clause | <https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek> |
+| ed448 | 0.5.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/signatures> |
+| ed448-goldilocks | 0.14.0-pre.15 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/elliptic-curves/tree/master/ed448-goldilocks> |
 | either | 1.19.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rayon-rs/either> |
-| elliptic-curve | 0.13.8 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/traits/tree/master/elliptic-curve> |
+| elliptic-curve | 0.14.3 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/traits> |
 | encodify | 1.0.3 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/stalwartlabs/encodify> |
 | encoding_rs | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | Apache-2.0 and BSD-3-Clause | <https://github.com/hsivonen/encoding_rs> |
 | equator | 0.4.2 | MIT | MIT | <https://github.com/sarah-ek/equator/> |
@@ -146,7 +158,7 @@ adds is below. The source of every crate is at the address given, and as
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/smol-rs/fastrand> |
 | fax | 0.2.7 | MIT | MIT | <https://github.com/pdf-rs/fax> |
 | fdeflate | 0.3.7 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/image-rs/fdeflate> |
-| ff | 0.13.1 | MIT/Apache-2.0 | Apache-2.0 | <https://github.com/zkcrypto/ff> |
+| ff | 0.14.0 | MIT/Apache-2.0 | Apache-2.0 | <https://github.com/zkcrypto/ff> |
 | flagset | 0.4.7 | Apache-2.0 | Apache-2.0 | <https://github.com/enarx/flagset> |
 | flate2 | 1.1.11 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-lang/flate2-rs> |
 | fnv | 1.0.7 | Apache-2.0 / MIT | Apache-2.0 | <https://github.com/servo/rust-fnv> |
@@ -155,7 +167,6 @@ adds is below. The source of every crate is at the address given, and as
 | frostem | 1.20260821.8 | BSD-3-Clause | BSD-3-Clause | <https://github.com/Xuanwo/frostem> |
 | fs-err | 3.3.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/andrewhickman/fs-err> |
 | fs4 | 0.13.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/al8n/fs4-rs> |
-| funty | 2.0.0 | MIT | MIT | <https://github.com/myrrlyn/funty> |
 | futures-channel | 0.3.34 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
 | futures-core | 0.3.34 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
 | futures-io | 0.3.34 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-lang/futures-rs> |
@@ -167,13 +178,14 @@ adds is below. The source of every crate is at the address given, and as
 | getrandom | 0.2.17 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-random/getrandom> |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-random/getrandom> |
 | getrandom | 0.4.3 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-random/getrandom> |
-| ghash | 0.5.1 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/universal-hashes> |
+| ghash | 0.6.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/universal-hashes> |
 | gif | 0.14.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/image-rs/image-gif> |
 | glob | 0.3.4 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-lang/glob> |
 | goblin | 0.8.2 | MIT | MIT | <https://github.com/m4b/goblin> |
-| group | 0.13.0 | MIT/Apache-2.0 | Apache-2.0 | <https://github.com/zkcrypto/group> |
+| group | 0.14.0 | MIT/Apache-2.0 | Apache-2.0 | <https://github.com/zkcrypto/group> |
 | h2 | 0.4.21 | MIT | MIT | <https://github.com/hyperium/h2> |
 | half | 2.7.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/VoidStarKat/half-rs> |
+| hash2curve | 0.14.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/elliptic-curves> |
 | hashbrown | 0.14.5 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
 | hashbrown | 0.16.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
@@ -181,14 +193,15 @@ adds is below. The source of every crate is at the address given, and as
 | heck | 0.5.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/withoutboats/heck> |
 | hex | 0.4.3 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/KokaKiwi/rust-hex> |
 | hf-hub | 0.5.0 | Apache-2.0 | Apache-2.0 | <https://github.com/huggingface/hf-hub> |
-| hkdf | 0.12.4 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/KDFs/> |
-| hmac | 0.12.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/MACs> |
+| hkdf | 0.13.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/KDFs/> |
+| hmac | 0.13.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/MACs> |
 | html5ever | 0.40.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/servo/html5ever> |
 | htmlescape | 0.3.1 | Apache-2.0 / MIT / MPL-2.0 | Apache-2.0 | <https://github.com/veddan/rust-htmlescape> |
 | http | 1.5.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/hyperium/http> |
 | http-body | 1.1.0 | MIT | MIT | <https://github.com/hyperium/http-body> |
 | http-body-util | 0.1.5 | MIT | MIT | <https://github.com/hyperium/http-body> |
 | httparse | 1.10.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/seanmonstar/httparse> |
+| hybrid-array | 0.4.15 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/hybrid-array> |
 | hyper | 1.13.0 | MIT | MIT | <https://github.com/hyperium/hyper> |
 | hyper-tls | 0.6.0 | MIT/Apache-2.0 | Apache-2.0 | <https://github.com/hyperium/hyper-tls> |
 | hyper-util | 0.1.21 | MIT | MIT | <https://github.com/hyperium/hyper-util> |
@@ -199,7 +212,7 @@ adds is below. The source of every crate is at the address given, and as
 | icu_properties | 2.4.0 | Unicode-3.0 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
 | icu_properties_data | 2.4.0 | Unicode-3.0 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
 | icu_provider | 2.4.0 | Unicode-3.0 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
-| idea | 0.5.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
+| idea | 0.6.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
 | idna | 1.1.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/servo/rust-url/> |
 | idna_adapter | 1.2.2 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/hsivonen/idna_adapter> |
 | image | 0.25.10 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/image-rs/image> |
@@ -209,17 +222,16 @@ adds is below. The source of every crate is at the address given, and as
 | indexmap | 2.14.2 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/indexmap-rs/indexmap> |
 | indicatif | 0.18.6 | MIT | MIT | <https://github.com/console-rs/indicatif> |
 | inout | 0.1.4 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/utils> |
+| inout | 0.2.6 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | inventory | 0.3.25 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/dtolnay/inventory> |
 | ipnet | 2.12.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/krisprice/ipnet> |
 | itertools | 0.14.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-itertools/itertools> |
 | itoa | 1.0.19 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/dtolnay/itoa> |
-| k256 | 0.13.4 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/elliptic-curves/tree/master/k256> |
-| keccak | 0.1.6 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/sponges/tree/master/keccak> |
-| lazy_static | 1.5.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-lang-nursery/lazy-static.rs> |
+| k256 | 0.14.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/elliptic-curves> |
+| keccak | 0.2.2 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/sponges> |
 | lebe | 0.5.3 | BSD-3-Clause | BSD-3-Clause | <https://github.com/johannesvollmer/lebe> |
 | levenshtein_automata | 0.2.1 | MIT | MIT | <https://github.com/tantivy-search/levenshtein-automata> |
 | libc | 0.2.191 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-lang/libc> |
-| libm | 0.2.16 | MIT | MIT | <https://github.com/rust-lang/compiler-builtins> |
 | libsqlite3-sys | 0.40.0 | MIT | MIT | <https://github.com/rusqlite/rusqlite> |
 | litemap | 0.8.3 | Unicode-3.0 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/Amanieu/parking_lot> |
@@ -237,6 +249,7 @@ adds is below. The source of every crate is at the address given, and as
 | matrixmultiply | 0.3.11 | MIT/Apache-2.0 | Apache-2.0 | <https://github.com/bluss/matrixmultiply/> |
 | maybe-rayon | 0.1.1 | MIT | MIT | <https://github.com/shssoichiro/maybe-rayon> |
 | md-5 | 0.10.6 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/hashes> |
+| md-5 | 0.11.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/hashes> |
 | measure_time | 0.9.0 | MIT | MIT | <https://github.com/PSeitz/rust_measure_time> |
 | memchr | 2.8.3 | Unlicense OR MIT | MIT | <https://github.com/BurntSushi/memchr> |
 | memmap2 | 0.9.12 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RazrFalcon/memmap2-rs> |
@@ -256,37 +269,32 @@ adds is below. The source of every crate is at the address given, and as
 | nom | 7.1.3 | MIT | MIT | <https://github.com/Geal/nom> |
 | nom | 8.0.0 | MIT | MIT | <https://github.com/rust-bakery/nom> |
 | num-bigint | 0.4.8 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-num/num-bigint> |
-| num-bigint-dig | 0.8.6 | MIT/Apache-2.0 | Apache-2.0 | <https://github.com/dignifiedquire/num-bigint> |
 | num-complex | 0.4.6 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-num/num-complex> |
 | num-conv | 0.2.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/jhpratt/num-conv> |
 | num-integer | 0.1.47 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-num/num-integer> |
-| num-iter | 0.1.46 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-num/num-iter> |
 | num-rational | 0.4.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-num/num-rational> |
 | num-traits | 0.2.19 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-num/num-traits> |
 | num_enum | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/illicitonion/num_enum> |
-| ocb3 | 0.1.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/AEADs> |
+| ocb3 | 0.2.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/AEADs> |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/matklad/once_cell> |
 | oneshot | 0.1.13 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/faern/oneshot> |
 | onig | 6.5.3 | MIT | MIT | <https://github.com/iwillspeak/rust-onig> |
 | onig_sys | 69.9.3 | MIT | MIT | <https://github.com/rust-onig/rust-onig> |
-| opaque-debug | 0.3.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | option-ext | 0.2.0 | MPL-2.0 | MPL-2.0 | <https://github.com/soc/option-ext.git> |
 | ordered-float | 5.5.1 | MIT | MIT | <https://github.com/reem/rust-ordered-float> |
 | ort | 2.0.0-rc.15 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/pykeio/ort> |
 | ort-sys | 2.0.0-rc.15 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/pykeio/ort> |
 | ownedbytes | 0.9.0 | MIT | MIT | <https://github.com/quickwit-oss/tantivy> |
-| p256 | 0.13.2 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/elliptic-curves/tree/master/p256> |
-| p384 | 0.13.1 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/elliptic-curves/tree/master/p384> |
-| p521 | 0.13.3 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/elliptic-curves/tree/master/p521> |
+| p256 | 0.14.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/elliptic-curves> |
+| p384 | 0.14.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/elliptic-curves> |
+| p521 | 0.14.1 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/elliptic-curves> |
 | parking | 2.2.1 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/smol-rs/parking> |
 | parking_lot | 0.12.5 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/Amanieu/parking_lot> |
 | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/Amanieu/parking_lot> |
-| password-hash | 0.5.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/traits/tree/master/password-hash> |
 | pdf-extract | 0.12.1 | MIT | MIT | <https://github.com/jrmuizel/pdf-extract> |
-| pem-rfc7468 | 0.7.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats/tree/master/pem-rfc7468> |
 | pem-rfc7468 | 1.0.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats> |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/servo/rust-url/> |
-| pgp | 0.22.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rpgp/rpgp> |
+| pgp | 0.23.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rpgp/rpgp> |
 | phf | 0.12.1 | MIT | MIT | <https://github.com/rust-phf/rust-phf> |
 | phf | 0.14.0 | MIT | MIT | <https://github.com/rust-phf/rust-phf> |
 | phf_shared | 0.12.1 | MIT | MIT | <https://github.com/rust-phf/rust-phf> |
@@ -294,11 +302,10 @@ adds is below. The source of every crate is at the address given, and as
 | pin-project | 1.2.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/taiki-e/pin-project> |
 | pin-project-lite | 0.2.18 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/taiki-e/pin-project-lite> |
 | pin-utils | 0.1.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-lang/pin-utils> |
-| pkcs1 | 0.7.5 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats/tree/master/pkcs1> |
-| pkcs8 | 0.10.2 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats/tree/master/pkcs8> |
+| pkcs8 | 0.11.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats> |
 | plain | 0.2.3 | MIT/Apache-2.0 | Apache-2.0 | <https://github.com/randomites/plain> |
 | png | 0.18.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/image-rs/image-png> |
-| polyval | 0.6.2 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/universal-hashes> |
+| polyval | 0.7.3 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/universal-hashes> |
 | pom | 1.1.0 | MIT | MIT | <https://github.com/J-F-Liu/pom.git> |
 | portable-atomic | 1.15.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/taiki-e/portable-atomic> |
 | postscript | 0.14.1 | Apache-2.0/MIT | Apache-2.0 | <https://github.com/bodoni/postscript> |
@@ -306,7 +313,8 @@ adds is below. The source of every crate is at the address given, and as
 | powerfmt | 0.2.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/jhpratt/powerfmt> |
 | ppv-lite86 | 0.2.21 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/cryptocorrosion/cryptocorrosion> |
 | precomputed-hash | 0.1.1 | MIT | MIT | <https://github.com/emilio/precomputed-hash> |
-| primeorder | 0.13.6 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/elliptic-curves/tree/master/primeorder> |
+| primefield | 0.14.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/elliptic-curves> |
+| primeorder | 0.14.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/elliptic-curves> |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/dtolnay/proc-macro2> |
 | profiling | 1.0.18 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/aclysma/profiling> |
 | pulldown-cmark | 0.13.6 | MIT | MIT | <https://github.com/raphlinus/pulldown-cmark> |
@@ -316,14 +324,10 @@ adds is below. The source of every crate is at the address given, and as
 | quick-error | 2.0.1 | MIT/Apache-2.0 | Apache-2.0 | <http://github.com/tailhook/quick-error> |
 | quick-xml | 0.42.0 | MIT | MIT | <https://github.com/tafia/quick-xml> |
 | quote | 1.0.47 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/dtolnay/quote> |
-| radium | 0.7.0 | MIT | MIT | <https://github.com/bitvecto-rs/radium> |
 | rand | 0.10.4 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-random/rand> |
-| rand | 0.8.8 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-random/rand> |
 | rand | 0.9.5 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-random/rand> |
-| rand_chacha | 0.3.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-random/rand> |
 | rand_chacha | 0.9.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-random/rand> |
 | rand_core | 0.10.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-random/rand_core> |
-| rand_core | 0.6.4 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-random/rand> |
 | rand_core | 0.9.5 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-random/rand> |
 | rangemap | 1.9.0 | MIT/Apache-2.0 | Apache-2.0 | <https://github.com/jeffparsons/rangemap> |
 | rav1e | 0.8.1 | BSD-2-Clause | BSD-2-Clause | <https://github.com/xiph/rav1e/> |
@@ -337,11 +341,11 @@ adds is below. The source of every crate is at the address given, and as
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-lang/regex> |
 | replace_with | 0.1.8 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/alecmocatta/replace_with> |
 | reqwest | 0.12.28 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/seanmonstar/reqwest> |
-| rfc6979 | 0.4.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/signatures/tree/master/rfc6979> |
+| rfc6979 | 0.6.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/signatures> |
 | rgb | 0.8.53 | MIT | MIT | <https://github.com/kornelski/rust-rgb> |
 | ring | 0.17.14 | Apache-2.0 AND ISC | Apache-2.0 and ISC | <https://github.com/briansmith/ring> |
-| ripemd | 0.1.3 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/hashes> |
-| rsa | 0.9.10 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/RSA> |
+| ripemd | 0.2.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/hashes> |
+| rsa | 0.10.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/RSA> |
 | rusqlite | 0.43.0 | MIT | MIT | <https://github.com/rusqlite/rusqlite> |
 | rust-stemmers | 1.2.0 | MIT/BSD-3-Clause | MIT | <https://github.com/CurrySoftware/rust-stemmers> |
 | rustc-hash | 2.1.3 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/rust-lang/rustc-hash> |
@@ -354,7 +358,7 @@ adds is below. The source of every crate is at the address given, and as
 | safetensors | 0.8.0 | Apache-2.0 | Apache-2.0 | <https://github.com/huggingface/safetensors> |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/bluss/scopeguard> |
 | scroll | 0.12.0 | MIT | MIT | <https://github.com/m4b/scroll> |
-| sec1 | 0.7.3 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats/tree/master/sec1> |
+| sec1 | 0.8.1 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats> |
 | security-framework | 3.7.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/kornelski/rust-security-framework> |
 | security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/kornelski/rust-security-framework> |
 | self_cell | 1.3.0 | Apache-2.0 OR GPL-2.0-only | Apache-2.0 | <https://github.com/Voultapher/self_cell> |
@@ -365,13 +369,13 @@ adds is below. The source of every crate is at the address given, and as
 | serde_json | 1.0.154 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/serde-rs/json> |
 | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/toml-rs/toml> |
 | serde_urlencoded | 0.7.1 | MIT/Apache-2.0 | Apache-2.0 | <https://github.com/nox/serde_urlencoded> |
-| serdect | 0.2.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats/tree/master/serdect> |
-| serdect | 0.3.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats> |
-| sha1 | 0.10.7 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/hashes> |
-| sha1-checked | 0.10.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/hashes> |
+| sha1 | 0.11.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/hashes> |
+| sha1-checked | 0.11.0-rc.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/hashes> |
 | sha2 | 0.10.9 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/hashes> |
-| sha3 | 0.10.9 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/hashes> |
-| signature | 2.2.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/traits/tree/master/signature> |
+| sha2 | 0.11.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/hashes> |
+| sha3 | 0.12.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/hashes> |
+| shake | 0.1.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/XOFs> |
+| signature | 3.0.0 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/traits> |
 | simd-adler32 | 0.3.10 | MIT | MIT | <https://github.com/mcountryman/simd-adler32> |
 | simdutf8 | 0.1.5 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rusticstuff/simdutf8> |
 | siphasher | 1.0.4 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/jedisct1/rust-siphash> |
@@ -382,10 +386,9 @@ adds is below. The source of every crate is at the address given, and as
 | smtp-proto | 0.2.5 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/stalwartlabs/smtp-proto> |
 | snafu | 0.9.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/shepmaster/snafu> |
 | socket2 | 0.6.5 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/rust-lang/socket2> |
-| spin | 0.9.9 | MIT | MIT | <https://github.com/mvdnes/spin-rs.git> |
-| spki | 0.7.3 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats/tree/master/spki> |
 | spki | 0.8.1 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats> |
 | spm_precompiled | 0.1.4 | Apache-2.0 | Apache-2.0 | <https://github.com/huggingface/spm_precompiled> |
+| sponge-cursor | 0.1.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/storyyeller/stable_deref_trait> |
 | static_assertions | 1.1.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/nvzqz/static-assertions-rs> |
 | stop-token | 0.7.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/async-rs/stop-token> |
@@ -406,7 +409,6 @@ adds is below. The source of every crate is at the address given, and as
 | tantivy-sstable | 0.27.0 | MIT | MIT | <https://github.com/quickwit-oss/tantivy> |
 | tantivy-stacker | 0.27.0 | MIT | MIT | <https://github.com/quickwit-oss/tantivy> |
 | tantivy-tokenizer-api | 0.7.0 | MIT | MIT | <https://github.com/quickwit-oss/tantivy> |
-| tap | 1.0.1 | MIT | MIT | <https://github.com/myrrlyn/tap> |
 | target-lexicon | 0.13.6 | Apache-2.0 WITH LLVM-exception | Apache-2.0 WITH LLVM-exception | <https://github.com/bytecodealliance/target-lexicon> |
 | tempfile | 3.27.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/Stebalien/tempfile> |
 | tendril | 0.5.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/servo/html5ever> |
@@ -436,7 +438,7 @@ adds is below. The source of every crate is at the address given, and as
 | tracing-core | 0.1.36 | MIT | MIT | <https://github.com/tokio-rs/tracing> |
 | try-lock | 0.2.5 | MIT | MIT | <https://github.com/seanmonstar/try-lock> |
 | ttf-parser | 0.25.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/harfbuzz/ttf-parser> |
-| twofish | 0.7.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
+| twofish | 0.8.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/block-ciphers> |
 | type1-encoding-parser | 0.1.1 | MIT | MIT | <https://github.com/jrmuizel/type1-encoding-parser> |
 | typed-path | 0.13.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/chipsenkbeil/typed-path> |
 | typeid | 1.0.3 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/dtolnay/typeid> |
@@ -459,7 +461,7 @@ adds is below. The source of every crate is at the address given, and as
 | uniffi_pipeline | 0.33.0 | MPL-2.0 | MPL-2.0 | <https://github.com/mozilla/uniffi-rs> |
 | uniffi_udl | 0.33.0 | MPL-2.0 | MPL-2.0 | <https://github.com/mozilla/uniffi-rs> |
 | unit-prefix | 0.5.2 | MIT | MIT | <https://codeberg.org/commons-rs/unit-prefix> |
-| universal-hash | 0.5.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/traits> |
+| universal-hash | 0.6.1 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/RustCrypto/traits> |
 | untrusted | 0.9.0 | ISC | ISC | <https://github.com/briansmith/untrusted> |
 | unwrap-infallible | 1.0.0 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/mzabaluev/unwrap-infallible> |
 | ureq | 3.5.2 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/algesten/ureq> |
@@ -479,9 +481,10 @@ adds is below. The source of every crate is at the address given, and as
 | weezl | 0.1.12 | MIT OR Apache-2.0 | Apache-2.0 | <https://github.com/image-rs/weezl> |
 | whatlang | 0.16.4 | MIT | MIT | <https://github.com/greyblake/whatlang-rs> |
 | winnow | 1.0.5 | MIT | MIT | <https://github.com/winnow-rs/winnow> |
+| wnaf | 0.14.1 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/elliptic-curves> |
 | writeable | 0.6.4 | Unicode-3.0 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
-| wyz | 0.5.1 | MIT | MIT | <https://github.com/myrrlyn/wyz> |
-| x25519-dalek | 2.0.1 | BSD-3-Clause | BSD-3-Clause | <https://github.com/dalek-cryptography/curve25519-dalek/tree/main/x25519-dalek> |
+| x25519-dalek | 3.0.0 | BSD-3-Clause | BSD-3-Clause | <https://github.com/dalek-cryptography/curve25519-dalek/tree/main/x25519-dalek> |
+| x448 | 0.14.0-pre.12 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/elliptic-curves/tree/master/x448> |
 | x509-cert | 0.3.2 | Apache-2.0 OR MIT | Apache-2.0 | <https://github.com/RustCrypto/formats> |
 | y4m | 0.8.0 | MIT | MIT | <https://github.com/image-rs/y4m.git> |
 | yoke | 0.8.4 | Unicode-3.0 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
@@ -506,7 +509,6 @@ adds is below. The source of every crate is at the address given, and as
 These crates name their licence but carry no copy of its text:
 
 - adobe-cmap-parser 0.4.1 (MIT)
-- cx448 0.1.1 (BSD-3-Clause)
 - ownedbytes 0.9.0 (MIT)
 - pdf-extract 0.12.1 (MIT)
 - tantivy-bitpacker 0.27.0 (MIT)
@@ -713,32 +715,6 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
-### bitvec 1.1.1 (`LICENSE.txt`), wyz 0.5.1 (`LICENSE.txt`)
-
-```text
-MIT License
-
-Copyright (c) 2018 myrrlyn (Alexander Payne)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 ```
 
 ### blake3 1.8.8 (`LICENSE_A2`)
@@ -991,11 +967,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### curve25519-dalek 4.1.3 (`LICENSE`)
+### curve25519-dalek 5.1.1 (`LICENSE`)
 
 ```text
 Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
 Copyright (c) 2016-2021 Henry de Valence. All rights reserved.
+Copyright (c) 2022-2026 Tony Arcieri. All rights reserved.
+Copyright (c) 2022-2026 Michael Rosenberg. All rights reserved.
+Copyright (c) 2025-2026 The Beneficial AI Foundation. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
@@ -1019,42 +998,6 @@ PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
 HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
 SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
 TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-========================================================================
-
-Portions of curve25519-dalek were originally derived from Adam Langley's
-Go ed25519 implementation, found at <https://github.com/agl/ed25519/>,
-under the following licence:
-
-========================================================================
-
-Copyright (c) 2012 The Go Authors. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-   * Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-   * Redistributions in binary form must reproduce the above
-copyright notice, this list of conditions and the following disclaimer
-in the documentation and/or other materials provided with the
-distribution.
-   * Neither the name of Google Inc. nor the names of its
-contributors may be used to endorse or promote products derived from
-this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
-IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
-TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
-PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
-OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
 PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
 LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
@@ -1119,13 +1062,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### des 0.8.1 (`LICENSE-APACHE`)
+### des 0.9.0 (`LICENSE-APACHE`)
 
 ```text
 Copyright 2017 Gulshan Singh
 ```
 
-### dsa 0.6.3 (`LICENSE-APACHE`), ecdsa 0.16.9 (`LICENSE-APACHE`), ed25519 2.2.3 (`LICENSE-APACHE`), rfc6979 0.4.0 (`LICENSE-APACHE`)
+### dsa 0.7.0 (`LICENSE-APACHE`), ecdsa 0.17.1 (`LICENSE-APACHE`), ed25519 3.0.0 (`LICENSE-APACHE`), ed448 0.5.0 (`LICENSE-APACHE`), rfc6979 0.6.0 (`LICENSE-APACHE`)
 
 ```text
 Copyright 2018-2022 RustCrypto Developers
@@ -1157,7 +1100,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### ed25519-dalek 2.2.0 (`LICENSE`)
+### ed25519-dalek 3.0.0 (`LICENSE`)
 
 ```text
 Copyright (c) 2017-2019 isis agora lovecruft. All rights reserved.
@@ -1468,32 +1411,6 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### funty 2.0.0 (`LICENSE.txt`)
-
-```text
-MIT License
-
-Copyright (c) 2020 myrrlyn (Alexander Payne)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ### futures-channel 0.3.34 (`LICENSE-APACHE`), futures-core 0.3.34 (`LICENSE-APACHE`), futures-io 0.3.34 (`LICENSE-APACHE`), futures-sink 0.3.34 (`LICENSE-APACHE`), futures-task 0.3.34 (`LICENSE-APACHE`), futures-util 0.3.34 (`LICENSE-APACHE`)
 
 ```text
@@ -1553,7 +1470,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### group 0.13.0 (`COPYRIGHT`)
+### group 0.14.0 (`COPYRIGHT`)
 
 ```text
 Copyrights in the "group" library are retained by their contributors. No
@@ -1784,269 +1701,6 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
-### libm 0.2.16 (`LICENSE.txt`)
-
-```text
-rust-lang/libm as a whole is available for use under the MIT license:
-
-------------------------------------------------------------------------------
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-------------------------------------------------------------------------------
-
-As a contributor, you agree that your code can be used under either the MIT
-license or the Apache-2.0 license:
-
-------------------------------------------------------------------------------
-                                 Apache License
-                           Version 2.0, January 2004
-                        http://www.apache.org/licenses/
-
-   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
-
-   1. Definitions.
-
-      "License" shall mean the terms and conditions for use, reproduction,
-      and distribution as defined by Sections 1 through 9 of this document.
-
-      "Licensor" shall mean the copyright owner or entity authorized by
-      the copyright owner that is granting the License.
-
-      "Legal Entity" shall mean the union of the acting entity and all
-      other entities that control, are controlled by, or are under common
-      control with that entity. For the purposes of this definition,
-      "control" means (i) the power, direct or indirect, to cause the
-      direction or management of such entity, whether by contract or
-      otherwise, or (ii) ownership of fifty percent (50%) or more of the
-      outstanding shares, or (iii) beneficial ownership of such entity.
-
-      "You" (or "Your") shall mean an individual or Legal Entity
-      exercising permissions granted by this License.
-
-      "Source" form shall mean the preferred form for making modifications,
-      including but not limited to software source code, documentation
-      source, and configuration files.
-
-      "Object" form shall mean any form resulting from mechanical
-      transformation or translation of a Source form, including but
-      not limited to compiled object code, generated documentation,
-      and conversions to other media types.
-
-      "Work" shall mean the work of authorship, whether in Source or
-      Object form, made available under the License, as indicated by a
-      copyright notice that is included in or attached to the work
-      (an example is provided in the Appendix below).
-
-      "Derivative Works" shall mean any work, whether in Source or Object
-      form, that is based on (or derived from) the Work and for which the
-      editorial revisions, annotations, elaborations, or other modifications
-      represent, as a whole, an original work of authorship. For the purposes
-      of this License, Derivative Works shall not include works that remain
-      separable from, or merely link (or bind by name) to the interfaces of,
-      the Work and Derivative Works thereof.
-
-      "Contribution" shall mean any work of authorship, including
-      the original version of the Work and any modifications or additions
-      to that Work or Derivative Works thereof, that is intentionally
-      submitted to Licensor for inclusion in the Work by the copyright owner
-      or by an individual or Legal Entity authorized to submit on behalf of
-      the copyright owner. For the purposes of this definition, "submitted"
-      means any form of electronic, verbal, or written communication sent
-      to the Licensor or its representatives, including but not limited to
-      communication on electronic mailing lists, source code control systems,
-      and issue tracking systems that are managed by, or on behalf of, the
-      Licensor for the purpose of discussing and improving the Work, but
-      excluding communication that is conspicuously marked or otherwise
-      designated in writing by the copyright owner as "Not a Contribution."
-
-      "Contributor" shall mean Licensor and any individual or Legal Entity
-      on behalf of whom a Contribution has been received by Licensor and
-      subsequently incorporated within the Work.
-
-   2. Grant of Copyright License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      copyright license to reproduce, prepare Derivative Works of,
-      publicly display, publicly perform, sublicense, and distribute the
-      Work and such Derivative Works in Source or Object form.
-
-   3. Grant of Patent License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      (except as stated in this section) patent license to make, have made,
-      use, offer to sell, sell, import, and otherwise transfer the Work,
-      where such license applies only to those patent claims licensable
-      by such Contributor that are necessarily infringed by their
-      Contribution(s) alone or by combination of their Contribution(s)
-      with the Work to which such Contribution(s) was submitted. If You
-      institute patent litigation against any entity (including a
-      cross-claim or counterclaim in a lawsuit) alleging that the Work
-      or a Contribution incorporated within the Work constitutes direct
-      or contributory patent infringement, then any patent licenses
-      granted to You under this License for that Work shall terminate
-      as of the date such litigation is filed.
-
-   4. Redistribution. You may reproduce and distribute copies of the
-      Work or Derivative Works thereof in any medium, with or without
-      modifications, and in Source or Object form, provided that You
-      meet the following conditions:
-
-      (a) You must give any other recipients of the Work or
-          Derivative Works a copy of this License; and
-
-      (b) You must cause any modified files to carry prominent notices
-          stating that You changed the files; and
-
-      (c) You must retain, in the Source form of any Derivative Works
-          that You distribute, all copyright, patent, trademark, and
-          attribution notices from the Source form of the Work,
-          excluding those notices that do not pertain to any part of
-          the Derivative Works; and
-
-      (d) If the Work includes a "NOTICE" text file as part of its
-          distribution, then any Derivative Works that You distribute must
-          include a readable copy of the attribution notices contained
-          within such NOTICE file, excluding those notices that do not
-          pertain to any part of the Derivative Works, in at least one
-          of the following places: within a NOTICE text file distributed
-          as part of the Derivative Works; within the Source form or
-          documentation, if provided along with the Derivative Works; or,
-          within a display generated by the Derivative Works, if and
-          wherever such third-party notices normally appear. The contents
-          of the NOTICE file are for informational purposes only and
-          do not modify the License. You may add Your own attribution
-          notices within Derivative Works that You distribute, alongside
-          or as an addendum to the NOTICE text from the Work, provided
-          that such additional attribution notices cannot be construed
-          as modifying the License.
-
-      You may add Your own copyright statement to Your modifications and
-      may provide additional or different license terms and conditions
-      for use, reproduction, or distribution of Your modifications, or
-      for any such Derivative Works as a whole, provided Your use,
-      reproduction, and distribution of the Work otherwise complies with
-      the conditions stated in this License.
-
-   5. Submission of Contributions. Unless You explicitly state otherwise,
-      any Contribution intentionally submitted for inclusion in the Work
-      by You to the Licensor shall be under the terms and conditions of
-      this License, without any additional terms or conditions.
-      Notwithstanding the above, nothing herein shall supersede or modify
-      the terms of any separate license agreement you may have executed
-      with Licensor regarding such Contributions.
-
-   6. Trademarks. This License does not grant permission to use the trade
-      names, trademarks, service marks, or product names of the Licensor,
-      except as required for reasonable and customary use in describing the
-      origin of the Work and reproducing the content of the NOTICE file.
-
-   7. Disclaimer of Warranty. Unless required by applicable law or
-      agreed to in writing, Licensor provides the Work (and each
-      Contributor provides its Contributions) on an "AS IS" BASIS,
-      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
-      implied, including, without limitation, any warranties or conditions
-      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
-      PARTICULAR PURPOSE. You are solely responsible for determining the
-      appropriateness of using or redistributing the Work and assume any
-      risks associated with Your exercise of permissions under this License.
-
-   8. Limitation of Liability. In no event and under no legal theory,
-      whether in tort (including negligence), contract, or otherwise,
-      unless required by applicable law (such as deliberate and grossly
-      negligent acts) or agreed to in writing, shall any Contributor be
-      liable to You for damages, including any direct, indirect, special,
-      incidental, or consequential damages of any character arising as a
-      result of this License or out of the use or inability to use the
-      Work (including but not limited to damages for loss of goodwill,
-      work stoppage, computer failure or malfunction, or any and all
-      other commercial damages or losses), even if such Contributor
-      has been advised of the possibility of such damages.
-
-   9. Accepting Warranty or Additional Liability. While redistributing
-      the Work or Derivative Works thereof, You may choose to offer,
-      and charge a fee for, acceptance of support, warranty, indemnity,
-      or other liability obligations and/or rights consistent with this
-      License. However, in accepting such obligations, You may act only
-      on Your own behalf and on Your sole responsibility, not on behalf
-      of any other Contributor, and only if You agree to indemnify,
-      defend, and hold each Contributor harmless for any liability
-      incurred by, or claims asserted against, such Contributor by reason
-      of your accepting any such warranty or additional liability.
-
-   END OF TERMS AND CONDITIONS
-
-   APPENDIX: How to apply the Apache License to your work.
-
-      To apply the Apache License to your work, attach the following
-      boilerplate notice, with the fields enclosed by brackets "[]"
-      replaced with your own identifying information. (Don't include
-      the brackets!)  The text should be enclosed in the appropriate
-      comment syntax for the file format. We also recommend that a
-      file or class name and description of purpose be included on the
-      same "printed page" as the copyright notice for easier
-      identification within third-party archives.
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-------------------------------------------------------------------------------
-
-This Rust library contains the following copyrights:
-
-    Copyright (c) 2018 Jorge Aparicio
-
-Portions of this software are derived from third-party works licensed under
-terms compatible with the above MIT license:
-
-* musl libc https://www.musl-libc.org/. This library contains the following
-  copyright:
-
-      Copyright © 2005-2020 Rich Felker, et al.
-
-* The CORE-MATH project https://core-math.gitlabpages.inria.fr/. CORE-MATH
-  routines are available under the MIT license on a per-file basis.
-
-The musl libc COPYRIGHT file also includes the following notice relevant to
-math portions of the library:
-
-------------------------------------------------------------------------------
-Much of the math library code (src/math/* and src/complex/*) is
-Copyright © 1993,2004 Sun Microsystems or
-Copyright © 2003-2011 David Schultz or
-Copyright © 2003-2009 Steven G. Kargl or
-Copyright © 2003-2009 Bruce D. Evans or
-Copyright © 2008 Stephen L. Moshier or
-Copyright © 2017-2018 Arm Limited
-and labelled as such in comments in the individual source files. All
-have been licensed under extremely permissive terms.
-------------------------------------------------------------------------------
-
-Copyright notices are retained in src/* files where relevant.
 ```
 
 ### libsqlite3-sys 0.40.0 (`LICENSE`), rusqlite 0.43.0 (`LICENSE`)
@@ -2559,33 +2213,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### radium 0.7.0 (`LICENSE.txt`)
-
-```text
-MIT License
-
-Copyright (c) 2019 kneecaw (Nika Layzell)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-### rand 0.10.4 (`COPYRIGHT`), rand 0.8.8 (`COPYRIGHT`), rand 0.9.5 (`COPYRIGHT`), rand_chacha 0.3.1 (`COPYRIGHT`), rand_chacha 0.9.0 (`COPYRIGHT`), rand_core 0.6.4 (`COPYRIGHT`), rand_core 0.9.5 (`COPYRIGHT`)
+### rand 0.10.4 (`COPYRIGHT`), rand 0.9.5 (`COPYRIGHT`), rand_chacha 0.9.0 (`COPYRIGHT`), rand_core 0.9.5 (`COPYRIGHT`)
 
 ```text
 Copyrights in the Rand project are retained by their contributors. No
@@ -3194,32 +2822,6 @@ SOFTWARE.
 Copyright 2019- Jake Goulding
 ```
 
-### spin 0.9.9 (`LICENSE`), tracing-core 0.1.36 (`src/spin/LICENSE`), zip 9.9.0 (`LICENSE`)
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2014 Mathijs van de Nes
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ### strsim 0.11.1 (`LICENSE`)
 
 ```text
@@ -3319,32 +2921,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
-```
-
-### tap 1.0.1 (`LICENSE.txt`)
-
-```text
-MIT License
-
-Copyright (c) 2017 Elliot Linder <darfink@gmail.com>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 ```
 
 ### textwrap 0.16.4 (`LICENSE`)
@@ -3519,6 +3095,32 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+```
+
+### tracing-core 0.1.36 (`src/spin/LICENSE`), zip 9.9.0 (`LICENSE`)
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2014 Mathijs van de Nes
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ### try-lock 0.2.5 (`LICENSE`)
@@ -3969,7 +3571,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### x25519-dalek 2.0.1 (`LICENSE`)
+### x25519-dalek 3.0.0 (`LICENSE`)
 
 ```text
 Copyright (c) 2017-2021 isis agora lovecruft. All rights reserved.

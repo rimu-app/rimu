@@ -16,8 +16,8 @@
 //! never joined with other text and never fetches anything.
 
 use aes::cipher::block_padding::Pkcs7;
-use aes::cipher::{BlockDecryptMut, KeyIvInit};
-use aes_gcm::aead::generic_array::typenum::U12;
+use aes::cipher::{BlockModeDecrypt, KeyIvInit};
+use aes_gcm::aead::consts::U12;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes128Gcm, Aes256Gcm, AesGcm, Nonce};
 use x509_cert::der::{Decode, Encode};
@@ -401,22 +401,22 @@ fn decrypt_content(message: &Enveloped<'_>, key: &[u8]) -> Option<Vec<u8>> {
         (ContentCipher::AesCbc(iv), None) => match key.len() {
             16 => cbc::Decryptor::<aes::Aes128>::new_from_slices(key, iv)
                 .ok()?
-                .decrypt_padded_vec_mut::<Pkcs7>(&message.content)
+                .decrypt_padded_vec::<Pkcs7>(&message.content)
                 .ok(),
             24 => cbc::Decryptor::<aes::Aes192>::new_from_slices(key, iv)
                 .ok()?
-                .decrypt_padded_vec_mut::<Pkcs7>(&message.content)
+                .decrypt_padded_vec::<Pkcs7>(&message.content)
                 .ok(),
             32 => cbc::Decryptor::<aes::Aes256>::new_from_slices(key, iv)
                 .ok()?
-                .decrypt_padded_vec_mut::<Pkcs7>(&message.content)
+                .decrypt_padded_vec::<Pkcs7>(&message.content)
                 .ok(),
             // Not an AES key length.
             _ => None,
         },
         (ContentCipher::TripleDesCbc(iv), None) => cbc::Decryptor::<des::TdesEde3>::new_from_slices(key, iv)
             .ok()?
-            .decrypt_padded_vec_mut::<Pkcs7>(&message.content)
+            .decrypt_padded_vec::<Pkcs7>(&message.content)
             .ok(),
         (ContentCipher::AesGcm(nonce), Some((tag, covered))) => {
             if nonce.len() != 12 || tag.len() != 16 {
@@ -425,7 +425,7 @@ fn decrypt_content(message: &Enveloped<'_>, key: &[u8]) -> Option<Vec<u8>> {
             }
             let sealed = [message.content.as_slice(), tag.as_slice()].concat();
             let payload = Payload { msg: &sealed, aad: covered };
-            let nonce = Nonce::<U12>::from_slice(nonce);
+            let nonce = &Nonce::<U12>::try_from(*nonce).ok()?;
             match key.len() {
                 16 => Aes128Gcm::new_from_slice(key).ok()?.decrypt(nonce, payload).ok(),
                 24 => AesGcm::<aes::Aes192, U12>::new_from_slice(key).ok()?.decrypt(nonce, payload).ok(),

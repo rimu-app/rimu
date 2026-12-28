@@ -32,11 +32,11 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # Writing a key into an Autocrypt header in the signed-mail tests.
 base64 = "0.22"
 # Stands in for the Keychain's private key in the encrypted-mail tests.
-rsa = "0.9"
-sha1 = "0.10"
-sha2 = "0.10"
+rsa = "0.10"
+sha1 = "0.11"
+sha2 = "0.11"
 zeroize = "1"
 # Makes keys and signed-and-encrypted messages with chosen dates in the
 # encrypted-mail tests (through rimu-crypto's tests/forge).
-pgp = { version = "0.22", default-features = false }
-rand = "0.8"
+pgp = { version = "0.23.1", default-features = false }
+rand = "0.10"

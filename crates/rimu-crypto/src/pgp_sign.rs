@@ -69,8 +69,10 @@ impl Digest {
             // sign, so another key of the user's can.
             PublicParams::DSA(_) => None,
             PublicParams::ECDSA(ecdsa) => Some(match ecdsa {
-                EcdsaPublicParams::P256 { .. } | EcdsaPublicParams::Secp256k1 { .. } => Self::Sha256,
-                EcdsaPublicParams::P384 { .. } => Self::Sha384,
+                EcdsaPublicParams::P256 { .. }
+                | EcdsaPublicParams::Secp256k1 { .. }
+                | EcdsaPublicParams::BrainpoolP256 { .. } => Self::Sha256,
+                EcdsaPublicParams::P384 { .. } | EcdsaPublicParams::BrainpoolP384 { .. } => Self::Sha384,
                 EcdsaPublicParams::P521 { .. } => Self::Sha512,
                 // rPGP cannot sign over these curves; the digest is
                 // still the one the curve requires.
@@ -216,7 +218,7 @@ where
             config
         }
         KeyVersion::V6 => {
-            let mut config = SignatureConfig::v6(rand::thread_rng(), typ, algorithm, hash).map_err(failed)?;
+            let mut config = SignatureConfig::v6(&mut rand::rng(), typ, algorithm, hash).map_err(failed)?;
             config.hashed_subpackets = vec![created, fingerprint];
             config
         }
@@ -286,7 +288,7 @@ mod tests {
         for params in subkeys {
             builder.subkey(params);
         }
-        builder.build().unwrap().generate(rand::thread_rng()).unwrap()
+        builder.build().unwrap().generate(&mut rand::rng()).unwrap()
     }
 
     /// Keep only the public half of one secret subkey, as a key file does
@@ -442,6 +444,16 @@ mod tests {
     }
 
     #[test]
+    fn a_brainpool_key_signs_with_a_digest_as_long_as_its_curve() {
+        for (curve, hash, micalg) in [
+            (ECCCurve::BrainpoolP256r1, HashAlgorithm::Sha256, "pgp-sha256"),
+            (ECCCurve::BrainpoolP384r1, HashAlgorithm::Sha384, "pgp-sha384"),
+        ] {
+            assert_signs_with(KeyVersion::V4, KeyType::ECDSA(curve), hash, micalg);
+        }
+    }
+
+    #[test]
     fn an_ecdsa_p521_key_signs_with_sha512() {
         assert_signs_with(KeyVersion::V4, KeyType::ECDSA(ECCCurve::P521), HashAlgorithm::Sha512, "pgp-sha512");
     }
@@ -494,7 +506,7 @@ mod tests {
         let mut key = import_and_reload(&key);
         // The first subkey may sign by its binding, but its secret half
         // is locked again, so it cannot make a signature.
-        key.key.secret_subkeys[0].key.set_password(rand::thread_rng(), &Password::from("locked")).unwrap();
+        key.key.secret_subkeys[0].key.set_password(&mut rand::rng(), &Password::from("locked")).unwrap();
         let signature = sign_and_check(&key);
         assert_eq!(issuer_fingerprints(&signature.armored), [second]);
     }
