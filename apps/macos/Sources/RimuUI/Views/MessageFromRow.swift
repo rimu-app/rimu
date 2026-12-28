@@ -43,9 +43,10 @@ struct MessageFromRow: View {
     /// sender is always loaded); `nil` otherwise, so the shield button is
     /// not offered.
     var remoteContent: RemoteContentNote?
-    /// The tooltip of the row's parts that are not controls (the avatar,
-    /// the sender, the address, the date), saying what a click on the row
-    /// does; empty for none. The controls keep their own tooltips.
+    /// The tooltip of the row's parts that are not controls (the avatar and
+    /// the date), saying what a click on the row does; empty for none. The
+    /// controls keep their own tooltips, and the sender and the address have
+    /// the person's details (`ContactDetailsPanel`), or this one without any.
     var rowTooltip: String = ""
 
     /// Whether the window shows titles under icons.
@@ -85,13 +86,13 @@ struct MessageFromRow: View {
                 text: MessageFormatting.sender(of: row), place: MessageRowView.hasSender(row) ? .sender : nil,
                 font: Typography.headline)
                 .foregroundStyle(Palette.textPrimary)
-                .rowTooltip(rowTooltip)
+                .contactDetails(of: sender, tooltip: rowTooltip)
             if let email = row.fromEmail, row.fromName?.isEmpty == false {
                 Text(email)
                     .font(Typography.caption)
                     .tracking(Typography.captionTracking)
                     .foregroundStyle(Palette.textTertiary)
-                    .rowTooltip(rowTooltip)
+                    .contactDetails(of: sender, tooltip: rowTooltip)
             }
             if let reader, let opened = details?.encryption.flatMap({ EncryptionNote(status: $0).details }) {
                 EncryptionMark(
@@ -123,6 +124,11 @@ struct MessageFromRow: View {
         }
         .lineLimit(1)
         .textSelection(.enabled)
+    }
+
+    /// Who sent the message, for the details on hover.
+    private var sender: Person {
+        Person(name: row.fromName, email: row.fromEmail ?? "")
     }
 
     /// The date, "·" and the recipients, 6 apart; without a date only the

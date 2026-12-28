@@ -87,7 +87,7 @@ final class RecipientSuggestionsPanelController {
     /// A borderless, transparent panel that never becomes the key window.
     ///
     /// - Returns: The panel.
-    private static func makePanel() -> NSPanel {
+    static func makePanel() -> NSPanel {
         let panel: NSPanel = NSPanel(
             contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.isOpaque = false

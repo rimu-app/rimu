@@ -270,6 +270,10 @@ public final class AppModel {
 
     /// The mail core.
     @ObservationIgnored let service: MailService
+    /// Reads the details shown when the pointer rests on a person's name.
+    @ObservationIgnored private(set) lazy var contacts: ContactLookup = ContactLookup(service: service) { [weak self] in
+        self?.ownAddresses ?? []
+    }
     /// Password lookup and storage.
     @ObservationIgnored let secrets: SecretStore
     /// Deletes the secrets of removed accounts.
