@@ -9,7 +9,7 @@ use crate::db::Store;
 
 /// Tables with nothing to back up, and why. "Mail" is made again by sync,
 /// "derived" from other tables, "fetched" is on the internet.
-const LEFT_OUT: [(&str, &str); 37] = [
+const LEFT_OUT: [(&str, &str); 38] = [
     ("account_id_floor", "in the header's ids"),
     ("action", "queued changes of mail are not repeated after a restore"),
     ("action_batch", "as `action`"),
@@ -27,7 +27,8 @@ const LEFT_OUT: [(&str, &str); 37] = [
     ("mailbox_id_floor", "in the header's ids"),
     ("mailbox_message", "mail"),
     ("message", "mail"),
-    ("message_author", "derived from mail"),
+    ("message_person", "derived from mail"),
+    ("sent_envelope", "names people for the address book only"),
     ("message_id_floor", "in the header's ids"),
     ("reading_clock", "as `action`"),
     ("recognized_text", "read from the attachments again"),

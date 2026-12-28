@@ -13,7 +13,7 @@
 use rimu_model::{Address, DocId, ParsedMessage};
 use rusqlite::{params, OptionalExtension, Transaction};
 
-use crate::addresses::count_delivered;
+use crate::addresses::{count_delivered, keep_envelope};
 use crate::db::Store;
 use crate::error::Result;
 use crate::outbox::{OutboxId, OutboxItem};
@@ -95,7 +95,7 @@ impl Store {
     /// that sync never removes; the server's copy replaces it. Everybody the
     /// message went to, as its outbox entry says, is counted in the address
     /// book. Returns the stored message, or `None` when the account has no Sent
-    /// mailbox yet.
+    /// mailbox yet; they are counted with the server's copy then.
     pub fn file_sent_locally(
         &self,
         account: AccountId,
@@ -104,11 +104,12 @@ impl Store {
         parsed: &ParsedMessage,
     ) -> Result<Option<Ingested>> {
         let sent = self.mailboxes(account)?.into_iter().find(|m| m.role == Some(MailboxRole::Sent));
+        let envelope = self.envelope_recipients(id)?;
         let Some(sent) = sent else {
+            self.write(|tx| keep_envelope(tx, account, parsed, &envelope))?;
             return Ok(None);
         };
         let uid = -(LOCAL_SENT_UID_BASE + id.0);
-        let envelope = self.envelope_recipients(id)?;
         let filed =
             self.ingest_at(sent.id, uid, Flags::SEEN, None, raw, parsed, None, crate::rule_queue::Arrival::Existing)?;
         self.write(|tx| count_delivered(tx, filed.doc_id as i64, parsed, &envelope))?;

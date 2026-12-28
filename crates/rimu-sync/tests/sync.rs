@@ -1045,6 +1045,32 @@ async fn gmail_label_copies_are_linked_instead_of_downloaded_again() {
     assert_eq!((report.downloaded, report.linked), (0, 1), "{report:?}");
 }
 
+/// Gmail lists a message that was a draft in another label: its people count
+/// from then on, also when its bytes are not downloaded again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gmail_draft_is_counted_once_a_copy_is_no_draft() {
+    let message = |flags: &str| FakeMessage {
+        flags: flags.into(),
+        raw: raw("d1@x", "Finished", "Now it is mail."),
+        gmail_id: Some(77),
+    };
+    let mut drafts = FakeMailbox { attributes: "\\Drafts".into(), uidvalidity: 1, ..Default::default() };
+    drafts.messages.insert(1, message("\\Draft"));
+    let state: Mailboxes = Arc::new(Mutex::new(BTreeMap::from([
+        ("INBOX".to_string(), FakeMailbox { uidvalidity: 1, ..Default::default() }),
+        ("[Gmail]/Drafts".to_string(), drafts),
+    ])));
+    let addr = fake_imap::start(state.clone(), PASSWORD).await;
+    let (_dir, core, account) = core();
+    sync(&core, account, addr).await;
+    assert_eq!(core.contact("anna@example.com").unwrap(), None);
+
+    state.lock().unwrap().get_mut("INBOX").unwrap().messages.insert(1, message(""));
+    let report = sync(&core, account, addr).await;
+    assert_eq!((report.downloaded, report.linked), (0, 1), "{report:?}");
+    assert_eq!(core.contact("anna@example.com").unwrap().map(|who| who.received), Some(1));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn push_reconnects_after_a_dropped_connection_retries_at_once_when_asked_and_stops_on_request() {
     use rimu_sync::{push_inbox, PushEvent};

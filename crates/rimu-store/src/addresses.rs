@@ -76,6 +76,9 @@ impl Counted {
     }
 }
 
+/// People of a message ([`distinct`]): the mailbox, its spelling and the name given.
+type People<'a> = [(String, &'a str, Option<&'a str>)];
+
 /// Whether a message `m` is to be counted: it is not yet, and one of its
 /// copies is no draft (8 is `Flags::DRAFT`).
 const COUNTABLE: &str = "m.counted = 0 AND EXISTS (
@@ -125,13 +128,7 @@ fn recipients(parsed: &ParsedMessage) -> impl Iterator<Item = &Address> {
 ///
 /// Inputs: the transaction, the account, the mailboxes ([`distinct`]), whether
 /// the user sent it (otherwise it was received) and its date.
-fn credit(
-    tx: &Transaction<'_>,
-    account: i64,
-    people: &[(String, &str, Option<&str>)],
-    sent: bool,
-    date: Option<i64>,
-) -> Result<()> {
+fn credit(tx: &Transaction<'_>, account: i64, people: &People<'_>, sent: bool, date: Option<i64>) -> Result<()> {
     let mut stmt = tx.prepare_cached(
         "INSERT INTO address (account_id, mailbox, email, lowered, name, received, sent, last_seen)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -148,14 +145,28 @@ fn credit(
     Ok(())
 }
 
+/// Remember whom a message is counted for.
+///
+/// Inputs: the transaction, the message and the people.
+fn note_people(tx: &Transaction<'_>, message: i64, people: &People<'_>) -> Result<()> {
+    let mut stmt =
+        tx.prepare_cached("INSERT OR IGNORE INTO message_person (message_id, mailbox, name) VALUES (?1, ?2, ?3)")?;
+    for (mailbox, _, name) in people {
+        stmt.execute(params![message, mailbox, name])?;
+    }
+    Ok(())
+}
+
 /// Count the people of a stored message in the address book, once.
 ///
 /// Inputs: the transaction, the message and its parsed form. If one of the
 /// account's sender addresses wrote it, everybody it names as a recipient
-/// counts as "sent to", in whichever fields and however often they are named;
-/// otherwise its authors count as "received from". The account's own addresses
-/// are not counted. A message that is counted already, that only exists as a
-/// draft or that is unknown is passed over. Returns an error if a statement fails.
+/// counts as "sent to", in whichever fields and however often they are named,
+/// and so does everybody it was delivered to if that is known
+/// ([`keep_envelope`]); otherwise its authors count as "received from". The
+/// account's own addresses are not counted. A message that is counted already,
+/// that only exists as a draft or that is unknown is passed over. Returns an
+/// error if a statement fails.
 pub(crate) fn count_people(tx: &Transaction<'_>, message: i64, parsed: &ParsedMessage) -> Result<()> {
     let account: Option<i64> = tx
         .prepare_cached(&format!("SELECT m.account_id FROM message m WHERE m.id = ?1 AND {COUNTABLE}"))?
@@ -164,19 +175,63 @@ pub(crate) fn count_people(tx: &Transaction<'_>, message: i64, parsed: &ParsedMe
     let Some(account) = account else { return Ok(()) };
     let own = own_mailboxes(tx, account)?;
     if parsed.from.iter().any(|author| author.email.as_deref().is_some_and(|email| own.contains(&mailbox_key(email)))) {
-        credit(tx, account, &distinct(recipients(parsed), &own), true, parsed.date)?;
+        let envelope = take_envelope(tx, account, message)?;
+        if !envelope.is_empty() {
+            return count_delivered(tx, message, parsed, &envelope);
+        }
+        let people = distinct(recipients(parsed), &own);
+        credit(tx, account, &people, true, parsed.date)?;
+        note_people(tx, message, &people)?;
         return Counted::Sent.store(tx, message);
     }
     let authors = distinct(parsed.from.iter(), &own);
     credit(tx, account, &authors, false, parsed.date)?;
     let listed = parsed.from.first().and_then(|author| author.email.as_deref()).map(mailbox_key);
     if authors.iter().any(|(mailbox, _, _)| Some(mailbox) != listed.as_ref()) {
-        let mut stmt = tx.prepare_cached("INSERT INTO message_author (message_id, mailbox) VALUES (?1, ?2)")?;
-        for (mailbox, _, _) in &authors {
-            stmt.execute(params![message, mailbox])?;
-        }
+        note_people(tx, message, &authors)?;
     }
     Counted::Received.store(tx, message)
+}
+
+/// Keep whom a message was delivered to until its copy on the server is stored.
+///
+/// Inputs: the transaction, the account, the message's Message-ID and the
+/// recipients of its outbox entry. For a message the account has nowhere to
+/// file yet. If the server's copy is counted already, it is counted for them now.
+pub(crate) fn keep_envelope(
+    tx: &Transaction<'_>,
+    account: AccountId,
+    parsed: &ParsedMessage,
+    envelope: &[Address],
+) -> Result<()> {
+    let counted: Option<i64> = tx
+        .prepare_cached("SELECT id FROM message WHERE account_id = ?1 AND message_id = ?2 AND counted != 0 LIMIT 1")?
+        .query_row(params![account.0, parsed.message_id], |row| row.get(0))
+        .optional()?;
+    if let Some(message) = counted {
+        return count_delivered(tx, message, parsed, envelope);
+    }
+    let mut stmt =
+        tx.prepare_cached("INSERT OR IGNORE INTO sent_envelope (account_id, message_id, email) VALUES (?1, ?2, ?3)")?;
+    for email in envelope.iter().filter_map(|person| person.email.as_deref()) {
+        stmt.execute(params![account.0, parsed.message_id, email])?;
+    }
+    Ok(())
+}
+
+/// Take what [`keep_envelope`] kept for a stored message.
+///
+/// Inputs: the transaction, the account and the message. Returns the
+/// recipients; none when nothing was kept.
+fn take_envelope(tx: &Transaction<'_>, account: i64, message: i64) -> Result<Vec<Address>> {
+    let kept = tx
+        .prepare_cached(
+            "DELETE FROM sent_envelope
+             WHERE account_id = ?1 AND message_id = (SELECT message_id FROM message WHERE id = ?2) RETURNING email",
+        )?
+        .query_map(params![account, message], |row| Ok(Address { name: None, email: Some(row.get(0)?) }))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(kept)
 }
 
 /// Count a message sent from here for everybody it was delivered to.
@@ -205,41 +260,94 @@ pub(crate) fn count_delivered(
             distinct(recipients(parsed), &own).into_iter().map(|(mailbox, _, _)| mailbox).collect();
         people.retain(|(mailbox, _, _)| !named.contains(mailbox));
     } else if counted == Counted::Received.as_i64() {
-        take_back(tx, account, message, parsed.from.first().and_then(|author| author.email.as_deref()))?;
+        let listed = parsed.from.first().and_then(|author| author.email.as_deref());
+        for mailbox in take_back(tx, account, message, listed)? {
+            look_again(tx, account, &mailbox)?;
+        }
     }
     credit(tx, account, &people, true, parsed.date)?;
+    note_people(tx, message, &people)?;
     Counted::Delivered.store(tx, message)
 }
 
 /// Take a received message away from the authors it is counted for.
 ///
 /// Inputs: the transaction, the account, the message and the address its row
-/// has or had. An address with no mail left leaves the address book.
-fn take_back(tx: &Transaction<'_>, account: i64, message: i64, listed: Option<&str>) -> Result<()> {
+/// has or had. The message is not counted any more. Returns the mailboxes of
+/// the authors, for [`look_again`].
+fn take_back(tx: &Transaction<'_>, account: i64, message: i64, listed: Option<&str>) -> Result<Vec<String>> {
     let mut authors = tx
-        .prepare_cached("DELETE FROM message_author WHERE message_id = ?1 RETURNING mailbox")?
+        .prepare_cached("DELETE FROM message_person WHERE message_id = ?1 RETURNING mailbox")?
         .query_map([message], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     if authors.is_empty() {
         authors.extend(listed.map(mailbox_key));
     }
-    for mailbox in authors {
+    for mailbox in &authors {
         tx.prepare_cached(
             "UPDATE address SET received = received - 1 WHERE account_id = ?1 AND mailbox = ?2 AND received > 0",
         )?
         .execute(params![account, mailbox])?;
-        forget_unused(tx, account, &mailbox)?;
     }
+    Counted::Not.store(tx, message)?;
+    Ok(authors)
+}
+
+/// Bring a mailbox's name and last date in line after mail was taken back from it.
+///
+/// Inputs: the transaction, the account and the mailbox. Both come from the
+/// mail it is still counted for; when none of that is stored any more, they
+/// stay as they are. A mailbox with no mail left leaves the address book.
+fn look_again(tx: &Transaction<'_>, account: i64, mailbox: &str) -> Result<()> {
+    if forget_unused(tx, account, mailbox)? {
+        return Ok(());
+    }
+    let mut mail: Vec<(i64, Option<String>)> = tx
+        .prepare_cached(
+            "SELECT coalesce(m.date, 0), p.name FROM message_person p JOIN message m ON m.id = p.message_id
+             WHERE p.mailbox = ?2 AND m.account_id = ?1 AND m.counted != 0",
+        )?
+        .query_map(params![account, mailbox], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut by_sender = tx.prepare_cached(
+        "SELECT coalesce(m.date, 0), m.from_name FROM message m
+         WHERE m.account_id = ?1 AND m.from_email = ?2 AND m.counted = ?3
+           AND NOT EXISTS (SELECT 1 FROM message_person p WHERE p.message_id = m.id)",
+    )?;
+    for sender in received_as(tx, account, mailbox)? {
+        let rows = by_sender
+            .query_map(params![account, sender, Counted::Received.as_i64()], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        mail.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?);
+    }
+    let Some(last) = mail.iter().map(|(date, _)| *date).max() else { return Ok(()) };
+    let named = mail.into_iter().filter_map(|(date, name)| name.map(|name| (date, name))).max_by_key(|(date, _)| *date);
+    tx.prepare_cached("UPDATE address SET name = ?3, last_seen = max(?4, 0) WHERE account_id = ?1 AND mailbox = ?2")?
+        .execute(params![account, mailbox, named.map(|(_, name)| name), last])?;
     Ok(())
+}
+
+/// The spellings a mailbox has as the listed sender of mail counted as received.
+///
+/// Inputs: the transaction, the account and the mailbox. Returns them.
+fn received_as(tx: &Transaction<'_>, account: i64, mailbox: &str) -> Result<Vec<String>> {
+    let mut stmt = tx.prepare_cached(
+        "SELECT DISTINCT from_email FROM message WHERE account_id = ?1 AND counted = ?2 AND from_email IS NOT NULL",
+    )?;
+    let mut senders = stmt
+        .query_map(params![account, Counted::Received.as_i64()], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    senders.retain(|sender| mailbox_key(sender) == mailbox);
+    Ok(senders)
 }
 
 /// Take a mailbox no mail is counted for out of the address book.
 ///
-/// Inputs: the transaction, the account and the mailbox.
-fn forget_unused(tx: &Transaction<'_>, account: i64, mailbox: &str) -> Result<()> {
-    tx.prepare_cached("DELETE FROM address WHERE account_id = ?1 AND mailbox = ?2 AND received = 0 AND sent = 0")?
+/// Inputs: the transaction, the account and the mailbox. Returns whether it left.
+fn forget_unused(tx: &Transaction<'_>, account: i64, mailbox: &str) -> Result<bool> {
+    let left = tx
+        .prepare_cached("DELETE FROM address WHERE account_id = ?1 AND mailbox = ?2 AND received = 0 AND sent = 0")?
         .execute(params![account, mailbox])?;
-    Ok(())
+    Ok(left > 0)
 }
 
 /// Count a message again whose sender's address was stored wrong.
@@ -258,8 +366,9 @@ pub(crate) fn recount_sender(
             Ok((row.get(0)?, row.get(1)?))
         })?;
     if counted == Counted::Received.as_i64() {
-        take_back(tx, account, message, old)?;
-        Counted::Not.store(tx, message)?;
+        for mailbox in take_back(tx, account, message, old)? {
+            look_again(tx, account, &mailbox)?;
+        }
     } else if let Some(old) = old {
         // Not counted since an upgrade, which kept the name.
         forget_unused(tx, account, &mailbox_key(old))?;
@@ -281,27 +390,23 @@ pub(crate) fn became_own(tx: &Transaction<'_>, account: AccountId, email: &str) 
     }
     let written_with_others = tx
         .prepare_cached(
-            "SELECT m.id FROM message_author a JOIN message m ON m.id = a.message_id
-             WHERE a.mailbox = ?2 AND m.account_id = ?1",
+            "SELECT m.id FROM message_person p JOIN message m ON m.id = p.message_id
+             WHERE p.mailbox = ?2 AND m.account_id = ?1 AND m.counted = ?3",
         )?
-        .query_map(params![account.0, mailbox], |row| row.get::<_, i64>(0))?
+        .query_map(params![account.0, mailbox, Counted::Received.as_i64()], |row| row.get::<_, i64>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut others: HashSet<String> = HashSet::new();
     for message in written_with_others {
-        take_back(tx, account.0, message, None)?;
-        Counted::Not.store(tx, message)?;
+        others.extend(take_back(tx, account.0, message, None)?);
     }
-    let received = Counted::Received.as_i64();
-    let mut stmt = tx.prepare_cached(
-        "SELECT DISTINCT from_email FROM message WHERE account_id = ?1 AND counted = ?2 AND from_email IS NOT NULL",
-    )?;
-    let senders = stmt
-        .query_map(params![account.0, received], |row| row.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for sender in senders.iter().filter(|sender| mailbox_key(sender) == mailbox) {
+    for sender in received_as(tx, account.0, &mailbox)? {
         tx.execute(
             "UPDATE message SET counted = ?4 WHERE account_id = ?1 AND from_email = ?2 AND counted = ?3",
-            params![account.0, sender, received, Counted::Not.as_i64()],
+            params![account.0, sender, Counted::Received.as_i64(), Counted::Not.as_i64()],
         )?;
+    }
+    for other in others.iter().filter(|other| **other != mailbox) {
+        look_again(tx, account.0, other)?;
     }
     Ok(())
 }
@@ -400,6 +505,24 @@ impl Store {
                 .query_map([after as i64, limit as i64], |row| row.get::<_, i64>(0).map(|id| id as DocId))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
+        })
+    }
+
+    /// Those of some messages whose people are to be counted.
+    ///
+    /// Input: the messages. Leaves out what is counted, only exists as a draft
+    /// or is unknown.
+    pub fn waiting_to_be_counted(&self, ids: &[DocId]) -> Result<Vec<DocId>> {
+        self.read(|conn| {
+            let sql = format!("SELECT EXISTS (SELECT 1 FROM message m WHERE m.id = ?1 AND {COUNTABLE})");
+            let mut stmt = conn.prepare_cached(&sql)?;
+            let mut waiting = Vec::new();
+            for &id in ids {
+                if stmt.query_row([id as i64], |row| row.get(0))? {
+                    waiting.push(id);
+                }
+            }
+            Ok(waiting)
         })
     }
 

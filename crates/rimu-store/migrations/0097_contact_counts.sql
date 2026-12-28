@@ -32,10 +32,24 @@ ALTER TABLE contact RENAME TO address;
 ALTER TABLE message ADD COLUMN counted INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX message_uncounted ON message (id) WHERE counted = 0;
 
--- The authors a received message is counted for (`rimu_model::mailbox_key`),
--- when it is not just the one in `message.from_email`.
-CREATE TABLE message_author (
+-- The people a message is counted for, when it is not just the sender in
+-- `message.from_email`: the recipients of mail sent, and several authors.
+CREATE TABLE message_person (
     message_id INTEGER NOT NULL REFERENCES message(id) ON DELETE CASCADE,
+    -- As in `address`.
     mailbox    TEXT NOT NULL,
+    -- The name the message gives.
+    name       TEXT,
     PRIMARY KEY (message_id, mailbox)
+) WITHOUT ROWID;
+CREATE INDEX message_person_by_mailbox ON message_person (mailbox);
+
+-- Everybody a message went to that was sent before the account had a Sent
+-- mailbox to file it in, until the server's copy is stored and counted.
+CREATE TABLE sent_envelope (
+    account_id INTEGER NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+    -- The Message-ID, as in `message`.
+    message_id TEXT NOT NULL,
+    email      TEXT NOT NULL,
+    PRIMARY KEY (account_id, message_id, email)
 ) WITHOUT ROWID;

@@ -1161,6 +1161,7 @@ mod tests {
                 "message_encryption_unknown",
                 "message_may_show_inside",
                 "message_uncounted",
+                "message_person_by_mailbox",
                 "template_by_key",
             ];
             after.retain(|(name, _)| !added.contains(&name.as_str()));

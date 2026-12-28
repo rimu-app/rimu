@@ -26,14 +26,15 @@ impl Core {
         Ok(ids.last().copied())
     }
 
-    /// Count the people of some stored messages, for example of one whose
-    /// draft mark sync took off.
+    /// Count the people of some stored messages, for example of one that sync
+    /// knew as a draft only.
     ///
     /// Input: the messages. One that is counted, is a draft or cannot be read
     /// is passed over. Returns the first error of the store.
     pub fn count_people(&self, ids: &[DocId]) -> Result<()> {
+        let waiting = self.store.waiting_to_be_counted(ids)?;
         let read: Vec<(DocId, ParsedMessage)> =
-            ids.iter().filter_map(|&id| self.header_of(id).map(|parsed| (id, parsed))).collect();
+            waiting.iter().filter_map(|&id| self.header_of(id).map(|parsed| (id, parsed))).collect();
         Ok(self.store.count_message_people(&read)?)
     }
 

@@ -275,3 +275,39 @@ fn an_alias_among_several_authors_is_found() {
         assert_eq!(counts(&store, "anna@example.com"), Some((0, 1)));
     }
 }
+
+/// Name and last date follow the mail that is still counted, sent or received.
+#[test]
+fn taken_back_mail_leaves_no_name_and_no_date() {
+    let (_dir, store, inbox) = fixture();
+    let account = store.accounts().unwrap()[0].id;
+    let alpha = |name: &str| addr(name, "alpha@example.test");
+    mail(&store, inbox, 1, alpha("Old Alpha"), Vec::new(), DAY);
+    mail(
+        &store,
+        inbox,
+        2,
+        addr("Me", "me@example.com"),
+        vec![alpha("Alpha Two"), addr("", "beta@example.test")],
+        2 * DAY,
+    );
+    mail(&store, inbox, 3, addr("Me", "me@example.com"), vec![addr("", "alpha@example.test")], 3 * DAY);
+    let together = ParsedMessage {
+        message_id: "4@x".into(),
+        from: vec![addr("", "sales@example.test"), alpha("New Alpha"), addr("Beta", "beta@example.test")],
+        to: vec![addr("", "anna@example.com")],
+        date: Some(9 * DAY),
+        ..Default::default()
+    };
+    store.ingest(&Location { mailbox: inbox, uid: 4, flags: Flags::SEEN, modseq: None }, b"four", &together).unwrap();
+    let known =
+        |email: &str| store.contact(email).unwrap().map(|who| (who.name, who.received, who.sent, who.last_message));
+    assert_eq!(known("alpha@example.test"), Some((Some("New Alpha".into()), 2, 2, Some(9 * DAY))));
+
+    store.add_sender_address(account, "sales@example.test", "Sales").unwrap();
+    assert_eq!(known("alpha@example.test"), Some((Some("Alpha Two".into()), 1, 2, Some(3 * DAY))));
+    assert_eq!(known("beta@example.test"), Some((None, 0, 1, Some(2 * DAY))));
+    let waiting = store.uncounted_messages(0, 10).unwrap();
+    store.count_message_people(&[(waiting[0], together)]).unwrap();
+    assert_eq!(known("anna@example.com"), Some((None, 0, 1, Some(9 * DAY))));
+}

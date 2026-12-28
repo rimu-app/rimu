@@ -397,3 +397,52 @@ fn another_copy_in_trash_does_not_open_trash() {
         }
     }
 }
+
+/// Before the first sync there is no Sent mailbox to file a message in: who
+/// got a blind copy is known only here, and counted with the server's copy.
+#[test]
+fn a_blind_copy_is_counted_when_there_was_no_sent_mailbox_yet() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let account = store.add_account("me@example.com", "Me").unwrap();
+    let rcpt = ["anna@example.com".to_string(), "olga@example.com".to_string()];
+    let outgoing = NewOutgoing {
+        account,
+        raw: b"mine",
+        mail_from: "me@example.com",
+        rcpt_to: &rcpt,
+        subject: "Plans",
+        thread_anchor: None,
+        preview: "",
+        sign: None,
+        footer: None,
+        marks: None,
+        files: &[],
+    };
+    let to = |email: &str| vec![Address { name: None, email: Some(email.into()) }];
+    let mine =
+        |id: &str| ParsedMessage { from: to("me@example.com"), to: to("anna@example.com"), ..parsed(id, &[], 5, "") };
+    let sent = |email: &str| store.contact(email).unwrap().map(|who| who.sent);
+    let send = |id: &str| {
+        let entry = store.enqueue_outgoing(&outgoing, 0, 0).unwrap();
+        assert!(store.claim_outgoing(entry).unwrap());
+        assert_eq!(store.file_sent_locally(account, entry, b"mine", &mine(id)).unwrap(), None);
+        assert!(store.mark_outgoing_sent(entry, false).unwrap());
+    };
+    // A copy among the drafts is not the message sent.
+    let drafts = store.upsert_mailbox(account, "Drafts", Some(MailboxRole::Drafts)).unwrap();
+    let copy = |mailbox: MailboxId, uid: u32| Location { mailbox, uid, flags: Flags::SEEN, modseq: None };
+    store.ingest(&copy(drafts, 1), b"mine 1", &mine("1@me")).unwrap();
+    send("1@me");
+    assert_eq!((sent("anna@example.com"), sent("olga@example.com")), (None, None));
+
+    let folder = store.upsert_mailbox(account, "Sent", Some(MailboxRole::Sent)).unwrap();
+    for _ in 0..2 {
+        store.ingest(&copy(folder, 1), b"mine 1", &mine("1@me")).unwrap();
+        assert_eq!((sent("anna@example.com"), sent("olga@example.com")), (Some(1), Some(1)));
+    }
+    // Nobody else's message with the same Message-ID gets them.
+    let inbox = store.upsert_mailbox(account, "INBOX", Some(MailboxRole::Inbox)).unwrap();
+    store.ingest(&copy(inbox, 1), b"theirs", &parsed("2@x", &[], 6, "")).unwrap();
+    assert_eq!(sent("olga@example.com"), Some(1));
+}

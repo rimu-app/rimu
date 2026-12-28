@@ -1081,6 +1081,8 @@ async fn download_mailbox<S: ImapStream>(
                     {
                         return Ok(Visit::Cut);
                     }
+                    // So far it may have been a draft only.
+                    blocking(|| core.count_people(&[doc_id]))?;
                     to_download.retain(|u| *u != uid);
                     report.linked += 1;
                     stored_in_batch += usize::from(tracker.counts_links);
