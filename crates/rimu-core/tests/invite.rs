@@ -468,6 +468,25 @@ fn an_overtaken_invitation_is_not_answered() {
     }
 }
 
+/// Versions noted under a lower-cased sender are noted again after an upgrade.
+#[test]
+fn a_cancelled_invitation_stays_cancelled_after_the_upgrade() {
+    let mut fx = Fixture::new();
+    let inbox = fx.inbox;
+    let from = "Rémi <Rémi@example.com>";
+    let auth = gmail("example.com", "pass");
+    let original = fx.store(inbox, &google_mail("one@x", &auth, from, GOOGLE, ""));
+    let cancelled = GOOGLE.replace("SEQUENCE:0", "SEQUENCE:2").replace("STATUS:CONFIRMED", "STATUS:CANCELLED");
+    fx.store(inbox, &google_mail("two@x", &auth, from, &cancelled, ""));
+    assert_eq!(fx.state(original), InviteState::Cancelled);
+
+    fx.sql("UPDATE invite_version SET sender = 'rémi@example.com'; PRAGMA user_version = 94;");
+    let Fixture { dir, core, .. } = fx;
+    drop(core);
+    let core = Core::open(dir.path()).unwrap();
+    assert_eq!(core.invite_card(original).unwrap().unwrap().state, InviteState::Cancelled);
+}
+
 #[test]
 fn undo_takes_the_reply_back_and_restores_the_answer() {
     let mut fx = Fixture::new();

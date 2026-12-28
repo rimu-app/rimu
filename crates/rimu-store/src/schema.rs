@@ -100,6 +100,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0095_settled_undos.sql"),
     include_str!("../migrations/0096_retired_sources.sql"),
     include_str!("../migrations/0097_contact_counts.sql"),
+    include_str!("../migrations/0098_invite_senders.sql"),
 ];
 
 /// The newest schema version this build knows.
