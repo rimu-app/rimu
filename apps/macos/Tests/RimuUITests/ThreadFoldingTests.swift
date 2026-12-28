@@ -127,6 +127,12 @@ final class ThreadFoldingTests: XCTestCase {
             ], now: now, calendar: calendar, locale: Locale(identifier: "en_US"))
         XCTAssertEqual(
             accented.avatarSenders.map(\.email), ["pat@xn--bcher-kva.example", "Rémi@x.org", "rémi@x.org"], "one per mailbox")
+        let named: FoldedMessagesSummary = FoldedMessagesSummary(
+            folded: [
+                message(1, "2026-11-20", "Cara Tan", nil), message(2, "2026-11-21", "Ben Lin", nil),
+                message(3, "2026-11-22", "Élodie Martin", nil), message(4, "2026-11-23", "ÉLODIE Martin", nil),
+            ], now: now, calendar: calendar, locale: Locale(identifier: "en_US"))
+        XCTAssertEqual(named.avatarInitials, ["ÉM", "BL", "CT"], "names without addresses, in any case")
 
         let across: FoldedMessagesSummary = FoldedMessagesSummary(
             folded: [message(1, "2026-11-28", "A", nil), message(2, "2026-12-02", "B", nil), message(3, "2026-12-02", "C", nil)],

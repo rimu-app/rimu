@@ -45,7 +45,7 @@ public struct FoldedMessagesSummary: Equatable, Sendable {
         var result: [(initials: String, sender: AvatarSender)] = []
         for message in messages where result.count < maxAvatars {
             let sender: String = MessageFormatting.sender(of: message)
-            let key: String = message.fromEmail.flatMap { $0.isEmpty ? nil : $0 } ?? sender
+            let key: String = message.fromEmail.flatMap { $0.isEmpty ? nil : $0 } ?? sender.lowercased()
             guard !seen.contains(where: { SenderAddresses.same($0, key) }) else {
                 continue
             }
