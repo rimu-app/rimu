@@ -228,9 +228,17 @@ fn take_back(tx: &Transaction<'_>, account: i64, message: i64, listed: Option<&s
             "UPDATE address SET received = received - 1 WHERE account_id = ?1 AND mailbox = ?2 AND received > 0",
         )?
         .execute(params![account, mailbox])?;
-        tx.prepare_cached("DELETE FROM address WHERE account_id = ?1 AND mailbox = ?2 AND received = 0 AND sent = 0")?
-            .execute(params![account, mailbox])?;
+        forget_unused(tx, account, &mailbox)?;
     }
+    Ok(())
+}
+
+/// Take a mailbox no mail is counted for out of the address book.
+///
+/// Inputs: the transaction, the account and the mailbox.
+fn forget_unused(tx: &Transaction<'_>, account: i64, mailbox: &str) -> Result<()> {
+    tx.prepare_cached("DELETE FROM address WHERE account_id = ?1 AND mailbox = ?2 AND received = 0 AND sent = 0")?
+        .execute(params![account, mailbox])?;
     Ok(())
 }
 
@@ -252,6 +260,9 @@ pub(crate) fn recount_sender(
     if counted == Counted::Received.as_i64() {
         take_back(tx, account, message, old)?;
         Counted::Not.store(tx, message)?;
+    } else if let Some(old) = old {
+        // Not counted since an upgrade, which kept the name.
+        forget_unused(tx, account, &mailbox_key(old))?;
     }
     count_people(tx, message, parsed)
 }
