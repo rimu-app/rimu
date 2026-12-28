@@ -41,7 +41,8 @@ struct RecipientInteraction {
     }
 
     /// Open the menu of the selected recipients at the pointer; one that is
-    /// not selected is selected alone first.
+    /// not selected is selected alone first. The menu is for these: once
+    /// others are selected, or the field changed, its lines do nothing.
     ///
     /// - Parameters:
     ///   - index: The recipient under the pointer.
@@ -53,10 +54,12 @@ struct RecipientInteraction {
             model.clickRecipient(at: index, in: field, .select)
         }
         takeKeyboard(field)
+        let selection: RecipientSelection? = model.currentSelection
         let items: [RecipientMenuItem] = RecipientMenuItem.items(for: field, canMove: model.canMoveRecipients)
         let menu: TextMenuPanel.Menu = TextMenuPanel.Menu(
             opener: "recipients", rows: Self.rows(items, in: field, count: model.selectedRecipients(in: field).count),
-            width: RowMenu.width(scale: Metrics.factor), name: "Menu"
+            width: RowMenu.width(scale: Metrics.factor), name: "Menu",
+            isCurrent: { model.currentSelection == selection }
         ) { id in
             guard let item = items.first(where: { Self.id(of: $0) == id }) else {
                 return

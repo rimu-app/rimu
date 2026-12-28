@@ -240,6 +240,34 @@ final class RecipientMouseTests: XCTestCase {
         XCTAssertEqual(model.selectedRecipients(in: .bcc), [0])
     }
 
+    /// The menu is for the recipients it was opened on: once others are
+    /// selected it closes, and a line chosen before that does nothing.
+    func testTheMenuActsOnlyOnWhatItWasOpenedFor() async throws {
+        let model: ComposeModel = try makeModel()
+        model.moveRecipients(at: [0, 1], from: .to, to: .bcc)
+        model.clearRecipientSelection()
+        let window: NSWindow = try await host(
+            ComposeWindow(model: model, center: ComposeCenter()), size: CGSize(width: 760, height: 480))
+        let left: RecipientKeyPress = RecipientKeyPress(key: .previous(extending: false), caretAtStart: true)
+        for waits in [false, true] {
+            try send(.rightMouseDown, at: middle(try recipients(in: window)[2]), to: window)
+            try await settle()
+            XCTAssertEqual(model.selectedRecipients(in: .bcc), [1])
+            let menu: TextMenuPanel.Menu = try XCTUnwrap(TextMenuPanel.shared.menu, "it stays open for the same ones")
+            XCTAssertEqual(menu.rows.first?.title, "Move to To")
+            XCTAssertEqual(model.handleRecipientKey(left, typingIn: .bcc), .handled)
+            if waits {
+                try await settle()
+                XCTAssertNil(TextMenuPanel.shared.menu)
+            } else {
+                TextMenuPanel.shared.choose(menu.rows[0].id)
+            }
+            XCTAssertEqual(model.chips(in: .to).map(\.entry), ["mira@example.org"])
+            XCTAssertEqual(model.chips(in: .bcc).map(\.entry), ["anna@example.org", "tom@example.org"])
+            model.clearRecipientSelection()
+        }
+    }
+
     /// The remove button keeps its clicks.
     func testTheRemoveButtonIsLeftOut() {
         let view: RecipientMouseView = RecipientMouseView(frame: NSRect(x: 10, y: 10, width: 100, height: 22))

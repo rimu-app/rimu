@@ -36,6 +36,9 @@ final class TextMenuPanel {
         /// (a control at the foot of a window, whose menu would cover the
         /// bar under it); otherwise it opens under the control when it fits.
         var opensAbove: Bool = false
+        /// Whether what the menu was opened for is still there. When it is
+        /// not, choosing a line does nothing, and `closeIfOutdated` closes the menu.
+        var isCurrent: @MainActor () -> Bool = { true }
         /// Called with the chosen line's id, after the menu closed.
         let onChoose: @MainActor (String) -> Void
     }
@@ -180,15 +183,25 @@ final class TextMenuPanel {
         highlighted = id
     }
 
-    /// Choose a line: the menu closes, then the choice is reported.
+    /// Choose a line: the menu closes, then the choice is reported, if the menu is still current.
     ///
     /// - Parameter id: The line.
     func choose(_ id: String) {
         guard let menu, menu.rows.contains(where: { $0.id == id && $0.isChoosable }) else {
             return
         }
+        let isCurrent: Bool = menu.isCurrent()
         close()
-        menu.onChoose(id)
+        if isCurrent {
+            menu.onChoose(id)
+        }
+    }
+
+    /// Close the open menu when what it was opened for is not there any more.
+    func closeIfOutdated() {
+        if let menu, !menu.isCurrent() {
+            close()
+        }
     }
 
     /// Handle a key while the menu is open.

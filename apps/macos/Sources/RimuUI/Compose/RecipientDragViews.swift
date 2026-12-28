@@ -130,6 +130,7 @@ private struct RecipientDragLayer<Pill: View>: ViewModifier {
                 clicks.ignores = RecipientMouseView.isHit(by:)
                 clicks.start { [model] in model.clearRecipientSelection() }
             }
+            .onChange(of: model.currentSelection) { TextMenuPanel.shared.closeIfOutdated() }
             .onChange(of: model.recipientDrag != nil) { _, isDragging in
                 if isDragging {
                     keys.start { [model] key in
