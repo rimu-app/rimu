@@ -435,6 +435,16 @@ fn everybody_any_copy_names_counts_once() {
             let name = format!("to {to}, Bcc first: {bcc_first}");
             assert_eq!((sent("anna@example.com"), sent("olga@example.com")), (anna, 1), "{name}");
             assert_eq!(store.contact("me@example.com").unwrap(), None, "{name}");
+
+            // Either copy may be deleted and come back.
+            let account = store.accounts().unwrap()[0].id;
+            for (gone, bcc) in [(1, bcc_first), (2, !bcc_first), (1, bcc_first)] {
+                store.remove_copy(inbox, gone).unwrap();
+                assert_eq!(store.purge_orphans(account).unwrap().len(), 1, "{name}");
+                assert_eq!((sent("anna@example.com"), sent("olga@example.com")), (anna, 1), "{name}: {gone} gone");
+                copy(gone, if bcc { olga() } else { Vec::new() });
+                assert_eq!((sent("anna@example.com"), sent("olga@example.com")), (anna, 1), "{name}: {gone} back");
+            }
         }
     }
 }

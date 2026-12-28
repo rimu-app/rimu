@@ -429,10 +429,36 @@ fn look_again(tx: &Transaction<'_>, account: i64, mailbox: &str) -> Result<()> {
     Ok(())
 }
 
+/// A counted copy of a sent message that stays when others are deleted.
+///
+/// Inputs: the transaction, the account, the message and all those about to
+/// be deleted. Returns `None` for mail received, and when no copy stays.
+fn remaining_copy(tx: &Transaction<'_>, account: i64, message: i64, deleted: &HashSet<i64>) -> Result<Option<i64>> {
+    let sent: Option<(String, String)> = tx
+        .prepare_cached(
+            "SELECT coalesce(sent_as, message_id), coalesce(from_email, '') FROM message
+             WHERE id = ?1 AND counted IN (2, 3) AND message_id != ''",
+        )?
+        .query_row([message], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    let Some((original, author)) = sent else { return Ok(None) };
+    let copies = tx
+        .prepare_cached(&format!(
+            "SELECT id, coalesce(from_email, '') FROM message
+             WHERE id IN ({SENT_UNDER}) AND id != ?3 AND counted IN (2, 3) ORDER BY id"
+        ))?
+        .query_map(params![account, original, message], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
+    let stays = |(id, sender): &(i64, String)| !deleted.contains(id) && same_mailbox(sender, &author);
+    Ok(copies.into_iter().find(stays).map(|(id, _)| id))
+}
+
 /// Keep the names and dates of counted mail that is about to be deleted.
 ///
 /// Inputs: the transaction, the account and the messages. The mail stays in
-/// the counts of its people, so [`look_again`] goes by it as well.
+/// the counts of its people, so [`look_again`] goes by it as well. When
+/// another copy of a sent message stays, its people are counted for that one
+/// from now on, so that they do not count again if this one comes back.
 pub(crate) fn remember_gone(tx: &Transaction<'_>, account: i64, messages: &[i64]) -> Result<()> {
     let mut row =
         tx.prepare_cached("SELECT coalesce(date, 0), counted, from_email, from_name FROM message WHERE id = ?1")?;
@@ -443,7 +469,19 @@ pub(crate) fn remember_gone(tx: &Transaction<'_>, account: i64, messages: &[i64]
              past_named = CASE WHEN ?3 IS NOT NULL THEN max(past_named, ?4) ELSE past_named END
          WHERE account_id = ?1 AND mailbox = ?2",
     )?;
+    let deleted: HashSet<i64> = messages.iter().copied().collect();
     for message in messages {
+        if let Some(copy) = remaining_copy(tx, account, *message, &deleted)? {
+            tx.execute(
+                "UPDATE OR IGNORE message_person SET message_id = ?2 WHERE message_id = ?1",
+                params![message, copy],
+            )?;
+            tx.execute(
+                "UPDATE message SET counted = max(counted, (SELECT counted FROM message WHERE id = ?1)) WHERE id = ?2",
+                params![message, copy],
+            )?;
+            continue;
+        }
         let (date, counted, email, name): (i64, i64, Option<String>, Option<String>) =
             row.query_row([message], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?;
         let mut people = named
