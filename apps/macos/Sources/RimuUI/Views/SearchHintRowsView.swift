@@ -35,7 +35,7 @@ struct SearchHintRowsView: View {
                     stack
                 }
                 .frame(height: maxHeight)
-                .onChange(of: model.searchHints.reveals) { _, _ in
+                .keepsChosenRowInView(reveals: model.searchHints.reveals) {
                     let selected: Int = model.searchHints.selected
                     if rows.indices.contains(selected) {
                         proxy.scrollTo(rows[selected].id)

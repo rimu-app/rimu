@@ -126,56 +126,56 @@ struct MovePickerView: View {
     private var destinations: some View {
         let list: [MoveDestination] = picker.results
         return ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 6) {
-                        AccountIconView(index: picker.accountIndex)
-                        Text(picker.accountName.uppercased())
-                            .font(Typography.section)
-                            .tracking(Typography.sectionTracking)
-                            .foregroundStyle(Palette.textTertiary)
-                            .frame(height: Metrics.scaled(14))
-                    }
-                    .padding(.top, 8)
-                    .padding(.bottom, 4)
-                    .padding(.leading, 12)
-                    ForEach(Array(list.enumerated()), id: \.element.id) { index, destination in
-                        Button {
-                            model.startChoice(.destination(destination))
-                        } label: {
-                            PaletteRowView(
-                                icon: destination.icon, title: destination.title,
-                                state: index == picker.highlighted ? .selected : .normal,
-                                checked: picker.isChecked(destination),
-                                accountIndex: destination.mailboxID == nil ? picker.accountIndex : nil)
+            AtMostHeight(limit: Metrics.scaled(320)) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 6) {
+                            AccountIconView(index: picker.accountIndex)
+                            Text(picker.accountName.uppercased())
+                                .font(Typography.section)
+                                .tracking(Typography.sectionTracking)
+                                .foregroundStyle(Palette.textTertiary)
+                                .frame(height: Metrics.scaled(14))
                         }
-                        .buttonStyle(.plain)
-                        .onHover { inside in
-                            if inside { picker.highlight(index) }
+                        .padding(.top, 8)
+                        .padding(.bottom, 4)
+                        .padding(.leading, 12)
+                        ForEach(Array(list.enumerated()), id: \.element.id) { index, destination in
+                            Button {
+                                model.startChoice(.destination(destination))
+                            } label: {
+                                PaletteRowView(
+                                    icon: destination.icon, title: destination.title,
+                                    state: index == picker.highlighted ? .selected : .normal,
+                                    checked: picker.isChecked(destination),
+                                    accountIndex: destination.mailboxID == nil ? picker.accountIndex : nil)
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { inside in
+                                if inside { picker.highlight(index) }
+                            }
+                            .accessibilityLabel(destination.title)
+                            .accessibilityValue(picker.isChecked(destination) ? "checked" : "")
+                            .accessibilityAddTraits(index == picker.highlighted ? [.isSelected] : [])
+                            .id(destination.id)
                         }
-                        .accessibilityLabel(destination.title)
-                        .accessibilityValue(picker.isChecked(destination) ? "checked" : "")
-                        .accessibilityAddTraits(index == picker.highlighted ? [.isSelected] : [])
-                        .id(destination.id)
-                    }
-                    if let name = picker.createName {
-                        Button {
-                            model.startChoice(.create(name: name))
-                        } label: {
-                            PaletteRowView(icon: .plus, title: "Create “\(name)”", state: .selected)
+                        if let name = picker.createName {
+                            Button {
+                                model.startChoice(.create(name: name))
+                            } label: {
+                                PaletteRowView(icon: .plus, title: "Create “\(name)”", state: .selected)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Create “\(name)”")
+                            .accessibilityAddTraits(.isSelected)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Create “\(name)”")
-                        .accessibilityAddTraits(.isSelected)
                     }
+                    .padding(.top, 6)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
                 }
-                .padding(.top, 6)
-                .padding(.horizontal, 8)
-                .padding(.bottom, 8)
             }
-            .frame(maxHeight: Metrics.scaled(320))
-            .fixedSize(horizontal: false, vertical: true)
-            .onChange(of: picker.reveals) { _, _ in
+            .keepsChosenRowInView(reveals: picker.reveals) {
                 if let destination = picker.selected {
                     proxy.scrollTo(destination.id)
                 }

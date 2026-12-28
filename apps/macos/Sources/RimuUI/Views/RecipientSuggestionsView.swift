@@ -58,7 +58,7 @@ struct RecipientSuggestionsView: View {
                     rows.padding(.horizontal, Self.padding)
                 }
                 .padding(.vertical, Self.padding)
-                .onChange(of: suggester.reveals) { _, _ in
+                .keepsChosenRowInView(reveals: suggester.reveals) {
                     proxy.scrollTo(suggester.highlighted)
                 }
             }

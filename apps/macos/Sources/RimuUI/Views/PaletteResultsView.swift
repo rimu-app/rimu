@@ -43,7 +43,7 @@ struct PaletteResultsView: View {
             }
             .id(model.palette.listings)
             .frame(maxHeight: Metrics.scaled(320))
-            .onChange(of: model.palette.reveals) { _, _ in
+            .keepsChosenRowInView(reveals: model.palette.reveals) {
                 if let entry = model.palette.selected {
                     proxy.scrollTo(PaletteLine.id(of: entry))
                 }

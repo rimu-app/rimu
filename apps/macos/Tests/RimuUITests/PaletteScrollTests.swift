@@ -18,29 +18,29 @@ final class PaletteScrollTests: XCTestCase {
             searchDebounce: .zero)
         await model.loadInitialState()
         model.openPalette()
-        return (model.palette, try ListWindow(CommandPaletteView(model: model), for: self))
+        return (model.palette, try await ListWindow(CommandPaletteView(model: model), for: self))
     }
 
     /// A row the pointer reaches is highlighted where it is, even at the
     /// list's edge; the keys bring the next row into view.
     func testOnlyTheKeysScrollTheList() async throws {
         let (palette, list) = try await openPalette()
-        list.scroll(to: 200)
+        await list.scroll(to: 200)
 
         for index in 0..<20 {
             palette.highlight(index)
-            list.settle()
+            await list.settle()
             XCTAssertEqual(palette.highlighted, index)
             XCTAssertEqual(list.top, 200, "the pointer on row \(index) moved the list")
         }
 
         palette.move(by: 1)
-        list.settle()
+        await list.settle()
         XCTAssertEqual(palette.highlighted, 20)
         XCTAssertGreaterThan(list.top, 200)
 
         palette.query = "a"
-        list.settle()
+        await list.settle()
         XCTAssertEqual(list.top, 0, "a new query shows its best match")
     }
 
@@ -51,15 +51,15 @@ final class PaletteScrollTests: XCTestCase {
         let (palette, list) = try await openPalette()
         for top in [200, 400, 600] as [CGFloat] {
             for query in ["a", "ar", "a", ""] {
-                list.scroll(to: top)
+                await list.scroll(to: top)
                 palette.query = query
-                list.settle()
+                await list.settle()
                 XCTAssertEqual(palette.highlighted, 0)
                 XCTAssertEqual(list.top, 0, "\"\(query)\" typed at \(top)")
             }
-            list.scroll(to: top)
+            await list.scroll(to: top)
             palette.move(by: -1)
-            list.settle()
+            await list.settle()
             XCTAssertLessThan(list.top, 40, "Up at \(top)")
         }
     }
@@ -67,9 +67,28 @@ final class PaletteScrollTests: XCTestCase {
     /// The templates come into the open palette, whose list may be scrolled.
     func testNewEntriesStartAtTheTop() async throws {
         let (palette, list) = try await openPalette()
-        list.scroll(to: 400)
+        await list.scroll(to: 400)
         palette.open(entries: palette.entries.reversed(), context: nil)
-        list.settle()
+        await list.settle()
+        XCTAssertEqual(list.top, 0)
+    }
+
+    /// A window made smaller keeps the highlighted row in sight, and nothing
+    /// scrolls when only its width changes.
+    func testASmallerWindow() async throws {
+        let (palette, list) = try await openPalette()
+        for _ in 0..<7 {
+            palette.move(by: 1)
+        }
+        await list.settle()
+        XCTAssertLessThan(list.top, 40)
+        await list.resize(to: 330)
+        XCTAssertGreaterThan(list.room, 20, "the footer is under it")
+        XCTAssertGreaterThan(list.bottom, 26 + 8 * 34, "the eighth row")
+        XCTAssertLessThan(list.top, 26 + 7 * 35)
+        await list.scroll(to: 0)
+        list.window.setContentSize(NSSize(width: 900, height: 330))
+        await list.settle()
         XCTAssertEqual(list.top, 0)
     }
 
@@ -80,14 +99,14 @@ final class PaletteScrollTests: XCTestCase {
 
         for _ in 0..<last {
             palette.move(by: 1)
-            list.settle(turns: 2)
+            await list.settle(turns: 2)
         }
-        list.settle()
+        await list.settle()
         XCTAssertEqual(palette.highlighted, last)
         XCTAssertEqual(list.bottom, list.contentHeight, accuracy: 9, "the last row, less the padding under it")
 
         palette.move(by: -last)
-        list.settle()
+        await list.settle()
         XCTAssertEqual(palette.highlighted, 0)
         XCTAssertLessThan(list.top, 40)
     }

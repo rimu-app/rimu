@@ -16,20 +16,26 @@ struct ListWindow {
     ///   - view: The view with the list.
     ///   - size: The window's size.
     ///   - test: The test.
-    /// - Throws: When the view has no scroll view.
-    init(_ view: some View, size: CGSize = CGSize(width: 800, height: 600), for test: XCTestCase) throws {
+    ///   - scrolls: Whether the list scrolls from the start; one that fits its room may not.
+    /// - Throws: When the view has no scroll view and should.
+    init(
+        _ view: some View, size: CGSize = CGSize(width: 800, height: 600), for test: XCTestCase, scrolls: Bool = true
+    ) async throws {
         let window: NSWindow = NSWindow(
             contentRect: NSRect(origin: NSPoint(x: -20000, y: -20000), size: size), styleMask: [.borderless],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let host: NSView = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
+        let host: NSHostingView = NSHostingView(rootView: view.frame(maxWidth: .infinity, maxHeight: .infinity))
+        host.sizingOptions = []
         window.contentView = host
         test.addTeardownBlock { @MainActor in window.close() }
         window.orderFrontRegardless()
         self.window = window
         self.host = host
-        settle()
-        _ = try XCTUnwrap(Self.scrollView(in: host))
+        await settle()
+        if scrolls {
+            _ = try XCTUnwrap(Self.scrollView(in: host))
+        }
     }
 
     /// The list's scroll view, looked up each time: a view may put in another one.
@@ -44,20 +50,32 @@ struct ListWindow {
     /// The height of everything in the list.
     var contentHeight: CGFloat { list.documentView?.frame.height ?? 0 }
 
+    /// How far the list's lower edge is above the window's.
+    var room: CGFloat { list.convert(list.bounds, to: nil).minY }
+
+    /// Give the window another height.
+    ///
+    /// - Parameter height: The height.
+    func resize(to height: CGFloat) async {
+        window.setContentSize(NSSize(width: window.frame.width, height: height))
+        await settle()
+    }
+
     /// Scroll the list as the wheel does.
     ///
     /// - Parameter top: The new top.
-    func scroll(to top: CGFloat) {
+    func scroll(to top: CGFloat) async {
         list.contentView.scroll(to: NSPoint(x: 0, y: top))
-        settle()
+        await settle()
     }
 
-    /// Let SwiftUI take in a change and lay the window out.
+    /// Let SwiftUI take in a change and lay the window out, with the work
+    /// that waits for the main queue.
     ///
-    /// - Parameter turns: How many turns of the run loop.
-    func settle(turns: Int = 10) {
+    /// - Parameter turns: How many times.
+    func settle(turns: Int = 10) async {
         for _ in 0..<turns {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            try? await Task.sleep(for: .milliseconds(5))
             window.layoutIfNeeded()
         }
     }
