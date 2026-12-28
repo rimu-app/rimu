@@ -1,4 +1,4 @@
-# The checks of CONTRIBUTING.md, on every pull request and every push to main.
+# The checks of CONTRIBUTING.md, on every pull request, every push to main and when started by hand.
 # No secrets: packaging is ad-hoc signed, and nothing is notarized or published.
 # Only once the repository is public: on a private one the macOS minutes cost money.
 name: CI
@@ -7,6 +7,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
