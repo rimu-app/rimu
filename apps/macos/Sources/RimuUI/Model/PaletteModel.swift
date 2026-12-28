@@ -54,9 +54,11 @@ public final class PaletteModel {
     /// Whether the palette shows.
     public private(set) var isOpen: Bool = false
     /// The filter text.
-    public var query: String = "" { didSet { if query != oldValue { highlighted = 0 } } }
+    public var query: String = "" { didSet { if query != oldValue { highlight(0, revealing: true) } } }
     /// The highlighted row in `results`.
     public private(set) var highlighted: Int = 0
+    /// Counts the moves of the highlight that the list scrolls to: all but the pointer's.
+    private(set) var reveals: Int = 0
     /// Every entry for the current context.
     public private(set) var entries: [PaletteEntry] = []
     /// "Actions for “subject”" when a message is open.
@@ -111,7 +113,7 @@ public final class PaletteModel {
             return
         }
         entries = kept
-        highlighted = highlightedID.flatMap { id in results.firstIndex { $0.id == id } } ?? 0
+        highlight(highlightedID.flatMap { id in results.firstIndex { $0.id == id } } ?? 0, revealing: true)
     }
 
     /// Move the highlight, clamped to the results.
@@ -122,15 +124,30 @@ public final class PaletteModel {
         guard count > 0 else {
             return
         }
-        highlighted = min(max(highlighted + delta, 0), count - 1)
+        highlight(min(max(highlighted + delta, 0), count - 1), revealing: true)
     }
 
-    /// Highlight a row (pointer hover).
+    /// Highlight a row (pointer hover). The list does not scroll to it.
     ///
     /// - Parameter index: Its position in `results`.
     public func highlight(_ index: Int) {
         if results.indices.contains(index) {
-            highlighted = index
+            highlight(index, revealing: false)
+        }
+    }
+
+    /// Move the highlight; does nothing when it is there already.
+    ///
+    /// - Parameters:
+    ///   - index: The row's position in `results`.
+    ///   - revealing: Whether the list scrolls to the row.
+    private func highlight(_ index: Int, revealing: Bool) {
+        guard index != highlighted else {
+            return
+        }
+        highlighted = index
+        if revealing {
+            reveals += 1
         }
     }
 }
