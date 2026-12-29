@@ -14,11 +14,12 @@ extension NSAttributedString.Key {
 
 /// The start of a rich text list's line, up to its text.
 private struct MarkdownListStart: Hashable {
-    /// The start as it was put in, or as it was written without its outer line.
+    /// The start as it was put in, or as it was written.
     let original: String
     /// The lists the line is in, the outermost first: whether each is numbered.
     let levels: [Bool]
-    /// Whether it is Markdown already, and only waits for its outer line to be indented to.
+    /// Whether it is Markdown already: an inner line, indented again when
+    /// its outer line arrives later.
     let isWritten: Bool
 }
 
@@ -28,7 +29,7 @@ private struct ListEdit {
     let range: NSRange
     /// What to put there.
     let markdown: String
-    /// For a marker whose outer line is missing: what to note on it.
+    /// For the marker of an inner line: what to note on it.
     var note: MarkdownListStart?
 }
 
@@ -152,31 +153,44 @@ extension MarkdownEditor.Coordinator {
         }
         var edits: [ListEdit] = []
         var markers: TextListMarkers = TextListMarkers()
-        // Where the line after the last one looked at starts.
-        var next: Int = 0
+        // Up to where `markers` has gone, and whether a line put in is in the list there.
+        var position: Int = 0
+        var isListNew: Bool = false
         for (index, found) in starts.enumerated() {
             let location: Int = found.range.location
-            var blank: String = ""
-            if index == 0 || !TextListMarkers.isBlank(text.substring(with: NSRange(location: next, length: location - next))) {
-                markers = TextListMarkers(after: Self.text(text.substring(to: location), with: edits))
-                if !found.start.isWritten, location > 0, needsBlank(text.substring(with: text.paragraphRange(for: NSRange(location: location - 1, length: 0)))) {
-                    blank = "\n"
-                }
-            }
-            guard let marker = markers.next(found.start.original, levels: found.start.levels) else {
+            let gap: String = text.substring(with: NSRange(location: position, length: location - position))
+            let isOpen: Bool = markers.skip(gap)
+            isListNew = isListNew && isOpen
+            let isBesideText: Bool = position == 0 || !TextListMarkers.isBlank(gap)
+            position = location
+            // A line written before stays, unless a line put in now may be the one it is in.
+            guard isListNew || !found.start.isWritten,
+                let marker = markers.next(found.start.original, levels: found.start.levels)
+            else {
                 continue
             }
-            next = NSMaxRange(text.paragraphRange(for: found.range))
+            position = NSMaxRange(text.paragraphRange(for: found.range))
+            var blank: String = ""
+            if !found.start.isWritten, isBesideText, location > 0,
+                needsBlank(text.substring(with: text.paragraphRange(for: NSRange(location: location - 1, length: 0))))
+            {
+                blank = "\n"
+            }
             if marker.markdown != found.start.original {
-                let note: MarkdownListStart? = marker.isGuess
+                let note: MarkdownListStart? = found.start.levels.count > 1
                     ? MarkdownListStart(original: marker.markdown, levels: found.start.levels, isWritten: true) : nil
                 edits.append(ListEdit(range: found.range, markdown: blank + marker.markdown, note: note))
             }
-            let isLast: Bool = index + 1 == starts.count || starts[index + 1].range.location != next
-            if isLast, !found.start.isWritten, next < text.length,
-                needsBlank(text.substring(with: text.paragraphRange(for: NSRange(location: next, length: 0))))
+            guard !found.start.isWritten else {
+                continue
+            }
+            isListNew = true
+            let isLast: Bool = index + 1 == starts.count || starts[index + 1].range.location != position
+            if isLast, position < text.length,
+                needsBlank(text.substring(with: text.paragraphRange(for: NSRange(location: position, length: 0))))
             {
-                edits.append(ListEdit(range: NSRange(location: next, length: 0), markdown: "\n"))
+                edits.append(ListEdit(range: NSRange(location: position, length: 0), markdown: "\n"))
+                markers.skip("\n")
             }
         }
         return edits

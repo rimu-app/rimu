@@ -320,6 +320,47 @@ final class MarkdownEditorStylingTests: XCTestCase {
         }
     }
 
+    /// An inner line written under one item is indented to another one that
+    /// arrives between them.
+    func testAnItemArrivesAboveAnInnerList() throws {
+        for styles in [true, false] {
+            let draft: Draft = Draft(text: "9. Previous\n@\n#")
+            let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+            let coordinator: MarkdownEditor.Coordinator = try XCTUnwrap(textView.delegate as? MarkdownEditor.Coordinator)
+            try putInList(textView, "\t◦\tInner", formats: [.decimal, .circle], at: "#")
+            coordinator.writeListStarts(in: textView)
+            Self.spin()
+            XCTAssertEqual(textView.string, "9. Previous\n@\n\n   - Inner")
+            try putInList(textView, "\t10.\tOuter")
+            coordinator.writeListStarts(in: textView)
+            Self.spin()
+            XCTAssertEqual(textView.string, "9. Previous\n10. Outer\n\n    - Inner")
+            XCTAssertEqual(draft.text, textView.string)
+        }
+    }
+
+    /// A list put in leaves the lists before it, and the ones after other text, as they are.
+    func testAnotherListIsLeftAlone() throws {
+        for styles in [true, false] {
+            let draft: Draft = Draft(text: "%\nStart\n\n@\n#\nEnd\n\n%")
+            let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+            let coordinator: MarkdownEditor.Coordinator = try XCTUnwrap(textView.delegate as? MarkdownEditor.Coordinator)
+            try putInList(textView, "\t◦\tInner", formats: [.decimal, .circle], at: "#")
+            coordinator.writeListStarts(in: textView)
+            Self.spin()
+            textView.insertText("10. Outer", replacementRange: (textView.string as NSString).range(of: "@"))
+            Self.spin()
+            for _ in 0..<2 {
+                try putInList(textView, "\t•\tOther", formats: [.disc], at: "%")
+                coordinator.writeListStarts(in: textView)
+                Self.spin()
+            }
+            XCTAssertEqual(
+                textView.string, "- Other\n\nStart\n\n10. Outer\n\n   - Inner\n\nEnd\n\n- Other")
+            XCTAssertEqual(draft.text, textView.string)
+        }
+    }
+
     /// After Undo, two items are joined into one line: the start inside the
     /// line is text, and the draft goes on following the editor.
     func testItemsAreJoinedAfterUndo() throws {

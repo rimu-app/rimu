@@ -59,18 +59,27 @@ final class TextListMarkersTests: XCTestCase {
         }
     }
 
-    /// An indent is a guess while an outer line is missing, and is worked
-    /// out again for a line that is Markdown.
-    func testAnIndentWithoutItsOuterLineIsAGuess() {
+    /// The indent of a line that is Markdown is worked out again.
+    func testAWrittenLineIsIndentedAgain() {
         var markers: TextListMarkers = TextListMarkers()
-        XCTAssertEqual(markers.next("\t◦\tInner", levels: [true, false])?.isGuess, true)
-        XCTAssertEqual(markers.next("\t1.\tInnermost", levels: [true, false, true])?.isGuess, true)
-        XCTAssertEqual(markers.next("\t10.\tOuter", levels: [true])?.isGuess, false)
-        let inner: (length: Int, markdown: String, isGuess: Bool)? = markers.next("   - Inner", levels: [true, false])
+        XCTAssertEqual(markers.next("\t10.\tOuter", levels: [true])?.markdown, "10. ")
+        let inner: (length: Int, markdown: String)? = markers.next("   - Inner", levels: [true, false])
         XCTAssertEqual(inner?.markdown, "    - ")
         XCTAssertEqual(inner?.length, 5)
-        XCTAssertEqual(inner?.isGuess, false)
         XCTAssertEqual(markers.next("     2. Innermost", levels: [true, false, true])?.markdown, "      2. ")
+    }
+
+    /// Lines between two of a list keep it open or end it.
+    func testLinesBetweenItems() {
+        for (between, isOpen) in [
+            ("", true), ("\n", true), ("More\n", true), ("    More\n", true), ("\n    More\n", true),
+            ("\nMore\n", false), ("---\n", false), ("\nMore\n- Other\n", false), ("11. Next\n", false),
+            ("    - Inner\n", true),
+        ] {
+            var markers: TextListMarkers = TextListMarkers()
+            _ = markers.next("\t10.\tOuter", levels: [true])
+            XCTAssertEqual(markers.skip(between), isOpen, between)
+        }
     }
 
     /// Items are told from other lines.
