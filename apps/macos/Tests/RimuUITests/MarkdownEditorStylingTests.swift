@@ -146,6 +146,43 @@ final class MarkdownEditorStylingTests: XCTestCase {
         }
     }
 
+    /// Text that something else puts in with its own look, as Writing Tools
+    /// do with a rewritten list, takes the body's line height and colour,
+    /// so that typing before it moves no lines.
+    func testTextPutInTakesTheLookOfTheBody() throws {
+        for styles in [true, false] {
+            let draft: Draft = Draft(text: "Hello\n@\nSam")
+            let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+            let storage: NSTextStorage = try XCTUnwrap(textView.textStorage)
+            let range: NSRange = (textView.string as NSString).range(of: "@")
+            let lines: String = "Is the pond open?\nCan we go by bus?"
+            XCTAssertTrue(textView.shouldChangeText(in: range, replacementString: lines))
+            storage.replaceCharacters(
+                in: range,
+                with: NSAttributedString(
+                    string: lines, attributes: [.font: NSFont.systemFont(ofSize: 11), .paragraphStyle: NSParagraphStyle.default]))
+            textView.didChangeText()
+
+            XCTAssertEqual(draft.text, "Hello\n\(lines)\nSam")
+            let layout: NSLayoutManager = try XCTUnwrap(textView.layoutManager)
+            var heights: [CGFloat] = []
+            layout.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: layout.numberOfGlyphs)) { frame, _, _, _, _ in
+                heights.append(frame.height)
+            }
+            XCTAssertEqual(heights, Array(repeating: Typography.messageEditorLineHeight, count: 4), "styles: \(styles)")
+            XCTAssertEqual(try font(at: "Can we", in: textView), Typography.messageEditorFont())
+            XCTAssertNotNil(storage.attribute(.foregroundColor, at: range.location, effectiveRange: nil))
+        }
+    }
+
+    /// Writing Tools fill the space behind the text with the text view's
+    /// background colour, also when it draws none: it is clear.
+    func testWritingToolsLeaveTheBackgroundAsItIs() throws {
+        let textView: MarkdownEditor.MarkdownTextView = try editor(Draft(text: "Hello"))
+        XCTAssertFalse(textView.drawsBackground)
+        XCTAssertEqual(textView.backgroundColor.alphaComponent, 0)
+    }
+
     /// Zen's larger body scales the heading (22 at 18) and the code (17 at 18).
     func testFontsScaleWithTheBody() {
         let zen: NSFont = Typography.zenEditorFont()

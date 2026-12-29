@@ -35,20 +35,25 @@ extension MarkdownEditor {
         return isItalic ? NSFontManager.shared.convert(upright, toHaveTrait: .italicFontMask) : upright
     }
 
-    /// Give a part of the text its fonts and strikethrough: body first, then
-    /// each styled run that reaches into the part.
+    /// Give a part of the text its look: the body's font, colour and line
+    /// height, then the font and strikethrough of each styled run that
+    /// reaches into the part. The body's go on again after every edit, as
+    /// Writing Tools put in text with a line height of its own.
     ///
     /// - Parameters:
     ///   - runs: The styled runs of the whole text, sorted.
     ///   - range: The part to restyle.
     ///   - textView: The text view.
     ///   - font: The body font.
-    static func applyFonts(_ runs: [MarkdownStyleRun], in range: NSRange, to textView: NSTextView, font: NSFont) {
+    ///   - lineHeight: The fixed line height.
+    static func applyStyles(
+        _ runs: [MarkdownStyleRun], in range: NSRange, to textView: NSTextView, font: NSFont, lineHeight: CGFloat
+    ) {
         guard let storage = textView.textStorage, range.length > 0, NSMaxRange(range) <= storage.length else {
             return
         }
         storage.beginEditing()
-        storage.addAttribute(.font, value: font, range: range)
+        storage.addAttributes(bodyAttributes(font: font, lineHeight: lineHeight), range: range)
         storage.removeAttribute(.strikethroughStyle, range: range)
         for run in runs {
             if run.range.location >= NSMaxRange(range) {
@@ -68,11 +73,12 @@ extension MarkdownEditor {
 }
 
 extension MarkdownEditor.Coordinator {
-    /// Restyle after an edit or a change of font, theme or text: the fonts
+    /// Restyle after an edit or a change of font, theme or text: the look
     /// of the edited paragraphs (of everything when asked, when the edit is
     /// unknown, or when it opened or closed a fenced block), then the token
-    /// and marker colours of the same part. Without `stylesMarkdown` only
-    /// the colours, of the whole text. Last, the chips of inline images
+    /// and marker colours of the same part. Without `stylesMarkdown` the
+    /// paragraphs look like the body, and the colours are those of the
+    /// whole text. Last, the chips of inline images
     /// (see `MarkdownEditorImageSize.swift`).
     /// Skipped while an input method has marked text; the edit is kept and
     /// styled when it commits.
@@ -88,17 +94,20 @@ extension MarkdownEditor.Coordinator {
             // After the fonts: a chip's place depends on them.
             (textView as? MarkdownEditor.MarkdownTextView)?.updateImageTokens()
         }
+        let text: String = textView.string
+        let edited: NSRange? = everything ? nil : editedRange
         guard stylesMarkdown else {
+            let range: NSRange = MarkdownStyles.restyleRange(in: text, edited: edited, fencesChanged: false)
+            MarkdownEditor.applyStyles([], in: range, to: textView, font: font, lineHeight: lineHeight)
             editedRange = nil
             styledFences = nil
             MarkdownEditor.styleTokens(in: textView)
             return
         }
-        let text: String = textView.string
         let styling: MarkdownStyling = MarkdownStyles.styling(of: text)
         let range: NSRange = MarkdownStyles.restyleRange(
-            in: text, edited: everything ? nil : editedRange, fencesChanged: styledFences != styling.fenceDelimiters)
-        MarkdownEditor.applyFonts(styling.runs, in: range, to: textView, font: font)
+            in: text, edited: edited, fencesChanged: styledFences != styling.fenceDelimiters)
+        MarkdownEditor.applyStyles(styling.runs, in: range, to: textView, font: font, lineHeight: lineHeight)
         editedRange = nil
         styledFences = styling.fenceDelimiters
         MarkdownEditor.styleTokens(in: textView, markers: styling.markers, part: range)

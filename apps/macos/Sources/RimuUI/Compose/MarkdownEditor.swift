@@ -130,6 +130,8 @@ struct MarkdownEditor: NSViewRepresentable {
         scrollView.documentView = textView
         Self.style(textView, font: font, lineHeight: lineHeight)
         textView.drawsBackground = false
+        // Writing Tools put a view of this colour (white unless set) behind the text and leave it there.
+        textView.backgroundColor = .clear
         textView.isRichText = false
         textView.importsGraphics = false
         textView.allowsUndo = true
