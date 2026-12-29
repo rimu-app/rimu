@@ -12,6 +12,7 @@ mod backup;
 mod batches;
 mod blocked_senders;
 mod compose;
+mod copied_markdown;
 mod draft_versions;
 mod encrypted_mail;
 mod encrypted_original;
@@ -66,6 +67,7 @@ pub use actions::DEFAULT_UNDO_WINDOW;
 pub use attachment_mention::{attachment_mention, own_markdown};
 pub use backup::{recover, ImportReport};
 pub use compose::{Draft, ExpectedSender};
+pub use copied_markdown::{CopiedMarkdown, CopiedMessage, CopyScope, MessageTranslator};
 pub use encrypted_mail::{
     generate_pgp_key, import_pgp_key, pgp_key_names_mailbox, CredentialLookup, EncryptionKind, EncryptionStatus,
     OwnPgpKey, OwnSmimeCertificate, SharedSmimeIdentity,
