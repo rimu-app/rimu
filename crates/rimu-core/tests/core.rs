@@ -417,6 +417,9 @@ fn text_the_sender_hid_does_not_tell_the_language() {
         format!("<div style=\"display:none\">{hidden}</div><p>{shown}</p>"),
         format!("<style>.pre {{ display: none }}</style><div class=pre>{hidden}</div><p>{shown}</p>"),
         format!("<html><head><title>{hidden}</title><body><span style='font-size:0'>{hidden}</span><p>{shown}</p>"),
+        format!(
+            "<style>div.message{{display:none}}</style><div class=message>{hidden}</div><p class=message>{shown}</p>"
+        ),
     ]
     .into_iter()
     .enumerate()
