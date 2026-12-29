@@ -82,7 +82,8 @@ final class AccountShapeTests: XCTestCase {
             XCTAssertEqual(bounds.midX, 8, accuracy: 0.02, kind.rawValue)
             XCTAssertEqual(bounds.midY, 8, accuracy: 0.05, kind.rawValue)
         }
-        let center: CGPoint = CGPoint(x: 8, y: 8)
+        // Beside the exact middle: level with a corner of the outline, macOS 26 counts a point inside as outside.
+        let center: CGPoint = CGPoint(x: 8.1, y: 8.2)
         XCTAssertFalse(AccountShapeKind.ring.layer.path.contains(center, eoFill: true), "the ring has a hole")
         for kind in AccountShapeKind.allCases where kind != .ring {
             XCTAssertTrue(kind.layer.path.contains(center, eoFill: true), kind.rawValue)
