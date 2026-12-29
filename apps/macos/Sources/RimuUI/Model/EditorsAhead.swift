@@ -344,6 +344,7 @@ extension AppModel {
             .focusSearch, .clearSearch, .undo, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
             .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown,
             .saveSearch, .saveMessage, .saveAllAttachments, .showHeaders, .showRawMessage, .filterUnread,
             .filterStarred, .filterAttachments, .findInMessage, .findNextMatch, .findPreviousMatch,
             .openCommandPalette, .sync, .addAccount, .showActivity:

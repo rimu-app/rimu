@@ -33,7 +33,7 @@ extension AppModel {
             .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
             .openCommandPalette, .addAccount, .openInNewTab, .closeTab, .openConversation, .goToInbox, .showActivity,
             .toggleSelection, .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print,
-            .printConversation, .toggleRead, .openInNewWindow, .saveSearch,
+            .printConversation, .copyMessageMarkdown, .copyConversationMarkdown, .toggleRead, .openInNewWindow, .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments, .saveMessage, .saveAllAttachments, .showHeaders,
             .showRawMessage, .findInMessage, .findNextMatch, .findPreviousMatch:
             return command.title

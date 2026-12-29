@@ -136,6 +136,7 @@ public enum ShortcutTable {
                 chordRow("Move", [.move], preset),
                 chordRow("Mark read / unread", [.toggleRead, .markRead, .markUnread], preset),
                 chordRow("Print / print conversation", [.print, .printConversation], preset),
+                chordRow(copyMarkdownLabel, [.copyMessageMarkdown, .copyConversationMarkdown], preset),
                 chordRow("Save message", [.saveMessage], preset),
                 chordRow("Show headers / raw message", [.showHeaders, .showRawMessage], preset),
                 chordRow("Undo", [.undo], preset),
@@ -147,6 +148,9 @@ public enum ShortcutTable {
             ]),
         ]
     }
+
+    /// The label of the two copy commands' row, the same in every preset.
+    private static let copyMarkdownLabel: String = "Copy message / conversation as Markdown"
 
     /// The Gmail groups, in order.
     public static let groups: [ShortcutGroup] = [
@@ -211,6 +215,7 @@ public enum ShortcutTable {
             ShortcutRow(
                 label: "Print / print conversation", keys: ["⌘P", "⌥⌘P"],
                 checks: [.menu(.print, "p"), .optionMenu(.printConversation, "p")]),
+            chordRow(copyMarkdownLabel, [.copyMessageMarkdown, .copyConversationMarkdown], .gmail),
             chordRow("Save message", [.saveMessage], .gmail),
             chordRow("Show headers / raw message", [.showHeaders, .showRawMessage], .gmail),
             ShortcutRow(

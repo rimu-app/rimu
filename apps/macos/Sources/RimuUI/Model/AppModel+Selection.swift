@@ -490,7 +490,8 @@ extension AppModel {
             .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments:
             return false
-        case .print, .printConversation, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
+        case .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
             .findInMessage, .findNextMatch, .findPreviousMatch:
             // Several selected conversations are not printed, saved, shown as source or searched: the command does nothing.
             break

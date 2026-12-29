@@ -113,6 +113,8 @@ final class TabsMenuTests: XCTestCase {
                 model.reader.translationMenu = 1
             case .inviteMenu:
                 model.reader.inviteMenu = 1
+            case .messageMenu:
+                model.reader.messageMenu = MessageMenuState(messageID: 1, entries: MessageMenu.entries(messageCount: 1))
             case .folderDeleteDialog:
                 let restore: DeletedFolder = DeletedFolder(
                     accountID: 1, parentID: nil, isTopLevel: true, serverName: "Receipts", path: "Receipts",

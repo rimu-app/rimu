@@ -471,6 +471,11 @@ open.
 **Simplified layout** drops the sender's design and keeps headings, lists, links
 and real tables. Text the sender hid is removed.
 
+**Copy as Markdown** starts from the simplified layout. A quoted message is left
+out only when the conversation has it; any other stays, as a quote. Whatever
+Markdown would read as more than text is escaped, and each piece is read back to
+check that it still says the same.
+
 ## Tracker list
 
 The list of known email trackers is a text file in a format of its own, parsed

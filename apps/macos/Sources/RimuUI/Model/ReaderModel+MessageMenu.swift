@@ -1,0 +1,60 @@
+import Foundation
+
+/// The "More" menu of a message's sender row: open for one message at a
+/// time. Esc, a click away, a chosen line, another conversation or an empty
+/// reader close it, and so does collapsing the message or opening a popover
+/// of the reader.
+extension ReaderModel {
+    /// Open a message's "More" menu with its first line highlighted, or close
+    /// it when it is the one open (a click on the button). Another message's
+    /// menu closes, and so does any popover of the reader.
+    ///
+    /// - Parameter messageID: The message whose button was clicked.
+    public func toggleMessageMenu(for messageID: UInt64) {
+        messageMenu =
+            messageMenu?.messageID == messageID
+            ? nil
+            : MessageMenuState(messageID: messageID, entries: MessageMenu.entries(messageCount: state.messages.count))
+        trackersPopover = nil
+        whyPopover = nil
+        signingPopover = nil
+        encryptionPopover = nil
+        remoteContentPopover = nil
+        unsubscribePopover = nil
+        translationMenu = nil
+        inviteMenu = nil
+    }
+
+    /// Close the "More" menu (Esc, a click outside it, a chosen line).
+    public func closeMessageMenu() {
+        messageMenu = nil
+    }
+
+    /// Highlight a line of the "More" menu (the pointer is over it).
+    ///
+    /// - Parameter index: The line; a separator is left alone.
+    public func highlightMessageMenu(_ index: Int) {
+        guard let menu = messageMenu, menu.entries.indices.contains(index), menu.entries[index] != .separator else {
+            return
+        }
+        messageMenu?.highlighted = index
+    }
+
+    /// Move the highlight of the "More" menu (Up, Down).
+    ///
+    /// - Parameter delta: +1 for Down, -1 for Up.
+    public func moveMessageMenuHighlight(by delta: Int) {
+        guard let menu = messageMenu else {
+            return
+        }
+        messageMenu?.highlighted = MessageMenu.highlight(after: menu.highlighted, by: delta, in: menu.entries)
+    }
+
+    /// Close the "More" menu once its message is collapsed or left the conversation.
+    func closeMessageMenuIfGone() {
+        guard let menu = messageMenu, !state.messages.contains(where: { $0.id == menu.messageID && $0.isExpanded }) else {
+            return
+        }
+        messageMenu = nil
+    }
+}

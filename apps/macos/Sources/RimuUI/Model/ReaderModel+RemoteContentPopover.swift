@@ -20,6 +20,7 @@ extension ReaderModel {
         unsubscribePopover = nil
         translationMenu = nil
         inviteMenu = nil
+        messageMenu = nil
     }
 
     /// Close the remote content popover (Esc, a click outside it, or its "Stop").

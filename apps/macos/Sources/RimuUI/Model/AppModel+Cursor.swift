@@ -98,7 +98,8 @@ extension AppModel {
             .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .markUnread, .markRead, .toggleRead, .focusSearch,
             .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward, .openCommandPalette, .addAccount,
             .openInNewTab, .openInNewWindow, .closeTab, .goToInbox, .showActivity, .selectAll, .print,
-            .printConversation, .saveSearch, .filterUnread, .filterStarred, .filterAttachments, .saveMessage,
+            .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown, .saveSearch, .filterUnread, .filterStarred, .filterAttachments, .saveMessage,
             .saveAllAttachments, .showHeaders, .showRawMessage, .findNextMatch, .findPreviousMatch:
             break
         }
@@ -132,7 +133,8 @@ extension AppModel {
         case .archive, .trash, .spam, .snooze, .move, .label, .toggleStar, .markUnread, .markRead, .toggleRead, .focusSearch,
             .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward, .openCommandPalette, .addAccount,
             .openInNewTab, .openInNewWindow, .closeTab, .goToInbox, .showActivity, .selectAll, .print,
-            .printConversation, .saveSearch, .filterUnread, .filterStarred, .filterAttachments, .saveMessage,
+            .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown, .saveSearch, .filterUnread, .filterStarred, .filterAttachments, .saveMessage,
             .saveAllAttachments, .showHeaders, .showRawMessage, .findNextMatch, .findPreviousMatch:
             return nil
         }

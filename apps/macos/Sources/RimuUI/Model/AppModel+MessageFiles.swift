@@ -81,7 +81,8 @@ extension AppModel {
         case .next, .previous, .focusSearch, .clearSearch, .undo, .sync, .compose, .reply, .replyAll, .forward,
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
             .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
-            .extendSelectionDown, .extendSelectionUp, .selectAll, .print, .printConversation, .saveSearch,
+            .extendSelectionDown, .extendSelectionUp, .selectAll, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown, .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments,
             .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
             .findInMessage, .findNextMatch, .findPreviousMatch:
@@ -115,6 +116,7 @@ extension AppModel {
             .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount, .openInNewTab,
             .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown,
             .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments, .saveAllAttachments,
             .findInMessage, .findNextMatch, .findPreviousMatch:
@@ -141,6 +143,7 @@ extension AppModel {
             .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount, .openInNewTab,
             .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown,
             .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments, .saveAllAttachments,
             .findInMessage, .findNextMatch, .findPreviousMatch:

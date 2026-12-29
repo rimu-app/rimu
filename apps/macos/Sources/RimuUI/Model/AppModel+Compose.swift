@@ -159,7 +159,8 @@ extension AppModel {
             .undo, .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread,
             .firstInThread, .openCommandPalette, .addAccount,
             .openConversation, .showActivity, .toggleSelection, .extendSelectionUp,
-            .print, .printConversation, .saveSearch, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
+            .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown, .saveSearch, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
             .findInMessage, .findNextMatch, .findPreviousMatch:
             break
         }

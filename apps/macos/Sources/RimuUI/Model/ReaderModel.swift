@@ -30,6 +30,9 @@ public struct ThreadMessage: Equatable, Identifiable, Sendable {
     public var translatable: TranslatableMessage?
     /// Whether it is shown translated.
     public var translation: TranslationPhase = .original
+    /// The language it is shown translated into, as the core's code; `nil`
+    /// while it is shown as it was written.
+    public var translatedInto: String?
 
     /// The message id.
     public var id: UInt64 { message.id }
@@ -122,6 +125,7 @@ public final class ReaderModel {
                 find.reset()
             }
             tellNewest()
+            closeMessageMenuIfGone()
             if !isLoading {
                 let waiting: [CheckedContinuation<Void, Never>] = waitingForLoad
                 waitingForLoad = []
@@ -270,6 +274,9 @@ public final class ReaderModel {
     /// The message whose invitation card has its "Change" menu open, if
     /// any; one at a time, never with another popover (see `ReaderModel+InviteMenu`).
     public internal(set) var inviteMenu: UInt64?
+    /// The open "More" menu of a message's sender row, if any; one at a
+    /// time, never with another popover (see `ReaderModel+MessageMenu`).
+    public internal(set) var messageMenu: MessageMenuState?
     /// The link under the pointer or keyboard focus in this reader's message
     /// bodies, for the link destination label.
     public let linkHover: LinkHoverModel = LinkHoverModel()
@@ -563,6 +570,7 @@ public final class ReaderModel {
         unsubscribePopover = nil
         translationMenu = nil
         inviteMenu = nil
+        messageMenu = nil
         linkHover.clear()
         focusedID = nil
         showsFocus = false
@@ -1203,6 +1211,7 @@ public final class ReaderModel {
         unsubscribePopover = nil
         translationMenu = nil
         inviteMenu = nil
+        messageMenu = nil
         linkHover.clear()
         focusedID = nil
         showsFocus = false
@@ -1315,6 +1324,8 @@ public final class ReaderModel {
         let subject: String?
         /// What can be translated of the message.
         let translatable: TranslatableMessage?
+        /// The language it was translated into, for a translated render.
+        let translatedInto: String?
     }
 
     /// Render a message off the main thread: translated when it is one of
@@ -1373,7 +1384,9 @@ public final class ReaderModel {
             }
             body.document = QuoteFolding.showing(shown, in: body.document)
             let details: MessageDetailsInfo? = withDetails ? try? service.messageDetails(messageId: id) : nil
-            return RenderResult(load: load, body: body, details: details, subject: subject, translatable: translatable)
+            return RenderResult(
+                load: load, body: body, details: details, subject: subject, translatable: translatable,
+                translatedInto: subject == nil ? nil : target)
         }
     }
 
@@ -1391,6 +1404,7 @@ public final class ReaderModel {
             message.body = .loaded(result.body)
             message.translatable = result.translatable
             message.translation = result.subject.map { .translated(subject: $0) } ?? .original
+            message.translatedInto = result.translatedInto
             if withDetails {
                 message.details = result.details
             }

@@ -186,7 +186,7 @@ extension AppModel {
         case .move(.single, let messageID), .flag(.single, let messageID):
             return [messageID]
         case .send, .scheduledSend, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved,
-            .savedSearchRemoved, .senderAddress, .labelsSorted, .done, .savedFiles:
+            .savedSearchRemoved, .senderAddress, .labelsSorted, .done, .savedFiles, .copied:
             // No mail that is listed.
             return []
         case .move(.group, _), .flag(.group, _), .markedAllRead, .deletedForGood, .remoteSender, .senderBlock,
@@ -286,7 +286,7 @@ extension AppModel {
             return Self.answer { try Self.takeBackAsDraft(outboxID, from: service) }
         case .move, .flag, .markedAllRead, .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled,
             .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved, .snooze, .unsnooze, .done,
-            .savedFiles, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
+            .savedFiles, .copied, .folderCreated, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted:
             return nil
         }
     }

@@ -1,0 +1,85 @@
+import Foundation
+import RimuCore
+
+/// "Copy Message as Markdown" and "Copy Conversation as Markdown": the core
+/// makes the text off the main thread, then it goes on the clipboard.
+extension AppModel {
+    /// How much of what is open is copied.
+    enum MarkdownCopyScope: Equatable, Sendable {
+        /// One message.
+        case message
+        /// Every message of the conversation.
+        case conversation
+    }
+
+    /// Copy what was open when the command was given and say so. Nothing is
+    /// put on the clipboard when it fails, or when another copy was asked
+    /// for meanwhile.
+    ///
+    /// - Parameters:
+    ///   - scope: One message or the conversation; a conversation of one
+    ///     message is copied as that message.
+    ///   - open: What was open; `nil` copies nothing.
+    func copyMarkdown(_ scope: MarkdownCopyScope, of open: OpenTarget?) async {
+        guard let open else {
+            return
+        }
+        markdownCopies += 1
+        let copy: Int = markdownCopies
+        let service: MailService = self.service
+        let asked: MarkdownScope = Self.markdownScope(scope, of: open)
+        let messages: [MarkdownMessage] = Self.markdownMessages(of: open, for: asked)
+        let copied: CopiedMarkdown?
+        do {
+            copied = try await Background.run { try service.copiedMarkdown(messages: messages, scope: asked) }
+        } catch {
+            copied = nil
+        }
+        guard copy == markdownCopies else {
+            return
+        }
+        guard let copied, environment.copyText(copied.markdown) else {
+            showFailure(MarkdownCopyText.failed)
+            return
+        }
+        undo.announce(UndoOffer(kind: .copied, label: MarkdownCopyText.done(copied, scope: asked)))
+    }
+
+    /// The messages the core is told about: all of the conversation, also
+    /// for one message, which may quote the others.
+    ///
+    /// - Parameters:
+    ///   - open: What was open.
+    ///   - scope: What the core is asked to copy.
+    /// - Returns: The messages, oldest first; the one to copy alone when it
+    ///   is not among those shown.
+    private static func markdownMessages(of open: OpenTarget, for scope: MarkdownScope) -> [MarkdownMessage] {
+        let shown: [MessageRow]
+        switch scope {
+        case .conversation:
+            shown = open.messages
+        case .message(let id):
+            shown = open.messages.contains { $0.id == id } ? open.messages : [open.message]
+        }
+        return shown.map { message in
+            MarkdownMessage(
+                messageId: message.id, date: MarkdownCopyText.date(message.date),
+                translation: open.translations[message.id])
+        }
+    }
+
+    /// What the core is asked to copy.
+    ///
+    /// - Parameters:
+    ///   - scope: What the command says.
+    ///   - open: What was open.
+    /// - Returns: The scope; the message when the conversation has no other.
+    private static func markdownScope(_ scope: MarkdownCopyScope, of open: OpenTarget) -> MarkdownScope {
+        switch scope {
+        case .conversation where open.messages.count > 1:
+            return .conversation(subject: open.subject)
+        case .message, .conversation:
+            return .message(messageId: open.message.id)
+        }
+    }
+}

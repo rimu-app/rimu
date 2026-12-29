@@ -13,6 +13,7 @@ extension MailCommand {
             .reply, .replyAll, .forward, .compose, .toggleSelection, .selectAll, .focusSearch, .clearSearch, .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments, .sync, .openInNewTab, .openInNewWindow, .closeTab,
             .openConversation, .goToInbox, .openCommandPalette, .addAccount, .showActivity, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown,
             .saveMessage, .saveAllAttachments, .showHeaders, .showRawMessage, .findInMessage:
             return false
         }

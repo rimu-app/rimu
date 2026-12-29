@@ -12,7 +12,8 @@ import SwiftUI
 /// one that gets darkened (Figma 424:50101, pressed 424:50510), then for
 /// HTML mail the reader button, "Simplify" while the mail is shown as sent
 /// and "Show Original" in the Active state while it is simplified (Figma
-/// 467:55296, 467:55356), then reply.
+/// 467:55296, 467:55356), then reply, then "More" with the message's menu
+/// (`MoreMessageButton`).
 ///
 /// After the address, on signed mail: the signature mark with its popover
 /// (`SigningMark`, Figma "45 · Signed mail"). Then, for a message that offers it: "·" and the
@@ -198,6 +199,9 @@ struct MessageFromRow: View {
                 }
             }
             ReplyToMessageButton(model: model, reader: reader, messageID: row.id)
+            if let reader {
+                MoreMessageButton(model: model, reader: reader, messageID: row.id)
+            }
         }
     }
 

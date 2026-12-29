@@ -18,6 +18,8 @@ final class FakeMailService: MailService, @unchecked Sendable {
     let attachmentMentions: FakeAttachmentMentionStore = FakeAttachmentMentionStore()
     /// Raw messages, header lists and opened files (see `FakeMailService+MessageSource.swift`).
     let messageSource: FakeMessageSourceStore = FakeMessageSourceStore()
+    /// What was copied as Markdown (see `FakeMailService+CopiedMarkdown.swift`).
+    let copiedMarkdownStore: FakeCopiedMarkdownStore = FakeCopiedMarkdownStore()
     /// Templates and their files (see `FakeMailService+Templates.swift`).
     let templateStore: FakeTemplateStore = FakeTemplateStore()
     /// The user's keys and the search choice (see `FakeMailService+Encryption.swift`).

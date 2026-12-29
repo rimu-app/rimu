@@ -20,6 +20,7 @@ extension ReaderModel {
         translationMenu = nil
         unsubscribePopover = nil
         inviteMenu = nil
+        messageMenu = nil
     }
 
     /// Close the (i) popover (Esc or a click outside it).

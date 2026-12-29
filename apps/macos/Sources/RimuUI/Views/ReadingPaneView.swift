@@ -198,7 +198,7 @@ struct ReadingPaneView: View {
     private func pane<Content: View>(_ row: MessageRow, count: Int, @ViewBuilder content: () -> Content) -> some View {
         let rows: Content = content()
         let viewport: String = Self.viewportSpace
-        let translatedSubject: String? = model.translatedSubject(in: reader) ?? reader.subjectInsideEncryption
+        let translatedSubject: String? = model.subjectInPlaceOfRow(in: reader)
         let pinnedTop: CGFloat = PinnedHeader.headerTop(titled: showsIconTitles)
         return ScrollViewReader { proxy in
             ScrollView(.vertical) {
@@ -218,10 +218,11 @@ struct ReadingPaneView: View {
                         RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous)
                             .strokeBorder(Palette.borderSubtle, lineWidth: 1)
                     )
-                    // The signature and encryption popovers, above the border;
-                    // while one is open the card is above the reply bar too.
+                    // The signature and encryption popovers and the "More" menu, above
+                    // the border; while one is open the card is above the reply bar too.
                     .drawsCardPopovers()
-                    .zIndex(reader.signingPopover != nil || reader.encryptionPopover != nil ? 1 : 0)
+                    .zIndex(
+                        reader.signingPopover != nil || reader.encryptionPopover != nil || reader.messageMenu != nil ? 1 : 0)
                     QuickReplyBar(model: model, reader: reader, paneHeight: viewportHeight)
                         .padding(.top, 16)
                         .id(Self.quickReplyScrollID)

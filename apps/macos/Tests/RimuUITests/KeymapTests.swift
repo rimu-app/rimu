@@ -62,6 +62,8 @@ final class KeymapTests: XCTestCase {
             (chord("o", [.command]), .openInNewWindow), (chord("k", [.command]), .openCommandPalette),
             (chord("z", [.command]), .undo), (chord("p", [.command]), .print),
             (chord("p", [.option, .command]), .printConversation), (chord("0", [.option, .command]), .showActivity),
+            (chord("c", [.shift, .command]), .copyMessageMarkdown),
+            (chord("c", [.option, .command]), .copyConversationMarkdown),
         ]
         for (chord, command) in expected {
             XCTAssertEqual(Keymap.command(for: chord, in: .appleMail), command, chord.label)
@@ -199,7 +201,8 @@ final class KeymapTests: XCTestCase {
                 "Save search", "Find in message", "Command palette",
                 "Archive", "Delete", "Move to Spam / Not Spam", "Snooze / Unsnooze", "Reply / reply all / forward", "Compose", "Star",
                 "Extend selection", "Select all",
-                "Move", "Mark read / unread", "Print / print conversation", "Save message", "Show headers / raw message", "Undo",
+                "Move", "Mark read / unread", "Print / print conversation",
+                "Copy message / conversation as Markdown", "Save message", "Show headers / raw message", "Undo",
                 "Send", "Preview", "Zen mode",
             ])
         XCTAssertEqual(
@@ -207,7 +210,7 @@ final class KeymapTests: XCTestCase {
             [
                 ["↓", "↑"], ["→", "←"], ["⌘O"], ["⌘ Enter"], ["⌘1–9"], ["⌘W"], ["⇧⌘N"], ["⌥⌘F"], ["↓"], ["⌘S"], ["⌘F"], ["⌘K"],
                 ["⌃⌘A"], ["Delete", "⌘ Delete"], ["⇧⌘J"], ["⌃B"], ["⌘R", "⇧⌘R", "⇧⌘F"], ["⌘N"], ["⇧⌘L"], ["⇧ ↓", "⇧ ↑"], ["⌘A"],
-                ["⌃⌘M"], ["⇧⌘U"], ["⌘P", "⌥⌘P"], ["⇧⌘S"], ["⇧⌘H", "⌥⌘U"], ["⌘Z"],
+                ["⌃⌘M"], ["⇧⌘U"], ["⌘P", "⌥⌘P"], ["⇧⌘C", "⌥⌘C"], ["⇧⌘S"], ["⇧⌘H", "⌥⌘U"], ["⌘Z"],
                 ["⇧⌘D"], ["⌘ P"], ["⌘ ."],
             ])
         let outlook: [ShortcutGroup] = ShortcutTable.groups(for: .outlook)
@@ -218,7 +221,7 @@ final class KeymapTests: XCTestCase {
                 ["↓", "↑", "⌃ ]", "⌃ ["], ["→", "←"], ["⌘O"], ["⌘ Enter"], ["⌘1–9"], ["⌘W"], ["⌃⌘K"], ["⌥⌘F"], ["↓"],
                 ["⌘S"], ["⌘F"], ["⌘K"],
                 ["⌃E"], ["Delete", "⌘ Delete"], ["⇧⌘J"], ["⌃B"], ["⌘R", "⇧⌘R", "⌘J"], ["⌘N"], ["⌃5"], ["⇧ ↓", "⇧ ↑"], ["⌘A"],
-                ["⇧⌘M"], ["⌘T", "⇧⌘T"], ["⌘P", "⌥⌘P"], ["⇧⌘S"], ["⇧⌘H", "⌥⌘U"], ["⌘Z"],
+                ["⇧⌘M"], ["⌘T", "⇧⌘T"], ["⌘P", "⌥⌘P"], ["⇧⌘C", "⌥⌘C"], ["⇧⌘S"], ["⇧⌘H", "⌥⌘U"], ["⌘Z"],
                 ["⌘ Enter"], ["⌘ P"], ["⌘ ."],
             ])
         let gmail: [ShortcutGroup] = ShortcutTable.groups(for: .gmail)

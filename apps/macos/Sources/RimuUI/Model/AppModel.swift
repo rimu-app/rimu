@@ -95,6 +95,8 @@ public final class AppModel {
     /// The message each opened file was read into, by the file's path, so
     /// opening a file again shows its window.
     @ObservationIgnored var messageFileIDs: [String: UInt64] = [:]
+    /// Counts the copies as Markdown asked for: only the last one reaches the clipboard.
+    @ObservationIgnored var markdownCopies: Int = 0
     /// The messages shown simplified or as sent by their own button, over
     /// the Reading preference "Simplify emails" (this run only).
     public let simplified: SimplifiedChoices
@@ -1010,6 +1012,10 @@ public final class AppModel {
             await printOpen(.message, of: target.open)
         case .printConversation:
             await printOpen(.conversation, of: target.open)
+        case .copyMessageMarkdown:
+            await copyMarkdown(.message, of: target.open)
+        case .copyConversationMarkdown:
+            await copyMarkdown(.conversation, of: target.open)
         case .saveSearch:
             beginSavingSearch()
         case .filterUnread:
@@ -1045,6 +1051,7 @@ public final class AppModel {
             .nextInThread, .previousInThread, .lastInThread, .firstInThread, .openCommandPalette, .addAccount,
             .openInNewTab, .openInNewWindow, .closeTab, .openConversation, .goToInbox, .showActivity, .toggleSelection,
             .extendSelectionDown, .extendSelectionUp, .selectAll, .move, .label, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown,
             .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments, .snooze, .saveMessage, .showHeaders, .showRawMessage, .saveAllAttachments,
             .findInMessage, .findNextMatch, .findPreviousMatch:
@@ -1138,7 +1145,7 @@ public final class AppModel {
                 return "Open a message first"
             }
             return usesLabels(row) ? nil : "Gmail only"
-        case .print, .printConversation:
+        case .print, .printConversation, .copyMessageMarkdown, .copyConversationMarkdown:
             return printUnavailableReason
         case .saveAllAttachments:
             return saveAllUnavailableReason
@@ -1526,7 +1533,7 @@ public final class AppModel {
             return sidebar.selection == .mailbox(id: mailboxID)
         case .remoteSender, .senderBlock, .senderAddress, .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved,
             .templateRemoved, .savedSearchRemoved, .unsubscribeEmail, .inviteAnswer, .folderRenamed, .folderMoved, .labelsSorted, .folderDeleted, .done,
-            .savedFiles:
+            .savedFiles, .copied:
             return false
         }
     }
@@ -1606,7 +1613,7 @@ public final class AppModel {
             return true
         case .labelsSorted, .move, .flag, .markedAllRead, .deletedForGood, .send, .remoteSender, .senderBlock, .senderAddress,
             .outgoingCancelled, .draftDiscarded, .themeRemoved, .ruleRemoved, .templateRemoved, .savedSearchRemoved,
-            .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles:
+            .unsubscribeEmail, .inviteAnswer, .snooze, .unsnooze, .scheduledSend, .done, .savedFiles, .copied:
             return false
         }
     }
@@ -1671,7 +1678,7 @@ public final class AppModel {
         case .folderDeleted(let deleted):
             await undoFolderDeleted(deleted)
             return .takenBack
-        case .done, .savedFiles:
+        case .done, .savedFiles, .copied:
             // Nothing to take back: the bar only said that something was done.
             return .takenBack
         }

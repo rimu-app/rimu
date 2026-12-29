@@ -79,6 +79,10 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
     case print
     /// Print every message of the open conversation (`Option+Cmd+P`).
     case printConversation
+    /// Copy one message to the clipboard as Markdown: the one a reply would answer (`Shift+Cmd+C`).
+    case copyMessageMarkdown
+    /// Copy every message of the open conversation as Markdown (`Option+Cmd+C`).
+    case copyConversationMarkdown
     /// Mark the open message read when it is unread, unread when it is read
     /// (Apple Mail's `Shift+Cmd+U`; no Gmail key).
     case toggleRead
@@ -147,6 +151,8 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
         case .label: return "L"
         case .print: return "⌘P"
         case .printConversation: return "⌥⌘P"
+        case .copyMessageMarkdown: return "⇧⌘C"
+        case .copyConversationMarkdown: return "⌥⌘C"
         case .saveSearch: return "⌘S"
         case .saveMessage: return "⇧⌘S"
         case .showHeaders: return "⇧⌘H"
@@ -193,6 +199,7 @@ public enum MailCommand: CaseIterable, Equatable, Sendable {
             .sync, .compose, .reply, .replyAll, .forward, .nextInThread, .previousInThread, .lastInThread, .firstInThread,
             .openCommandPalette, .addAccount, .openInNewTab, .openConversation, .goToInbox, .showActivity,
             .toggleSelection, .extendSelectionDown, .extendSelectionUp, .move, .label, .print, .printConversation,
+            .copyMessageMarkdown, .copyConversationMarkdown,
             .toggleRead, .openInNewWindow, .saveSearch,
             .filterUnread, .filterStarred, .filterAttachments, .saveMessage, .showHeaders, .showRawMessage,
             .saveAllAttachments, .findInMessage, .findNextMatch, .findPreviousMatch:

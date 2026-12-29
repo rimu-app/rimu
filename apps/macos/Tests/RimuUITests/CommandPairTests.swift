@@ -320,7 +320,7 @@ class CommandPairTestCase: XCTestCase {
             return .previousInThread
         case .extendSelectionUp:
             return .extendSelectionDown
-        case .printConversation:
+        case .printConversation, .copyMessageMarkdown, .copyConversationMarkdown:
             return .print
         case .showRawMessage, .saveMessage, .saveAllAttachments:
             return .showHeaders

@@ -145,7 +145,7 @@ final class RowTooltipTests: XCTestCase {
         XCTAssertEqual(found.first, rowTooltip, "the row's own tooltip on its left part")
         XCTAssertEqual(
             found.filter { $0 != rowTooltip },
-            [BodyPaper.toggleTitle(showsOriginal: false), SimplifiedChoices.simplifyTitle, "Reply to this message"])
+            [BodyPaper.toggleTitle(showsOriginal: false), SimplifiedChoices.simplifyTitle, "Reply to this message", "More"])
     }
 
     /// The reader button of a simplified message says "Show Original".
@@ -158,7 +158,7 @@ final class RowTooltipTests: XCTestCase {
 
         XCTAssertEqual(
             found.filter { $0 != rowTooltip },
-            [BodyPaper.toggleTitle(showsOriginal: false), SimplifiedChoices.showOriginalTitle, "Reply to this message"])
+            [BodyPaper.toggleTitle(showsOriginal: false), SimplifiedChoices.showOriginalTitle, "Reply to this message", "More"])
     }
 
     /// The two buttons that stay on keep their names, as the titles under
@@ -210,6 +210,6 @@ final class RowTooltipTests: XCTestCase {
         let found: [String] = try tooltips(atY: 22, in: window)
 
         XCTAssertEqual(
-            found, [BodyPaper.toggleTitle(showsOriginal: false), SimplifiedChoices.simplifyTitle, "Reply to this message"])
+            found, [BodyPaper.toggleTitle(showsOriginal: false), SimplifiedChoices.simplifyTitle, "Reply to this message", "More"])
     }
 }

@@ -537,7 +537,20 @@ public enum RowMenu {
     ///   - entries: The lines.
     /// - Returns: The line to highlight, or `nil` when none can be chosen.
     public static func highlight(after current: Int?, by delta: Int, in entries: [RowMenuEntry]) -> Int? {
-        let choosable: [Int] = entries.indices.filter { canChoose(entries[$0]) }
+        MenuHighlight.line(after: current, by: delta, among: entries.indices.filter { canChoose(entries[$0]) })
+    }
+}
+
+/// The highlight of a menu whose lines cannot all be chosen.
+enum MenuHighlight {
+    /// The highlighted line after an arrow key (see `RowMenu.highlight`).
+    ///
+    /// - Parameters:
+    ///   - current: The highlighted line, if any.
+    ///   - delta: +1 for Down, -1 for Up.
+    ///   - choosable: The lines that can be chosen, from the top.
+    /// - Returns: The line to highlight, or `nil` when none can be chosen.
+    static func line(after current: Int?, by delta: Int, among choosable: [Int]) -> Int? {
         guard let current else {
             return delta > 0 ? choosable.first : choosable.last
         }

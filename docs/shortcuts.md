@@ -36,6 +36,7 @@ It uses single keys, which are off while you type:
 | `Cmd+1` … `Cmd+8`, `Cmd+9` | The mailbox tab and the mail tabs, the last tab |
 | `Cmd+W` | Close the mail tab, or the window |
 | `Cmd+P` / `Option+Cmd+P` | Print the message / the conversation |
+| `Shift+Cmd+C` / `Option+Cmd+C` | Copy the message / the conversation as Markdown |
 | `Shift+Cmd+S`, `Shift+Cmd+H`, `Option+Cmd+U` | Save the message as a file, show its headers, its raw text |
 | `Cmd+R` | Receive mail |
 | `Cmd+K` | Command palette |

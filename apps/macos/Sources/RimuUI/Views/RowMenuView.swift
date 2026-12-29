@@ -46,24 +46,13 @@ struct RowMenuView: View {
                 case .item(let item, let enabled):
                     row(item, enabled: enabled, index: index)
                 case .separator:
-                    Rectangle()
-                        .fill(Palette.borderSubtle)
-                        .frame(height: 1)
-                        .padding(.vertical, 4)
-                        .padding(.horizontal, 8)
-                        .accessibilityHidden(true)
+                    MenuCardSeparator()
                 case .reason(let text):
                     reason(text)
                 }
             }
         }
-        .padding(RowMenu.padding)
-        .frame(width: RowMenu.width(scale: Metrics.factor))
-        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.borderSubtle, lineWidth: 1))
-        // One layer, so the shadow falls around the card only.
-        .compositingGroup()
-        .popoverShadow()
+        .menuCard(width: RowMenu.width(scale: Metrics.factor))
         .menuAccessibility(label: "Menu")
     }
 
@@ -107,40 +96,15 @@ struct RowMenuView: View {
     ///   - index: Its line in the menu.
     /// - Returns: The row.
     private func row(_ item: RowMenuItem, enabled: Bool, index: Int) -> some View {
-        let key: String? = item.key(in: model.keymap.preset)
-        return Button {
-            // Taken at the click: another tab may come forward before the task runs.
-            let press: RowMenuPress? = model.rowMenuPress(item)
-            model.startRowMenu(press)
-        } label: {
-            HStack(spacing: 6) {
-                Text(item.title)
-                    .font(Typography.body)
-                    .foregroundStyle(Palette.textPrimary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: Metrics.scaled(18), alignment: .leading)
-                if let key {
-                    Keycap(text: key)
-                }
-            }
-            .padding(.horizontal, 8)
-            .frame(height: RowMenu.rowHeight(scale: Metrics.factor))
-            .background(
-                menu.highlighted == index ? Palette.hover : Color.clear,
-                in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.45)
-        .onHover { inside in
-            if inside {
-                model.highlightRowMenu(index)
-            }
-        }
-        .menuItemAccessibility(
-            title: item.title, trailing: key.map(MenuAccessibility.spokenKey), selected: menu.highlighted == index,
-            focusOnOpen: index == openingFocus)
+        MenuCardRow(
+            title: item.title, key: item.key(in: model.keymap.preset), isHighlighted: menu.highlighted == index,
+            isEnabled: enabled, focusesOnOpen: index == openingFocus,
+            onHover: { model.highlightRowMenu(index) },
+            onChoose: {
+                // Taken at the click: another tab may come forward before the task runs.
+                let press: RowMenuPress? = model.rowMenuPress(item)
+                model.startRowMenu(press)
+            })
     }
 
     /// Handle a menu key.

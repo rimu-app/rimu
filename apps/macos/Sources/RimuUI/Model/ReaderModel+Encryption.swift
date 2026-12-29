@@ -22,6 +22,7 @@ extension ReaderModel {
         unsubscribePopover = nil
         translationMenu = nil
         inviteMenu = nil
+        messageMenu = nil
     }
 
     /// The subject from inside the open message's encryption, when it
