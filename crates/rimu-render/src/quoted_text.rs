@@ -143,20 +143,15 @@ impl OwnText {
     ///
     /// Inputs: the quote's pictures, each with the index in `words` where it
     /// has to be, whether the quote has text too, and where the passage
-    /// starts and ends. Pictures right before or after it can be outside it.
+    /// starts and ends. One right before or after the passage counts: it can
+    /// belong to its first or last words.
     fn has_pictures(&self, quoted: &[(usize, &Picture)], has_text: bool, passage: RangeInclusive<usize>) -> bool {
-        let is_same = |(own, quote): (&(usize, Picture), &(usize, &Picture))| {
+        let own: Vec<&(usize, Picture)> = self.pictures.iter().filter(|(at, _)| passage.contains(at)).collect();
+        let is_same = |(own, quote): (&&(usize, Picture), &(usize, &Picture))| {
             // One that is missing cannot be compared, only its place.
             own.0 == quote.0 && (own.1 == *quote.1 || (has_text && matches!(quote.1, Picture::Absent(_))))
         };
-        quoted.is_empty()
-            || (0..self.pictures.len()).any(|first| {
-                let (before, rest) = self.pictures.split_at(first);
-                rest.len() >= quoted.len()
-                    && rest.iter().zip(quoted).all(is_same)
-                    && before.last().is_none_or(|(at, _)| at <= passage.start())
-                    && rest.get(quoted.len()).is_none_or(|(at, _)| at >= passage.end())
-            })
+        quoted.is_empty() || (own.len() == quoted.len() && own.iter().zip(quoted).all(is_same))
     }
 
     /// Whether the addresses of a line stand where its words were found.
@@ -558,7 +553,7 @@ mod tests {
                     found_with_pictures(&format!("{introduction}{text}{quote}"), &format!("{text}{message}"))
                 };
                 assert!(found("<west>", "<west>") && found("<absent>", "<absent>"), "{text}");
-                assert!(found("<west>", "<west><east>"), "the other can be outside: {text}");
+                assert!(!found("<west>", "<west><east>") && !found("<west>", "<east><west>"), "{text}");
                 assert!(!found("<west>", "<east>") && !found("<west>", "") && !found("<absent>", ""), "{text}");
                 assert!(!found("<west><west>", "<west>") && !found("<west><east>", "<east><west>"), "{text}");
                 assert_eq!(found("<absent>", "<west>"), !text.is_empty(), "{text}");
@@ -572,7 +567,7 @@ mod tests {
     #[test]
     fn pictures_that_changed_places_keep_the_quote() {
         let message = "<logo>\nEntrance\n<west>\nExit\n<east>\nBye.";
-        for same in ["Entrance <west>\nExit <east>", "Entrance\n<west>\nExit", "Exit\n<east>", "Entrance\nExit"] {
+        for same in [message, "Entrance\nExit"] {
             assert!(found_with_pictures(same, message), "{same}");
         }
         for changed in [
@@ -581,10 +576,18 @@ mod tests {
             "Entrance <west>\nExit <west>",
             "Entrance <west><east>\nExit",
             "Entrance\nExit <east>",
+            "Entrance <west>\nExit",
+            // Whether the picture before or after belongs to it is not known.
+            "Entrance <west>\nExit <east>\nBye.",
+            "Exit <east>\nBye. <east>",
             "Entrance <west>\nExit <east>\nBye. <east>",
         ] {
             assert!(!found_with_pictures(changed, message), "{changed}");
         }
+        let message = "Entrance <west>\nExit <east>";
+        assert!(found_with_pictures(message, message));
+        assert!(!found_with_pictures("Entrance <west>\nExit", message), "the last one left out");
+        assert!(!found_with_pictures("Entrance\nExit <east>", message), "the first one left out");
         assert!(found_with_pictures("1. Entrance <west>\n2. Exit <east>", message), "a list");
         assert!(!found_with_pictures("1. Entrance <east>\n2. Exit <west>", message), "a list");
     }

@@ -439,4 +439,8 @@ fn pictures_that_changed_places_are_kept() {
     for (entrance, exit) in [("east@b", "west@b"), ("east@b", "east@b"), ("west@b", "west@b"), ("west@b", "north@b")] {
         assert!(has_plan(entrance, exit), "{entrance}, {exit}");
     }
+    let without_exit = "<p>Entrance <img src=\"cid:west@b\"></p><p>Exit</p>";
+    let reply = Body::Html(format!("<div>Updated.</div><blockquote type=\"cite\">{without_exit}</blockquote>"));
+    let copied = conversation(&[(&first, &shown), (&reply, &shown)]);
+    assert!(copied[1].contains("Exit"), "one left out: {}", copied[1]);
 }
