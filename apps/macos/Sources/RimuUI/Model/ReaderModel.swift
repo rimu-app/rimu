@@ -125,7 +125,7 @@ public final class ReaderModel {
                 find.reset()
             }
             tellNewest()
-            closeMessageMenuIfGone()
+            updateMessageMenu()
             if !isLoading {
                 let waiting: [CheckedContinuation<Void, Never>] = waitingForLoad
                 waitingForLoad = []

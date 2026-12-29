@@ -93,6 +93,45 @@ final class MessageMenuTests: XCTestCase {
         XCTAssertNil(reader.messageMenu)
     }
 
+    /// The line for the conversation comes and goes with its other messages;
+    /// a menu whose highlighted line goes closes.
+    func testLinesFollowTheConversation() async throws {
+        let app: CopyMarkdownApp = await CopyMarkdownApp.make(for: self)
+        let reader: ReaderModel = app.model.reader
+        func regroup(_ ids: [UInt64], threadId: Int64) async throws {
+            app.service.setThread(ids, threadId: threadId)
+            _ = await reader.reloadThread(row: try XCTUnwrap(reader.state.row), movedFrom: nil, isSeen: { true })
+        }
+        reader.toggleMessageMenu(for: 1)
+        reader.moveMessageMenuHighlight(by: 1)
+        reader.moveMessageMenuHighlight(by: 1)
+        XCTAssertEqual(reader.messageMenu?.highlightedItem, .print)
+        try await regroup([2, 3], threadId: 200)
+        XCTAssertEqual(reader.messageMenu?.entries, MessageMenu.entries(messageCount: 1))
+        XCTAssertEqual(reader.messageMenu?.highlightedItem, .print, "the highlight stays on its line")
+        try await regroup([2, 3], threadId: 100)
+        XCTAssertEqual(reader.messageMenu?.entries, MessageMenu.entries(messageCount: 3))
+        reader.highlightMessageMenu(1)
+        XCTAssertEqual(reader.messageMenu?.highlightedItem, .copyConversation)
+        try await regroup([2, 3], threadId: 200)
+        XCTAssertNil(reader.messageMenu)
+    }
+
+    /// The command palette takes the keys: the menu under it closes.
+    func testThePaletteClosesTheMenu() async throws {
+        let app: CopyMarkdownApp = await CopyMarkdownApp.make(for: self)
+        app.model.reader.toggleMessageMenu(for: 1)
+        await app.model.startFromMenu(.openCommandPalette)?.value
+        XCTAssertTrue(app.model.palette.isOpen)
+        XCTAssertNil(app.model.reader.messageMenu)
+        app.model.palette.close()
+        await app.model.openInNewTab(5)
+        let tab: MailTab = try XCTUnwrap(app.model.tabs.active)
+        tab.reader.toggleMessageMenu(for: 5)
+        app.model.openPalette()
+        XCTAssertNil(tab.reader.messageMenu)
+    }
+
     /// The arrows step over the separator and stop at the ends; the pointer never highlights it.
     func testHighlight() async throws {
         let app: CopyMarkdownApp = await CopyMarkdownApp.make(for: self)

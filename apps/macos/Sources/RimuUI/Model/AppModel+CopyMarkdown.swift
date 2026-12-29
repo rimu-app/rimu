@@ -13,8 +13,9 @@ extension AppModel {
     }
 
     /// Copy what was open when the command was given and say so. Nothing is
-    /// put on the clipboard when it fails, or when another copy was asked
-    /// for meanwhile.
+    /// put on the clipboard when it fails, also because the message or its
+    /// conversation could not be read, or when something else was copied
+    /// meanwhile, here or in another app.
     ///
     /// - Parameters:
     ///   - scope: One message or the conversation; a conversation of one
@@ -24,7 +25,12 @@ extension AppModel {
         guard let open else {
             return
         }
+        guard Self.isKnown(scope, in: open) else {
+            showFailure(MarkdownCopyText.failed)
+            return
+        }
         markdownCopies += 1
+        let clipboard: Int = environment.clipboardChanges()
         let copy: Int = markdownCopies
         let service: MailService = self.service
         let asked: MarkdownScope = Self.markdownScope(scope, of: open)
@@ -38,11 +44,30 @@ extension AppModel {
         guard copy == markdownCopies else {
             return
         }
+        guard copied == nil || clipboard == environment.clipboardChanges() else {
+            // What was copied since is newer.
+            return
+        }
         guard let copied, environment.copyText(copied.markdown) else {
             showFailure(MarkdownCopyText.failed)
             return
         }
         undo.announce(UndoOffer(kind: .copied, label: MarkdownCopyText.done(copied, scope: asked)))
+    }
+
+    /// Whether what is to be copied was read.
+    ///
+    /// - Parameters:
+    ///   - scope: What the command says.
+    ///   - open: What was open.
+    /// - Returns: `false` when `open` has another message or only a part instead.
+    private static func isKnown(_ scope: MarkdownCopyScope, in open: OpenTarget) -> Bool {
+        switch scope {
+        case .message:
+            return open.hasMessage
+        case .conversation:
+            return open.hasConversation
+        }
     }
 
     /// The messages the core is told about: all of the conversation, also

@@ -1013,9 +1013,11 @@ public final class AppModel {
         case .printConversation:
             await printOpen(.conversation, of: target.open)
         case .copyMessageMarkdown:
-            await copyMarkdown(.message, of: target.open)
+            // A source window shows no mail to copy as Markdown.
+            await copyMarkdown(.message, of: target.sourceWindow == nil ? target.open : nil)
         case .copyConversationMarkdown:
-            await copyMarkdown(.conversation, of: target.open)
+            // A source window shows no mail to copy as Markdown.
+            await copyMarkdown(.conversation, of: target.sourceWindow == nil ? target.open : nil)
         case .saveSearch:
             beginSavingSearch()
         case .filterUnread:

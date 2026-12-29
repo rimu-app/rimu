@@ -98,7 +98,7 @@ extension AppModel {
     /// - Parameter command: The command.
     /// - Returns: `false` when it must not run.
     func menuAccepts(_ command: MailCommand) -> Bool {
-        guard accepts(command), !isBehindComposeWindow(command) else {
+        guard accepts(command), !isBehindComposeWindow(command), !isForMailBehindSource(command) else {
             return false
         }
         if Self.needsNoMail(command) || command == .openCommandPalette || sources.focused != nil {

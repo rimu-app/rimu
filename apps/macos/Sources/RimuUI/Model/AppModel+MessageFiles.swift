@@ -124,6 +124,15 @@ extension AppModel {
         }
     }
 
+    /// Whether a command would copy the mail behind the source window that
+    /// has the keyboard: that is not what the user looks at.
+    ///
+    /// - Parameter command: The command.
+    /// - Returns: `true` for the two that copy as Markdown, with a source window in front.
+    func isForMailBehindSource(_ command: MailCommand) -> Bool {
+        sources.focused != nil && (command == .copyMessageMarkdown || command == .copyConversationMarkdown)
+    }
+
     /// Carry out a source command for the source window that has the
     /// keyboard: save its message, or switch its view.
     ///

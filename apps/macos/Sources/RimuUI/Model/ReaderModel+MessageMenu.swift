@@ -50,11 +50,23 @@ extension ReaderModel {
         messageMenu?.highlighted = MessageMenu.highlight(after: menu.highlighted, by: delta, in: menu.entries)
     }
 
-    /// Close the "More" menu once its message is collapsed or left the conversation.
-    func closeMessageMenuIfGone() {
-        guard let menu = messageMenu, !state.messages.contains(where: { $0.id == menu.messageID && $0.isExpanded }) else {
+    /// Have the "More" menu follow the conversation: its lines are those for
+    /// the messages there now, with the highlight on the same one. It closes
+    /// once its message is collapsed or gone, or its highlighted line is.
+    func updateMessageMenu() {
+        guard let menu = messageMenu else {
             return
         }
-        messageMenu = nil
+        guard state.messages.contains(where: { $0.id == menu.messageID && $0.isExpanded }) else {
+            messageMenu = nil
+            return
+        }
+        let entries: [MessageMenuEntry] = MessageMenu.entries(messageCount: state.messages.count)
+        guard entries != menu.entries else {
+            return
+        }
+        messageMenu = menu.highlightedItem.flatMap { entries.firstIndex(of: .item($0)) }.map {
+            MessageMenuState(messageID: menu.messageID, entries: entries, highlighted: $0)
+        }
     }
 }

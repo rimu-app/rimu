@@ -49,7 +49,8 @@ struct CopyMarkdownApp {
             environment: AppEnvironment(
                 preferences: preferences, dock: NoDockBadge(), notifications: NoNotifications(),
                 isAppActive: { false }, activateApp: {}, printer: desk, savePanel: desk, folderPanel: desk,
-                copyText: { PlainTextPasteboard.write($0, to: pasteboard) }))
+                copyText: { PlainTextPasteboard.write($0, to: pasteboard) },
+                clipboardChanges: { pasteboard.changeCount }))
         await model.loadInitialState()
         await model.selectMailbox(10)
         if let open {

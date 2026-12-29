@@ -196,6 +196,47 @@ final class CopyMarkdownTests: XCTestCase {
         XCTAssertEqual(app.toast, "Message copied as Markdown")
     }
 
+    /// What was copied by hand while the text was made stays, and no toast says otherwise.
+    func testANewerCopyByHandStays() async throws {
+        let app: CopyMarkdownApp = await CopyMarkdownApp.make(for: self)
+        let held: HeldCall = HeldCall()
+        app.service.copiedMarkdownStore.hold(held)
+        let slow: Task<Void, Never> = Task { await app.model.perform(.copyConversationMarkdown) }
+        try await QuickReplyFixtures.waitUntil { held.isWaiting }
+        XCTAssertTrue(PlainTextPasteboard.write("newer selection", to: app.pasteboard))
+        held.release()
+        await slow.value
+        XCTAssertEqual(app.copied, "newer selection")
+        XCTAssertNil(app.toast)
+        XCTAssertNil(app.model.errorToast)
+    }
+
+    /// While the conversation could not be read, nothing else is copied in its place.
+    func testAConversationThatCouldNotBeReadIsNotCopied() async throws {
+        let app: CopyMarkdownApp = await CopyMarkdownApp.make(for: self, open: nil)
+        app.service.threadMessagesHook = { throw RimuError.Storage(message: "busy") }
+        await app.model.openChild(row: 1, message: 2)
+        for command in commands {
+            await app.model.perform(command)
+            XCTAssertEqual(app.model.errorToast, .folderFailed("Could not copy the message"))
+        }
+        await app.model.open(4)
+        await app.model.open(1)
+        await app.model.perform(.copyConversationMarkdown)
+        XCTAssertEqual(app.scopes, [])
+        XCTAssertEqual(app.copied, "before")
+        XCTAssertNil(app.toast)
+        await app.model.perform(.copyMessageMarkdown)
+        XCTAssertEqual(app.copied, "message 1", "the message that is shown")
+
+        app.service.threadMessagesHook = nil
+        await app.model.openChild(row: 1, message: 2)
+        await app.model.perform(.copyMessageMarkdown)
+        XCTAssertEqual(app.copied, "message 2")
+        await app.model.perform(.copyConversationMarkdown)
+        XCTAssertEqual(app.copied, "conversation 3, 2, 1: Subject 1")
+    }
+
     // MARK: The toasts
 
     /// Every text, word for word as drawn.
@@ -241,6 +282,27 @@ final class CopyMarkdownTests: XCTestCase {
         app.model.tabs.selectMailbox()
         await app.model.perform(.copyMessageMarkdown)
         XCTAssertEqual(app.copied, "message 4")
+    }
+
+    /// A source window has nothing to copy as Markdown, and the mail behind it is not meant.
+    func testNothingIsCopiedFromASourceWindow() async throws {
+        let app: CopyMarkdownApp = await CopyMarkdownApp.make(for: self, open: 4)
+        await app.model.perform(.showRawMessage)
+        let window: MessageSourceModel = try XCTUnwrap(app.model.sources.windows.first)
+        await app.model.open(1)
+        app.model.sources.focus(window.id)
+        for command in commands {
+            XCTAssertFalse(app.model.menuAccepts(command))
+            await app.model.perform(command)
+        }
+        XCTAssertEqual(app.scopes, [])
+        XCTAssertEqual(app.copied, "before")
+        app.model.sources.blur(window.id)
+        for command in commands {
+            XCTAssertTrue(app.model.menuAccepts(command))
+        }
+        await app.model.perform(.copyMessageMarkdown)
+        XCTAssertEqual(app.copied, "message 1")
     }
 
     /// A message opened from a file is copied like any other.

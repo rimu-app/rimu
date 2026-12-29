@@ -14,6 +14,11 @@ struct OpenTarget {
     let messages: [MessageRow]
     /// The message a reply would answer, or the one whose menu the command was chosen in.
     let message: MessageRow
+    /// Whether `message` is the one meant; `false` when that could not be
+    /// read and the row's own stands in for it.
+    let hasMessage: Bool
+    /// Whether `messages` is the whole conversation, as far as is known.
+    let hasConversation: Bool
     /// The translations messages are shown in, by message; none for one shown as it was written.
     let translations: [UInt64: MarkdownTranslation]
     /// The messages whose remote images are loaded on screen.
@@ -31,8 +36,9 @@ extension AppModel {
         let shown: ReaderModel = activeReader
         let isShown: Bool = shown.state.row?.id == row.id
         let messages: [ThreadMessage] = isShown ? shown.state.messages : []
-        let message: MessageRow = messages.first { $0.id == shown.replyTargetID }?.message ?? row
-        return openTarget(row: row, messages: messages, message: message, in: shown)
+        let wanted: UInt64? = isShown ? shown.replyTargetID : row.id
+        let message: MessageRow = messages.first { $0.id == wanted }?.message ?? row
+        return openTarget(row: row, messages: messages, message: message, hasMessage: message.id == wanted, in: shown)
     }
 
     /// What is open in a reader, with one of its messages as the one a
@@ -46,7 +52,7 @@ extension AppModel {
         guard let row = shown.state.row, let message = shown.state.messages.first(where: { $0.id == messageID }) else {
             return nil
         }
-        return openTarget(row: row, messages: shown.state.messages, message: message.message, in: shown)
+        return openTarget(row: row, messages: shown.state.messages, message: message.message, hasMessage: true, in: shown)
     }
 
     /// The subject a reader shows in place of its row's own: translated, or
@@ -64,17 +70,19 @@ extension AppModel {
     ///   - row: The conversation or message.
     ///   - messages: Its messages as the reader has them, oldest first; none while it shows something else.
     ///   - message: The message a command for one is about.
+    ///   - hasMessage: Whether that is the message meant.
     ///   - shown: The reader.
     /// - Returns: The target.
     private func openTarget(
-        row: MessageRow, messages: [ThreadMessage], message: MessageRow, in shown: ReaderModel
+        row: MessageRow, messages: [ThreadMessage], message: MessageRow, hasMessage: Bool, in shown: ReaderModel
     ) -> OpenTarget {
         let translations: [(UInt64, MarkdownTranslation)] = messages.compactMap { message in
             message.shownTranslation.map { (message.id, $0) }
         }
         return OpenTarget(
             row: row, subject: (messages.isEmpty ? nil : subjectInPlaceOfRow(in: shown)) ?? row.subject,
-            messages: messages.map(\.message), message: message,
+            messages: messages.map(\.message), message: message, hasMessage: hasMessage,
+            hasConversation: messages.isEmpty ? row.threadCount <= 1 : shown.newestMessageID != nil,
             translations: Dictionary(translations, uniquingKeysWith: { first, _ in first }),
             remoteAllowed: shown.remoteAllowed,
             attachments: shown.state.messages.first { $0.id == message.id }?.details?.attachments ?? [])

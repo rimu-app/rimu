@@ -3,8 +3,11 @@ import RimuCore
 
 /// The command palette's entries and running them.
 extension AppModel {
-    /// Open the palette with entries for the current context.
+    /// Open the palette with entries for the current context. A message's
+    /// "More" menu under it closes: the palette takes the keys.
     public func openPalette() {
+        reader.closeMessageMenu()
+        tabs.active?.reader.closeMessageMenu()
         let context: String? = actionRow.map { "Actions for “\(MessageFormatting.subject(of: $0))”" }
         palette.open(entries: paletteEntries(), context: context)
     }
