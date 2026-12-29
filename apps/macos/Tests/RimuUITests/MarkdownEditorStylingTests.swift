@@ -183,6 +183,55 @@ final class MarkdownEditorStylingTests: XCTestCase {
         XCTAssertEqual(textView.backgroundColor.alphaComponent, 0)
     }
 
+    /// Put a rich text list in place of the `@`, as Writing Tools do.
+    ///
+    /// - Parameter textView: The editor.
+    private func putInList(_ textView: NSTextView) throws {
+        let paragraph: NSMutableParagraphStyle = NSMutableParagraphStyle()
+        paragraph.textLists = [NSTextList(markerFormat: .decimal, options: 0)]
+        let range: NSRange = (textView.string as NSString).range(of: "@")
+        XCTAssertTrue(textView.shouldChangeText(in: range, replacementString: Self.list))
+        try XCTUnwrap(textView.textStorage).replaceCharacters(
+            in: range, with: NSAttributedString(string: Self.list, attributes: [.paragraphStyle: paragraph]))
+        textView.didChangeText()
+        Self.spin()
+    }
+
+    /// A list with tabs around its numbers.
+    private static let list: String = "\t1.\tIs the pond open?\n\t2.\tCan we go by bus?"
+
+    /// A list of Writing Tools is Markdown in the draft at once and in the
+    /// editor when they are done, and Undo brings no tabs to the draft.
+    func testListsOfWritingToolsBecomeMarkdown() throws {
+        let markdown: String = "Hello\n\n1. Is the pond open?\n2. Can we go by bus?\n\nSam"
+        for styles in [true, false] {
+            let draft: Draft = Draft(text: "Hello\n\n@\n\nSam")
+            let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+            try putInList(textView)
+            XCTAssertEqual(draft.text, markdown)
+            XCTAssertEqual(textView.string, "Hello\n\n\(Self.list)\n\nSam", "theirs until they are done")
+
+            if #available(macOS 15.0, *) {
+                try XCTUnwrap(textView.delegate as? MarkdownEditor.Coordinator).textViewWritingToolsDidEnd(textView)
+                Self.spin()
+                XCTAssertEqual(textView.string, markdown)
+                XCTAssertEqual(draft.text, markdown)
+                textView.undoManager?.undo()
+                XCTAssertEqual(textView.string, "Hello\n\n\(Self.list)\n\nSam")
+                XCTAssertEqual(draft.text, markdown, "the draft never has the tabs")
+            }
+        }
+    }
+
+    /// The start of a list line that was edited stays as it was left.
+    func testAnEditedListStartStays() throws {
+        let draft: Draft = Draft(text: "@")
+        let textView: MarkdownEditor.MarkdownTextView = try editor(draft)
+        try putInList(textView)
+        textView.insertText("0", replacementRange: NSRange(location: 2, length: 0))
+        XCTAssertEqual(draft.text, "\t10.\tIs the pond open?\n2. Can we go by bus?")
+    }
+
     /// Zen's larger body scales the heading (22 at 18) and the code (17 at 18).
     func testFontsScaleWithTheBody() {
         let zen: NSFont = Typography.zenEditorFont()
