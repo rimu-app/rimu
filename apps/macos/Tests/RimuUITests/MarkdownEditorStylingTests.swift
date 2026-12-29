@@ -236,6 +236,7 @@ final class MarkdownEditorStylingTests: XCTestCase {
             ("@\nThanks, Sam", "1. Is the pond open?\n2. Can we go by bus?\n\nThanks, Sam"),
             ("Two questions\n@", "Two questions\n\n1. Is the pond open?\n2. Can we go by bus?"),
             ("Two\n@\nThanks", "Two\n\n1. Is the pond open?\n2. Can we go by bus?\n\nThanks"),
+            ("@\n\tThanks\tSam", "1. Is the pond open?\n2. Can we go by bus?\n\n\tThanks\tSam"),
             ("1. Hello\n@\n3. Bye", "1. Hello\n1. Is the pond open?\n2. Can we go by bus?\n3. Bye"),
         ]
         for styles in [true, false] {
@@ -276,6 +277,18 @@ final class MarkdownEditorStylingTests: XCTestCase {
             Self.spin()
             XCTAssertEqual(textView.string, markdown)
             XCTAssertEqual(draft.text, markdown)
+        }
+    }
+
+    /// An inner line belongs to the item before it also when that one has
+    /// more lines of its own.
+    func testAnInnerListArrivesAfterMoreLinesOfItsItem() throws {
+        for styles in [true, false] {
+            let draft: Draft = Draft(text: "@\n    Additional detail\n#")
+            let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+            try putInList(textView, "\t10.\tOuter")
+            try putInList(textView, "\t◦\tInner", formats: [.decimal, .circle], at: "#")
+            XCTAssertEqual(draft.text, "10. Outer\n\n    Additional detail\n\n    - Inner")
         }
     }
 

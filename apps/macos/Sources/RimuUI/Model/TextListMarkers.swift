@@ -12,26 +12,64 @@ public struct TextListMarkers {
 
     /// Start inside a list that is Markdown already.
     ///
-    /// - Parameter earlier: The text before the list's next line. The items at
-    ///   its end, blank lines aside, are those the next line may be in.
+    /// - Parameter earlier: The text before the list's next line. The next
+    ///   line may be in the items still open at its end.
     public init(after earlier: String) {
-        // Where the text of each enclosing item starts, the innermost first.
+        // Where the text of each open item starts, the outermost first.
         var starts: [Int] = []
-        var indent: Int = .max
-        for line in earlier.split(separator: "\n", omittingEmptySubsequences: true).reversed() where !Self.isBlank(line) {
-            guard indent > 0, let item = line.prefixMatch(of: Self.markdownItem) else {
-                break
+        var isAfterBlank: Bool = true
+        for line in Self.lastBlock(of: earlier) {
+            if Self.isBlank(line) {
+                isAfterBlank = true
+                continue
             }
-            if item.1.count < indent {
-                indent = item.1.count
+            let indent: Int = Self.indent(of: line)
+            if let item = line.prefixMatch(of: Self.markdownItem) {
+                starts.removeAll { $0 > indent }
                 starts.append(item.0.count)
+            } else if isAfterBlank || Self.startsBlock(line) {
+                starts.removeAll { $0 > indent }
             }
+            // Any other line goes on with the paragraph before it, however it is indented.
+            isAfterBlank = false
         }
         var outer: Int = 0
-        for start in starts.reversed() {
+        for start in starts {
             widths.append(start - outer)
             outer = start
         }
+    }
+
+    /// The lines at the end of a text that can tell which items are open.
+    ///
+    /// - Parameter text: The text.
+    /// - Returns: Its lines after the last one that is in no list for certain:
+    ///   one at the margin that is no item and has a blank line before it.
+    private static func lastBlock(of text: String) -> [Substring] {
+        let lines: [Substring] = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let last: Int? = lines.indices.last { index in
+            guard let first = lines[index].first, !first.isWhitespace, index == 0 || isBlank(lines[index - 1]) else {
+                return false
+            }
+            return lines[index].prefixMatch(of: markdownItem) == nil
+        }
+        return Array(lines[(last ?? 0)...])
+    }
+
+    /// How far a line is indented.
+    ///
+    /// - Parameter line: The line.
+    /// - Returns: The columns before its text, with tab stops every four.
+    private static func indent(of line: Substring) -> Int {
+        line.prefix { $0 == " " || $0 == "\t" }.reduce(0) { $1 == "\t" ? ($0 / 4 + 1) * 4 : $0 + 1 }
+    }
+
+    /// Whether a line starts a heading, a quote or a code block, which ends the paragraph before it.
+    ///
+    /// - Parameter line: The line.
+    /// - Returns: True when it does.
+    private static func startsBlock(_ line: Substring) -> Bool {
+        line.prefixMatch(of: #/\s*(?:\#{1,6}\s|>|```|~~~)/#) != nil
     }
 
     /// A Markdown list item up to its text: the indent, the marker and the spaces after it.
@@ -52,7 +90,12 @@ public struct TextListMarkers {
     /// - Parameter line: The line.
     /// - Returns: True when it starts with a marker.
     public static func isItem(_ line: String) -> Bool {
-        line.prefixMatch(of: markdownItem) != nil || line.prefixMatch(of: richItem) != nil
+        line.prefixMatch(of: markdownItem) != nil || line.prefixMatch(of: richMarker) != nil
+    }
+
+    /// A bullet or a number between tabs, and not a word of an indented line.
+    private static var richMarker: Regex<Substring> {
+        #/\t+(?:[0-9A-Za-z]{1,9}[.)]|[^\w\s])\t/#
     }
 
     /// The start of a rich text list's line: tabs, the bullet or number, and a tab.

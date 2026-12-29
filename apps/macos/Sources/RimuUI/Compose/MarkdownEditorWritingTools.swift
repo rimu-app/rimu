@@ -32,11 +32,21 @@ extension MarkdownEditor.Coordinator {
         guard !edits.isEmpty else {
             return textView.string
         }
-        let text: NSMutableString = NSMutableString(string: textView.string)
+        return Self.text(textView.string, with: edits)
+    }
+
+    /// A text with some of its ranges replaced.
+    ///
+    /// - Parameters:
+    ///   - text: The text.
+    ///   - edits: The ranges, in text order, and what to put there.
+    /// - Returns: The new text.
+    private static func text(_ text: String, with edits: [(range: NSRange, markdown: String)]) -> String {
+        let result: NSMutableString = NSMutableString(string: text)
         for edit in edits.reversed() {
-            text.replaceCharacters(in: edit.range, with: edit.markdown)
+            result.replaceCharacters(in: edit.range, with: edit.markdown)
         }
-        return text as String
+        return result as String
     }
 
     /// Find the lines of rich text lists among the edited ones, before the
@@ -130,7 +140,7 @@ extension MarkdownEditor.Coordinator {
             let location: Int = found.range.location
             var blank: String = ""
             if index == 0 || !TextListMarkers.isBlank(text.substring(with: NSRange(location: next, length: location - next))) {
-                markers = TextListMarkers(after: text.substring(to: location))
+                markers = TextListMarkers(after: Self.text(text.substring(to: location), with: edits))
                 if location > 0, needsBlank(text.substring(with: text.paragraphRange(for: NSRange(location: location - 1, length: 0)))) {
                     blank = "\n"
                 }
