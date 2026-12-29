@@ -1,3 +1,4 @@
+import RimuCore
 import XCTest
 
 @testable import RimuUI
@@ -14,7 +15,7 @@ final class TextListMarkersTests: XCTestCase {
             guard let start = markers.next(line, levels: levels) else {
                 return line
             }
-            return start.markdown + (line as NSString).substring(from: start.length)
+            return String(repeating: " ", count: start.indent) + start.marker + (line as NSString).substring(from: start.length)
         }
     }
 
@@ -38,53 +39,34 @@ final class TextListMarkersTests: XCTestCase {
     /// A line inside a list that is Markdown already is indented to the
     /// text of the item it belongs to.
     func testListsGoOnAfterMarkdown() {
-        let cases: [(earlier: String, levels: [Bool], markdown: String)] = [
-            ("10. Outer\n", [true, false], "    - "), ("10. Outer\n\n", [true, false], "    - "),
-            ("- Outer\n", [false, false], "  - "), ("10. Outer\n    - Inner\n", [true, false, false], "      - "),
-            ("10. Outer\n    - Inner\n", [true, false], "    - "), ("10. Outer\n    - Inner\n", [false], "- "),
-            ("1. One\nHello\n", [true, false], "   - "), ("", [true, false], "   - "),
-            // Lines that go on with an item, and ones that end the list.
-            ("10. Outer\n    More\n", [true, false], "    - "), ("10. Outer\nMore\n", [true, false], "    - "),
-            ("10. Outer\n\n    More\n\n", [true, false], "    - "), ("10. Outer\n\tMore\n", [true, false], "    - "),
-            ("10. Outer\n    - Inner\n\n    More\n", [true, false, false], "      - "),
-            ("10. Outer\n\nMore\n", [true, false], "   - "), ("10. Outer\n# More\n", [true, false], "   - "),
-            ("10. Outer\n\nMore\n\n- Other\n", [false, false], "  - "),
-            ("10. Outer\n***\nMore\n", [true, false], "   - "), ("10. Outer\n---\nMore\n", [true, false], "   - "),
-            ("10. Outer\n* * *\nMore\n", [true, false], "   - "), ("10. Outer\n___\n", [true, false], "   - "),
-            ("10. Outer\n    ---\n    More\n", [true, false], "    - "), ("10. Outer\n--\n", [true, false], "    - "),
+        let cases: [(earlier: String, levels: [Bool], indent: Int)] = [
+            ("10. Outer\n", [true, false], 4), ("10.\tOuter\n", [true, false], 4), ("100.\tOuter\n", [true, false], 8),
+            ("- Outer\n", [false, false], 2), ("10. Outer\n    - Inner\n", [true, false, false], 6),
+            ("10. Outer\n    - Inner\n", [true, false], 4), ("10. Outer\n    - Inner\n", [false], 0),
+            ("10. Outer\n    More\n", [true, false], 4), ("10. Outer\n\nMore\n", [true, false], 3),
+            ("10. Outer\n#\n", [true, false], 3), ("10. Outer\n---\n", [true, false], 3), ("", [true, false], 3),
+            ("10. Outer\n", [true, false, false], 6),
         ]
-        for (earlier, levels, markdown) in cases {
-            var markers: TextListMarkers = TextListMarkers(after: earlier)
-            XCTAssertEqual(markers.next("\t◦\tInner", levels: levels)?.markdown, markdown, "\(earlier) \(levels)")
+        for (earlier, levels, indent) in cases {
+            var markers: TextListMarkers = TextListMarkers(in: openListItems(markdown: earlier))
+            XCTAssertEqual(markers.next("\t◦\tInner", levels: levels)?.indent, indent, "\(earlier) \(levels)")
         }
     }
 
     /// The indent of a line that is Markdown is worked out again.
     func testAWrittenLineIsIndentedAgain() {
         var markers: TextListMarkers = TextListMarkers()
-        XCTAssertEqual(markers.next("\t10.\tOuter", levels: [true])?.markdown, "10. ")
-        let inner: (length: Int, markdown: String)? = markers.next("   - Inner", levels: [true, false])
-        XCTAssertEqual(inner?.markdown, "    - ")
+        XCTAssertEqual(markers.next("\t10.\tOuter", levels: [true])?.marker, "10. ")
+        let inner: (length: Int, indent: Int, marker: String)? = markers.next("   - Inner", levels: [true, false])
+        XCTAssertEqual(inner?.indent, 4)
+        XCTAssertEqual(inner?.marker, "- ")
         XCTAssertEqual(inner?.length, 5)
-        XCTAssertEqual(markers.next("     2. Innermost", levels: [true, false, true])?.markdown, "      2. ")
-    }
-
-    /// Lines between two of a list keep it open or end it.
-    func testLinesBetweenItems() {
-        for (between, isOpen) in [
-            ("", true), ("\n", true), ("More\n", true), ("    More\n", true), ("\n    More\n", true),
-            ("\nMore\n", false), ("---\n", false), ("\nMore\n- Other\n", false), ("11. Next\n", false),
-            ("    - Inner\n", true),
-        ] {
-            var markers: TextListMarkers = TextListMarkers()
-            _ = markers.next("\t10.\tOuter", levels: [true])
-            XCTAssertEqual(markers.skip(between), isOpen, between)
-        }
+        XCTAssertEqual(markers.next("     2. Innermost", levels: [true, false, true])?.indent, 6)
     }
 
     /// Items are told from other lines.
     func testItems() {
-        for item in ["- One", "* One", "  + One", "1. One", "12) One", "\t1.\tOne", "\t\t•\tOne", "\ta)\tOne", "\tiv.\tOne"] {
+        for item in ["- One", "* One", "  + One", "1. One", "12) One", "\t1.\tOne", "\t\t•\tOne", "\ta)\tOne", "\tiv.\tOne", "10.\tOne"] {
             XCTAssertTrue(TextListMarkers.isItem(item), item)
         }
         for other in ["", "One", "-One", "1.5 km", "\tOne", "2026 was good", "**One**", "\tThanks\tSam", "\tA\tB", "---", "- - -", "* * *"] {

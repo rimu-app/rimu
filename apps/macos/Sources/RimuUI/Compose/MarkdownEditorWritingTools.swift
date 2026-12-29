@@ -1,4 +1,5 @@
 import AppKit
+import RimuCore
 
 // Lists that Writing Tools put into the text of a message. They come as rich
 // text lists, with tabs around the bullets and numbers, which Markdown reads
@@ -153,17 +154,25 @@ extension MarkdownEditor.Coordinator {
         }
         var edits: [ListEdit] = []
         var markers: TextListMarkers = TextListMarkers()
-        // Up to where `markers` has gone, and whether a line put in is in the list there.
+        // Up to where `markers` has gone, and whether it is in a line put in now.
         var position: Int = 0
         var isListNew: Bool = false
+        // Where the markers put in now are in the new text, and how much longer that is so far.
+        var putIn: Set<Int> = []
+        var growth: Int = 0
         for (index, found) in starts.enumerated() {
             let location: Int = found.range.location
-            let gap: String = text.substring(with: NSRange(location: position, length: location - position))
-            let isOpen: Bool = markers.skip(gap)
-            isListNew = isListNew && isOpen
-            let isBesideText: Bool = position == 0 || !TextListMarkers.isBlank(gap)
-            position = location
             // A line written before stays, unless a line put in now may be the one it is in.
+            if found.start.isWritten, putIn.isEmpty {
+                continue
+            }
+            let isBesideText: Bool =
+                position == 0 || !TextListMarkers.isBlank(text.substring(with: NSRange(location: position, length: location - position)))
+            if isBesideText {
+                let items: [OpenListItem] = openListItems(markdown: Self.text(text.substring(to: location), with: edits))
+                markers = TextListMarkers(in: items)
+                isListNew = items.contains { putIn.contains(Int($0.start)) }
+            }
             guard isListNew || !found.start.isWritten,
                 let marker = markers.next(found.start.original, levels: found.start.levels)
             else {
@@ -176,10 +185,13 @@ extension MarkdownEditor.Coordinator {
             {
                 blank = "\n"
             }
-            if marker.markdown != found.start.original {
+            let markdown: String = String(repeating: " ", count: marker.indent) + marker.marker
+            putIn.insert(location + growth + (blank as NSString).length + marker.indent)
+            if markdown != found.start.original {
                 let note: MarkdownListStart? = found.start.levels.count > 1
-                    ? MarkdownListStart(original: marker.markdown, levels: found.start.levels, isWritten: true) : nil
-                edits.append(ListEdit(range: found.range, markdown: blank + marker.markdown, note: note))
+                    ? MarkdownListStart(original: markdown, levels: found.start.levels, isWritten: true) : nil
+                edits.append(ListEdit(range: found.range, markdown: blank + markdown, note: note))
+                growth += (blank + markdown as NSString).length - found.range.length
             }
             guard !found.start.isWritten else {
                 continue
@@ -190,7 +202,7 @@ extension MarkdownEditor.Coordinator {
                 needsBlank(text.substring(with: text.paragraphRange(for: NSRange(location: position, length: 0))))
             {
                 edits.append(ListEdit(range: NSRange(location: position, length: 0), markdown: "\n"))
-                markers.skip("\n")
+                growth += 1
             }
         }
         return edits

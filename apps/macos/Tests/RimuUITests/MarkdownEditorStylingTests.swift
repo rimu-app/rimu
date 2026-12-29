@@ -361,6 +361,29 @@ final class MarkdownEditorStylingTests: XCTestCase {
         }
     }
 
+    /// An inner line after an item with a tab behind its number, and one
+    /// after a heading without text, which belongs to no item before it.
+    func testInnerListsFollowTheMarkdownBeforeThem() throws {
+        for styles in [true, false] {
+            let tabbed: Draft = Draft(text: "10.\tOuter\n%")
+            try putInList(try editor(tabbed, styles: styles), "\t◦\tInner", formats: [.decimal, .circle], at: "%")
+            XCTAssertEqual(tabbed.text, "10.\tOuter\n    - Inner")
+
+            let draft: Draft = Draft(text: "9. Previous\n@\n    - Existing\n#\n%")
+            let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+            let coordinator: MarkdownEditor.Coordinator = try XCTUnwrap(textView.delegate as? MarkdownEditor.Coordinator)
+            for (list, formats, sign) in [
+                ("\t◦\tInner", [NSTextList.MarkerFormat.decimal, .circle], "%"), ("\t10.\tOuter", [.decimal], "@"),
+            ] {
+                try putInList(textView, list, formats: formats, at: sign)
+                coordinator.writeListStarts(in: textView)
+                Self.spin()
+            }
+            XCTAssertEqual(textView.string, "9. Previous\n10. Outer\n    - Existing\n#\n\n   - Inner")
+            XCTAssertEqual(draft.text, textView.string)
+        }
+    }
+
     /// After Undo, two items are joined into one line: the start inside the
     /// line is text, and the draft goes on following the editor.
     func testItemsAreJoinedAfterUndo() throws {

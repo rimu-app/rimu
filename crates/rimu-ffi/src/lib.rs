@@ -22,6 +22,7 @@ mod logos;
 mod lost_undos;
 mod message_source;
 mod oauth_sources;
+mod open_items;
 mod outgoing_signing;
 mod pasted_html;
 mod recipient_name;
@@ -71,6 +72,7 @@ pub use invite::{InviteAnswer, InviteCard, InviteReply, InviteState, InviteTime,
 pub use logos::{sender_logo_domain, SenderLogo, SenderLogoSource, SenderLogoState};
 pub use lost_undos::{LostUndoAction, LostUndoInfo};
 pub use message_source::HeaderLine;
+pub use open_items::{open_list_items, OpenListItem};
 pub use outgoing_signing::OutgoingSigning;
 pub use recipient_name::RecipientNameInfo;
 pub use rules::{

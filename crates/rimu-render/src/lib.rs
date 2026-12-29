@@ -23,6 +23,7 @@ mod images;
 mod links;
 mod markdown;
 mod matches;
+mod open_items;
 mod pasted;
 mod quotes;
 mod remote;
@@ -40,6 +41,7 @@ pub use draft_markdown::{html_to_markdown, DraftImage, DraftMarkdown};
 pub use links::{clean_link, CleanedLink, TRACKING_PARAMETERS, TRACKING_PARAMETER_PREFIXES};
 pub use markdown::{markdown_preview, markdown_to_email, EmailBody};
 pub use matches::MatchFinder;
+pub use open_items::{open_list_items, OpenListItem};
 pub use pasted::pasted_tables_markdown;
 pub use quotes::{Quotes, QUOTE_CLOSE, QUOTE_OPEN_PREFIX, QUOTE_OPEN_SUFFIX, QUOTE_OPEN_SUFFIX_SHOWN};
 
