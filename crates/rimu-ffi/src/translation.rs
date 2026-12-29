@@ -554,6 +554,22 @@ Content-Type: text/html; charset=utf-8\r\n\r\n<p>Привет! Скинула <b
     }
 
     #[test]
+    fn a_traditional_chinese_message_needs_the_traditional_model() {
+        let (_dir, rimu, _doc) = with_russian_mail();
+        // The plain-text alternative says nothing about the mail's language.
+        let raw = "Message-ID: <2@x>\r\nSubject: Notice\r\n\
+Content-Type: multipart/alternative; boundary=B\r\n\r\n\
+--B\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nYour program does not show HTML messages.\r\n\
+--B\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+<p>親愛的客戶：閣下的服務計劃期限即將屆滿，我們會自動續約。</p>\r\n--B--\r\n";
+        let message = rimu.open_message_file(raw.as_bytes().to_vec()).unwrap().id;
+
+        let language = rimu.message_language(message).unwrap().unwrap();
+        assert_eq!(language, "zh_hant");
+        assert_eq!(rimu.translation_need(language, "en".into()).unwrap().missing, ["zh_hant-en"]);
+    }
+
+    #[test]
     fn a_translation_that_fails_is_an_error_not_an_untranslated_body() {
         let (_dir, rimu, doc) = with_russian_mail();
         rimu.set_translator(Arc::new(Swap { fail: true, ..Swap::default() }));

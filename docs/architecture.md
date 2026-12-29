@@ -529,7 +529,8 @@ no C++ toolchain, and the app offers no translation.
 `crates/rimu-translate/catalog.json` lists Mozilla's models with their hashes.
 Each translates to or from English, so other pairs take two steps. A model is
 downloaded only when the user asks for its language, from a mirror whose
-addresses stay valid (`rimu-app/translation-models`).
+addresses stay valid (`rimu-app/translation-models`). Traditional and Simplified
+Chinese have a model each.
 
 Translation works on the sanitized HTML, so everything under
 [Rendering](#rendering) applies to it. Translated text is kept in memory only.

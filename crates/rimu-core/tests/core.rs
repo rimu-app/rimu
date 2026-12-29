@@ -387,6 +387,39 @@ fn a_translated_render_changes_the_words_and_nothing_else() {
 }
 
 #[test]
+fn the_text_that_tells_the_language_is_the_one_shown() {
+    let (_dir, core, inbox, ..) = fixture();
+    let html =
+        "<html><head><title>Notice</title></head><body>親愛的客戶：<br>閣下的服務計劃期限即將屆滿。</body></html>";
+    let stub = "Your program does not show HTML messages. Please read this notice on our website.";
+    for (index, plain) in ["", stub].into_iter().enumerate() {
+        let mail = format!(
+            "Message-ID: <shown{index}@x>\r\nSubject: Notice\r\n\
+Content-Type: multipart/alternative; boundary=B\r\n\r\n\
+--B\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{plain}\r\n\
+--B\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{html}\r\n--B--\r\n"
+        );
+        let notice = core.ingest(&at(inbox, 60 + index as u32, Flags::default()), mail.as_bytes()).unwrap();
+        assert!(core.render_message(notice.doc_id, false).unwrap().document.contains("親愛的客戶"));
+
+        let text = core.message_text(notice.doc_id).unwrap();
+        assert_eq!(text.subject, "Notice");
+        assert_eq!(text.body.trim(), "親愛的客戶：\n閣下的服務計劃期限即將屆滿。");
+    }
+}
+
+#[test]
+fn html_mail_whose_head_is_never_closed_has_its_text() {
+    let (_dir, core, inbox, ..) = fixture();
+    let mail = "Message-ID: <open-head@x>\r\nSubject: Notice\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+<html><head><meta charset=utf-8><body><div>親愛的客戶：閣下的服務計劃期限即將屆滿。</div></body></html>\r\n";
+    let notice = core.ingest(&at(inbox, 60, Flags::default()), mail.as_bytes()).unwrap();
+    assert!(core.message_text(notice.doc_id).unwrap().body.contains("親愛的客戶"));
+    let row = core.store().list_mailbox(inbox, 0, 10).unwrap().into_iter().find(|m| m.subject == "Notice").unwrap();
+    assert!(row.preview.contains("親愛的客戶"), "{}", row.preview);
+}
+
+#[test]
 fn a_simplified_render_drops_the_layout_and_keeps_what_was_found() {
     let (_dir, core, inbox, ..) = fixture();
     let html_mail = "Message-ID: <s@x>\r\nSubject: Digest\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
