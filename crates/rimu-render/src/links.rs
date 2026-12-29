@@ -118,6 +118,26 @@ pub fn clean_link(url: &str) -> CleanedLink {
     CleanedLink { url: cleaned, removed }
 }
 
+/// A text with the web addresses written in it cleaned by [`clean_link`].
+///
+/// Input: the text. An address runs to the next white space, quotation mark
+/// or angle bracket. Returns the text, unchanged but for those addresses.
+pub(crate) fn clean_links_in(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let start = ["http://", "https://"].iter().filter_map(|scheme| rest.find(scheme)).min();
+        let Some(start) = start else {
+            return out + rest;
+        };
+        let address = &rest[start..];
+        let end = address.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"')).unwrap_or(address.len());
+        out.push_str(&rest[..start]);
+        out.push_str(&clean_link(&address[..end]).url);
+        rest = &address[end..];
+    }
+}
+
 /// Whether a query parameter name is a known tracking parameter.
 ///
 /// Input: the name as written (it may be percent-encoded or use `+`).

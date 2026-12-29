@@ -12,17 +12,24 @@
 //! * [`markdown_to_email`] and [`markdown_preview`] render outgoing Markdown.
 //! * [`pasted_tables_markdown`] turns pasted HTML that holds a table into Markdown.
 //! * [`html_to_markdown`] turns the HTML of a draft written elsewhere into Markdown.
+//! * [`CopiedText`] turns received mail into Markdown for the clipboard, without the
+//!   earlier messages the conversation has anyway; [`header_heading`],
+//!   [`header_people`] and [`header_item`] write the lines above it.
 //! * [`TrackerList`] holds known email trackers ([`trackers`]).
 //! * [`clean_link`] strips tracking parameters from a clicked link.
 
 mod aria;
+mod copied_markdown;
 mod document;
 mod draft_markdown;
+mod header_markdown;
 mod images;
 mod links;
 mod markdown;
 mod matches;
 mod pasted;
+mod plain_markdown;
+mod quoted_text;
 mod quotes;
 mod remote;
 mod sanitize;
@@ -32,10 +39,12 @@ pub mod trackers;
 mod translate;
 mod url;
 
+pub use copied_markdown::{CopiedText, CopyOptions};
 pub use document::{
     csp_for, escape_html, render_plain_text, render_plain_text_marked, BASE_STYLE, CSP_ALLOW, CSP_BLOCK,
 };
 pub use draft_markdown::{html_to_markdown, DraftImage, DraftMarkdown};
+pub use header_markdown::{header_heading, header_item, header_people, HeaderPerson};
 pub use links::{clean_link, CleanedLink, TRACKING_PARAMETERS, TRACKING_PARAMETER_PREFIXES};
 pub use markdown::{markdown_preview, markdown_to_email, EmailBody};
 pub use matches::MatchFinder;
