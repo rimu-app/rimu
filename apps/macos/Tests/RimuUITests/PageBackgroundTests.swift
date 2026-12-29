@@ -92,7 +92,7 @@ final class PageBackgroundTests: XCTestCase {
         webView.setFrameSize(NSSize(width: 300, height: 200))
         window.contentView?.addSubview(webView)
         view.update(webView, coordinator: coordinator)
-        await fulfillment(of: [measured], timeout: 15)
+        await fulfillment(of: [measured], timeout: TestPace.limit(15, onGitHub: 60))
         XCTAssertEqual(webView.alphaValue, 1)
         webView.setFrameSize(NSSize(width: 300, height: 200))
         if let appearance = setting.switchesTo {

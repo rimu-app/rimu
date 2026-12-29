@@ -170,7 +170,7 @@ final class SendUnderWayTests: XCTestCase {
     ///   - service: The fake.
     /// - Returns: The Send.
     private func sendDuringFirstSave(_ compose: ComposeModel, _ service: FakeMailService) async throws -> Task<Int64?, Never> {
-        service.saveDelay = 0.2
+        service.saveDelay = TestPace.limit(0.2, onGitHub: 1)
         Task { @MainActor in await compose.saveNow(force: true) }
         try await Task.sleep(for: .milliseconds(30))
         let send: Task<Int64?, Never> = Task { @MainActor in await compose.send() }

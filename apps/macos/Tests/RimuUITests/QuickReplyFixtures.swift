@@ -66,11 +66,12 @@ enum QuickReplyFixtures {
         )
     }
 
-    /// Wait for a condition on the main actor, up to two seconds.
+    /// Wait for a condition on the main actor, up to ten seconds.
     ///
     /// - Parameter condition: The condition.
     static func waitUntil(_ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<200 where !condition() {
+        let deadline: ContinuousClock.Instant = .now + .seconds(10)
+        while !condition(), .now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertTrue(condition())
