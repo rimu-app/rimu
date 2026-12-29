@@ -11,6 +11,7 @@
 //! user asked for.
 
 pub mod catalog;
+mod chinese;
 pub mod detect;
 pub mod download;
 pub mod translator;
