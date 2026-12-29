@@ -292,6 +292,43 @@ final class MarkdownEditorStylingTests: XCTestCase {
         }
     }
 
+    /// After Undo, two items are joined into one line: the start inside the
+    /// line is text, and the draft goes on following the editor.
+    func testItemsAreJoinedAfterUndo() throws {
+        let lists: [(list: String, format: NSTextList.MarkerFormat, joined: String)] = [
+            ("\t1.\tOne\n\t2.\tTwo", .decimal, "1. One\t2.\tTwo"), ("\t•\t\n\t•\t", .disc, "- \t•\t"),
+        ]
+        for styles in [true, false] {
+            for (list, format, joined) in lists {
+                let draft: Draft = Draft(text: "@")
+                let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)
+                let coordinator: MarkdownEditor.Coordinator = try XCTUnwrap(textView.delegate as? MarkdownEditor.Coordinator)
+                try putInList(textView, list, formats: [format])
+                let markdown: String = draft.text
+                coordinator.writeListStarts(in: textView)
+                Self.spin()
+                textView.undoManager?.undo()
+                XCTAssertEqual(textView.string, list)
+
+                let newline: Int = (list as NSString).range(of: "\n").location
+                textView.setSelectedRange(NSRange(location: newline + 1, length: 0))
+                textView.deleteBackward(nil)
+                Self.spin()
+                XCTAssertEqual(textView.string, list.replacingOccurrences(of: "\n", with: ""))
+                XCTAssertEqual(draft.text, joined)
+
+                textView.undoManager?.undo()
+                XCTAssertEqual(textView.string, list)
+                XCTAssertEqual(draft.text, markdown)
+                textView.undoManager?.redo()
+                XCTAssertEqual(draft.text, joined)
+                coordinator.writeListStarts(in: textView)
+                Self.spin()
+                XCTAssertEqual(textView.string, joined)
+            }
+        }
+    }
+
     /// The start of a list line that was edited stays as it was left.
     func testAnEditedListStartStays() throws {
         let draft: Draft = Draft(text: "@")

@@ -161,7 +161,8 @@ extension MarkdownEditor.Coordinator {
     }
 
     /// The starts of list lines that are to become Markdown, in text order.
-    /// One that was edited since stays as it was left.
+    /// One that was edited since stays as it was left, and so does one that
+    /// is no longer at the start of a line.
     ///
     /// - Parameter textView: The text view.
     /// - Returns: Their ranges and what was noted for each.
@@ -169,11 +170,16 @@ extension MarkdownEditor.Coordinator {
         guard let storage = textView.textStorage else {
             return []
         }
+        let text: NSString = storage.string as NSString
         var starts: [(range: NSRange, start: MarkdownListStart)] = []
         storage.enumerateAttribute(.markdownListStart, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
-            if let start = value as? MarkdownListStart, (storage.string as NSString).substring(with: range) == start.original {
-                starts.append((range, start))
+            // Two equal starts side by side, of joined empty items, are one range.
+            guard let start = value as? MarkdownListStart, text.substring(with: range).hasPrefix(start.original),
+                text.paragraphRange(for: NSRange(location: range.location, length: 0)).location == range.location
+            else {
+                return
             }
+            starts.append((NSRange(location: range.location, length: (start.original as NSString).length), start))
         }
         return starts
     }
