@@ -460,7 +460,7 @@ impl Reader<'_> {
             if self.place.copy.is_some() && keeps_space && is_blank(line) {
                 let space = || part.chars().take_while(|c| c.is_whitespace());
                 let width: usize = space().map(|c| if c == '\t' { 4 } else { 1 }).sum();
-                if width > 1 || (width > 0 && !line.is_empty()) {
+                if width > 0 {
                     // Only a no-break space is still there when Markdown is
                     // read; a mark next to one is not, so it has no style.
                     self.add(Piece::Text("\u{a0}".repeat(width), Style::default()));

@@ -219,6 +219,11 @@ fn indentation_the_sender_kept_stays() {
         let body = format!("<div style=\"white-space:pre-wrap\">if ready:\n{call}\nsave()</div>");
         assert_eq!(alone(&body), bold, "{call}");
     }
+    for call in ["send()", "<b>send()</b>"] {
+        let body = format!("<div style=\"white-space:pre-wrap\">if ready:\n {call}\nsave()</div>");
+        let call = call.replace("<b>", "**").replace("</b>", "**");
+        assert_eq!(alone(&body), format!("if ready:  \n\u{a0}{call}  \nsave()"));
+    }
     assert_eq!(
         alone("<div style=\"white-space:pre-wrap\">one <b>two</b>\n    <div>three</div></div>"),
         "one **two**  \nthree"
