@@ -117,6 +117,33 @@ final class MessageMenuTests: XCTestCase {
         XCTAssertNil(reader.messageMenu)
     }
 
+    /// Once the conversation has no messages any more, those shown are from
+    /// before: the menu does not offer to copy all of it, open or opened again.
+    func testAnEmptiedConversationIsNotOffered() async throws {
+        let app: CopyMarkdownApp = await CopyMarkdownApp.make(for: self)
+        let reader: ReaderModel = app.model.reader
+        let row: MessageRow = try XCTUnwrap(reader.state.row)
+        func reload(threadId: Int64) async {
+            app.service.setThread([1, 2, 3], threadId: threadId)
+            _ = await reader.reloadThread(row: row, movedFrom: nil, isSeen: { true })
+        }
+        reader.toggleMessageMenu(for: 1)
+        XCTAssertEqual(reader.messageMenu?.entries, MessageMenu.entries(messageCount: 3))
+        await reload(threadId: 200)
+        XCTAssertEqual(reader.state.messages.count, 3, "they stay readable")
+        XCTAssertFalse(app.model.menuEnables(.copyConversationMarkdown))
+        XCTAssertEqual(reader.messageMenu?.entries, MessageMenu.entries(messageCount: 1))
+        XCTAssertEqual(reader.messageMenu?.highlightedItem, .copyMessage)
+        reader.closeMessageMenu()
+        reader.toggleMessageMenu(for: 1)
+        XCTAssertEqual(reader.messageMenu?.entries, MessageMenu.entries(messageCount: 1))
+        await reload(threadId: 100)
+        XCTAssertEqual(reader.messageMenu?.entries, MessageMenu.entries(messageCount: 3))
+        reader.highlightMessageMenu(1)
+        await reload(threadId: 200)
+        XCTAssertNil(reader.messageMenu, "its highlighted line went")
+    }
+
     /// The command palette takes the keys: the menu under it closes.
     func testThePaletteClosesTheMenu() async throws {
         let app: CopyMarkdownApp = await CopyMarkdownApp.make(for: self)

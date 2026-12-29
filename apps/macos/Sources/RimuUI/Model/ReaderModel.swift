@@ -198,7 +198,11 @@ public final class ReaderModel {
     /// read and only its list row is shown, or it was read and has none any
     /// more (it became part of another one, or was deleted) and those shown
     /// are from before.
-    private var isPartial: Bool = false
+    private var isPartial: Bool = false {
+        didSet {
+            updateMessageMenu()
+        }
+    }
     /// Whether the conversation could not be read when it was opened, and
     /// was not since: only its row is shown, so other messages that a
     /// refresh finds did not arrive.

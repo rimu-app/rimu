@@ -211,6 +211,65 @@ final class CopyMarkdownTests: XCTestCase {
         XCTAssertNil(app.model.errorToast)
     }
 
+    /// What was copied by hand while the command waited for its conversation stays as well.
+    func testANewerCopyWhileTheConversationLoadsStays() async throws {
+        let app: CopyMarkdownApp = await CopyMarkdownApp.make(for: self, open: nil)
+        let held: HeldCall = HeldCall()
+        app.service.threadMessagesHook = { held.wait() }
+        let opening: Task<Void, Never> = Task { await app.model.openChild(row: 1, message: 2) }
+        try await QuickReplyFixtures.waitUntil { held.isWaiting }
+        let copying: Task<Void, Never> = try XCTUnwrap(app.model.startFromMenu(.copyConversationMarkdown))
+        XCTAssertTrue(PlainTextPasteboard.write("newer selection", to: app.pasteboard))
+        held.release()
+        await opening.value
+        await copying.value
+        XCTAssertEqual(app.copied, "newer selection")
+        XCTAssertNil(app.toast)
+        XCTAssertNil(app.model.errorToast)
+    }
+
+    /// A copy that ends while the next one waits for its conversation is not
+    /// taken for one made by hand: both reach the clipboard, the last one stays.
+    func testACopyWaitsThroughTheOneBefore() async throws {
+        let app: CopyMarkdownApp = await CopyMarkdownApp.make(for: self, open: 4)
+        let making: HeldCall = HeldCall()
+        app.service.copiedMarkdownStore.hold(making)
+        let first: Task<Void, Never> = Task { await app.model.perform(.copyMessageMarkdown) }
+        try await QuickReplyFixtures.waitUntil { making.isWaiting }
+        let loading: HeldCall = HeldCall()
+        app.service.threadMessagesHook = { loading.wait() }
+        let opening: Task<Void, Never> = Task { await app.model.openChild(row: 1, message: 2) }
+        try await QuickReplyFixtures.waitUntil { loading.isWaiting }
+        let second: Task<Void, Never> = try XCTUnwrap(app.model.startFromMenu(.copyConversationMarkdown))
+        making.release()
+        await first.value
+        XCTAssertEqual(app.copied, "message 4")
+        loading.release()
+        await opening.value
+        await second.value
+        XCTAssertEqual(app.copied, "conversation 3, 2, 1: Subject 1")
+        XCTAssertEqual(app.toast, "3 messages copied as Markdown")
+    }
+
+    /// A copy that cannot be made still replaces the one before, whose text
+    /// comes too late to follow the notice.
+    func testACopyThatFailsDropsTheOneBefore() async throws {
+        let app: CopyMarkdownApp = await CopyMarkdownApp.make(for: self, open: 4)
+        let held: HeldCall = HeldCall()
+        app.service.copiedMarkdownStore.hold(held)
+        let slow: Task<Void, Never> = Task { await app.model.perform(.copyMessageMarkdown) }
+        try await QuickReplyFixtures.waitUntil { held.isWaiting }
+        app.service.threadMessagesHook = { throw RimuError.Storage(message: "busy") }
+        await app.model.openChild(row: 1, message: 2)
+        await app.model.perform(.copyMessageMarkdown)
+        XCTAssertEqual(app.model.errorToast, .folderFailed("Could not copy the message"))
+        held.release()
+        await slow.value
+        XCTAssertEqual(app.copied, "before")
+        XCTAssertNil(app.toast)
+        XCTAssertEqual(app.model.errorToast, .folderFailed("Could not copy the message"))
+    }
+
     /// While the conversation could not be read, nothing else is copied in its place.
     func testAConversationThatCouldNotBeReadIsNotCopied() async throws {
         let app: CopyMarkdownApp = await CopyMarkdownApp.make(for: self, open: nil)

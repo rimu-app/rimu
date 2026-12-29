@@ -5,6 +5,12 @@ import Foundation
 /// reader close it, and so does collapsing the message or opening a popover
 /// of the reader.
 extension ReaderModel {
+    /// The lines of a "More" menu now. While the conversation's messages are
+    /// not known, only what is about the one message is offered.
+    private var messageMenuEntries: [MessageMenuEntry] {
+        MessageMenu.entries(messageCount: newestMessageID == nil ? 1 : state.messages.count)
+    }
+
     /// Open a message's "More" menu with its first line highlighted, or close
     /// it when it is the one open (a click on the button). Another message's
     /// menu closes, and so does any popover of the reader.
@@ -14,7 +20,7 @@ extension ReaderModel {
         messageMenu =
             messageMenu?.messageID == messageID
             ? nil
-            : MessageMenuState(messageID: messageID, entries: MessageMenu.entries(messageCount: state.messages.count))
+            : MessageMenuState(messageID: messageID, entries: messageMenuEntries)
         trackersPopover = nil
         whyPopover = nil
         signingPopover = nil
@@ -53,6 +59,7 @@ extension ReaderModel {
     /// Have the "More" menu follow the conversation: its lines are those for
     /// the messages there now, with the highlight on the same one. It closes
     /// once its message is collapsed or gone, or its highlighted line is.
+    /// Called when the messages change or become known or unknown.
     func updateMessageMenu() {
         guard let menu = messageMenu else {
             return
@@ -61,7 +68,7 @@ extension ReaderModel {
             messageMenu = nil
             return
         }
-        let entries: [MessageMenuEntry] = MessageMenu.entries(messageCount: state.messages.count)
+        let entries: [MessageMenuEntry] = messageMenuEntries
         guard entries != menu.entries else {
             return
         }

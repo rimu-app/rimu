@@ -95,8 +95,8 @@ public final class AppModel {
     /// The message each opened file was read into, by the file's path, so
     /// opening a file again shows its window.
     @ObservationIgnored var messageFileIDs: [String: UInt64] = [:]
-    /// Counts the copies as Markdown asked for: only the last one reaches the clipboard.
-    @ObservationIgnored var markdownCopies: Int = 0
+    /// The requests to copy as Markdown: only the last one reaches the clipboard.
+    @ObservationIgnored var markdownCopies: MarkdownCopies = MarkdownCopies()
     /// The messages shown simplified or as sent by their own button, over
     /// the Reading preference "Simplify emails" (this run only).
     public let simplified: SimplifiedChoices

@@ -21,17 +21,21 @@ extension AppModel {
     ///   - scope: One message or the conversation; a conversation of one
     ///     message is copied as that message.
     ///   - open: What was open; `nil` copies nothing.
-    func copyMarkdown(_ scope: MarkdownCopyScope, of open: OpenTarget?) async {
+    ///   - given: The request it carries out; `nil` for the current task's, or one made now.
+    func copyMarkdown(
+        _ scope: MarkdownCopyScope, of open: OpenTarget?, for given: MarkdownCopyRequest? = nil
+    ) async {
         guard let open else {
+            return
+        }
+        let request: MarkdownCopyRequest = given ?? MarkdownCopyRequest.given ?? requestMarkdownCopy()
+        guard markdownCopies.begin(request) else {
             return
         }
         guard Self.isKnown(scope, in: open) else {
             showFailure(MarkdownCopyText.failed)
             return
         }
-        markdownCopies += 1
-        let clipboard: Int = environment.clipboardChanges()
-        let copy: Int = markdownCopies
         let service: MailService = self.service
         let asked: MarkdownScope = Self.markdownScope(scope, of: open)
         let messages: [MarkdownMessage] = Self.markdownMessages(of: open, for: asked)
@@ -41,18 +45,31 @@ extension AppModel {
         } catch {
             copied = nil
         }
-        guard copy == markdownCopies else {
+        guard markdownCopies.isLast(request) else {
             return
         }
-        guard copied == nil || clipboard == environment.clipboardChanges() else {
+        guard let copied else {
+            showFailure(MarkdownCopyText.failed)
+            return
+        }
+        guard !markdownCopies.isOutdated(request, clipboard: environment.clipboardChanges()) else {
             // What was copied since is newer.
             return
         }
-        guard let copied, environment.copyText(copied.markdown) else {
+        let isWritten: Bool = environment.copyText(copied.markdown)
+        markdownCopies.noteWritten(clipboard: environment.clipboardChanges())
+        guard isWritten else {
             showFailure(MarkdownCopyText.failed)
             return
         }
         undo.announce(UndoOffer(kind: .copied, label: MarkdownCopyText.done(copied, scope: asked)))
+    }
+
+    /// Make a request to copy as Markdown, when its key is pressed or its line is chosen.
+    ///
+    /// - Returns: The request.
+    func requestMarkdownCopy() -> MarkdownCopyRequest {
+        markdownCopies.request(clipboard: environment.clipboardChanges())
     }
 
     /// Whether what is to be copied was read.

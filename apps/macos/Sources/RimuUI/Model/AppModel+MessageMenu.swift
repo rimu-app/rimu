@@ -21,7 +21,8 @@ extension AppModel {
         guard let open else {
             return Task {}
         }
-        return Task { await carryOut(item, on: open) }
+        let copy: MarkdownCopyRequest? = item.command.copiesMarkdown ? requestMarkdownCopy() : nil
+        return Task { await carryOut(item, on: open, as: copy) }
     }
 
     /// Do what a line of the menu says.
@@ -29,12 +30,13 @@ extension AppModel {
     /// - Parameters:
     ///   - item: The line.
     ///   - open: The menu's message with its conversation.
-    private func carryOut(_ item: MessageMenuItem, on open: OpenTarget) async {
+    ///   - copy: The request to copy, for a line that copies.
+    private func carryOut(_ item: MessageMenuItem, on open: OpenTarget, as copy: MarkdownCopyRequest?) async {
         switch item {
         case .copyMessage:
-            await copyMarkdown(.message, of: open)
+            await copyMarkdown(.message, of: open, for: copy)
         case .copyConversation:
-            await copyMarkdown(.conversation, of: open)
+            await copyMarkdown(.conversation, of: open, for: copy)
         case .print:
             await printOpen(.message, of: open)
         case .saveMessage:

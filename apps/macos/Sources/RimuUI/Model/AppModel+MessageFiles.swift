@@ -130,7 +130,7 @@ extension AppModel {
     /// - Parameter command: The command.
     /// - Returns: `true` for the two that copy as Markdown, with a source window in front.
     func isForMailBehindSource(_ command: MailCommand) -> Bool {
-        sources.focused != nil && (command == .copyMessageMarkdown || command == .copyConversationMarkdown)
+        sources.focused != nil && command.copiesMarkdown
     }
 
     /// Carry out a source command for the source window that has the
