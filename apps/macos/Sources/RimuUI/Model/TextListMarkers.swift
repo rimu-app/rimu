@@ -30,7 +30,7 @@ public struct TextListMarkers {
 
     /// A Markdown list item up to its text: the indent, the marker and the space after it.
     private static var markdownItem: Regex<Substring> {
-        #/ *(?:[-*+]|[0-9]{1,9}[.)])[ \t]+/#
+        #/[ \t]*(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]+|(?=\n)|$)/#
     }
 
     /// Whether a line shows nothing.
@@ -73,9 +73,11 @@ public struct TextListMarkers {
         else {
             return nil
         }
-        // A level not seen yet is as wide as its shortest marker.
+        // A level not seen yet is as wide as its shortest marker. Four
+        // columns past the last item there is, the line would be code.
+        let limit: Int = (textColumns.last ?? 0) + 3
         for level in levels.indices.dropLast() where level >= textColumns.count {
-            textColumns.append((textColumns.last ?? 0) + (levels[level] ? 3 : 2))
+            textColumns.append(min((textColumns.last ?? 0) + (levels[level] ? 3 : 2), limit))
         }
         let number: Int = Int(start.filter { $0.isASCII && $0.isNumber }) ?? 1
         let marker: String = isNumbered ? "\(number). " : "- "

@@ -19,19 +19,20 @@ const PROBE_INDENT: usize = 1000;
 
 /// Finds the list items that are open at the end of a text.
 ///
-/// Input: Markdown whose last line is complete. Returns the items that a
-/// paragraph after it is in when it is indented far enough, the outermost
+/// Input: Markdown whose last line is complete. Returns the items that the
+/// line right after it is in when it is indented far enough, the outermost
 /// first. The parser of outgoing mail tells it, so an item is open here
 /// exactly when it is in the mail.
 pub fn open_list_items(markdown: &str) -> Vec<OpenListItem> {
-    let probe = markdown.len() + 2 + PROBE_INDENT;
-    let text = format!("{markdown}\n\n{}x", " ".repeat(PROBE_INDENT));
+    let newline = if markdown.is_empty() || markdown.ends_with('\n') { "" } else { "\n" };
+    let text = format!("{markdown}{newline}{}x", " ".repeat(PROBE_INDENT));
+    let probe = text.len() - 1;
     Parser::new_ext(&text, options())
         .into_offset_iter()
         .filter(|(event, range)| matches!(event, Event::Start(Tag::Item)) && range.contains(&probe))
         .map(|(_, range)| {
-            // The range may begin with the item's indent.
-            let indent = text[range.start..].len() - text[range.start..].trim_start_matches([' ', '\t']).len();
+            // The range may begin with the item's indent, or with the end of the line before.
+            let indent = text[range.start..].len() - text[range.start..].trim_start().len();
             let start = range.start + indent;
             OpenListItem { start: text[..start].encode_utf16().count(), text_column: text_column(&text, start) }
         })
@@ -62,6 +63,8 @@ fn text_column(text: &str, marker: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use pulldown_cmark::TagEnd;
+
     use super::*;
     use crate::markdown::markdown_to_email;
 
@@ -84,6 +87,12 @@ mod tests {
             ("- Outer\n\n", vec![2]),
             ("10. Outer\n    - Inner\n", vec![4, 6]),
             ("- 1. Both\n", vec![2, 5]),
+            ("- Outer\n\t- Inner\n", vec![2, 6]),
+            ("- Outer\n    - Inner\n", vec![2, 6]),
+            ("- A longer outer line\n\t- Inner\n", vec![2, 6]),
+            ("10. \n", vec![4]),
+            ("10.\n", vec![4]),
+            ("10. \n\n", vec![]),
             ("10. Outer\n    More\n", vec![4]),
             ("10. Outer\nMore\n", vec![4]),
             ("10. Outer\n\n    More\n\n", vec![4]),
@@ -118,6 +127,68 @@ mod tests {
     fn an_item_is_named_by_its_marker_in_utf16() {
         let items = open_list_items("Привет 😀\n\n - Outer\n   - Inner\n");
         assert_eq!(items.iter().map(|item| item.start).collect::<Vec<_>>(), [12, 23]);
+    }
+
+    /// Where the markers of the items around the last one of a text start.
+    fn items_around_the_last(markdown: &str) -> Vec<usize> {
+        let mut open: Vec<usize> = Vec::new();
+        let mut around: Vec<usize> = Vec::new();
+        for (event, range) in Parser::new_ext(markdown, options()).into_offset_iter() {
+            match event {
+                Event::Start(Tag::Item) => {
+                    around.clone_from(&open);
+                    open.push(range.start + markdown[range.start..].len() - markdown[range.start..].trim_start().len());
+                }
+                Event::End(TagEnd::Item) => {
+                    open.pop();
+                }
+                // Nothing else holds an item's place.
+                _ => {}
+            }
+        }
+        around
+    }
+
+    #[test]
+    fn a_bullet_after_any_three_lines_is_in_the_item_it_is_indented_to() {
+        let lines = [
+            "",
+            "More",
+            "    More",
+            "\tMore",
+            "- One",
+            "10. Ten",
+            "10.\tTen",
+            "\t- Tab",
+            "    - Four",
+            "  - Two",
+            "-",
+            "10. ",
+            "- 1. Both",
+            "-     code",
+            "#",
+            "    # In",
+            "***",
+            "> Quote",
+            "1. A",
+            "      1. Six",
+        ];
+        let mut checked = 0;
+        for first in lines {
+            for second in lines {
+                for third in lines {
+                    let markdown = format!("{first}\n{second}\n{third}\n");
+                    let items = open_list_items(&markdown);
+                    for (depth, item) in items.iter().enumerate() {
+                        let nested = format!("{markdown}{}- Last", " ".repeat(item.text_column));
+                        let expected: Vec<usize> = items[..=depth].iter().map(|item| item.start).collect();
+                        assert_eq!(items_around_the_last(&nested), expected, "{nested:?}");
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 5000, "{checked}");
     }
 
     #[test]

@@ -361,13 +361,19 @@ final class MarkdownEditorStylingTests: XCTestCase {
         }
     }
 
-    /// An inner line after an item with a tab behind its number, and one
-    /// after a heading without text, which belongs to no item before it.
+    /// An inner line after an item with a tab around its marker or without
+    /// text, and one after a heading without text, which belongs to no item before it.
     func testInnerListsFollowTheMarkdownBeforeThem() throws {
         for styles in [true, false] {
-            let tabbed: Draft = Draft(text: "10.\tOuter\n%")
-            try putInList(try editor(tabbed, styles: styles), "\t◦\tInner", formats: [.decimal, .circle], at: "%")
-            XCTAssertEqual(tabbed.text, "10.\tOuter\n    - Inner")
+            for (before, formats, after) in [
+                ("10.\tOuter\n%", [NSTextList.MarkerFormat.decimal, .circle], "10.\tOuter\n    - Inner"),
+                ("10. \n%", [.decimal, .circle], "10. \n    - Inner"), ("10.\n%", [.decimal, .circle], "10.\n    - Inner"),
+                ("- Outer\n\t- Middle\n%", [.disc, .circle, .circle], "- Outer\n\t- Middle\n      - Inner"),
+            ] {
+                let draft: Draft = Draft(text: before)
+                try putInList(try editor(draft, styles: styles), "\t◦\tInner", formats: formats, at: "%")
+                XCTAssertEqual(draft.text, after)
+            }
 
             let draft: Draft = Draft(text: "9. Previous\n@\n    - Existing\n#\n%")
             let textView: MarkdownEditor.MarkdownTextView = try editor(draft, styles: styles)

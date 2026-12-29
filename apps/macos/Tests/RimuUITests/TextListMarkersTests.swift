@@ -45,7 +45,9 @@ final class TextListMarkersTests: XCTestCase {
             ("10. Outer\n    - Inner\n", [true, false], 4), ("10. Outer\n    - Inner\n", [false], 0),
             ("10. Outer\n    More\n", [true, false], 4), ("10. Outer\n\nMore\n", [true, false], 3),
             ("10. Outer\n#\n", [true, false], 3), ("10. Outer\n---\n", [true, false], 3), ("", [true, false], 3),
-            ("10. Outer\n", [true, false, false], 6),
+            ("10. Outer\n", [true, false, false], 6), ("10. \n", [true, false], 4),
+            ("- Outer\n\t- Inner\n", [false, false, false], 6),
+            ("", [false, false, false], 3), ("10. Outer\n", [true, true, true, false], 7),
         ]
         for (earlier, levels, indent) in cases {
             var markers: TextListMarkers = TextListMarkers(in: openListItems(markdown: earlier))
@@ -66,7 +68,7 @@ final class TextListMarkersTests: XCTestCase {
 
     /// Items are told from other lines.
     func testItems() {
-        for item in ["- One", "* One", "  + One", "1. One", "12) One", "\t1.\tOne", "\t\t•\tOne", "\ta)\tOne", "\tiv.\tOne", "10.\tOne"] {
+        for item in ["- One", "* One", "  + One", "1. One", "12) One", "\t1.\tOne", "\t\t•\tOne", "\ta)\tOne", "\tiv.\tOne", "10.\tOne", "10. ", "10.\n", "-", "\t- One"] {
             XCTAssertTrue(TextListMarkers.isItem(item), item)
         }
         for other in ["", "One", "-One", "1.5 km", "\tOne", "2026 was good", "**One**", "\tThanks\tSam", "\tA\tB", "---", "- - -", "* * *"] {
