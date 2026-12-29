@@ -9,6 +9,7 @@
 //!   through a [`FragmentTranslator`], leaving the markup to the sender.
 //! * [`Layout::Simplified`] drops the sender's layout and styles, so the mail is
 //!   shown in the reader's font and colours.
+//! * [`shown_html`] is received HTML without what the reader does not see.
 //! * [`markdown_to_email`] and [`markdown_preview`] render outgoing Markdown.
 //! * [`pasted_tables_markdown`] turns pasted HTML that holds a table into Markdown.
 //! * [`html_to_markdown`] turns the HTML of a draft written elsewhere into Markdown.
@@ -51,8 +52,8 @@ pub mod header_labels {
     pub use crate::quotes::{DATE_LABELS, FORWARD_PHRASES, FROM_LABELS, SUBJECT_LABELS};
 }
 pub use sanitize::{
-    render_html, render_html_marked, render_html_translated, sanitize_for_sending, BlockedTracker, ContentPolicy,
-    Layout, RemoteContent, RenderedHtml, SendableHtml,
+    render_html, render_html_marked, render_html_translated, sanitize_for_sending, shown_html, BlockedTracker,
+    ContentPolicy, Layout, RemoteContent, RenderedHtml, SendableHtml,
 };
 pub use scheme::ColorSupport;
 pub use trackers::{ListError, ListSource, SharedTrackerList, TrackerList};
