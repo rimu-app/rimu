@@ -1,5 +1,6 @@
 //! Reading mail: turn a stored message into something safe to display.
 
+use rimu_extract::html_to_text;
 use rimu_mime::{
     attachment_data, display_body, inline_part, no_extract, parse_message, AttachmentData, DisplayBody, InlinePart,
 };
@@ -409,13 +410,19 @@ impl Core {
 
     /// The text of a message that says what language it is written in.
     ///
-    /// Input: the message. Returns its subject and the text of its body
-    /// (HTML mail as extracted text), or [`CoreError::NotAMessage`] when
-    /// the stored bytes are not a message.
+    /// Input: the message. Returns its subject and the text of the body that
+    /// is shown, or [`CoreError::NotAMessage`] when the stored bytes are not
+    /// a message. For HTML mail that is the HTML's own text: the plain-text
+    /// alternative sent with it can be empty, or a line in another language
+    /// asking for a program that shows HTML.
     pub fn message_text(&self, doc_id: DocId) -> Result<MessageText> {
         let raw = self.readable_message(doc_id)?;
         let parsed = parse_message(&raw, &no_extract).ok_or(CoreError::NotAMessage)?;
-        Ok(MessageText { subject: parsed.subject, body: parsed.body_text })
+        let body = match display_body(&raw) {
+            Some(DisplayBody::Html(html)) => html_to_text(&html),
+            Some(DisplayBody::Text(_)) | None => parsed.body_text,
+        };
+        Ok(MessageText { subject: parsed.subject, body })
     }
 
     /// Renders a message in a layout, translated when a translator is given; the body
