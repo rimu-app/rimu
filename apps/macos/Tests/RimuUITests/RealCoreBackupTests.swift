@@ -40,6 +40,50 @@ final class RealCoreBackupTests: XCTestCase {
         }
     }
 
+    /// Wait until this process has no file of a data directory open.
+    ///
+    /// The short jobs a core starts when it opens may keep its database open
+    /// for a moment after the service is gone. A file changed meanwhile gives
+    /// a read error instead of the damage a test wants to make. Throws when
+    /// files are still open after ten seconds.
+    ///
+    /// - Parameter directory: The directory.
+    nonisolated private static func waitUntilClosed(_ directory: URL) throws {
+        let root: String = try XCTUnwrap(realPath(directory.path), "the directory is there") + "/"
+        let end: Date = Date().addingTimeInterval(10)
+        while try hasOpenFile(under: root) {
+            guard Date() < end else {
+                throw CocoaError(.fileLocking, userInfo: [NSFilePathErrorKey: directory.path])
+            }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+    }
+
+    /// The path of a file without links in it, as the system reports it for
+    /// open files.
+    ///
+    /// - Parameter path: The path.
+    /// - Returns: The path, or nil when nothing is there.
+    nonisolated private static func realPath(_ path: String) -> String? {
+        guard let found: UnsafeMutablePointer<CChar> = realpath(path, nil) else {
+            return nil
+        }
+        defer { free(found) }
+        return String(cString: found)
+    }
+
+    /// Whether this process has a file in a folder open.
+    ///
+    /// - Parameter root: The folder's path without links, with a slash at the end.
+    /// - Returns: Whether there is one.
+    nonisolated private static func hasOpenFile(under root: String) throws -> Bool {
+        let descriptors: [Int32] = try FileManager.default.contentsOfDirectory(atPath: "/dev/fd").compactMap { Int32($0) }
+        var path: [CChar] = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        return descriptors.contains { descriptor in
+            fcntl(descriptor, F_GETPATH, &path) == 0 && String(cString: path).hasPrefix(root)
+        }
+    }
+
     /// Fill a new data directory with an account (unreachable servers), a
     /// template and a saved search, and close it.
     ///
@@ -79,6 +123,7 @@ final class RealCoreBackupTests: XCTestCase {
             _ = try service.importBackup(from: file)
             XCTAssertNotNil(service.lastAutomaticBackup())
         }
+        try Self.waitUntilClosed(directory)
         let database: URL = directory.appendingPathComponent("store/rimu.db")
         try Data(repeating: 1, count: 20_000).write(to: database)
         // The log would put pages right again.
