@@ -251,9 +251,12 @@ final class RuleReorderFlowTests: XCTestCase {
         XCTAssertEqual(model.rules.menu?.point, CGPoint(x: 200, y: 90))
         try send(.rightMouseDown, y: 290, to: window)
         XCTAssertNil(model.rules.menu, "a right-click elsewhere closes it")
-        for clicks in [1, 2] {
-            try send(.leftMouseDown, y: 30, clicks: clicks, to: window)
-            try send(.leftMouseUp, y: 30, clicks: clicks, to: window)
+        // GitHub's Macs may stall between the two clicks, which then are no double-click.
+        for _ in 0..<(TestPace.isOnGitHub ? 10 : 1) where model.rules.editor == nil {
+            for clicks in [1, 2] {
+                try send(.leftMouseDown, y: 30, clicks: clicks, to: window)
+                try send(.leftMouseUp, y: 30, clicks: clicks, to: window)
+            }
         }
         XCTAssertNotNil(model.rules.editor)
     }
