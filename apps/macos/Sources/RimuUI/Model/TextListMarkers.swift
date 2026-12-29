@@ -20,14 +20,6 @@ public struct TextListMarkers {
         textColumns = items.map { Int($0.textColumn) }
     }
 
-    /// Whether a line is a divider, such as `---` or `* * *`.
-    ///
-    /// - Parameter line: The line.
-    /// - Returns: True when it is.
-    private static func isDivider(_ line: Substring) -> Bool {
-        line.wholeMatch(of: #/\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})/#) != nil
-    }
-
     /// A Markdown list item up to its text: the indent, the marker and the space after it.
     private static var markdownItem: Regex<Substring> {
         #/[ \t]*(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]+|(?=\n)|$)/#
@@ -41,12 +33,16 @@ public struct TextListMarkers {
         line.allSatisfy(\.isWhitespace)
     }
 
-    /// Whether a line is an item of a list, in Markdown or as a rich text list has it.
+    /// Whether a line is an item of a list.
     ///
-    /// - Parameter line: The line.
-    /// - Returns: True when it starts with a marker.
-    public static func isItem(_ line: String) -> Bool {
-        (line.prefixMatch(of: markdownItem) != nil && !isDivider(line[...])) || line.prefixMatch(of: richMarker) != nil
+    /// - Parameters:
+    ///   - line: The line.
+    ///   - earlier: The Markdown before it, which decides whether `10.` is
+    ///     an item or goes on with a paragraph.
+    /// - Returns: True when it is one in Markdown or as a rich text list has it.
+    public static func isItem(_ line: String, after earlier: String) -> Bool {
+        line.prefixMatch(of: richMarker) != nil
+            || openListItems(markdown: earlier + line).contains { Int($0.start) >= earlier.utf16.count }
     }
 
     /// A bullet or a number between tabs, and not a word of an indented line.

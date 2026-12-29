@@ -148,11 +148,14 @@ extension MarkdownEditor.Coordinator {
             return []
         }
         let text: NSString = textView.string as NSString
-        /// Whether a blank line belongs between a list and this line beside it.
-        func needsBlank(_ line: String) -> Bool {
-            !TextListMarkers.isBlank(line) && !TextListMarkers.isItem(line)
-        }
         var edits: [ListEdit] = []
+        /// Whether a blank line belongs between a list and the line beside it at a place.
+        func needsBlank(at location: Int) -> Bool {
+            let range: NSRange = text.paragraphRange(for: NSRange(location: location, length: 0))
+            let line: String = text.substring(with: range)
+            return !TextListMarkers.isBlank(line)
+                && !TextListMarkers.isItem(line, after: Self.text(text.substring(to: range.location), with: edits))
+        }
         var markers: TextListMarkers = TextListMarkers()
         // Up to where `markers` has gone, and whether it is in a line put in now.
         var position: Int = 0
@@ -180,9 +183,7 @@ extension MarkdownEditor.Coordinator {
             }
             position = NSMaxRange(text.paragraphRange(for: found.range))
             var blank: String = ""
-            if !found.start.isWritten, isBesideText, location > 0,
-                needsBlank(text.substring(with: text.paragraphRange(for: NSRange(location: location - 1, length: 0))))
-            {
+            if !found.start.isWritten, isBesideText, location > 0, needsBlank(at: location - 1) {
                 blank = "\n"
             }
             let markdown: String = String(repeating: " ", count: marker.indent) + marker.marker
@@ -198,9 +199,7 @@ extension MarkdownEditor.Coordinator {
             }
             isListNew = true
             let isLast: Bool = index + 1 == starts.count || starts[index + 1].range.location != position
-            if isLast, position < text.length,
-                needsBlank(text.substring(with: text.paragraphRange(for: NSRange(location: position, length: 0))))
-            {
+            if isLast, position < text.length, needsBlank(at: position) {
                 edits.append(ListEdit(range: NSRange(location: position, length: 0), markdown: "\n"))
                 growth += 1
             }

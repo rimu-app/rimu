@@ -237,6 +237,8 @@ final class MarkdownEditorStylingTests: XCTestCase {
             ("Two questions\n@", "Two questions\n\n1. Is the pond open?\n2. Can we go by bus?"),
             ("Two\n@\nThanks", "Two\n\n1. Is the pond open?\n2. Can we go by bus?\n\nThanks"),
             ("@\n\tThanks\tSam", "1. Is the pond open?\n2. Can we go by bus?\n\n\tThanks\tSam"),
+            ("Version\n10.\n@", "Version\n10.\n\n1. Is the pond open?\n2. Can we go by bus?"),
+            ("@\n   10. Bye", "1. Is the pond open?\n2. Can we go by bus?\n\n   10. Bye"),
             ("1. Hello\n@\n3. Bye", "1. Hello\n1. Is the pond open?\n2. Can we go by bus?\n3. Bye"),
         ]
         for styles in [true, false] {

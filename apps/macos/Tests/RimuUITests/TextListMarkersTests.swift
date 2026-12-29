@@ -66,13 +66,25 @@ final class TextListMarkersTests: XCTestCase {
         XCTAssertEqual(markers.next("     2. Innermost", levels: [true, false, true])?.indent, 6)
     }
 
-    /// Items are told from other lines.
+    /// Items are told from other lines, by the lines before them too.
     func testItems() {
-        for item in ["- One", "* One", "  + One", "1. One", "12) One", "\t1.\tOne", "\t\t•\tOne", "\ta)\tOne", "\tiv.\tOne", "10.\tOne", "10. ", "10.\n", "-", "\t- One"] {
-            XCTAssertTrue(TextListMarkers.isItem(item), item)
+        for item in [
+            "- One", "* One", "  + One", "1. One", "12) One", "10.\tOne", "10. ", "10.\n", "-", "\t1.\tOne", "\t\t•\tOne",
+            "\ta)\tOne", "\tiv.\tOne",
+        ] {
+            XCTAssertTrue(TextListMarkers.isItem(item, after: ""), item)
         }
-        for other in ["", "One", "-One", "1.5 km", "\tOne", "2026 was good", "**One**", "\tThanks\tSam", "\tA\tB", "---", "- - -", "* * *"] {
-            XCTAssertFalse(TextListMarkers.isItem(other), other)
+        for other in [
+            "", "One", "-One", "1.5 km", "\tOne", "2026 was good", "**One**", "\tThanks\tSam", "\tA\tB", "---", "- - -", "* * *",
+        ] {
+            XCTAssertFalse(TextListMarkers.isItem(other, after: ""), other)
+        }
+        for (earlier, line, isItem) in [
+            ("Version\n", "10.\n", false), ("Version\n", "10. One\n", false), ("Version\n", "1. One\n", true),
+            ("Version\n\n", "10.\n", true), ("9. Previous\n", "10.\n", true), ("- Outer\n", "\t- One\n", true),
+            ("- Outer\n", "  10. One\n", false), ("😀\n\n", "- One\n", true), ("- Outer\n", "One\n", false),
+        ] {
+            XCTAssertEqual(TextListMarkers.isItem(line, after: earlier), isItem, earlier + line)
         }
     }
 
