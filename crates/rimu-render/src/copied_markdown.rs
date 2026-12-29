@@ -20,7 +20,9 @@ use crate::draft_markdown::{
 };
 use crate::matches::{mark_body, MatchFinder, MARK_CLASS};
 use crate::plain_markdown::{plain_to_markdown, QuotedLine};
-use crate::quoted_text::{introduction, is_in_conversation, shows_address, OwnText, Picture};
+use crate::quoted_text::{
+    introduction, is_in_conversation, said, shows_address, without_picture_marks, OwnText, Picture, PICTURE_MARK,
+};
 use crate::quotes::{fold_html_with, plain_folding, without_marks, Forwards, FORWARD_LEVEL, LINE_ELEMENTS};
 use crate::sanitize::{body_for_copying, Layout, RemoteContent};
 use crate::simplify::{declarations, parse, simplify, write_nodes, Element, Node};
@@ -162,7 +164,7 @@ impl CopiedText {
                 translated
             }
         };
-        CopiedText { own: OwnText::new(&own.done(), pictures), quotes, body: Body::Html(nodes) }
+        CopiedText { own: OwnText::new(&own.done(), &pictures), quotes, body: Body::Html(nodes) }
     }
 
     /// Reads a plain-text mail.
@@ -190,7 +192,7 @@ impl CopiedText {
                 translated
             }
         };
-        CopiedText { own: OwnText::new(&own, Vec::new()), quotes, body: Body::Plain(parts) }
+        CopiedText { own: OwnText::new(&own, &[]), quotes, body: Body::Plain(parts) }
     }
 
     /// Writes the mail as Markdown.
@@ -219,7 +221,7 @@ impl CopiedText {
 /// (`crate::quoted_text`). In doubt it stays, at the first message that
 /// has it. Returns the places of the quotes that stay, message by message.
 pub fn missing_quotes(messages: &[&CopiedText]) -> Vec<Vec<usize>> {
-    let own_text = |quote: &Quote| OwnText::new(&said(quote), quote.pictures.clone());
+    let own_text = |quote: &Quote| OwnText::new(&said(&quote.lines), &quote.pictures);
     // The quotes the copy has already, beginning with those open on screen.
     let mut copied: Vec<OwnText> =
         messages.iter().flat_map(|mail| &mail.quotes).filter(|quote| quote.is_open).map(own_text).collect();
@@ -227,12 +229,13 @@ pub fn missing_quotes(messages: &[&CopiedText]) -> Vec<Vec<usize>> {
     for (index, mail) in messages.iter().enumerate() {
         let mut stay = Vec::new();
         for (place, quote) in mail.quotes.iter().enumerate().filter(|(_, quote)| !quote.is_open) {
-            if quote.pictures.is_empty() && said(quote).is_empty() {
+            let text = said(&quote.lines);
+            if text.is_empty() {
                 continue;
             }
             let others = messages.iter().enumerate().filter(|(other, _)| *other != index).map(|(_, m)| &m.own);
             let others: Vec<&OwnText> = others.chain(&copied).collect();
-            if !is_in_conversation(&quote.lines, &quote.pictures, &others) {
+            if !is_in_conversation(&text, &quote.pictures, &others) {
                 stay.push(place);
                 copied.push(own_text(quote));
             }
@@ -240,12 +243,6 @@ pub fn missing_quotes(messages: &[&CopiedText]) -> Vec<Vec<usize>> {
         missing.push(stay);
     }
     missing
-}
-
-/// The lines of a quote after those that introduce it.
-fn said(quote: &Quote) -> Vec<String> {
-    let shown: Vec<&String> = quote.lines.iter().filter(|line| !line.trim().is_empty()).collect();
-    shown[introduction(&shown)..].iter().map(|line| line.to_string()).collect()
 }
 
 /// An HTML body as the reading view folds it, without the sender's layout.
@@ -606,12 +603,13 @@ fn address_counts(link: &Element, href: &str) -> bool {
 }
 
 /// Collects the lines of text in nodes, without folded quotes. The address of
-/// a link follows its text where [`address_counts`].
+/// a link follows its text where [`address_counts`], and a [`PICTURE_MARK`]
+/// stands for each image.
 #[derive(Debug, Default)]
 struct Lines {
     /// The lines so far; the last one may go on.
     lines: Vec<String>,
-    /// Whether text in a `<blockquote>` is passed over.
+    /// Whether images and text in a `<blockquote>` are passed over.
     skips_marked: bool,
     /// Whether text was passed over.
     has_marked: bool,
@@ -632,7 +630,7 @@ impl Lines {
     fn read(&mut self, nodes: &[Node]) {
         for node in nodes {
             match node {
-                Node::Text(text) => self.add(&unescape(text)),
+                Node::Text(text) => self.add(&without_picture_marks(&unescape(text))),
                 Node::Placeholder(_) => {}
                 Node::Element(element) if quote_level(element).is_some_and(|level| level != FORWARD_LEVEL) => {
                     self.lines.push(String::new());
@@ -642,7 +640,8 @@ impl Lines {
                     self.lines.push(String::new());
                 }
                 Node::Element(element) => {
-                    if element.name == "img" {
+                    if element.name == "img" && !self.skips_marked {
+                        self.add(&format!(" {PICTURE_MARK} "));
                         self.images.push(element.attribute("src").unwrap_or_default().trim().to_string());
                     }
                     let name = element.name.as_str();

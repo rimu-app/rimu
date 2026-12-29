@@ -13,8 +13,11 @@
 //! addresses in a line, shown or behind a link, must stand between the same
 //! words in the other message, without their tracking parameters. A line that
 //! has none may lack them, as plain text does. A line with neither (a lone
-//! "?") counts as not found. The other message must have the quote's pictures
-//! too ([`Picture`]).
+//! "?") counts as not found. The pictures of a quote ([`Picture`]) must be
+//! those of the other message, between the same words; a quote without any may
+//! lack them.
+
+use std::ops::RangeInclusive;
 
 use crate::links::clean_link;
 use crate::quotes::{is_forward_phrase, starts_with_label, DATE_LABELS, FROM_LABELS, RECIPIENT_LABELS, SUBJECT_LABELS};
@@ -31,6 +34,9 @@ const SIGNS: &[char] = &[
     '<', '>', '=', '+', '%', '$', '€', '£', '¥', '\u{b1}', '\u{2030}', '\u{2212}', '\u{2248}', '\u{2260}', '\u{2264}',
     '\u{2265}',
 ];
+
+/// Stands in a line for each picture. It is not text: see [`without_picture_marks`].
+pub(crate) const PICTURE_MARK: char = '\u{f8ff}';
 
 /// Characters inside words that show nothing.
 const INVISIBLE: &[char] = &['\u{ad}', '\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{feff}'];
@@ -55,22 +61,23 @@ pub(crate) struct OwnText {
     /// The web addresses it shows or links to, in order, each with the index
     /// in `words` of the space it stands at.
     addresses: Vec<(usize, String)>,
-    /// Its pictures.
-    pictures: Vec<Picture>,
+    /// Its pictures in order, each with such an index.
+    pictures: Vec<(usize, Picture)>,
 }
 
 impl OwnText {
     /// Reads a message's own text.
     ///
-    /// Inputs: its lines, with the address of each link after its text, and
-    /// its pictures.
-    pub(crate) fn new(lines: &[String], pictures: Vec<Picture>) -> OwnText {
+    /// Inputs: its lines, with the address of each link after its text and a
+    /// [`PICTURE_MARK`] for each picture, and the pictures.
+    pub(crate) fn new(lines: &[String], pictures: &[Picture]) -> OwnText {
         let mut words = String::from(" ");
         let mut edges = vec![0];
         let mut addresses: Vec<(usize, String)> = Vec::new();
-        for line in lines {
-            let line = Line::of(line);
+        let mut places: Vec<(usize, Picture)> = Vec::new();
+        for line in Line::all(lines, pictures) {
             let at = words.len() - 1;
+            places.extend(line.pictures.iter().map(|(before, one)| (at + length(&line.words[..*before]), one.clone())));
             edges.extend(line.sentences.iter().map(|&before| at + length(&line.words[..before])));
             addresses.extend(line.addresses.into_iter().map(|(before, url)| (at + length(&line.words[..before]), url)));
             for word in line.words {
@@ -80,29 +87,45 @@ impl OwnText {
             edges.push(words.len() - 1);
         }
         edges.dedup();
-        OwnText { words, edges, addresses, pictures }
+        OwnText { words, edges, addresses, pictures: places }
     }
 
     /// Whether the message has these lines in one piece. They may be wrapped
     /// otherwise, but the first starts and the last ends where a line or a
     /// sentence of the message does.
     fn has(&self, lines: &[Line]) -> bool {
+        let has_text = lines.iter().any(|line| !line.words.is_empty() || !line.addresses.is_empty());
         self.edges.iter().any(|&start| {
-            let start = Place { word: start, address: 0 };
-            let end = lines.iter().try_fold(start, |from, line| self.after(line, from));
-            end.is_some_and(|end| self.edges.contains(&end.word))
+            let mut pictures = Vec::new();
+            let place = Place { word: start, address: 0 };
+            let end = lines.iter().try_fold(place, |from, line| self.after(line, from, &mut pictures));
+            end.is_some_and(|end| {
+                self.edges.contains(&end.word) && self.has_pictures(&pictures, has_text, start..=end.word)
+            })
         })
     }
 
     /// The place after a line, if the line stands at a place.
-    fn after(&self, line: &Line, from: Place) -> Option<Place> {
-        self.after_words(&line.words, &line.addresses, from).or_else(|| {
-            // The number of a list item is not part of the text of an HTML mail.
-            let words = line.words.get(1..).filter(|words| line.is_numbered && !words.is_empty())?;
+    ///
+    /// Inputs: the line, the place, and the list its pictures are added to,
+    /// each with the index in `words` where it has to be.
+    fn after<'a>(&self, line: &'a Line, from: Place, pictures: &mut Vec<(usize, &'a Picture)>) -> Option<Place> {
+        if line.is_sign {
+            return None;
+        }
+        // The number of a list item is not part of the text of an HTML mail.
+        let numbers = if line.is_numbered && line.words.len() > 1 { 0..=1 } else { 0..=0 };
+        for left_out in numbers {
+            let words = &line.words[left_out..];
             let addresses: Vec<(usize, String)> =
-                line.addresses.iter().map(|(before, url)| (before.saturating_sub(1), url.clone())).collect();
-            self.after_words(words, &addresses, from)
-        })
+                line.addresses.iter().map(|(before, url)| (before.saturating_sub(left_out), url.clone())).collect();
+            if let Some(after) = self.after_words(words, &addresses, from) {
+                let at = |before: usize| from.word + length(&words[..before.saturating_sub(left_out)]);
+                pictures.extend(line.pictures.iter().map(|(before, picture)| (at(*before), picture)));
+                return Some(after);
+            }
+        }
+        None
     }
 
     /// The place after words and addresses, if they stand at a place.
@@ -110,25 +133,29 @@ impl OwnText {
     /// Inputs: the words, the addresses, each with the number of words before
     /// it, and the place.
     fn after_words(&self, words: &[String], addresses: &[(usize, String)], from: Place) -> Option<Place> {
-        if words.is_empty() && addresses.is_empty() {
-            return None;
-        }
         let wanted: String = words.iter().map(|word| format!(" {word}")).collect();
         self.words[from.word..].strip_prefix(&wanted)?.starts_with(' ').then_some(())?;
         let address = self.addresses_at(from.word, words, addresses, from.address)?;
         Some(Place { word: from.word + wanted.len(), address })
     }
 
-    /// Whether the message has the pictures of a quote.
+    /// Whether the pictures of a passage are those of a quote.
     ///
-    /// Inputs: the pictures, and whether the quote has text that the message
-    /// has too: for a picture that is missing it is then enough that there is
-    /// one.
-    fn has_pictures(&self, pictures: &[Picture], has_text: bool) -> bool {
-        pictures.len() <= self.pictures.len()
-            && pictures.iter().all(|picture| match picture {
-                Picture::Known(_) => self.pictures.contains(picture),
-                Picture::Absent(_) => has_text || self.pictures.contains(picture),
+    /// Inputs: the quote's pictures, each with the index in `words` where it
+    /// has to be, whether the quote has text too, and where the passage
+    /// starts and ends. Pictures right before or after it can be outside it.
+    fn has_pictures(&self, quoted: &[(usize, &Picture)], has_text: bool, passage: RangeInclusive<usize>) -> bool {
+        let is_same = |(own, quote): (&(usize, Picture), &(usize, &Picture))| {
+            // One that is missing cannot be compared, only its place.
+            own.0 == quote.0 && (own.1 == *quote.1 || (has_text && matches!(quote.1, Picture::Absent(_))))
+        };
+        quoted.is_empty()
+            || (0..self.pictures.len()).any(|first| {
+                let (before, rest) = self.pictures.split_at(first);
+                rest.len() >= quoted.len()
+                    && rest.iter().zip(quoted).all(is_same)
+                    && before.last().is_none_or(|(at, _)| at <= passage.start())
+                    && rest.get(quoted.len()).is_none_or(|(at, _)| at >= passage.end())
             })
     }
 
@@ -170,17 +197,38 @@ fn length(words: &[String]) -> usize {
 
 /// Whether one of the other messages has all a quote says.
 ///
-/// Inputs: the lines of the quote, without the messages quoted inside it and
-/// written as for [`OwnText::new`], its pictures, and what the other messages
-/// say. The lines that introduce the quote are not compared. A quote with
-/// neither text nor pictures is not found.
-pub(crate) fn is_in_conversation(quote: &[String], pictures: &[Picture], others: &[&OwnText]) -> bool {
-    let shown: Vec<&String> = quote.iter().filter(|line| !line.trim().is_empty()).collect();
-    let lines: Vec<Line> =
-        shown[introduction(&shown)..].iter().map(|line| Line::of(line)).filter(|line| !line.is_rule).collect();
-    let has_text = !lines.is_empty();
-    (has_text || !pictures.is_empty())
-        && others.iter().any(|other| other.has_pictures(pictures, has_text) && other.has(&lines))
+/// Inputs: what the quote says ([`said`]), its pictures, and what the other
+/// messages say. A quote with neither text nor pictures is not found.
+pub(crate) fn is_in_conversation(said: &[String], pictures: &[Picture], others: &[&OwnText]) -> bool {
+    let lines: Vec<Line> = Line::all(said, pictures).into_iter().filter(|line| !line.is_rule).collect();
+    !lines.is_empty() && others.iter().any(|other| other.has(&lines))
+}
+
+/// The lines of a quote without those that introduce it.
+///
+/// Input: the lines, without the messages quoted inside the quote and written
+/// as for [`OwnText::new`]. Returns the lines that are not blank. Of an
+/// introduction only the pictures are left.
+pub(crate) fn said(quote: &[String]) -> Vec<String> {
+    let texts: Vec<String> = quote.iter().map(|line| without_picture_marks(line)).collect();
+    let shown: Vec<&String> = texts.iter().filter(|text| !text.trim().is_empty()).collect();
+    let mut left = introduction(&shown);
+    let mut out = Vec::new();
+    for (line, text) in quote.iter().zip(&texts) {
+        if left == 0 || text.trim().is_empty() {
+            out.push(line.clone());
+        } else {
+            left -= 1;
+            out.push(line.chars().filter(|&c| c == PICTURE_MARK).collect());
+        }
+    }
+    out.retain(|line| !line.trim().is_empty());
+    out
+}
+
+/// A text without the marks that stand for pictures.
+pub(crate) fn without_picture_marks(text: &str) -> String {
+    text.replace(PICTURE_MARK, "")
 }
 
 /// How many lines introduce a quoted message: "On … wrote:", or a header
@@ -221,17 +269,30 @@ struct Line {
     words: Vec<String>,
     /// The web addresses in it, each with the number of words before it.
     addresses: Vec<(usize, String)>,
+    /// The pictures in it, each with the number of words before it.
+    pictures: Vec<(usize, Picture)>,
     /// How many words there are up to the end of each sentence.
     sentences: Vec<usize>,
     /// Whether it starts like an item of a numbered list: `2. ` or `2) `.
     is_numbered: bool,
     /// Whether it only draws something: a rule, a bullet, quote marks.
     is_rule: bool,
+    /// Whether it says something without words or an address: a lone "?".
+    is_sign: bool,
 }
 
 impl Line {
-    /// Reads a line.
-    fn of(text: &str) -> Line {
+    /// Reads lines.
+    ///
+    /// Inputs: the lines and the pictures that the marks in them stand for,
+    /// in order.
+    fn all(lines: &[String], pictures: &[Picture]) -> Vec<Line> {
+        let mut pictures = pictures.iter().cloned();
+        lines.iter().map(|line| Line::of(line, &mut pictures)).collect()
+    }
+
+    /// Reads a line, and takes its pictures from those that are left.
+    fn of(text: &str, pictures: &mut dyn Iterator<Item = Picture>) -> Line {
         let digits = text.trim_start_matches(|c: char| c == '>' || c.is_whitespace());
         let after = digits.trim_start_matches(|c: char| c.is_ascii_digit());
         let is_numbered = after.len() < digits.len() && (after.starts_with(". ") || after.starts_with(") "));
@@ -241,6 +302,11 @@ impl Line {
         // Quote marks stand apart from the text; `>10` says more than `10`.
         let starts = |part: &&str| part.chars().all(|c| c == '>');
         for part in text.split_whitespace().skip_while(starts) {
+            if part.starts_with(PICTURE_MARK) {
+                let before = line.words.len();
+                line.pictures.extend(pictures.next().map(|picture| (before, picture)));
+                continue;
+            }
             if part.chars().count() <= 2 && part.chars().all(|c| SIGNS.contains(&c)) {
                 line.words.push(part.to_string());
                 continue;
@@ -275,7 +341,9 @@ impl Line {
             line.sentences.extend((ends_sentence && !is_number).then_some(line.words.len()));
             line.addresses.extend((!address.is_empty()).then(|| (line.words.len(), plain_address(address))));
         }
-        line.is_rule = line.words.is_empty() && line.addresses.is_empty() && !has_mark;
+        let has_text = !line.words.is_empty() || !line.addresses.is_empty();
+        line.is_sign = !has_text && has_mark;
+        line.is_rule = !has_text && !has_mark && line.pictures.is_empty();
         line
     }
 }
@@ -368,7 +436,7 @@ mod tests {
 
     /// Whether a message with this text has a quote.
     fn found(quote: &str, message: &str) -> bool {
-        is_in_conversation(&lines(quote), &[], &[&OwnText::new(&lines(message), Vec::new())])
+        is_in_conversation(&said(&lines(quote)), &[], &[&OwnText::new(&lines(message), &[])])
     }
 
     #[test]
@@ -461,26 +529,64 @@ mod tests {
         assert!(!shows_address("https://meet.example/old", "https://meet.example/new"));
     }
 
+    /// Whether a message has a quote. In both, `<west>` is a picture, and
+    /// `<absent>` one the mail does not hold.
+    fn found_with_pictures(quote: &str, message: &str) -> bool {
+        let read = |text: &str| -> (Vec<String>, Vec<Picture>) {
+            let mut pictures = Vec::new();
+            let mut out = String::new();
+            for part in text.split_inclusive('>') {
+                let (before, picture) = part.split_once('<').unwrap_or((part, ""));
+                out.push_str(before);
+                if let Some(name) = picture.strip_suffix('>') {
+                    out.extend([' ', PICTURE_MARK, ' ']);
+                    let is_absent = name == "absent";
+                    pictures.push(if is_absent { Picture::Absent(name.into()) } else { Picture::Known(name.into()) });
+                }
+            }
+            (lines(&out), pictures)
+        };
+        let ((quote, quoted), (message, own)) = (read(quote), read(message));
+        is_in_conversation(&said(&quote), &quoted, &[&OwnText::new(&message, &own)])
+    }
+
     #[test]
     fn another_picture_keeps_the_quote() {
-        let pictures = |names: &str| -> Vec<Picture> {
-            let picture = |name: &str| match name {
-                "absent" => Picture::Absent(name.to_string()),
-                _ => Picture::Known(name.to_string()),
-            };
-            names.split_whitespace().map(picture).collect()
-        };
-        let found = |text: &str, quote: &str, message: &str| {
-            is_in_conversation(&lines(text), &pictures(quote), &[&OwnText::new(&lines("Look"), pictures(message))])
-        };
-        for text in ["Look", "On 5 Nov 2026, Mira wrote:", ""] {
-            assert!(found(text, "west", "east west"), "{text}");
-            assert!(!found(text, "west", "east"), "{text}");
-            assert!(!found(text, "west west", "west"), "one more: {text}");
-            assert!(found(text, "absent", "absent"), "{text}");
-            assert!(!found(text, "absent", ""), "{text}");
-            assert_eq!(found(text, "absent", "west"), text == "Look", "{text}");
+        for introduction in ["", "On 5 Nov 2026, Mira wrote:\n"] {
+            for text in ["Look ", "Look\n", ""] {
+                let found = |quote: &str, message: &str| {
+                    found_with_pictures(&format!("{introduction}{text}{quote}"), &format!("{text}{message}"))
+                };
+                assert!(found("<west>", "<west>") && found("<absent>", "<absent>"), "{text}");
+                assert!(found("<west>", "<west><east>"), "the other can be outside: {text}");
+                assert!(!found("<west>", "<east>") && !found("<west>", "") && !found("<absent>", ""), "{text}");
+                assert!(!found("<west><west>", "<west>") && !found("<west><east>", "<east><west>"), "{text}");
+                assert_eq!(found("<absent>", "<west>"), !text.is_empty(), "{text}");
+                assert!(!found("<west>", "<absent>"), "{text}");
+            }
         }
+        assert!(!found_with_pictures("<logo>\nOn 5 Nov 2026, Mira wrote:\nLook", "Look"), "one in the introduction");
+        assert!(!found_with_pictures("? <west>", "<west>"));
+    }
+
+    #[test]
+    fn pictures_that_changed_places_keep_the_quote() {
+        let message = "<logo>\nEntrance\n<west>\nExit\n<east>\nBye.";
+        for same in ["Entrance <west>\nExit <east>", "Entrance\n<west>\nExit", "Exit\n<east>", "Entrance\nExit"] {
+            assert!(found_with_pictures(same, message), "{same}");
+        }
+        for changed in [
+            "Entrance <east>\nExit <west>",
+            "Entrance <east>\nExit <east>",
+            "Entrance <west>\nExit <west>",
+            "Entrance <west><east>\nExit",
+            "Entrance\nExit <east>",
+            "Entrance <west>\nExit <east>\nBye. <east>",
+        ] {
+            assert!(!found_with_pictures(changed, message), "{changed}");
+        }
+        assert!(found_with_pictures("1. Entrance <west>\n2. Exit <east>", message), "a list");
+        assert!(!found_with_pictures("1. Entrance <east>\n2. Exit <west>", message), "a list");
     }
 
     #[test]

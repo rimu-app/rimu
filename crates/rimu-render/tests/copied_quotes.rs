@@ -418,3 +418,25 @@ fn a_quoted_picture_is_kept_once_in_a_conversation() {
     let copied = conversation(&[(&mail("Fine.", "cid:west@a"), &shown), (&mail("Thanks.", "cid:east@b"), &open)]);
     assert!(copied.iter().all(|mail| mail.contains("[Image")), "{copied:?}");
 }
+
+/// A quote whose pictures changed places says something else.
+#[test]
+fn pictures_that_changed_places_are_kept() {
+    let plan = |entrance: &str, exit: &str| {
+        format!("<p>Entrance <img src=\"cid:{entrance}\"></p><p>Exit</p><p><img src=\"cid:{exit}\"></p>")
+    };
+    let digest = |id: &str| id.split_once('@').map(|(picture, _)| picture.to_string());
+    let shown = ShownMail { image_digest: &digest, ..folded() };
+    let first = Body::Html(plan("west@a", "east@a"));
+    let has_plan = |entrance: &str, exit: &str| {
+        let quote = plan(entrance, exit);
+        let reply = Body::Html(format!("<div>Updated.</div><blockquote type=\"cite\">{quote}</blockquote>"));
+        let copied = conversation(&[(&first, &shown), (&reply, &shown)]);
+        assert!(copied[1].starts_with("Updated."), "{}", copied[1]);
+        copied[1].contains("Entrance")
+    };
+    assert!(!has_plan("west@b", "east@b"), "the same");
+    for (entrance, exit) in [("east@b", "west@b"), ("east@b", "east@b"), ("west@b", "west@b"), ("west@b", "north@b")] {
+        assert!(has_plan(entrance, exit), "{entrance}, {exit}");
+    }
+}
